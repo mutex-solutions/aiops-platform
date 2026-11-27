@@ -40,7 +40,13 @@ type Registry interface {
 	// kernel.ErrInactiveEffect when c's fiber is unloading.
 	Register(c *kernel.Context, name string, e Echoer) error
 	// Echo calls the echoer registered under name inside a lease on its fiber and
-	// returns its reply and its error unchanged, or ErrUnknown.
+	// returns its reply and its error unchanged, or ErrUnknown. The call runs under
+	// the dispatcher's guard, per row, which is the context that registered the name
+	// (07-c4-plugin-sdk.md:520): a deadline on the echoer's context, a cap on the
+	// calls in flight, and a breaker that opens when calls in a row fail and lets a
+	// trial call through from time to time until one succeeds. A call that ends with
+	// the caller's own context is no failure. A call that the cap or the open breaker
+	// withholds is not made: Echo returns the fallback, msg itself, and no error.
 	Echo(ctx context.Context, name, msg string) (string, error)
 	// Inventory lists the registered names, sorted. The fiber that owns each is the
 	// one that holds Label(name) in its ledger (kernel.Fiber.Effects): a

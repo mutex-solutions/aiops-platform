@@ -11,18 +11,15 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 // The fake passes the guard half, as the real dispatcher does.
 func TestConformance(t *testing.T) {
-	expectfail.Test(t, "the fake has no deadline, cap, breaker or fallback", func(t *testing.T) {
-		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
-			root := kerneltest.New(t)
-			_, p := fake.New()
-			return conformance.Dispatcher(root.Plugin(p, nil)), root
-		})
+	conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
+		root := kerneltest.New(t)
+		_, p := fake.New()
+		return conformance.Dispatcher(root.Plugin(p, nil)), root
 	})
 }
 

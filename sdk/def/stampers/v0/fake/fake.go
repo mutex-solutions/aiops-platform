@@ -2,8 +2,10 @@
 
 // Package fake is the recording dispatcher of the stampers definition
 // (07-c4-plugin-sdk.md:494; plugin-system-2026-11.md §5): it keeps the guard of the
-// definition, records every call and keeps every registered stamper readable. It
-// imports the standard library, sdk/kernel and its definition only.
+// definition, records every call and keeps every registered stamper readable. Its guard
+// has fixed limits, per row: a call may take one second, four calls may be in flight,
+// and three failed calls in a row open the breaker, which lets a trial call through
+// each 100 ms. It imports the standard library, sdk/kernel and its definition only.
 package fake
 
 import (
@@ -11,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -36,6 +39,33 @@ type activation struct {
 type registered struct {
 	c *kernel.Context
 	e stampers.Stamper
+	g *guard // of the row: the names that c registered share it
+}
+
+// The limits of the guard (07-c4-plugin-sdk.md:520, M2).
+const (
+	deadline   = time.Second
+	inFlight   = 4
+	breakAfter = 3
+	rest       = 100 * time.Millisecond
+)
+
+// guard is the cap and the breaker of one row, guarded by the registry's mu.
+type guard struct {
+	flying, failed int       // the calls in flight; the calls that failed in a row
+	until          time.Time // with the breaker open: when it lets the next trial through
+}
+
+// admit takes a place for one call, unless the row is at the cap or its breaker is
+// open: an open breaker admits one call as a trial each rest.
+func (g *guard) admit() bool {
+	now := time.Now()
+	if g.flying == inFlight || g.failed >= breakAfter && now.Before(g.until) {
+		return false
+	}
+	g.flying++
+	g.until = now.Add(rest)
+	return true
 }
 
 // Call is one recorded call of Stamp.
@@ -78,7 +108,7 @@ func (f *Registry) Register(c *kernel.Context, name string, e stampers.Stamper) 
 }
 
 // Stamp records the call and calls the stamper registered under name with the current
-// activation, inside a lease on its fiber.
+// activation, under the guard of its row.
 func (f *Registry) Stamp(ctx context.Context, name, body string) (string, error) {
 	if a := f.current(); a != nil {
 		return a.Stamp(ctx, name, body)
@@ -121,12 +151,17 @@ func (a *activation) Register(c *kernel.Context, name string, e stampers.Stamper
 	if name == "" {
 		return stampers.ErrName
 	}
-	r := &registered{c: c, e: e}
+	r := &registered{c: c, e: e, g: &guard{}}
 	return c.Effect(stampers.Label(name), func() (kernel.Disposer, error) {
 		a.f.mu.Lock()
 		defer a.f.mu.Unlock()
 		if a.table[name] != nil {
 			return nil, stampers.ErrName
+		}
+		for _, other := range a.table {
+			if other.c == c {
+				r.g = other.g
+			}
 		}
 		a.table[name] = r
 		return func(context.Context) error {
@@ -149,16 +184,40 @@ func (a *activation) Stamp(ctx context.Context, name, body string) (string, erro
 	a.f.mu.Lock()
 	a.f.calls = append(a.f.calls, Call{Name: name, Body: body})
 	r := a.table[name]
+	admitted := r != nil && r.g.admit()
 	a.f.mu.Unlock()
 	if r == nil {
 		return "", stampers.ErrUnknown
 	}
+	if !admitted {
+		return "unstamped", nil // the fallback
+	}
 	done, ok := r.c.Enter()
 	if !ok {
+		a.settle(r.g, false, false)
 		return "", stampers.ErrUnknown
 	}
 	defer done()
-	return r.e.Stamp(ctx, body)
+	within, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	out, err := r.e.Stamp(within, body)
+	a.settle(r.g, err == nil, err != nil && ctx.Err() == nil)
+	return out, err
+}
+
+// settle gives back the place of a call and counts its outcome: ok closes the
+// breaker and failed counts towards it. A call that ends with the caller's own
+// context is neither, since it says nothing of the row.
+func (a *activation) settle(g *guard, ok, failed bool) {
+	a.f.mu.Lock()
+	defer a.f.mu.Unlock()
+	g.flying--
+	if ok {
+		g.failed = 0
+	} else if failed {
+		g.failed++
+		g.until = time.Now().Add(rest)
+	}
 }
 
 // Inventory lists the registered names, sorted; nothing once the activation is

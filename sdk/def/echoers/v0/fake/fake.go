@@ -2,8 +2,10 @@
 
 // Package fake is the recording dispatcher of the echoers definition
 // (07-c4-plugin-sdk.md:494; plugin-system-2026-11.md §5): it keeps the guard of the
-// definition, records every call and keeps every registered echoer readable. It
-// imports the standard library, sdk/kernel and its definition only.
+// definition, records every call and keeps every registered echoer readable. Its guard
+// has fixed limits, per row: a call may take one second, four calls may be in flight,
+// and three failed calls in a row open the breaker, which lets a trial call through
+// each 100 ms. It imports the standard library, sdk/kernel and its definition only.
 package fake
 
 import (
@@ -11,6 +13,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -36,6 +39,33 @@ type activation struct {
 type registered struct {
 	c *kernel.Context
 	e echoers.Echoer
+	g *guard // of the row: the names that c registered share it
+}
+
+// The limits of the guard (07-c4-plugin-sdk.md:520, M2).
+const (
+	deadline   = time.Second
+	inFlight   = 4
+	breakAfter = 3
+	rest       = 100 * time.Millisecond
+)
+
+// guard is the cap and the breaker of one row, guarded by the registry's mu.
+type guard struct {
+	flying, failed int       // the calls in flight; the calls that failed in a row
+	until          time.Time // with the breaker open: when it lets the next trial through
+}
+
+// admit takes a place for one call, unless the row is at the cap or its breaker is
+// open: an open breaker admits one call as a trial each rest.
+func (g *guard) admit() bool {
+	now := time.Now()
+	if g.flying == inFlight || g.failed >= breakAfter && now.Before(g.until) {
+		return false
+	}
+	g.flying++
+	g.until = now.Add(rest)
+	return true
 }
 
 // Call is one recorded call of Echo.
@@ -78,7 +108,7 @@ func (f *Registry) Register(c *kernel.Context, name string, e echoers.Echoer) er
 }
 
 // Echo records the call and calls the echoer registered under name with the current
-// activation, inside a lease on its fiber.
+// activation, under the guard of its row.
 func (f *Registry) Echo(ctx context.Context, name, msg string) (string, error) {
 	if a := f.current(); a != nil {
 		return a.Echo(ctx, name, msg)
@@ -121,12 +151,17 @@ func (a *activation) Register(c *kernel.Context, name string, e echoers.Echoer) 
 	if name == "" {
 		return echoers.ErrName
 	}
-	r := &registered{c: c, e: e}
+	r := &registered{c: c, e: e, g: &guard{}}
 	return c.Effect(echoers.Label(name), func() (kernel.Disposer, error) {
 		a.f.mu.Lock()
 		defer a.f.mu.Unlock()
 		if a.table[name] != nil {
 			return nil, echoers.ErrName
+		}
+		for _, other := range a.table {
+			if other.c == c {
+				r.g = other.g
+			}
 		}
 		a.table[name] = r
 		return func(context.Context) error {
@@ -149,16 +184,40 @@ func (a *activation) Echo(ctx context.Context, name, msg string) (string, error)
 	a.f.mu.Lock()
 	a.f.calls = append(a.f.calls, Call{Name: name, Msg: msg})
 	r := a.table[name]
+	admitted := r != nil && r.g.admit()
 	a.f.mu.Unlock()
 	if r == nil {
 		return "", echoers.ErrUnknown
 	}
+	if !admitted {
+		return msg, nil // the fallback
+	}
 	done, ok := r.c.Enter()
 	if !ok {
+		a.settle(r.g, false, false)
 		return "", echoers.ErrUnknown
 	}
 	defer done()
-	return r.e.Echo(ctx, msg)
+	within, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	out, err := r.e.Echo(within, msg)
+	a.settle(r.g, err == nil, err != nil && ctx.Err() == nil)
+	return out, err
+}
+
+// settle gives back the place of a call and counts its outcome: ok closes the
+// breaker and failed counts towards it. A call that ends with the caller's own
+// context is neither, since it says nothing of the row.
+func (a *activation) settle(g *guard, ok, failed bool) {
+	a.f.mu.Lock()
+	defer a.f.mu.Unlock()
+	g.flying--
+	if ok {
+		g.failed = 0
+	} else if failed {
+		g.failed++
+		g.until = time.Now().Add(rest)
+	}
 }
 
 // Inventory lists the registered names, sorted; nothing once the activation is
