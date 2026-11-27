@@ -3,9 +3,12 @@
 # ADR-060 decisions 5 and 39 (stability experimental, `remote: "no"` until S2b marks it
 # `contrib` in a minor). The definition owns no hook. Suite revision 2 adds the four
 # guard cases of ADR-063 decision 14: the deadline, the cap, the breaker and the fallback.
+# Suite revision 3 holds the breaker to what it counts and to its row: a call that its
+# caller cancelled does not count, one that ends at the deadline does, a trial that
+# succeeds closes it, and the names of one row share it.
 key: stampers
 version: "0.1"
 stability: experimental
 class: {provider: open, consumer: open}
 remote: "no"
-suite: 2
+suite: 3

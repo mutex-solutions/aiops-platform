@@ -20,7 +20,6 @@ import (
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -61,17 +60,15 @@ func TestObligationsPassOnACorrectStamper(t *testing.T) {
 // its trial, and the three cases that hold a breaker to what it counts and to its row,
 // guard-cancelled, guard-waiter and guard-row. A case more or less is another revision.
 func TestSuiteRevision(t *testing.T) {
-	expectfail.Run(t, "the suite is at revision 2, with thirteen guard cases", func(t testing.TB) {
-		src, err := os.ReadFile("../definition.yaml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f, err := deftest.Parse(string(src))
-		if err != nil || f.Suite != 3 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
-			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 3 is 5 and 16",
-				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
-		}
-	})
+	src, err := os.ReadFile("../definition.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := deftest.Parse(string(src))
+	if err != nil || f.Suite != 3 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
+		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 3 is 5 and 16",
+			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+	}
 }
 
 const stubEnv = "STAMPERS_CONFORMANCE_STUB"
@@ -120,24 +117,22 @@ func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
 		})
 		return
 	}
-	expectfail.Run(t, "the guard half has no case guard-cancelled, guard-waiter or guard-row", func(t testing.TB) {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
-		cmd.Env = append(os.Environ(), unguardedEnv+"=1")
-		out, err := cmd.CombinedOutput()
-		if err == nil {
-			t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
-		}
-		var got []string
-		for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-			got = append(got, m[1])
-		}
-		want := []string{"stampers/guard-lease", "stampers/guard-deadline", "stampers/guard-cap", "stampers/guard-breaker", "stampers/guard-fallback",
-			"stampers/guard-waiter", "stampers/guard-row"}
-		last := append(slices.Clone(want[1:5]), "stampers/guard-cancelled", "stampers/guard-waiter", "stampers/guard-row")
-		if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], last) {
-			t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, last, out)
-		}
-	})
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
+	cmd.Env = append(os.Environ(), unguardedEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
+	}
+	var got []string
+	for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+		got = append(got, m[1])
+	}
+	want := []string{"stampers/guard-lease", "stampers/guard-deadline", "stampers/guard-cap", "stampers/guard-breaker", "stampers/guard-fallback",
+		"stampers/guard-waiter", "stampers/guard-row"}
+	last := append(slices.Clone(want[1:5]), "stampers/guard-cancelled", "stampers/guard-waiter", "stampers/guard-row")
+	if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], last) {
+		t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, last, out)
+	}
 }
 
 // unguarded provides stampers.Key with a registry per activation that calls
@@ -227,29 +222,27 @@ func TestAFlawedGuardFailsItsCase(t *testing.T) {
 		})
 		return
 	}
-	expectfail.Run(t, "the guard half passes a guard with any of the four flaws", func(t testing.TB) {
-		wants := map[string][]string{sound: nil, countsCancelled: {"stampers/guard-cancelled"}, neverCloses: {"stampers/guard-breaker"},
-			forgivesDeadline: {"stampers/guard-waiter"}, guardPerName: {"stampers/guard-row"}}
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		for f, want := range wants {
-			wg.Go(func() {
-				cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
-				cmd.Env = append(os.Environ(), flawEnv+"="+f)
-				out, err := cmd.CombinedOutput()
-				var got []string
-				for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-					got = append(got, m[1])
-				}
-				mu.Lock()
-				defer mu.Unlock()
-				if (err == nil) != (want == nil) || !slices.Equal(got, want) {
-					t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
-				}
-			})
-		}
-		wg.Wait()
-	})
+	wants := map[string][]string{sound: nil, countsCancelled: {"stampers/guard-cancelled"}, neverCloses: {"stampers/guard-breaker"},
+		forgivesDeadline: {"stampers/guard-waiter"}, guardPerName: {"stampers/guard-row"}}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for f, want := range wants {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
+			cmd.Env = append(os.Environ(), flawEnv+"="+f)
+			out, err := cmd.CombinedOutput()
+			var got []string
+			for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+				got = append(got, m[1])
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if (err == nil) != (want == nil) || !slices.Equal(got, want) {
+				t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // flawed provides stampers.Key with a registry per activation that keeps every rule of

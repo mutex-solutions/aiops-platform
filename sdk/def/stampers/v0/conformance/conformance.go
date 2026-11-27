@@ -10,9 +10,12 @@
 // at ErrInactive after the next activation starts (guard-remount). From suite revision
 // 2 it holds the dispatcher to the rest of the owner-side guard, per row, with a case
 // for each part: the deadline, the cap on the calls in flight, the breaker and the
-// fallback (07-c4-plugin-sdk.md:520; ADR-063 decision 14). No case reads a limit of
-// the dispatcher: each finds the limit by calling. The two-tenant cases arrive with
-// the tenants definition under a raised suite revision (ADR-060 decision 43).
+// fallback (07-c4-plugin-sdk.md:520; ADR-063 decision 14). From suite revision 3 it
+// holds the breaker to what it counts and to its row: a call that ends with its caller's
+// own context does not count, one that ends at the deadline does, a trial that succeeds
+// closes it, and the names of one row share it. No case reads a limit of the
+// dispatcher: each finds the limit by calling. The two-tenant cases arrive with the
+// tenants definition under a raised suite revision (ADR-060 decision 43).
 //
 // Every case has an id. A failed case prints one line, which starts with its id, so
 // plugin check and a fresh template print one line per failed obligation
@@ -323,6 +326,11 @@ var guards = []check{
 				e.fail("with the stamper answering again Stamp = %q, %v; want the fallback, then within %s a trial call that closes the breaker", r, err, trialWait)
 			}
 		}
+		for range 3 {
+			if r, err := e.reg.Stamp(e.t.Context(), "bad", "hi"); r != "bad:hi" || err != nil {
+				e.fail("after the trial call succeeded Stamp = %q, %v; want bad:hi: a trial that succeeds closes the breaker", r, err)
+			}
+		}
 	}},
 	{"stampers/guard-fallback", func(e *env) {
 		f := e.flood()
@@ -335,6 +343,66 @@ var guards = []check{
 		if _, err := e.reg.Stamp(e.t.Context(), "nope", "hi"); !errors.Is(err, stampers.ErrUnknown) {
 			e.fail("Stamp of an unknown name = %v, want ErrUnknown: only a registered name has a fallback", err)
 		}
+	}},
+	{"stampers/guard-cancelled", func(e *env) {
+		e.contribute("a", nil)
+		ctx, cancel := context.WithCancel(e.t.Context())
+		cancel()
+		for i := 0; i <= breakerBound; i++ {
+			if r, err := e.reg.Stamp(ctx, "a", "hi"); !errors.Is(err, context.Canceled) {
+				e.fail("call %d with a cancelled context: Stamp(a) = %q, %v; want the stamper's context.Canceled: a call that ends with its caller's own context says nothing of the row and opens no breaker", i+1, r, err)
+			}
+		}
+		if r, err := e.reg.Stamp(e.t.Context(), "a", "hi"); r != "a:hi" || err != nil {
+			e.fail("after %d calls that their callers cancelled Stamp(a) = %q, %v; want a:hi", breakerBound+1, r, err)
+		}
+	}},
+	{"stampers/guard-waiter", func(e *env) {
+		e.mount(waiter.plugin("conformance/stamper-waiter"))
+		// The calls of a round are in flight together and end together at the deadline, so
+		// a round takes one deadline whatever the cap; a call over the cap is withheld and
+		// fails nothing.
+		for failed := 0; failed <= breakerBound; failed++ {
+			out := make(chan error, capBound)
+			for range capBound {
+				go func() {
+					_, err := e.reg.Stamp(e.t.Context(), "waiter", "hi")
+					out <- err
+				}()
+			}
+			for range capBound {
+				if err := <-out; err != nil {
+					failed++
+				}
+			}
+			if r, err := e.reg.Stamp(e.t.Context(), "waiter", "hi"); r == fallback && err == nil {
+				return
+			}
+		}
+		e.fail("more than %d calls of one row ended at the dispatcher's deadline and the next was still made: a call that ends at the deadline counts towards the breaker", breakerBound)
+	}},
+	{"stampers/guard-row", func(e *env) {
+		bad, twin := &stamper{name: "bad", err: errStamp}, &stamper{name: "twin"}
+		e.mount(kernel.Define(kernel.Plugin{ID: "conformance/stamper-pair", Inject: []kernel.Dep{kernel.Need(stampers.Key)},
+			Apply: func(c *kernel.Context, _ any) error {
+				return errors.Join(stampers.Key.Of(c).Register(c, bad.name, bad), stampers.Key.Of(c).Register(c, twin.name, twin))
+			}}))
+		// An open breaker lets a trial through each rest, and a trial of twin succeeds and
+		// closes it. So the case opens the breaker again, and fails when twin answers
+		// every time.
+		for range rowTries {
+			for i := 0; ; i++ {
+				if r, err := e.reg.Stamp(e.t.Context(), "bad", "hi"); r == fallback && err == nil {
+					break
+				} else if i > breakerBound {
+					e.fail("%d calls of a failing stamper in a row and none was withheld: a breaker opens on repeated failures", i)
+				}
+			}
+			if r, err := e.reg.Stamp(e.t.Context(), "twin", "hi"); r == fallback && err == nil {
+				return
+			}
+		}
+		e.fail("with the breaker open on one name of a row, the other name of the row answered %d times of %d; want the fallback: the names that one row registered share its guard", rowTries, rowTries)
 	}},
 }
 
@@ -453,11 +521,13 @@ const leaseWait = 500 * time.Millisecond
 // The bounds of the guard cases, each far above any limit a dispatcher sets: how many
 // calls of one row flood starts before it says there is no cap, how many calls in a row
 // guard-breaker lets fail before it says there is no breaker, and how long it then
-// waits for the trial call of an open breaker.
+// waits for the trial call of an open breaker. rowTries is how often guard-row opens
+// the breaker of a row before it says that the names of the row do not share it.
 const (
 	capBound     = 64
 	breakerBound = 64
 	trialWait    = 10 * time.Second
+	rowTries     = 20
 )
 
 // flood is a slow stamper with its row at the cap: held calls are in flight.
@@ -538,7 +608,7 @@ func (x *slow) Stamp(_ context.Context, body string) (string, error) {
 }
 
 // stamper is a contribution of the guard half. With wait it answers when its context
-// ends.
+// ends, and without, at once: the context's error when the context is done.
 type stamper struct {
 	name  string
 	wait  bool
@@ -558,6 +628,8 @@ func (x *stamper) Stamp(ctx context.Context, body string) (string, error) {
 	} else if x.wait {
 		<-ctx.Done()
 		return "", ctx.Err()
+	} else if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()

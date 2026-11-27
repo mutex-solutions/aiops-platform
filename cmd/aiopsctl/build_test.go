@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
@@ -298,12 +297,10 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 		d, err = boot.ReadDistribution("the manifest of plugin verify", b.Manifest)
 		statement = d.Plugins["acme/echo"].Attestation
 	}
-	expectfail.Run(t, "the attestation of a contribution to echoers names suite revision 2", func(t testing.TB) {
-		if err != nil || !strings.Contains(progress.String(), "suites: go test "+echo.path+"/...") || !strings.Contains(progress.String(), "suites: the suite of echoers on "+echo.path) ||
-			!strings.Contains(string(statement), `"echoers":{"version":"0.1","suite":3,"halves":["obligations"]}`) {
-			t.Errorf("plugin verify of %s: %v, the statement %s\n%s", echo.path, err, statement, progress.String())
-		}
-	})
+	if err != nil || !strings.Contains(progress.String(), "suites: go test "+echo.path+"/...") || !strings.Contains(progress.String(), "suites: the suite of echoers on "+echo.path) ||
+		!strings.Contains(string(statement), `"echoers":{"version":"0.1","suite":3,"halves":["obligations"]}`) {
+		t.Errorf("plugin verify of %s: %v, the statement %s\n%s", echo.path, err, statement, progress.String())
+	}
 	badDir := filepath.Join(filepath.Dir(dir), "badecho")
 	bad := zipModule(t, src, render(t, src, badDir, "acme/badecho", "echoers", func(files map[string]string) {
 		files["internal/echo/echo.go"] = strings.Replace(echoGo, `"echo: " + msg`, `"nope"`, 1)

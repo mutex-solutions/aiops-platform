@@ -898,7 +898,7 @@ plugins:
         definitions:
           echoers: ["0.1"]
           stampers: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"echoers":{"version":"0.1","suite":2,"halves":["guard"]},"stampers":{"version":"0.1","suite":2,"halves":["guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"80c62da3b556e3de27017050837e6bd0e79a01b136ead90096094f82eb0e753d"},"name":"aiops/example-dispatch@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"echoers":{"version":"0.1","suite":3,"halves":["guard"]},"stampers":{"version":"0.1","suite":3,"halves":["guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"80c62da3b556e3de27017050837e6bd0e79a01b136ead90096094f82eb0e753d"},"name":"aiops/example-dispatch@0.1.0"}]}'
   aiops/example-echoer:
     package: github.com/mutex-solutions/aiops-platform/examples/echoer
     manifest: |
@@ -946,7 +946,7 @@ plugins:
         pluginApi: "0.4"
         definitions:
           echoers: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"echoers":{"version":"0.1","suite":2,"halves":["obligations"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"646b4dbca402a59f668b5c452241df55549d6372eb2888fbeb7a7322925de5f8"},"name":"aiops/example-echoer@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"echoers":{"version":"0.1","suite":3,"halves":["obligations"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"646b4dbca402a59f668b5c452241df55549d6372eb2888fbeb7a7322925de5f8"},"name":"aiops/example-echoer@0.1.0"}]}'
   aiops/example-stamper:
     package: github.com/mutex-solutions/aiops-platform/examples/stamper
     manifest: |
@@ -986,7 +986,7 @@ plugins:
         pluginApi: "0.4"
         definitions:
           stampers: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"stampers":{"version":"0.1","suite":2,"halves":["obligations"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"f6263233e93be6d026f890d4485e6c484958f126c8bb21d954159846127273d1"},"name":"aiops/example-stamper@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"stampers":{"version":"0.1","suite":3,"halves":["obligations"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"f6263233e93be6d026f890d4485e6c484958f126c8bb21d954159846127273d1"},"name":"aiops/example-stamper@0.1.0"}]}'
   aiops/loader:
     package: github.com/mutex-solutions/aiops-platform/loader
     manifest: |
@@ -2381,7 +2381,7 @@ serves:
             consumer: open
     echoers:
       - version: "0.1"
-        suite: 2
+        suite: 3
         classes:
           echoers:
             provider: open
@@ -2464,7 +2464,7 @@ serves:
             consumer: open
     stampers:
       - version: "0.1"
-        suite: 2
+        suite: 3
         classes:
           stampers:
             provider: open
