@@ -89,12 +89,23 @@ func run(args []string) error {
 }
 
 // expectFailMarks lists the tests under root that are marked expected to fail (ADR-063
-// decision 29), one line each: each call of Run of sdk/testkit/expectfail with the
-// function that holds it, and each case of a Set literal, with the reason. It reads the
-// source, so a reason or a case name that is not a string literal is an error.
+// decision 29), one line each: each call of Run or of Test of sdk/testkit/expectfail
+// with the function that holds it, and each case of a Set literal, with the reason. It
+// reads the source of every Go file, a suite or a harness among them, and fails on a
+// mark that the source does not show: a reason or a case name that is not a string
+// literal, the package under the name "." or "_", Run or Test in any place but a direct
+// call, Set in any place but the type of a literal, and a case written into a variable
+// that holds a Set literal, in any file of its directory.
+//
+// ponytail: it reads no types, so a Set that reaches a map under another name, as an
+// argument or through a conversion to map[string]string, can still gain a case unseen.
+// Read the types (go/types) if a test ever does that.
 func expectFailMarks(root string) ([]string, error) {
 	root = filepath.Clean(root)
 	var marks []string
+	var errs []error
+	type place struct{ dir, name string }
+	sets, written := map[place]bool{}, map[place][]string{} // the variables of a Set literal; the index writes, by position
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -105,7 +116,7 @@ func expectFailMarks(root string) ([]string, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, "_test.go") {
+		if !strings.HasSuffix(p, ".go") {
 			return nil
 		}
 		fset := token.NewFileSet()
@@ -113,32 +124,62 @@ func expectFailMarks(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		names := importNames(f, "sdk/testkit/expectfail", "expectfail")
-		if len(names) == 0 {
-			return nil
-		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
+		pos := func(n ast.Node) string {
+			return fmt.Sprintf("%s:%d", filepath.ToSlash(rel), fset.Position(n.Pos()).Line)
+		}
+		// A write through an index is kept whatever the file imports: the literal of the
+		// variable may stand in another file of the directory.
+		ast.Inspect(f, func(n ast.Node) bool {
+			if as, ok := n.(*ast.AssignStmt); ok {
+				for _, l := range as.Lhs {
+					if ix, ok := l.(*ast.IndexExpr); ok {
+						if id, ok := ix.X.(*ast.Ident); ok {
+							k := place{filepath.Dir(p), id.Name}
+							written[k] = append(written[k], pos(as))
+						}
+					}
+				}
+			}
+			return true
+		})
+		names := importNames(f, "sdk/testkit/expectfail", "expectfail")
+		if len(names) == 0 {
+			return nil
+		}
+		if names["."] || names["_"] {
+			errs = append(errs, fmt.Errorf("%s: the mark is imported under a name, which the report reads: not \".\" and not \"_\"", pos(f.Name)))
+		}
 		// of is whether e names sel of the package: expectfail.Run, expectfail.Set.
-		of := func(e ast.Expr, sel string) bool {
+		of := func(e ast.Expr, sels ...string) bool {
 			x, ok := e.(*ast.SelectorExpr)
 			if !ok {
 				return false
 			}
 			id, ok := x.X.(*ast.Ident)
-			return ok && x.Sel.Name == sel && names[id.Name]
+			return ok && slices.Contains(sels, x.Sel.Name) && names[id.Name]
 		}
 		mark := func(at ast.Node, name string, reason ast.Expr) {
-			pos := fmt.Sprintf("%s:%d", filepath.ToSlash(rel), fset.Position(at.Pos()).Line)
 			lit, ok := reason.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING || name == "" {
-				err = errors.Join(err, fmt.Errorf("%s: a mark stands in a function and gives its reason, and a Set each case, as string literals, which the report reads", pos))
+				errs = append(errs, fmt.Errorf("%s: a mark stands in a function and gives its reason, and a Set each case, as string literals, which the report reads", pos(at)))
 				return
 			}
 			text, _ := strconv.Unquote(lit.Value)
-			marks = append(marks, fmt.Sprintf("%s: %s: %s", pos, name, text))
+			marks = append(marks, fmt.Sprintf("%s: %s: %s", pos(at), name, text))
+		}
+		read := map[ast.Expr]bool{} // the places where the package is named as a mark that is read
+		bind := func(names []ast.Expr, values []ast.Expr) {
+			for i, v := range values {
+				if lit, ok := v.(*ast.CompositeLit); ok && lit.Type != nil && of(lit.Type, "Set") && i < len(names) {
+					if id, ok := names[i].(*ast.Ident); ok {
+						sets[place{filepath.Dir(p), id.Name}] = true
+					}
+				}
+			}
 		}
 		for _, decl := range f.Decls {
 			holder := ""
@@ -148,13 +189,23 @@ func expectFailMarks(root string) ([]string, error) {
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if of(x.Fun, "Run") && len(x.Args) == 3 {
+					if of(x.Fun, "Run", "Test") && len(x.Args) == 3 {
+						read[x.Fun] = true
 						mark(x, holder, x.Args[1])
 					}
+				case *ast.ValueSpec:
+					var ids []ast.Expr
+					for _, id := range x.Names {
+						ids = append(ids, id)
+					}
+					bind(ids, x.Values)
+				case *ast.AssignStmt:
+					bind(x.Lhs, x.Rhs)
 				case *ast.CompositeLit:
 					if x.Type == nil || !of(x.Type, "Set") {
 						break
 					}
+					read[x.Type] = true
 					for _, el := range x.Elts {
 						kv, ok := el.(*ast.KeyValueExpr)
 						if !ok { // not a map literal, so not Go that compiles
@@ -166,13 +217,23 @@ func expectFailMarks(root string) ([]string, error) {
 						}
 						mark(kv, name, kv.Value)
 					}
+				case *ast.SelectorExpr:
+					if of(x, "Run", "Test", "Set") && !read[x] {
+						errs = append(errs, fmt.Errorf("%s: %s of the mark is named where the report does not read it: a mark is a direct call of Run or Test with its three arguments, or a case of a Set literal", pos(x), x.Sel.Name))
+					}
 				}
 				return true
 			})
 		}
-		return err
+		return nil
 	})
-	return marks, err
+	for k := range sets {
+		for _, where := range written[k] {
+			errs = append(errs, fmt.Errorf("%s: a case is written into %s, which holds a Set: the report reads the cases of the literal alone", where, k.name))
+		}
+	}
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return marks, errors.Join(append([]error{err}, errs...)...)
 }
 
 // importNames returns the names under which f imports the package whose path is suffix
