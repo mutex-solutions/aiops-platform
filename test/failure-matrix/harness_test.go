@@ -105,8 +105,12 @@ type deviation struct{ reason, problem string }
 var knownDeviations = map[string]deviation{}
 
 // selected says whether the harness runs the cells of a step: S1 and S2b (ADR-063
-// decision 20).
-func selected(since string) bool { return since == "S1" || since == "S2b" }
+// decision 20). MATRIX_STEP holds a run to the cells of the one step it names: the test
+// job runs the cells of S2b (ADR-063 decision 37), and the s1-suites job every cell.
+func selected(since string) bool {
+	only := os.Getenv("MATRIX_STEP")
+	return (since == "S1" || since == "S2b") && (only == "" || only == since)
+}
 
 // expectedToFail marks the runs of the harness that are expected to fail (ADR-063
 // decision 29), by the id of the run and with the reason: the cells of S2b, until the

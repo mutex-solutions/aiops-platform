@@ -263,6 +263,13 @@ jobs:
         # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
         # skip, when they do not run (see the plugin-check target of the Makefile).
         run: make plugin-check
+      - name: Failure matrix, the cells of S2b
+        # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
+        # race tests above are short and skip the harness, so this step runs it, held to
+        # the cells of S2b; the s1-suites job runs every cell. A cell of S2b is marked
+        # expected to fail until its stub remote plugin exists (decision 29).
+        run: |
+          MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$' ./test/failure-matrix
       - name: Tests marked expected to fail
         # ADR-063 decision 29: a commit that adds a failing test marks it as expected to
         # fail (sdk/testkit/expectfail), and the commit that makes it pass removes the

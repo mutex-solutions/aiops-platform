@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The harness runs every cell whose step is S1 or S2b, and no cell of a later step
@@ -66,32 +65,30 @@ const matrixStep = "MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMat
 // short and skip the harness, so a step of its own runs it, held to the cells of one
 // step by MATRIX_STEP. The s1-suites job still runs every cell of S1 and of S2b.
 func TestTheTestJobRunsTheCellsOfS2b(t *testing.T) {
-	expectfail.Run(t, "the cells of S2b run in the s1-suites job alone, and the harness has no MATRIX_STEP", func(t testing.TB) {
-		for step, want := range map[string][]string{"S2b": {"S2b"}, "S1": {"S1"}, "S3": nil, "": {"S1", "S2b"}} {
-			t.Setenv("MATRIX_STEP", step)
-			var got []string
-			for _, since := range []string{"S1", "S2a", "S2b", "S3", "S4a"} {
-				if selected(since) {
-					got = append(got, since)
-				}
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("with MATRIX_STEP=%q the harness runs the cells of %q, want %q", step, got, want)
+	for step, want := range map[string][]string{"S2b": {"S2b"}, "S1": {"S1"}, "S3": nil, "": {"S1", "S2b"}} {
+		t.Setenv("MATRIX_STEP", step)
+		var got []string
+		for _, since := range []string{"S1", "S2a", "S2b", "S3", "S4a"} {
+			if selected(since) {
+				got = append(got, since)
 			}
 		}
-		for file, within := range map[string][2]string{
-			"../../Makefile":                 {"\ncheck:\n", "\x00"},
-			"../../.github/workflows/ci.yml": {"\n  test:\n", "\n  s1-suites:\n"},
-		} {
-			b, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, job, _ := strings.Cut(string(b), within[0])
-			job, _, _ = strings.Cut(job, within[1])
-			if !strings.Contains(strings.ReplaceAll(job, "$$", "$"), matrixStep) {
-				t.Errorf("the test job of %s does not run %q", file, matrixStep)
-			}
+		if !slices.Equal(got, want) {
+			t.Errorf("with MATRIX_STEP=%q the harness runs the cells of %q, want %q", step, got, want)
 		}
-	})
+	}
+	for file, within := range map[string][2]string{
+		"../../Makefile":                 {"\ncheck:\n", "\x00"},
+		"../../.github/workflows/ci.yml": {"\n  test:\n", "\n  s1-suites:\n"},
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, job, _ := strings.Cut(string(b), within[0])
+		job, _, _ = strings.Cut(job, within[1])
+		if !strings.Contains(strings.ReplaceAll(job, "$$", "$"), matrixStep) {
+			t.Errorf("the test job of %s does not run %q", file, matrixStep)
+		}
+	}
 }

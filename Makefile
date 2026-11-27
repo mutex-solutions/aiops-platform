@@ -11,7 +11,8 @@ export GOFLAGS ?= -mod=readonly -tags=grpcnotrace
 # `make s1-suites` is the s1-suites job: the failure matrix, the recomposition suite, the
 # loader smoke test, the install of a pack into a running process through aiopsctl and
 # the outcomes of enable on a running process (ADR-062 decision 18), on the built test
-# binary. `make check` skips them (-short). The failure matrix runs every cell whose step
+# binary. `make check` skips them (-short) and runs the cells of S2b in a step of its own
+# (ADR-063 decision 37). Here the failure matrix runs every cell whose step
 # is S1 or S2b (ADR-063 decision 20); a cell of S2b fails until its stub remote plugin
 # exists and is marked expected to fail, which the suite reports and counts and which
 # does not fail the target (ADR-063 decision 29).
@@ -275,6 +276,11 @@ check:
 	$(KC) lines sdk/def/operations/v0/conformance 1600 provisional
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
+	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race
+	@# tests above are short and skip the harness, so this step runs it, held to the cells
+	@# of S2b; s1-suites runs every cell. A cell of S2b is marked expected to fail until
+	@# its stub remote plugin exists (decision 29).
+	MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$$' ./test/failure-matrix
 	@# ADR-063 decision 29: the report and the count of the tests that are marked expected
 	@# to fail (sdk/testkit/expectfail). Each fails on this commit and none fails the
 	@# check; one that passes fails it until its mark is removed.
