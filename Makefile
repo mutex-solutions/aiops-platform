@@ -173,7 +173,8 @@ check:
 	@# word, and every other package keeps the cap fixed at the S2a exit. At the S2b exit
 	@# each provisional cap becomes the measured count plus ten per cent, rounded up to the
 	@# next hundred, here, in ci.yml and in the ADR together. A generated file counts
-	@# against no cap and is listed apart (decision 53).
+	@# against no cap and is listed apart (decision 53), where its line names it with
+	@# generated=<pattern> as a file that a parity check writes again; no line does yet.
 	@# ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on the
 	@# commit that closes S2a plus ten per cent, rounded up to the next hundred.
 	$(KC) lines sdk/plugin 1800 provisional

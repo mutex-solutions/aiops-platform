@@ -128,7 +128,8 @@ jobs:
         # tree yet holds no line. The line of the kernel side of the protocol, of the
         # proxy plugin and of the adapter generator, 1,500 lines each, arrives with the
         # first commit of each. A generated file counts against no cap and is listed
-        # apart (decision 53).
+        # apart (decision 53), where its line names it with generated=<pattern> as a
+        # file that a parity check writes again; no line does yet.
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional

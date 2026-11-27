@@ -33,7 +33,7 @@ func main() {
 }
 
 func run(args []string) error {
-	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
+	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [generated=<pattern>]... [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
 	if len(args) == 0 {
 		return usage
 	}
@@ -74,7 +74,17 @@ func run(args []string) error {
 		if provisional {
 			subs = subs[1:]
 		}
-		return checkLines(args[1], c, provisional, subs...)
+		// generated=<pattern> names, by its base name, a file that a parity check writes
+		// again; every other argument is a subpackage directory.
+		var generated []string
+		subs = slices.DeleteFunc(slices.Clone(subs), func(a string) bool {
+			pat, ok := strings.CutPrefix(a, "generated=")
+			if ok {
+				generated = append(generated, pat)
+			}
+			return ok
+		})
+		return checkLines(args[1], c, provisional, generated, subs...)
 	case "testctor":
 		return checkTestCtor(args[1])
 	case "imports":
@@ -480,8 +490,11 @@ func checkVocab(dir, wordlist string) error {
 // it is neither counted nor refused. dirs may name more than one directory, a list of
 // paths as PATH is, each held to one package, whose lines add up under the one cap.
 // A generated file counts against no cap: it is listed and summed apart (ADR-063
-// decision 53), and a parity check holds it to its source.
-func checkLines(dirs string, limit int, provisional bool, subs ...string) error {
+// decision 53). It is a file that says it is generated (isGenerated) and whose base name
+// matches one of the patterns of generated, by which the caller names the files that a
+// parity check holds to their source. The words alone lift no cap: a file that says it
+// is generated and that no pattern names is counted, and the output says so.
+func checkLines(dirs string, limit int, provisional bool, generated []string, subs ...string) error {
 	var files []string
 	for _, dir := range filepath.SplitList(dirs) {
 		clean := filepath.Clean(dir)
@@ -510,7 +523,7 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 		}
 		files = append(files, fs...)
 	}
-	total, generated, apart := 0, 0, ""
+	total, lifted, apart := 0, 0, ""
 	for _, p := range files {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -520,12 +533,25 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 		if len(b) > 0 && b[len(b)-1] != '\n' {
 			n++
 		}
-		if isGenerated(p, b) {
+		named := false
+		for _, pat := range generated {
+			ok, err := filepath.Match(pat, filepath.Base(p))
+			if err != nil {
+				return fmt.Errorf("generated=%s: %w", pat, err)
+			}
+			named = named || ok
+		}
+		says := isGenerated(p, b)
+		if says && named {
 			apart += fmt.Sprintf("%6d %s (generated)\n", n, p)
-			generated += n
+			lifted += n
 			continue
 		}
-		fmt.Printf("%6d %s\n", n, p)
+		note := ""
+		if says {
+			note = " (says it is generated, and no parity check is named for it: counted)"
+		}
+		fmt.Printf("%6d %s%s\n", n, p, note)
 		total += n
 	}
 	kind := "cap"
@@ -534,7 +560,7 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 	}
 	fmt.Printf("%6d total (%s %d)\n", total, kind, limit)
 	if apart != "" {
-		fmt.Printf("%s%6d generated, against no cap\n", apart, generated)
+		fmt.Printf("%s%6d generated, against no cap\n", apart, lifted)
 	}
 	if total > limit {
 		return fmt.Errorf("total %d lines exceeds cap %d", total, limit)
