@@ -65,6 +65,10 @@ func Run(t testing.TB, reason string, body func(testing.TB)) {
 	}
 }
 
+// Test is a stub of the mark of a body that needs a *testing.T: it runs the body in
+// place.
+func Test(t *testing.T, reason string, body func(*testing.T)) { body(t) }
+
 // marked is the testing.TB of a body: it keeps a failure and a skip to itself, logs
 // what the body reports, and leaves everything else to the test.
 type marked struct {
