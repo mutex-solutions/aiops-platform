@@ -76,6 +76,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
@@ -100,6 +101,13 @@ type deviation struct{ reason, problem string }
 // passes is an error: remove the entry.
 var knownDeviations = map[string]deviation{}
 
+// selected says whether the harness runs the cells of a step.
+func selected(since string) bool { return since == "S1" }
+
+// expectedToFail marks the runs of the harness that are expected to fail (ADR-063
+// decision 29), by the id of the run and with the reason.
+var expectedToFail = expectfail.Set{}
+
 // cellBudget bounds the run of one (cell, fault).
 const cellBudget = 30 * time.Second
 
@@ -111,6 +119,32 @@ const (
 	colRun  = "While running"
 	colTen  = "Tenant tree"
 )
+
+var colIdx = map[string]int{colOpt: 1, colReq: 2, colLive: 3, colRun: 4, colTen: 5}
+
+// rowsOf returns the failures of the table in its order, and the one-based position of
+// each.
+func rowsOf(cells []boot.Cell) ([]string, map[string]int) {
+	var order []string
+	idx := map[string]int{}
+	for _, c := range cells {
+		if _, ok := idx[c.Failure]; !ok {
+			order = append(order, c.Failure)
+			idx[c.Failure] = len(order)
+		}
+	}
+	return order, idx
+}
+
+// runID is the id of the run of a cell with one of its faults: "<row>.<column>", the
+// one-based positions in the table, and "/<fault>" for a fault that is not "none".
+func runID(rowIdx map[string]int, c boot.Cell, fault string) string {
+	id := fmt.Sprintf("%d.%d", rowIdx[c.Failure], colIdx[c.Column])
+	if fault != "none" {
+		id += "/" + fault
+	}
+	return id
+}
 
 // failure rows by the start of their text in the table.
 var rowKeys = []struct{ key, prefix string }{
@@ -627,16 +661,7 @@ func TestFailureMatrix(t *testing.T) {
 	var mu sync.Mutex
 	active := map[string]bool{}
 	runs := make([]cellRun, len(m.Cells))
-	var rowOrder []string
-	rowIdx := map[string]int{}
-	for i := range m.Cells {
-		f := m.Cells[i].Failure
-		if _, ok := rowIdx[f]; !ok {
-			rowIdx[f] = len(rowOrder) + 1
-			rowOrder = append(rowOrder, f)
-		}
-	}
-	colIdx := map[string]int{colOpt: 1, colReq: 2, colLive: 3, colRun: 4, colTen: 5}
+	rowOrder, rowIdx := rowsOf(m.Cells)
 
 	t.Run("cells", func(t *testing.T) {
 		for i, c := range m.Cells {
@@ -654,10 +679,7 @@ func TestFailureMatrix(t *testing.T) {
 			}
 			key := rowKey(c.Failure)
 			for _, fault := range c.Fault {
-				cid := id
-				if fault != "none" {
-					cid += "/" + fault
-				}
+				cid := runID(rowIdx, c, fault)
 				name := fmt.Sprintf("%s_%s_%s", strings.ReplaceAll(cid, "/", "_"), key, strings.ReplaceAll(c.Column, " ", "_"))
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
