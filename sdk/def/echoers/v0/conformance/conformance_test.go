@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -75,6 +76,24 @@ func TestASuiteWithASkippedCaseRecordsNothing(t *testing.T) {
 	if files, err := filepath.Glob(filepath.Join(dir, "*.json")); err != nil || len(files) > 0 {
 		t.Errorf("the suite recorded %v (%v); a suite with a case that skipped records nothing", files, err)
 	}
+}
+
+// The suite revision of definition.yaml is raised when the suite gains cases inside a
+// minor (ADR-060 decision 10). Revision 2 is the five obligations and the thirteen
+// guard cases, the last four of them the guard cases of ADR-063 decision 14: a case
+// more or less is another revision.
+func TestSuiteRevision(t *testing.T) {
+	expectfail.Run(t, "definition.yaml states suite revision 1", func(t testing.TB) {
+		src, err := os.ReadFile("../definition.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := deftest.Parse(string(src))
+		if err != nil || f.Suite != 2 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 13 {
+			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 2 is 5 and 13",
+				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+		}
+	})
 }
 
 const stubEnv = "ECHOERS_CONFORMANCE_STUB"

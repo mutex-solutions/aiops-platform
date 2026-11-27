@@ -75,6 +75,7 @@ import (
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
@@ -462,11 +463,13 @@ func (x *exit) author(m *machine) authored {
 			t.Errorf("module.json names the sum %s, and the module zip of the author's directory is %s", mod.Sum, a.sum)
 		}
 		st := attestationOf(t, out, art)
-		if want := map[string]any{"version": "0.1", "suite": 1.0, "halves": []any{"obligations"}}; !jsonEqual(st.Predicate.Definitions["echoers"], want) ||
-			st.Subject != art.Digest.Encoded() || st.Name != "acme/echo@0.1.0" || !slices.Contains(st.Predicate.NotRun, "TestTwoTenants") {
-			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.1 with suite revision 1 and the obligations half, and TestTwoTenants not run",
-				st, art.Digest.Encoded())
-		}
+		expectfail.Run(t, "the attestation of a contribution to echoers names suite revision 1", func(t testing.TB) {
+			if want := map[string]any{"version": "0.1", "suite": 2.0, "halves": []any{"obligations"}}; !jsonEqual(st.Predicate.Definitions["echoers"], want) ||
+				st.Subject != art.Digest.Encoded() || st.Name != "acme/echo@0.1.0" || !slices.Contains(st.Predicate.NotRun, "TestTwoTenants") {
+				t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.1 with suite revision 2 and the obligations half, and TestTwoTenants not run",
+					st, art.Digest.Encoded())
+			}
+		})
 		a.spec = strings.TrimSpace(m.must(a.dir, "aiopsctl", "plugin", "push", x.reg+"/acme/echo", "--out", out).out)
 		if a.spec != "oci://"+x.reg+"/acme/echo@"+a.digest {
 			t.Errorf("plugin push printed %q; want the spec by digest of %s", a.spec, a.digest)
