@@ -14,7 +14,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -107,55 +106,53 @@ func names(deps []kernel.Dep) []string {
 // defined value, so it resolves the consumer-bound key that the binding map gives that
 // entry. A value built on another entry is refused that key.
 func TestFromManifestBuildsTheValueOfAManifest(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		defined, m := proxy(), remoteManifest()
-		type seen struct {
-			id, fixed, registry, called string
-			tree                        any
-		}
-		got := make(chan seen, 2)
-		apply := func(c *kernel.Context, m plugin.Manifest, cfg *plugin.ManifestConfig) error {
-			told.On(c, "late", func(context.Context, int) (any, error) { return nil, nil })
-			got <- seen{m.ID, fixed.Of(c), registry.Of(c), called.Of(c), cfg.Tree()}
-			return nil
-		}
-		p, err := plugin.FromManifest(defined, m, set(), apply)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.ID != "acme/echo" {
-			t.Errorf("the value has the id %q, want the manifest's", p.ID)
-		}
-		if got, want := names(p.Inject), []string{"need test.fixed", "need test.registry", "need test.called", "want test.wanted"}; !slices.Equal(got, want) {
-			t.Errorf("Inject is %q, want %q", got, want)
-		}
-		if len(p.Provides) != 0 || len(p.Hooks) != 1 || p.Hooks[0].Hook() != "test/told" || p.Hooks[0].Stage() != "late" {
-			t.Errorf("Provides %v, Hooks %v", p.Provides, p.Hooks)
-		}
-		if len(defined.Inject) != 1 || len(defined.Hooks) != 0 || defined.ID != "aiops/remote" {
-			t.Errorf("FromManifest changed the defined value: %+v", defined)
-		}
+	defined, m := proxy(), remoteManifest()
+	type seen struct {
+		id, fixed, registry, called string
+		tree                        any
+	}
+	got := make(chan seen, 2)
+	apply := func(c *kernel.Context, m plugin.Manifest, cfg *plugin.ManifestConfig) error {
+		told.On(c, "late", func(context.Context, int) (any, error) { return nil, nil })
+		got <- seen{m.ID, fixed.Of(c), registry.Of(c), called.Of(c), cfg.Tree()}
+		return nil
+	}
+	p, err := plugin.FromManifest(defined, m, set(), apply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != "acme/echo" {
+		t.Errorf("the value has the id %q, want the manifest's", p.ID)
+	}
+	if got, want := names(p.Inject), []string{"need test.fixed", "need test.registry", "need test.called", "want test.wanted"}; !slices.Equal(got, want) {
+		t.Errorf("Inject is %q, want %q", got, want)
+	}
+	if len(p.Provides) != 0 || len(p.Hooks) != 1 || p.Hooks[0].Hook() != "test/told" || p.Hooks[0].Stage() != "late" {
+		t.Errorf("Provides %v, Hooks %v", p.Provides, p.Hooks)
+	}
+	if len(defined.Inject) != 1 || len(defined.Hooks) != 0 || defined.ID != "aiops/remote" {
+		t.Errorf("FromManifest changed the defined value: %+v", defined)
+	}
 
-		r := boundRoot(t, defined)
-		f := r.Plugin(p, map[string]any{"reply": "hi"})
-		if s, err := await(t, f); s != kernel.Active {
-			t.Fatalf("the value is %s: %v", s, err)
-		}
-		want := seen{"acme/echo", "fixed", "registry", "called", map[string]any{"reply": "hi"}}
-		if g := <-got; g.id != want.id || g.fixed != want.fixed || g.registry != want.registry || g.called != want.called ||
-			len(g.tree.(map[string]any)) != 1 || g.tree.(map[string]any)["reply"] != "hi" {
-			t.Errorf("apply saw %+v, want %+v", g, want)
-		}
+	r := boundRoot(t, defined)
+	f := r.Plugin(p, map[string]any{"reply": "hi"})
+	if s, err := await(t, f); s != kernel.Active {
+		t.Fatalf("the value is %s: %v", s, err)
+	}
+	want := seen{"acme/echo", "fixed", "registry", "called", map[string]any{"reply": "hi"}}
+	if g := <-got; g.id != want.id || g.fixed != want.fixed || g.registry != want.registry || g.called != want.called ||
+		len(g.tree.(map[string]any)) != 1 || g.tree.(map[string]any)["reply"] != "hi" {
+		t.Errorf("apply saw %+v, want %+v", g, want)
+	}
 
-		// The same manifest on a value that is not a copy of the entry the bindings name.
-		other, err := plugin.FromManifest(kernel.Define(kernel.Plugin{ID: "acme/own", Inject: defined.Inject}), m, set(), apply)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if s, err := await(t, r.Plugin(other, nil)); s != kernel.Failed || !errors.Is(err, kernel.ErrBinding) {
-			t.Errorf("a value of another entry is %s: %v", s, err)
-		}
-	})
+	// The same manifest on a value that is not a copy of the entry the bindings name.
+	other, err := plugin.FromManifest(kernel.Define(kernel.Plugin{ID: "acme/own", Inject: defined.Inject}), m, set(), apply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := await(t, r.Plugin(other, nil)); s != kernel.Failed || !errors.Is(err, kernel.ErrBinding) {
+		t.Errorf("a value of another entry is %s: %v", s, err)
+	}
 }
 
 // FromManifest builds no value from a manifest that declares what is outside the
@@ -164,119 +161,113 @@ func TestFromManifestBuildsTheValueOfAManifest(t *testing.T) {
 // lists it, a hook that is not marked remote or is sealed, and a manifest of no remote
 // runtime (ADR-063 decisions 10 and 28; ADR-048 decision 39).
 func TestFromManifestRefusesWhatIsOutsideTheContributionSet(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		apply := func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { return nil }
-		wide := set()
-		wide.Registries = append(wide.Registries, guarded)
-		wide.Callbacks = append(wide.Callbacks, kernel.Need(guarded), kernel.Need(signed), kernel.Need(fixed))
-		wide.Hooks = append(wide.Hooks, shut.Use(kernel.DefaultStage))
-		for name, c := range map[string]struct {
-			edit func(m *plugin.Manifest)
-			want string
-		}{
-			"a provides entry": {func(m *plugin.Manifest) { m.Provides = []plugin.KeyRef{{Key: "test.called"}} }, "provides test.called major 0: a remote plugin provides no key"},
-			"an unmarked registry": {func(m *plugin.Manifest) { m.Registers = append(m.Registers, plugin.KeyRef{Key: "test.called"}) },
-				"registers test.called major 0: no registry marked contrib"},
-			"another major of a registry": {func(m *plugin.Manifest) { m.Registers[0].Major = 1 }, "registers test.registry major 1: no registry marked contrib"},
-			"a bound registry": {func(m *plugin.Manifest) { m.Registers = append(m.Registers, plugin.KeyRef{Key: "test.guarded"}) },
-				"registers test.guarded major 0: the key is consumer-bound or signed"},
-			"a key that is no callback": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "logger", As: "need"}) },
-				"uses logger major 0 as need: no key of a definition marked callback"},
-			"the fixed need of the code": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "test.fixed", As: "need"}) },
-				"uses test.fixed major 0: the key is consumer-bound or signed, and a manifest takes no key through the bindings of aiops/remote"},
-			"a bound key of a callback definition": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "test.guarded", As: "need"}) },
-				"uses test.guarded major 0: the key is consumer-bound or signed"},
-			"a signed key": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "test.signed", As: "need"}) },
-				"uses test.signed major 0: the key is consumer-bound or signed"},
-			"an as that is neither": {func(m *plugin.Manifest) { m.Uses[0].As = "wish" }, "uses test.called major 0 as wish"},
-			"a hook that is not marked remote": {func(m *plugin.Manifest) {
-				m.Hooks = append(m.Hooks, plugin.HookRef{Hook: "loader/volatile-update", Stage: "default"})
-			},
-				"hooks loader/volatile-update at stage default: no hook marked remote"},
-			"a stage the hook does not have": {func(m *plugin.Manifest) { m.Hooks[0].Stage = "never" }, "hooks test/told at stage never"},
-			"a sealed hook": {func(m *plugin.Manifest) {
-				m.Hooks = append(m.Hooks, plugin.HookRef{Hook: "test/shut", Stage: "default"})
-			},
-				"hooks test/shut: the hook is sealed"},
-			"an in-process manifest":       {func(m *plugin.Manifest) { m.Runtimes = []string{"inproc"} }, "runtimes [inproc] does not hold remote"},
-			"a keyword no validator reads": {func(m *plugin.Manifest) { m.ConfigSchema["oneOf"] = []any{} }, `configSchema: keyword "oneOf"`},
-			"a schema that is no JSON":     {func(m *plugin.Manifest) { m.ConfigSchema["minimum"] = math.NaN() }, "configSchema: "},
-		} {
-			m := remoteManifest()
-			c.edit(&m)
-			p, err := plugin.FromManifest(proxy(), m, wide, apply)
-			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "plugin.FromManifest acme/echo: ") {
-				t.Errorf("%s: %v, want %q", name, err, c.want)
-			}
-			if p.ID != "" || p.Apply != nil || p.Decode != nil || len(p.Inject) != 0 {
-				t.Errorf("%s: a refused manifest gave the value %+v", name, p)
-			}
-		}
-		if _, err := plugin.FromManifest(proxy(), remoteManifest(), set(), nil); err == nil || !strings.Contains(err.Error(), "no apply") {
-			t.Errorf("no apply: %v", err)
-		}
-		// Every refusal is reported at once.
+	apply := func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { return nil }
+	wide := set()
+	wide.Registries = append(wide.Registries, guarded)
+	wide.Callbacks = append(wide.Callbacks, kernel.Need(guarded), kernel.Need(signed), kernel.Need(fixed))
+	wide.Hooks = append(wide.Hooks, shut.Use(kernel.DefaultStage))
+	for name, c := range map[string]struct {
+		edit func(m *plugin.Manifest)
+		want string
+	}{
+		"a provides entry": {func(m *plugin.Manifest) { m.Provides = []plugin.KeyRef{{Key: "test.called"}} }, "provides test.called major 0: a remote plugin provides no key"},
+		"an unmarked registry": {func(m *plugin.Manifest) { m.Registers = append(m.Registers, plugin.KeyRef{Key: "test.called"}) },
+			"registers test.called major 0: no registry marked contrib"},
+		"another major of a registry": {func(m *plugin.Manifest) { m.Registers[0].Major = 1 }, "registers test.registry major 1: no registry marked contrib"},
+		"a bound registry": {func(m *plugin.Manifest) { m.Registers = append(m.Registers, plugin.KeyRef{Key: "test.guarded"}) },
+			"registers test.guarded major 0: the key is consumer-bound or signed"},
+		"a key that is no callback": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "logger", As: "need"}) },
+			"uses logger major 0 as need: no key of a definition marked callback"},
+		"the fixed need of the code": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "test.fixed", As: "need"}) },
+			"uses test.fixed major 0: the key is consumer-bound or signed, and a manifest takes no key through the bindings of aiops/remote"},
+		"a bound key of a callback definition": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "test.guarded", As: "need"}) },
+			"uses test.guarded major 0: the key is consumer-bound or signed"},
+		"a signed key": {func(m *plugin.Manifest) { m.Uses = append(m.Uses, plugin.Use{Key: "test.signed", As: "need"}) },
+			"uses test.signed major 0: the key is consumer-bound or signed"},
+		"an as that is neither": {func(m *plugin.Manifest) { m.Uses[0].As = "wish" }, "uses test.called major 0 as wish"},
+		"a hook that is not marked remote": {func(m *plugin.Manifest) {
+			m.Hooks = append(m.Hooks, plugin.HookRef{Hook: "loader/volatile-update", Stage: "default"})
+		},
+			"hooks loader/volatile-update at stage default: no hook marked remote"},
+		"a stage the hook does not have": {func(m *plugin.Manifest) { m.Hooks[0].Stage = "never" }, "hooks test/told at stage never"},
+		"a sealed hook": {func(m *plugin.Manifest) {
+			m.Hooks = append(m.Hooks, plugin.HookRef{Hook: "test/shut", Stage: "default"})
+		},
+			"hooks test/shut: the hook is sealed"},
+		"an in-process manifest":       {func(m *plugin.Manifest) { m.Runtimes = []string{"inproc"} }, "runtimes [inproc] does not hold remote"},
+		"a keyword no validator reads": {func(m *plugin.Manifest) { m.ConfigSchema["oneOf"] = []any{} }, `configSchema: keyword "oneOf"`},
+		"a schema that is no JSON":     {func(m *plugin.Manifest) { m.ConfigSchema["minimum"] = math.NaN() }, "configSchema: "},
+	} {
 		m := remoteManifest()
-		m.Provides, m.Runtimes = []plugin.KeyRef{{Key: "k"}}, nil
-		if _, err := plugin.FromManifest(proxy(), m, set(), apply); err == nil || !strings.Contains(err.Error(), "provides k") || !strings.Contains(err.Error(), "does not hold remote") {
-			t.Errorf("two refusals: %v", err)
+		c.edit(&m)
+		p, err := plugin.FromManifest(proxy(), m, wide, apply)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "plugin.FromManifest acme/echo: ") {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
-	})
+		if p.ID != "" || p.Apply != nil || p.Decode != nil || len(p.Inject) != 0 {
+			t.Errorf("%s: a refused manifest gave the value %+v", name, p)
+		}
+	}
+	if _, err := plugin.FromManifest(proxy(), remoteManifest(), set(), nil); err == nil || !strings.Contains(err.Error(), "no apply") {
+		t.Errorf("no apply: %v", err)
+	}
+	// Every refusal is reported at once.
+	m := remoteManifest()
+	m.Provides, m.Runtimes = []plugin.KeyRef{{Key: "k"}}, nil
+	if _, err := plugin.FromManifest(proxy(), m, set(), apply); err == nil || !strings.Contains(err.Error(), "provides k") || !strings.Contains(err.Error(), "does not hold remote") {
+		t.Errorf("two refusals: %v", err)
+	}
 }
 
 // A manifest with no configSchema, no uses and no hooks is the least one: the value
 // has the fixed needs alone, and any config tree is valid.
 func TestFromManifestOfTheLeastManifest(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		trees := make(chan any, 1)
-		p, err := plugin.FromManifest(proxy(), plugin.Manifest{ID: "acme/least", Runtimes: []string{"inproc", "remote"}}, plugin.ContributionSet{},
-			func(_ *kernel.Context, _ plugin.Manifest, cfg *plugin.ManifestConfig) error {
-				trees <- cfg.Tree()
-				return nil
-			})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := names(p.Inject); !slices.Equal(got, []string{"need test.fixed"}) || len(p.Hooks) != 0 {
-			t.Errorf("Inject %q, Hooks %v", got, p.Hooks)
-		}
-		// The test kernel has no binding map, so the fixed need resolves for any entry.
-		r := kerneltest.New(t)
-		kerneltest.Mount(r, provider(fixed, "fixed"))
-		if s, err := await(t, r.Plugin(p, nil)); s != kernel.Active {
-			t.Fatalf("the value is %s: %v", s, err)
-		}
-		if tree, ok := (<-trees).(map[string]any); !ok || len(tree) != 0 {
-			t.Errorf("an absent config is not an empty map")
-		}
-		var zero plugin.ManifestConfig
-		if zero.Tree() != nil || zero.Changed() != nil {
-			t.Error("the zero ManifestConfig holds a tree or a wake")
-		}
-	})
+	trees := make(chan any, 1)
+	p, err := plugin.FromManifest(proxy(), plugin.Manifest{ID: "acme/least", Runtimes: []string{"inproc", "remote"}}, plugin.ContributionSet{},
+		func(_ *kernel.Context, _ plugin.Manifest, cfg *plugin.ManifestConfig) error {
+			trees <- cfg.Tree()
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(p.Inject); !slices.Equal(got, []string{"need test.fixed"}) || len(p.Hooks) != 0 {
+		t.Errorf("Inject %q, Hooks %v", got, p.Hooks)
+	}
+	// The test kernel has no binding map, so the fixed need resolves for any entry.
+	r := kerneltest.New(t)
+	kerneltest.Mount(r, provider(fixed, "fixed"))
+	if s, err := await(t, r.Plugin(p, nil)); s != kernel.Active {
+		t.Fatalf("the value is %s: %v", s, err)
+	}
+	if tree, ok := (<-trees).(map[string]any); !ok || len(tree) != 0 {
+		t.Errorf("an absent config is not an empty map")
+	}
+	var zero plugin.ManifestConfig
+	if zero.Tree() != nil || zero.Changed() != nil {
+		t.Error("the zero ManifestConfig holds a tree or a wake")
+	}
 }
 
 // The row's config is checked against the configSchema of the manifest: a tree that
 // breaks it fails the row before apply runs.
 func TestFromManifestChecksTheConfigAgainstTheSchema(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		defined := proxy()
-		applied := 0
-		p, err := plugin.FromManifest(defined, remoteManifest(), set(), func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { applied++; return nil })
-		if err != nil {
-			t.Fatal(err)
+	defined := proxy()
+	applied := 0
+	p, err := plugin.FromManifest(defined, remoteManifest(), set(), func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { applied++; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := boundRoot(t, defined)
+	for _, tree := range []map[string]any{{"reply": int64(1)}, {"limit": int64(0)}, {"unknown": "x"}} {
+		s, err := await(t, r.Plugin(p, tree))
+		if s != kernel.Failed || err == nil || !strings.Contains(err.Error(), "invalid config: config.") {
+			t.Errorf("%v: the row is %s: %v", tree, s, err)
 		}
-		r := boundRoot(t, defined)
-		for _, tree := range []map[string]any{{"reply": int64(1)}, {"limit": int64(0)}, {"unknown": "x"}} {
-			s, err := await(t, r.Plugin(p, tree))
-			if s != kernel.Failed || err == nil || !strings.Contains(err.Error(), "invalid config: config.") {
-				t.Errorf("%v: the row is %s: %v", tree, s, err)
-			}
-		}
-		if applied != 0 {
-			t.Errorf("apply ran %d times on an invalid config", applied)
-		}
-	})
+	}
+	if applied != 0 {
+		t.Errorf("apply ran %d times on an invalid config", applied)
+	}
 }
 
 // running mounts the value of remoteManifest with tree and returns its fiber, the
@@ -319,95 +310,89 @@ func woken(c *plugin.ManifestConfig) bool {
 // return, and leave one wake. A config that the schema refuses commits nothing (ADR-034
 // decision 21 and case 13 of its S2b part).
 func TestFromManifestHandsACommitToTheRunningActivation(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		f, cfg, applies := runningManifest(t, map[string]any{"reply": "one"})
-		if woken(cfg) {
-			t.Fatal("a wake before any commit")
+	f, cfg, applies := runningManifest(t, map[string]any{"reply": "one"})
+	if woken(cfg) {
+		t.Fatal("a wake before any commit")
+	}
+	for _, reply := range []string{"two", "three", "four"} {
+		if err := f.Commit(t.Context(), map[string]any{"reply": reply, "limit": int64(7)}); err != nil {
+			t.Fatal(err)
 		}
-		for _, reply := range []string{"two", "three", "four"} {
-			if err := f.Commit(t.Context(), map[string]any{"reply": reply, "limit": int64(7)}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		tree := cfg.Tree().(map[string]any)
-		if tree["reply"] != "four" || tree["limit"] != int64(7) || len(tree) != 2 {
-			t.Errorf("after the commits the activation reads %v", tree)
-		}
-		if !woken(cfg) || woken(cfg) {
-			t.Error("three commits with no reader leave one wake, and one only")
-		}
-		if err := f.Commit(t.Context(), map[string]any{"reply": int64(5)}); err == nil || !strings.Contains(err.Error(), "invalid config") {
-			t.Errorf("a commit of an invalid config: %v", err)
-		}
-		if cfg.Tree().(map[string]any)["reply"] != "four" || woken(cfg) {
-			t.Errorf("a refused commit changed the config to %v or left a wake", cfg.Tree())
-		}
-		if n := applies(); n != 1 {
-			t.Errorf("apply ran %d times: a commit in place restarts nothing", n)
-		}
-		if s, _ := f.State(t.Context()); s != kernel.Active {
-			t.Errorf("the row is %s", s)
-		}
-	})
+	}
+	tree := cfg.Tree().(map[string]any)
+	if tree["reply"] != "four" || tree["limit"] != int64(7) || len(tree) != 2 {
+		t.Errorf("after the commits the activation reads %v", tree)
+	}
+	if !woken(cfg) || woken(cfg) {
+		t.Error("three commits with no reader leave one wake, and one only")
+	}
+	if err := f.Commit(t.Context(), map[string]any{"reply": int64(5)}); err == nil || !strings.Contains(err.Error(), "invalid config") {
+		t.Errorf("a commit of an invalid config: %v", err)
+	}
+	if cfg.Tree().(map[string]any)["reply"] != "four" || woken(cfg) {
+		t.Errorf("a refused commit changed the config to %v or left a wake", cfg.Tree())
+	}
+	if n := applies(); n != 1 {
+		t.Errorf("apply ran %d times: a commit in place restarts nothing", n)
+	}
+	if s, _ := f.State(t.Context()); s != kernel.Active {
+		t.Errorf("the row is %s", s)
+	}
 }
 
 // The hand-off runs beside the goroutine that forwards the config: each read returns
 // the tree of one commit, none goes back to an older one, and the reader ends on the
 // last (run under -race).
 func TestFromManifestHandOffRunsBesideReads(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		const commits = 200
-		f, cfg, _ := runningManifest(t, map[string]any{"limit": int64(1)})
-		stop, last := make(chan struct{}), make(chan int64, 1)
-		go func() {
-			var seen int64
-			for {
-				if n := cfg.Tree().(map[string]any)["limit"].(int64); n < seen {
-					t.Errorf("a read returned %d after %d", n, seen)
-				} else {
-					seen = n
-				}
-				select {
-				case <-cfg.Changed():
-				case <-stop:
-					last <- cfg.Tree().(map[string]any)["limit"].(int64)
-					return
-				}
+	const commits = 200
+	f, cfg, _ := runningManifest(t, map[string]any{"limit": int64(1)})
+	stop, last := make(chan struct{}), make(chan int64, 1)
+	go func() {
+		var seen int64
+		for {
+			if n := cfg.Tree().(map[string]any)["limit"].(int64); n < seen {
+				t.Errorf("a read returned %d after %d", n, seen)
+			} else {
+				seen = n
 			}
-		}()
-		for i := int64(2); i <= commits; i++ {
-			if err := f.Commit(t.Context(), map[string]any{"limit": i}); err != nil {
-				t.Fatal(err)
+			select {
+			case <-cfg.Changed():
+			case <-stop:
+				last <- cfg.Tree().(map[string]any)["limit"].(int64)
+				return
 			}
 		}
-		close(stop)
-		if n := <-last; n != commits {
-			t.Fatalf("the reader ends on %d after %d commits", n, commits)
+	}()
+	for i := int64(2); i <= commits; i++ {
+		if err := f.Commit(t.Context(), map[string]any{"limit": i}); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
+	close(stop)
+	if n := <-last; n != commits {
+		t.Fatalf("the reader ends on %d after %d commits", n, commits)
+	}
 }
 
 // Generate reads the declarations of a FromManifest value as it reads any value, so
 // what reads a plugin's declarations as data reads those of a manifest's row.
 func TestGenerateReadsAFromManifestValue(t *testing.T) {
-	expectfail.Test(t, "plugin.FromManifest is declared and builds nothing", func(t *testing.T) {
-		p, err := plugin.FromManifest(proxy(), remoteManifest(), set(), func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { return nil })
-		if err != nil {
-			t.Fatal(err)
-		}
-		g, err := plugin.Generate(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var uses []string
-		for _, u := range g.Uses {
-			uses = append(uses, u.As+" "+u.Key)
-		}
-		if want := []string{"need test.called", "need test.fixed", "need test.registry", "want test.wanted"}; !slices.Equal(uses, want) {
-			t.Errorf("uses %q, want %q", uses, want)
-		}
-		if len(g.Hooks) != 1 || g.Hooks[0] != (plugin.HookRef{Hook: "test/told", Stage: "late"}) || len(g.Provides) != 0 {
-			t.Errorf("hooks %v, provides %v", g.Hooks, g.Provides)
-		}
-	})
+	p, err := plugin.FromManifest(proxy(), remoteManifest(), set(), func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := plugin.Generate(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uses []string
+	for _, u := range g.Uses {
+		uses = append(uses, u.As+" "+u.Key)
+	}
+	if want := []string{"need test.called", "need test.fixed", "need test.registry", "want test.wanted"}; !slices.Equal(uses, want) {
+		t.Errorf("uses %q, want %q", uses, want)
+	}
+	if len(g.Hooks) != 1 || g.Hooks[0] != (plugin.HookRef{Hook: "test/told", Stage: "late"}) || len(g.Provides) != 0 {
+		t.Errorf("hooks %v, provides %v", g.Hooks, g.Provides)
+	}
 }

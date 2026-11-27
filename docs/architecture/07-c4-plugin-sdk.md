@@ -233,7 +233,7 @@ type Spec[C any] struct {
 }
 
 func Define[C any](s Spec[C]) kernel.Plugin // JSON Schema 2020-12 from C behind a validator interface; Volatile[T] fields
-func FromManifest(defined kernel.Plugin, m Manifest, apply func(*kernel.Context, Manifest, any) error) kernel.Plugin // declarations as data (section 5); a copy of defined, the value that has the entry, with a hand-off (ADR-034 decision 21)
+func FromManifest(defined kernel.Plugin, m Manifest, set ContributionSet, apply func(*kernel.Context, Manifest, *ManifestConfig) error) (kernel.Plugin, error) // declarations as data (section 5); a copy of defined, the value that has the entry, with a hand-off (ADR-034 decision 21); set holds, as Go values, the registries, callback keys and remote hooks that a manifest may name, and a manifest outside it gives an error and no value
 ```
 
 | Id | Name | Technology | Responsibility |

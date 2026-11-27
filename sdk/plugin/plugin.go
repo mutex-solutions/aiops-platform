@@ -13,6 +13,9 @@
 //
 // Generate reads the generated half of the plugin's manifest from that value
 // without running Apply, and Manifest is manifest schema 1.0 as Go data (ADR-048).
+// FromManifest goes the other way for a remote plugin: it builds the kernel.Plugin of
+// a manifest on the defined value of the plugin whose code runs it (ADR-063 decision
+// 10).
 //
 // The package imports the standard library and sdk/kernel only, so the require
 // list of the SDK module stays the one 00-decisions.md:262 allows.
