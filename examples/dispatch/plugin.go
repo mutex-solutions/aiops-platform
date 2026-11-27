@@ -13,14 +13,17 @@
 // flight, a breaker, a lease on the row's fiber and a deadline, whose limits are the
 // Config. A call that the cap or the open breaker withholds is not made and answers the
 // fallback its definition fixes; a breaker that opens or closes is in the log, the
-// timeline of 07-c4-plugin-sdk.md:1200 until a later step has one. The one tenant is
-// default, so the key of a guard is the row: the context that registered a name, the
-// one identity of a fiber that a registry holds.
+// timeline of 07-c4-plugin-sdk.md:1200 until a later step has one. A contribution that
+// panics fails its call, with an error and no panic for the caller. Only the trial call
+// of an open breaker closes it: a call that was admitted before the breaker opened says
+// nothing of the row since. The one tenant is default, so the key of a guard is the row:
+// the context that registered a name, the one identity of a fiber that a registry holds.
 package dispatch
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -104,15 +107,17 @@ type guard struct {
 	mu     sync.Mutex
 	failed int       // the calls that failed in a row
 	until  time.Time // with the breaker open: when it lets the next trial through
+	opened int       // how often the breaker opened: what a call was admitted under
 }
 
-// admit takes a place for one call. At the cap, and while the breaker is open, it
-// takes none and reports false; an open breaker admits one call as a trial each rest.
-func (g *guard) admit(cfg *Config) bool {
+// admit takes a place for one call and reports how often the breaker had opened then,
+// which settle takes back. At the cap, and while the breaker is open, it takes no place
+// and reports false; an open breaker admits one call as a trial each rest.
+func (g *guard) admit(cfg *Config) (opened int, ok bool) {
 	select {
 	case g.places <- struct{}{}:
 	default:
-		return false
+		return 0, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -120,18 +125,24 @@ func (g *guard) admit(cfg *Config) bool {
 		now := time.Now()
 		if now.Before(g.until) {
 			<-g.places
-			return false
+			return 0, false
 		}
 		g.until = now.Add(cfg.Rest)
 	}
-	return true
+	return g.opened, true
 }
 
-// settle counts the outcome of a call that was made. It reports whether this failure
-// opened the breaker and whether this success closed it.
-func (g *guard) settle(cfg *Config, failed bool) (opened, closed bool) {
+// settle counts the outcome of a call that was made, admitted when the breaker had
+// opened admitted times. The breaker has opened since for a call from before: its
+// outcome says nothing of the row as it is now and is not counted, so only a trial
+// closes the breaker. settle reports whether this failure opened the breaker and
+// whether this success closed it.
+func (g *guard) settle(cfg *Config, admitted int, failed bool) (opened, closed bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if admitted != g.opened {
+		return false, false
+	}
 	if !failed {
 		closed, g.failed = g.failed >= cfg.BreakAfter, 0
 		return false, closed
@@ -139,7 +150,11 @@ func (g *guard) settle(cfg *Config, failed bool) (opened, closed bool) {
 	if g.failed++; g.failed >= cfg.BreakAfter {
 		g.until = time.Now().Add(cfg.Rest)
 	}
-	return g.failed == cfg.BreakAfter, false
+	if g.failed == cfg.BreakAfter {
+		g.opened++
+		return true, false
+	}
+	return false, false
 }
 
 // register adds impl under name as an effect of c's fiber, which removes it when that
@@ -201,7 +216,8 @@ func (t *table[C]) call(ctx context.Context, name, fallback string, fn func(cont
 	if r == nil {
 		return "", t.errUnknown
 	}
-	if !r.g.admit(t.cfg) {
+	admitted, ok := r.g.admit(t.cfg)
+	if !ok {
 		return fallback, nil
 	}
 	defer func() { <-r.g.places }()
@@ -212,17 +228,29 @@ func (t *table[C]) call(ctx context.Context, name, fallback string, fn func(cont
 	defer done()
 	within, cancel := context.WithTimeout(ctx, t.cfg.Deadline)
 	defer cancel()
-	out, err := fn(within, r.impl)
+	out, err := contained(name, func() (string, error) { return fn(within, r.impl) })
 	if err != nil && ctx.Err() != nil {
 		return out, err // the caller's own context ended: the call says nothing of the row
 	}
-	switch opened, closed := r.g.settle(t.cfg, err != nil); {
+	switch opened, closed := r.g.settle(t.cfg, admitted, err != nil); {
 	case opened:
 		t.log.Warn("the breaker of a row opened: its calls answer the fallback until a trial call succeeds", "name", name, "error", err)
 	case closed:
 		t.log.Info("the breaker of a row closed: a trial call succeeded", "name", name)
 	}
 	return out, err
+}
+
+// contained runs the call of the contribution registered under name. A panic of the
+// contribution ends there: it is the error of the call, which fails the row as any
+// error does.
+func contained(name string, call func() (string, error)) (out string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			out, err = "", fmt.Errorf("the contribution %q panicked: %v", name, p)
+		}
+	}()
+	return call()
 }
 
 func (t *table[C]) names() []string {

@@ -5,11 +5,13 @@
 // definition, records every call and keeps every registered echoer readable. Its guard
 // has fixed limits, per row: a call may take one second, four calls may be in flight,
 // and three failed calls in a row open the breaker, which lets a trial call through
-// each 100 ms. It imports the standard library, sdk/kernel and its definition only.
+// each 100 ms. A contribution that panics fails its call with an error. It imports the
+// standard library, sdk/kernel and its definition only.
 package fake
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -200,7 +202,16 @@ func (a *activation) Echo(ctx context.Context, name, msg string) (string, error)
 	defer done()
 	within, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	out, err := r.e.Echo(within, msg)
+	// A panic of the contribution ends here, as the error of the call: the place of the
+	// call is given back and the row has failed.
+	out, err := func() (out string, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				out, err = "", fmt.Errorf("the contribution %q panicked: %v", name, p)
+			}
+		}()
+		return r.e.Echo(within, msg)
+	}()
 	a.settle(r.g, err == nil, err != nil && ctx.Err() == nil)
 	return out, err
 }
