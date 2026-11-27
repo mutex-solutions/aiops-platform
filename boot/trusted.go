@@ -141,7 +141,9 @@ func lockDigests(home fs.FS, profile string) []LockDigest {
 // and a warning on each enabled row whose plugin declares credential: broader
 // (08-profiles-roadmap-adrs.md:391). A file that cannot be read denies what it vouches
 // for: every Go module for trust.yaml and the records of the distribution, the rows of
-// an artifact for its lock entry, kept files and record.
+// an artifact for its lock entry, kept files and record. The module table it returns
+// in GateInput.Mods is mods and the entry of each locked remote plugin of the
+// composition (ADR-063 decision 12); mods itself is not changed.
 func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Distribution, rel *Release, tie map[string]Tie) (GateInput, []string) {
 	in := GateInput{Entry: EntryBoot, Mods: mods, Bindings: d.Bindings(), Dist: &d, Tie: tie, Artifacts: map[string]Artifact{}}
 	trust, err := ReadTrust(home)
@@ -246,7 +248,37 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 			}
 		}
 	}
+	// A locked remote plugin is no plugin of the module table. Where the table holds the
+	// proxy plugin, whose code runs it, the gate and the graph read its entry from the
+	// manifest that install kept, placed as an entry of the table is, with Runs set
+	// (ADR-063 decisions 12 and 41).
+	if _, proxy := mods[RemoteID]; proxy {
+		in.Mods = maps.Clone(mods)
+		for id, a := range in.Artifacts {
+			man, err := remoteCode(id, a, lock)
+			if _, held := mods[id]; err == nil && !held {
+				e := man.Entry()
+				e.Runs = RemoteID
+				in.Mods[id] = d.place(ModuleTable{id: e})[id]
+			}
+		}
+	}
 	return in, lines
+}
+
+// remoteCode returns the manifest that install kept of the remote code that lock holds
+// under id, read as the gate reads it, or why a is none: its lock entry, kept files or
+// record do not read, or what is kept is not remote code of that id (ADR-063 decision
+// 12).
+func remoteCode(id string, a Artifact, lock []LockEntry) (Manifest, error) {
+	if a.Err != nil {
+		return Manifest{}, a.Err
+	}
+	man, err := ReadManifest("plugin.yaml of "+id, a.Kept.Manifest, ManifestLenient)
+	if err == nil && (man.ID != id || !slices.Contains(man.Runtimes, "remote") || !slices.ContainsFunc(lock, func(e LockEntry) bool { return e.ID == id })) {
+		err = fmt.Errorf("plugins.lock locks no remote code of %s", id)
+	}
+	return man, err
 }
 
 // installedArtifact reads one installed artifact: the digest that plugins.lock names,

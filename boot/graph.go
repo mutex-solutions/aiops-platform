@@ -124,9 +124,11 @@ func (b *builder) byKey(id string) bool {
 // and the kernel its four built-ins, so no row provides them and none waits for
 // them. A manifest lists them in needs all the same (the loader needs profileContext
 // and catalog, readiness needs logger). A row whose config holds a reference needs
-// configRefsReady, which config-refs provides (refsInject).
+// configRefsReady, which config-refs provides (refsInject). A row of a locked remote
+// plugin also waits for what the code that runs it needs (ModuleEntry.Runs).
 func (b *builder) needs(id string) []string {
-	return withoutRoot(union(b.mods[b.rows[id].Plugin].Needs, refsInject(b.rows[id])))
+	e := b.mods[b.rows[id].Plugin]
+	return withoutRoot(union(e.Needs, b.mods[e.Runs].Needs, refsInject(b.rows[id])))
 }
 
 // realm returns the realm of a key at a row.

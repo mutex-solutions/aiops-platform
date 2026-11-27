@@ -405,7 +405,8 @@ func (r *run) run(ctx context.Context) int {
 	committed := a.Admitted
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
-		signed: signed, release: o.Release, tie: tie, committed: committed, known: map[Digest]Composition{}, commits: make(chan struct{}, 1)}
+		signed: signed, release: o.Release, tie: tie, committed: committed, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
+		build: o.Registry.Remote}
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
 	cfg, err := r.kernelConfig(cat, dist)
@@ -440,7 +441,7 @@ func (r *run) run(ctx context.Context) int {
 			signalled <- false
 		}
 	}()
-	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins, nil))
+	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins, pc.remote))
 	root.Plugin(r.auditPlugin(), nil)
 	r.pc, r.loader = pc, loader
 
@@ -755,7 +756,8 @@ func (r *run) loop(ctx context.Context) int {
 			r.pc.mu.Lock()
 			c := r.pc.committed
 			r.pc.mu.Unlock()
-			g, _, _ := BuildGraph(WithLoader(c), r.pc.mods, r.pc.dist, r.pc.roles)
+			w := WithLoader(c)
+			g, _, _ := BuildGraph(w, r.pc.input(w).Mods, r.pc.dist, r.pc.roles)
 			r.publishRows(ctx, g)
 		}
 	}

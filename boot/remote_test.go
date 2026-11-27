@@ -13,7 +13,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -123,32 +122,30 @@ func (fx *remoteFix) admit(t *testing.T) (Admission, GateInput) {
 // for what its manifest uses and for the fixed needs of that code, which are judged
 // under the proxy's id, as the binding lists name it (ADR-063 decision 41).
 func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", remoteSchema))
-		a, in := fx.admit(t)
-		if lines := gateLines(a.Gate); len(lines) != 0 || !a.Gate.Pass || a.Refused() {
-			t.Fatalf("the gate: %q; errors %v", lines, a.Errors)
+	fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", remoteSchema))
+	a, in := fx.admit(t)
+	if lines := gateLines(a.Gate); len(lines) != 0 || !a.Gate.Pass || a.Refused() {
+		t.Fatalf("the gate: %q; errors %v", lines, a.Errors)
+	}
+	e, ok := in.Mods["acme/echo"]
+	if !ok || e.Runs != RemoteID || e.ID != "acme/echo" || e.Module != "" || e.Plugin != nil || len(e.Provides) != 0 ||
+		!slices.Equal(e.Hooks, []HookDecl{{Hook: "toy/told", Stage: 1, StageName: "late"}}) || !slices.Equal(e.Volatile, []string{"config.reply"}) {
+		t.Fatalf("the entry of the locked remote plugin: %+v", e)
+	}
+	if in.Mods["o/plain"].Runs != "" || in.Mods[RemoteID].Runs != "" || a.Modules["acme/echo"].Runs != RemoteID {
+		t.Errorf("Runs is set on a plugin of the module table, or the admission lost the entry")
+	}
+	if want := (Edge{From: "echo:e1", To: "prov", Key: "toy.store"}); !slices.Contains(a.Graph.Edges, want) {
+		t.Errorf("the graph has no edge %+v for the fixed need of the code: %+v", want, a.Graph.Edges)
+	}
+	if w := fmt.Sprint(a.Warnings); !strings.Contains(w, `"echo:e1" waits for remote.gate`) {
+		t.Errorf("the row does not wait for the proxy's other fixed need: %s", w)
+	}
+	for _, l := range a.Diagnostics() {
+		if strings.Contains(l, "not in the module table") || strings.Contains(l, "rebuild") {
+			t.Errorf("diagnostic %q", l)
 		}
-		e, ok := in.Mods["acme/echo"]
-		if !ok || e.Runs != RemoteID || e.ID != "acme/echo" || e.Module != "" || e.Plugin != nil || len(e.Provides) != 0 ||
-			!slices.Equal(e.Hooks, []HookDecl{{Hook: "toy/told", Stage: 1, StageName: "late"}}) || !slices.Equal(e.Volatile, []string{"config.reply"}) {
-			t.Fatalf("the entry of the locked remote plugin: %+v", e)
-		}
-		if in.Mods["o/plain"].Runs != "" || in.Mods[RemoteID].Runs != "" || a.Modules["acme/echo"].Runs != RemoteID {
-			t.Errorf("Runs is set on a plugin of the module table, or the admission lost the entry")
-		}
-		if want := (Edge{From: "echo:e1", To: "prov", Key: "toy.store"}); !slices.Contains(a.Graph.Edges, want) {
-			t.Errorf("the graph has no edge %+v for the fixed need of the code: %+v", want, a.Graph.Edges)
-		}
-		if w := fmt.Sprint(a.Warnings); !strings.Contains(w, `"echo:e1" waits for remote.gate`) {
-			t.Errorf("the row does not wait for the proxy's other fixed need: %s", w)
-		}
-		for _, l := range a.Diagnostics() {
-			if strings.Contains(l, "not in the module table") || strings.Contains(l, "rebuild") {
-				t.Errorf("diagnostic %q", l)
-			}
-		}
-	})
+	}
 }
 
 // The gate judges what a remote row injects under two ids. A consumer-bound key that
@@ -156,21 +153,19 @@ func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
 // manifest takes a key through the bindings of the proxy. A fixed need of the code is
 // judged under the proxy's id (ADR-063 decisions 10 and 41; ADR-048 decision 39).
 func TestGateJudgesTheBindingsOfARemoteRowUnderTwoIDs(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		fx := newRemoteFix(remoteText("acme/echo", "uses: [{key: remote.gate, major: 0, as: need}]"))
-		a, _ := fx.admit(t)
-		if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false"}) ||
-			!strings.Contains(a.Gate.Slots[CheckKeyHookClass-1].Fails[0].Reason, `plugin "acme/echo" is not in its binding ["aiops/remote"]`) {
-			t.Errorf("a manifest that uses the bound key: %q %+v", lines, a.Gate.Slots[CheckKeyHookClass-1].Fails)
-		}
-		fx = newRemoteFix(remoteText("acme/echo"))
-		fx.binding.Consumers[0].Plugins = []string{"o/plain"}
-		a, _ = fx.admit(t)
-		if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false"}) ||
-			!strings.Contains(a.Gate.Slots[CheckKeyHookClass-1].Fails[0].Reason, `plugin "aiops/remote" is not in its binding ["o/plain"]`) {
-			t.Errorf("a binding that does not name the proxy: %q %+v", lines, a.Gate.Slots[CheckKeyHookClass-1].Fails)
-		}
-	})
+	fx := newRemoteFix(remoteText("acme/echo", "uses: [{key: remote.gate, major: 0, as: need}]"))
+	a, _ := fx.admit(t)
+	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false"}) ||
+		!strings.Contains(a.Gate.Slots[CheckKeyHookClass-1].Fails[0].Reason, `plugin "acme/echo" is not in its binding ["aiops/remote"]`) {
+		t.Errorf("a manifest that uses the bound key: %q %+v", lines, a.Gate.Slots[CheckKeyHookClass-1].Fails)
+	}
+	fx = newRemoteFix(remoteText("acme/echo"))
+	fx.binding.Consumers[0].Plugins = []string{"o/plain"}
+	a, _ = fx.admit(t)
+	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false"}) ||
+		!strings.Contains(a.Gate.Slots[CheckKeyHookClass-1].Fails[0].Reason, `plugin "aiops/remote" is not in its binding ["o/plain"]`) {
+		t.Errorf("a binding that does not name the proxy: %q %+v", lines, a.Gate.Slots[CheckKeyHookClass-1].Fails)
+	}
 }
 
 // A row whose plugin is neither in the module table nor locked as remote code is not
@@ -178,71 +173,67 @@ func TestGateJudgesTheBindingsOfARemoteRowUnderTwoIDs(t *testing.T) {
 // reason (08-profiles-roadmap-adrs.md:468; ADR-063 decision 12). A locked remote plugin
 // is not resolved either where the module table holds no proxy plugin to run it.
 func TestGateDoesNotResolveAPluginThatIsNeitherInTheTableNorLocked(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		for name, c := range map[string]struct {
-			edit func(fx *remoteFix)
-			row  string
-			want string
-		}{
-			"no artifact of the id": {func(fx *remoteFix) {
-				fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov", "id: none, plugin: x/none"))
-			}, "none", `plugin "x/none" is not in the module table, and plugins.lock locks no remote code of that id`},
-			"no proxy plugin in the module table": {func(fx *remoteFix) { delete(fx.dist.plugins, RemoteID); fx.binding = DistManifest{} },
-				"echo:e1", `plugin "acme/echo" is not in the module table: plugins.lock locks it as remote code, and the module table holds no aiops/remote, whose code runs it`},
-			"a kept manifest that was changed": {func(fx *remoteFix) {
-				fx.home["bundles/acme/echo/plugin.yaml"].Data = []byte(remoteText("acme/echo", "title: other"))
-			}, "echo:e1", `plugin "acme/echo" is not in the module table, and its installed artifact does not read: bundles/acme/echo: kept: plugin.yaml does not hash to`},
-			"no lock entry": {func(fx *remoteFix) { delete(fx.home, "profiles/p/plugins.lock") },
-				"echo:e1", `plugin "acme/echo" is not in the module table, and its installed artifact does not read: profiles/p/plugins.lock: kept: names no digest for acme/echo`},
-		} {
-			for _, required := range []bool{false, true} {
-				fx := newRemoteFix(remoteText("acme/echo"))
-				c.edit(fx)
-				if required {
-					fx.patch += "- {id: " + c.row + ", required: true}\n"
-				}
-				a, in := fx.admit(t)
-				if _, held := in.Mods["acme/echo"]; held && c.row == "echo:e1" {
-					t.Errorf("%s: the module table of the gate holds an entry of the plugin", name)
-				}
-				f, ok := a.Gate.Denial(c.row)
-				if !ok || f.Check != checkResolve || f.Rule != RuleModuleMissing || f.Stop != required || !strings.Contains(f.Reason, c.want) {
-					t.Errorf("%s, required %v: denial %+v, want %q", name, required, f, c.want)
-				}
-				if a.Gate.Refused != required || slices.Contains(a.Gate.Inactive, c.row) == required {
-					t.Errorf("%s, required %v: refused %v, inactive %v", name, required, a.Gate.Refused, a.Gate.Inactive)
-				}
-				if r, _ := findRow(a.Admitted, c.row); r.Enabled {
-					t.Errorf("%s: the launcher's copy keeps the row enabled", name)
-				}
-				want := `warning: row "` + c.row + `" is inactive: `
-				if required {
-					want = `error: denied: required row "` + c.row + `": `
-				}
-				if d := strings.Join(a.Diagnostics(), "\n"); !strings.Contains(d, want+c.want) {
-					t.Errorf("%s, required %v: diagnostics\n%s", name, required, d)
-				}
+	for name, c := range map[string]struct {
+		edit func(fx *remoteFix)
+		row  string
+		want string
+	}{
+		"no artifact of the id": {func(fx *remoteFix) {
+			fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov", "id: none, plugin: x/none"))
+		}, "none", `plugin "x/none" is not in the module table, and plugins.lock locks no remote code of that id`},
+		"no proxy plugin in the module table": {func(fx *remoteFix) { delete(fx.dist.plugins, RemoteID); fx.binding = DistManifest{} },
+			"echo:e1", `plugin "acme/echo" is not in the module table: plugins.lock locks it as remote code, and the module table holds no aiops/remote, whose code runs it`},
+		"a kept manifest that was changed": {func(fx *remoteFix) {
+			fx.home["bundles/acme/echo/plugin.yaml"].Data = []byte(remoteText("acme/echo", "title: other"))
+		}, "echo:e1", `plugin "acme/echo" is not in the module table, and its installed artifact does not read: bundles/acme/echo: kept: plugin.yaml does not hash to`},
+		"no lock entry": {func(fx *remoteFix) { delete(fx.home, "profiles/p/plugins.lock") },
+			"echo:e1", `plugin "acme/echo" is not in the module table, and its installed artifact does not read: profiles/p/plugins.lock: kept: names no digest for acme/echo`},
+	} {
+		for _, required := range []bool{false, true} {
+			fx := newRemoteFix(remoteText("acme/echo"))
+			c.edit(fx)
+			if required {
+				fx.patch += "- {id: " + c.row + ", required: true}\n"
+			}
+			a, in := fx.admit(t)
+			if _, held := in.Mods["acme/echo"]; held && c.row == "echo:e1" {
+				t.Errorf("%s: the module table of the gate holds an entry of the plugin", name)
+			}
+			f, ok := a.Gate.Denial(c.row)
+			if !ok || f.Check != checkResolve || f.Rule != RuleModuleMissing || f.Stop != required || !strings.Contains(f.Reason, c.want) {
+				t.Errorf("%s, required %v: denial %+v, want %q", name, required, f, c.want)
+			}
+			if a.Gate.Refused != required || slices.Contains(a.Gate.Inactive, c.row) == required {
+				t.Errorf("%s, required %v: refused %v, inactive %v", name, required, a.Gate.Refused, a.Gate.Inactive)
+			}
+			if r, _ := findRow(a.Admitted, c.row); r.Enabled {
+				t.Errorf("%s: the launcher's copy keeps the row enabled", name)
+			}
+			want := `warning: row "` + c.row + `" is inactive: `
+			if required {
+				want = `error: denied: required row "` + c.row + `": `
+			}
+			if d := strings.Join(a.Diagnostics(), "\n"); !strings.Contains(d, want+c.want) {
+				t.Errorf("%s, required %v: diagnostics\n%s", name, required, d)
 			}
 		}
-	})
+	}
 }
 
 // A locked artifact that is no remote code, a pack, does not make its id a plugin: a
 // row of that id is not resolved.
 func TestGateDoesNotResolveARowOfALockedPack(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		fx := newRemoteFix(remoteText("acme/echo"))
-		fx.home["profiles/p/profile.yaml"].Data = []byte("bundles: [b]")
-		fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov", "id: odd, plugin: acme/pack"))
-		fx.patch = ""
-		installRemote(fx.home, packManifestText("acme/pack"), "[]\n")
-		a, in := fx.admit(t)
-		f, ok := a.Gate.Denial("odd")
-		if _, held := in.Mods["acme/pack"]; held || !ok || f.Check != checkResolve ||
-			!strings.Contains(f.Reason, `plugin "acme/pack" is not in the module table, and plugins.lock locks no remote code of that id`) {
-			t.Errorf("held %v, denial %+v", held, f)
-		}
-	})
+	fx := newRemoteFix(remoteText("acme/echo"))
+	fx.home["profiles/p/profile.yaml"].Data = []byte("bundles: [b]")
+	fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov", "id: odd, plugin: acme/pack"))
+	fx.patch = ""
+	installRemote(fx.home, packManifestText("acme/pack"), "[]\n")
+	a, in := fx.admit(t)
+	f, ok := a.Gate.Denial("odd")
+	if _, held := in.Mods["acme/pack"]; held || !ok || f.Check != checkResolve ||
+		!strings.Contains(f.Reason, `plugin "acme/pack" is not in the module table, and plugins.lock locks no remote code of that id`) {
+		t.Errorf("held %v, denial %+v", held, f)
+	}
 }
 
 // A remote artifact is judged on its own manifest and record, with no rebuild clause:
@@ -251,39 +242,37 @@ func TestGateDoesNotResolveARowOfALockedPack(t *testing.T) {
 // signer rule; and no entry point reports the module clause of an in-process artifact
 // before its rebuild for a remote artifact, as a failure or as not evaluated.
 func TestGateJudgesARemoteArtifactWithNoRebuildClause(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		fx := newRemoteFix(remoteText("acme/echo"))
-		a, _ := fx.admit(t)
-		if lines := gateLines(a.Gate); len(lines) != 0 {
-			t.Fatalf("a signer listed for remote code: %q", lines)
-		}
-		fx = newRemoteFix(remoteText("acme/echo"))
-		fx.runtimes = "inproc"
-		a, _ = fx.admit(t)
-		if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"5 echo:e1 signer stop=false"}) {
-			t.Errorf("a signer listed for in-process code only: %q", lines)
-		}
+	fx := newRemoteFix(remoteText("acme/echo"))
+	a, _ := fx.admit(t)
+	if lines := gateLines(a.Gate); len(lines) != 0 {
+		t.Fatalf("a signer listed for remote code: %q", lines)
+	}
+	fx = newRemoteFix(remoteText("acme/echo"))
+	fx.runtimes = "inproc"
+	a, _ = fx.admit(t)
+	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"5 echo:e1 signer stop=false"}) {
+		t.Errorf("a signer listed for in-process code only: %q", lines)
+	}
 
-		for _, entry := range []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryBoot} {
-			g := newGateFix()
-			man := remoteText("acme/far", echoRegisters, `requires: {remoteProtocol: [0], definitions: {echoers: ["0.1"]}}`)
-			g.arts["acme/far"] = Artifact{ID: "acme/far", Digest: "sha256:" + hexA,
-				Kept: Kept{Manifest: []byte(man), Bundle: []byte("- insert:\n    - {id: f1, plugin: acme/far, enabled: false}\n")},
-				Record: Record{Kind: "artifact", Digest: "sha256:" + hexA, Signer: keyP256ID, ID: "acme/far", Version: "0.1.0", Runtimes: []string{"remote"},
-					Attestation: []byte(statementOf("acme/far@0.1.0", hexA, echoAttested, ""))}}
-			delete(g.arts, "acme/pack")
-			g.trust.Signers[0].Runtimes = []string{"inproc", "remote"}
-			g.in.Entry, g.disabled = entry, true
-			res := g.run(t)
-			for _, s := range res.Slots {
-				for _, f := range slices.Concat(s.Fails, s.Open) {
-					if f.Row == "far:f1" && f.Rule == RuleModule {
-						t.Errorf("%s: check %d, rule %s on the row of the remote artifact: %s", entry, s.N, f.Rule, f.Reason)
-					}
+	for _, entry := range []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryBoot} {
+		g := newGateFix()
+		man := remoteText("acme/far", echoRegisters, `requires: {remoteProtocol: [0], definitions: {echoers: ["0.1"]}}`)
+		g.arts["acme/far"] = Artifact{ID: "acme/far", Digest: "sha256:" + hexA,
+			Kept: Kept{Manifest: []byte(man), Bundle: []byte("- insert:\n    - {id: f1, plugin: acme/far, enabled: false}\n")},
+			Record: Record{Kind: "artifact", Digest: "sha256:" + hexA, Signer: keyP256ID, ID: "acme/far", Version: "0.1.0", Runtimes: []string{"remote"},
+				Attestation: []byte(statementOf("acme/far@0.1.0", hexA, echoAttested, ""))}}
+		delete(g.arts, "acme/pack")
+		g.trust.Signers[0].Runtimes = []string{"inproc", "remote"}
+		g.in.Entry, g.disabled = entry, true
+		res := g.run(t)
+		for _, s := range res.Slots {
+			for _, f := range slices.Concat(s.Fails, s.Open) {
+				if f.Row == "far:f1" && f.Rule == RuleModule {
+					t.Errorf("%s: check %d, rule %s on the row of the remote artifact: %s", entry, s.N, f.Rule, f.Reason)
 				}
 			}
 		}
-	})
+	}
 }
 
 // remoteRun is a run whose module table holds the proxy plugin, which needs the key
@@ -363,65 +352,61 @@ const remoteRunBundle = `
 // function that builds its value from the manifest that install kept, the loader
 // mounts the value with the row's config, and the row is ACTIVE.
 func TestRunMountsALockedRemotePlugin(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		r := newRemoteRun(t, remoteRunBundle)
-		r.install()
-		r.trust()
-		done := make(chan int, 1)
-		go func() { done <- Run(t.Context(), r.opt) }()
-		r.waitReady(t, done)
-		rows := rowsByID(r.lastStatus().Rows)
-		if rows["echo:e1"].State != StateActive || rows["store"].State != StateActive {
-			t.Fatalf("rows %+v; stderr:\n%s", rows, r.errb.String())
-		}
-		r.mu.Lock()
-		kept := r.files["bundles/acme/echo/plugin.yaml"].Data
-		if len(r.manifests) != 1 || string(r.manifests[0]) != string(kept) {
-			t.Errorf("the function was given %d manifests, want the one that install kept", len(r.manifests))
-		}
-		if cfg, _ := r.applied["acme/echo"].(map[string]any); cfg["reply"] != "hi" {
-			t.Errorf("the value was applied with %v", r.applied)
-		}
-		r.mu.Unlock()
-		if strings.Contains(r.errb.String(), "not in the module table") {
-			t.Errorf("stderr:\n%s", r.errb.String())
-		}
-		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-			t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
-		}
-	})
+	r := newRemoteRun(t, remoteRunBundle)
+	r.install()
+	r.trust()
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	rows := rowsByID(r.lastStatus().Rows)
+	if rows["echo:e1"].State != StateActive || rows["store"].State != StateActive {
+		t.Fatalf("rows %+v; stderr:\n%s", rows, r.errb.String())
+	}
+	r.mu.Lock()
+	kept := r.files["bundles/acme/echo/plugin.yaml"].Data
+	if len(r.manifests) != 1 || string(r.manifests[0]) != string(kept) {
+		t.Errorf("the function was given %d manifests, want the one that install kept", len(r.manifests))
+	}
+	if cfg, _ := r.applied["acme/echo"].(map[string]any); cfg["reply"] != "hi" {
+		t.Errorf("the value was applied with %v", r.applied)
+	}
+	r.mu.Unlock()
+	if strings.Contains(r.errb.String(), "not in the module table") {
+		t.Errorf("stderr:\n%s", r.errb.String())
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
+	}
 }
 
 // A value that cannot be built fails its row and no other: a distribution whose module
 // table carries no function, and a function that refuses the manifest.
 func TestRunFailsTheRowOfARemotePluginWhoseValueCannotBeBuilt(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		for name, c := range map[string]struct {
-			edit func(r *remoteRun)
-			want string
-		}{
-			"no function":        {func(r *remoteRun) { r.reg.Remote = nil }, "the module table carries no function that builds the value of remote code"},
-			"a refused manifest": {func(r *remoteRun) { r.refuse = errors.New("the manifest declares a provides entry") }, "the manifest declares a provides entry"},
-		} {
-			r := newRemoteRun(t, remoteRunBundle)
-			r.install()
-			c.edit(r)
-			r.trust()
-			done := make(chan int, 1)
-			go func() { done <- Run(t.Context(), r.opt) }()
-			r.waitReady(t, done)
-			rows := rowsByID(r.lastStatus().Rows)
-			if rows["echo:e1"].State != StateFailed || rows["store"].State != StateActive {
-				t.Errorf("%s: rows %+v", name, rows)
-			}
-			if !strings.Contains(r.errb.String(), c.want) {
-				t.Errorf("%s: stderr holds no %q:\n%s", name, c.want, r.errb.String())
-			}
-			if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-				t.Fatalf("%s: exit %d, stderr:\n%s", name, code, r.errb.String())
-			}
+	for name, c := range map[string]struct {
+		edit func(r *remoteRun)
+		want string
+	}{
+		"no function":        {func(r *remoteRun) { r.reg.Remote = nil }, "the module table carries no function that builds the value of remote code"},
+		"a refused manifest": {func(r *remoteRun) { r.refuse = errors.New("the manifest declares a provides entry") }, "the manifest declares a provides entry"},
+	} {
+		r := newRemoteRun(t, remoteRunBundle)
+		r.install()
+		c.edit(r)
+		r.trust()
+		done := make(chan int, 1)
+		go func() { done <- Run(t.Context(), r.opt) }()
+		r.waitReady(t, done)
+		rows := rowsByID(r.lastStatus().Rows)
+		if rows["echo:e1"].State != StateFailed || rows["store"].State != StateActive {
+			t.Errorf("%s: rows %+v", name, rows)
 		}
-	})
+		if !strings.Contains(r.errb.String(), c.want) {
+			t.Errorf("%s: stderr holds no %q:\n%s", name, c.want, r.errb.String())
+		}
+		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+			t.Fatalf("%s: exit %d, stderr:\n%s", name, code, r.errb.String())
+		}
+	}
 }
 
 // A remote plugin that is installed and enabled while the process runs is admitted and
@@ -431,83 +416,81 @@ func TestRunFailsTheRowOfARemotePluginWhoseValueCannotBeBuilt(t *testing.T) {
 // the loader holds builds the value of an id that was not locked at boot, and the
 // committed generation publishes the row with what it waits for.
 func TestALockedRemotePluginIsAdmittedAndBuiltWithNoRestart(t *testing.T) {
-	expectfail.Test(t, "boot resolves no row through plugins.lock", func(t *testing.T) {
-		var l launched
-		r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
-		bindLaunch(r.fixture, "t/probe")
-		r.trust()
-		done := make(chan int, 1)
-		go func() { done <- Run(t.Context(), r.opt) }()
-		r.waitReady(t, done)
-		l.mu.Lock()
-		pc := l.profile
-		l.mu.Unlock()
-		booted := pc.Committed()
-		r.fixture.mu.Lock()
-		build := r.fixture.remote
-		r.fixture.mu.Unlock()
-		if build == nil {
-			t.Fatal("the launcher handed the loader no function")
-		}
-		if _, err := build("acme/echo"); !errors.Is(err, loaderdef.ErrUnknownPlugin) || !strings.Contains(err.Error(), "acme/echo") {
-			t.Fatalf("before the install the function answers %v", err)
-		}
+	var l launched
+	r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
+	bindLaunch(r.fixture, "t/probe")
+	r.trust()
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	l.mu.Lock()
+	pc := l.profile
+	l.mu.Unlock()
+	booted := pc.Committed()
+	r.fixture.mu.Lock()
+	build := r.fixture.remote
+	r.fixture.mu.Unlock()
+	if build == nil {
+		t.Fatal("the launcher handed the loader no function")
+	}
+	if _, err := build("acme/echo"); !errors.Is(err, loaderdef.ErrUnknownPlugin) || !strings.Contains(err.Error(), "acme/echo") {
+		t.Fatalf("before the install the function answers %v", err)
+	}
 
-		r.install()
-		next, err := pc.Compose(t.Context())
-		if err != nil || next.Digest == booted.Digest {
-			t.Fatalf("compose: %v; the lock entry must change the digest", err)
-		}
-		adm, err := pc.Admit(t.Context(), next)
-		if err != nil || len(adm.Denied) != 0 {
-			t.Fatalf("admit: %v %+v", err, adm)
-		}
-		pl, err := pc.Plan(t.Context(), booted, next)
-		if err != nil {
-			t.Fatal(err)
-		}
-		acts := map[string]launch.Action{}
-		for _, e := range pl.Entries {
-			acts[e.ID] = e.Action
-		}
-		if acts["echo:e1"] != launch.ActionCreate || acts["store"] != launch.ActionUnchanged {
-			t.Errorf("plan %v", acts)
-		}
-		p, err := build("acme/echo")
-		if err != nil || p.ID != "acme/echo" || p.Apply == nil {
-			t.Fatalf("after the install the function builds %+v, %v", p, err)
-		}
+	r.install()
+	next, err := pc.Compose(t.Context())
+	if err != nil || next.Digest == booted.Digest {
+		t.Fatalf("compose: %v; the lock entry must change the digest", err)
+	}
+	adm, err := pc.Admit(t.Context(), next)
+	if err != nil || len(adm.Denied) != 0 {
+		t.Fatalf("admit: %v %+v", err, adm)
+	}
+	pl, err := pc.Plan(t.Context(), booted, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acts := map[string]launch.Action{}
+	for _, e := range pl.Entries {
+		acts[e.ID] = e.Action
+	}
+	if acts["echo:e1"] != launch.ActionCreate || acts["store"] != launch.ActionUnchanged {
+		t.Errorf("plan %v", acts)
+	}
+	p, err := build("acme/echo")
+	if err != nil || p.ID != "acme/echo" || p.Apply == nil {
+		t.Fatalf("after the install the function builds %+v, %v", p, err)
+	}
 
-		// The committed generation publishes the row: it has no fiber, since the loader of
-		// these tests mounts nothing live, and it waits for nothing that is not provided.
-		if err := pc.Commit(next); err != nil {
-			t.Fatal(err)
-		}
-		r.waitFor(t, done, func(s ProcessStatus) bool { _, ok := rowsByID(s.Rows)["echo:e1"]; return ok })
+	// The committed generation publishes the row: it has no fiber, since the loader of
+	// these tests mounts nothing live, and it waits for nothing that is not provided.
+	if err := pc.Commit(next); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(t, done, func(s ProcessStatus) bool { _, ok := rowsByID(s.Rows)["echo:e1"]; return ok })
 
-		// A config that the value's Decode refuses is refused at admission, and a change of
-		// its volatile field alone is planned as a commit in place.
-		r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: echo:e1, enabled: true, config: {reply: refused}}\n")}
-		bad, err := pc.Compose(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pc.Admit(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "reply is refused") {
-			t.Errorf("admit of a config that the value refuses: %v", err)
-		}
-		r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: echo:e1, enabled: true, config: {reply: again}}\n")}
-		again, err := pc.Compose(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if pl, err = pc.Plan(t.Context(), next, again); err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(pl.Closure, "echo:e1") || len(pl.Entries) == 0 {
-			t.Errorf("a change of the volatile field alone restarts the row: closure %v", pl.Closure)
-		}
-		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-			t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
-		}
-	})
+	// A config that the value's Decode refuses is refused at admission, and a change of
+	// its volatile field alone is planned as a commit in place.
+	r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: echo:e1, enabled: true, config: {reply: refused}}\n")}
+	bad, err := pc.Compose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.Admit(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "reply is refused") {
+		t.Errorf("admit of a config that the value refuses: %v", err)
+	}
+	r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: echo:e1, enabled: true, config: {reply: again}}\n")}
+	again, err := pc.Compose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl, err = pc.Plan(t.Context(), next, again); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(pl.Closure, "echo:e1") || len(pl.Entries) == 0 {
+		t.Errorf("a change of the volatile field alone restarts the row: closure %v", pl.Closure)
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
+	}
 }

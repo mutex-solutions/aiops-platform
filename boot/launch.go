@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -84,6 +85,7 @@ type profileContext struct {
 	tie           map[string]Tie
 	commits       chan struct{} // pinged at each commit: the run loop publishes the rows
 	box           *toolbox
+	build         func(manifest []byte) (kernel.Plugin, error) // Registry.Remote
 
 	mu        sync.Mutex
 	committed Composition
@@ -181,6 +183,26 @@ func (p *profileContext) admitted(c Composition) Composition {
 func (p *profileContext) input(c Composition) GateInput {
 	in, _ := bootInput(p.src.Home, p.profile, c, p.mods, p.signed, p.release, p.tie)
 	return in
+}
+
+// remote is the function that the launcher hands the loader, and no one else: it turns
+// the manifest that install kept of the remote plugin that plugins.lock holds under id
+// into a plugin value, with the function of the module table (Registry.Remote; ADR-063
+// decision 12). It reads the home at every call, as the gate does at every generation,
+// so it builds the value of a plugin that was locked after boot. The lock entry, the
+// kept files and the record are read as the gate reads them (installedArtifact), and an
+// id with no remote code to run is the loader's ErrUnknownPlugin.
+func (p *profileContext) remote(id string) (kernel.Plugin, error) {
+	lock, lerr := ReadLock(p.src.Home, p.profile)
+	a := installedArtifact(p.src.Home, p.profile, id, lock, lerr)
+	_, err := remoteCode(id, a, lock)
+	if p.build == nil {
+		err = errors.New("the module table carries no function that builds the value of remote code")
+	}
+	if err != nil {
+		return kernel.Plugin{}, fmt.Errorf("%w %s: %w", loaderdef.ErrUnknownPlugin, id, err)
+	}
+	return p.build(a.Kept.Manifest)
 }
 
 // Committed is the composition the process runs: the one it booted until reload commits
@@ -308,7 +330,11 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition) []erro
 			continue
 		}
 		var decode func(any) error
-		if pl, _ := p.mods[r.Plugin].Plugin.(kernel.Plugin); pl.Decode != nil {
+		pl, _ := p.mods[r.Plugin].Plugin.(kernel.Plugin)
+		if _, held := p.mods[r.Plugin]; !held && p.build != nil {
+			pl, _ = p.remote(r.Plugin) // a locked remote plugin: the Decode of the value that the loader would mount
+		}
+		if pl.Decode != nil {
 			decode = func(v any) error {
 				if err := decodes(pl.Decode, v); err != nil {
 					return fmt.Errorf("config: %w", err)
@@ -427,8 +453,9 @@ func (p *profileContext) Plan(ctx context.Context, from, to launch.Composition) 
 	// gate admitted when it was committed, and a candidate the tree runs passed Admit.
 	// Gating it again against the home as it is now would disable a row it still mounts.
 	f, t = WithLoader(f), WithLoader(t)
-	ta := GateWith(t, p.input(t)).Admitted(t)
-	g, _, _ := BuildGraph(ta, p.mods, p.dist, p.roles)
+	in := p.input(t)
+	ta := GateWith(t, in).Admitted(t)
+	g, _, _ := BuildGraph(ta, in.Mods, p.dist, p.roles)
 	return launchPlan(Diff(f, ta, g)), nil
 }
 
