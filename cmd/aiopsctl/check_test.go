@@ -15,7 +15,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -83,11 +82,6 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 	return bin, home
 }
 
-// expectedToFail marks the plugins whose check fails on this commit (ADR-063 decision 29).
-var expectedToFail = expectfail.Set{
-	"examples/echoer": "the attestation of a contribution to echoers names suite revision 1",
-}
-
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
 // built in the repository, on a home that trusts it with a throwaway key, runs plugin
 // check on every plugin under plugins/ and examples/, the five core plugins of S1
@@ -108,57 +102,55 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	for _, dir := range plugins(t, repo) {
 		t.Run(dir, func(t *testing.T) {
 			t.Parallel()
-			expectedToFail.Run(t, dir, func(t testing.TB) {
-				args := []string{"plugin", "check", "--json"}
-				if strings.HasPrefix(dir, "examples/") {
-					args = append(args, "--against", against)
+			args := []string{"plugin", "check", "--json"}
+			if strings.HasPrefix(dir, "examples/") {
+				args = append(args, "--against", against)
+			}
+			cmd := exec.CommandContext(t.Context(), bin, args...)
+			var out, errOut bytes.Buffer
+			cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(repo, filepath.FromSlash(dir)), append(os.Environ(), "AIOPS_HOME="+home), &out, &errOut
+			err := cmd.Run()
+			var rep checkReport
+			if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
+				t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
+			}
+			outcomes := map[int]string{}
+			for _, s := range rep.Steps {
+				if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable {
+					t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
 				}
-				cmd := exec.CommandContext(t.Context(), bin, args...)
-				var out, errOut bytes.Buffer
-				cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(repo, filepath.FromSlash(dir)), append(os.Environ(), "AIOPS_HOME="+home), &out, &errOut
-				err := cmd.Run()
-				var rep checkReport
-				if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
-					t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
+			}
+			st, err := boot.ReadAttestation(dir, rep.Attestation)
+			if err != nil {
+				t.Fatalf("%s: the attestation it would sign: %v", dir, err)
+			}
+			if dir != "examples/echoer" {
+				return
+			}
+			for n, want := range map[int]string{1: stepPass, 2: stepPass, 3: stepPass, 4: stepPass, 5: stepPass, 6: stepNotApplicable, 7: stepPass, 8: stepNotApplicable} {
+				if outcomes[n] != want {
+					t.Errorf("step A2: step %d is %s, want %s", n, outcomes[n], want)
 				}
-				outcomes := map[int]string{}
-				for _, s := range rep.Steps {
-					if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable {
-						t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
-					}
+			}
+			var q7 []string
+			for _, d := range rep.Steps[3].Diagnostics {
+				if d.Warning && strings.HasSuffix(d.Text, "skipped and did not run") {
+					q7 = append(q7, strings.Fields(d.Text)[0])
 				}
-				st, err := boot.ReadAttestation(dir, rep.Attestation)
-				if err != nil {
-					t.Fatalf("%s: the attestation it would sign: %v", dir, err)
-				}
-				if dir != "examples/echoer" {
-					return
-				}
-				for n, want := range map[int]string{1: stepPass, 2: stepPass, 3: stepPass, 4: stepPass, 5: stepPass, 6: stepNotApplicable, 7: stepPass, 8: stepNotApplicable} {
-					if outcomes[n] != want {
-						t.Errorf("step A2: step %d is %s, want %s", n, outcomes[n], want)
-					}
-				}
-				var q7 []string
-				for _, d := range rep.Steps[3].Diagnostics {
-					if d.Warning && strings.HasSuffix(d.Text, "skipped and did not run") {
-						q7 = append(q7, strings.Fields(d.Text)[0])
-					}
-				}
-				var pred struct{ Predicate struct{ NotRun []string } }
-				if e := st.Definitions["echoers"]; e.Suite == nil || *e.Suite != 2 || !slices.Equal(e.Halves, []string{"obligations"}) ||
-					json.Unmarshal(rep.Attestation, &pred) != nil || !slices.Contains(q7, "TestTwoTenants") || !slices.Equal(pred.Predicate.NotRun, q7) {
-					t.Errorf("step A2: echoers %+v, the cases of Q7 that step 4 reports %v, the attestation's notRun %v", st.Definitions["echoers"], q7, pred.Predicate.NotRun)
-				}
-				kept := filepath.Join(t.TempDir(), "check.json")
-				var again checkReport
-				if err := os.WriteFile(kept, out.Bytes(), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
-					t.Errorf("step A2: the kept --json report does not read back: %v", err)
-				}
-			})
+			}
+			var pred struct{ Predicate struct{ NotRun []string } }
+			if e := st.Definitions["echoers"]; e.Suite == nil || *e.Suite != 2 || !slices.Equal(e.Halves, []string{"obligations"}) ||
+				json.Unmarshal(rep.Attestation, &pred) != nil || !slices.Contains(q7, "TestTwoTenants") || !slices.Equal(pred.Predicate.NotRun, q7) {
+				t.Errorf("step A2: echoers %+v, the cases of Q7 that step 4 reports %v, the attestation's notRun %v", st.Definitions["echoers"], q7, pred.Predicate.NotRun)
+			}
+			kept := filepath.Join(t.TempDir(), "check.json")
+			var again checkReport
+			if err := os.WriteFile(kept, out.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
+				t.Errorf("step A2: the kept --json report does not read back: %v", err)
+			}
 		})
 	}
 }

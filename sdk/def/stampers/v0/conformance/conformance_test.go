@@ -19,7 +19,6 @@ import (
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -59,17 +58,15 @@ func TestObligationsPassOnACorrectStamper(t *testing.T) {
 // guard cases, the last four of them the guard cases of ADR-063 decision 14: a case
 // more or less is another revision.
 func TestSuiteRevision(t *testing.T) {
-	expectfail.Run(t, "definition.yaml states suite revision 1", func(t testing.TB) {
-		src, err := os.ReadFile("../definition.yaml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f, err := deftest.Parse(string(src))
-		if err != nil || f.Suite != 2 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 13 {
-			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 2 is 5 and 13",
-				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
-		}
-	})
+	src, err := os.ReadFile("../definition.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := deftest.Parse(string(src))
+	if err != nil || f.Suite != 2 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 13 {
+		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 2 is 5 and 13",
+			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+	}
 }
 
 const stubEnv = "STAMPERS_CONFORMANCE_STUB"
