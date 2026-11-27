@@ -13,6 +13,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -605,4 +606,45 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
 		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
 	}
+}
+
+// Whether an installed artifact is remote code is how it is installed, and not what
+// its manifest lists: one plugin value may run in either runtime
+// (07-c4-plugin-sdk.md), so the manifest of in-process code may list remote beside
+// inproc. In-process code has a record with its module and no entry in plugins.lock.
+// Before its rebuild its row has the module clause of check 5, as the row of a manifest
+// that lists inproc alone has, and an enabled row is refused by check 0 with what the
+// home holds: no remote code of that id, although the module table holds the proxy
+// plugin.
+func TestGateTakesAnArtifactForRemoteCodeByItsInstallAndNotByItsRuntimes(t *testing.T) {
+	expectfail.Test(t, "the gate takes any manifest that lists remote for remote code", func(t *testing.T) {
+		dual := []string{"runtimes: [inproc, remote]", `requires: {pluginApi: "0.1", remoteProtocol: [0], definitions: {}}`}
+		lines := map[string][]string{}
+		for name, set := range map[string][]string{"inproc": nil, "dual": dual} {
+			for _, patch := range []string{"", enableRemote} {
+				fx := newRemoteFix(remoteText("acme/echo"))
+				delete(fx.home, "profiles/p/plugins.lock")
+				installRemote(fx.home, manifestText("acme/echo", set...), remoteBundle)
+				if _, locked := fx.home["profiles/p/plugins.lock"]; locked {
+					t.Fatalf("%s: the install of in-process code wrote a lock entry", name)
+				}
+				fx.patch, fx.runtimes = patch, "inproc, remote"
+				a, in := fx.admit(t)
+				if _, held := in.Mods["acme/echo"]; held {
+					t.Errorf("%s: the module table of the gate holds an entry of in-process code that the binary does not run", name)
+				}
+				if patch == "" {
+					lines[name] = gateLines(a.Gate)
+					continue
+				}
+				f, ok := a.Gate.Denial("echo:e1")
+				if want := `plugin "acme/echo" is not in the module table, and plugins.lock locks no remote code of that id`; !ok || f.Check != checkResolve || !strings.Contains(f.Reason, want) {
+					t.Errorf("%s, the row enabled: denial %+v, want %q", name, f, want)
+				}
+			}
+		}
+		if want := []string{"5 echo:e1 module stop=false"}; !slices.Equal(lines["inproc"], want) || !slices.Equal(lines["dual"], want) {
+			t.Errorf("the row disabled: the manifest of inproc alone gives %q and the one of both runtimes %q, want %q for each", lines["inproc"], lines["dual"], want)
+		}
+	})
 }
