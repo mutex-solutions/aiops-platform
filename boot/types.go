@@ -270,6 +270,12 @@ type ModuleEntry struct {
 	// Schema is the configSchema of the manifest, which --dump-config-schema merges
 	// (ADR-060 decision 14); nil when there is none.
 	Schema map[string]any
+	// Runs is set on the entry of a locked remote plugin only, which is no plugin of the
+	// module table: boot reads that entry from the manifest that install kept, at every
+	// boot and live generation (bootInput), and Runs names the plugin of the module
+	// table whose code runs it, RemoteID. The needs of that code are the row's too, and
+	// the gate judges them under that id (ADR-063 decisions 12 and 41).
+	Runs string
 }
 
 // HookDecl is one hook a plugin listens on, at the stage StageName. Stage is the

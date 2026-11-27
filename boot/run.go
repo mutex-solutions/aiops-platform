@@ -58,6 +58,13 @@ const (
 	LoaderRowID = "loader"
 )
 
+// RemoteID is the module-table id of the proxy plugin, whose code runs every locked
+// remote plugin: one plugin value per locked remote id is built on its defined value,
+// and for the binding lists each such value counts as it (ADR-063 decision 41). Boot
+// resolves a row of a remote plugin through plugins.lock only where the module table
+// holds it.
+const RemoteID = "aiops/remote"
+
 // WithLoader returns c with the row of the loader first. It is the launcher's copy
 // for the gate and the graph only: the row is never given to the loader to mount, and
 // the digest is that of the composed tree. A caller that admits a composition as boot
@@ -91,12 +98,21 @@ type Registry struct {
 	// known and need no entry.
 	Hooks map[string]kernel.AnyHook
 	// LoaderConfig builds the config of the loader plugin from the rows to mount,
-	// the batch function and the plugin values of the module table by id
-	// (loader.Config{Rows, Batch, Plugins}). The loader is the one holder of those
-	// values: no launch key offers them. boot may not import the loader package
-	// (08-profiles-roadmap-adrs.md:1252), so the module table, which may, carries
-	// this one function.
-	LoaderConfig func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin) any
+	// the batch function, the plugin values of the module table by id and the function
+	// that builds the value of a locked remote plugin by its id
+	// (loader.Config{Rows, Batch, Plugins, Remote}). The loader is the one holder of
+	// those values and of that function: no launch key offers them. boot may not import
+	// the loader package (08-profiles-roadmap-adrs.md:1252), so the module table, which
+	// may, carries this one function.
+	LoaderConfig func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any
+	// Remote turns the manifest that install kept of a locked remote plugin, the bytes
+	// of its plugin.yaml, into its plugin value: plugin.FromManifest on the defined value
+	// of the proxy plugin RemoteID, with that plugin's code (ADR-063 decisions 10, 12
+	// and 41). boot imports neither sdk/plugin nor a plugin, so the module table carries
+	// the function. The launcher reads plugins.lock and the kept files around it and
+	// hands the result to the loader alone, as it hands the values of the module table.
+	// It is nil in a distribution that runs no remote code.
+	Remote func(manifest []byte) (kernel.Plugin, error)
 }
 
 // kernelHooks are the hooks that boot knows to be sealed by their definition: the
@@ -424,7 +440,7 @@ func (r *run) run(ctx context.Context) int {
 			signalled <- false
 		}
 	}()
-	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins))
+	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins, nil))
 	root.Plugin(r.auditPlugin(), nil)
 	r.pc, r.loader = pc, loader
 

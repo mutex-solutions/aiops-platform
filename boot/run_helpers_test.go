@@ -28,10 +28,13 @@ type toyLoaderCfg struct {
 	rows    []loaderdef.EntrySpec
 	batch   BatchFunc
 	plugins map[string]kernel.Plugin
+	remote  func(id string) (kernel.Plugin, error)
 }
 
 // toyLoader mounts the enabled rows whose roles name the process role, as children,
-// and serves the composition key. A group row is not supported.
+// and serves the composition key. A group row is not supported. A row whose plugin the
+// module table does not hold is mounted from the value that the launcher's function
+// builds, or as a fiber that fails with the function's reason.
 func toyLoader() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{
 		ID:       LoaderID,
@@ -54,7 +57,13 @@ func toyLoader() kernel.Plugin {
 				if !s.Enabled || role != launch.RoleAll && !contains(s.Roles, role) {
 					continue
 				}
-				p := cfg.plugins[s.Plugin]
+				p, ok := cfg.plugins[s.Plugin]
+				if !ok && cfg.remote != nil {
+					var err error
+					if p, err = cfg.remote(s.Plugin); err != nil {
+						p = kernel.Plugin{ID: s.ID, Apply: func(*kernel.Context, any) error { return err }}
+					}
+				}
 				for _, n := range s.Inject {
 					k, _ := cat.Key(n)
 					p.Inject = append(p.Inject[:len(p.Inject):len(p.Inject)], kernel.NeedKey(k))
@@ -160,6 +169,7 @@ type fixture struct {
 	mu       sync.Mutex
 	statuses []ProcessStatus
 	changed  chan struct{}
+	remote   func(id string) (kernel.Plugin, error) // what the launcher handed the loader
 }
 
 // newFixture has the toy loader and two plugins: t/store provides "store" and
@@ -178,8 +188,11 @@ func newFixture(t *testing.T, bundle string, extra ...ModuleEntry) *fixture {
 	}
 	f.reg = Registry{Modules: mods, Keys: map[string]kernel.AnyKey{"cache": cacheKey, "policy": policyKey},
 		Hooks: map[string]kernel.AnyHook{},
-		LoaderConfig: func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin) any {
-			return toyLoaderCfg{rows, batch, plugins}
+		LoaderConfig: func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any {
+			f.mu.Lock()
+			f.remote = remote
+			f.mu.Unlock()
+			return toyLoaderCfg{rows, batch, plugins, remote}
 		}}
 	// The loader reads the role from profileContext, which is consumer-bound.
 	f.dist.Consumers = []Binding{{Key: "profileContext", Plugins: []string{LoaderID}}}
