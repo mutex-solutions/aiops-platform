@@ -573,7 +573,7 @@ func (g *gate) resolve(r Row) (RowResult, bool) {
 	why := ", and plugins.lock locks no remote code of that id"
 	if a, ok := g.in.Artifacts[r.Plugin]; ok && a.Err != nil {
 		why = ", and its installed artifact does not read: " + a.Err.Error()
-	} else if ok && slices.Contains(g.subject(r.Plugin, true).man.Runtimes, "remote") {
+	} else if g.remote(r.Plugin) {
 		why = ": plugins.lock locks it as remote code, and the module table holds no " + RemoteID + ", whose code runs it"
 	}
 	return g.fail(checkResolve, r, RuleModuleMissing, false, "plugin %q is not in the module table%s (ADR-063 decision 12)", r.Plugin, why), false

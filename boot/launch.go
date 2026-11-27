@@ -209,7 +209,7 @@ func (p *profileContext) remote(id string) (kernel.Plugin, error) { return p.val
 func (p *profileContext) value(id string, admitted bool) (kernel.Plugin, error) {
 	lock, lerr := ReadLock(p.src.Home, p.profile)
 	a := installedArtifact(p.src.Home, p.profile, id, lock, lerr)
-	_, err := remoteCode(id, a, lock)
+	_, err := remoteCode(id, a)
 	if p.build == nil {
 		err = errors.New("the module table carries no function that builds the value of remote code")
 	}

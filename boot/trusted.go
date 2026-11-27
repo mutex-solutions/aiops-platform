@@ -255,7 +255,7 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 	if _, proxy := mods[RemoteID]; proxy {
 		in.Mods = maps.Clone(mods)
 		for id, a := range in.Artifacts {
-			man, err := remoteCode(id, a, lock)
+			man, err := remoteCode(id, a)
 			if _, held := mods[id]; err == nil && !held {
 				e := man.Entry()
 				e.Runs = RemoteID
@@ -266,16 +266,20 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 	return in, lines
 }
 
-// remoteCode returns the manifest that install kept of the remote code that lock holds
-// under id, read as the gate reads it, or why a is none: its lock entry, kept files or
-// record do not read, or what is kept is not remote code of that id (ADR-063 decision
-// 12).
-func remoteCode(id string, a Artifact, lock []LockEntry) (Manifest, error) {
+// remoteCode returns the manifest that install kept of the remote code that
+// plugins.lock holds under id, read as the gate reads it, or why a is none: its lock
+// entry, kept files or record do not read, or what is kept is not remote code of that
+// id (ADR-063 decision 12). An artifact is remote code by how it is installed: its
+// record names no Go module, so plugins.lock holds its digest (installedArtifact), and
+// its manifest lists the runtime remote. The manifest of in-process code may list remote
+// too, since one plugin value runs in either runtime: its record names its module, and
+// it is no remote code.
+func remoteCode(id string, a Artifact) (Manifest, error) {
 	if a.Err != nil {
 		return Manifest{}, a.Err
 	}
 	man, err := ReadManifest("plugin.yaml of "+id, a.Kept.Manifest, ManifestLenient)
-	if err == nil && (man.ID != id || !slices.Contains(man.Runtimes, "remote") || !slices.ContainsFunc(lock, func(e LockEntry) bool { return e.ID == id })) {
+	if err == nil && (man.ID != id || !slices.Contains(man.Runtimes, "remote") || a.Record.Module != nil) {
 		err = fmt.Errorf("plugins.lock locks no remote code of %s", id)
 	}
 	return man, err
