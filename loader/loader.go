@@ -43,10 +43,17 @@ type BatchFunc func(ctx context.Context, ops ...kernel.BatchOp) ([]*kernel.Fiber
 // children, the batch function, and the module table's plugin values by id, which
 // come here as Batch does: a holder of one runs code under its entry's bindings. A
 // loader with no Batch mounts Rows and serves its keys; Apply answers ErrUnsupported.
+//
+// Remote builds the plugin value of an id that Plugins does not hold: it is the
+// launcher's function that turns the manifest that install kept of a locked remote
+// plugin into a value (ADR-063 decision 12). It comes here as Plugins does, and the
+// loader alone holds it and every value it builds. It is nil where the distribution
+// runs no remote code.
 type Config struct {
 	Rows    []def.EntrySpec
 	Batch   BatchFunc
 	Plugins map[string]kernel.Plugin
+	Remote  func(id string) (kernel.Plugin, error)
 }
 
 // New returns the loader plugin. Each call returns a new plugin value, a new entry:
