@@ -232,10 +232,14 @@ type Digest [32]byte
 // row composed before it or of the loader's row, so none of their rows is inserted;
 // gate check 8 denies them (ADR-047 decision 6). Unread holds, by plugin id, why the
 // kept bundle of an installed artifact is missing or does not parse: none of its rows
-// is inserted, and gate check 5 or 8 denies it (ADR-047 decisions 6 and 18).
+// is inserted, and gate check 5 or 8 denies it (ADR-047 decisions 6 and 18). Locks are
+// the lock digests that Compose was given and that Digest covers: the artifact that
+// the generation pinned for each locked id, which a mount is held to (ADR-063 decision
+// 12).
 type Composition struct {
 	Rows         []ComposedRow
 	Digest       Digest
+	Locks        []LockDigest
 	MinStability string
 	Clashes      []string
 	Unread       map[string]string

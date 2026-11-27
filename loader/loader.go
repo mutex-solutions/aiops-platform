@@ -396,8 +396,9 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 		if p, ok = t.plugins[e.Plugin]; !ok {
 			// An id that the module table does not hold is that of a locked remote plugin,
 			// whose value the launcher's function builds from what install kept, at every
-			// mount: the plugin may have been installed since the loader mounted, or
-			// installed again (ADR-063 decision 12).
+			// mount: the plugin may have been installed since the loader mounted. The
+			// function refuses an artifact that no generation admitted, so a restart mounts
+			// no code that the gate did not read (ADR-063 decision 12).
 			err := def.ErrUnknownPlugin
 			if t.remote != nil {
 				p, err = t.remote(e.Plugin)

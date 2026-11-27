@@ -89,8 +89,13 @@ type profileContext struct {
 
 	mu        sync.Mutex
 	committed Composition
-	known     map[Digest]Composition
-	order     []Digest
+	// replaced is the generation that committed took the place of, which a rollback
+	// mounts again, and admittedLast the admitted copy of the generation that Admit
+	// admitted last, which reload mounts before it commits it: with committed, the
+	// generations whose rows the loader may mount (pinned).
+	replaced, admittedLast Composition
+	known                  map[Digest]Composition
+	order                  []Digest
 }
 
 // maxKnown bounds the compositions remembered besides the committed one.
@@ -188,11 +193,20 @@ func (p *profileContext) input(c Composition) GateInput {
 // remote is the function that the launcher hands the loader, and no one else: it turns
 // the manifest that install kept of the remote plugin that plugins.lock holds under id
 // into a plugin value, with the function of the module table (Registry.Remote; ADR-063
-// decision 12). It reads the home at every call, as the gate does at every generation,
-// so it builds the value of a plugin that was locked after boot. The lock entry, the
-// kept files and the record are read as the gate reads them (installedArtifact), and an
-// id with no remote code to run is the loader's ErrUnknownPlugin.
-func (p *profileContext) remote(id string) (kernel.Plugin, error) {
+// decision 12). It reads the home at every call, so it builds the value of a plugin
+// that was locked after boot. The loader calls it at every mount, a restart of a row or
+// of a group among them, and the home may have changed since the gate read it: it
+// builds the value of an artifact that a generation admitted, and of no other
+// (pinned).
+func (p *profileContext) remote(id string) (kernel.Plugin, error) { return p.value(id, true) }
+
+// value builds the plugin value of the remote plugin id from the home as it is now.
+// The lock entry, the kept files and the record are read as the gate reads them
+// (installedArtifact), and an id with no remote code to run is the loader's
+// ErrUnknownPlugin. With admitted, the digest that plugins.lock names for id must be one
+// that a generation the loader may mount pinned; without, the caller is the admission
+// of a generation, which the gate judges on the same home.
+func (p *profileContext) value(id string, admitted bool) (kernel.Plugin, error) {
 	lock, lerr := ReadLock(p.src.Home, p.profile)
 	a := installedArtifact(p.src.Home, p.profile, id, lock, lerr)
 	_, err := remoteCode(id, a, lock)
@@ -202,7 +216,27 @@ func (p *profileContext) remote(id string) (kernel.Plugin, error) {
 	if err != nil {
 		return kernel.Plugin{}, fmt.Errorf("%w %s: %w", loaderdef.ErrUnknownPlugin, id, err)
 	}
+	if admitted && !p.pinned(id, a.Digest) {
+		return kernel.Plugin{}, fmt.Errorf("remote code of %s: plugins.lock names %s, and no generation that the gate admitted holds an enabled row of the plugin at that digest: the home changed after the gate read it", id, a.Digest)
+	}
 	return p.build(a.Kept.Manifest)
+}
+
+// pinned reports whether a generation whose rows the loader may mount pinned digest for
+// the locked plugin id and holds an enabled row of it: the committed generation, the one
+// it replaced, or the one that Admit admitted last. Each is an admitted copy, in which a
+// row that the gate denied is disabled, and the lock digests of each are those that its
+// generation digest covers.
+func (p *profileContext) pinned(id, digest string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range []Composition{p.committed, p.replaced, p.admittedLast} {
+		if slices.Contains(c.Locks, LockDigest{Name: id, Digest: digest}) &&
+			slices.ContainsFunc(c.Rows, func(r ComposedRow) bool { return r.Enabled && r.Plugin == id }) {
+			return true
+		}
+	}
+	return false
 }
 
 // Committed is the composition the process runs: the one it booted until reload commits
@@ -227,6 +261,7 @@ func (p *profileContext) Commit(lc launch.Composition) error {
 	p.mu.Lock()
 	if p.committed.Digest != c.Digest {
 		p.rememberLocked(p.committed)
+		p.replaced = p.committed
 	}
 	p.committed = c
 	p.mu.Unlock()
@@ -297,6 +332,11 @@ func (p *profileContext) Admit(ctx context.Context, lc launch.Composition) (laun
 	if lines := errorLines(a); len(lines) > 0 {
 		errs = append([]error{errors.New(strings.Join(lines, "; "))}, errs...)
 	}
+	if len(errs) == 0 {
+		p.mu.Lock()
+		p.admittedLast = a.Admitted
+		p.mu.Unlock()
+	}
 	return launchAdmission(a), errors.Join(errs...)
 }
 
@@ -332,7 +372,7 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition) []erro
 		var decode func(any) error
 		pl, _ := p.mods[r.Plugin].Plugin.(kernel.Plugin)
 		if _, held := p.mods[r.Plugin]; !held && p.build != nil {
-			pl, _ = p.remote(r.Plugin) // a locked remote plugin: the Decode of the value that the loader would mount
+			pl, _ = p.value(r.Plugin, false) // a locked remote plugin: the Decode of the value that the loader would mount
 		}
 		if pl.Decode != nil {
 			decode = func(v any) error {

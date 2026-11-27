@@ -436,7 +436,7 @@ func (c *composer) finish() Composition {
 		rows[i] = ComposedRow{Row: cr.row, Provenance: prov, Refs: refs}
 		plain[i] = cr.row
 	}
-	return Composition{Rows: rows, Digest: EncodeDigest(plain, c.opt.Modules, c.opt.Locks), MinStability: c.min, Clashes: c.clashes, Unread: c.unread}
+	return Composition{Rows: rows, Digest: EncodeDigest(plain, c.opt.Modules, c.opt.Locks), Locks: c.opt.Locks, MinStability: c.min, Clashes: c.clashes, Unread: c.unread}
 }
 
 // collectRefs appends the references of a value, in document order for lists

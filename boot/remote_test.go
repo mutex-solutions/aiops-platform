@@ -13,7 +13,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -506,106 +505,104 @@ func TestALockedRemotePluginIsAdmittedAndBuiltWithNoRestart(t *testing.T) {
 // the generation that the committed one replaced, which a rollback mounts again; and
 // one of those holds an enabled row of the plugin.
 func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
-	expectfail.Test(t, "the function builds from the home as it stands at each mount", func(t *testing.T) {
-		var l launched
-		r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
-		bindLaunch(r.fixture, "t/probe")
-		first := r.install()
-		r.trust()
-		done := make(chan int, 1)
-		go func() { done <- Run(t.Context(), r.opt) }()
-		r.waitReady(t, done)
-		l.mu.Lock()
-		pc := l.profile
-		l.mu.Unlock()
+	var l launched
+	r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
+	bindLaunch(r.fixture, "t/probe")
+	first := r.install()
+	r.trust()
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	l.mu.Lock()
+	pc := l.profile
+	l.mu.Unlock()
+	r.fixture.mu.Lock()
+	build := r.fixture.remote
+	r.fixture.mu.Unlock()
+	given := func() string {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return string(r.manifests[len(r.manifests)-1])
+	}
+	if _, err := build("acme/echo"); err != nil {
+		t.Fatalf("the artifact that the booted generation admitted: %v", err)
+	}
+
+	// Installed again, and no generation since.
+	again := remoteText("acme/echo", remoteSchema, "title: again")
+	second := installRemote(r.files, again, remoteBundle)
+	if second == first {
+		t.Fatal("the second artifact has the digest of the first")
+	}
+	refused := func(when string) {
+		t.Helper()
+		if _, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
+			t.Errorf("%s the function answers %v, want a refusal that names %s", when, err, second)
+		}
+		if given() == again {
+			t.Errorf("%s Registry.Remote was given the manifest of an artifact that no generation admitted", when)
+		}
+	}
+	refused("after a second install and no generation")
+
+	// A generation in which the gate denies the row does not pin the artifact.
+	compose := func() launch.Composition {
+		t.Helper()
+		c, err := pc.Compose(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	r.sign()
+	trustRemote(r.files, "inproc")
+	if adm, err := pc.Admit(t.Context(), compose()); err != nil || len(adm.Denied) != 1 || adm.Denied[0].Row != "echo:e1" {
+		t.Fatalf("admit with the signer listed for in-process code only: %+v, %v", adm, err)
+	}
+	refused("after a generation that denies the row")
+
+	// commit commits c and waits until the run loop published the rows of the commit: the
+	// loop reads the home for that, and the test writes the home after.
+	commit := func(c launch.Composition) {
+		t.Helper()
 		r.fixture.mu.Lock()
-		build := r.fixture.remote
+		n := len(r.fixture.statuses)
 		r.fixture.mu.Unlock()
-		given := func() string {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			return string(r.manifests[len(r.manifests)-1])
+		if err := pc.Commit(c); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := build("acme/echo"); err != nil {
-			t.Fatalf("the artifact that the booted generation admitted: %v", err)
-		}
+		r.waitFor(t, done, func(ProcessStatus) bool { return len(r.fixture.statuses) > n }) // under the fixture's lock
+	}
 
-		// Installed again, and no generation since.
-		again := remoteText("acme/echo", remoteSchema, "title: again")
-		second := installRemote(r.files, again, remoteBundle)
-		if second == first {
-			t.Fatal("the second artifact has the digest of the first")
+	// The generation that admits it pins it, before and after its commit.
+	r.sign()
+	trustRemote(r.files, "remote")
+	next := compose()
+	if adm, err := pc.Admit(t.Context(), next); err != nil || len(adm.Denied) != 0 {
+		t.Fatalf("admit: %+v, %v", adm, err)
+	}
+	for _, when := range []string{"admitted", "committed"} {
+		if p, err := build("acme/echo"); err != nil || p.ID != "acme/echo" || given() != again {
+			t.Fatalf("the artifact of the %s generation: %v", when, err)
 		}
-		refused := func(when string) {
-			t.Helper()
-			if _, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
-				t.Errorf("%s the function answers %v, want a refusal that names %s", when, err, second)
-			}
-			if given() == again {
-				t.Errorf("%s Registry.Remote was given the manifest of an artifact that no generation admitted", when)
-			}
-		}
-		refused("after a second install and no generation")
+		commit(next)
+	}
 
-		// A generation in which the gate denies the row does not pin the artifact.
-		compose := func() launch.Composition {
-			t.Helper()
-			c, err := pc.Compose(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			return c
+	// A generation that disables the row replaces it: a rollback mounts the row of the
+	// replaced generation again. Once no generation of the three holds the row
+	// enabled, nothing pins the artifact.
+	for i, patch := range []string{"- {id: echo:e1, enabled: false}\n", "- {id: echo:e1, enabled: false, config: {reply: bye}}\n"} {
+		r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte(patch)}
+		off := compose()
+		if _, err := pc.Admit(t.Context(), off); err != nil {
+			t.Fatal(err)
 		}
-		r.sign()
-		trustRemote(r.files, "inproc")
-		if adm, err := pc.Admit(t.Context(), compose()); err != nil || len(adm.Denied) != 1 || adm.Denied[0].Row != "echo:e1" {
-			t.Fatalf("admit with the signer listed for in-process code only: %+v, %v", adm, err)
+		commit(off)
+		if _, err := build("acme/echo"); (err == nil) != (i == 0) {
+			t.Errorf("after %d generations that disable the row the function answers %v", i+1, err)
 		}
-		refused("after a generation that denies the row")
-
-		// commit commits c and waits until the run loop published the rows of the commit: the
-		// loop reads the home for that, and the test writes the home after.
-		commit := func(c launch.Composition) {
-			t.Helper()
-			r.fixture.mu.Lock()
-			n := len(r.fixture.statuses)
-			r.fixture.mu.Unlock()
-			if err := pc.Commit(c); err != nil {
-				t.Fatal(err)
-			}
-			r.waitFor(t, done, func(ProcessStatus) bool { return len(r.fixture.statuses) > n }) // under the fixture's lock
-		}
-
-		// The generation that admits it pins it, before and after its commit.
-		r.sign()
-		trustRemote(r.files, "remote")
-		next := compose()
-		if adm, err := pc.Admit(t.Context(), next); err != nil || len(adm.Denied) != 0 {
-			t.Fatalf("admit: %+v, %v", adm, err)
-		}
-		for _, when := range []string{"admitted", "committed"} {
-			if p, err := build("acme/echo"); err != nil || p.ID != "acme/echo" || given() != again {
-				t.Fatalf("the artifact of the %s generation: %v", when, err)
-			}
-			commit(next)
-		}
-
-		// A generation that disables the row replaces it: a rollback mounts the row of the
-		// replaced generation again. Once no generation of the three holds the row
-		// enabled, nothing pins the artifact.
-		for i, patch := range []string{"- {id: echo:e1, enabled: false}\n", "- {id: echo:e1, enabled: false, config: {reply: bye}}\n"} {
-			r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte(patch)}
-			off := compose()
-			if _, err := pc.Admit(t.Context(), off); err != nil {
-				t.Fatal(err)
-			}
-			commit(off)
-			if _, err := build("acme/echo"); (err == nil) != (i == 0) {
-				t.Errorf("after %d generations that disable the row the function answers %v", i+1, err)
-			}
-		}
-		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-			t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
-		}
-	})
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
+	}
 }
