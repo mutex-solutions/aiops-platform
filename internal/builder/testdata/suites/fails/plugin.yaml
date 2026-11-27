@@ -15,5 +15,5 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.3"
+  pluginApi: "0.4"
   definitions: {}

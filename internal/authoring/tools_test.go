@@ -75,7 +75,7 @@ func TestVetConfigExamples(t *testing.T) {
 	manifest := "manifestVersion: \"1.0\"\nid: acme/echo\nversion: 0.1.0\ntitle: Echo\nlicense: Apache-2.0\npublisher: {id: acme}\n" +
 		"stability: experimental\nscope: [process]\nruntimes: [inproc]\nuses: []\nprovides: []\nregisters: []\nhooks: []\n" +
 		"configSchema:\n  $schema: https://json-schema.org/draft/2020-12/schema\n  additionalProperties: false\n  properties:\n    name: {type: string}\n  type: object\n" +
-		"durable: []\nrequires: {pluginApi: \"0.3\", definitions: {}}\n"
+		"durable: []\nrequires: {pluginApi: \"0.4\", definitions: {}}\n"
 	for name, body := range map[string]string{
 		"go.mod":                    "module example.com/acme/echo\n\ngo 1.26.0\n",
 		"plugin.yaml":               manifest,
@@ -114,7 +114,7 @@ func TestVetExamplesOfAnInstantiablePlugin(t *testing.T) {
 		"stability: experimental\nscope: [process]\nruntimes: [inproc]\ninstantiable: true\nuses:\n  - {key: echoers, major: 0, as: need}\nprovides: []\n" +
 		"registers:\n  - {key: echoers, major: 0}\nhooks: []\n" +
 		"configSchema:\n  $schema: https://json-schema.org/draft/2020-12/schema\n  properties:\n    name: {type: string}\n  type: object\n" +
-		"durable: []\nrequires: {pluginApi: \"0.3\", definitions: {echoers: [\"0.1\"]}}\n"
+		"durable: []\nrequires: {pluginApi: \"0.4\", definitions: {echoers: [\"0.1\"]}}\n"
 	for _, c := range []struct {
 		name       string
 		files      map[string]string
