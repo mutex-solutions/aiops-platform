@@ -71,19 +71,23 @@ func manifestHandOff(applied, committed any) {
 //
 //   - Inject is that of defined, a Need of each registry of registers, and of each
 //     other entry of uses the Need or the Want that its "as" names (ADR-048 decision 39).
-//     A uses entry that registers lists adds nothing (ADR-048 decision 46).
-//   - Hooks is that of defined and each entry of hooks.
+//     A uses entry that registers lists adds nothing (ADR-048 decision 46). A key is held
+//     once: where defined wants it and m needs it, the Need takes the place of the Want.
+//   - Hooks is that of defined and each entry of hooks, a hook and stage held once.
 //   - Decode checks the row's config against configSchema, with the validator of this
 //     package, and returns the *ManifestConfig that apply receives with m.
 //   - The value has a hand-off (kernel.WithCommit) that restarts nothing.
 //
-// It fails, and returns no value, when runtimes does not hold remote, when provides
-// holds an entry, when an entry of registers, uses or hooks is outside set, when a key
+// It fails, and returns no value, when m has no id or the id of defined, when runtimes
+// does not hold remote, when provides holds an entry, when an entry of registers, uses or hooks is outside set, when a key
 // m names is consumer-bound or signed or a hook sealed, whatever set holds, and when
 // configSchema uses a keyword the validator does not read. It runs no code of m.
 func FromManifest(defined kernel.Plugin, m Manifest, set ContributionSet, apply func(*kernel.Context, Manifest, *ManifestConfig) error) (kernel.Plugin, error) {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	if m.ID == "" || m.ID == defined.ID {
+		bad("id %q: a manifest has an id of its own, which is not that of the code that runs it", m.ID)
+	}
 	if !slices.Contains(m.Runtimes, "remote") {
 		bad("runtimes %v does not hold remote", m.Runtimes)
 	}
@@ -94,10 +98,14 @@ func FromManifest(defined kernel.Plugin, m Manifest, set ContributionSet, apply 
 	p.ID, p.Inject, p.Hooks = m.ID, slices.Clone(defined.Inject), slices.Clone(defined.Hooks)
 	inject := func(field string, d kernel.Dep) {
 		k := d.Key()
-		if _, bound, _ := kernel.KeyClasses(k); bound {
+		i := slices.IndexFunc(p.Inject, func(o kernel.Dep) bool { return same(o.Key(), k.Name(), k.Major()) })
+		switch _, bound, _ := kernel.KeyClasses(k); {
+		case bound:
 			bad("%s %s major %d: the key is consumer-bound or signed, and a manifest takes no key through the bindings of %s", field, k.Name(), k.Major(), defined.ID)
-		} else if !slices.ContainsFunc(p.Inject, func(o kernel.Dep) bool { return same(o.Key(), k.Name(), k.Major()) }) {
+		case i < 0:
 			p.Inject = append(p.Inject, d)
+		case p.Inject[i].Optional() && !d.Optional():
+			p.Inject[i] = d // the row waits for a key that either declaration needs
 		}
 	}
 	for _, r := range m.Registers {
@@ -126,7 +134,7 @@ func FromManifest(defined kernel.Plugin, m Manifest, set ContributionSet, apply 
 			bad("hooks %s at stage %s: no hook marked remote", h.Hook, h.Stage)
 		case set.Hooks[i].Sealed():
 			bad("hooks %s: the hook is sealed", h.Hook)
-		default:
+		case !slices.ContainsFunc(p.Hooks, func(u kernel.HookUse) bool { return u.Hook() == h.Hook && u.Stage() == h.Stage }):
 			p.Hooks = append(p.Hooks, set.Hooks[i])
 		}
 	}
