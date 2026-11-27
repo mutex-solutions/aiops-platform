@@ -81,49 +81,51 @@ func TestStubFailsOncePerObligation(t *testing.T) {
 	}
 }
 
-const leaselessEnv = "STAMPERS_CONFORMANCE_LEASELESS"
+const unguardedEnv = "STAMPERS_CONFORMANCE_UNGUARDED"
 
-// A dispatcher that keeps every rule but one, the lease on a contribution's fiber
-// around each call (07-c4-plugin-sdk.md:503, M2), fails the guard half on the one
-// case that holds a call in flight while the contribution's fiber is disposed. The
-// suite runs in a child process, whose failure is the point.
-func TestLeaselessDispatcherFailsTheGuardHalf(t *testing.T) {
-	if os.Getenv(leaselessEnv) == "1" {
+// A dispatcher that keeps every rule of the registry and no part of the owner-side
+// guard around a call (07-c4-plugin-sdk.md:520, M2) fails the guard half on the case
+// of each part, with one line each: the lease on the contribution's fiber, the
+// deadline, the cap, the breaker and the fallback (ADR-063 decision 14). The suite
+// runs in a child process, whose failure is the point.
+func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
+	if os.Getenv(unguardedEnv) == "1" {
 		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
 			root := kerneltest.New(t)
-			return conformance.Dispatcher(root.Plugin(leaseless, nil)), root
+			return conformance.Dispatcher(root.Plugin(unguarded, nil)), root
 		})
 		return
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLeaselessDispatcherFailsTheGuardHalf$", "-test.count=1")
-	cmd.Env = append(os.Environ(), leaselessEnv+"=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
+	cmd.Env = append(os.Environ(), unguardedEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("the guard half passed a dispatcher that takes no lease:\n%s", out)
+		t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
 	}
 	var got []string
 	for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
 		got = append(got, m[1])
 	}
-	if want := []string{"stampers/guard-lease"}; !slices.Equal(got, want) {
-		t.Fatalf("failure lines name %v, want %v:\n%s", got, want, out)
+	want := []string{"stampers/guard-lease", "stampers/guard-deadline", "stampers/guard-cap", "stampers/guard-breaker", "stampers/guard-fallback"}
+	if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-4:], want[1:]) {
+		t.Fatalf("failure lines name %v, want %v, whose last four end %v:\n%s", got, want, conformance.Guards, out)
 	}
 }
 
-// leaseless provides stampers.Key with a registry per activation that calls a
-// stamper without entering its fiber.
-var leaseless = kernel.Define(kernel.Plugin{ID: "test/leaseless", Provides: []kernel.AnyKey{stampers.Key},
+// unguarded provides stampers.Key with a registry per activation that calls
+// a stamper with the caller's context and nothing around the call.
+var unguarded = kernel.Define(kernel.Plugin{ID: "test/unguarded", Provides: []kernel.AnyKey{stampers.Key},
 	Apply: func(c *kernel.Context, _ any) error {
-		return stampers.Key.Provide(c, &leaselessRegistry{act: c, regs: map[string]stampers.Stamper{}})
+		return stampers.Key.Provide(c, &unguardedRegistry{act: c, regs: map[string]stampers.Stamper{}})
 	}})
 
-type leaselessRegistry struct {
+type unguardedRegistry struct {
 	act  *kernel.Context
 	mu   sync.Mutex
 	regs map[string]stampers.Stamper
 }
 
-func (r *leaselessRegistry) Register(c *kernel.Context, name string, x stampers.Stamper) error {
+func (r *unguardedRegistry) Register(c *kernel.Context, name string, x stampers.Stamper) error {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return kernel.ErrInactive
@@ -148,7 +150,7 @@ func (r *leaselessRegistry) Register(c *kernel.Context, name string, x stampers.
 	})
 }
 
-func (r *leaselessRegistry) Stamp(ctx context.Context, name, body string) (string, error) {
+func (r *unguardedRegistry) Stamp(ctx context.Context, name, body string) (string, error) {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return "", kernel.ErrInactive
@@ -160,10 +162,10 @@ func (r *leaselessRegistry) Stamp(ctx context.Context, name, body string) (strin
 	if x == nil {
 		return "", stampers.ErrUnknown
 	}
-	return x.Stamp(ctx, body) // no lease on the stamper's fiber
+	return x.Stamp(ctx, body) // no lease, deadline, cap or breaker
 }
 
-func (r *leaselessRegistry) Inventory() []string {
+func (r *unguardedRegistry) Inventory() []string {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return nil

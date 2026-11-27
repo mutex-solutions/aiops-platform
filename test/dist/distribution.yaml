@@ -875,7 +875,21 @@ plugins:
       configSchema:
         $schema: https://json-schema.org/draft/2020-12/schema
         additionalProperties: false
-        properties: {}
+        properties:
+          breakAfter:
+            default: 3
+            type: integer
+          deadline:
+            default: 2s
+            pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+            type: string
+          inFlight:
+            default: 8
+            type: integer
+          rest:
+            default: 5s
+            pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+            type: string
         type: object
       durable: []
       requires:
@@ -883,7 +897,7 @@ plugins:
         definitions:
           echoers: ["0.1"]
           stampers: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"echoers":{"version":"0.1","suite":1,"halves":["guard"]},"stampers":{"version":"0.1","suite":1,"halves":["guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"a6888fd99fad8bd6193c333d60d138bd4c263270579d3781ff72c2cb76abb83c"},"name":"aiops/example-dispatch@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"echoers":{"version":"0.1","suite":1,"halves":["guard"]},"stampers":{"version":"0.1","suite":1,"halves":["guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"218bd0dda8f6f3a1687a3ed05648f765168d5ccd42f80f63b6f51f092e378208"},"name":"aiops/example-dispatch@0.1.0"}]}'
   aiops/example-echoer:
     package: github.com/mutex-solutions/aiops-platform/examples/echoer
     manifest: |

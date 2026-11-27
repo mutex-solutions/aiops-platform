@@ -16,6 +16,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
@@ -26,11 +27,20 @@ import (
 // ID is the plugin id.
 const ID = "aiops/example-dispatch"
 
-// Plugin is the dispatcher. It has no config.
-var Plugin = plugin.Define(plugin.Spec[struct{}]{
+// Config is the row config: the limits of the guard around each call of a
+// contribution. A stub: nothing reads them yet.
+type Config struct {
+	Deadline   time.Duration `default:"2s"`
+	InFlight   int           `default:"8"`
+	BreakAfter int           `default:"3"`
+	Rest       time.Duration `default:"5s"`
+}
+
+// Plugin is the dispatcher.
+var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       ID,
 	Provides: []kernel.AnyKey{echoers.Key, stampers.Key},
-	Apply: func(c *kernel.Context, _ *struct{}) error {
+	Apply: func(c *kernel.Context, _ *Config) error {
 		return errors.Join(
 			echoers.Key.Provide(c, echoRegistry{newTable[echoers.Echoer](c, echoers.Label, echoers.ErrName, echoers.ErrUnknown)}),
 			stampers.Key.Provide(c, stampRegistry{newTable[stampers.Stamper](c, stampers.Label, stampers.ErrName, stampers.ErrUnknown)}))

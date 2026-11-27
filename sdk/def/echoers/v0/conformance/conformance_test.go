@@ -106,49 +106,51 @@ func TestStubFailsOncePerObligation(t *testing.T) {
 	}
 }
 
-const leaselessEnv = "ECHOERS_CONFORMANCE_LEASELESS"
+const unguardedEnv = "ECHOERS_CONFORMANCE_UNGUARDED"
 
-// A dispatcher that keeps every rule but one, the lease on a contribution's fiber
-// around each call (07-c4-plugin-sdk.md:503, M2), fails the guard half on the one
-// case that holds a call in flight while the contribution's fiber is disposed. The
-// suite runs in a child process, whose failure is the point.
-func TestLeaselessDispatcherFailsTheGuardHalf(t *testing.T) {
-	if os.Getenv(leaselessEnv) == "1" {
+// A dispatcher that keeps every rule of the registry and no part of the owner-side
+// guard around a call (07-c4-plugin-sdk.md:520, M2) fails the guard half on the case
+// of each part, with one line each: the lease on the contribution's fiber, the
+// deadline, the cap, the breaker and the fallback (ADR-063 decision 14). The suite
+// runs in a child process, whose failure is the point.
+func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
+	if os.Getenv(unguardedEnv) == "1" {
 		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
 			root := kerneltest.New(t)
-			return conformance.Dispatcher(root.Plugin(leaseless, nil)), root
+			return conformance.Dispatcher(root.Plugin(unguarded, nil)), root
 		})
 		return
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLeaselessDispatcherFailsTheGuardHalf$", "-test.count=1")
-	cmd.Env = append(os.Environ(), leaselessEnv+"=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
+	cmd.Env = append(os.Environ(), unguardedEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("the guard half passed a dispatcher that takes no lease:\n%s", out)
+		t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
 	}
 	var got []string
 	for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
 		got = append(got, m[1])
 	}
-	if want := []string{"echoers/guard-lease"}; !slices.Equal(got, want) {
-		t.Fatalf("failure lines name %v, want %v:\n%s", got, want, out)
+	want := []string{"echoers/guard-lease", "echoers/guard-deadline", "echoers/guard-cap", "echoers/guard-breaker", "echoers/guard-fallback"}
+	if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-4:], want[1:]) {
+		t.Fatalf("failure lines name %v, want %v, whose last four end %v:\n%s", got, want, conformance.Guards, out)
 	}
 }
 
-// leaseless provides echoers.Key with a registry per activation that calls a
-// echoer without entering its fiber.
-var leaseless = kernel.Define(kernel.Plugin{ID: "test/leaseless", Provides: []kernel.AnyKey{echoers.Key},
+// unguarded provides echoers.Key with a registry per activation that calls
+// an echoer with the caller's context and nothing around the call.
+var unguarded = kernel.Define(kernel.Plugin{ID: "test/unguarded", Provides: []kernel.AnyKey{echoers.Key},
 	Apply: func(c *kernel.Context, _ any) error {
-		return echoers.Key.Provide(c, &leaselessRegistry{act: c, regs: map[string]echoers.Echoer{}})
+		return echoers.Key.Provide(c, &unguardedRegistry{act: c, regs: map[string]echoers.Echoer{}})
 	}})
 
-type leaselessRegistry struct {
+type unguardedRegistry struct {
 	act  *kernel.Context
 	mu   sync.Mutex
 	regs map[string]echoers.Echoer
 }
 
-func (r *leaselessRegistry) Register(c *kernel.Context, name string, x echoers.Echoer) error {
+func (r *unguardedRegistry) Register(c *kernel.Context, name string, x echoers.Echoer) error {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return kernel.ErrInactive
@@ -173,7 +175,7 @@ func (r *leaselessRegistry) Register(c *kernel.Context, name string, x echoers.E
 	})
 }
 
-func (r *leaselessRegistry) Echo(ctx context.Context, name, msg string) (string, error) {
+func (r *unguardedRegistry) Echo(ctx context.Context, name, msg string) (string, error) {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return "", kernel.ErrInactive
@@ -185,10 +187,10 @@ func (r *leaselessRegistry) Echo(ctx context.Context, name, msg string) (string,
 	if x == nil {
 		return "", echoers.ErrUnknown
 	}
-	return x.Echo(ctx, msg) // no lease on the echoer's fiber
+	return x.Echo(ctx, msg) // no lease, deadline, cap or breaker
 }
 
-func (r *leaselessRegistry) Inventory() []string {
+func (r *unguardedRegistry) Inventory() []string {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return nil

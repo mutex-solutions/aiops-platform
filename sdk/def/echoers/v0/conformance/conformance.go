@@ -7,9 +7,12 @@
 // ErrInactive case. The guard half also holds a call in flight while its echoer's fiber
 // is disposed, which the dispatcher's lease on that fiber must delay (guard-lease;
 // 07-c4-plugin-sdk.md:503, M2), and keeps a registry kept from a released activation
-// at ErrInactive after the next activation starts (guard-remount). The two-tenant
-// cases arrive with the tenants definition under a raised suite revision (ADR-060
-// decision 43).
+// at ErrInactive after the next activation starts (guard-remount). From suite revision
+// 2 it holds the dispatcher to the rest of the owner-side guard, per row, with a case
+// for each part: the deadline, the cap on the calls in flight, the breaker and the
+// fallback (07-c4-plugin-sdk.md:520; ADR-063 decision 14). No case reads a limit of
+// the dispatcher: each finds the limit by calling. The two-tenant cases arrive with
+// the tenants definition under a raised suite revision (ADR-060 decision 43).
 //
 // Every case has an id. A failed case prints one line, which starts with its id, so
 // plugin check and a fresh template print one line per failed obligation
@@ -214,7 +217,7 @@ var guards = []check{
 		}
 	}},
 	{"echoers/guard-lease", func(e *env) {
-		x := &slow{entered: make(chan struct{}), release: make(chan struct{}), disposed: make(chan struct{})}
+		x := newSlow()
 		f := e.mount(x.plugin())
 		reply := make(chan string, 1)
 		go func() {
@@ -263,6 +266,74 @@ var guards = []check{
 	{"echoers/guard-side-door", func(e *env) {
 		if doors := deftest.SideDoors[echoers.Registry](e.reg); len(doors) > 0 {
 			e.fail("the provided registry has methods outside echoers.Registry: %v", doors)
+		}
+	}},
+	{"echoers/guard-deadline", func(e *env) {
+		e.mount(waiter.plugin("conformance/echoer-waiter"))
+		if _, err := e.reg.Echo(e.t.Context(), "waiter", "hi"); !errors.Is(err, context.DeadlineExceeded) {
+			e.fail("Echo of an echoer that answers when its context ends = %v, want context.DeadlineExceeded, the echoer's error at the dispatcher's deadline", err)
+		}
+		ctx, cancel := context.WithCancel(e.t.Context())
+		cancel()
+		if _, err := e.reg.Echo(ctx, "waiter", "hi"); !errors.Is(err, context.Canceled) {
+			e.fail("Echo with a cancelled context = %v, want the echoer's context.Canceled unchanged", err)
+		}
+	}},
+	{"echoers/guard-cap", func(e *env) {
+		e.contribute("a", nil)
+		f := e.flood()
+		r, err := e.reg.Echo(e.t.Context(), "a", "hi")
+		f.drain()
+		if r != "a:hi" || err != nil {
+			e.fail("with the calls of another row at their cap, Echo(a) = %q, %v; want a:hi: the cap is per row", r, err)
+		}
+		if r, err := e.reg.Echo(e.t.Context(), "slow", "hi"); r != "slow:hi" || err != nil {
+			e.fail("after the calls in flight returned, Echo(slow) = %q, %v; want slow:hi: a call that returns frees its place", r, err)
+		}
+	}},
+	{"echoers/guard-breaker", func(e *env) {
+		bad, _ := e.contribute("bad", errEcho)
+		e.contribute("a", nil)
+		failed := 0
+		for ; failed <= breakerBound; failed++ {
+			r, err := e.reg.Echo(e.t.Context(), "bad", "hi")
+			if r == "hi" && err == nil {
+				break
+			}
+			if !errors.Is(err, errEcho) {
+				e.fail("Echo of a failing echoer = %q, %v; want its error unchanged, or the fallback once the breaker is open", r, err)
+			}
+		}
+		if failed == 0 || failed > breakerBound {
+			e.fail("%d calls in a row failed before the dispatcher withheld one; want 1 to %d: a breaker opens on repeated failures", failed, breakerBound)
+		}
+		if heard := len(bad.calls()); heard != failed {
+			e.fail("the echoer heard %d calls and %d failed: an open breaker makes no call", heard, failed)
+		}
+		if r, err := e.reg.Echo(e.t.Context(), "a", "hi"); r != "a:hi" || err != nil {
+			e.fail("with the breaker of another row open, Echo(a) = %q, %v; want a:hi: the breaker is per row", r, err)
+		}
+		bad.heal()
+		for end := time.Now().Add(trialWait); ; <-time.After(trialWait / 1000) {
+			r, err := e.reg.Echo(e.t.Context(), "bad", "hi")
+			if r == "bad:hi" && err == nil {
+				break
+			}
+			if r != "hi" || err != nil || time.Now().After(end) {
+				e.fail("with the echoer answering again Echo = %q, %v; want the fallback, then within %s a trial call that closes the breaker", r, err, trialWait)
+			}
+		}
+	}},
+	{"echoers/guard-fallback", func(e *env) {
+		f := e.flood()
+		defer f.drain()
+		for _, m := range messages {
+			if r, err := e.reg.Echo(e.t.Context(), "slow", m); r != m || err != nil {
+				e.fail("a call that the dispatcher did not make answered Echo(%.20q) = %.40q, %v; want the fallback, the message itself and no error", m, r, err)
+			}
+		}
+		if _, err := e.reg.Echo(e.t.Context(), "nope", "hi"); !errors.Is(err, echoers.ErrUnknown) {
+			e.fail("Echo of an unknown name = %v, want ErrUnknown: only a registered name has a fallback", err)
 		}
 	}},
 }
@@ -379,9 +450,75 @@ func (e *env) dispose(f *kernel.Fiber) {
 // one it waits for the call, so a dispatcher that holds the lease always passes.
 const leaseWait = 500 * time.Millisecond
 
-// slow is the echoer of guard-lease: its Echo blocks until release is closed, and
-// its fiber closes disposed when its effects are disposed.
+// The bounds of the guard cases, each far above any limit a dispatcher sets: how many
+// calls of one row flood starts before it says there is no cap, how many calls in a row
+// guard-breaker lets fail before it says there is no breaker, and how long it then
+// waits for the trial call of an open breaker.
+const (
+	capBound     = 64
+	breakerBound = 64
+	trialWait    = 10 * time.Second
+)
+
+// flood is a slow echoer with its row at the cap: held calls are in flight.
+type flood struct {
+	x    *slow
+	held int
+	out  chan error
+}
+
+// flood mounts a slow echoer and calls it until the dispatcher withholds a call, which
+// then answers the fallback. It fails the case when no call is withheld.
+func (e *env) flood() *flood {
+	e.t.Helper()
+	f := &flood{x: newSlow(), out: make(chan error, capBound+1)}
+	e.mount(f.x.plugin())
+	for ; f.held <= capBound; f.held++ {
+		reply := make(chan string, 1)
+		go func() {
+			r, err := e.reg.Echo(e.t.Context(), "slow", "hi")
+			reply <- r
+			f.out <- err
+		}()
+		select {
+		case <-f.x.entered:
+			continue
+		case r := <-reply:
+			if err, held := <-f.out, f.held; held == 0 || r != "hi" || err != nil {
+				f.drain()
+				e.fail("with %d calls of one row in flight Echo(slow) = %q, %v without calling the echoer; want the fallback hi at the cap, which is 1 or more", held, r, err)
+			}
+			return f
+		}
+	}
+	held := f.held
+	f.drain()
+	e.fail("%d calls of one row are in flight at once: the dispatcher has no cap, so it withholds no call", held)
+	return nil
+}
+
+// drain lets the calls in flight return and waits for them.
+func (f *flood) drain() {
+	close(f.x.release)
+	for ; f.held > 0; f.held-- {
+		<-f.out
+	}
+}
+
+var errNoDeadline = errors.New("conformance: the context of the call has no deadline")
+
+// waiter is the echoer of guard-deadline: it answers when its context ends, with
+// the context's error, and at once when the context has no deadline.
+var waiter = &echoer{name: "waiter", wait: true}
+
+// slow is the echoer of guard-lease and of flood: its Echo blocks, whatever its
+// context, until release is closed, and its fiber closes disposed when its effects are
+// disposed.
 type slow struct{ entered, release, disposed chan struct{} }
+
+func newSlow() *slow {
+	return &slow{entered: make(chan struct{}, capBound+2), release: make(chan struct{}), disposed: make(chan struct{})}
+}
 
 func (x *slow) plugin() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{ID: "conformance/echoer-slow", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
@@ -391,21 +528,19 @@ func (x *slow) plugin() kernel.Plugin {
 		}})
 }
 
-func (x *slow) Echo(ctx context.Context, msg string) (string, error) {
-	close(x.entered)
-	select {
-	case <-x.release:
-		return "slow:" + msg, nil
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
+func (x *slow) Echo(_ context.Context, msg string) (string, error) {
+	x.entered <- struct{}{}
+	<-x.release
+	return "slow:" + msg, nil
 }
 
-// echoer is a contribution of the guard half.
+// echoer is a contribution of the guard half. With wait it answers when its context
+// ends.
 type echoer struct {
 	name  string
-	err   error
+	wait  bool
 	mu    sync.Mutex
+	err   error
 	heard []string
 }
 
@@ -414,11 +549,24 @@ func (x *echoer) plugin(id string) kernel.Plugin {
 		Apply: func(c *kernel.Context, _ any) error { return echoers.Key.Of(c).Register(c, x.name, x) }})
 }
 
-func (x *echoer) Echo(_ context.Context, msg string) (string, error) {
+func (x *echoer) Echo(ctx context.Context, msg string) (string, error) {
+	if _, ok := ctx.Deadline(); x.wait && !ok {
+		return "", errNoDeadline
+	} else if x.wait {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.heard = append(x.heard, msg)
 	return x.name + ":" + msg, x.err
+}
+
+// heal makes a failing echoer answer.
+func (x *echoer) heal() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.err = nil
 }
 
 func (x *echoer) calls() []string {

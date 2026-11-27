@@ -7,9 +7,12 @@
 // ErrInactive case. The guard half also holds a call in flight while its stamper's fiber
 // is disposed, which the dispatcher's lease on that fiber must delay (guard-lease;
 // 07-c4-plugin-sdk.md:503, M2), and keeps a registry kept from a released activation
-// at ErrInactive after the next activation starts (guard-remount). The two-tenant
-// cases arrive with the tenants definition under a raised suite revision (ADR-060
-// decision 43).
+// at ErrInactive after the next activation starts (guard-remount). From suite revision
+// 2 it holds the dispatcher to the rest of the owner-side guard, per row, with a case
+// for each part: the deadline, the cap on the calls in flight, the breaker and the
+// fallback (07-c4-plugin-sdk.md:520; ADR-063 decision 14). No case reads a limit of
+// the dispatcher: each finds the limit by calling. The two-tenant cases arrive with
+// the tenants definition under a raised suite revision (ADR-060 decision 43).
 //
 // Every case has an id. A failed case prints one line, which starts with its id, so
 // plugin check and a fresh template print one line per failed obligation
@@ -214,7 +217,7 @@ var guards = []check{
 		}
 	}},
 	{"stampers/guard-lease", func(e *env) {
-		x := &slow{entered: make(chan struct{}), release: make(chan struct{}), disposed: make(chan struct{})}
+		x := newSlow()
 		f := e.mount(x.plugin())
 		reply := make(chan string, 1)
 		go func() {
@@ -263,6 +266,74 @@ var guards = []check{
 	{"stampers/guard-side-door", func(e *env) {
 		if doors := deftest.SideDoors[stampers.Registry](e.reg); len(doors) > 0 {
 			e.fail("the provided registry has methods outside stampers.Registry: %v", doors)
+		}
+	}},
+	{"stampers/guard-deadline", func(e *env) {
+		e.mount(waiter.plugin("conformance/stamper-waiter"))
+		if _, err := e.reg.Stamp(e.t.Context(), "waiter", "hi"); !errors.Is(err, context.DeadlineExceeded) {
+			e.fail("Stamp of a stamper that answers when its context ends = %v, want context.DeadlineExceeded, the stamper's error at the dispatcher's deadline", err)
+		}
+		ctx, cancel := context.WithCancel(e.t.Context())
+		cancel()
+		if _, err := e.reg.Stamp(ctx, "waiter", "hi"); !errors.Is(err, context.Canceled) {
+			e.fail("Stamp with a cancelled context = %v, want the stamper's context.Canceled unchanged", err)
+		}
+	}},
+	{"stampers/guard-cap", func(e *env) {
+		e.contribute("a", nil)
+		f := e.flood()
+		r, err := e.reg.Stamp(e.t.Context(), "a", "hi")
+		f.drain()
+		if r != "a:hi" || err != nil {
+			e.fail("with the calls of another row at their cap, Stamp(a) = %q, %v; want a:hi: the cap is per row", r, err)
+		}
+		if r, err := e.reg.Stamp(e.t.Context(), "slow", "hi"); r != "slow:hi" || err != nil {
+			e.fail("after the calls in flight returned, Stamp(slow) = %q, %v; want slow:hi: a call that returns frees its place", r, err)
+		}
+	}},
+	{"stampers/guard-breaker", func(e *env) {
+		bad, _ := e.contribute("bad", errStamp)
+		e.contribute("a", nil)
+		failed := 0
+		for ; failed <= breakerBound; failed++ {
+			r, err := e.reg.Stamp(e.t.Context(), "bad", "hi")
+			if r == fallback && err == nil {
+				break
+			}
+			if !errors.Is(err, errStamp) {
+				e.fail("Stamp of a failing stamper = %q, %v; want its error unchanged, or the fallback once the breaker is open", r, err)
+			}
+		}
+		if failed == 0 || failed > breakerBound {
+			e.fail("%d calls in a row failed before the dispatcher withheld one; want 1 to %d: a breaker opens on repeated failures", failed, breakerBound)
+		}
+		if heard := len(bad.calls()); heard != failed {
+			e.fail("the stamper heard %d calls and %d failed: an open breaker makes no call", heard, failed)
+		}
+		if r, err := e.reg.Stamp(e.t.Context(), "a", "hi"); r != "a:hi" || err != nil {
+			e.fail("with the breaker of another row open, Stamp(a) = %q, %v; want a:hi: the breaker is per row", r, err)
+		}
+		bad.heal()
+		for end := time.Now().Add(trialWait); ; <-time.After(trialWait / 1000) {
+			r, err := e.reg.Stamp(e.t.Context(), "bad", "hi")
+			if r == "bad:hi" && err == nil {
+				break
+			}
+			if r != fallback || err != nil || time.Now().After(end) {
+				e.fail("with the stamper answering again Stamp = %q, %v; want the fallback, then within %s a trial call that closes the breaker", r, err, trialWait)
+			}
+		}
+	}},
+	{"stampers/guard-fallback", func(e *env) {
+		f := e.flood()
+		defer f.drain()
+		for _, m := range bodies {
+			if r, err := e.reg.Stamp(e.t.Context(), "slow", m); r != fallback || err != nil {
+				e.fail("a call that the dispatcher did not make answered Stamp(%.20q) = %.40q, %v; want the fallback, the stamp %q and no error", m, r, err, fallback)
+			}
+		}
+		if _, err := e.reg.Stamp(e.t.Context(), "nope", "hi"); !errors.Is(err, stampers.ErrUnknown) {
+			e.fail("Stamp of an unknown name = %v, want ErrUnknown: only a registered name has a fallback", err)
 		}
 	}},
 }
@@ -379,9 +450,78 @@ func (e *env) dispose(f *kernel.Fiber) {
 // one it waits for the call, so a dispatcher that holds the lease always passes.
 const leaseWait = 500 * time.Millisecond
 
-// slow is the stamper of guard-lease: its Stamp blocks until release is closed, and
-// its fiber closes disposed when its effects are disposed.
+// The bounds of the guard cases, each far above any limit a dispatcher sets: how many
+// calls of one row flood starts before it says there is no cap, how many calls in a row
+// guard-breaker lets fail before it says there is no breaker, and how long it then
+// waits for the trial call of an open breaker.
+const (
+	capBound     = 64
+	breakerBound = 64
+	trialWait    = 10 * time.Second
+)
+
+// flood is a slow stamper with its row at the cap: held calls are in flight.
+type flood struct {
+	x    *slow
+	held int
+	out  chan error
+}
+
+// flood mounts a slow stamper and calls it until the dispatcher withholds a call, which
+// then answers the fallback. It fails the case when no call is withheld.
+func (e *env) flood() *flood {
+	e.t.Helper()
+	f := &flood{x: newSlow(), out: make(chan error, capBound+1)}
+	e.mount(f.x.plugin())
+	for ; f.held <= capBound; f.held++ {
+		reply := make(chan string, 1)
+		go func() {
+			r, err := e.reg.Stamp(e.t.Context(), "slow", "hi")
+			reply <- r
+			f.out <- err
+		}()
+		select {
+		case <-f.x.entered:
+			continue
+		case r := <-reply:
+			if err, held := <-f.out, f.held; held == 0 || r != fallback || err != nil {
+				f.drain()
+				e.fail("with %d calls of one row in flight Stamp(slow) = %q, %v without calling the stamper; want the fallback %q at the cap, which is 1 or more", held, r, err, fallback)
+			}
+			return f
+		}
+	}
+	held := f.held
+	f.drain()
+	e.fail("%d calls of one row are in flight at once: the dispatcher has no cap, so it withholds no call", held)
+	return nil
+}
+
+// drain lets the calls in flight return and waits for them.
+func (f *flood) drain() {
+	close(f.x.release)
+	for ; f.held > 0; f.held-- {
+		<-f.out
+	}
+}
+
+// fallback is the stamp of a call that the dispatcher does not make (stampers.Registry).
+const fallback = "unstamped"
+
+var errNoDeadline = errors.New("conformance: the context of the call has no deadline")
+
+// waiter is the stamper of guard-deadline: it answers when its context ends, with
+// the context's error, and at once when the context has no deadline.
+var waiter = &stamper{name: "waiter", wait: true}
+
+// slow is the stamper of guard-lease and of flood: its Stamp blocks, whatever its
+// context, until release is closed, and its fiber closes disposed when its effects are
+// disposed.
 type slow struct{ entered, release, disposed chan struct{} }
+
+func newSlow() *slow {
+	return &slow{entered: make(chan struct{}, capBound+2), release: make(chan struct{}), disposed: make(chan struct{})}
+}
 
 func (x *slow) plugin() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{ID: "conformance/stamper-slow", Inject: []kernel.Dep{kernel.Need(stampers.Key)},
@@ -391,21 +531,19 @@ func (x *slow) plugin() kernel.Plugin {
 		}})
 }
 
-func (x *slow) Stamp(ctx context.Context, body string) (string, error) {
-	close(x.entered)
-	select {
-	case <-x.release:
-		return "slow:" + body, nil
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
+func (x *slow) Stamp(_ context.Context, body string) (string, error) {
+	x.entered <- struct{}{}
+	<-x.release
+	return "slow:" + body, nil
 }
 
-// stamper is a contribution of the guard half.
+// stamper is a contribution of the guard half. With wait it answers when its context
+// ends.
 type stamper struct {
 	name  string
-	err   error
+	wait  bool
 	mu    sync.Mutex
+	err   error
 	heard []string
 }
 
@@ -414,11 +552,24 @@ func (x *stamper) plugin(id string) kernel.Plugin {
 		Apply: func(c *kernel.Context, _ any) error { return stampers.Key.Of(c).Register(c, x.name, x) }})
 }
 
-func (x *stamper) Stamp(_ context.Context, body string) (string, error) {
+func (x *stamper) Stamp(ctx context.Context, body string) (string, error) {
+	if _, ok := ctx.Deadline(); x.wait && !ok {
+		return "", errNoDeadline
+	} else if x.wait {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.heard = append(x.heard, body)
 	return x.name + ":" + body, x.err
+}
+
+// heal makes a failing stamper answer.
+func (x *stamper) heal() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.err = nil
 }
 
 func (x *stamper) calls() []string {
