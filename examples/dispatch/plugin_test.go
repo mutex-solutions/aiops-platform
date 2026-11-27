@@ -5,6 +5,7 @@ package dispatch_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	stampconf "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -70,10 +72,24 @@ func MountStampers(t *testing.T) (stampconf.Subject, *kernel.Root) {
 	return stampconf.Dispatcher(root.Plugin(dispatch.Plugin, limits)), root
 }
 
-// flaky is an echoer of the test that fails until ok is set.
-type flaky struct{ ok atomic.Bool }
+// flaky is an echoer of the test that fails until ok is set. It counts its calls,
+// panics while boom is set, and with hold it says that it was entered and waits for
+// hold to close before it answers.
+type flaky struct {
+	ok, boom      atomic.Bool
+	heard         atomic.Int64
+	entered, hold chan struct{}
+}
 
 func (f *flaky) Echo(_ context.Context, msg string) (string, error) {
+	f.heard.Add(1)
+	if f.boom.Load() {
+		panic("boom")
+	}
+	if f.hold != nil {
+		f.entered <- struct{}{}
+		<-f.hold
+	}
 	if f.ok.Load() {
 		return "flaky:" + msg, nil
 	}
@@ -174,4 +190,75 @@ func TestGuardIsPerRow(t *testing.T) {
 	if r, err := reg.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil {
 		t.Errorf("with the breaker of its row open, Echo(y) = %q, %v; want the fallback hi", r, err)
 	}
+}
+
+// A contribution that panics fails its call and no more (07-c4-plugin-sdk.md:520, M2:
+// the guard stands between a caller and a row that fails). The caller gets an error and
+// no panic, the place of the call is given back, and the panic counts as a failure of
+// the row, so its breaker opens and the next call is not made.
+func TestAPanicOfAContributionIsAFailureOfItsRow(t *testing.T) {
+	expectfail.Test(t, "the dispatcher calls a contribution with nothing that contains a panic", func(t *testing.T) {
+		reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h", "inFlight": int64(1)}, "x")
+		xs["x"].boom.Store(true)
+		for i := range 4 {
+			var r string
+			var err error
+			panicked := func() (p any) {
+				defer func() { p = recover() }()
+				r, err = reg.Echo(t.Context(), "x", "hi")
+				return nil
+			}()
+			switch {
+			case panicked != nil:
+				t.Fatalf("call %d: the panic of the echoer reached the caller: %v", i+1, panicked)
+			case i < 2 && (err == nil || !strings.Contains(err.Error(), "panicked") || !strings.Contains(err.Error(), "boom")):
+				t.Errorf("call %d: Echo = %q, %v; want an error that says the contribution panicked, with what it panicked with", i+1, r, err)
+			case i >= 2 && (r != "hi" || err != nil):
+				t.Errorf("call %d: Echo = %q, %v; want the fallback hi: two panics in a row open the breaker", i+1, r, err)
+			}
+		}
+		if n := xs["x"].heard.Load(); n != 2 {
+			t.Errorf("the echoer heard %d calls, want 2: an open breaker makes no call", n)
+		}
+		if !out.has("level=WARN", "breaker", "opened", "name=x", "boom") {
+			t.Errorf("the log does not say that the breaker opened on a panic:\n%s", out)
+		}
+	})
+}
+
+// Only the trial call of an open breaker closes it. A call that was admitted before the
+// breaker opened and that succeeds after says nothing of the row as it is now: the
+// breaker stays open for its rest, and the log does not say that it closed.
+func TestOnlyATrialClosesTheBreaker(t *testing.T) {
+	expectfail.Test(t, "any call that succeeds closes the breaker", func(t *testing.T) {
+		reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h", "deadline": "1h"}, "slow", "bad")
+		slow, bad := xs["slow"], xs["bad"]
+		slow.ok.Store(true)
+		slow.entered, slow.hold = make(chan struct{}), make(chan struct{})
+		done := make(chan string, 1)
+		go func() {
+			r, err := reg.Echo(t.Context(), "slow", "hi")
+			done <- fmt.Sprint(r, " ", err)
+		}()
+		<-slow.entered
+		for range 2 {
+			if _, err := reg.Echo(t.Context(), "bad", "hi"); err == nil || err.Error() != "down" {
+				t.Fatalf("Echo of a failing echoer = %v, want its error", err)
+			}
+		}
+		if r, err := reg.Echo(t.Context(), "bad", "hi"); r != "hi" || err != nil {
+			t.Fatalf("after two failed calls in a row Echo = %q, %v; want the fallback hi of an open breaker", r, err)
+		}
+		close(slow.hold)
+		if got := <-done; got != "flaky:hi <nil>" {
+			t.Errorf("the call in flight answered %q, want its reply", got)
+		}
+		if r, err := reg.Echo(t.Context(), "bad", "hi"); r != "hi" || err != nil || bad.heard.Load() != 2 {
+			t.Errorf("after a call from before the breaker opened succeeded, Echo = %q, %v and the echoer heard %d calls; want the fallback hi and 2: the breaker rests for an hour",
+				r, err, bad.heard.Load())
+		}
+		if out.has("breaker", "closed") {
+			t.Errorf("the log says that the breaker closed, and no trial call was made:\n%s", out)
+		}
+	})
 }
