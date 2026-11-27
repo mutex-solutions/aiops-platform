@@ -275,6 +275,9 @@ jobs:
     # (process-scope columns), the recomposition suite and the loader smoke test build
     # test/dist/cmd/aiops-test and run it. A cell that does not do what the table says fails
     # this job; there is no list of known deviations (ADR-059 decisions 12 to 15).
+    # ADR-063 decisions 20 and 29: the failure matrix runs every cell whose step is S1 or
+    # S2b; a cell of S2b fails until its stub remote plugin exists and is marked expected
+    # to fail, which the suite reports and counts and which does not fail the job.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

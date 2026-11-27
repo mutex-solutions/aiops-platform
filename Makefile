@@ -11,7 +11,10 @@ export GOFLAGS ?= -mod=readonly -tags=grpcnotrace
 # `make s1-suites` is the s1-suites job: the failure matrix, the recomposition suite, the
 # loader smoke test, the install of a pack into a running process through aiopsctl and
 # the outcomes of enable on a running process (ADR-062 decision 18), on the built test
-# binary. `make check` skips them (-short).
+# binary. `make check` skips them (-short). The failure matrix runs every cell whose step
+# is S1 or S2b (ADR-063 decision 20); a cell of S2b fails until its stub remote plugin
+# exists and is marked expected to fail, which the suite reports and counts and which
+# does not fail the target (ADR-063 decision 29).
 # -race in GOFLAGS reaches the suites' nested go build, so the binary is race-built too.
 # A cell passes whatever the binary prints and the harness kills it, so GORACE writes
 # every race report to a file and any report fails the target.
