@@ -14,6 +14,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -395,4 +396,54 @@ func TestGenerateReadsAFromManifestValue(t *testing.T) {
 	if len(g.Hooks) != 1 || g.Hooks[0] != (plugin.HookRef{Hook: "test/told", Stage: "late"}) || len(g.Provides) != 0 {
 		t.Errorf("hooks %v, provides %v", g.Hooks, g.Provides)
 	}
+}
+
+// The declarations of a manifest stand beside those of the code that runs it, and where
+// the two name the same thing the value holds it once, in the stricter form. A key that
+// the code wants and the manifest needs is a Need of the value: the row waits for it,
+// and is not ACTIVE where nothing provides it. A hook and stage that both list is one
+// hook use, since the kernel refuses a value that declares one twice, at mount.
+func TestFromManifestKeepsTheStricterOfTwoDeclarations(t *testing.T) {
+	expectfail.Run(t, "FromManifest keeps the Want of the code and appends a hook that the code lists", func(t testing.TB) {
+		apply := func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { return nil }
+		defined := kernel.Define(kernel.Plugin{ID: "aiops/remote",
+			Inject: []kernel.Dep{kernel.Want(called), kernel.Need(wanted)}, Hooks: []kernel.HookUse{told.Use("late")}})
+		m := plugin.Manifest{ManifestVersion: "1.0", ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"remote"}}
+		m.Uses = []plugin.Use{{Key: "test.called", Major: 0, As: "need"}, {Key: "test.wanted", Major: 0, As: "want"}}
+		m.Hooks = []plugin.HookRef{{Hook: "test/told", Stage: "late"}, {Hook: "test/told", Stage: "early"}}
+		p, err := plugin.FromManifest(defined, m, set(), apply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The need of the manifest takes the place of the want of the code; the need of the
+		// code stays a need where the manifest wants the key.
+		if got, want := names(p.Inject), []string{"need test.called", "need test.wanted"}; !slices.Equal(got, want) {
+			t.Errorf("Inject is %q, want %q", got, want)
+		}
+		var hooks []string
+		for _, h := range p.Hooks {
+			hooks = append(hooks, h.Hook()+"/"+h.Stage())
+		}
+		if want := []string{"test/told/late", "test/told/early"}; !slices.Equal(hooks, want) {
+			t.Errorf("Hooks are %q, want %q", hooks, want)
+		}
+		if got := names(defined.Inject); !slices.Equal(got, []string{"want test.called", "need test.wanted"}) || len(defined.Hooks) != 1 {
+			t.Errorf("FromManifest changed the defined value: Inject %q, %d hooks", got, len(defined.Hooks))
+		}
+	})
+}
+
+// A value has the id of its manifest, and the entry of the code that runs it. A manifest
+// with no id, or with the id of that code, names no remote plugin of its own: no value.
+func TestFromManifestRefusesAManifestWithNoIDOfItsOwn(t *testing.T) {
+	expectfail.Run(t, "FromManifest takes any id", func(t testing.TB) {
+		apply := func(*kernel.Context, plugin.Manifest, *plugin.ManifestConfig) error { return nil }
+		for _, id := range []string{"", "aiops/remote"} {
+			m := remoteManifest()
+			m.ID = id
+			if p, err := plugin.FromManifest(proxy(), m, set(), apply); err == nil || !strings.Contains(err.Error(), "id") || p.Apply != nil {
+				t.Errorf("the id %q: %v", id, err)
+			}
+		}
+	})
 }
