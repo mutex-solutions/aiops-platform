@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -57,6 +59,63 @@ func TestExpectFailMarksNeedALiteralReason(t *testing.T) {
 			t.Errorf("%s: marks %q, err %v", tc.name, got, err)
 		}
 	}
+}
+
+// xfHead is the head of a test file that imports the mark under its own name.
+const xfHead = "package a\n\nimport (\n\t\"testing\"\n\n\t" + xfImport + "\n)\n\n"
+
+// The report reads every mark that a test can run, or it fails (ADR-063 decision 29: a
+// mark is "in a way that make check reports and counts"). A mark is a direct call of
+// Run or of Test, or a case of a Set literal, in any Go file: a suite and a harness hold
+// their cases in files that are no _test.go.
+func TestExpectFailMarksAreReadInEveryGoFile(t *testing.T) {
+	expectfail.Run(t, "the report reads _test.go files only and does not know the form Test", func(t testing.TB) {
+		d := t.TempDir()
+		write(t, d, "suite/suite.go", xfHead+"var cases = expectfail.Set{\"case-1\": \"no stub\"}\n\n"+
+			"func Run(t *testing.T) {\n\texpectfail.Run(t, \"later\", nil)\n}\n")
+		write(t, d, "suite/fake/conformance_test.go", xfHead+"func TestConformance(t *testing.T) {\n\texpectfail.Test(t, \"the fake is a stub\", nil)\n}\n")
+		got, err := expectFailMarks(d)
+		want := []string{
+			`suite/fake/conformance_test.go:10: TestConformance: the fake is a stub`,
+			`suite/suite.go:9: "case-1": no stub`,
+			`suite/suite.go:12: Run: later`,
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("err %v, the marks are\n%s\nwant\n%s", err, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	})
+}
+
+// A mark that the report cannot read from the source is refused, so that no failing test
+// sits behind a mark that make check neither reports nor counts: the package under the
+// name "." or "_", Run or Test as a value, a Set that is no literal, and a case written
+// into a Set after its literal, in the file of the literal or in another of its
+// directory.
+func TestExpectFailMarksThatTheReportCannotReadAreRefused(t *testing.T) {
+	expectfail.Run(t, "the report passes over every form of a mark but a direct call and a literal", func(t testing.TB) {
+		dot := "package a\n\nimport (\n\t\"testing\"\n\n\t. " + xfImport + "\n)\n\n"
+		for _, tc := range []struct{ name, src, other string }{
+			{"a dot import", dot + "func TestA(t *testing.T) { Run(t, \"hidden\", nil) }\n", ""},
+			{"a blank import", "package a\n\nimport _ " + xfImport + "\n", ""},
+			{"Run as a value", xfHead + "var run = expectfail.Run\n\nfunc TestA(t *testing.T) { run(t, \"hidden\", nil) }\n", ""},
+			{"Test as a value", xfHead + "func TestA(t *testing.T) { f := expectfail.Test; f(t, \"hidden\", nil) }\n", ""},
+			{"a Set by conversion", xfHead + "var _ = expectfail.Set(map[string]string{\"1.2\": \"hidden\"})\n\nvar _ testing.TB\n", ""},
+			{"a Set by make", xfHead + "func TestA(t *testing.T) { s := make(expectfail.Set); s[\"1.3\"] = \"hidden\" }\n", ""},
+			{"a Set by its type", xfHead + "var typed expectfail.Set = map[string]string{\"1.4\": \"hidden\"}\n\nvar _ testing.TB\n", ""},
+			{"a case written after the literal", xfHead + "func TestA(t *testing.T) {\n\tmarks := expectfail.Set{}\n\tmarks[\"case-1\"] = \"hidden\"\n}\n", ""},
+			{"a case written in another file", xfHead + "var marks = expectfail.Set{}\n\nvar _ testing.TB\n",
+				"package a\n\nfunc init() { marks[\"case-2\"] = \"hidden\" }\n"},
+		} {
+			d := t.TempDir()
+			write(t, d, "a_test.go", tc.src)
+			if tc.other != "" {
+				write(t, d, "b_test.go", tc.other)
+			}
+			if got, err := expectFailMarks(d); err == nil || !strings.Contains(err.Error(), "_test.go:") {
+				t.Errorf("%s: marks %q, err %v", tc.name, got, err)
+			}
+		}
+	})
 }
 
 // make check and the test job of CI both print the report.
