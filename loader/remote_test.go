@@ -12,7 +12,6 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The loader resolves a row whose plugin the module table does not hold through the
@@ -56,21 +55,19 @@ func (b *builder) calls() []string {
 // function builds, with the row's config, and an id that the module table holds is
 // never asked of the function.
 func TestLoaderMountsARowOfAPluginTheTableDoesNotHold(t *testing.T) {
-	expectfail.Test(t, "the loader does not ask Config.Remote for a plugin it does not hold", func(t *testing.T) {
-		p := newProbe()
-		b := &builder{values: map[string]kernel.Plugin{"acme/far": p.plugin("acme/far", nil)}}
-		far := row("far", "acme/far")
-		far.Config = map[string]any{"reply": "hi"}
-		x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: b.remote, rows: []def.EntrySpec{row("near", "t/near"), far}})
-		x.want("near", kernel.Active)
-		x.want("far", kernel.Active)
-		if got := b.calls(); !slices.Equal(got, []string{"acme/far"}) {
-			t.Errorf("the function was asked for %q, want the one id that the module table does not hold", got)
-		}
-		if cfg, _ := p.lastConfig("acme/far").(map[string]any); cfg["reply"] != "hi" {
-			t.Errorf("the row's config reached the value as %v", p.lastConfig("acme/far"))
-		}
-	})
+	p := newProbe()
+	b := &builder{values: map[string]kernel.Plugin{"acme/far": p.plugin("acme/far", nil)}}
+	far := row("far", "acme/far")
+	far.Config = map[string]any{"reply": "hi"}
+	x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: b.remote, rows: []def.EntrySpec{row("near", "t/near"), far}})
+	x.want("near", kernel.Active)
+	x.want("far", kernel.Active)
+	if got := b.calls(); !slices.Equal(got, []string{"acme/far"}) {
+		t.Errorf("the function was asked for %q, want the one id that the module table does not hold", got)
+	}
+	if cfg, _ := p.lastConfig("acme/far").(map[string]any); cfg["reply"] != "hi" {
+		t.Errorf("the row's config reached the value as %v", p.lastConfig("acme/far"))
+	}
 }
 
 // A plugin that is locked while the process runs mounts with no restart: the loader
@@ -79,33 +76,31 @@ func TestLoaderMountsARowOfAPluginTheTableDoesNotHold(t *testing.T) {
 // mount asks the function again, so a plugin that is removed and installed again
 // mounts the value of the manifest that is kept then.
 func TestLoaderMountsLiveAPluginItDidNotHold(t *testing.T) {
-	expectfail.Test(t, "the loader does not ask Config.Remote for a plugin it does not hold", func(t *testing.T) {
-		p := newProbe()
-		b := &builder{values: map[string]kernel.Plugin{}}
-		x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: b.remote, rows: []def.EntrySpec{row("near", "t/near")}})
-		b.set(p.plugin("acme/late", nil))
-		x.apply(create(row("late", "acme/late")))
-		x.want("late", kernel.Active)
-		if p.count("t/near") != 1 || p.count("acme/late") != 1 {
-			t.Errorf("near applied %d times and late %d: the row mounts once and restarts nothing", p.count("t/near"), p.count("acme/late"))
-		}
-		if st, _ := x.fiber.State(t.Context()); st != kernel.Active {
-			t.Errorf("the loader is %s", st)
-		}
-		x.consistent()
+	p := newProbe()
+	b := &builder{values: map[string]kernel.Plugin{}}
+	x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: b.remote, rows: []def.EntrySpec{row("near", "t/near")}})
+	b.set(p.plugin("acme/late", nil))
+	x.apply(create(row("late", "acme/late")))
+	x.want("late", kernel.Active)
+	if p.count("t/near") != 1 || p.count("acme/late") != 1 {
+		t.Errorf("near applied %d times and late %d: the row mounts once and restarts nothing", p.count("t/near"), p.count("acme/late"))
+	}
+	if st, _ := x.fiber.State(t.Context()); st != kernel.Active {
+		t.Errorf("the loader is %s", st)
+	}
+	x.consistent()
 
-		x.apply(remove("late"))
-		q := newProbe()
-		b.set(q.plugin("acme/late", nil))
-		x.apply(create(row("late", "acme/late")))
-		x.want("late", kernel.Active)
-		if p.count("acme/late") != 1 || q.count("acme/late") != 1 {
-			t.Errorf("the first value applied %d times and the second %d", p.count("acme/late"), q.count("acme/late"))
-		}
-		if got := b.calls(); !slices.Equal(got, []string{"acme/late", "acme/late"}) {
-			t.Errorf("the function was asked for %q, want once per mount", got)
-		}
-	})
+	x.apply(remove("late"))
+	q := newProbe()
+	b.set(q.plugin("acme/late", nil))
+	x.apply(create(row("late", "acme/late")))
+	x.want("late", kernel.Active)
+	if p.count("acme/late") != 1 || q.count("acme/late") != 1 {
+		t.Errorf("the first value applied %d times and the second %d", p.count("acme/late"), q.count("acme/late"))
+	}
+	if got := b.calls(); !slices.Equal(got, []string{"acme/late", "acme/late"}) {
+		t.Errorf("the function was asked for %q, want once per mount", got)
+	}
 }
 
 // A row whose value the function cannot build is FAILED with the function's reason,
@@ -113,37 +108,35 @@ func TestLoaderMountsLiveAPluginItDidNotHold(t *testing.T) {
 // id is with no function, and a manifest that is refused with that refusal and not as
 // an unknown plugin. The loader and the other rows run.
 func TestLoaderFailsARowWhoseValueCannotBeBuilt(t *testing.T) {
-	expectfail.Test(t, "the loader does not ask Config.Remote for a plugin it does not hold", func(t *testing.T) {
-		p := newProbe()
-		refused := errors.New("the kept manifest declares a provides entry")
-		b := &builder{values: map[string]kernel.Plugin{}}
-		fn := func(id string) (kernel.Plugin, error) {
-			if id == "acme/refused" {
-				return kernel.Plugin{}, refused
-			}
-			return b.remote(id)
+	p := newProbe()
+	refused := errors.New("the kept manifest declares a provides entry")
+	b := &builder{values: map[string]kernel.Plugin{}}
+	fn := func(id string) (kernel.Plugin, error) {
+		if id == "acme/refused" {
+			return kernel.Plugin{}, refused
 		}
-		x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: fn,
-			rows: []def.EntrySpec{row("near", "t/near"), row("gone", "acme/gone"), row("bad", "acme/refused")}})
-		x.want("near", kernel.Active)
-		x.want("gone", kernel.Failed)
-		x.want("bad", kernel.Failed)
-		if err := x.failure("gone"); !contains(err, `row "gone": plugin "acme/gone"`) || !contains(err, "unknown plugin") || !contains(err, "plugins.lock locks no artifact of acme/gone") {
-			t.Errorf("gone fails with %q", err)
-		}
-		if err := x.failure("bad"); !contains(err, `row "bad": plugin "acme/refused"`) || !contains(err, refused.Error()) || contains(err, "unknown plugin") {
-			t.Errorf("bad fails with %q", err)
-		}
-		if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("gone", "acme/gone")); !errors.Is(err, def.ErrUnknownPlugin) {
-			t.Errorf("resolve of an id that is not locked: %v", err)
-		}
-		if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("bad", "acme/refused")); !errors.Is(err, refused) || errors.Is(err, def.ErrUnknownPlugin) {
-			t.Errorf("resolve of a value that cannot be built: %v", err)
-		}
-		if st, _ := x.fiber.State(t.Context()); st != kernel.Active {
-			t.Errorf("the loader is %s", st)
-		}
-	})
+		return b.remote(id)
+	}
+	x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: fn,
+		rows: []def.EntrySpec{row("near", "t/near"), row("gone", "acme/gone"), row("bad", "acme/refused")}})
+	x.want("near", kernel.Active)
+	x.want("gone", kernel.Failed)
+	x.want("bad", kernel.Failed)
+	if err := x.failure("gone"); !contains(err, `row "gone": plugin "acme/gone"`) || !contains(err, "unknown plugin") || !contains(err, "plugins.lock locks no artifact of acme/gone") {
+		t.Errorf("gone fails with %q", err)
+	}
+	if err := x.failure("bad"); !contains(err, `row "bad": plugin "acme/refused"`) || !contains(err, refused.Error()) || contains(err, "unknown plugin") {
+		t.Errorf("bad fails with %q", err)
+	}
+	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("gone", "acme/gone")); !errors.Is(err, def.ErrUnknownPlugin) {
+		t.Errorf("resolve of an id that is not locked: %v", err)
+	}
+	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("bad", "acme/refused")); !errors.Is(err, refused) || errors.Is(err, def.ErrUnknownPlugin) {
+		t.Errorf("resolve of a value that cannot be built: %v", err)
+	}
+	if st, _ := x.fiber.State(t.Context()); st != kernel.Active {
+		t.Errorf("the loader is %s", st)
+	}
 }
 
 // The value that the function builds is mounted as it is. It keeps the entry of the
@@ -151,54 +144,52 @@ func TestLoaderFailsARowWhoseValueCannotBeBuilt(t *testing.T) {
 // entry (ADR-063 decision 41), and a value of another entry does not. The composition
 // reads its hooks as it reads those of a plugin of the module table.
 func TestLoaderMountsTheValueWithItsEntryAndItsHooks(t *testing.T) {
-	expectfail.Test(t, "the loader does not ask Config.Remote for a plugin it does not hold", func(t *testing.T) {
-		bound := kernel.NewKey[string]("handshake", 0, kernel.ConsumerBound())
-		prov := kernel.Define(kernel.Plugin{ID: "t/prov", Provides: []kernel.AnyKey{bound},
-			Apply: func(c *kernel.Context, _ any) error { return bound.Provide(c, "gate") }})
-		var mu sync.Mutex
-		got := map[string]string{}
-		proxy := kernel.Define(kernel.Plugin{ID: "aiops/remote", Inject: []kernel.Dep{kernel.Need(bound)},
-			Apply: func(c *kernel.Context, cfg any) error {
-				mu.Lock()
-				defer mu.Unlock()
-				got[cfg.(string)] = bound.Of(c)
-				return nil
-			}})
-		// Two values of the one entry, each a copy of the defined value under the id of its
-		// own plugin, as plugin.FromManifest builds them, and one that is no copy of it.
-		echo, stamp := proxy, proxy
-		echo.ID, stamp.ID = "acme/echo", "acme/stamp"
-		stamp.Hooks = []kernel.HookUse{def.EntryInit.Use(kernel.DefaultStage)}
-		forged := kernel.Define(kernel.Plugin{ID: "acme/forged", Inject: proxy.Inject, Apply: proxy.Apply})
-		b := &builder{values: map[string]kernel.Plugin{"acme/echo": echo, "acme/stamp": stamp, "acme/forged": forged}}
-		var specs []def.EntrySpec
-		for _, id := range []string{"echo", "stamp", "forged"} {
-			r := row(id, "acme/"+id)
-			r.Config = id
-			specs = append(specs, r)
-		}
-		x := newFx(t, fxOpt{bound: true, pre: []kernel.Plugin{prov}, bindings: kernel.Bindings{bound: {proxy}}, remote: b.remote, rows: specs})
-		x.want("echo", kernel.Active)
-		x.want("stamp", kernel.Active)
-		x.want("forged", kernel.Failed)
-		mu.Lock()
-		if got["echo"] != "gate" || got["stamp"] != "gate" || len(got) != 2 {
-			t.Errorf("the rows resolved the bound key as %v", got)
-		}
-		mu.Unlock()
-		if err := x.failure("acme/forged"); !contains(err, "binding") {
-			t.Errorf("a value of another entry fails with %q", err)
-		}
-		g, _ := x.rd.Committed(composition.ScopeProcess)
-		hooks := map[string][]string{}
-		for _, r := range g.Rows {
-			hooks[r.ID] = r.Hooks
-		}
-		if len(hooks["echo"]) != 0 || !slices.Equal(hooks["stamp"], []string{def.EntryInit.Name()}) {
-			t.Errorf("the composition lists the hooks %v", hooks)
-		}
-		if d := x.rd.Declaring(composition.ScopeProcess, def.EntryInit.Name()); len(d) != 1 || d[0].ID != "stamp" {
-			t.Errorf("Declaring: %v", d)
-		}
-	})
+	bound := kernel.NewKey[string]("handshake", 0, kernel.ConsumerBound())
+	prov := kernel.Define(kernel.Plugin{ID: "t/prov", Provides: []kernel.AnyKey{bound},
+		Apply: func(c *kernel.Context, _ any) error { return bound.Provide(c, "gate") }})
+	var mu sync.Mutex
+	got := map[string]string{}
+	proxy := kernel.Define(kernel.Plugin{ID: "aiops/remote", Inject: []kernel.Dep{kernel.Need(bound)},
+		Apply: func(c *kernel.Context, cfg any) error {
+			mu.Lock()
+			defer mu.Unlock()
+			got[cfg.(string)] = bound.Of(c)
+			return nil
+		}})
+	// Two values of the one entry, each a copy of the defined value under the id of its
+	// own plugin, as plugin.FromManifest builds them, and one that is no copy of it.
+	echo, stamp := proxy, proxy
+	echo.ID, stamp.ID = "acme/echo", "acme/stamp"
+	stamp.Hooks = []kernel.HookUse{def.EntryInit.Use(kernel.DefaultStage)}
+	forged := kernel.Define(kernel.Plugin{ID: "acme/forged", Inject: proxy.Inject, Apply: proxy.Apply})
+	b := &builder{values: map[string]kernel.Plugin{"acme/echo": echo, "acme/stamp": stamp, "acme/forged": forged}}
+	var specs []def.EntrySpec
+	for _, id := range []string{"echo", "stamp", "forged"} {
+		r := row(id, "acme/"+id)
+		r.Config = id
+		specs = append(specs, r)
+	}
+	x := newFx(t, fxOpt{bound: true, pre: []kernel.Plugin{prov}, bindings: kernel.Bindings{bound: {proxy}}, remote: b.remote, rows: specs})
+	x.want("echo", kernel.Active)
+	x.want("stamp", kernel.Active)
+	x.want("forged", kernel.Failed)
+	mu.Lock()
+	if got["echo"] != "gate" || got["stamp"] != "gate" || len(got) != 2 {
+		t.Errorf("the rows resolved the bound key as %v", got)
+	}
+	mu.Unlock()
+	if err := x.failure("acme/forged"); !contains(err, "binding") {
+		t.Errorf("a value of another entry fails with %q", err)
+	}
+	g, _ := x.rd.Committed(composition.ScopeProcess)
+	hooks := map[string][]string{}
+	for _, r := range g.Rows {
+		hooks[r.ID] = r.Hooks
+	}
+	if len(hooks["echo"]) != 0 || !slices.Equal(hooks["stamp"], []string{def.EntryInit.Name()}) {
+		t.Errorf("the composition lists the hooks %v", hooks)
+	}
+	if d := x.rd.Declaring(composition.ScopeProcess, def.EntryInit.Name()); len(d) != 1 || d[0].ID != "stamp" {
+		t.Errorf("Declaring: %v", d)
+	}
 }

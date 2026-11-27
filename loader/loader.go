@@ -76,7 +76,7 @@ func New() kernel.Plugin {
 			cfg := raw.(Config)
 			t := &tree{
 				role: launch.ProfileContextKey.Of(c).Role(), cat: launch.CatalogKey.Of(c), batch: cfg.Batch,
-				plugins: cfg.Plugins, sem: make(chan struct{}, 1), excl: make(chan struct{}, 1), lc: c,
+				plugins: cfg.Plugins, remote: cfg.Remote, sem: make(chan struct{}, 1), excl: make(chan struct{}, 1), lc: c,
 				patch: def.PatchContext.Bind(c), init: def.EntryInit.Bind(c), volatile: def.VolatileUpdate.Bind(c),
 				entries: map[string]*entry{}, prev: map[string][]previous{},
 			}
@@ -115,8 +115,12 @@ type tree struct {
 	role    string
 	cat     launch.Catalog
 	plugins map[string]kernel.Plugin // Config.Plugins
-	batch   BatchFunc
-	sem     chan struct{} // one Apply at a time; a channel so that a wait can end with its context
+	// remote is Config.Remote, and built holds, by plugin id, the kernel.Plugin that it
+	// built at the last mount of a row of an id that plugins does not hold.
+	remote func(id string) (kernel.Plugin, error)
+	built  sync.Map
+	batch  BatchFunc
+	sem    chan struct{} // one Apply at a time; a channel so that a wait can end with its context
 	// excl is held by a group activation while it mounts its children and by a plan
 	// from its stage until its first batch is committed or undone (Apply), so neither
 	// sees the other half done. A listener of a loader hook must not call Apply.
@@ -390,7 +394,18 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 	} else {
 		var ok bool
 		if p, ok = t.plugins[e.Plugin]; !ok {
-			return p, nil, nil, fmt.Errorf("row %q: plugin %q: %w", e.ID, e.Plugin, def.ErrUnknownPlugin)
+			// An id that the module table does not hold is that of a locked remote plugin,
+			// whose value the launcher's function builds from what install kept, at every
+			// mount: the plugin may have been installed since the loader mounted, or
+			// installed again (ADR-063 decision 12).
+			err := def.ErrUnknownPlugin
+			if t.remote != nil {
+				p, err = t.remote(e.Plugin)
+			}
+			if err != nil {
+				return p, nil, nil, fmt.Errorf("row %q: plugin %q: %w", e.ID, e.Plugin, err)
+			}
+			t.built.Store(e.Plugin, p)
 		}
 		cfg = e.Config
 	}
@@ -460,6 +475,16 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 		return p, nil, nil, fmt.Errorf("row %q: loader/patch-context: %w", e.ID, def.ErrPatchVetoed)
 	}
 	return p, cfg, patched, nil
+}
+
+// held returns the plugin value of id: the module table's, or the one that the
+// launcher's function built at the last mount of a row of id, or the zero value.
+func (t *tree) held(id string) kernel.Plugin {
+	p, ok := t.plugins[id]
+	if v, built := t.built.Load(id); !ok && built {
+		p = v.(kernel.Plugin)
+	}
+	return p
 }
 
 func sameKey(a, b kernel.AnyKey) bool { return a.Name() == b.Name() && a.Major() == b.Major() }
