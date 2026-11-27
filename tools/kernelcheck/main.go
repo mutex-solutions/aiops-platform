@@ -477,6 +477,8 @@ func checkVocab(dir, wordlist string) error {
 // of its own, as the fake and the suite of a definition are (ADR-060 decision 35):
 // it is neither counted nor refused. dirs may name more than one directory, a list of
 // paths as PATH is, each held to one package, whose lines add up under the one cap.
+// A generated file counts against no cap: it is listed and summed apart (ADR-063
+// decision 53), and a parity check holds it to its source.
 func checkLines(dirs string, limit int, provisional bool, subs ...string) error {
 	var files []string
 	for _, dir := range filepath.SplitList(dirs) {
@@ -502,7 +504,7 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 		}
 		files = append(files, fs...)
 	}
-	total := 0
+	total, generated, apart := 0, 0, ""
 	for _, p := range files {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -512,6 +514,11 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 		if len(b) > 0 && b[len(b)-1] != '\n' {
 			n++
 		}
+		if isGenerated(p, b) {
+			apart += fmt.Sprintf("%6d %s (generated)\n", n, p)
+			generated += n
+			continue
+		}
 		fmt.Printf("%6d %s\n", n, p)
 		total += n
 	}
@@ -520,10 +527,21 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 		kind = "provisional cap"
 	}
 	fmt.Printf("%6d total (%s %d)\n", total, kind, limit)
+	if apart != "" {
+		fmt.Printf("%s%6d generated, against no cap\n", apart, generated)
+	}
 	if total > limit {
 		return fmt.Errorf("total %d lines exceeds cap %d", total, limit)
 	}
 	return nil
+}
+
+// isGenerated says whether the Go source src of the file p says that it is generated,
+// in the form that go generate fixes: a line "// Code generated ... DO NOT EDIT." before
+// the package clause. A file that does not parse is a file written by hand.
+func isGenerated(p string, src []byte) bool {
+	f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.PackageClauseOnly|parser.ParseComments)
+	return err == nil && ast.IsGenerated(f)
 }
 
 func checkCoverage(profile, importPath string) error {
