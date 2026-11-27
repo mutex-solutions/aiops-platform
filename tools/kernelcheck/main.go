@@ -472,7 +472,9 @@ func checkVocab(dir, wordlist string) error {
 }
 
 // checkLines holds dir to one package and a line cap. A provisional cap is
-// printed as such: it stands until the budget is fixed by ADR-059 decision 11.
+// printed as such: it stands until the budget is fixed at the exit of the step (ADR-059
+// decision 11; ADR-063 decision 36). Under a provisional cap a directory that is not in
+// the tree yet holds no line, so a package has its cap before its first commit.
 // Each of subs names a direct subdirectory that is a package of its own with a cap
 // of its own, as the fake and the suite of a definition are (ADR-060 decision 35):
 // it is neither counted nor refused. dirs may name more than one directory, a list of
@@ -483,6 +485,10 @@ func checkLines(dirs string, limit int, provisional bool, subs ...string) error 
 	var files []string
 	for _, dir := range filepath.SplitList(dirs) {
 		clean := filepath.Clean(dir)
+		if _, err := os.Stat(clean); provisional && errors.Is(err, fs.ErrNotExist) {
+			fmt.Printf("%6d %s (not in the tree yet)\n", 0, dir)
+			continue
+		}
 		err := filepath.WalkDir(clean, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

@@ -165,32 +165,49 @@ check:
 	cd sdk/kernel && go test -count=1 -coverprofile=cover.out ./...
 	$(KC) modfile sdk/kernel
 	$(KC) modfile sdk $(MOD)/sdk/kernel $(MOD)/sdk/testkit
+	@# ADR-063 decision 36: during S2b a package that S2b grows or adds is under the
+	@# provisional cap of its row of the table, which growth passes only on the owner's
+	@# word, and every other package keeps the cap fixed at the S2a exit. At the S2b exit
+	@# each provisional cap becomes the measured count plus ten per cent, rounded up to the
+	@# next hundred, here, in ci.yml and in the ADR together. A generated file counts
+	@# against no cap and is listed apart (decision 53).
 	@# ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on the
 	@# commit that closes S2a plus ten per cent, rounded up to the next hundred.
-	$(KC) lines sdk/plugin 1400
-	$(KC) lines internal/plugingen 1100
+	$(KC) lines sdk/plugin 1800 provisional
+	$(KC) lines internal/plugingen 1400 provisional
 	@# cmd/aiopsctl and its launcher, internal/aiopsctl, which the aiopsctl that dist build
 	@# writes runs too, share one budget (ADR-060 decision 35, second note of 2026-11-25).
 	$(KC) lines cmd/aiopsctl:internal/aiopsctl 300
-	$(KC) lines internal/builder 4100
+	$(KC) lines internal/builder 4400 provisional
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
 	@# decision 16), each.
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 5100
+	$(KC) lines plugins/operations/internal/operations 6200 provisional
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300
-	$(KC) lines internal/packsuite 400
-	$(KC) lines internal/authoring 1000
+	$(KC) lines internal/packsuite 800 provisional
+	$(KC) lines internal/authoring 1500 provisional
 	$(KC) lines plugins/reload-socket 400 internal
 	$(KC) lines plugins/reload-socket/internal/socket 200
-	$(KC) lines templates 200
+	$(KC) lines templates 300 provisional
 	$(KC) lines sdk/testkit/cycle 200
 	$(KC) lines sdk/testkit/ocitest 400
 	@# ADR-063 decision 29: the mark of a test that is expected to fail, a package that S2b
 	@# adds, under a provisional cap as decision 36 has it for each.
 	$(KC) lines sdk/testkit/expectfail 100 provisional
+	@# ADR-063 decision 36: the packages that S2b adds, each under its provisional cap
+	@# from its first commit: a directory that is not in the tree yet holds no line. The
+	@# table gives 1,500 lines each to the kernel side of the protocol, to the proxy plugin
+	@# with its internal package and to the adapter generator, whose directories no
+	@# accepted decision names: the line of each arrives with its first commit.
+	$(KC) lines internal/remotesuite 800 provisional
+	$(KC) lines sdk/remotehost 2000 provisional
+	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
+	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
+	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional
+	$(KC) lines plugins/sidecars-static 1000 provisional
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt
@@ -215,20 +232,20 @@ check:
 	go run ./tools/register .
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader
-	@# ADR-060 decision 35: boot's cap fixed at the S2a exit (the manifest reader, ADR-048
-	@# decision 18).
-	$(KC) lines boot 10900
+	@# ADR-063 decision 36: boot's provisional cap during S2b, above the 10,900 fixed at the
+	@# S2a exit (ADR-060 decision 35).
+	$(KC) lines boot 11800 provisional
 	$(KC) vocab boot tools/kernelcheck/vocabulary-boot.txt
 	$(KC) coverage cover-boot.out $(MOD)/boot
 	$(KC) lines loader 1300
 	$(KC) vocab loader tools/kernelcheck/vocabulary-loader.txt
 	$(KC) coverage cover-loader.out $(MOD)/loader
-	@# ADR-060 decision 35, the caps fixed at the S2a exit: each toy definition package, its
-	@# fake and its suite.
+	@# ADR-060 decision 35 and ADR-063 decision 36: each toy definition package, at the cap
+	@# fixed at the S2a exit, and its fake and its suite, at their provisional caps of S2b.
 	for d in echoers stampers; do \
 		$(KC) lines sdk/def/$$d/v0 100 fake conformance && \
-		$(KC) lines sdk/def/$$d/v0/fake 200 && \
-		$(KC) lines sdk/def/$$d/v0/conformance 500 || exit 1; \
+		$(KC) lines sdk/def/$$d/v0/fake 300 provisional && \
+		$(KC) lines sdk/def/$$d/v0/conformance 700 provisional || exit 1; \
 	done
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 200
@@ -236,20 +253,22 @@ check:
 	$(KC) lines sdk/def/reload/v0/conformance 200
 	$(KC) lines sdk/def/launch/v0/conformance 500
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
-	@# suite; the cli row and each command row.
+	@# suite; the cli row and each command row. command-plugin has its provisional cap of
+	@# S2b (ADR-063 decision 36).
 	$(KC) lines sdk/def/commands/v0 700 fake conformance
 	$(KC) lines sdk/def/commands/v0/fake 200
 	$(KC) lines sdk/def/commands/v0/conformance 800
 	$(KC) lines plugins/cli 200
 	$(KC) lines plugins/command-profile 300
-	$(KC) lines plugins/command-plugin 600
+	$(KC) lines plugins/command-plugin 800 provisional
 	$(KC) lines plugins/command-trust 100
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
-	@# ADR-060 decision 35 and ADR-061: the operations definition, its fake and its suite.
-	$(KC) lines sdk/def/operations/v0 900 fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 1200
-	$(KC) lines sdk/def/operations/v0/conformance 1300
+	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
+	@# at their provisional caps of S2b.
+	$(KC) lines sdk/def/operations/v0 1100 provisional fake conformance
+	$(KC) lines sdk/def/operations/v0/fake 1500 provisional
+	$(KC) lines sdk/def/operations/v0/conformance 1600 provisional
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 29: the report and the count of the tests that are marked expected

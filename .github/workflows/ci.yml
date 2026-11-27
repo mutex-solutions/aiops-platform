@@ -109,7 +109,7 @@ jobs:
         # 00-decisions.md §4.3: sdk requires sdk/kernel, and sdk/testkit for its tests only;
         # pgx v5 joins at S3 (ADR-060 decision 4).
         run: go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit
-      - name: Line caps of the production packages that S2a adds
+      - name: Line caps of the production packages that S2a and S2b add
         # ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on
         # the commit that closes S2a plus ten per cent, rounded up to the next hundred
         # (owner answer (4d) of 2026-11-25): the package sdk/plugin, plugingen,
@@ -121,22 +121,36 @@ jobs:
         # under the root a tree of its own. sdk/testkit/expectfail, the mark of a test
         # that is expected to fail (ADR-063 decision 29), is a package that S2b adds,
         # under a provisional cap as decision 36 has it for each.
+        # ADR-063 decision 36: during S2b a package that S2b grows or adds is under the
+        # provisional cap of its row of the table, here and in the steps below, and
+        # every other package keeps the cap fixed at the S2a exit. A package that S2b
+        # adds is under its cap from its first commit: a directory that is not in the
+        # tree yet holds no line. The line of the kernel side of the protocol, of the
+        # proxy plugin and of the adapter generator, 1,500 lines each, arrives with the
+        # first commit of each. A generated file counts against no cap and is listed
+        # apart (decision 53).
         run: |
-          go run ./tools/kernelcheck lines sdk/plugin 1400
-          go run ./tools/kernelcheck lines internal/plugingen 1100
+          go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
+          go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
-          go run ./tools/kernelcheck lines internal/builder 4100
+          go run ./tools/kernelcheck lines internal/builder 4400 provisional
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 5100
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 6200 provisional
           go run ./tools/kernelcheck lines internal/vet 1300
-          go run ./tools/kernelcheck lines internal/packsuite 400
-          go run ./tools/kernelcheck lines internal/authoring 1000
+          go run ./tools/kernelcheck lines internal/packsuite 800 provisional
+          go run ./tools/kernelcheck lines internal/authoring 1500 provisional
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
           go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
-          go run ./tools/kernelcheck lines templates 200
+          go run ./tools/kernelcheck lines templates 300 provisional
           go run ./tools/kernelcheck lines sdk/testkit/cycle 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 100 provisional
+          go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
+          go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
+          go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance
+          go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 800 provisional
+          go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 800 provisional
+          go run ./tools/kernelcheck lines plugins/sidecars-static 1000 provisional
           go run ./tools/kernelcheck lines . 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
       - name: pluginApi check
         # ADR-060 decision 8: fails when the exported API of sdk/kernel or sdk/plugin
@@ -181,15 +195,15 @@ jobs:
           go test -count=1 -coverprofile=cover-boot.out ./boot
           go test -count=1 -coverprofile=cover-loader.out ./loader
       - name: Boot structural checks
-        # Line cap: 10,900, fixed at the S2a exit (ADR-060 decision 35), in place of the
-        # 6,800 fixed at the S1 exit (ADR-059 decision 11); the manifest reader adds to it
+        # Line cap: 11,800, provisional during S2b (ADR-063 decision 36), above the 10,900
+        # fixed at the S2a exit (ADR-060 decision 35); the manifest reader adds to it
         # (ADR-048 decision 18).
         # Its vocabulary list holds the domain words and upstream names of ADR-060 decision 45
         # and not tenant, which boot legitimately handles (a scope class of its closed
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 10900
+          go run ./tools/kernelcheck lines boot 11800 provisional
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks
@@ -200,12 +214,13 @@ jobs:
           go run ./tools/kernelcheck coverage cover-loader.out github.com/mutex-solutions/aiops-platform/loader
       - name: Toy definition line caps
         # ADR-060 decision 35: each toy definition package, its fake and its suite are
-        # packages of their own, with the caps fixed at the S2a exit.
+        # packages of their own. ADR-063 decision 36: the package keeps the cap fixed at
+        # the S2a exit, and the fake and the suite have their provisional caps of S2b.
         run: |
           for d in echoers stampers; do
             go run ./tools/kernelcheck lines sdk/def/$d/v0 100 fake conformance
-            go run ./tools/kernelcheck lines sdk/def/$d/v0/fake 200
-            go run ./tools/kernelcheck lines sdk/def/$d/v0/conformance 500
+            go run ./tools/kernelcheck lines sdk/def/$d/v0/fake 300 provisional
+            go run ./tools/kernelcheck lines sdk/def/$d/v0/conformance 700 provisional
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
@@ -219,24 +234,25 @@ jobs:
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
-        # exit.
+        # exit; command-plugin has its provisional cap of S2b (ADR-063 decision 36).
         run: |
           go run ./tools/kernelcheck lines sdk/def/commands/v0 700 fake conformance
           go run ./tools/kernelcheck lines sdk/def/commands/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/commands/v0/conformance 800
           go run ./tools/kernelcheck lines plugins/cli 200
           go run ./tools/kernelcheck lines plugins/command-profile 300
-          go run ./tools/kernelcheck lines plugins/command-plugin 600
+          go run ./tools/kernelcheck lines plugins/command-plugin 800 provisional
           go run ./tools/kernelcheck lines plugins/command-trust 100
           go run ./tools/kernelcheck lines plugins/command-dist 200
           go run ./tools/kernelcheck lines plugins/command-key 100
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
-        # suite are packages of their own, with the caps fixed at the S2a exit.
+        # suite are packages of their own, with their provisional caps of S2b (ADR-063
+        # decision 36).
         run: |
-          go run ./tools/kernelcheck lines sdk/def/operations/v0 900 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1200
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1300
+          go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1600 provisional
       - name: plugin check and T3 boot of every plugin
         # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
         # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the

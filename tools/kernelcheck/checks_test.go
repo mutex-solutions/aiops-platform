@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = "github.com/mutex-solutions/aiops-platform"
@@ -57,27 +55,25 @@ func TestLinesOfTwoDirectories(t *testing.T) {
 // commit"): under a provisional cap a directory that is not in the tree yet holds no
 // line, and the output says so. Under a fixed cap it is an error, as it was.
 func TestLinesOfAPackageNotYetInTheTree(t *testing.T) {
-	expectfail.Run(t, "kernelcheck lines fails on a directory that is not in the tree", func(t testing.TB) {
-		d := t.TempDir()
-		write(t, d, "a/a.go", "package a\n")
-		missing := filepath.Join(d, "b")
-		var err error
-		out := stdout(t, func() { err = run([]string{"lines", missing, "800", "provisional", "fake", "conformance"}) })
-		if want := fmt.Sprintf("%6d %s (not in the tree yet)\n%6d total (provisional cap 800)\n", 0, missing, 0); err != nil || out != want {
-			t.Errorf("err %v, lines printed\n%s\nwant\n%s", err, out, want)
-		}
-		// One of two directories under one cap: the other still counts.
-		both := filepath.Join(d, "a") + string(filepath.ListSeparator) + missing
-		if err := run([]string{"lines", both, "1", "provisional"}); err != nil {
-			t.Errorf("one line and a directory not in the tree yet under a provisional cap of 1: %v", err)
-		}
-		if err := run([]string{"lines", both, "0", "provisional"}); err == nil {
-			t.Error("one line passed a provisional cap of 0")
-		}
-		if err := run([]string{"lines", missing, "800"}); err == nil {
-			t.Error("a directory that is not in the tree passed a fixed cap")
-		}
-	})
+	d := t.TempDir()
+	write(t, d, "a/a.go", "package a\n")
+	missing := filepath.Join(d, "b")
+	var err error
+	out := stdout(t, func() { err = run([]string{"lines", missing, "800", "provisional", "fake", "conformance"}) })
+	if want := fmt.Sprintf("%6d %s (not in the tree yet)\n%6d total (provisional cap 800)\n", 0, missing, 0); err != nil || out != want {
+		t.Errorf("err %v, lines printed\n%s\nwant\n%s", err, out, want)
+	}
+	// One of two directories under one cap: the other still counts.
+	both := filepath.Join(d, "a") + string(filepath.ListSeparator) + missing
+	if err := run([]string{"lines", both, "1", "provisional"}); err != nil {
+		t.Errorf("one line and a directory not in the tree yet under a provisional cap of 1: %v", err)
+	}
+	if err := run([]string{"lines", both, "0", "provisional"}); err == nil {
+		t.Error("one line passed a provisional cap of 0")
+	}
+	if err := run([]string{"lines", missing, "800"}); err == nil {
+		t.Error("a directory that is not in the tree passed a fixed cap")
+	}
 }
 
 // stdout returns what f prints.
