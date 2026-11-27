@@ -23,7 +23,7 @@ func TestRepository(t *testing.T) {
 }
 
 // fixture writes files under <tmp>/sdk/def/<name>/v0 and returns the definition.
-func fixture(t *testing.T, name string, files map[string]string) *definition {
+func fixture(t testing.TB, name string, files map[string]string) *definition {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "sdk", "def", name, "v0")
 	for rel, src := range files {
@@ -42,7 +42,7 @@ func fixture(t *testing.T, name string, files map[string]string) *definition {
 }
 
 // want fails unless each of subs is in exactly one problem and no problem is left.
-func want(t *testing.T, problems []string, subs ...string) {
+func want(t testing.TB, problems []string, subs ...string) {
 	t.Helper()
 	left := slices.Clone(problems)
 	for _, s := range subs {

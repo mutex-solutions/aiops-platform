@@ -475,3 +475,11 @@ func roles(defs []*definition, plugins []plugin) []string {
 	}
 	return out
 }
+
+// contrib is the rule of 08-profiles-roadmap-adrs.md:645 for a definition that
+// definition.yaml marks remote: contrib (ADR-063 decisions 13 and 44): its proto is
+// beside the definition, in sdk/def/<name>/v<N>, and its generated remote adapter is in
+// sdk/remote/def/<name>/v<N> under root. The rule lands with the adapter generator:
+// until then this reports nothing, lint does not call it, and its test is marked as
+// expected to fail (ADR-063 decision 29).
+func contrib(root string, d *definition) []string { return nil }
