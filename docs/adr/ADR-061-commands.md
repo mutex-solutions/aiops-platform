@@ -4506,7 +4506,8 @@ that it governs merges:
 - The label of decision 56 of that part was written by a program of the site user and
   holds as worded (its rows P5-LABEL and P5-RESTORECON). Where `plugin start` writes it
   in the order of decision 45 is still due by the dated note that the note of this set
-  at decision 45 names, with the order in which the labels are written and read back.
+  at decision 45 names, with how a write that is cut off is made safe, by the order of
+  the writes, the files first, or by reading the labels back.
 
 **Edits made with this record.**
 

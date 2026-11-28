@@ -3130,8 +3130,9 @@ the owner has not chosen, it chooses nothing.
       Podman. The answer holds as worded, and no line changes. One point joins the
       list above for the same dated note: the write of the labels is not one step over
       the directory and its files, and a run cut off part-way left the directory
-      labelled and its files not, so the note says in which order `aiopsctl` writes
-      the labels and that it reads them back.
+      labelled and its files not, so the note says how `aiopsctl` makes the write safe
+      against a run that is cut off, by the order of the writes, the files first, or
+      by reading the labels back.
     - Two commands write into the directory of an instance beside install: `plugin
       start`, where it makes a new pair, and `plugin renew-kernel`, which writes
       `kernel.pem` there (decision 60). `plugin start` labels at every run. Whether a
@@ -3818,8 +3819,9 @@ route out (P4-BAD-NET, P4-ROOTFUL, P4-NO-ROUTE).
   rootless and rootful Podman, `restorecon -R` keeps it, and the shared label lets
   another container that binds the directory read it, as Q21 (a) states. The write is
   not one step over the directory and its files, so the dated note that decision 56
-  leaves due says in which order `aiopsctl` writes the labels and that it reads them
-  back (note of this date at decision 56).
+  leaves due says how `aiopsctl` makes the write safe against a run that is cut off,
+  by the order of the writes or by reading the labels back (note of this date at
+  decision 56).
 - **The S2b part of ADR-061.** The words of the three refusals of a network and the line
   of the wait in its decision 45, the program of its decision 47 and the runner
   container of its decision 76 follow the answers to Q29 to Q31 where they change a
@@ -3995,5 +3997,6 @@ Left, each named:
   "Edits on acceptance of the S2b part" that no chosen option names, as the records of
   2026-11-27 and of 2026-11-28 list them;
 - the owner's answers to Q24 to Q28, before `sidecars-static` and the proxy merge;
-- the points that decision 56 lists as not fixed, with the order of the write of the
-  labels, by a dated note before install of remote code and `plugin start` merge.
+- the points that decision 56 lists as not fixed, with how the write of the labels is
+  made safe against a run that is cut off, by a dated note before install of remote
+  code and `plugin start` merge.
