@@ -4,10 +4,11 @@
   answered all seven questions on the same date with the recommended option of each; the
   section "Owner answers of 2026-11-23" records them as decisions 16 to 22. The rest of
   ADR-047 stays for S8a start, as the scope below says.
-- S2b part: **proposed; answers recorded 2026-11-27 and 2026-11-28, the runs of
-  decision 39 recorded 2026-11-27, all ten rows holding, and the runs after the answers
-  recorded 2026-11-28; it waits for the owner on questions Q19 to Q23.** The section
-  "S2b part" at the
+- S2b part: **proposed; answers recorded 2026-11-27 and twice on 2026-11-28, the runs
+  of decision 39 recorded 2026-11-27, all ten rows holding, and the runs after the
+  answers recorded 2026-11-28; questions Q19 to Q23 are answered, and the part waits
+  for the run of a unit on Podman that the answer to Q23 asks for (decision 59).** The
+  section "S2b part" at the
   end of this file holds it, with decisions 23 to 41 and questions Q8 to Q14 (ADR-063
   decisions 2 and 34). The owner answered the seven questions on 2026-11-27 with the
   recommended option of each, Q11 on its condition; the section "Owner answers of
@@ -23,9 +24,18 @@
   the runs that those answers left: the check of the systemd unit holds, and the bound
   of decision 51 is 5 s. The same runs raise four questions, Q20 to Q23, on the label
   of a bind under SELinux, on the group of an instance under rootless Podman and on a
-  unit on Podman. The part waits for the owner on Q19 to Q23. Until the owner accepts
-  the part, nothing above changes but the two dated notes that the answers to Q8 and
-  Q9 add, at decisions 1 and 14.
+  unit on Podman. The owner answered Q19 to Q23 later on 2026-11-28, in a second set
+  of answers of that date: (a) for Q19 to Q22 and for the attempt value of decision
+  53, and (b) for Q23, which is not the option that the record recommended. The
+  section "Owner answers of 2026-11-28, the second set" records them as decisions 54
+  to 59, and its decision 60 writes into the table of decision 28 the writers that the
+  owner's answers on ADR-041 and ADR-061 name. By decision 59 units on Podman stay in
+  S2b, and the part stays proposed until a rendering of decision 32 for Podman has
+  been found and run. The same section proposes an addition on the definition
+  `sidecars`, decisions 61 and 62, which waits for the owner on questions Q24 to Q28
+  and blocks `sidecars-static` and the proxy. Until the owner accepts the part,
+  nothing above changes but the dated notes that the answers to Q8, Q9, Q20 and Q21
+  add, at decisions 1 and 14.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
   gate check 8" (`00:781`; `08:1178`; community:438), with every point ADR-060 decision 33
   lists for it.
@@ -515,7 +525,16 @@ gaps:
     has the mode 0755 and its files the mode 0644, so that the user of a unit reads the
     one directory the unit binds; the home and the three directories above that one are
     of mode 0700, which `aiopsctl` checks and sets at every install of remote code and
-    every `plugin start` (decision 30).
+    every `plugin start` (decision 30). Note of 2026-11-28 (the second set of the
+    owner's answers of that date, to questions Q20 and Q21; decisions 56 and 57): the
+    sentence on SELinux is read with its effect. The label that the `z` option gives is
+    the shared one: on a host with SELinux every file of the home then carries a label
+    that every container of the host may read, the credential directories among them.
+    SELinux adds no separation between instances or between an instance and the
+    kernel's key, and the guard is the closed directories and the mount namespace, as
+    on a host without SELinux. The option `Z` is never written on a bind of the home.
+    The directory of an instance gets its label from no bind: `aiopsctl` writes it, at
+    install of remote code and at every `plugin start` (decision 30).
 
 15. **The container form.** A `kernel` container gets the home bound at the same path it
     has on the host, read-only; `run/` bound over it at the same path, read-write; the
@@ -847,10 +866,12 @@ edited for this point.
 
 ## S2b part: the artifact of remote code, its rows of the home and its network
 
-- Status: **proposed; answers recorded 2026-11-27 and 2026-11-28, the runs of decision
-  39 recorded 2026-11-27, all ten rows holding, and the runs after the answers recorded
-  2026-11-28; it waits for the owner on questions Q19 to Q23.** This part is an addition to
-  ADR-047, written as ADR-063 decision 2 has the S2b parts of accepted ADRs written, and
+- Status: **proposed; answers recorded 2026-11-27 and twice on 2026-11-28, the runs of
+  decision 39 recorded 2026-11-27, all ten rows holding, and the runs after the answers
+  recorded 2026-11-28; questions Q19 to Q23 are answered, and the part waits for the
+  run of a unit on Podman that the answer to Q23 asks for (decision 59).** This part is
+  an addition to ADR-047, written as ADR-063 decision 2 has the S2b parts of accepted
+  ADRs written, and
   it is accepted before the code it governs merges into `main`. The owner answered the
   seven questions, Q8 to Q14, on 2026-11-27, each with its recommended option, Q11 on
   its condition; the section "Owner answers of 2026-11-27" records the answers as
@@ -875,10 +896,20 @@ edited for this point.
   39 cannot carry that label on Docker and Compose (Q20), the `z` option of decision
   14 relabels the credential directories with the home (Q21), under rootless Podman
   with the user kept the instance holds the site user's group (Q22), and on Podman
-  the internal network gave the host an address in it, in one reading (Q23). The part
-  is marked accepted after the owner's answers to Q19 to Q23 are recorded. Decisions 1
-  to 22 stand as accepted; where a decision of this part adds to one of them, it names
-  it.
+  the internal network gave the host an address in it, in one reading (Q23). The
+  owner answered Q19 to Q23 in a second set of answers on 2026-11-28, with the form of
+  the attempt value that decision 53 proposed; the section "Owner answers of
+  2026-11-28, the second set" records the answers as decisions 54 to 59. Q19 to Q22
+  and the attempt value have their option (a). Q23 has (b), which the record did not
+  recommend: units on Podman stay in S2b, decision 14 is not narrowed, and the part is
+  marked accepted after a rendering of decision 32 for Podman has been found and run,
+  with the unit of the system's service manager over Podman (decision 59). If no
+  rendering holds, the point comes back to the owner. Decision 60 of that section
+  writes into the table of decision 28 the writers that the owner's answers on ADR-041
+  and ADR-061 name. The section also proposes an addition, decisions 61 and 62 on the
+  definition `sidecars` and its static provider, with questions Q24 to Q28; it is due
+  before `sidecars-static` and the proxy merge. Decisions 1 to 22 stand as accepted;
+  where a decision of this part adds to one of them, it names it.
   - No behaviour of a container runtime was run for the proposal of this part, and the
     project pins no container runtime yet. Decision 39 lists what was read, at which
     version, and what a run has to show; question Q14 asks whether the part is accepted
@@ -890,7 +921,10 @@ edited for this point.
     of a restart policy in both templates (decisions 30 and 31); the options of the
     network of an instance (decision 32). Note of 2026-11-28: the record of that date
     proposes one more such value, the name and the form of the attempt value of a line
-    of the endpoint table (decision 53).
+    of the endpoint table (decision 53). Note of 2026-11-28, the second set of the
+    owner's answers of that date: the owner accepted that value as proposed (decision
+    55). The values that the addition on the definition `sidecars` proposes are listed
+    in its question Q28.
 - Scope: what ADR-063 decision 34 lists for this part, with what its decisions 25 and 27
   leave to it: the layer and media type of the image reference; the image and its digest
   (ADR-063 decision 61); the SBOM of remote code; the one row of a remote bundle (ADR-063
@@ -1188,9 +1222,9 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     |---|---|---|---|
     | `sidecars.json`, the endpoint table (decision 29) | `aiopsctl` `install`, `remove`; and `plugin start`, which writes a missing line (ADR-061 decisions 45 and 60, its question Q10 (a), answered 2026-11-27); and `plugin enable`, which replaces the attempt value of a line (decision 53, recorded 2026-11-28; ADR-041 decisions 18 and 42) | Read-only; the row `sidecars-static` reads it | `08:1293`; `02:215`; ADR-063 decisions 17 and 39 |
     | `remote/units/<plugin id>/`: `compose.yaml`, the compose fragment, and `<unit name>.service`, the systemd unit (decision 31) | `aiopsctl` `install`, `remove` | Read-only, and the kernel does not read it: the host starts the instance from it | ADR-063 decisions 25 and 50 |
-    | `remote/kernel/`: the key pair and the certificate of the kernel | `aiopsctl` `install`, on first need; what deletes it is ADR-041's | Read-only; the proxy reads it | ADR-063 decisions 23 and 55; `00:413` |
-    | `remote/pins/`: the pin of the certificate of each installed instance, one entry per plugin id | `aiopsctl`: `install` writes it, `disable` and `remove` delete it; the command that writes a pin again after a revocation is ADR-041's | Read-only; the proxy reads it at every dial | ADR-063 decision 55; `00:412` |
-    | `remote/instances/<plugin id>/`: the key pair and the certificate of that instance, and the certificate of the kernel | `aiopsctl` `install`; `remove` deletes it; the command that replaces a revoked pair is ADR-041's | Read-only, and the kernel does not read it: it is the one directory that the unit of that instance binds (decision 30) | ADR-063 decisions 25 and 55 |
+    | `remote/kernel/`: the key pair and the certificate of the kernel | `aiopsctl` `install`, on first need; what deletes it is ADR-041's; `plugin renew-kernel` replaces the pair, and the `remove` of the site's last remote plugin deletes the directory (decision 60, recorded 2026-11-28; ADR-041 decisions 25 and 43; ADR-061 decision 70) | Read-only; the proxy reads it | ADR-063 decisions 23 and 55; `00:413` |
+    | `remote/pins/`: the pin of the certificate of each installed instance, one entry per plugin id | `aiopsctl`: `install` writes it, `disable` and `remove` delete it; the command that writes a pin again after a revocation is ADR-041's; it is `plugin start`, which writes the pin of a new pair for an id that has none (decision 60, recorded 2026-11-28; ADR-041 decisions 26 and 50) | Read-only; the proxy reads it at every dial | ADR-063 decision 55; `00:412` |
+    | `remote/instances/<plugin id>/`: the key pair and the certificate of that instance, and the certificate of the kernel | `aiopsctl` `install`; `remove` deletes it; the command that replaces a revoked pair is ADR-041's; it is `plugin start`, which replaces the three files where it makes a new pair, and `plugin renew-kernel` writes the certificate of the kernel there again (decision 60, recorded 2026-11-28; ADR-041 decisions 26, 43 and 50; ADR-061 decision 70) | Read-only, and the kernel does not read it: it is the one directory that the unit of that instance binds (decision 30) | ADR-063 decisions 25 and 55 |
 
     - A plugin id holds one `/`, so `<plugin id>` is two path segments, as under
       `bundles/` and `content/` (decision 5).
@@ -1205,7 +1239,10 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       endpoint table. The edits on acceptance write into this table what the owner
       accepts there. A revoked certificate is never pinned again: ADR-063 decision 23
       has the kernel refuse a stream that the old credential opens on every later dial,
-      so whatever restores a pin after a revocation makes a new pair.
+      so whatever restores a pin after a revocation makes a new pair. Note of
+      2026-11-28 (decision 60): the table names those writers, `plugin start` after a
+      revocation and `plugin renew-kernel`, as the owner's answers on ADR-041 and on
+      the S2b part of ADR-061 have them.
     - The kernel's private key is in `remote/kernel/` and nowhere else, and
       `remote/instances/<plugin id>/` holds no private key but that instance's, so the
       kernel's key is in no file that a unit gives an instance (ADR-063 decision 23).
@@ -1246,6 +1283,12 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       file again is no longer left to the row: by the owner's answer to question Q18 of
       the S2b part of ADR-061 this decision carries that rule, and decision 53 words it.
       How the row learns the path of the file and what it calls ready stay the row's.
+    - Note of 2026-11-28 (the second set of the owner's answers of that date;
+      decisions 54 and 55). The member `attempt` is accepted as decision 53 proposed
+      it. `sidecars-static` keeps no copy of the table: it reads the file at each
+      availability check and again at each `Endpoint(name)`. How the row learns the
+      path and what it calls ready are proposed in decision 62, with questions Q26
+      and Q27.
 
 30. **The one directory a unit binds, and the user of a unit.** The unit of an instance
     binds `remote/instances/<plugin id>/` of the home, read-only, at `/aiops/identity`
@@ -1254,7 +1297,12 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     - It binds nothing else: no other path of the home, not `run/`, no socket of the
       container runtime and no other path of the host (ADR-063 decision 25).
     - The directory is bound, never its files one by one, for the reason of decision 15.
-      On a host with SELinux enforcing the bind needs the label of decision 14.
+      On a host with SELinux enforcing the bind needs the label of decision 14. Note of
+      2026-11-28 (the owner's answer to question Q20, in the second set of that date;
+      decision 56): the bind carries no label option. Where the host has SELinux,
+      `aiopsctl` labels the directory itself, with the type `container_file_t`, at
+      install of remote code and at every `plugin start`, and both templates keep the
+      bind in the forms that the runs of decision 39 recorded.
     - **The user is a number of the template.** Both templates name the user as the
       numeric pair `65532:65532`, written by the template and never taken from the
       artifact or from a name of the image (ADR-063 decision 25). With question Q9 (b)
@@ -1347,7 +1395,11 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       network is internal, and its gateway mode is `isolated` for IPv4 and for IPv6,
       with IPv6 off. The second matters: on an internal network in the default mode
       that engine gives the bridge of the host the gateway address of the network, an
-      address of the host inside the network (decision 39, row 4).
+      address of the host inside the network (decision 39, row 4). Note of 2026-11-28
+      (the owner's answer to question Q23, in the second set of that date; decision
+      59): these are the settings on Docker. In one reading they did not give this
+      network on Podman (row N-PODMAN), and a rendering of this decision for Podman is
+      found and run before this part is accepted.
     - Its members are the instance and the kernel container of decision 33, and nothing
       else. The instance joins no other network and publishes no port. Its name on the
       network is the unit name, and it listens on port 7443 of that network alone.
@@ -2003,7 +2055,15 @@ here settles it.
     guard hold under rootless Podman and under SELinux enforcing once the bind carries
     a label. Under rootless Podman with `--userns=keep-id` the runtime adds the site
     user's group to the instance, which is question Q22 of the section "Runs after the
-    answers of 2026-11-28"; the label is its questions Q20 and Q21.
+    answers of 2026-11-28"; the label is its questions Q20 and Q21. Note of 2026-11-28
+    (the second set of the owner's answers of that date, to questions Q21 and Q22;
+    decisions 57 and 58): on a host with SELinux the files of the home carry a label
+    that every container of the host may read, so SELinux adds no separation between
+    instances or between an instance and the kernel's key, and the guard is the closed
+    directories and the mount namespace, as on a host without SELinux. The sentence on
+    the second number of the unit's pair stands as written. The unit names no group of
+    the host; a runtime that keeps the user adds the site user's group, and that group
+    reaches no file through the one bind.
 
 44. **At S2b a unit's instance is reached by a kernel container only** (Q10 (a)), on the
     compose target and on the systemd target alike: the systemd unit of ADR-063 decision
@@ -2310,6 +2370,10 @@ ADRs on 2026-11-27, and no question here:
 Note of 2026-11-28: decision 53 takes the first two. The third stays with the commit
 that marks this part accepted, with the other writers of the table of decision 28.
 
+Note of 2026-11-28, after the second set of the owner's answers of that date: decision
+60 takes the third, since the S2b part of ADR-061 has named the command that renews the
+kernel's pair.
+
 #### Edits made with this record, and left
 
 Made: the status of this part; the two columns and a note in the table of decision 39;
@@ -2348,6 +2412,11 @@ question they answer, and decision 53 writes what that fifth answer puts into de
     modes pass them. The words "the instance holds no group of the host" do not hold
     under rootless Podman with the user kept, and they stand as written until the
     owner answers question Q22 of the section "Runs after the answers of 2026-11-28".
+    Note of 2026-11-28 (the owner's answer to question Q22, in the second set of that
+    date; decision 58): "the instance holds no group of the host" reads "the unit
+    names no group of the host". A runtime that keeps the user adds the site user's
+    group to the process of the instance, and that group reaches no file through the
+    one bind.
 
 50. **A network of the unit name that already exists is checked before anything runs on
     it, on both targets** (Q16 (a)).
@@ -2492,6 +2561,11 @@ question they answer, and decision 53 writes what that fifth answer puts into de
       a line answers from that line at the generation that follows its write; `plugin
       enable` of a remote row leaves the line with another attempt value; and a `plugin
       enable` that is rolled back leaves the value that the line had before it.
+    - Note of 2026-11-28 (the second set of the owner's answers of that date;
+      decisions 54 and 55). The owner accepted the name and the form of `attempt` as
+      proposed above, and answered question Q19 with (a): `Endpoint(name)` reads the
+      file again, and the row keeps no copy of the table. How the row learns the path
+      and what it calls ready are proposed in decision 62.
 
 #### Question for the owner after the answers of 2026-11-28
 
@@ -2520,6 +2594,7 @@ every availability check of `sidecars`, and a generation runs that check. The lo
   and needs no rule on when a copy is dropped. It is both halves of the answer as the
   owner worded it, and its cost is the read of one small file. Needed before
   `sidecars-static` merges; it blocks no other code of this part.
+- **Answered 2026-11-28, in the second set of answers of that date: (a)**, decision 54.
 
 #### Edits made with this record, and left
 
@@ -2793,6 +2868,7 @@ cannot read its key.
   and the closed directories. The cost is one write of a label by `aiopsctl`, and a
   host on which an operator resets labels by force until the next `plugin start`.
   Needed before the templates, install of remote code and `plugin start` merge.
+- **Answered 2026-11-28, in the second set of answers of that date: (a)**, decision 56.
 
 **Q21. Which label does the kernel container's bind of the home carry?** Decision 14:
 "each bind of decision 15 also needs a label the container may read (the `z` option of
@@ -2820,6 +2896,7 @@ until it is started again.
   container or by `aiopsctl`. Needed before the container form of decision 15 is
   documented for an enforcing host; it blocks no code of the exit, which does not
   test SELinux.
+- **Answered 2026-11-28, in the second set of answers of that date: (a)**, decision 57.
 
 **Q22. What do the words "no group of the host" mean under a rootless runtime that
 keeps the user?** This is question Q23 of ADR-041, and one answer settles both.
@@ -2844,6 +2921,8 @@ mode with group bits. The cause was not read in the source of Podman.
   the home but its one directory, and the runs show that under this mapping too. (b)
   refuses a mapping that decision 14 names as one that qualifies, for a group that
   opens no file. Needed before the templates and `plugin start` merge.
+- **Answered 2026-11-28, in the second set of answers of that date: (a)**, decision 58,
+  with option (a) of question Q23 of ADR-041.
 
 **Q23. Does a unit run on Podman at S2b?** Decision 14 has rootless Podman with the
 user kept qualify for the kernel container, decision 33 has the kernel and the
@@ -2872,6 +2951,8 @@ Podman makes (decision 36), so no instance runs unfenced under any option.
   `plugin start`, not in the refusal of one network. (b) is the way if units on Podman
   are wanted at S2b; it holds the acceptance of this part until a rendering is found.
   Needed before this part is accepted.
+- **Answered 2026-11-28, in the second set of answers of that date: (b)**, decision 59.
+  The recommended option was (a).
 
 #### Edits made with this record, and left
 
@@ -2892,3 +2973,560 @@ accepted, after those answers: every edit of the section "Edits on acceptance of
 part", as the records of 2026-11-27 and of 2026-11-28 list them. Still left as the
 section "Owner answers of 2026-11-28" lists it: the definition `sidecars` beyond
 `Endpoint` and `Report`, an addition due before `sidecars-static` and the proxy merge.
+
+Note of 2026-11-28, after the second set of the owner's answers of that date: the
+section "Owner answers of 2026-11-28, the second set" records the answers to Q19 to Q23
+and makes the edits that the answers to Q19 to Q22 name. It makes no edit of decision
+14 or of the words of `plugin start` for Q23: the owner chose (b), and the part waits
+for a run. It writes the writers of the table of decision 28, and it proposes the
+definition `sidecars` as an addition, with questions Q24 to Q28.
+
+### Owner answers of 2026-11-28, the second set
+
+The project owner answered a second time on 2026-11-28, after the answers that the
+section "Owner answers of 2026-11-28" records and after the runs of the section "Runs
+after the answers of 2026-11-28". This set answers every point that the part waited on:
+questions Q19 to Q23, and the form of the attempt value that decision 53 proposed. The
+answers are (a) for Q19, Q20, Q21 and Q22 and for the attempt value, and (b) for Q23,
+where the record recommended (a). The answer to Q22 is one with the owner's answer of
+the same set to question Q23 of ADR-041, option (a). Decisions 54 to 59 each name the
+question they answer. Decision 60 writes into the table of decision 28 the writers
+that the owner's answers on ADR-041 and on the S2b part of ADR-061 name, which the
+first record of this date left to a later commit.
+
+**The part is not marked accepted by this record, and the record holds the result of
+no run.** By decision 59 the part stays proposed until a rendering of decision 32 for
+Podman has been found and run. The addition at the end of this section, decisions 61
+and 62, is a proposal to the owner with questions Q24 to Q28. It holds the points that
+the first record of this date lists as left for the definition `sidecars`, and where
+the owner has not chosen, it chooses nothing.
+
+54. **`sidecars-static` keeps no copy of the endpoint table** (Q19 (a)). The row reads
+    the file at each availability check of `sidecars` and again at each
+    `Endpoint(name)`, and it answers each from the read that it made for it.
+    - Between two answers the row holds nothing of the table. What it holds is not in
+      the file: the reports that it was given, each with the attempt value that it
+      names and its wait (ADR-041 decision 18).
+    - A consumer that looks an endpoint up long after its check gets the line as the
+      file then has it. Where a write falls between a check and the lookup that
+      follows it, the two see different files. The report then names the attempt
+      value that the lookup gave, so it holds against the value that was dialled.
+    - Points 4 and 5 of decision 53 hold for the read of a lookup as for the read of a
+      check: the row opens the path at each read, keeps no open file from one read to
+      the next, and does not watch the file.
+    - The cost is one read of a small file for each lookup.
+    - What `Endpoint(name)` answers where the read of a lookup finds no line of the
+      name, because a `remove` or a restored file took it after the check, is not
+      fixed by the answer. Decision 62 proposes it.
+    - Option (b), under which the row held a copy from one check to the next, is not
+      chosen, so no rule on when a copy is dropped is written.
+    - This settles the bullet of decision 53 that left the lookup open. Decisions 29
+      and 53 each gain a dated note.
+    - **Cases,** beside those of decision 53, each with a test that fails on its base
+      (ADR-063 decision 29): a line whose attempt value was replaced after the check
+      of a consumer is returned by the next `Endpoint(name)` with the new value, in a
+      process that ran no check in between; and a file that was replaced by a rename
+      between a check and a lookup is read at the lookup as the new file.
+
+55. **The attempt value of a line is as decision 53 proposed it** (the owner's answer
+    on the form of that value, option (a)). An object of `endpoints` has three
+    members: `name`, `address` and `attempt`, a string of 32 lower-case hexadecimal
+    digits that its writer takes from the random source of the system. `tableVersion`
+    stays 1. The name and the form of `attempt` no longer wait for the owner with the
+    part. Every other line of decision 53 stands as written: what reads the value, its
+    writers, and when the row reads the file again.
+
+56. **`aiopsctl` labels the directory of an instance itself** (Q20 (a)). Where the
+    host has SELinux, `aiopsctl` gives `remote/instances/<plugin id>/` and the files
+    in it the type `container_file_t`, at install of remote code and at every `plugin
+    start`. Both templates keep the bind in the forms that the runs of decision 39
+    recorded: the `--mount` form in the unit, and in the fragment the long form with
+    `create_host_path: false`. Neither carries a label option.
+    - The site user writes the label, with no root (ADR-041, row R3-SELINUX-RENDER).
+    - It is the shared label, with no category of its own, so SELinux adds no
+      separation between instances for this directory. No level is rendered for an
+      instance: both templates stay as recorded, and the `--security-opt label=level`
+      that the option names as a further step is not written.
+    - `restorecon -R` keeps the label. `restorecon -RF` removes it, and the instance
+      then fails to read its key until the next `plugin start`, which writes the label
+      again. That is the cost that the option states, and it stands.
+    - The label does not depend on which container started last. No bind takes it
+      away, since no bind of the home is written with `Z` (decision 57).
+    - `aiopsctl` writes the label wherever the host has SELinux. A daemon that does
+      not confine its containers needs no label and is not affected by one (ADR-041,
+      row R3-SELINUX-DOCKER), and no check of decision 36 reads that setting of the
+      runtime, as before.
+    - This edits two sentences, each by a dated note: "On a host with SELinux
+      enforcing the bind needs the label of decision 14", in decision 30, and the
+      sentence on SELinux of decision 14.
+    - **Not run.** The label was set by hand, with `chcon -R -t container_file_t -l
+      s0`, and not by a command of `aiopsctl` (row N-UNIT-SELINUX). Decision 14 has the
+      exit test no SELinux, so no job of the project shows the label on an enforcing
+      host.
+    - **Not fixed by the answer,** and due by a dated note before install of remote
+      code and `plugin start` merge: how `aiopsctl` finds that the host has SELinux;
+      by which call it writes the label, since the operations library runs no program
+      outside `Tools` (Context of this part; ADR-061 decision 47); what the command
+      does where the write of the label is refused; and which test holds the label,
+      with no enforcing host in a job. The texts of the commands are the S2b part of
+      ADR-061's.
+    - Two commands write into the directory of an instance beside install: `plugin
+      start`, where it makes a new pair, and `plugin renew-kernel`, which writes
+      `kernel.pem` there (decision 60). `plugin start` labels at every run. Whether a
+      file that `plugin renew-kernel` puts into a labelled directory by a rename
+      carries the label was not run, and the answer names install and `plugin start`
+      alone. The list of what this record asks of the S2b part of ADR-061 holds the
+      point.
+    - Options (b) and (c) are not chosen: no template writes `Z`, and no unit is
+      refused for the confinement of its runtime.
+
+57. **The shared label is accepted everywhere** (Q21 (a)). On a host with SELinux the
+    files of the home carry a label that every container of the host may read: the
+    `z` option on the kernel container's binds of decision 15 gives it to the home
+    whole, the credential directories among them (ADR-041, row R3-SELINUX-RENDER).
+    SELinux adds no separation between instances or between an instance and the
+    kernel's key. The guard is the closed directories and the mount namespace, as on
+    a host without SELinux.
+    - The option `Z` is never written on a bind of the home: not on the kernel
+      container's binds of decision 15, and not on the bind of a unit (decision 56).
+      With `Z` on the bind of the home every running instance loses its key until it
+      is started again (the same row).
+    - Decisions 14 and 43 each gain the sentence by a dated note. Decision 14 stands
+      as written, with its effect said. No text claimed a separation by SELinux: the
+      guard of decision 43 was the closed directories, and it still is.
+    - With decision 56 the two answers are one rule: one shared label, written by the
+      bind of the kernel container or by `aiopsctl`.
+    - Not run for this answer: what the kernel image of the exit needs under SELinux.
+    - Options (b) and (c) are not chosen: no directory of the home has a private
+      label, `aiopsctl` labels no other path of the home, and the kernel container
+      keeps its confinement.
+
+58. **"The unit names no group of the host"** (Q22 (a), which is question Q23 of
+    ADR-041, answered with its option (a) in the same set). The sentence of decision
+    49, "the instance holds no group of the host", reads "the unit names no group of
+    the host".
+    - A runtime that keeps the user adds the site user's group to the process of the
+      instance. Under rootless Podman with `--userns=keep-id` it is a supplementary
+      group, whatever `--user` is given (ADR-041, rows R3-PODMAN-43 and
+      R3-PODMAN-TARGETS). That group reaches no file through the one bind: the
+      directory of the instance is the one bind, and no other path of the home has a
+      mode with group bits.
+    - Decision 43 keeps its sentence, that the second number of the unit's pair is
+      not the group of the site user, which the runs do not contradict. Its note of
+      this date names the answer.
+    - `plugin start` reads no group of an instance and refuses no mapping for one:
+      options (b) and (c) are not chosen, and rootless Podman with the user kept stays
+      a mapping that qualifies (decision 14).
+    - In ADR-041 the same words stand in decision 57 and in the notes at its decisions
+      24 and 44. The record of the owner's answer to question Q23 of that ADR rewords
+      them, and this record edits no line of ADR-041.
+    - The recommendations of questions Q9 and Q15 and the list "Left to later
+      commits" of the section "Owner answers of 2026-11-27" hold the words "no group
+      of the host" as text of their date. They are read with this decision.
+
+59. **A unit runs on Podman at S2b, and a rendering of decision 32 for Podman is found
+    and run before this part is accepted** (Q23 (b)). The record recommended (a), and
+    the owner chose (b).
+    - Units on Podman stay in S2b. Decision 14 is not narrowed: rootless Podman with
+      the user kept qualifies as written, for a site with remote code as for any
+      other, and `plugin start` states no limit for Podman.
+    - **What the part waits for.** A rendering of the network of decision 32 for
+      Podman is found, and it is run, with the unit of the system's service manager
+      over Podman, which was not run either (ADR-041, row R3-PODMAN-TARGETS). The part
+      is not marked accepted before that run is recorded and holds.
+    - **What the run has to show,** by the texts that it serves:
+      1. the reading of row N-PODMAN again, by itself: under every option of Q23 that
+         reading is run again before it is recorded as a result;
+      2. a network of an instance on Podman in which the host holds no address that
+         the instance reaches, with points 1 to 3 of decision 32 asserted from inside
+         the instance. The two gateway-mode options of the template are Docker's and
+         change nothing on Podman (row N-PODMAN), so the rendering names settings of
+         Podman;
+      3. what Podman reports of that network. `plugin start` and the systemd unit
+         judge a network by what the runtime reports, and `plugin start` refuses
+         where a point is not reported (decisions 36 and 50);
+      4. the unit of the system's service manager over Podman: it creates the network
+         where it is absent, checks a network that it finds, starts the instance, and
+         fails to start on a network that is not the network of decision 32, as rows
+         N-UNIT and N-BAD-NET show on Docker.
+    - **What the answer does not name.** Every row of decision 39 was run on Docker,
+      both templates name the program `docker`, and install renders both targets with
+      no container runtime at hand (decisions 25 and 31). Decision 24 holds the rule
+      for another runtime: it qualifies when it takes the same commands and gives
+      what decision 39 lists. The record of the run says which rows of decision 39 it
+      made on Podman, and this part claims of a unit on Podman only what a recorded
+      row shows.
+    - **If no rendering holds,** the point comes back to the owner, with the lines
+      that an answer would edit (ADR-063 decision 33). A rendering that holds only
+      where a written line changes, as the program that a template names or the one
+      template for every runtime, is put to the owner in the same way. The record of
+      the run does not make that change.
+    - Until the run, decisions 32, 33 and 36 stand as written. `plugin start` refuses
+      the network that Podman makes from the template as it stands (decision 36), so
+      no instance runs unfenced meanwhile.
+    - No line is edited for this answer but the status of the part and a dated note
+      at decision 32. The edit that option (a) named, of decision 14 and of the words
+      of `plugin start`, is not made.
+    - The run is recorded in a dated section of this part, as the two sections of
+      runs above are. The commit that follows it marks the part accepted or brings
+      the point back to the owner.
+
+60. **The writers of the home that the owner's answers on ADR-041 and on the S2b part
+    of ADR-061 name.** This adds to the table of decision 28, whose last bullets left
+    three writers to those texts. The first record of this date left the edit to the
+    commit that marks the part accepted. The command that renews the kernel's pair
+    has a name since this set of answers, so the edit is made here. This part chooses
+    nothing in it: each writer is the owner's answer on the ADR that owns the command.
+    - **`plugin start`, after a revocation** (ADR-041 decisions 26 and 50, its
+      question Q11 (a); ADR-061 decision 45). For an id whose pin is absent it makes a
+      new pair, replaces the three files of `remote/instances/<plugin id>/` and writes
+      the pin under `remote/pins/`, in its write phase and under the write lock. With
+      a pin it writes none of them. It is what decision 28 calls "the command that
+      writes a pin again after a revocation" and "the command that replaces a revoked
+      pair", and it is the command of decision 35 after which a row of a second
+      profile can be enabled again.
+    - **`plugin renew-kernel`** (ADR-041 decision 43, its question Q4 (b); ADR-061
+      decision 70, and the owner's answer of this set to its question Q20, option (a),
+      which names the command). Under the write lock it replaces `remote/kernel/` and
+      writes the new certificate of the kernel as `kernel.pem` into
+      `remote/instances/<plugin id>/` of every installed remote plugin. It writes no
+      pin, no pair of an instance, no line of the endpoint table and no unit file.
+    - **What deletes `remote/kernel/`** is the `remove` of the site's last remote
+      plugin (ADR-041 decision 25), in the order of decision 35.
+    - Each writes through the operations library, under `write.lock` and with the
+      snapshot, as decision 28 has every writer write. Each gives a file the mode of
+      its path: 0600 under `remote/kernel/` and `remote/pins/` (decision 14), and 0644
+      in the directory of an instance (decision 43).
+    - `plugin enable` writes no credential. Of these paths it writes the attempt
+      value of one line of the endpoint table (decision 53).
+    - The table then names every writer that ADR-041 and the S2b part of ADR-061 give
+      a path of the home at this date. The sentence "This part does not close the
+      list of writers" stands for a text that adds one later, which enters by a dated
+      note.
+    - ADR-041 is not accepted at this record. The rows cite it as the head of this
+      part says, and hold only until that text changes.
+
+#### Addition proposed 2026-11-28: the definition `sidecars` and its static provider
+
+- Status: **proposed 2026-11-28, not accepted.** Decisions 61 and 62 are a proposal to
+  the owner and wait on questions Q24 to Q28 below. They are the points that the first
+  record of this date lists as left: the definition `sidecars` beyond `Endpoint` and
+  `Report`, which ADR-041 decisions 36 and 39 send to this part and which no text
+  fixed. One more point is put with them, the case of a row that is enabled and
+  PENDING because the table held no line of its instance when the process booted
+  (question Q24).
+- What they block: the definition package `sdk/def/sidecars/v0`, the row
+  `sidecars-static` and the proxy, in groups 2 and 3 of ADR-063 decision 30. The part
+  itself waits for the run of decision 59.
+- What they rest on: ADR-063 decision 39, which builds the definition and the row at
+  S2b; ADR-041 decisions 18, 42 and 49, which fix the two methods, the report, the
+  timer and the path by which a provider asks for a check again; and decisions 29, 53
+  and 54 of this part. ADR-041 is not accepted, and where its accepted text differs
+  from what is assumed here, the decision is corrected by a dated note before its code
+  merges.
+- What was run and what was read. Nothing was run for this proposal. Read at
+  `bbfd839`: `sdk/kernel/key.go:158`, `:236`, `:272`, `:320` and `:381`,
+  `sdk/kernel/root.go:406` and `:442`, `plugins/reload-socket/plugin.go:82-88`, and the
+  `definition.yaml` of each definition under `sdk/def/`.
+- Where a point is a choice, the decision names its question and uses the words of the
+  recommended option, as ADR-061 decision 70 does. Nothing is chosen by this record.
+
+61. **Proposed: the definition `sidecars`, in its process form.** ADR-063 decision 39
+    builds it at S2b "with its fake, its suite and its `definition.yaml`", ADR-041
+    decision 18 fixes its two methods, and `03:113` holds its contract. What follows
+    is the rest.
+    - **The package and its file.** `sdk/def/sidecars/v0`, in the layout of ADR-060
+      decision 7: `key: sidecars`; `version: "0.1"`; `class: {provider: open, consumer:
+      open}`, the class `-` of `03:113`; `remote: "no"`, since a remote plugin provides
+      no key (`03:493`) and the consumer is a row in the process; `suite: 1`; and no
+      hook. `stability` is `preview`. No written line gives that value: every
+      definition of the tree has it but the two toy registries, which are
+      `experimental` (ADR-060 decision 39). It is one of the values of question Q28.
+    - **The process form alone.** The bound view `sidecars.Bound`, the leader and an
+      instance per tenant stay with their steps (ADR-063 decision 39; ADR-041 decision
+      36).
+    - **The interface** has the two methods of ADR-041 decision 18 and no third.
+      `Endpoint(name)` returns the address and the attempt value of the line of that
+      name. `Report(name, attempt)` returns nothing. The definition holds one error,
+      proposed under the name `ErrNotReady`: `Endpoint` returns an error that matches
+      it for a name that is not ready at that lookup. A provider dials or probes
+      nothing on either call.
+    - **Which instance a consumer waits for** is question Q25, and the text below
+      uses its option (a). The key declares an intercept config type that holds a
+      list of instance names. A consumer declares its need of `sidecars` with that
+      config (`NeedWith`, `07:193`), and the provider reads it from the caller that
+      the kernel hands its availability check (`Available`, `07:186`; `Intercepts`,
+      `07:195`). The check admits a consumer while every instance that it names is
+      ready, so a consumer whose instance is not ready is PENDING and never FAILED
+      (`03:113`). The provider provides a view for each consumer (`ProvideFor`,
+      `07:190`), and `Endpoint` and `Report` of a name that the consumer did not
+      declare are refused, so no consumer reaches an endpoint past its check. A
+      consumer that names no instance is admitted while the provider is ACTIVE and
+      can look nothing up.
+    - **"Ready" is the provider's word.** The definition says that a provider admits
+      a consumer while each instance that it names is ready, and that it asks for the
+      check again by the path of ADR-041 decision 49. What `sidecars-static` calls
+      ready is decision 62.
+    - **The fake** is a static table (`07:1456`), in memory. A test sets and removes
+      its lines, each with an attempt value, and reads the reports that it was given.
+      It holds a report against the attempt value that the report names, as a
+      provider does. It runs no timer and reads no file: a test moves it by calls.
+    - **The suite,** revision 1, runs against a provider that the factory of the test
+      mounts, as the suites of the other definitions do, and the fake passes it. Its
+      cases:
+      1. a consumer that names an instance with a line is admitted, and `Endpoint`
+         returns the address and the attempt value of that line;
+      2. a consumer that names an instance with no line is PENDING and not FAILED, and
+         it is admitted at the check that follows the line;
+      3. after `Report(name, attempt)` with the attempt value of the line, the
+         consumer is not admitted at the next check, and it is admitted again once
+         the line holds another attempt value;
+      4. a report that names an attempt value other than the line's withdraws
+         nothing;
+      5. of two consumers that name two instances, a report on one leaves the other
+         admitted;
+      6. `Endpoint` of a name that is not ready returns an error that matches
+         `ErrNotReady`, and `Endpoint` of a name that the consumer did not declare is
+         refused.
+    - **What the suite does not hold.** It moves no clock. The waits of the timer,
+      from 5 s to 60 s (ADR-041 decision 18), are cases of `sidecars-static` on the
+      fake of `clock` (decision 62).
+    - **Not fixed here.** How the fake, and the factory of the suite, ask the kernel
+      to run the check again. The key of ADR-041 decision 49 is bound to
+      `aiops/sidecars-static` alone and is named with the minor of `launch` that adds
+      it. Whether a fake of `sidecars` joins that list, or a test asks through the
+      test kernel, is fixed with that minor, before the definition merges.
+
+62. **Proposed: what `sidecars-static` reads, and what it calls ready.** Decision 29
+    left three things to the row. Decision 53 took when it reads the file, and
+    decision 54 the lookup. The two others follow, with two cases that no text holds
+    yet.
+    - **The path** is question Q26, and the text below uses its option (a). The row
+      reads the home from the key `cmdline` of `launch`, as `reload-socket` does for
+      `run/` (`plugins/reload-socket/plugin.go:82-88`), and joins the file name
+      `sidecars.json`, a constant of the definition package. A kernel container has
+      the home bound at its own path and `AIOPS_HOME` set to it (decision 15), so the
+      path is the same for both forms of the kernel. With no home the row fails at
+      its load and names what it lacks. The row then injects three keys: `clock`, the
+      key of ADR-041 decision 49, and `cmdline`. `03:113` and the note at ADR-063
+      decision 39 name the first two.
+    - **Ready.** At a check or at a lookup an instance is ready when the table, as
+      read for that answer (decisions 53 and 54), holds a line of its name, and the
+      row holds no report against the attempt value of that line, or holds one whose
+      wait has passed (ADR-041 decision 18). The row reads nothing else: no pin, no
+      unit file, no container and no listener. It never dials or probes.
+    - **The closed form of the file.** The row accepts one JSON object with exactly
+      the members `tableVersion`, which is 1, and `endpoints`. Each object of
+      `endpoints` has exactly three members: a `name` that no other line has, an
+      `address` of the form `<host>:<port>` (decision 29), and an `attempt` of the
+      form of decision 55. `aiopsctl` writes no other form.
+    - **A file that it cannot read, or that is not the closed form,** is question
+      Q27, and the text below uses its option (a). At that answer no instance is
+      ready. The row stays ACTIVE, every consumer that names an instance is PENDING,
+      the row logs the path and the fault once for each fault, and it reads the file
+      again at the next answer. An absent file stays an empty table and is no fault
+      (decision 29).
+    - **A name with no line** is question Q24, and the text below uses its option
+      (a). The row holds each name that a check refused for want of a line, as it
+      holds an instance that was reported, and asks the kernel for the check again on
+      the waits of ADR-041 decision 18: 5 s after the refusal, doubling to 60 s while
+      the line stays missing. Each request costs one read of the file and, while the
+      line is missing, no load and no dial. A line that `plugin start` writes for a
+      row that is already enabled is then answered within a minute, with no command
+      and no new start of the process.
+    - **A lookup that finds no line.** By decision 54 a lookup reads the file again,
+      and a `remove` or a restored file may have taken the line since the check.
+      `Endpoint` then returns the error `ErrNotReady`, and the row asks the kernel for
+      the check again, which refuses the consumer. What the proxy does with that
+      error is ADR-041's, and the list below asks it.
+    - **What it logs.** A report and a return once each (ADR-041 decision 18), a name
+      with no line once, and a fault of the file once for each fault.
+    - **Cases,** beside the suite and the cases of decisions 41, 53 and 54, each with
+      a test that fails on its base (ADR-063 decision 29): the waits of the timer on
+      the fake of `clock`, as ADR-041 decision 18 has them; with question Q24 (a), a
+      process that booted with a row enabled and no line of its instance admits the
+      row within one wait after the line is written, with no command; a file that is
+      not the closed form leaves every such row PENDING and none FAILED, and the
+      answer that follows its repair admits; and the row with no home fails at its
+      load.
+
+#### Questions for the owner after the second set of answers
+
+Each question gives its options, the recommended one, why, and what it blocks. None
+holds the run of decision 59.
+
+**Q24. What makes the kernel check again for a row whose instance had no line in the
+table?** A process runs a profile in which a remote row is enabled, and at its boot the
+endpoint table held no line of that row's instance. The availability check of
+`sidecars` refused the proxy, and the row is PENDING. Nothing was dialled, so no report
+exists, and the timer of ADR-041 decision 18 runs after a report alone. The operator
+runs `plugin start <id>`, which writes the missing line (ADR-061 decision 60) and
+reaches no running process (ADR-062 decision 15). The kernel runs a check again only
+after a notification for the key (ADR-041 decision 18), and the row does not watch the
+file (decision 53, point 5). `plugin enable` of a row that is already enabled changes
+no composition (ADR-041 decision 18). As the texts stand, nothing asks for the next
+check, and the row stays PENDING until the process is started again. The commands
+alone do not make this state: install writes the line with the unit, and `remove`
+deletes it only when no profile names the id (decision 35). It follows a table that
+was lost, restored from an older copy or edited by hand, which is the case that
+ADR-061 decision 60 gives `plugin start` its write for.
+- (a) The timer of the row covers it. `sidecars-static` holds each name that a check
+  refused for want of a line and asks the kernel for the check again on the waits of
+  ADR-041 decision 18, 5 s doubling to 60 s, through the key of ADR-041 decision 49.
+  Each request is one read of a small file, with no load and no dial while the line is
+  missing. A line that comes back is answered within a minute with no command. It
+  adds a case to "what clears a report" of ADR-041 decision 18, which gains a dated
+  note, and `03:113` gains the words. The row gains no inject. An enabled row whose
+  instance never gets a line costs one request and one read a minute for as long as
+  the process runs.
+- (b) Nothing is added, and the case is recorded as a known ceiling beside the one of
+  ADR-041 decision 18. The operator starts the process again, or disables the row,
+  starts the instance and enables the row, which makes a new pair. The note `the
+  endpoint of <id> was written again` of `plugin start` (ADR-061 decision 45) gains
+  the sentence that a process which already runs the row reads the line at its next
+  start.
+- (c) `plugin start` tells the running process to check again, by a new request on the
+  reload socket. ADR-062 decision 15 keeps the socket to the submissions of four
+  commands until S6a, so this changes that decision and the wire of `reload`.
+- (d) The row watches the file. This reverses point 5 of decision 53 and adds a
+  watcher of the host to a row that reads one file.
+- Recommended: (a). It uses the timer and the key that the owner accepted for an
+  instance that does not answer, and changes no wire and no kernel code. A line that
+  comes back is then "picked up within a minute with no command", as ADR-041 decision
+  18 has it for an instance that comes back. (b) leaves a row PENDING with
+  no way back but a restart, after the command that `plugin enable` prints has been
+  followed. Blocks: `sidecars-static`.
+
+**Q25. How does a provider of `sidecars` tell which instance a consumer waits for?**
+ADR-041 decisions 36 and 39 send the point here. The kernel hands an availability check
+the context of the consumer and nothing else (`sdk/kernel/key.go:236`;
+`sdk/kernel/root.go:442`), and no call of the SDK gives a provider the plugin id of its
+caller.
+- (a) The consumer says it in its need. The key declares an intercept config type
+  (`sdk/kernel/key.go:158`), a list of instance names. A consumer declares its need
+  with `NeedWith` (`:320`), and the provider reads the names with `Intercepts` (`:381`)
+  from the caller of its check and of its view (`sdk/kernel/root.go:406`). The kernel
+  does not change. A name is whatever the table holds: a plugin id, or the role name
+  of an upstream process (decision 29). One thing was read and not run: that the
+  proxy, a row built from the manifest at install (`03:490`), can declare its need
+  with the plugin id of its own artifact. ADR-041 owns the proxy and is asked for it.
+- (b) The kernel tells the provider the plugin id of the caller, by a new read of the
+  caller's context. That is an addition to ADR-034, against "no kernel change is
+  planned" (ADR-063 decision 3). The name of an instance is then always a plugin id,
+  which the role name of an upstream process is not.
+- (c) The check is not per instance: the provider admits every consumer, and
+  `Endpoint` returns an error for an instance that is not ready. A consumer then fails
+  or holds itself back, so "its consumer is PENDING and never FAILED" of `03:113` is
+  weakened, and the unload by the check of ADR-041 decision 18 is lost. It needs the
+  owner's word (ADR-063 decision 33).
+- Recommended: (a). It is the one way that the SDK already gives, it serves the names
+  of both kinds, and it keeps the PENDING of `03:113`. Blocks: the definition, in
+  group 2, with `sidecars-static` and the proxy.
+
+**Q26. How does `sidecars-static` learn the path of the endpoint table?** Decision 29
+leaves it to the row. The table is `$AIOPS_HOME/sidecars.json` (decision 29), and a
+kernel container has the home at the same path as the host (decision 15).
+- (a) From the home, as `reload-socket` learns `run/`
+  (`plugins/reload-socket/plugin.go:82-88`): the row injects the key `cmdline` of
+  `launch`, reads the home from it, and joins a constant file name of the definition
+  package. `cmdline` is open to every consumer, so no binding list changes. The row
+  then injects three keys, and `03:113` and the note at ADR-063 decision 39, which
+  name `clock` and the key of ADR-041 decision 49, gain `cmdline`.
+- (b) From the config of the row: a required key `path`, set where the row is listed.
+  A bundle is the same on every host and cannot hold the home, and `${env:}` reads the
+  `AIOPS_REF_*` variables alone (decision 15), so an operator sets a variable or a
+  site layer on each host, and a wrong value reads another file with no refusal.
+- (c) From boot, by a new field of a key of `launch`. It is a third thing in the minor
+  of `launch` at S2b, for one consumer.
+- Recommended: (a). A row of the release already learns a path of the home this way,
+  and nothing is added to `launch` or to a bundle. Its cost is the third inject and
+  two lines that list the injects. Blocks: `sidecars-static`.
+
+**Q27. What does `sidecars-static` answer on a table that it cannot read, or that is
+not the closed form?** Decision 53 leaves it to the row. `aiopsctl` writes the file
+whole, in one form, and replaces it by a rename (decision 29), so such a file was
+edited by hand or damaged. The row reads it at an answer and not at its load
+(decisions 53 and 54), so the fault is found while the row is ACTIVE.
+- (a) No instance is ready at that answer. The row stays ACTIVE, every consumer that
+  names an instance is PENDING, the row logs the path and the fault once for each
+  fault, and the next answer reads the file again. A repaired file is answered at the
+  next check, which with Q24 (a) comes within a minute.
+- (b) The row fails. It is FAILED, `restart-policy` retries it, and its consumers are
+  PENDING for want of an ACTIVE provider. A fault found at an answer has to fail a row
+  that is ACTIVE, and of an ACTIVE fiber that fails, ADR-041 decision 18 says that no
+  test shows it yet. The fault of one file then shows as a failed row of the release.
+- (c) The row skips a line that it cannot read and answers from the others. A fault is
+  then answered as a missing line, and a table that was half edited serves in part.
+- Recommended: (a). The file has one writer and one form, so any other form is
+  refused whole and no address of a damaged file is dialled. The PENDING of `03:113`
+  holds, and the row needs no way to fail outside its load. Blocks: `sidecars-static`.
+
+**Q28. Are the values of the definition accepted as proposed?** No written line gives
+them, and decisions 61 and 62 propose each: `stability: preview`, the version `0.1`
+and the suite revision 1; the error name `ErrNotReady`; the file name of the table as
+a constant of the definition package; the fake as decision 61 has it; the six cases of
+the suite; and the closed form of the file in decision 62.
+- (a) As proposed.
+- (b) The owner names another value, and the decision takes it by a dated note.
+- Recommended: (a). `preview` is the stability of every definition of the tree but
+  the two toy registries, and the rest follows the two methods that ADR-041 decision
+  18 fixes and the form that decisions 29 and 55 give the file. Blocks: the
+  definition package, in group 2.
+
+#### What this record asks of the other texts
+
+No line of ADR-041 or ADR-061 is edited with this record. Each point below is made by
+the record of that text, or by a dated note there before the code that it governs
+merges.
+
+- ADR-041, by the record of the owner's answer to its question Q23: "the unit names
+  no group of the host" in its decision 57 and in the notes at its decisions 24 and
+  44 (decision 58).
+- ADR-041, with question Q24 (a): a dated note at "what clears a report" of its
+  decision 18, that the provider also asks for the check again for a name with no
+  line. With question Q25 (a): that the proxy declares its need of `sidecars` with
+  the plugin id of its artifact. With decisions 54 and 62: that the proxy treats
+  `ErrNotReady` from `Endpoint` as an instance that is not answering, with no report,
+  and never as a denial. With the minor of `launch` that adds the key of its decision
+  49: whether a fake of `sidecars` is on the list of that key (decision 61).
+- The S2b part of ADR-061, at its decision 45: that `plugin start` writes the label of
+  decision 56 at every run, with the points that decision 56 lists as not fixed. At
+  its decision 70: whether `plugin renew-kernel` labels the `kernel.pem` that it
+  writes, or its restart labels the directory as `plugin start` does. For decision
+  59: no sentence of `plugin start` on a limit for Podman, since option (a) of Q23 is
+  not chosen.
+- ADR-063 decision 39 and `03:113`, with question Q26 (a): `cmdline` among the injects
+  of `sidecars-static`.
+
+#### Edits made with this record, and left
+
+Made, in this file: the status of this part, at the head of the file and at the head
+of the part, with a note at its list of proposed values; in the table of decision 28,
+the writers of decision 60 in the rows of `remote/kernel/`, `remote/pins/` and
+`remote/instances/<plugin id>/`, with a note at the bullet on the list of writers;
+dated notes at decision 14 (decisions 56 and 57), decision 29 (decisions 54 and 55),
+decision 30 (decision 56), decision 32 (decision 59), decision 43 (decisions 57 and
+58), decision 49 (decision 58) and decision 53 (decisions 54 and 55); the answer under
+each of the questions Q19 to Q23; a note after the list "Also taken by the revision of
+this part" and after the last list of the section "Runs after the answers of
+2026-11-28"; and this section. The row of ADR-047 in the ADR table of `08` §3 names
+this record and what the part waits for. No other line of `docs/architecture/` is
+edited: no chosen option names one, and no line there states the label of a bind or
+the group of an instance.
+
+Not made, since the owner chose another option: the limit of decision 14 for a site
+with remote code and the words of `plugin start` on Podman (Q23 (a)); a label option
+in either template (Q20 (b)); and a copy of the table in the row (Q19 (b)).
+
+Left, each named:
+
+- the record of the run of decision 59, as a dated section of this part, and after it
+  the commit that marks the part accepted or brings the point back to the owner. That
+  commit makes every edit of the section "Edits on acceptance of the S2b part" that
+  no chosen option names, as the records of 2026-11-27 and of 2026-11-28 list them;
+- the points that decision 56 lists as not fixed, by a dated note before install of
+  remote code and `plugin start` merge;
+- the owner's answers to questions Q24 to Q28, and with them decisions 61 and 62 as
+  the answers have them, before `sidecars-static` and the proxy merge;
+- what the list above asks of ADR-041, of the S2b part of ADR-061, of ADR-063 decision
+  39 and of `03:113`, each in its own text.
