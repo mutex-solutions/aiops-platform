@@ -4409,10 +4409,10 @@ the S2b part changes (decision 69).
     - **Words that change,** each by a dated note of this set: here, decision 65, and
       decisions 54 and 67 where they restate the channel; ADR-044 decisions 33 and 38,
       the case `plugin verify` of its decision 37 and the bullet on `plugin verify` in
-      the Consequences of its S2b part; and ADR-020 decision 34, with reading 3 of its
-      decision 43. ADR-041 decision 27
-      gains a row for this runner, which the record of ADR-041 writes, with the
-      function that makes the dial (ADR-044 decision 45; ADR-041 decision 60).
+      the Consequences of its S2b part; ADR-020 decision 34, with reading 3 of its
+      decision 43; and the members of the network in ADR-047 decision 32. ADR-041
+      decision 27 gains a row for this runner, which the record of ADR-041 writes, with
+      the function that makes the dial (ADR-044 decision 45; ADR-041 decision 60).
     - **Not chosen:** (b), the runner in the network namespace of the instance; (c), a
       relay container; (d), the Unix socket, so ADR-063 decisions 23 and 54 gain no
       note; and (e), a plain internal network, so ADR-047 decisions 32 and 36 are not
@@ -4540,8 +4540,9 @@ that it governs merges:
 - ADR-041: a dated note at the end of decision 43, with the name of the command. No
   other line of ADR-041 is edited.
 - ADR-047: a dated note in decision 28, after the bullet that begins "This part does
-  not close the list of writers", and one at the end of decision 30. No other line of
-  ADR-047 is edited.
+  not close the list of writers", one at the end of decision 30, and one at the end of
+  the bullet on the members of the network in decision 32. No other line of ADR-047 is
+  edited.
 
 Not edited: the ADR table of `08` §3, where the row of this ADR states the acceptance
 of the part, which does not change (decision 69), and lists the subjects of the part

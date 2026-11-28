@@ -1446,6 +1446,14 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     - Its members are the instance and the kernel container of decision 33, and nothing
       else. The instance joins no other network and publishes no port. Its name on the
       network is the unit name, and it listens on port 7443 of that network alone.
+      Note of 2026-11-28, the second set of answers of that date (question Q24 (a) of
+      the S2b part of ADR-061, its decision 76; ADR-041 decision 64): for `plugin
+      verify` the network of the unit of the artifact has the settings above and
+      points 1 to 4 below, with point 4 read of the runner container, and its members
+      are the container under check and the runner container of ADR-061 decision 76,
+      which listens on nothing and dials the unit name on port 7443 as the kernel
+      container does. `plugin verify` attaches no kernel container. On a site the
+      members stay as written.
     - What the network has to give, each point asserted on the runtime of the exit
       (ADR-063 decision 27, step C3; decision 28), from inside the instance:
       1. no connection reaches an address outside the network, the registry or another
