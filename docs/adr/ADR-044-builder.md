@@ -1730,6 +1730,12 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       - The image that the runner container runs from is question Q25 of the S2b part
         of ADR-061. `Verify` of remote code does not merge before its answer is
         recorded.
+    - Note of 2026-11-28, after the reading of the records of the second answers in
+      ADR-041: the owner's answer to question Q24 of the S2b part of ADR-061 names the
+      runner and no package. That the kernel-side package exports the dial of `plugin
+      verify` and that the binary links it, in the first point of the note above, is
+      the reading of ADR-041 decision 64, and it stands until the owner answers
+      question Q26 of ADR-041.
 39. **The generated module table at S2b.** The builder generates the table of a release
     and of a site (`gen.go:21-31`), and `plugingen` generates `dist/modules.go` for the
     repository (ADR-060 decision 20). ADR-063 decisions 12 and 41 carry the factory:

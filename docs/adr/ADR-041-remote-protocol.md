@@ -1288,6 +1288,11 @@ list against the code and the texts at `bbfd839` shows these facts:
     `Session` is answered `RESOURCE_EXHAUSTED` with no reason is dialled again, the
     proxy does not fail, and the session is back inside the budget (decision 61).
 
+    Note of 2026-11-28, after the reading of the records of the second answers: the
+    added case on a refused reconnect stands until the owner answers question Q25 of
+    the section "Questions for the owner after the reading", whose option (b) withdraws
+    it.
+
 ### What was not run, and what this ADR depends on
 
 38. **Three things this ADR writes were not run.** Each is run before the code that
@@ -2950,6 +2955,12 @@ ADR accepted.
       date. That case is added by this record: the option names none.
     - No message changes. Options (b), (c) and (d) are not chosen: `serve()` counts no
       session, the sizes do not grow, and decision 18 gains no rule.
+    - Note of 2026-11-28, after the reading of the records of the second answers: the
+      sentence on `flapping` in the third bullet, the fourth bullet, which tells the
+      refusal from a bound, and the case that the fifth bullet adds to decision 37 go
+      beyond the two edits that option (a) of Q22 names. They stand until the owner
+      answers question Q25 of the section "Questions for the owner after the reading",
+      whose option (b) withdraws them.
 
 62. **The unit names no group of the host** (Q23 (a), which is also question Q22 of
     the S2b part of ADR-047). The words "third-party code holds no group of the host"
@@ -3046,6 +3057,11 @@ ADR accepted.
       row of ADR-020 in decision 39. Options (b) to (e) are not chosen: the runner
       does not join the network namespace of the instance, no relay is added, the
       Unix socket is not used for `plugin verify`, and the network is not weakened.
+    - Note of 2026-11-28, after the reading of the records of the second answers: the
+      owner's answer names the runner and no package. Which package makes the dial, in
+      the bullet "The dial", is the reading of this record from decision 60 and ADR-063
+      decision 9, and it stands until the owner answers question Q26 of the section
+      "Questions for the owner after the reading".
 
 **The other answers of the set** are recorded in their own ADRs, and none edits a line
 of this ADR.
@@ -3234,9 +3250,11 @@ the S2b part of ADR-047.
 ### Edits made with this record, and left
 
 Made: the status of this ADR; a note after the list "Left" of the section "Second owner
-answers of 2026-11-28"; and this section. The row of this ADR in the ADR table of `08`
+answers of 2026-11-28"; notes of this date at decisions 37, 61 and 64 that name
+questions Q25 and Q26; and this section. The row of this ADR in the ADR table of `08`
 §3 and the sentence on it at the head of the plugin record are brought to this record.
-Its row in `00` §9 stays as it is (decision 53). No line of another ADR is edited.
+Its row in `00` §9 stays as it is (decision 53). In ADR-044, a note of this date at
+decision 38 names question Q26. No other line of another ADR is edited.
 
 Left, each named:
 
