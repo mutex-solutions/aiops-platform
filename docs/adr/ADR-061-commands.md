@@ -1686,6 +1686,16 @@ otherwise, the decision here holds.
   code waits. The status line of the part is not edited (decision 69). The owner
   answered the questions of ADR-041 and of the S2b part of ADR-047 in the same set,
   and each of the two records its answers and says where it stands.
+  Note of 2026-11-28, after the run of decision 59 of the S2b part of ADR-047 on
+  Podman and the reading of the three records of the second set against each other.
+  The part stays accepted, and one question of this part is open: Q25, the image of
+  the runner container of `plugin verify`. ADR-041 is not accepted: it waits for the
+  owner on its questions Q25 to Q27, which that reading raises. The S2b part of
+  ADR-047 is proposed: it waits for the owner on its questions Q29 to Q31, which the
+  run on Podman raises, and its addition on the definition `sidecars` on its
+  questions Q24 to Q28. The answers to Q29 to Q31 of that part may change words of
+  decisions 45, 47, 48 and 76 here, as the note of this date under "What the answers
+  of the same set on the other parts ask of this part" says.
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
@@ -4471,6 +4481,31 @@ question, and each is due by a dated note here before the code that it governs m
   the value.
 - No answer of this set on ADR-041 names a line of this ADR. Its row for the runner of
   `plugin verify` is written by its own record.
+
+Note of 2026-11-28, after the run of decision 59 of the S2b part of ADR-047 on Podman.
+The run found no rendering of ADR-047 decision 32 that holds as written, and the part
+put three questions to the owner, its Q29 to Q31; no line of this part changes before
+the answers. What the answers may change here, each by a dated note before the code
+that it governs merges:
+
+- With its Q29, the words of the three refusals of a network at decision 45: on Podman
+  every network has a gateway address, so the refusal `the host holds the address
+  <address> in it` has no field to read there, and option (a) adds a refusal of a
+  rootful runtime by name.
+- With its Q30, the attach and the line of the wait at decision 45: on Podman 6.1.3 a
+  kernel container that started in the no-network mode cannot be attached, and under
+  option (a) it starts on a network of its own and is connected with no detach.
+- With its Q31, the systemd target of decision 48 and the program of decision 47: the
+  unit over Podman names the site user, depends on the user manager and needs
+  lingering on for that user, and the line that creates the network for Docker is
+  refused by Podman.
+- Decision 76 is not touched by the run: the runner container starts on the network
+  of the unit and is not attached from the no-network mode. Where it runs on Podman,
+  the network that it starts on is the one that the answer to Q29 gives.
+- The label of decision 56 of that part was written by a program of the site user and
+  holds as worded (its rows P5-LABEL and P5-RESTORECON). Where `plugin start` writes it
+  in the order of decision 45 is still due by the dated note that the note of this set
+  at decision 45 names, with the order in which the labels are written and read back.
 
 **Edits made with this record.**
 
