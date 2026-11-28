@@ -79,9 +79,10 @@ func manifestHandOff(applied, committed any) {
 //   - The value has a hand-off (kernel.WithCommit) that restarts nothing.
 //
 // It fails, and returns no value, when m has no id or the id of defined, when runtimes
-// does not hold remote, when provides holds an entry, when an entry of registers, uses or hooks is outside set, when a key
-// m names is consumer-bound or signed or a hook sealed, whatever set holds, and when
-// configSchema uses a keyword the validator does not read. It runs no code of m.
+// does not hold remote, when provides holds an entry, when an entry of registers, uses
+// or hooks is outside set, when a key m names is consumer-bound or signed or a hook
+// sealed, whatever set holds, and when configSchema uses a keyword the validator does
+// not read. It runs no code of m.
 func FromManifest(defined kernel.Plugin, m Manifest, set ContributionSet, apply func(*kernel.Context, Manifest, *ManifestConfig) error) (kernel.Plugin, error) {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
