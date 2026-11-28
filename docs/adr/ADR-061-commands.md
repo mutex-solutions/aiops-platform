@@ -1694,8 +1694,10 @@ otherwise, the decision here holds.
   ADR-047 is proposed: it waits for the owner on its questions Q29 to Q31, which the
   run on Podman raises, and its addition on the definition `sidecars` on its
   questions Q24 to Q28. The answers to Q29 to Q31 of that part may change words of
-  decisions 45, 47, 48 and 76 here, as the note of this date under "What the answers
-  of the same set on the other parts ask of this part" says.
+  decisions 45, 47 and 48 here, as the note of this date under "What the answers of
+  the same set on the other parts ask of this part" says. Decision 76 is not touched
+  by the run, and on Podman its runner container starts on the network that the
+  answer to Q29 gives.
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
