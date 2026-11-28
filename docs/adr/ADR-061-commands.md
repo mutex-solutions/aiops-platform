@@ -4405,8 +4405,10 @@ the S2b part changes (decision 69).
       accepted, by the owner's answer of this set to its question Q23. The case of
       `ADR-063:756-758` proves the channel on the runtime of the exit.
     - **Words that change,** each by a dated note of this set: here, decision 65, and
-      decisions 54 and 67 where they restate the channel; ADR-044 decisions 33 and 38;
-      and ADR-020 decision 34, with reading 3 of its decision 43. ADR-041 decision 27
+      decisions 54 and 67 where they restate the channel; ADR-044 decisions 33 and 38,
+      the case `plugin verify` of its decision 37 and the bullet on `plugin verify` in
+      the Consequences of its S2b part; and ADR-020 decision 34, with reading 3 of its
+      decision 43. ADR-041 decision 27
       gains a row for this runner, which the record of ADR-041 writes, with the
       function that makes the dial (ADR-044 decision 45; ADR-041 decision 60).
     - **Not chosen:** (b), the runner in the network namespace of the instance; (c), a
@@ -4528,7 +4530,9 @@ that it governs merges:
   flag. With it the lines that restate what smoke needs: the row `Smoke` of
   `07:1537`, now line 1542, and plugin record §14. Each edit is inside its line, and
   no line of `00`, of `07` or of the plugin record moves.
-- ADR-044: a dated note at the end of decision 33 and one at the end of decision 38.
+- ADR-044: a dated note at the end of decision 33, one at the end of the case `plugin
+  verify` of decision 37, one at the end of decision 38, and one at the end of the
+  bullet on `plugin verify` in the Consequences of the S2b part.
 - ADR-020: a dated note in decision 34, at the end of the bullet "The fence", and one
   at the end of reading 3 of decision 43.
 - ADR-041: a dated note at the end of decision 43, with the name of the command. No

@@ -1609,7 +1609,18 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       but loopback, a user that is neither the user of `aiopsctl` nor root, one bind,
       and no variable of the environment of `aiopsctl`. On an artifact whose signature
       does not verify, no image is pulled and no container starts. After a failed
-      suite the container and the run directory are gone.
+      suite the container and the run directory are gone. Note of 2026-11-28, the
+      second set of answers of that date (ADR-061 decision 76; decision 38, its note
+      of that set): the case binds no socket directory and is read so. The container
+      is started as a unit of a throwaway home, from the image by the digest that the
+      signed artifact pins, on the network of ADR-047 decision 32, and the runner
+      container is the one other member of that network. The handshake completes over
+      mutual TLS on the pairs of the throwaway home. The case asserts of the running
+      container that digest, no route out, a user that is neither the user of
+      `aiopsctl` nor root, one bind, the credential directory of the instance in the
+      throwaway home, read-only, and no variable of the environment of `aiopsctl`.
+      The sentence on a signature that does not verify stands, and after a failed
+      suite the runner container, the network and the throwaway home are gone too.
     - **The module table.** The generated table of the test release holds the entry of
       `aiops/remote` and the factory. A table without `aiops/remote` gives no factory,
       and its manifest holds what question Q17 decides. A site's module that declares
@@ -1816,7 +1827,12 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
   `encoding/gzip` stays a finding, and a site cannot raise gRPC.
 - `plugin verify` of remote code runs a third party's image on the verifier's host. It
   does so only after the signature and the trust policy hold, with no network, no path
-  of the home and no credential.
+  of the home and no credential. Note of 2026-11-28, the second set of answers of that
+  date (ADR-061 decision 76; decision 38, its note of that set): "with no network"
+  reads "on the internal network of a unit, with no route out and with the runner
+  container as its one other member", and "no path of the home and no credential"
+  reads "no path of a site's home and no credential of a site": the container binds
+  the credential directory of the instance in a throwaway home, read-only.
 - Nothing else of this ADR changes: the two paths, the builder image and its missing
   base layer, the module cache format, the rule of `--allow-bump`, the content of the
   deny-list and the site's entries are as decisions 1 to 27 have them.
