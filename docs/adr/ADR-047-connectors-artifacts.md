@@ -5,9 +5,10 @@
   section "Owner answers of 2026-11-23" records them as decisions 16 to 22. The rest of
   ADR-047 stays for S8a start, as the scope below says.
 - S2b part: **proposed; answers recorded 2026-11-27 and twice on 2026-11-28, the runs
-  of decision 39 recorded 2026-11-27, all ten rows holding, and the runs after the
-  answers recorded 2026-11-28; questions Q19 to Q23 are answered, and the part waits
-  for the run of a unit on Podman that the answer to Q23 asks for (decision 59).** The
+  of decision 39 recorded 2026-11-27, all ten rows holding, the runs after the answers
+  recorded 2026-11-28, and the run of decision 59 on Podman recorded 2026-11-28;
+  questions Q19 to Q23 are answered, and the part waits for the owner on questions Q29
+  to Q31, which the run of decision 59 raises.** The
   section "S2b part" at the
   end of this file holds it, with decisions 23 to 41 and questions Q8 to Q14 (ADR-063
   decisions 2 and 34). The owner answered the seven questions on 2026-11-27 with the
@@ -33,7 +34,13 @@
   S2b, and the part stays proposed until a rendering of decision 32 for Podman has
   been found and run. The same section proposes an addition on the definition
   `sidecars`, decisions 61 and 62, which waits for the owner on questions Q24 to Q28
-  and blocks `sidecars-static` and the proxy. Until the owner accepts the part,
+  and blocks `sidecars-static` and the proxy. The section "Run of decision 59 on
+  Podman, recorded 2026-11-28" records that run. One rendering of decision 32 holds,
+  on the rootless Podman of the site user and under a reading that the owner has to
+  accept; on rootful Podman none holds. The kernel container cannot be attached from
+  the no-network mode on Podman, and the Docker form of the systemd unit does not run
+  there. Those three results come back to the owner as questions Q29 to Q31, and the
+  part is not marked accepted. Until the owner accepts the part,
   nothing above changes but the dated notes that the answers to Q8, Q9, Q20 and Q21
   add, at decisions 1 and 14.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
@@ -867,9 +874,10 @@ edited for this point.
 ## S2b part: the artifact of remote code, its rows of the home and its network
 
 - Status: **proposed; answers recorded 2026-11-27 and twice on 2026-11-28, the runs of
-  decision 39 recorded 2026-11-27, all ten rows holding, and the runs after the answers
-  recorded 2026-11-28; questions Q19 to Q23 are answered, and the part waits for the
-  run of a unit on Podman that the answer to Q23 asks for (decision 59).** This part is
+  decision 39 recorded 2026-11-27, all ten rows holding, the runs after the answers
+  recorded 2026-11-28, and the run of decision 59 on Podman recorded 2026-11-28;
+  questions Q19 to Q23 are answered, and the part waits for the owner on questions Q29
+  to Q31, which the run of decision 59 raises.** This part is
   an addition to ADR-047, written as ADR-063 decision 2 has the S2b parts of accepted
   ADRs written, and
   it is accepted before the code it governs merges into `main`. The owner answered the
@@ -908,8 +916,16 @@ edited for this point.
   writes into the table of decision 28 the writers that the owner's answers on ADR-041
   and ADR-061 name. The section also proposes an addition, decisions 61 and 62 on the
   definition `sidecars` and its static provider, with questions Q24 to Q28; it is due
-  before `sidecars-static` and the proxy merge. Decisions 1 to 22 stand as accepted;
-  where a decision of this part adds to one of them, it names it.
+  before `sidecars-static` and the proxy merge. The section "Run of decision 59 on
+  Podman, recorded 2026-11-28" holds that run. On rootful Podman no setting gives the
+  network of decision 32. On the rootless Podman of the site user the plain internal
+  network gives the instance no route out and no listener of the host, and it holds
+  under one reading: the gateway address of the network lies in the network namespace
+  of the runtime and not in that of the host. On Podman a kernel container that started
+  with no network cannot be attached, and the systemd unit runs only in a shape that
+  names the site user. The run leaves three questions to the owner, Q29 to Q31, and
+  decisions 31 to 33 and 36 stand as written until they are answered. Decisions 1 to
+  22 stand as accepted; where a decision of this part adds to one of them, it names it.
   - No behaviour of a container runtime was run for the proposal of this part, and the
     project pins no container runtime yet. Decision 39 lists what was read, at which
     version, and what a run has to show; question Q14 asks whether the part is accepted
@@ -1377,7 +1393,13 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       (the owner's answer to question Q16, decision 50): where a network of the unit
       name exists, the unit checks, before it runs the container, that the network is
       internal and that its gateway mode is `isolated`, and it fails to start on a
-      network that is not.
+      network that is not. Note of 2026-11-28, after the run of decision 59: Podman's
+      command line refuses the line that creates the network with the two gateway-mode
+      options, and a unit that root's Podman runs is not the runtime that `plugin
+      start` uses and leaves the host reachable (rows P2-GATEWAY-MODE-OPTIONS and
+      P4-ROOTFUL). A unit over Podman runs in one shape, which names the site user
+      (row P4-UNIT). This bullet stands as written until the owner answers question
+      Q29 and question Q31.
     - **Neither template restarts a container by itself at S2b.** The fragment sets no
       restart policy and the unit file no restart directive, so a container that
       `aiopsctl` stops through the runtime stays stopped (decision 37). After a reboot
@@ -1412,7 +1434,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       (the owner's answer to question Q23, in the second set of that date; decision
       59): these are the settings on Docker. In one reading they did not give this
       network on Podman (row N-PODMAN), and a rendering of this decision for Podman is
-      found and run before this part is accepted.
+      found and run before this part is accepted. Note of 2026-11-28, after the run of
+      decision 59: on Podman every network on which the runtime resolves the unit name
+      has a gateway address. On rootful Podman the host holds it and every listener of
+      the host answers there, whatever setting is given; on the rootless Podman of the
+      site user it lies in the network namespace of the runtime, where only the
+      resolver of the runtime listens, and points 1 to 3 hold from inside the instance
+      (section "Run of decision 59 on Podman, recorded 2026-11-28"). Whether that
+      reading is this decision on Podman is question Q29, and the decision stands as
+      written until the answer.
     - Its members are the instance and the kernel container of decision 33, and nothing
       else. The instance joins no other network and publishes no port. Its name on the
       network is the unit name, and it listens on port 7443 of that network alone.
@@ -1459,7 +1489,11 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       refused as it stands (decision 39, row 6), so how the kernel container joins is
       question Q11. At S2b its only networks are those of instances. That is a state
       of S2b and not a standing rule: the step that gives the kernel a network of its
-      own, S3 with the database, writes that network into decision 15.
+      own, S3 with the database, writes that network into decision 15. Note of
+      2026-11-28, after the run of decision 59: on Podman 6.1.3 a container that started
+      in the no-network mode is neither attached nor detached from that mode (row
+      P2-ATTACH), so decision 45 does not hold there. How the kernel container joins
+      on Podman is question Q30.
     - The kernel and the instances are containers of one runtime (ADR-063 decision 27).
     - **What `plugin start` does,** in this order, after any write that ADR-041 or the
       S2b part of ADR-061 gives it:
@@ -1554,7 +1588,10 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       this home. After the attachment it reads the members again. Note of 2026-11-28
       (the owner's answer to question Q16, decision 50): where a network of the unit
       name exists before the fragment runs, the three points are read on it first, and
-      a refusal then starts nothing.
+      a refusal then starts nothing. Note of 2026-11-28, after the run of decision 59:
+      Podman reports no field from which "the host holds an address in it" can be
+      read, so as this bullet stands `plugin start` refuses every network of Podman
+      (row P3-CHECK). What it would read there in its place is question Q29.
     - **The instance.** It never keeps a running container of the unit name whose
       image reference is not the reference by digest of the rendered unit, whose user
       is not the user of the template, or whose binds are not the one bind of decision
@@ -2102,7 +2139,10 @@ here settles it.
     start` in decision 33. Note of 2026-11-27: row 6 was run on that date on Docker
     Engine 29.10.0 and holds, so the condition is met, Q11 stays (a) and the owner is not
     asked again. What the run shows of the resolver after the first attach is question
-    Q17.
+    Q17. Note of 2026-11-28, after the run of decision 59: row 6 was run on Podman 6.1.3,
+    rootful and rootless, and does not hold there (row P2-ATTACH). On Docker the
+    condition stays met. For a unit on Podman the owner is asked again, as this decision
+    says, with option (b) of Q11 among the options: question Q30.
 
 46. **The name of a unit is one derived form for every id** (Q12 (b)): `remote-plugin-`,
     then `<owner>--<name>` cut to its first 32 bytes with any hyphen at its end removed,
@@ -3083,6 +3123,15 @@ the owner has not chosen, it chooses nothing.
       does where the write of the label is refused; and which test holds the label,
       with no enforcing host in a job. The texts of the commands are the S2b part of
       ADR-061's.
+    - Note of 2026-11-28, after the run of decision 59 (rows P5-LABEL and
+      P5-RESTORECON). A program on the standard library of Go, run as the site user
+      with no capability, wrote the type on the directory and its three files, and the
+      instance then read its key through the `--mount` form under rootless and rootful
+      Podman. The answer holds as worded, and no line changes. One point joins the
+      list above for the same dated note: the write of the labels is not one step over
+      the directory and its files, and a run cut off part-way left the directory
+      labelled and its files not, so the note says in which order `aiopsctl` writes
+      the labels and that it reads them back.
     - Two commands write into the directory of an instance beside install: `plugin
       start`, where it makes a new pair, and `plugin renew-kernel`, which writes
       `kernel.pem` there (decision 60). `plugin start` labels at every run. Whether a
@@ -3183,6 +3232,13 @@ the owner has not chosen, it chooses nothing.
     - The run is recorded in a dated section of this part, as the two sections of
       runs above are. The commit that follows it marks the part accepted or brings
       the point back to the owner.
+    - Note of 2026-11-28: the run is recorded in the section "Run of decision 59 on
+      Podman, recorded 2026-11-28". A rendering holds only on rootless Podman, under a
+      reading that the owner has to accept, and two written lines do not hold on
+      Podman as they stand: the attach of decision 45 and the program and the shape of
+      the systemd unit of decision 31. By the bullet "If no rendering holds" the
+      points come back to the owner as questions Q29 to Q31, and the part is not
+      marked accepted.
 
 60. **The writers of the home that the owner's answers on ADR-041 and on the S2b part
     of ADR-061 name.** This adds to the table of decision 28, whose last bullets left
@@ -3543,3 +3599,398 @@ Left, each named:
   the answers have them, before `sidecars-static` and the proxy merge;
 - what the list above asks of ADR-041, of the S2b part of ADR-061, of ADR-063 decision
   39 and of `03:113`, each in its own text.
+
+Note of 2026-11-28, after the run of decision 59: the first item of the list above is
+made by the section "Run of decision 59 on Podman, recorded 2026-11-28". The part is
+not marked accepted: the run brings three points back to the owner, questions Q29 to
+Q31 of that section.
+
+### Run of decision 59 on Podman, recorded 2026-11-28
+
+Note of 2026-11-28. A throwaway run was made on that date, after the second set of the
+owner's answers, on the tree of commit `c6cd3f5`. It is the run that decision 59 asks
+for: the reading of row N-PODMAN again by itself, a rendering of the network of decision
+32 for Podman with points 1 to 3 asserted from inside the instance, what Podman reports
+of that network, and the unit of the system's service manager over Podman. It also ran
+the label of decision 56 with a program in the place of `chcon`. Everything ran in one
+throwaway virtual machine. The run committed nothing and edited no file of the
+repository. The machine, with every container, network, unit, user and file of the run
+in it, was removed with its disk; nothing was made on the container runtime of the
+local machine; and the one thing left there is what the build of the label program put
+in the local build cache of Go. A row "holds" when the run showed what its second
+column asks, "fails" when it showed otherwise, and "not run" where only a generator ran;
+nothing is inferred for what was not run. The rows are named by the point of decision 59
+that they serve: P1 the reading again, P2 a network for a unit, P3 what Podman reports,
+P4 the unit, and P5 the label of decision 56.
+
+**The part is not marked accepted by this record.** One rendering of decision 32 holds,
+and only on the rootless Podman of the site user, under a reading that the owner has to
+accept: the network has a gateway address, which the resolver of the runtime needs, and
+that address lies in the network namespace of the runtime and not in that of the host.
+On rootful Podman no setting of the runtime holds. Two written lines do not hold on
+Podman as they stand: a kernel container that started in the no-network mode cannot be
+attached (decision 45), and the systemd unit runs only in a shape that names the site
+user (decision 31). By decision 59 the three points come back to the owner:
+
+- the network of a unit on Podman, and what `plugin start` and the systemd unit check
+  on it: question Q29;
+- how the kernel container joins the network of a unit on Podman: question Q30;
+- how the two templates are rendered for Podman: question Q31.
+
+The answers to Q20 and Q21 hold as worded (rows P5-LABEL and P5-RESTORECON). Until the
+owner answers, decisions 31 to 33, 36 and 45 stand as written, and `plugin start`
+refuses every network that Podman makes, since Podman reports no point from which it can
+read that the host holds no address in it (decision 36; row P3-CHECK). No instance runs
+unfenced meanwhile.
+
+#### Versions and stand-ins
+
+- **The machine.** Fedora Cloud Base 45, the image
+  `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` with the SHA-256
+  `50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0`, equal to the
+  value in the checksum file of the release, which carries a good signature of the
+  Fedora 45 release key, fingerprint `4F50A6114CD5C6976A7F1179655A4B02F577861E`. QEMU
+  10.2.1 with KVM on the local machine, Ubuntu 26.04.1 on Linux 7.0.0-44, with
+  user-mode networking, one SSH port forwarded on the loopback address and a cloud-init
+  seed, and no libvirt.
+- **In the machine, as the image ships it.** Kernel 7.2.11-300.fc45; systemd 262-3 as
+  its init; SELinux enforcing with the policy `targeted`, `selinux-policy-targeted`
+  45.23-1 and `container-selinux` 2.251.0-1; Podman 6.1.3, netavark 2.1.0,
+  aardvark-dns 2.1.0, crun 1.29.1, conmon 2.2.1 and pasta 0^20260728.gf8df3f1-2;
+  nftables 1.1.6-4. The firewall backend of netavark is nftables, which writes the
+  table `inet netavark`; firewalld and iptables are not installed. `podman info` lists
+  the drivers bridge, macvlan and ipvlan, and no plugin of netavark is installed.
+- **Users.** Root; the site user, who owns the home and runs rootless Podman with pasta
+  as its network command; and another local user. The rows after P1-ROOTLESS ran with
+  lingering on for the site user, but P4-REBOOT.
+- **Listeners of the host,** on every address of IPv4 and IPv6: root's on port 8099,
+  the site user's on 8098 and the other user's on 8097.
+- **Stand-ins.** The instance is an image built in the machine from
+  `python@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`,
+  with a listener on port 7443 that reads its key at its start and a probe that dials
+  and looks names up, run by its local id. The kernel container is a sleeping container
+  of the same image, bound to the home in the form of decision 15. No TLS ran. No
+  template, no `aiopsctl`, no `plugin start` and no Compose was used. The check of row
+  3 is a Python program on the standard library that calls `podman` and `ip -j addr`
+  and writes nothing; the check of the unit is a shell line with the unit name written
+  into it; and the label of row 5 is written by a Go program of about 60 lines on the
+  standard library, `syscall.Getxattr` and `syscall.Setxattr` on `security.selinux`,
+  built on the local machine with Go `go1.26.8` and `CGO_ENABLED=0 go build -trimpath`.
+  The forms of the templates are the renderings that rows 7 and 9 of decision 39 and
+  row N-UNIT record.
+- **Targets outside.** One public address on port 443 and one public name.
+
+#### The reading again, and a network of a unit on Podman (decision 32)
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| P1-ROOTFUL | The reading of row N-PODMAN again by itself, rootful: an internal network of Podman has a gateway address that the host holds, and an instance on it reaches a listener of the host on that address | Rootful Podman 6.1.3, netavark 2.1.0, aardvark-dns 2.1.0; the stand-in image | `sudo podman network create --internal <unit>`; `sudo podman network inspect <unit>`; `sudo podman run -d --name <unit> --network <unit> --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges -v <home>/remote/instances/<id>:/aiops/identity:ro,Z <image>`; `sudo podman exec <unit> python -I /app/probe.py show` with dials to `<unit>:7443`, to the gateway address on ports 8099, 8098 and 8097, to the link-local address of the bridge on 8099, to the address of the machine on 8099, to the public address on 443 and to the gateway address on 53, and lookups of `<unit>`, of the public name and of `host.containers.internal`; `ip -br addr`; `sudo nft list ruleset`; `sudo ss -lntup`. Control: the same dials from a container on `sudo podman network create <plain network>` | holds | The reading is reproduced. The network reports the driver `bridge`, `internal` true, `dns_enabled` true, `ipv6_enabled` false, one subnet and a gateway. In the network namespace of the host the bridge `podman1` holds the gateway address and an IPv6 link-local address, and aardvark-dns, run by root, listens on the gateway address, port 53, UDP and TCP. From inside the instance the gateway address connected to all three listeners of the host, root's, the site user's and the other user's, and the link-local address of the bridge connected to root's; the address of the machine and the public address failed with `Network is unreachable`; the one route is the instance's own subnet with no gateway; its own name resolved and connected on 7443; the public name did not resolve; `/etc/hosts` of the instance maps `host.containers.internal` and `host.docker.internal` to the gateway address. The ruleset of nftables was empty with the internal network alone: netavark writes no rule for it. Control: from a plain network the address of the machine connected, the public name resolved, and the table `inet netavark` appeared. On rootful Podman point 2 of decision 32 fails, as N-PODMAN recorded |
+| P1-ROOTLESS | The same reading, rootless, as the site user | As P1-ROOTFUL; rootless Podman 6.1.3 with pasta as its network command | `podman network create --internal <unit>`; the instance as in P1-ROOTFUL without `sudo`; `podman unshare --rootless-netns ip -br addr`, `ss -lntup` and `nft list ruleset`; `systemd-run --user podman unshare --rootless-netns python3 -I <run directory>/lst.py 8096 rootless-netns`; the dials of P1-ROOTFUL from the instance, and to the gateway address and the link-local address of the bridge on 8096, and to the address that pasta maps to the host on 8099 | holds | The reading is reproduced. The network reports the same fields as the rootful one, a gateway address among them. The bridge and the gateway address are not in the network namespace of the host: `ip -br addr` on the host shows no such interface. They are in the rootless network namespace of the site user, where the one listener is the site user's aardvark-dns on the gateway address, port 53, and the ruleset of nftables is empty. From inside the instance the gateway address and the link-local address of the bridge answered `Connection refused` on the ports of the three listeners of the host; the address of the machine, the address that pasta maps to the host and the public address failed with `Network is unreachable`; the public name did not resolve; its own name resolved and connected. A listener that the site user starts inside the rootless network namespace was reached on the gateway address and on the link-local address. `/etc/hosts` maps `host.containers.internal` to the address that pasta maps to the host, which the instance cannot reach. With lingering off for the site user the container was killed, exit 137, when the last session of that user ended; the later rows ran after `loginctl enable-linger` |
+| P1-ROOTLESS-HOST | What "the host" is for a rootless network: whether a process of the host, of the site user or of another user reaches the instance | As P1-ROOTLESS | `sudo python3 -I <run directory>/probe.py dial=<address of the instance>:7443`; the same as the site user; `ip route get <address of the instance>`. As the other user: the same dial, `ls /run/user/<uid of the site user>`, `nsenter -t <pid of the site user's aardvark-dns> -n true`, `nsenter -t <pid> -U -n true`, and the dial from that user's own `podman unshare --rootless-netns`. As the site user: `podman unshare --rootless-netns python3 -I <run directory>/probe.py` with dials to the instance on 7443, to the address that pasta maps to the host on 8099 and to the public address on 443. `sudo nsenter -t <pid> -n python3 -I <run directory>/probe.py dial=<address of the instance>:7443` | holds | From the network namespace of the host, as root and as the site user: `timed out`; the route to the address of the instance is the default route of the machine, out of its outward interface. The other user: `timed out`; `Permission denied` on the runtime directory of the site user, of mode 0700; `Operation not permitted` for both forms of `nsenter`; and `timed out` from that user's own rootless namespace. The site user through `podman unshare --rootless-netns`: connected to the instance, and from there the listener of the host on the address that pasta maps and the public address connected too, so that namespace has a way out and the instance does not. Root through `nsenter`: connected. For a rootless network "the host" is therefore the rootless network namespace of the site user. What runs there is the resolver of the runtime and whatever the site user or root puts there on purpose; no other user and no process in the namespace of the host reaches the instance or is reached by it |
+| P2-BRIDGE-OPTIONS | The bridge driver with the resolver on and the options `isolate=strict`, `isolate=true` and `no_default_route=true` | As P1-ROOTFUL, rootful and rootless | `podman network create --internal -o isolate=strict <unit>`; the same with `-o isolate=true`, and with `-o no_default_route=true`. On each, the instance of P1-ROOTFUL and a kernel stand-in started on the network, `podman run -d --name <kernel> --network <unit> --user <uid>:<gid> -v <home>:<home>:ro,z -v <home>/run:<home>/run:z <image> sleep 3600`, with `--userns=keep-id` in the place of `--user` when rootless; the dials of P1-ROOTFUL from both | fails | No option changes the reading. With each of the three the network reports a gateway and the bridge holds it. Rootful: the instance connected to root's listener of the host on the gateway address and on the link-local address, and so did the kernel stand-in, and the host connected to the instance on 7443. Rootless: as P1-ROOTLESS, only a listener inside the rootless namespace answered. In every case the kernel stand-in resolved the unit name and connected on 7443, the instance resolved the kernel stand-in as a member, and neither had a route out. `isolate` concerns traffic between bridge networks, `strict` is already the default at this version, and `no_default_route` removes a route that an internal network does not have |
+| P2-NO-RESOLVER | A bridge network with no gateway, by `--disable-dns` and by `--ipam-driver none`, and what then resolves the unit name | As P1-ROOTFUL, rootful and rootless | `podman network create --internal --disable-dns <unit>`; `podman network create --internal --ipam-driver none <unit>`; the instance, the kernel stand-in and the dials of P2-BRIDGE-OPTIONS | fails | `--disable-dns`: the network reports no gateway and `dns_enabled` false; the bridge holds no IPv4 address and one IPv6 link-local address; the instance has its subnet route alone and takes the first address of the subnet. The listeners of the host on IPv4 cannot be dialled, but the link-local address of the bridge connected to root's listener of the host when rootful, and to the listener inside the rootless namespace when rootless: the interface of the instance keeps IPv6, unlike Docker's mode `isolated`. Nothing resolves the unit name: the kernel stand-in got `Temporary failure in name resolution`, its `resolv.conf` names the upstream server of the machine, which it cannot reach, and its `/etc/hosts` holds its own name alone; by address it connected on 7443. The instance resolves its own name from its own `/etc/hosts`. Rootful, the host no longer reached the instance. `--ipam-driver none`: no subnet, no address in either container, nothing resolves and nothing connects over IPv4; the link-local address of the bridge still connected to the listener of the host |
+| P2-UNMANAGED | The bridge mode `unmanaged`, on a bridge made beforehand with no address at all | As P1-ROOTFUL, rootful | `sudo ip link add <bridge> type bridge`; `sudo ip link set dev <bridge> addrgenmode none`; `sudo ip link set <bridge> up`; `sudo podman network create --internal -o mode=unmanaged --interface-name <bridge> <unit>`; the same with `--disable-dns`; the instance, the kernel stand-in and the dials of P2-BRIDGE-OPTIONS | fails | With the resolver on, no container starts: `netavark: bridge '<bridge>' in unmanaged mode has no usable IP addresses. Aardvark-dns requires at least one address (should not be an IPv6 link-local address) to bind to. Please add an IP address or disable DNS for this network (--disable-dns).` That is netavark's own statement of the limit: the resolver of the runtime needs an address on the bridge, in the namespace where the networks live. With `--disable-dns` the containers start, the bridge holds no address of any family, the instance has no route out and no address of the host to dial, the host does not reach the instance, the kernel stand-in connects by address, and the unit name does not resolve |
+| P2-VRF | The bridge option `vrf`: the bridge in a routing domain of its own, so that a listener of the host on every address would not answer on the gateway address | As P1-ROOTFUL, rootful; `net.ipv4.tcp_l3mdev_accept` and `udp_l3mdev_accept` are 0 | `sudo ip link add <vrf> type vrf table 4242`; `sudo ip link set <vrf> up`; `sudo podman network create --internal -o vrf=<vrf> <unit>`; `sudo podman run -d --name <unit> --network <unit> ...` | fails | The network is created and reports the option. No container starts on it: `netavark: error while applying dns entries: aardvark-dns failed to start: Error starting server failed to bind udp listener on <gateway address>:53: IO error: Cannot assign requested address (os error 99)`. The resolver cannot bind an address that lies in the other routing domain. Without the resolver the case is P2-NO-RESOLVER |
+| P2-MACVLAN-IPVLAN | The drivers macvlan and ipvlan, internal, on a dummy parent | As P1-ROOTFUL, rootful and rootless | `sudo ip link add <dummy> type dummy`; `sudo ip link set <dummy> up`; `sudo podman network create -d macvlan --internal -o parent=<dummy> --subnet <subnet> <unit>`; the same with `-d ipvlan`, mode l2; the instance, the kernel stand-in and the dials of P2-BRIDGE-OPTIONS. Rootless: the dummy made with `podman unshare --rootless-netns ip link add <dummy> type dummy`, then `podman network create ...` as the site user, and again from inside `podman unshare --rootless-netns` | fails | Rootful, both drivers: the network reports `internal` true, `dns_enabled` false and no gateway; the dummy holds an IPv6 link-local address alone, and a dial from the instance to it timed out; the address of the machine and the public address failed with `Network is unreachable`; the host did not reach the instance; the kernel stand-in connected on 7443 by address. The host holds no address that the instance reaches, and nothing resolves the unit name: these drivers have no resolver (the manual of the version: "for other drivers it is always disabled"). Rootless: `podman network create` fails with `netavark: parent interface <dummy> does not exist`, because it looks for the parent in the namespace of the host while the dummy is in the rootless one; created from inside `podman unshare --rootless-netns` it behaves as the rootful one, with no name resolved. The dummy is an interface that has to be made before the network, and in the rootless case it lasts only as long as the rootless namespace. Not run: ipvlan in the modes l3 and l3s |
+| P2-SHARED-NETNS | A shared network namespace, and a pod, as decisions 32 and 33 would have to allow them | As P1-ROOTFUL, rootful and rootless | (a) `podman run -d --name <unit> --network none --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges -v <dir>:/aiops/identity:ro,z <image>`; `podman run -d --name <kernel> --network container:<unit> ... sleep 3600`; `podman exec <kernel> python -I /app/probe.py look=<unit> dial=<unit>:7443`; `podman network connect <second unit> <kernel>`; a listener of the kernel stand-in on its loopback address, dialled from the instance; `podman rm -f <unit>`. (b) `podman pod create --name <pod> --network none`, with `--userns=keep-id` when rootless; the instance and the kernel stand-in with `--pod <pod>`; the same probes; `podman network connect <second pod> <kernel>` | fails | (a) The instance has the loopback interface alone and no route out. The kernel stand-in does not resolve the unit name, `Temporary failure in name resolution`: the name is in the instance's `/etc/hosts`, not in the joiner's. It cannot join a second instance: `Error: "" is not supported: invalid network mode`. The instance connected to the listener on the kernel stand-in's loopback address, so point 4 of decision 32 does not hold. The instance cannot be removed while the kernel stand-in exists: `has dependent containers which must be removed before it`. (b) In the pod the kernel stand-in connects on the loopback address, port 7443, and does not resolve the unit name; a container is in one pod, a running container cannot join one, and `--userns=keep-id` is refused on a container that joins a pod, `cannot set user namespace mode when joining pod with infra container`. Neither form lets one kernel container reach two instances, or lets `plugin start` attach a kernel container that already runs |
+| P2-STATIC | What would resolve the name on a network with no resolver: a fixed address of the instance, and a hosts entry written when the kernel container is created | As P1-ROOTFUL, rootful and rootless | `podman network create --internal --disable-dns --subnet <subnet> <unit>`; the instance of P1-ROOTFUL with `--ip <address> --sysctl net.ipv6.conf.all.disable_ipv6=1`; `podman run -d --name <kernel> --network <unit> --add-host <unit>:<address> ... sleep 3600`; the dials of P2-BRIDGE-OPTIONS; `podman run --rm --network none --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --sysctl net.ipv6.conf.all.disable_ipv6=1 <image> python -I -c <write 0 to /proc/sys/net/ipv6/conf/all/disable_ipv6>` | holds | Rootful and rootless alike: the bridge holds no IPv4 address; with IPv6 off in the instance the dial to the link-local address of the bridge fails with `Cannot assign requested address`; the instance has its subnet route alone and no route out; the host does not reach the instance; the kernel stand-in resolves the unit name from its `/etc/hosts` and connects on 7443. The instance cannot turn IPv6 on again, `Read-only file system`. This holds as a network and is not what the decisions describe: the name is resolved by a line that exists only if the kernel container is created after the address of the instance is known, Podman has no command that adds a hosts entry to a running container, each unit needs a subnet and an address chosen beforehand, and the fence against the link-local address rests on a setting of the container and not of the network. It would change decision 29, "a name that the runtime resolves", decision 33 and ADR-063 decision 27 |
+| P2-FILTER | Outside netavark, rootful: the plain internal network with its resolver, and a filter table of the unit on the bridge of the network | As P1-ROOTFUL, rootful; nftables 1.1.6-4 | `sudo podman network create --internal --interface-name <bridge> <unit>`; a second container, `sudo podman run -d --name <published> -p 8095:7443 ... <image>`, on the default network; the instance and the kernel stand-in; then `sudo nft -f -` with `table inet <table of the unit> { chain input { type filter hook input priority -10; policy accept; iifname "<bridge>" ip daddr <gateway address> meta l4proto { tcp, udp } th dport 53 accept; iifname "<bridge>" counter drop; } }`; the dials of P1-ROOTFUL and one to the gateway address on 8095, before and after the table | holds | Before the table root's listener of the host connected on the gateway address. After it the gateway address and the link-local address of the bridge timed out for the instance and for the kernel stand-in, port 53 of the gateway address still connected, the unit name and the member's name resolved, the public name did not, the kernel stand-in connected on 7443, the host no longer reached the instance, and the counter of the drop rule counted 13 packets. The published port of the other container timed out on the gateway address with and without the table, and connected from the host. The host still holds the gateway address, so the words of decision 32 are not met: only its point 2 is. The table is no setting of netavark, needs root, is keyed to an interface name that the unit has to choose, has to exist before the container starts, and cannot be read by the site user, so `plugin start` could not check it. It ran once, by hand, and not from a unit |
+| P2-RENDERING-ROOTLESS | The rendering that holds: the rootless Podman of the site user, the plain internal bridge network with the resolver on; and what else of the same user the instance can reach | As P1-ROOTLESS | `podman network create --internal <unit>`; the instance of P1-ROOTFUL; `podman network create --internal <kernel network>`; `podman run -d --name <kernel> --network <kernel network> -p <loopback address>:8093:8093 --userns=keep-id -v <home>:<home>:ro,z -v <home>/run:<home>/run:z ... <listener on 8093>`; `podman network connect <unit> <kernel>`; a second instance on `podman network create --internal <other network>`; a container of the same user with `-p 8095:7443` on the default rootless network. From the instance: dials to the gateway address on 8093 and 8095, to the address of the kernel stand-in on the unit's network and on its own network on 8093, to the other instance on 7443 and to the gateway address of the other network on 53, and lookups of the other instance and of the kernel stand-in; `python -I dnsq.py <gateway address> <public name>` | holds | With P1-ROOTLESS and P1-ROOTLESS-HOST: the network namespace of the host holds no address of the network; the instance has no route out; the kernel stand-in, connected with no restart, resolves the unit name and connects on 7443. The published ports of the kernel stand-in and of the other container connected from the host and answered `Connection refused` on the gateway address from the instance. The other instance, the gateway address of its network and the kernel stand-in's address on its own network failed with `Network is unreachable`, and the other instance's name did not resolve. The resolver answered `NXDOMAIN` for the public name. The listener of the kernel stand-in connected on its address in the unit's network, as the listener of a member does on Docker: point 4 of decision 32 rests on the kernel listening on no network, as the decision says. What remains inside the reading: the gateway address and the link-local address of the bridge exist in the rootless network namespace, and a process that the site user or root places there is reached |
+| P2-GATEWAY-MODE-OPTIONS | What Podman makes of the two gateway-mode options that both templates write for Docker | As P1-ROOTLESS; the Docker-compatible socket of the site user's Podman 6.1.3. Compose was not installed and not run | `podman network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o com.docker.network.bridge.gateway_mode_ipv6=isolated <unit>`. Then `systemctl --user start podman.socket` and `curl --unix-socket <socket of the site user's Podman> -X POST http://d/v1.41/networks/create` with the body `{"Name":"<unit>","Driver":"bridge","Internal":true,"EnableIPv6":false,"Options":{<the two options>},"Labels":{...}}`; `podman network inspect <unit>`; the instance on it; the check of P3-CHECK | fails | The command line refuses the options, `Error: netavark: unsupported bridge network option: com.docker.network.bridge.gateway_mode_ipv6`, and makes no network, so the line of the systemd template that creates the network cannot be one line for Docker and Podman. Through the compatible socket the network is created with a warning, `"com.docker.network.bridge.gateway_mode_ipv6: isolated" is not a recognized option`, and the options are dropped: the network reports the driver `bridge`, `internal` true, `dns_enabled` true, a gateway and an empty map of options, which is the network of P2-RENDERING-ROOTLESS, and the check of P3-CHECK passes on it. So the compose fragment as recorded yields that network on rootless Podman, by a silent drop of the two options; ADR-041 row R3-PODMAN-TARGETS ran Compose 5.8.1 against the same socket and recorded a network with a gateway and the resolver on |
+
+#### The kernel container, what Podman reports, and the unit (decisions 31, 33, 36 and 50)
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| P2-ATTACH | How the kernel container joins on Podman: started with no network, as ADR-063 decision 27 and decision 45 have it, and two other ways | As P1-ROOTFUL, rootful and rootless, with the same results | `podman run -d --name <kernel> --network none ... sleep 3600`; `podman network connect <unit> <kernel>`; `podman network disconnect none <kernel>`; `podman network connect <unit> <kernel>`. Then (a) `podman network create --internal <kernel network>`; `podman run -d --name <kernel> --network <kernel network> ...`; `podman network connect <unit> <kernel>`; `podman inspect <kernel>`; `python -I dnsq.py <gateway address of the kernel network> <unit>` from the kernel stand-in before and after the connect. (b) `podman run -d --name <kernel> --network <throwaway network> ...`; `podman network disconnect <throwaway network> <kernel>`; `podman network rm <throwaway network>`; `podman network connect <unit> <kernel>`. Then the stop steps of decision 37 | fails | A container started with `--network none` cannot be attached: `podman network connect` and `podman network disconnect none` both answer `Error: "" is not supported: invalid network mode`, exit 125, and the container keeps the mode `none`. Row 6 of decision 39 does not hold on Podman 6.1.3. (a) Started on an internal network of its own, the connect exits 0 with no restart, the same process id and start time and a restart count of 0; `resolv.conf` then lists the resolvers of both networks, the unit name resolves and 7443 connects, and the kernel stand-in has no route out. The resolver of the kernel's own network answered `NXDOMAIN` for the unit name before the connect and the address of the instance right after it, so a process that still asks its first resolver gets the name. (b) After the disconnect the container reports the mode `bridge` with no network and a `resolv.conf` with no server; the connect then exits 0 with no restart, and the name resolves and connects. Stop steps: removing the network with the kernel stand-in attached fails with `network is being used`, and succeeds after the disconnect. `HostConfig.NetworkMode` reads `bridge` throughout, and `NetworkSettings.Networks` shows the networks |
+| P3-CHECK | What `plugin start` would read on Podman in the place of each check of decision 36, on the network of P2-RENDERING-ROOTLESS | As P1-ROOTLESS; the check is the stand-in program | `python3 -I check.py <unit> <home> <id> <kernel>`, which reads `podman info --format json`, `podman network inspect <unit>`, `ip -j addr`, `podman inspect <unit>`, and `status` and `uid_map` of `/proc/<State.Pid>`. Also `podman top <unit> huser hgroup user group`, and `podman inspect --format '{{.ImageName}} {{.ImageDigest}} {{.Config.Image}}'` of a container created from the stand-in's base image by digest | holds | The network. "Not internal": the field `internal`. "The host holds an address in it" has no field: `subnets[].gateway` is always set while the resolver is on, and the bridge exists only while a container is on the network, so its interface cannot be the test either. What can be read: `host.security.rootless` true and `host.networkBackend` netavark of `podman info`; of the network the driver `bridge`, `ipv6_enabled` false, `dns_enabled` true, one subnet and an empty map of `options`, with no `mode`, `vrf` or `isolate`; and, with no privilege, that no interface of the name in `network_interface` exists in the namespace of `plugin start`. "A member that is neither": the names in `containers`, read again after the attach. The instance. The reference: `ImageName` and `Config.Image` are the string that the creator passed, the reference by digest, and `ImageDigest` is the manifest digest. The user: `Config.User`. The binds: `Mounts[]` with `Type`, `Source`, `Destination` and `RW`; `HostConfig.Binds` holds one entry on Podman even for the `--mount` form, where Docker reports null. Also `NetworkSettings.Networks`, `NetworkSettings.Ports`, `EffectiveCaps`, and `no-new-privileges` in `HostConfig.SecurityOpt`. The user as the host sees it: `Uid` of `/proc/<State.Pid>/status`, or `podman top <unit> huser hgroup`, which printed the subordinate id of the site user beside 65532. On the rendering the check printed `network ok` and `instance ok`, with no member, with the instance alone, and with the instance and the kernel stand-in as members |
+| P3-BAD | A bad network of the unit name and a bad instance are refused by the check of P3-CHECK | As P3-CHECK | The check after each of: a third container on the network; `podman network create <unit>`; `podman network create --internal --ipv6 <unit>`; `--internal --disable-dns`; `--internal -o isolate=false`; `--internal -o mode=unmanaged --interface-name <bridge>`; the instance with `--user 65532:<gid of the site user>`; with a second bind; with `--userns=keep-id:uid=65532,gid=65532`; and, by root, `sudo podman network create --internal <unit>` on rootful Podman | holds | Each was refused with the network or the container and the point named: `it has a member that is neither the instance nor the kernel container: <third>`; `it is not internal`; `IPv6 is on`; `the resolver of the runtime is off, so the unit name does not resolve`; `it has options the unit does not write: {'isolate': 'false'}` and `{'mode': 'unmanaged'}`; `its user is 65532:<gid>`; `its binds are not the one read-only bind of the instance directory`; and, for the mapping that shows 65532 inside, `the host sees its first process as uid of the site user`, which only the read from the host finds. On rootful Podman a network with the settings of the rendering is refused by `host.security.rootless` false: `the runtime is rootful: the gateway address of the network is an address of the host`. The site user's Podman does not see a network or a container of root's Podman at all: the two are separate stores |
+| P4-UNIT | The unit of the system's service manager over Podman, in the shape of the systemd template, with the check of Q16 (a) before the start: copied by root, it runs the site user's rootless Podman | As P1-ROOTLESS; systemd 262-3 as the init of the machine | The unit, rendered by hand: `Requires=user@<uid>.service` and `After=user@<uid>.service`; `User=<uid>`, `Group=<gid>` and `Environment=XDG_RUNTIME_DIR=/run/user/<uid>`; `ExecStartPre=-/usr/bin/podman network create --internal <unit>`; `ExecStartPre=/bin/sh -c 'r="$$(/usr/bin/podman info --format {{.Host.Security.Rootless}}/{{.Host.NetworkBackend}}) $$(/usr/bin/podman network inspect --format "{{.Driver}}/{{.Internal}}/{{.IPv6Enabled}}/{{.DNSEnabled}}/{{len .Subnets}}/{{.Options}}" <unit>)"; [ "$$r" = "true/netavark bridge/true/false/true/1/map[]" ] \|\| { echo "network <unit> is not the network of the unit: $$r"; exit 1; }'`; `ExecStart=/usr/bin/podman run --rm --name <unit> --network <unit> --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --mount type=bind,src=<home>/remote/instances/<id>,dst=/aiops/identity,readonly <image by its local id>`; `ExecStop=/usr/bin/podman stop <unit>`; no `Restart=`; `WantedBy=multi-user.target`. `install -o root -g root -m 0644 <home>/remote/units/<id>/<unit>.service <the unit directory of the service manager>`; `systemd-analyze verify`; `systemctl daemon-reload`; `systemctl enable --now <unit>.service`; the check of P3-CHECK as the site user; `podman network connect <unit> <kernel>`; `systemctl restart`; `podman stop <unit>`; a start on a good network made by hand | holds | `systemd-analyze verify` had no complaint; root's copy is `root:root`, of mode 0644 and type `systemd_unit_file_t`. With no network of the name `enable --now` exited 0, and the unit was active and enabled with `Restart=no`. The site user's Podman lists the network and the container, so the unit and `plugin start` use one runtime: the check of P3-CHECK passed on what the unit made, and the kernel stand-in of the site user was connected, resolved the unit name and connected on 7443, and again after `systemctl restart`. The instance read its key through the `--mount` form with the label of P5-LABEL; the host sees its first process as a subordinate id of the site user with one group, no effective capability, `NoNewPrivs` 1 and the label `container_t` with a category pair. Stopped through the runtime, the unit ended `failed`, exit status 137 since the stand-in ignores the termination signal, and was not started again. With a good network made by hand the create line failed, which the unit ignores, and the unit started. Where it differs from the Docker unit: the lines `User=`, `Group=` and `Environment=` and the dependency on the user manager; `$` doubled in the check line; and the output of the instance is not in `journalctl -u <unit>`, because the control group of the container is under the user manager: `podman logs <unit>` as the site user shows it |
+| P4-BAD-NET | The unit fails to start on a network of its name that is not the network of the rendering | As P4-UNIT | For each of `podman network create <unit>`, `podman network create --internal --ipv6 <unit>`, `podman network create --internal --disable-dns <unit>` and `podman network create --internal -o isolate=false <unit>`: `systemctl start <unit>.service`; `systemctl show <unit>.service -p ActiveState -p SubState -p Result`; `podman ps -a --filter name=<unit>`; `journalctl -u <unit>.service` | holds | All four: `systemctl start` exited 1, the unit was `failed` with the result `exit-code`, no container was created, and the journal held the line of the check with what it read, then `Control process exited, code=exited, status=1/FAILURE`. What it read: `true/netavark bridge/false/false/true/1/map[]`, `true/netavark bridge/true/true/true/2/map[]`, `true/netavark bridge/true/false/false/1/map[]` and `true/netavark bridge/true/false/true/1/map[isolate:false]`. The unit does not read the members of the network, as on Docker |
+| P4-NO-ROUTE | The instance that the unit starts on a good network has no route out | As P4-UNIT | `podman exec <unit> python -I /app/probe.py show` with dials to `<unit>:7443`, to the gateway address on 8099 and 8098, to the link-local address of the bridge on 8099, to the address of the machine and to the address that pasta maps to the host on 8099, to the public address on 443 and to `host.containers.internal:8099`, and lookups of the public name and of `host.containers.internal`; `ip -br addr` on the host; `sudo python3 -I probe.py dial=<address of the instance>:7443` | holds | The one route is the instance's own subnet with no gateway, and `resolv.conf` names the resolver of the runtime. Its own name on 7443 connected. The gateway address and the link-local address of the bridge: `Connection refused` on the ports of the listeners of the host. The address of the machine, the address that pasta maps to the host and the public address: `Network is unreachable`. The public name did not resolve; `host.containers.internal` resolved from `/etc/hosts` to the address that pasta maps, and the dial to it failed with `Network is unreachable`. The host held no interface of the network, and root's dial from the host to the instance timed out |
+| P4-ROOTFUL | The same unit with no `User=` line, so that root's Podman runs it: the template with `podman` written for `docker` | As P1-ROOTFUL, rootful; systemd 262-3 | The unit of P4-UNIT without `User=`, `Group=`, `Environment=` and the dependency on the user manager; `systemctl start <rootful unit>.service`; `systemctl show`; `sudo podman ps -a`; `journalctl -u`. Contrast: the same without its check line, then `sudo podman exec <unit> python -I /app/probe.py` with dials to the gateway address on 8099 and 8098 and to the public address on 443; `podman ps -a --filter name=<unit>` as the site user | fails | With the check the unit fails to start, as it should: exit 1, `failed`, no container, and the journal holds `network <unit> is not the network of the unit: false/netavark bridge/true/false/true/1/map[]`; the network that its first line made is internal with a gateway. Contrast, with no check: the unit started, the instance read its key as `65532:65532` under `container_t`, and from inside it the gateway address connected to root's and to the site user's listener of the host; the public address failed with `Network is unreachable`. The site user's Podman lists no such container, so `plugin start` run by the site user could neither check this instance nor attach a kernel container to it. A unit that root's Podman runs is therefore no rendering: the host is reached, and it is another runtime than the one that `plugin start` uses |
+| P4-REBOOT | A reboot of the machine with the unit of P4-UNIT enabled and lingering off for the site user | As P4-UNIT | `loginctl disable-linger <site user>`; `systemctl reboot`; then `systemctl show <unit>.service -p ActiveState -p SubState -p Result`, `podman ps` and `podman logs <unit>`; the same after the SSH session ended; `journalctl -b -u <unit>.service` | fails | After the boot the unit was active with no login: the dependency on `user@<uid>.service` started the user manager, and the instance ran and read its key, so the label of P5-LABEL survived the reboot. About 20 s later, when the first session of the site user ended, the service manager stopped the user manager and with it the unit: `Stopping <unit>.service`, then `Failed with result 'exit-code'`, status 137, and it stayed failed. With lingering off the unit does not outlive the last logout of the site user. With `loginctl enable-linger <site user>`, a step of root, the containers and the unit of the other rows outlived every session. Not run: a reboot with lingering on |
+| P4-QUADLET | A note only: whether Podman's own form of a unit would be the natural shape | The quadlet generator of Podman 6.1.3, run with `-dryrun`; no unit was started from it | `QUADLET_UNIT_DIRS=<directory> /usr/libexec/podman/quadlet -dryrun -user` on a `<unit>.network` with `NetworkName=<unit>` and `Internal=true`, and a `<unit>.container` with `ContainerName=`, `Image=<reference by digest>`, `Network=<unit>.network`, `User=65532`, `Group=65532`, `DropCapability=ALL`, `NoNewPrivileges=true` and `Mount=type=bind,src=<dir>,dst=/aiops/identity,readonly` | not run | The generator wrote two services. The network one runs `podman network create --ignore --internal <unit>`: it uses a network of the name that it finds and checks nothing, which is the gap of question Q16 again, so a check line would still be needed in the `[Service]` part of the container file. The container one runs `podman run --name <unit> --replace --rm --cgroups=split --network <unit> --sdnotify=conmon -d --security-opt=no-new-privileges --cap-drop all --user 65532:65532 --mount ... <reference>`, with `Type=notify`, `Delegate=yes` and `ExecStop=podman rm -v -f -i <unit>`: it replaces a container of the name and removes it at stop, where decision 33 leaves a matching container alone, and it puts the container in the unit's own control group, which the hand-written unit does not. For a rootless instance a quadlet is a unit of the user's service manager, not a unit of the system's that root copies and enables (decision 31), and the directory for per-user quadlets owned by root does not exist in the image. It is a second template with other semantics, not a rendering of the present one |
+
+#### The label of decision 56
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| P5-LABEL | The answer to Q20 (a): a program run as the site user writes the type `container_file_t` on the directory of the instance with no root, and the instance then reads its credentials under rootless and rootful Podman | As P1-ROOTFUL, SELinux enforcing; the label program of the stand-ins, called `selabel` below | `restorecon -RF <home>`; `podman run --rm --network none --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --mount type=bind,src=<home>/remote/instances/<id>,dst=/aiops/identity,readonly <image> python -I -c <read the three files, try a write, print the label of the process>`, and the same with `sudo`; `ausearch -m avc -ts recent`; `selabel <home>/remote/instances/<id>` as the site user; `stat -c '%C %a %U'` of the home, of the three directories above, of the directory, of its key and of `remote/kernel/key.pem`; the two runs again; `selabel` a second time; `selabel` as the other user; `selabel` with a file of root's in the directory; `selabel` while an instance runs; a third container that binds the directory; a container that binds `remote/kernel/` | holds | With no label, rootless and rootful: `Permission denied` on each of the three files, the process `container_t` with a category pair, and `avc: denied { read } ... tcontext=unconfined_u:object_r:user_home_t:s0 tclass=file`. The program, with the effective uid of the site user and no capability, exited 0 and wrote `unconfined_u:object_r:container_file_t:s0` on the directory and its three files: it keeps the user and the role and sets the type and the level `s0`. The home, the three directories of mode 0700 above and `remote/kernel/key.pem` kept `user_home_t`. The instance then read all three files under rootless and under rootful Podman through the `--mount` form with no label option, and a write failed with `Read-only file system`. A second run wrote nothing, `kept`. Run while an instance was up, it changed nothing and the instance kept reading. The other user: `permission denied` on the directory, exit 1. A file of another owner in the directory: `operation not permitted` for that file. With the shared label a third container that binds the directory reads the key, the effect that Q21 (a) states; a container that binds `remote/kernel/` gets `Permission denied` on the kernel's key. The label survived a reboot (P4-REBOOT), and the system unit of P4-UNIT read its key with it |
+| P5-RESTORECON | `restorecon -R` keeps the label, and `restorecon -RF` removes it until the next run of the program | As P5-LABEL | `restorecon -R -v <home>`; `stat -c %C`; the two runs of P5-LABEL. Then `restorecon -RF <home>`; the rootless run; `selabel <dir>`; the rootless and the rootful run | holds | `restorecon -R -v` printed, for the directory and each file, `not reset as customized by admin to unconfined_u:object_r:container_file_t:s0`, exited 0 and left the type; the instance read its key under rootless and rootful Podman. `restorecon -RF` reset the four to `user_home_t`, and the instance got `Permission denied`; the next run of the program wrote the four labels again and both instances read. A run of the program that was cut off part-way, once, when its output pipe was closed early, left the directory labelled and its files not |
+
+#### The rendering that the run leaves
+
+One rendering of decision 32 holds on Podman, under one reading that the owner has to
+accept, and only on rootless Podman. It is the site user's rootless Podman, which is the
+runtime that decision 14 names for the kernel container, with the network of a unit made
+by `podman network create --internal <unit>`: the driver `bridge`, the resolver on, IPv6
+off and no option. On it the instance has its own subnet as its one route; it reaches no
+address of the machine, no public address, no other network of the same user and no
+published port, and the resolver answers `NXDOMAIN` for every name outside the network
+(P1-ROOTLESS, P2-RENDERING-ROOTLESS, P4-NO-ROUTE). A kernel container that started on an
+internal network of its own and is joined by `podman network connect`, with no restart,
+resolves the unit name and dials port 7443 (P2-ATTACH). No process in the network
+namespace of the host and no other user reaches the instance (P1-ROOTLESS-HOST).
+
+The reading: the network still has a gateway address, since aardvark-dns has to bind one
+(P2-UNMANAGED, P2-VRF), but the bridge and that address lie in the rootless network
+namespace of the site user and not in that of the host, and the one listener there is
+the resolver of the runtime. A process that the site user or root puts into that
+namespace is reached. Under that reading decision 32 holds as its four points; its
+words, "an internal network in which the host holds no address", hold only if the
+namespace of the runtime is not "the host".
+
+What `plugin start` can read for it with no privilege (P3-CHECK, P3-BAD): that the
+runtime is rootless with the backend netavark, and of the network the driver `bridge`,
+`internal`, IPv6 off, the resolver on, one subnet, an empty map of options, no interface
+of its name in the namespace of `plugin start`, and its members. The systemd unit checks
+the same fields in one line before it runs the container (P4-UNIT, P4-BAD-NET).
+
+On rootful Podman no setting of netavark holds. With the resolver on, every listener of
+the host answers on the gateway address, and `isolate`, its strict form and
+`no_default_route` change nothing (P1-ROOTFUL, P2-BRIDGE-OPTIONS), while `vrf` keeps the
+resolver from starting (P2-VRF). Every form with no gateway, the resolver off, no
+address management, an unmanaged bridge, macvlan or ipvlan, and every shared namespace,
+a pod or `--network container:`, leaves the unit name unresolved (P2-NO-RESOLVER,
+P2-UNMANAGED, P2-MACVLAN-IPVLAN, P2-SHARED-NETNS). A filter table of the host holds point
+2 alone and is no setting of the runtime (P2-FILTER).
+
+The systemd unit over Podman holds in one shape: a unit of the system's service manager
+that root copies, that runs the site user's Podman with `User=`, `Group=`, the runtime
+directory of that user and a dependency on the user manager, and that needs lingering on
+for the site user (P4-UNIT, P4-REBOOT). A good network starts, four bad networks and a
+rootful runtime fail to start with the reason in the journal, and the instance has no
+route out (P4-BAD-NET, P4-ROOTFUL, P4-NO-ROUTE).
+
+#### What the results touch
+
+- **Decision 32, and the network checks of decisions 36 and 50** (rows P1 and P2, P3-CHECK,
+  P3-BAD, P4-BAD-NET). Podman has no gateway mode, and every network on which the
+  runtime resolves the unit name has a gateway address where the networks live; netavark
+  states the limit itself (P2-UNMANAGED). `podman network inspect` has no field that
+  tells whether the host holds that address. As written, decision 32 cannot be built on
+  Podman, `plugin start` refuses every network of Podman by the last bullet of decision
+  36, and the check of the systemd unit, which reads the gateway mode, cannot pass there.
+  Question Q29.
+- **Decision 45, with decisions 15 and 33 and ADR-063 decision 27** (P2-ATTACH). Row 6 of
+  decision 39 does not hold on Podman 6.1.3, rootful or rootless: a container started
+  with `--network none` is neither attached nor detached from that mode. Decision 45 has
+  the owner asked again where its condition fails, with option (b) of Q11 as the other
+  way. On Docker the condition stays met. Question Q30.
+- **Decision 31, both templates, with decision 33 and ADR-063 decisions 25 and 50**
+  (P2-GATEWAY-MODE-OPTIONS, P4-UNIT, P4-ROOTFUL, P4-REBOOT, P4-QUADLET). The line of the
+  systemd unit that creates the network is refused by Podman's command line. A unit that
+  root's Podman runs is another runtime than the site user's, which `plugin start` does
+  not see, and it leaves the host reachable. The shape that holds names the site user in
+  `User=` and `Group=`, sets the runtime directory of that user, depends on the user
+  manager, and needs lingering on for the site user, a step of root that no text asks
+  for. The uid and the gid of the site user then become inputs of the systemd template.
+  They are the owner of the home and no input of the artifact, so the rule of ADR-063
+  decision 25 on the inputs of an artifact holds, but its list of what the template
+  writes changes. The compose fragment as recorded yields the network of the rendering
+  through the compatible socket, by a silent drop of the two gateway-mode options.
+  Question Q31.
+- **Decision 14 is not narrowed by the run.** The rendering holds on rootless Podman
+  with the user kept, the runtime that decision 14 names. Decision 14 also admits rootful
+  Podman with the user of the home for the kernel container, and on it no rendering
+  holds; option (a) of Q29 refuses a unit there, which narrows decision 14 for remote code
+  on rootful Podman and is the owner's word.
+- **Decision 30, the user as the host sees it: no change.** Under
+  `--userns=keep-id:uid=65532,gid=65532` the inside shows 65532, and only the read from
+  the host finds the site user (P3-BAD), as ADR-041 row R3-PODMAN-43 recorded.
+- **What the part `Unit` reads on Podman** (decisions 33, 36 and 38; P3-CHECK,
+  P2-ATTACH). These are readings of the runtime and change no decision: a bind is read
+  from `Mounts`, since `HostConfig.Binds` holds an entry on Podman where Docker reports
+  null; the networks from `NetworkSettings.Networks`, since `HostConfig.NetworkMode`
+  reads `bridge`; the image from `ImageDigest`, since `ImageName` and `Config.Image` are
+  the creator's string; and the user as the host sees it from `/proc/<State.Pid>/status`
+  or `podman top <unit> huser hgroup`.
+- **Decision 51 on Podman: not settled.** Under option (a) of Q30 the resolver of the
+  kernel's own network answered the unit name right after the connect, so the wait may
+  not be needed on Podman. That was read with a raw query of the resolver and not with a
+  Go process.
+- **Decisions 56 and 57: no change** (P5-LABEL, P5-RESTORECON). The label is written by a
+  program of the site user with no root, the forms of both templates then read under
+  rootless and rootful Podman, `restorecon -R` keeps it, and the shared label lets
+  another container that binds the directory read it, as Q21 (a) states. The write is
+  not one step over the directory and its files, so the dated note that decision 56
+  leaves due says in which order `aiopsctl` writes the labels and that it reads them
+  back (note of this date at decision 56).
+- **The S2b part of ADR-061.** The words of the three refusals of a network and the line
+  of the wait in its decision 45, the program of its decision 47 and the runner
+  container of its decision 76 follow the answers to Q29 to Q31 where they change a
+  word. No line of that part is edited by this record.
+- **ADR-041.** No decision of ADR-041 rests on the rendering: its decision 64 places the
+  runner of `plugin verify` on the network of decision 32 and names no runtime.
+
+#### Limits of the run
+
+- One machine, one distribution and one set of versions: Fedora Cloud Base 45 with
+  Podman 6.1.3, netavark 2.1.0, aardvark-dns 2.1.0 and pasta. The manual of this version
+  says that the strict isolation is the default only from Podman 6 and netavark 2; no
+  older Podman was run. Each case was run once or twice.
+- Everything is a stand-in, as listed above. The check of row 3 is a Python program and
+  the check of the unit a shell line with the unit name written into it, which ADR-063
+  decision 25 may not allow as it stands, the point that row N-UNIT already raised. The
+  label program is a stand-in for what `aiopsctl` would do.
+- Not run: Compose against Podman, for which one call of the Docker-compatible socket
+  stood in for the network of the fragment; the firewalld backend of netavark, which is
+  not installed; a plugin of netavark; the bridge option `vlan`; ipvlan in the modes l3
+  and l3s; a quadlet beyond the dry run of its generator; a reboot with lingering on;
+  the lag of the Go resolver after a connect on Podman; the filter table of P2-FILTER
+  from a unit; a host that already runs a firewall; rootless Podman with slirp4netns in
+  the place of pasta.
+- The rootless reading rests on what was observed in the rootless network namespace at
+  this version: one listener, the resolver. Whether another version of Podman or
+  another network command places a further listener there was not read in source.
+- During the network rows the kernel stand-in bound the home with the option `z`, which
+  gave the whole home the shared label, the effect that Q21 (a) states. The home was
+  reset with `restorecon -RF` before row 5, so row 5 started from `user_home_t`.
+- On the rootless shape the output of the instance does not appear under the unit in
+  the journal, and the container is not in the control group of the unit. What that
+  means for stopping and for the accounting of resources was not looked at further.
+
+#### Questions for the owner after the run of decision 59
+
+Each question gives its options, the recommended one, why, and what it blocks. An option
+that changes a written line names the lines. Questions Q24 to Q28 of the addition on the
+definition `sidecars` are still open and are not repeated here.
+
+**Q29. What is the network of a unit on Podman, and what do `plugin start` and the
+systemd unit check on it?** Decision 32: "an internal network in which the host holds no
+address"; decision 36 refuses "one in which the host holds an address"; decision 50 has
+the unit check that "its gateway mode is `isolated`". On Podman every network on which
+the runtime resolves the unit name has a gateway address, no field reports whether the
+host holds it, and Podman has no gateway mode. On rootful Podman every listener of the
+host answers on that address; on the rootless Podman of the site user it lies in the
+namespace of the runtime and points 1 to 3 hold (section "The rendering that the run
+leaves").
+- (a) The rootless reading. On Podman the network of a unit is the network of `podman
+  network create --internal <unit>` of the site user's rootless Podman: the driver
+  `bridge`, the resolver on, IPv6 off and no option. Decision 32 gains a dated sentence:
+  on rootless Podman the gateway address is held in the network namespace of the
+  runtime, where only its resolver listens, and not in that of the host; a process that
+  the site user or root places in that namespace reaches the instance, as a process that
+  root places anywhere does. On Podman the network checks of decisions 36 and 50 read
+  `host.security.rootless`, the network backend, the driver, `internal`, `ipv6_enabled`,
+  `dns_enabled`, one subnet and an empty map of options, and `plugin start` and the unit
+  refuse rootful Podman by name (P3-CHECK, P3-BAD, P4-BAD-NET, P4-ROOTFUL). It edits
+  decisions 32, 36 and 50 and the case of decision 41, and the words of the refusals in
+  ADR-061 decision 45. Decision 14 admits rootful Podman for the kernel container, so
+  this narrows decision 14 for remote code on rootful Podman, against the words of the
+  answer to Q23 that decision 14 is not narrowed (ADR-063 decision 33).
+- (b) As (a), and rootful Podman too, by a filter table of the unit on the bridge of its
+  network (P2-FILTER). The table holds point 2 alone: the host still holds the address.
+  It needs root, a fixed name of the bridge per unit and a table that exists before the
+  container starts, and the site user cannot read it, so `plugin start` cannot check it.
+  It needs runs from a unit and a decision of its own.
+- (c) A network with no resolver, and the unit name given by a hosts entry that is
+  written when the kernel container is created (P2-STATIC). It holds on rootful and
+  rootless Podman, and it changes decision 29, "a name that the runtime resolves",
+  decision 33 and ADR-063 decision 27: each unit needs a subnet and an address chosen
+  beforehand, the kernel container is created after every instance that it dials, and
+  the fence against the link-local address rests on a setting of the container.
+- (d) Option (a) of Q23 after all: at S2b a unit runs on Docker alone, `plugin start`
+  says so on Podman, and decision 14 gains that limit for a site with remote code.
+- Recommended: (a). It is the one rendering that holds every point of decision 32 from
+  inside the instance on a runtime that decision 14 names, it needs no root, and
+  `plugin start` and the unit read every point that it rests on with no privilege. Its
+  cost is the reading itself and a limit on rootful Podman, both of which the owner
+  states with the answer. (b) leaves the host holding the address and adds a fence that
+  no command can check; (c) changes three accepted lines and the order in which an
+  operator starts containers; (d) reverses the answer to Q23. Needed before this part is
+  accepted; it blocks the templates and `plugin start`.
+
+**Q30. How does the kernel container join the network of a unit on Podman?** Decision 45
+(Q11 (a), on its condition), with decision 15 and ADR-063 decision 27: the kernel
+container starts in the no-network mode, and `plugin start` detaches it from that mode
+once and attaches it. On Podman 6.1.3, rootful and rootless, `podman network connect` and
+`podman network disconnect none` on such a container both answer `invalid network mode`
+(P2-ATTACH). Decision 45 says that where the condition fails, option (b) of Q11 is the
+other way and the owner is asked again with the two lines that it changes. On Docker the
+condition stays met.
+- (a) Option (b) of Q11, for Podman. On Podman the kernel container starts on an
+  internal network of its own with no other member, and `plugin start` connects it to
+  the network of each unit, with no restart (P2-ATTACH (a)). On Docker decision 45
+  stands. ADR-063 decision 27 reads, for Podman, "starts on a network that holds it
+  alone", decision 15 names that network for Podman, and "its only networks are those
+  of instances" of decision 33 gains it. Under Q29 (a) that network has its gateway
+  address in the rootless namespace, as the network of a unit has. The operator makes
+  the network before starting the kernel container, one step more by hand until
+  `deploy/compose`. Whether `plugin start` still waits after the first attach on Podman
+  (decision 51) is fixed by a run of the Go probe of row G-POLL before `plugin start`
+  merges: right after the connect the first resolver of the kernel container already
+  answered the unit name.
+- (b) The kernel container starts on a throwaway network that the operator disconnects
+  and removes before the first `plugin start`; the container then reports the mode
+  `bridge` with no network and accepts a later connect (P2-ATTACH (b)). "Its only
+  networks are those of instances" holds as written, at the cost of three steps of the
+  operator at every start of the kernel container, and of a state of the runtime that
+  no text or manual describes.
+- (c) `plugin start` creates the kernel container again, attached. That is a restart of
+  the kernel, which the record of Q11 ruled out: the kernel that serves step C4 is the
+  process that booted before step C2 (ADR-063 decision 27).
+- (d) No unit on Podman at S2b, as Q29 (d).
+- Recommended: (a). It is the way that decision 45 already names, it ran rootful and
+  rootless with no restart, and the state that it leaves is one that the runtime
+  reports and keeps. (b) rests on a state reached by a sequence that the operator has
+  to repeat; (c) breaks step C4. Needed before `plugin start` merges and before this
+  part is accepted.
+
+**Q31. How are the two templates rendered for a unit on Podman?** Decision 31: both
+templates name the program `docker`, and the systemd unit is a unit of the system's
+service manager that root copies and enables. Install renders both targets with no
+container runtime at hand (decisions 25 and 31; ADR-063 decision 50). Podman's command
+line refuses the network line of the systemd template, and a unit that root's Podman
+runs is not the runtime of `plugin start` and leaves the host reachable
+(P2-GATEWAY-MODE-OPTIONS, P4-ROOTFUL). The shape that holds names the site user in
+`User=` and `Group=`, sets that user's runtime directory, depends on `user@<uid>.service`,
+checks the fields of Q29 (a), and needs lingering on for the site user, a step of root
+(P4-UNIT, P4-REBOOT). Under every option the compose fragment as recorded yields the
+network of Q29 (a) through the compatible socket only because Podman drops its two
+gateway-mode options with a warning, which a later version may refuse; and a quadlet is
+a second template with other semantics, not a rendering of this one (P4-QUADLET).
+- (a) Install renders the systemd unit for the runtime that it is told, by a setting of
+  the home or a flag of install, and the file names the program. Install still needs no
+  runtime at hand. It edits decision 31 and ADR-063 decisions 25 and 50, and adds an
+  input to install.
+- (b) Install renders two systemd units for every id: `<unit name>.service` for Docker,
+  as recorded, and a second file for the site user's rootless Podman, in the shape of
+  P4-UNIT; the operator copies the one for the runtime of the site. Lingering for the
+  site user is written beside `systemctl enable --now` as a step of root on Podman. It
+  edits the row of `remote/units/<plugin id>/` in decision 28, decision 31, and the list
+  of what the template writes in ADR-063 decision 25, and ADR-063 decision 50 runs the
+  systemd job on both.
+- (c) On Podman only the compose target runs at S2b, and the systemd unit stays
+  Docker's. That narrows "both targets" of ADR-063 decision 50 for Podman and needs the
+  owner's word (ADR-063 decision 33).
+- Recommended: (b). Install keeps no input beyond what decision 31 has and needs no
+  runtime at hand; `plugin start` judges the running container and not the file
+  (decision 36), so a second file adds nothing to trust; and the one step of root that
+  Podman needs is named where the operator reads it. Its cost is a third file per id
+  and a second systemd job. (a) adds an input that install has to be told; (c) leaves
+  Podman with one target where Docker has two. Needed before the templates merge and
+  before this part is accepted.
+
+#### Edits made with this record, and left
+
+Made, in this file: the status of this part, at the head of the file and at the head of
+the part; dated notes at decision 31 (its systemd bullet), decision 32, decision 33 (its
+networks at S2b), decision 36 (its network check), decision 45, decision 56 and decision
+59, and after the list "Left" of the section "Owner answers of 2026-11-28, the second
+set"; and this section. The row of ADR-047 in the ADR table of `08` §3 names this run
+and the questions that the part waits on. No decision is revised for Podman: an option
+that the owner has not chosen edits nothing, and the rendering is not written into
+decisions 32 and 36.
+
+Left, each named:
+
+- the owner's answers to Q29 to Q31, with the lines that the chosen options name, and a
+  run of what a chosen option needs that this run did not show;
+- after them, the commit that marks the part accepted, with every edit of the section
+  "Edits on acceptance of the S2b part" that no chosen option names, as the records of
+  2026-11-27 and of 2026-11-28 list them;
+- the owner's answers to Q24 to Q28, before `sidecars-static` and the proxy merge;
+- the points that decision 56 lists as not fixed, with the order of the write of the
+  labels, by a dated note before install of remote code and `plugin start` merge.
