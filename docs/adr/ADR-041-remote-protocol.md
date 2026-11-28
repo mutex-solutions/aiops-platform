@@ -3,10 +3,11 @@
 - Status: **answers recorded 2026-11-27 and 2026-11-28, with the owner's second answers
   of 2026-11-28; the three runs of decision 38 recorded 2026-11-27, and the two rows of
   the third run that were left, with the run of the count of decision 56 under load,
-  recorded 2026-11-28; not accepted. No question of this ADR is open. It is set
-  accepted by the commit that reads the records of the second answers of 2026-11-28 in
-  this ADR and in the S2b parts of ADR-047 and ADR-061 against each other, if that
-  reading leaves nothing.** The project
+  recorded 2026-11-28; not accepted. Questions Q15 to Q24 are answered. The reading of
+  the records of the second answers of 2026-11-28 in this ADR and in the S2b parts of
+  ADR-047 and ADR-061 against each other, recorded on the same date, leaves three
+  questions to the owner, Q25 to Q27, and the ADR waits for the owner on them.** The
+  project
   owner answered all 14 questions on 2026-11-27, each with its recommended option, Q9
   while nothing is published; the section "Owner answers of 2026-11-27" records them as
   decisions 40 to 53. By the answer to Q14 (decision 53) the ADR is accepted only after
@@ -40,7 +41,15 @@
   revises. That record does not set the ADR accepted. One point of the same answers
   is open and is no question of this ADR: the image that the runner of `plugin verify`
   runs from on the host of an operator, which the record of those answers in the S2b
-  part of ADR-061 puts to the owner. Decision 64 names no image.
+  part of ADR-061 puts to the owner. Decision 64 names no image. The section "Reading
+  of the records of the second answers, 2026-11-28" reads this record against the
+  records of the same answers in the S2b parts of ADR-047 and ADR-061, and against the
+  run of ADR-047 decision 59 on Podman. The three records agree on every point that
+  they share, and no result of that run touches a decision of this ADR. Decisions 61
+  and 64 hold two readings that go beyond the words of the chosen options, and the
+  reading puts each to the owner, as questions Q25 and Q26; whether the acceptance
+  waits for the image of the runner or for the answers on a unit on Podman is question
+  Q27. The ADR is not set accepted.
   The ADR is provisional by its row in the ADR table
   (`08:1175`): it is ratified at S5 for the policy callbacks and at S4b for one tenant
   per connection and activations across replicas. It was proposed before the first
@@ -3089,3 +3098,150 @@ Not edited. The rows and the readings of the sections "Runs of decision 38, reco
 2026-11-27" and "Runs after the answers of 2026-11-28" stand as records of what was
 run. Questions Q22 to Q24 keep their text, with each marked answered. An option that
 the owner did not choose edits nothing.
+
+Note of 2026-11-28, after the reading of the records of the second answers: the first
+item of the list "Left" waits for the owner on questions Q25 to Q27 of the section
+below. The second and the third items are made by the records of the same answers in
+the S2b parts of ADR-047 and ADR-061. The fourth is question Q25 of the S2b part of
+ADR-061. The fifth is the addition that the S2b part of ADR-047 proposes, with its
+questions Q24 to Q28.
+
+## Reading of the records of the second answers, 2026-11-28
+
+Note of 2026-11-28. The status of this ADR had it set accepted by the commit that reads
+the records of the second answers of 2026-11-28 in this ADR and in the S2b parts of
+ADR-047 and ADR-061 against each other, if that reading leaves nothing. This section is
+that reading. It was made after the run of ADR-047 decision 59 on Podman, which the S2b
+part of ADR-047 records in its section "Run of decision 59 on Podman, recorded
+2026-11-28", and it reads that run as well. It revises no decision. It leaves three
+questions to the owner, so the ADR is not set accepted.
+
+**What the three records agree on.**
+
+- Questions Q15 to Q24 are each answered and recorded: Q15 to Q21 as decisions 54 to
+  60, and Q22 to Q24 as decisions 61 to 63.
+- The name of the set. The S2b parts of ADR-047 and ADR-061 name the same answers "the
+  second set" of 2026-11-28, and this ADR names them "the second answers" of that date.
+  The two names are one set of answers, and no heading is renamed.
+- Decision 62 and ADR-047 decision 49. The record of the same answer in ADR-047 made the
+  edit that decision 62 leaves to it: decision 49 there reads "the unit names no group
+  of the host", with the note on a runtime that keeps the user (ADR-047 decision 58).
+- Decision 64 and the records of ADR-061 decision 76 in ADR-061, ADR-044 and ADR-020.
+  ADR-061 decision 76, with its notes at decisions 54, 65 and 67, the notes at ADR-044
+  decisions 33 and 38 and the note at ADR-020 decision 34 say what decision 64 says, on
+  each point that decision 64 words: the binary dials with the mutual-TLS dial that the
+  kernel-side package exports, and the Unix dial of `internal/remotesuite` stays the
+  dial of `plugin check`; it dials the unit name on port 7443; the throwaway kernel pair
+  and the pin reach the runner container through its one bind, the run directory, as
+  copies of mode 0600; and the network of the run holds the container under check and
+  the runner container and nothing else, with no port published and no process of the
+  host dialling.
+- Decision 43 and ADR-061 decisions 70, 72 and 73. The command that renews the kernel's
+  pair is `plugin renew-kernel`. The note at decision 43 names it, ADR-047 decision 60
+  writes it into the table of the home, and `00:413` names it.
+- Decision 42 and ADR-047 decisions 53 to 55. A line of the endpoint table holds an
+  attempt value of 32 lower-case hexadecimal digits, and `plugin enable` replaces it.
+- The image of the runner. Decision 64 names no image, and no sentence of this ADR
+  depends on one. The point is question Q25 of the S2b part of ADR-061, with five
+  options; the options that the record of this ADR's second answers named for the same
+  point are among them, and the one question is ADR-061's.
+
+**The run on Podman.** No decision of this ADR rests on what the run of ADR-047 decision
+59 shows. Decision 64 places the container under check and the runner on the network of
+ADR-047 decision 32 and names no runtime, and the runner starts on that network and is
+not attached from the no-network mode, so row P2-ATTACH of that run does not bear on it.
+Rows R3-PODMAN-43 and R3-PODMAN-TARGETS stand. Row P4-UNIT of that run ran the unit of
+the system's service manager over Podman, which row R3-PODMAN-TARGETS left not run, and
+the instance read its key there under the user of the template.
+
+**What the reading leaves.**
+
+- Decision 61 adds to what option (a) of Q22 names: the case of decision 37, and two
+  sentences, that a reconnect refused with `RESOURCE_EXHAUSTED` and no `aiops-reason`
+  does not move the count of decision 18 that ends in `flapping`, and that it is told
+  from a bound of decision 19 by the missing reason. Question Q25.
+- Decision 64 words which package makes the dial as a reading of decision 60 and of
+  ADR-063 decision 9, where ADR-061 decision 67 left the point to the revision of
+  decision 27. The records agree, and the owner's answer names the runner and no
+  package. Question Q26.
+- The status of 2026-11-28 tied the acceptance of this ADR to the row of `plugin
+  verify`, which decision 64 now holds, while the image of the runner and the network
+  of a unit on Podman are still with the owner. Question Q27.
+- Not a question, and due by a dated note in this ADR before the code of ADR-061
+  decision 70 merges: ADR-061 decisions 70 and 72 take as an assumption that
+  `sdk/remotehost` and `serve()` read `kernel.pem` when the instance starts and not
+  again while it runs, and say that this ADR fixes what each SDK reads and when.
+  Decisions 25 and 43 imply it, since the renewal restarts the units that it finds
+  running, and no sentence of this ADR says it. The case of a dialler that holds the
+  old kernel pair, which ADR-061 decision 70 asks of decision 37, is due with that note.
+
+### Questions for the owner after the reading
+
+Each question gives its options, the recommended one, why, and what it blocks.
+
+**Q25. Does decision 61 hold as recorded, beyond the two edits that option (a) of Q22
+names?** Option (a) of Q22 named two edits: the sentence of decision 56, and the note at
+the third bullet of decision 31. The record of the answer added a case to decision 37,
+since ADR-063 decision 29 asks a case of each part, and two sentences: a reconnect
+refused with `RESOURCE_EXHAUSTED` and no `aiops-reason` does not move the count of
+decision 18 that ends in `flapping`, and it is told from a bound of decision 19, which
+carries the reason `bound` (decision 10) and fails the proxy at once, by the missing
+reason.
+- (a) Yes: decision 61 and the note at decision 37 stand as written.
+- (b) Only the two edits that the option names stand. The sentence on `flapping`, the
+  distinction from a bound and the added case are withdrawn by a dated note.
+- Recommended: (a). The option says that the refused reconnect is "a dial that got no
+  session" and is dialled again inside the budget. Without the distinction by the
+  reason, the last bullet of decision 18 fails the proxy at once on a
+  `RESOURCE_EXHAUSTED`, as on a bound, and the reconnect is not dialled again; the case
+  is the one that ADR-063 decision 29 asks of every part. No message changes under
+  either option. Blocks: the acceptance of this ADR, and with it the proxy and
+  `serve()`.
+
+**Q26. Is the dial of `plugin verify` the existing TLS dial of the kernel-side package,
+as decision 64 words it?** ADR-061 decision 67 left to the revision of decision 27 and of
+ADR-044 decision 38 which package makes the dial. Decision 64: the TLS dial of decision
+28, the one dial function that the kernel-side package exports (decision 60), given the
+unit name and port 7443, the throwaway kernel pair and the throwaway pin;
+`internal/remotesuite` keeps the Unix dial for `plugin check` alone. The note of the
+same answers at ADR-044 decision 38 says the same.
+- (a) Yes: the one TLS dial of decisions 28 and 60.
+- (b) No: `internal/remotesuite` gains a TLS dial of its own for `plugin verify`.
+  Decision 64 and the note at ADR-044 decision 38 change, and a second implementation of
+  decision 21 is written.
+- Recommended: (a). One implementation of decision 21 then serves a server and the
+  check runner, as decision 60 and ADR-063 decision 9 have the kernel side, and the
+  records of this ADR and of ADR-061 agree on it. Blocks: `Verify` of remote code, and
+  the acceptance of this ADR.
+
+**Q27. Does the acceptance of this ADR wait for the image of the runner of `plugin
+verify`, or for the answers on a unit on Podman?** The status of 2026-11-28 tied the
+acceptance to the row of `plugin verify`, which decision 64 now holds. The image is
+question Q25 of the S2b part of ADR-061, and a unit on Podman is questions Q29 to Q31 of
+the S2b part of ADR-047.
+- (a) No. The ADR is accepted once Q25 and Q26 are answered and the three records still
+  agree. No sentence of this ADR names the image or a runtime: decision 64 names
+  neither, and decision 36 leaves the forms of commands to ADR-061 and ADR-020.
+  `Verify` of remote code waits for the image (ADR-061 decision 76), and the S2b part
+  of ADR-047 for its own answers.
+- (b) Yes. The ADR stays not accepted until the image is named and the channel of
+  `plugin verify` has been run on a rendering of ADR-047 decision 32 for Podman.
+- Recommended: (a). The ADR is then held only by what it words, and the code that rests
+  on the image or on Podman waits by the texts that own those points. (b) holds
+  `sdk/remote`, `sdk/remotehost`, the proxy and every command that reads or writes a
+  credential for points that change no line of this ADR.
+
+### Edits made with this record, and left
+
+Made: the status of this ADR; a note after the list "Left" of the section "Second owner
+answers of 2026-11-28"; and this section. The row of this ADR in the ADR table of `08`
+§3 and the sentence on it at the head of the plugin record are brought to this record.
+Its row in `00` §9 stays as it is (decision 53). No line of another ADR is edited.
+
+Left, each named:
+
+- the owner's answers to Q25 to Q27, by dated notes where an answer revises a line;
+- after them, the commit that sets this ADR accepted: the status, and every line that
+  the section "Owner answers of 2026-11-27" leaves to it;
+- the dated note on when each SDK reads `kernel.pem`, with the case of a dialler that
+  holds the old kernel pair, before the code of ADR-061 decision 70 merges.
