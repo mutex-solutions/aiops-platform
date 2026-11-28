@@ -4489,9 +4489,10 @@ the answers. What the answers may change here, each by a dated note before the c
 that it governs merges:
 
 - With its Q29, the words of the three refusals of a network at decision 45: on Podman
-  every network has a gateway address, so the refusal `the host holds the address
-  <address> in it` has no field to read there, and option (a) adds a refusal of a
-  rootful runtime by name.
+  every network on which the runtime resolves the unit name has a gateway address, and
+  no field reports whether the host holds it (ADR-047 rows P3-CHECK and
+  P2-NO-RESOLVER), so the refusal `the host holds the address <address> in it` has no
+  field to read there, and option (a) adds a refusal of a rootful runtime by name.
 - With its Q30, the attach and the line of the wait at decision 45: on Podman 6.1.3 a
   kernel container that started in the no-network mode cannot be attached, and under
   option (a) it starts on a network of its own and is connected with no detach.
