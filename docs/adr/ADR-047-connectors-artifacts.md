@@ -3744,8 +3744,11 @@ namespace of the runtime is not "the host".
 What `plugin start` can read for it with no privilege (P3-CHECK, P3-BAD): that the
 runtime is rootless with the backend netavark, and of the network the driver `bridge`,
 `internal`, IPv6 off, the resolver on, one subnet, an empty map of options, no interface
-of its name in the namespace of `plugin start`, and its members. The systemd unit checks
-the same fields in one line before it runs the container (P4-UNIT, P4-BAD-NET).
+of its name in the namespace of `plugin start`, and its members. The systemd unit
+checks, in one line before it runs the container, that the runtime is rootless with the
+backend netavark, and of the network the driver, `internal`, IPv6, the resolver, the
+count of subnets and the map of options. As on Docker it reads neither the members nor
+the interface (P4-UNIT, P4-BAD-NET).
 
 On rootful Podman no setting of netavark holds. With the resolver on, every listener of
 the host answers on the gateway address, and `isolate`, its strict form and
