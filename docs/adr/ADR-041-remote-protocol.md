@@ -3159,8 +3159,7 @@ questions to the owner, so the ADR is not set accepted.
   attempt value of 32 lower-case hexadecimal digits, and `plugin enable` replaces it.
 - The image of the runner. Decision 64 names no image, and no sentence of this ADR
   depends on one. The point is question Q25 of the S2b part of ADR-061, with five
-  options; the options that the record of this ADR's second answers named for the same
-  point are among them, and the one question is ADR-061's.
+  options, and the one question is ADR-061's.
 
 **The run on Podman.** No decision of this ADR rests on what the run of ADR-047 decision
 59 shows. Decision 64 places the container under check and the runner on the network of
