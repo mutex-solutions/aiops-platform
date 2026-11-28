@@ -2035,7 +2035,7 @@ such runs can be made; none was made for this text.
         instance on a host with SELinux, which the owner's answer of this set to
         question Q20 of the S2b part of ADR-047 has it do at every `plugin start`,
         and what it prints for it; and what the rendering of ADR-047 decision 32 for
-        Podman, which the answer to question Q23 of that part has found and run
+        Podman, which by the answer to question Q23 of that part is found and run
         before that part is accepted, changes in the words above.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
