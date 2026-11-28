@@ -3093,7 +3093,9 @@ Left to later commits, each named:
   `Activate` carries the config, and the instance replaces the config of its
   activation with it. Those notes also have the field `paths` leave. That is no part
   of the owner's answer: option (a) left it to the revision, and it is question Q24
-  of ADR-041, which is open;
+  of ADR-041, which is open. Note of 2026-11-28, with the owner's second answers of
+  that date: the owner answered that question with (a). The field `paths` leaves, as
+  those notes have it (ADR-041 decision 63);
 - the result of the call-path gate on `d124a40`, recorded in this ADR when it has run
   ("What this section blocks"). No result of it is recorded with this answer.
 

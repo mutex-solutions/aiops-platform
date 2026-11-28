@@ -1,11 +1,12 @@
 # ADR-041 (provisional): The remote protocol at major 0 and the identity of a remote instance on a single-tenant self-host
 
-- Status: **answers recorded 2026-11-27 and 2026-11-28; the three runs of decision 38
-  recorded 2026-11-27, and the two rows of the third run that were left, with the run
-  of the count of decision 56 under load, recorded 2026-11-28; not accepted. Acceptance
-  waits for the owner on questions Q22 to Q24 of the section "Runs after the answers of
-  2026-11-28", and on question Q24 of the S2b part of ADR-061, which the row of `plugin
-  verify` in decision 27 follows.** The project
+- Status: **answers recorded 2026-11-27 and 2026-11-28, with the owner's second answers
+  of 2026-11-28; the three runs of decision 38 recorded 2026-11-27, and the two rows of
+  the third run that were left, with the run of the count of decision 56 under load,
+  recorded 2026-11-28; not accepted. No question of this ADR is open. It is set
+  accepted by the commit that reads the records of the second answers of 2026-11-28 in
+  this ADR and in the S2b parts of ADR-047 and ADR-061 against each other, if that
+  reading leaves nothing.** The project
   owner answered all 14 questions on 2026-11-27, each with its recommended option, Q9
   while nothing is published; the section "Owner answers of 2026-11-27" records them as
   decisions 40 to 53. By the answer to Q14 (decision 53) the ADR is accepted only after
@@ -25,15 +26,21 @@
   throwaway virtual machine on the same date, and the section "Runs after the answers
   of 2026-11-28" records them: both hold under the modes of decision 57. That section
   also holds the run of the count of decision 56 under load. It does not accept the
-  ADR either. Two results come back to the owner (decision 53): the room that decision
+  ADR either. Two results came back to the owner (decision 53): the room that decision
   56 keeps for a reconnect does not hold while calls are being refused (Q22), and under
   rootless Podman with the user kept the instance holds the site user's group, against
-  the words of decision 57 (Q23). Q24 asks the owner to confirm that the field `paths`
+  the words of decision 57 (Q23). Q24 asked the owner to confirm that the field `paths`
   of `UpdateConfig` leaves, which decision 59 words. The condition of the owner's
   answer to question Q17 of the S2b part of ADR-061 was run and is not met on the
-  network of a unit, so the row of `plugin verify` in decision 27 is not revised and
-  that point is back with the owner as question Q24 of that part. The commit that sets
-  the ADR accepted follows the record of those four answers.
+  network of a unit, so the row of `plugin verify` in decision 27 was not revised and
+  that point went back to the owner as question Q24 of that part. The owner answered
+  the four later on 2026-11-28, in a second set of answers of that date, each with
+  option (a). The section "Second owner answers of 2026-11-28" records them as
+  decisions 61 to 64, with a note of that date at each decision that an answer
+  revises. That record does not set the ADR accepted. One point of the same answers
+  is open and is no question of this ADR: the image that the runner of `plugin verify`
+  runs from on the host of an operator, which the record of those answers in the S2b
+  part of ADR-061 puts to the owner. Decision 64 names no image.
   The ADR is provisional by its row in the ADR table
   (`08:1175`): it is ratified at S5 for the policy callbacks and at S4b for one tenant
   per connection and activations across replicas. It was proposed before the first
@@ -346,7 +353,9 @@ list against the code and the texts at `bbfd839` shows these facts:
    both tables, and the words "as the loader's event carries it" of the first no longer
    hold. That the field leaves is no part of the owner's answer, which left it to the
    revision: it is question Q24 of the section "Runs after the answers of 2026-11-28",
-   and it is open.
+   and it is open. Note of 2026-11-28, with the owner's second answers of that date
+   (decision 63): the owner answered Q24 with (a). The field leaves, by the owner's
+   word, and the question is closed.
 9. **Activation on the wire.** An activation is ACTIVE on the wire from the kernel's
    `Activate` to its `Deactivate` or to the end of the session, whichever is first.
    - The plugin-side host runs one fiber per activation with that activation's config
@@ -791,7 +800,11 @@ list against the code and the texts at `bbfd839` shows these facts:
     group of the host, and on the host the guard is the home and the three directories
     of mode 0700 above the instance's directory. The heading and the first two
     sentences no longer hold. The exception to ADR-047 decision 14 stays one, in the
-    form of ADR-047 decision 43.
+    form of ADR-047 decision 43. Note of 2026-11-28, with the owner's second answers of
+    that date (decision 62): the words "holds no group of the host" of the note above
+    read "names no group of the host". The unit names the pair `65532:65532` and no
+    group of the host. A runtime that keeps the user adds the site user's group to the
+    process of the instance, and that group reaches no file through the one bind.
 25. **Lifetime and rotation.** A pair has no expiry: it is valid while it is pinned, as
     a signer key is valid while `trust.yaml` lists it (`00:415`). A date in a
     certificate would stop a single host at a time that no leader is there to move.
@@ -899,6 +912,20 @@ list against the code and the texts at `bbfd839` shows these facts:
     - The command forms of `plugin verify` and `plugin smoke` for remote code are the
       S2b parts of ADR-020 and ADR-061 (decision 39).
 
+    Note of 2026-11-28, with the owner's second answers of that date (decision 64): the
+    second row of the table, the row of `plugin verify`, no longer holds. The owner
+    answered question Q24 of the S2b part of ADR-061 with (a), and the row reads:
+
+    | Runner | Transport | Identity |
+    |---|---|---|
+    | `plugin verify`, against a pulled image | TCP with TLS, as on a server. `plugin verify` makes a throwaway home, and the function that install uses makes the kernel's pair, the instance's pair and the pin in it. It starts a container from the image by its digest as a unit, on a network of its own that is the network of ADR-047 decision 32, with the instance's directory bound into it as a unit binds it. The runner is a second container of the run on that network, whose first process is the binary that runs the suites. It dials the unit name on port 7443, as a kernel container does, with the throwaway kernel pair and the throwaway pin, which reach it through its one bind, the run directory. No process of the host dials the container, and no port is published | The pairs of the throwaway home, which serve that one run and are deleted with it. Neither the kernel's pair of a site nor the pin of an installed instance is used |
+
+    The runners are still four, and each still uses one of the two forms of decision
+    23: `plugin check` and the fixture the Unix form, and the three other rows the TLS
+    form. The three other rows and the three bullets stand. In the second bullet, "The
+    Unix form" is now the form of the first row alone. Decision 64 says which dial the
+    row uses and what it leaves to other ADRs.
+
 ### The dial of the proxy and the lists of plugin vet
 
 28. **Two dial functions, and no listener in a plugin.**
@@ -994,7 +1021,15 @@ list against the code and the texts at `bbfd839` shows these facts:
       sessions and calls (R2-SIZE), so by itself it does not keep the two units for
       sessions. `serve()` counts the calls itself and refuses the call that would be
       number N+1, where N is the number of calls it serves at once. The pool and the
-      transport's limit stay at N+2.
+      transport's limit stay at N+2. Note of 2026-11-28, with the owner's second
+      answers of that date (decision 61): the two units are kept against calls that
+      run, cancelled or not. They are not kept against calls that are being refused: a
+      call that the count refuses holds one unit of the transport and one thread of
+      the pool until its handler has aborted (L-BURST-RECONNECT). A reconnect that
+      arrives then may be refused with `RESOURCE_EXHAUSTED` at the transport's limit.
+      That is a dial that got no session, and the proxy dials again inside the
+      reconnect budget of decision 18. The sizes stand, and `serve()` gains no code
+      beyond the count.
     - A call that finds no free thread is refused with `RESOURCE_EXHAUSTED`. The
       transport makes that refusal before any code of the SDK runs, so it may carry no
       `aiops-reason`, and the kernel acts on the code alone (decision 10). That
@@ -1021,7 +1056,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       replaces the activation's config with it, merges nothing and calls
       `config_updated(config)`; the method has no argument `paths`. The rest of the
       bullet stands. That `paths` leaves the message and the method is question Q24
-      of the section "Runs after the answers of 2026-11-28", which is open.
+      of the section "Runs after the answers of 2026-11-28", which is open. Note of
+      2026-11-28, with the owner's second answers of that date (decision 63): the
+      owner answered Q24 with (a). The field leaves the message, the method is
+      `config_updated(config)`, and the question is closed.
     - `sdk/remotehost` applies `UpdateConfig` through the hand-off that the plugin's own
       `Define` has, so the plugin's `Volatile` fields read the new values (ADR-063
       decision 49; ADR-034, G13). A plugin whose kept manifest marks no path volatile
@@ -1227,6 +1265,20 @@ list against the code and the texts at `bbfd839` shows these facts:
     the case on the instance's user are those of decision 57. In the case on a volatile
     change, `config_updated` is given the committed config, whole (decision 59).
 
+    Note of 2026-11-28, with the owner's second answers of that date: one case is
+    replaced and one is added (decisions 61 and 64). The first half of the case "`plugin
+    verify` on a pulled image over the Unix socket, with no network in the container"
+    no longer holds, and reads: `plugin verify` on a pulled image, with the container
+    started as a unit on the network of ADR-047 decision 32 and the runner as a second
+    container on that network. The handshake completes over mutual TLS on the pairs of
+    a throwaway home. A runner that holds another pin, and one that holds another pair,
+    is refused. The instance has no route out, and a process of the host does not reach
+    it. No file of a site's home is read or written, and the throwaway home, both
+    containers and the network are gone afterwards. The second half of the case, on
+    `plugin smoke` and the T3 boot, stands. Added: a reconnect whose `Hello` or
+    `Session` is answered `RESOURCE_EXHAUSTED` with no reason is dialled again, the
+    proxy does not fail, and the session is back inside the budget (decision 61).
+
 ### What was not run, and what this ADR depends on
 
 38. **Three things this ADR writes were not run.** Each is run before the code that
@@ -1267,6 +1319,14 @@ list against the code and the texts at `bbfd839` shows these facts:
     | ADR-048, its S2b part | How a Python config type marks a field volatile, and the other Python parts of the manifest | Group 4 |
     | ADR-054, its S2b part | Whether the import boundary refuses an import of `sdk/remotehost` by an in-process plugin; the register entries of the Python packages | Groups 1 and 4 |
     | ADR-034, with question Q10 (b) only | The re-check that a provider asks for | Group 2 |
+
+    Note of 2026-11-28, with the owner's second answers of that date (decision 64): the
+    row of ADR-020 no longer names the Unix socket. It reads: `plugin verify` against a
+    pulled image, on the channel of the row of `plugin verify` in the note of that date
+    at decision 27, a connection that is mutually authenticated with key pairs made
+    for that run, which is the second of the two channels that ADR-020 decision 34
+    admits. The row of ADR-061 stands, and its forms of `plugin verify` are those of
+    its decision 65 as the record of the same answer revises it.
 
 ## Consequences
 
@@ -1788,7 +1848,10 @@ answers of 2026-11-28" records the answers as decisions 54 to 60, and each of de
     that mapping. Note of 2026-11-28: the owner's answer to question Q18 revises this
     decision to ADR-047 decision 43 (decision 57). The directory is of mode 0755, its
     three files are of mode 0644, and the unit gives the instance the user
-    `65532:65532` and no group of the host.
+    `65532:65532` and no group of the host. Note of 2026-11-28, with the owner's second
+    answers of that date (decision 62): the last words read "and names no group of the
+    host". A runtime that keeps the user adds the site user's group to the process of
+    the instance, and that group reaches no file through the one bind.
 
 45. **The dial rule gains two named entries** (Q6 (a)). When plugin vet refuses a dial
     outside `dialer`, `aiops/remote` may call the TLS dial of decision 28 and
@@ -2235,6 +2298,10 @@ Note of 2026-11-28: the owner answered questions Q17 and Q18 of the S2b part of 
 on that date. The section "Owner answers of 2026-11-28" says where the row of decision
 27 and the two other points of this paragraph stand.
 
+Note of 2026-11-28, with the owner's second answers of that date: the three points of
+the paragraph are answered, and the section "Second owner answers of 2026-11-28" says
+where each is recorded. The row of decision 27 is revised by decision 64.
+
 ### Edits made with this record, and left
 
 Made: the status of this ADR; a note at decision 38 that points here; and this section.
@@ -2304,7 +2371,14 @@ of the same date on the S2b parts of ADR-047 and ADR-061, and until then its sta
     calls, and the two units are kept against calls that run. They are not kept
     against calls that are being refused (row L-BURST-RECONNECT of the section "Runs
     after the answers of 2026-11-28"), so the sentence on the two units is question Q22
-    of that section, and this decision is not revised until the owner answers.
+    of that section, and this decision is not revised until the owner answers. Note of
+    2026-11-28, with the owner's second answers of that date (decision 61): the owner
+    answered Q22 with (a). This decision stands, and the sentence "The two units more
+    are then kept for sessions: the `Session` stream and a reconnect that overlaps it"
+    reads: the two units more are kept, against calls that run, for the `Session`
+    stream and a reconnect that overlaps it. A reconnect that meets calls being
+    refused may get `RESOURCE_EXHAUSTED`, which is a dial that got no session, and the
+    proxy dials again inside the reconnect budget of decision 18.
 
 57. **The directory of an instance has the modes of ADR-047 decision 43** (Q18 (a),
     which is also question Q15 of the S2b part of ADR-047). ADR-047 decision 43 holds,
@@ -2335,6 +2409,11 @@ of the same date on the S2b parts of ADR-047 and ADR-061, and until then its sta
       with `--userns=keep-id`, where the runtime adds the site user's group to the
       instance. They are question Q23 of the section "Runs after the answers of
       2026-11-28", and they stand as written until the owner answers.
+    - Note of 2026-11-28, with the owner's second answers of that date (decision 62):
+      the owner answered Q23 with (a). The words "third-party code holds no group of
+      the host" of the first bullet read "the unit names no group of the host". A
+      runtime that keeps the user adds the site user's group to the process of the
+      instance, and that group reaches no file through the one bind.
 
 58. **Both rows of the third run that were not run are run before acceptance** (Q19
     (a)). Decision 53 stands as answered. R3-PODMAN, rootless Podman with
@@ -2367,7 +2446,10 @@ of the same date on the S2b parts of ADR-047 and ADR-061, and until then its sta
       leaves (ADR-034, G13 points 13 and 16), so the proxy would compute a hint that
       nothing reads. Note of 2026-11-28: the option left this choice to the revision,
       and the record made it. It is put to the owner as question Q24 of the section
-      "Runs after the answers of 2026-11-28"; until the answer the field leaves.
+      "Runs after the answers of 2026-11-28"; until the answer the field leaves. Note
+      of 2026-11-28, with the owner's second answers of that date (decision 63): the
+      owner answered Q24 with (a). The field leaves, and no line of this decision
+      changes.
     - Decision 16: the message no longer carries what the loader's event carries, and
       the instance merges nothing. The bound of 2 s stands, and so does what follows a
       `ConfigUpdated` with an error or none inside it: the kernel sends `Bye`, the
@@ -2430,6 +2512,11 @@ container, so the answer cannot be built as worded. The point is back with the o
 question Q24 of that part, and nothing is revised: the row of decision 27, its case in
 decision 37 and the row of ADR-020 in decision 39 stand.
 
+Note of 2026-11-28, with the owner's second answers of that date: the owner answered
+that question with (a), a runner that is a second container on the unit's network.
+Decision 64 records the answer for this ADR, and the row of decision 27, its case in
+decision 37 and the row of ADR-020 in decision 39 each gain a note of that date.
+
 Left to later commits, each named:
 
 - the record of R3-PODMAN and R3-SELINUX, by a dated note in this ADR (decision 58);
@@ -2464,6 +2551,11 @@ note at its decision 29 and `plugin enable` in the row of the table of its decis
 28; that part is proposed and not accepted. The third item is left. The ADR is not
 accepted by that section, which says what it waits for.
 
+Note of 2026-11-28, with the owner's second answers of that date: the second item is
+made by decision 64. The fifth and the sixth are answered, each with (a), and recorded
+in the S2b parts of ADR-061 and ADR-047. The third is still left, to the commit that
+the status names.
+
 ## Runs after the answers of 2026-11-28
 
 Note of 2026-11-28. Two throwaway runs were made on that date, after the owner's answers
@@ -2493,6 +2585,10 @@ holds N calls. Four points keep the ADR open, and each is the owner's (decision 
 - the row of `plugin verify` in decision 27. The condition of ADR-061 decision 67 was
   run and is not met on the network of a unit, so the point is back with the owner as
   question Q24 of the S2b part of ADR-061, and nothing is revised here.
+
+Note of 2026-11-28, with the owner's second answers of that date: the owner answered
+the four points, each with (a). The section "Second owner answers of 2026-11-28"
+records them as decisions 61 to 64, and no row of this section changes.
 
 ### The machine, the versions and the stand-ins
 
@@ -2715,6 +2811,7 @@ second, and over 90% under one sender in a tight loop.
   the SDK runs, with a queue that has no bound; (c) does not hold; (d) adds a rule
   where (a) needs none. No message changes under any option. Blocks: `serve()`, in
   group 4.
+- **Answered 2026-11-28, in the second answers of that date: (a)**, decision 61.
 
 **Q23. What do the words "no group of the host" mean under a rootless runtime that
 keeps the user?** This is also question Q22 of the S2b part of ADR-047, and one answer
@@ -2740,6 +2837,7 @@ one bind, and no other path of the home has a mode with group bits.
   the home but its one directory, and the runs show that under this mapping too. (b)
   refuses a mapping that ADR-047 decision 14 names as one that qualifies, for a group
   that opens no file. Blocks: the unit templates and `plugin start`, in group 3.
+- **Answered 2026-11-28, in the second answers of that date: (a)**, decision 62.
 
 **Q24. Does the field `paths` of `UpdateConfig` leave?** This is not a result of a run.
 Option (a) of question Q20, which the owner chose, left one point to the revision: "the
@@ -2759,6 +2857,7 @@ choice was made by the record and not by the owner, so it is put here.
   for a field that nothing has to read. Nothing of major 0 is published, and a field
   can be added later inside the major if a consumer needs it. Blocks: the update
   message, in group 2.
+- **Answered 2026-11-28, in the second answers of that date: (a)**, decision 63.
 
 ### Edits made with this record, and left
 
@@ -2785,3 +2884,200 @@ section "Owner answers of 2026-11-28", which the S2b part of ADR-061 proposes as
 decision 70 and its questions Q20 and Q21; and the definition `sidecars` beyond
 `Endpoint` and `Report`, which is no item of that list: the S2b part of ADR-047 lists
 it as left in its own record of 2026-11-28.
+
+Note of 2026-11-28, with the owner's second answers of that date: the edits that this
+list leaves to the record of the answers to Q22 to Q24 and to question Q24 of the S2b
+part of ADR-061 are made, and the section below lists them. With Q24 (a), decision 59,
+its three notes and the note in ADR-034 keep their words. The lines that the section
+"Owner answers of 2026-11-27" leaves to the commit that sets this ADR accepted are
+still left to it.
+
+## Second owner answers of 2026-11-28
+
+Later on 2026-11-28 the project owner answered every point that the records of that
+date had left open, in this ADR and in the S2b parts of ADR-047 and ADR-061. These are
+the second answers of that date. The first are those of the section "Owner answers of
+2026-11-28", and a note that names "the second answers" means these. This section
+records the four that this ADR words: questions Q22 to Q24 of the section "Runs after
+the answers of 2026-11-28", each answered with (a), its recommended option, and
+question Q24 of the S2b part of ADR-061, answered with (a), its recommended option,
+which the row of `plugin verify` in decision 27 follows. Each decision below names the
+question it answers. Text of an earlier record is not rewritten: a decision that an
+answer revises keeps its words and gains a note of 2026-11-28 that names the decision
+here, and where the two differ the decision here holds. This record does not set the
+ADR accepted.
+
+61. **The two units are kept against calls that run, and a reconnect that is refused
+    is a dial that got no session** (Q22 (a)). Decision 56 stands: `serve()` counts the
+    calls itself, the pool and the transport's limit stay at N+2, and `serve()` gains
+    no code beyond the count. Its sentence "The two units more are then kept for
+    sessions" is reworded.
+    - The two units more are kept against calls that run. With N calls in flight,
+      cancelled or not, the `Session` stream and a reconnect that overlaps it are
+      accepted (L-OVERLAP, L-CANCEL).
+    - They are not kept against calls that are being refused. A call that the count
+      refuses holds one unit of the transport until its handler has aborted, so the
+      `Hello` or the `Session` of a reconnect that arrives then may be refused by the
+      transport with `RESOURCE_EXHAUSTED` (L-BURST-RECONNECT).
+    - That refusal is a dial that got no session, and no denial. The proxy does not
+      fail: it stays ACTIVE with its contributions unavailable and dials again with
+      the waits of decision 18, inside the reconnect budget, which still ends 30 s
+      after the loss. No session was opened, so none is lost, and the count of
+      decision 18 that ends in `flapping` does not move.
+    - The refusal carries no `aiops-reason`. A bound of decision 19 that ends a session
+      carries the reason `bound` (decision 10) and still fails the proxy at once, as
+      the last bullet of decision 18 has it.
+    - The option names two edits, and both are made by a note: the sentence of
+      decision 56, and the note at the third bullet of decision 31. Decision 37 gains
+      the case that ADR-063 decision 29 asks of the kernel side, by the note of this
+      date. That case is added by this record: the option names none.
+    - No message changes. Options (b), (c) and (d) are not chosen: `serve()` counts no
+      session, the sizes do not grow, and decision 18 gains no rule.
+
+62. **The unit names no group of the host** (Q23 (a), which is also question Q22 of
+    the S2b part of ADR-047). The words "third-party code holds no group of the host"
+    of decision 57 read "the unit names no group of the host".
+    - The unit names the pair `65532:65532` of ADR-047 decision 30, whose second number
+      is not the group of the site user. That is what `aiopsctl` renders, on every
+      runtime.
+    - A runtime that keeps the user adds the site user's group to the process of the
+      instance as a supplementary group, whatever user the unit names. Rootless Podman
+      with `--userns=keep-id` did so in the runs (R3-PODMAN-43, mapping 4;
+      R3-PODMAN-TARGETS). The cause was not read in the source of Podman.
+    - That group reaches no file through the one bind: the directory of the instance
+      is the one bind, and no other path of the home has a mode with group bits. What
+      decision 57 protects stands, that the instance reads its three files and nothing
+      else of the home.
+    - Options (b) and (c) are not chosen: `plugin start` refuses no instance for that
+      group, and a unit is not refused on a rootless runtime.
+    - Edits, each by a note: decision 57, and the notes of 2026-11-28 at decisions 24
+      and 44. ADR-047 decision 49 holds the same words, and the option has them
+      reworded there too. That edit is made by the record of the same answer in the
+      S2b part of ADR-047, and this record edits no line of ADR-047. ADR-047 decision
+      43 keeps its sentence.
+
+63. **The field `paths` of `UpdateConfig` leaves** (Q24 (a)). Decision 59 and the
+    notes of 2026-11-28 at decisions 8, 16 and 31 hold as they are written:
+    `UpdateConfig` carries `activation` and `config` alone, the instance replaces the
+    config of its activation with the committed config, and the method of the Python
+    SDK is `config_updated(config)`. The choice that the record of decision 59 made is
+    now the owner's.
+    - No line of a decision changes. The three notes that call the question open, at
+      decision 8, at the seventh bullet of decision 31 and in decision 59, each gain a
+      note that it is answered, and so does the note in the item of ADR-034 that names
+      question Q20.
+    - Option (b), the field as a hint, is not chosen. A field is added inside the
+      major, by an addition to this ADR, if a consumer needs one (decision 35).
+
+64. **`plugin verify` reaches the container as a unit, from a second container of the
+    run on the unit's network, over mutual TLS with throwaway pairs** (question Q24
+    (a) of the S2b part of ADR-061). The row of `plugin verify` in the table of
+    decision 27 is replaced, by the note of this date at that decision.
+    - **The container under check** is started as a unit, from the image by its
+      digest, on a network of its own that is the network of ADR-047 decision 32. It
+      gets what a unit gives an instance: the instance's directory of a throwaway home
+      bound read-only, `AIOPS_REMOTE_CREDENTIALS` naming it, and `AIOPS_REMOTE_LISTEN`
+      with a TCP address on port 7443. It listens in the TLS form of decision 23. The
+      Unix form is left to `plugin check` and the fixture, and no SDK gains a form or
+      an option.
+    - **The runner** is a second container of the run on that network. The binary that
+      runs the suites is its first process, and it dials the unit name on port 7443,
+      as a kernel container does (row VC-C of the S2b part of ADR-061). No process of
+      the host dials the container: on the network of a unit none reaches it (row
+      VC-A2). No port is published.
+    - **The identity** is the pairs of a throwaway home. The function that install
+      uses makes the kernel's pair, the instance's pair and the pin in it (decision
+      27), and the runner container holds the kernel's pair and the pin through its
+      one bind, the run directory. Both sides make the comparison of decision 21, so
+      a runner that holds another pin or another pair is refused, and only the
+      container that holds the instance's key of that run can answer the runner. The
+      pairs serve one run and are deleted with it, and neither the kernel's pair of a
+      site nor the pin of an installed instance is used. That is the second channel
+      of ADR-020 decision 34, "a connection that is mutually authenticated with a key
+      pair made for that run".
+    - **The dial** is the TLS dial of decision 28, the one dial function that the
+      kernel-side package exports (decision 60), given the unit name and port 7443 as
+      its endpoint, the throwaway kernel pair and the throwaway pin. It returns a
+      connection only after decision 21 has passed. No dial function is added.
+      `internal/remotesuite` keeps the Unix dial, for `plugin check` alone, and holds
+      no TLS dial of its own. ADR-061 decision 67 left to this revision which package
+      makes the dial. The record chooses nothing there: one implementation serves a
+      server and `plugin check`, and the dial of that package is the mutual-TLS dial
+      (ADR-063 decision 9, with its note of 2026-11-27), so a second TLS dial would be
+      a second implementation of decision 21. This is the dial of the check runner
+      with a throwaway pair, which decision 59 of that part lists as open. The binary
+      is no plugin, so the dial rule of plugin vet and the list of ADR-062 decision 14
+      are not touched (decision 60).
+    - **What this ADR does not word.** What the runner container gets beyond its
+      channel, the step names and the texts are ADR-061's, in its decision 65 as the
+      record of the same answer revises it. The words of ADR-044 decisions 33 and 38
+      and of ADR-020 decision 34 that the option names are revised by that record
+      too, and this record edits no line of the three ADRs.
+    - **The image of the runner container is not answered.** The answer names no image
+      that the runner runs from on the host of an operator, and the run used a
+      stand-in. The point is put to the owner by the record of the same answer in the
+      S2b part of ADR-061, with options and a recommendation. The row names no image
+      and does not change with that answer. `Verify` of remote code is not written
+      before the image is named, as the option has it.
+    - **What was run.** Row VC-C ran the channel once, on rootful Docker, with
+      stand-ins for `serve()` and for the suite binary and one call named `Hello`. It
+      was not run on Podman. The network of a unit on Podman is ADR-047's, and by the
+      owner's answer (b) to question Q23 of its S2b part a rendering of its decision 32
+      for Podman is found and run before that part is accepted. The case of decision
+      37, by the note of this date, proves the channel on the runtime of the exit.
+    - Edits, each by a note: the row in decision 27, the case in decision 37, and the
+      row of ADR-020 in decision 39. Options (b) to (e) are not chosen: the runner
+      does not join the network namespace of the instance, no relay is added, the
+      Unix socket is not used for `plugin verify`, and the network is not weakened.
+
+**The other answers of the set** are recorded in their own ADRs, and none edits a line
+of this ADR.
+
+- Questions Q20 and Q21 of the S2b part of ADR-061, each with (a): the command that
+  renews the kernel's pair is `plugin renew-kernel`, and where it could not restart a
+  unit it keeps the new pair, goes on and exits 1. Decisions 25 and 43 stand as
+  written. The cell of `00:413` gains the name with that record.
+- The attempt value of ADR-047 decision 53, with (a), and its question Q19, with (a):
+  a line of the endpoint table holds an attempt value of 32 lower-case hexadecimal
+  digits, and `sidecars-static` reads the table at each availability check and at each
+  `Endpoint(name)`. Decisions 18 and 42 stand as written.
+- Questions Q20 and Q21 of the S2b part of ADR-047, each with (a), on the SELinux
+  label of the instance's directory and of the bind of the home. The modes and the
+  guard of decision 57 stand.
+- Question Q23 of the S2b part of ADR-047, with (b): units on Podman stay in S2b, and
+  the rendering of its decision 32 for Podman is found and run before that part is
+  accepted. The rows R3-PODMAN of this ADR stand as recorded.
+- Questions Q22 and Q23 of the S2b part of ADR-061, each with (a), on `plugin smoke`.
+  The row of `plugin smoke` in decision 27 stands.
+
+**Edits made with this record.** In this ADR: the status; the mark at each of Q22 to
+Q24; notes of 2026-11-28 that name the second answers, at decisions 8, 24, 27, 31, 37,
+39, 44, 56, 57 and 59, after the paragraph "Also open", after the paragraph on the row
+of `plugin verify` and after the list "Left to later commits" of the section "Owner
+answers of 2026-11-28", and at the head and at the end of the section "Runs after the
+answers of 2026-11-28"; and this section. In ADR-034: a note in the item that names
+question Q20, that Q24 is answered. Two lines that state where this ADR stands are
+brought to this record: its row in the ADR table of `08` §3, reworded in place with no
+line added or removed, and the sentence on it in the list of amendments at the head of
+the plugin record. Its row in `00` §9 stays as it is (decision 53). No line of ADR-020,
+ADR-044, ADR-047 or ADR-061 is edited.
+
+Left, each named:
+
+- the commit that sets this ADR accepted: the status, and every line that the section
+  "Owner answers of 2026-11-27" leaves to it. It follows the reading of this record
+  against the records of the same answers in the S2b parts of ADR-047 and ADR-061;
+- in ADR-047 decision 49, the words of decision 62, with the record of the same answer
+  in that ADR;
+- in ADR-061 decision 65, ADR-044 decisions 33 and 38 and ADR-020 decision 34, the
+  words that question Q24 (a) of the S2b part of ADR-061 names, with the record of
+  that answer;
+- the image of the runner container of `plugin verify`, which is with the owner
+  (decision 64);
+- the definition `sidecars` beyond `Endpoint` and `Report`, which the S2b part of
+  ADR-047 lists as left.
+
+Not edited. The rows and the readings of the sections "Runs of decision 38, recorded
+2026-11-27" and "Runs after the answers of 2026-11-28" stand as records of what was
+run. Questions Q22 to Q24 keep their text, with each marked answered. An option that
+the owner did not choose edits nothing.
