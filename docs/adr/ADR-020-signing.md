@@ -1527,6 +1527,22 @@ What the code holds at `bbfd839`:
 
       The flags, the step names and the texts are the S2b part of ADR-061 (ADR-063
       decision 34).
+
+      Note of 2026-11-28, the second set of answers of that date. The owner answered
+      question Q24 of the S2b part of ADR-061 with (a), its decision 76. Of the two
+      channels that the first point admits, `plugin verify` uses the second: a
+      connection that is mutually authenticated with a key pair made for that run.
+      The check runner is then two parts of one run: the `aiopsctl` process, and a
+      second container that it starts, whose first process is the suite binary and
+      which dials the container of the image. The words of the third point, "its
+      network holds that container alone", are read: its network holds that container
+      and the container of the runner, which the same run starts and removes, and
+      nothing else. The other points hold as written. No listener is published on a
+      port of the host. The key pair of the run is outside every home, and its kernel
+      side is bound into the runner container and into no other. The fourth point
+      holds through the pin that the runner compares (ADR-041 decision 21). Under
+      "What it leaves", the run removes the runner container as well. The image that
+      the runner container runs from is question Q25 of that part, which is open.
     - **It passes** only when the suites pass and what ran is what the attestation
       names: the definitions, their versions, the suite revisions and the halves, the
       rule that holds `plugin verify` of in-process code (ADR-060 decision 46, second
@@ -2116,6 +2132,14 @@ rule "with question Q14 (b)" or "as question Q18 decides", the decision here set
        reading lands after that run: the run comes before the code of the fence is
        written, its result is added to that passage with the runtime and its version,
        and a claim that the run contradicts is corrected first. It edits no line.
+       Note of 2026-11-28, the second set of answers of that date: of the two
+       channels the reading names, `plugin verify` uses the connection that is
+       mutually authenticated with a key pair made for that run, and the check runner
+       dials from a second container of the run on the network of the container (the
+       note of the same set at decision 34; ADR-061 decision 76). Rows VC-A2 and VC-C
+       of the run that ADR-061 records under "Run of the condition of decision 67"
+       are a first run of the claims on one engine, with stand-ins. They do not take
+       the place of the run that this reading waits for.
     4. **Which id the `signed` clause reads.** The clause reads the row's plugin id,
        which is the artifact's own, and never passes a row because its proxy code is
        `aiops/remote` (decision 35). A remote row under `aiops/` is first-party for the

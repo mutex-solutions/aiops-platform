@@ -1243,6 +1243,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       2026-11-28 (decision 60): the table names those writers, `plugin start` after a
       revocation and `plugin renew-kernel`, as the owner's answers on ADR-041 and on
       the S2b part of ADR-061 have them.
+    - Note of 2026-11-28, the second set of answers of that date (ADR-041 decision 43;
+      decisions 70, 72 and 73 of the S2b part of ADR-061, which the owner accepted with
+      the answers (a) to questions Q20 and Q21 of that part). `aiopsctl plugin
+      renew-kernel` is a writer of two rows of the table. It replaces the key pair and
+      the certificate in `remote/kernel/`, and it writes the new certificate of the
+      kernel as `kernel.pem` into `remote/instances/<plugin id>/` of every installed
+      remote plugin. It writes them through the operations library, under `write.lock`
+      and with the snapshot, as the third bullet has every writer do, and it writes
+      no pin, no pair of an instance, no line of the endpoint table and no unit file.
     - The kernel's private key is in `remote/kernel/` and nowhere else, and
       `remote/instances/<plugin id>/` holds no private key but that instance's, so the
       kernel's key is in no file that a unit gives an instance (ADR-063 decision 23).
@@ -1332,6 +1341,10 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       made by hand or carried over from S1 with a wider mode is thereby closed before
       a key is written into it or read from it. The bind does not need those
       directories open: the container sees the bound directory at its own path.
+    - Note of 2026-11-28, the second set of answers of that date (decisions 70 and 72
+      of the S2b part of ADR-061): `aiopsctl plugin renew-kernel` makes the check of
+      the bullet above as install of remote code and `plugin start` make it, before
+      it writes a key under those directories.
 
 31. **The unit files, and the image a unit names.**
     - **The unit name** is formed from the role name of the container, `remote-plugin`

@@ -490,7 +490,7 @@
     All of it arrives with the next minor of the definition and a raised suite revision
     (decision 46); until that minor merges, `sdk/def/operations/v0` holds none of it. A
     line that an addition cites, as `08:1293` or `ADR-063:401-403`, is a line at
-    `bbfd839`, the commit that the S2b part cites.
+    `bbfd839`, the commit that the S2b part cites. Note of 2026-11-28: see decision 77.
 
 17. **Rules every provider keeps.** `08:369` reads, as plugin record §12 does: "Every
     operation is a submission to the reload queue, is audited and emits
@@ -724,7 +724,7 @@
     read the home, through the snapshot and the renames, to the removal of the snapshot.
     It releases the lock before the container runtime pulls or starts anything, since a
     pull of an image has no bound. `Disable` and `Remove` stop a unit after they release
-    the lock (decision 49).
+    the lock (decision 49). Note of 2026-11-28: for `RenewKernel`, see decision 77.
     - It is the operating system's exclusive advisory lock on that open file, `flock(2)`
       on Linux and macOS through the standard library's `syscall` package, so the system
       releases it when the holder exits and a crash leaves no stale lock. A holder holds
@@ -993,7 +993,7 @@
     | Row | Commands at S2a | Source |
     |---|---|---|
     | `command-profile` | `profile render`, `profile verify`, `profile init <p>`, and with question Q9 (a) `profile sanitize [<p>]` | `00:137`; `08:72` row 30, `:366`; ADR-060 decision 27; dsh §3.4 |
-    | `command-plugin` | `plugin new`, `check`, `smoke`, `pack`, `sign`, `push`, `inspect`, `verify`, `gate --against`, `install`, `enable`, `disable`, `remove`; from S2b `start` | `00:137`; `07:1565`, `:1578`; `08:373`-`375`; ADR-060 decisions 23 and 47; decision 45 |
+    | `command-plugin` | `plugin new`, `check`, `smoke`, `pack`, `sign`, `push`, `inspect`, `verify`, `gate --against`, `install`, `enable`, `disable`, `remove`; from S2b `start`; from 2026-11-28 `renew-kernel` (decision 77, which also holds the rows of the CLI spec that change) | `00:137`; `07:1565`, `:1578`; `08:373`-`375`; ADR-060 decisions 23 and 47; decision 45 |
     | `command-trust` | `trust add` | `07:1861`; ADR-020 decision 6 |
     | `command-dist` | `dist build`, `dist sign`, `dist use` | `08:402`; `07:1852`, `:1869` |
     | `command-key` | `key generate <prefix>`, which writes `<prefix>.key` and `<prefix>.pub` in the format of ADR-020 decision 4 | ADR-020 decision 21, which leaves the name to the CLI spec (`00:137`) |
@@ -1678,6 +1678,14 @@ otherwise, the decision here holds.
   where each point stands. ADR-041 is still not accepted: it waits for the owner on
   its questions Q22 to Q24 and on Q24 here. The S2b part of ADR-047 is still proposed:
   it waits for the owner on its questions Q19 to Q23.
+  Note of 2026-11-28, the second set of answers of that date: the owner answered Q20
+  to Q24, each with (a), and the section "Owner answers of 2026-11-28, the second set"
+  records the answers as decisions 72 to 76. Decisions 70 and 71 are accepted. One
+  point then waits for the owner in this part: question Q25 of that section, the image
+  that the runner container of `plugin verify` runs from, on which `Verify` of remote
+  code waits. The status line of the part is not edited (decision 69). The owner
+  answered the questions of ADR-041 and of the S2b part of ADR-047 in the same set,
+  and each of the two records its answers and says where it stands.
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
@@ -1971,6 +1979,54 @@ such runs can be made; none was made for this text.
         of the three refusals of a network, which the seventh row of the table leaves
         to that part and that part leaves here (ADR-047 decision 36), and the line
         that the command prints while it waits.
+    - Note of 2026-11-28, the second set of answers of that date. It fixes the two
+      points that the note above left, gives the count of commands after decision 72,
+      and lists what is still not fixed.
+      - **The words of the three refusals of a network.** ADR-047 decisions 36 and 50
+        say what is refused and when, and leave the text here. Each refusal exits 1,
+        is in the form of the fourth row of the table, and names the network, the
+        point and what the run did:
+
+        ```text
+        a network named <unit name> exists and is not the network of the unit of <id> of <home>: it is not internal: <what the run did>
+        a network named <unit name> exists and is not the network of the unit of <id> of <home>: the host holds the address <address> in it: <what the run did>
+        a network named <unit name> exists and is not the network of the unit of <id> of <home>: <container name> is a member and is neither the instance nor the kernel container of <home>: <what the run did>
+        ```
+
+        `<what the run did>` is `nothing was started`, where the run started nothing,
+        which is every refusal on a network that was read before the fragment ran
+        (ADR-047 decision 50), and `the instance that this run started was stopped`
+        otherwise (ADR-047 decision 36). No line is printed for the kernel container
+        after a refusal. The text holds no command to run: `plugin start` trusts no
+        object of the runtime by its name (ADR-047 decision 36), so it names no
+        network for the operator to remove. With these three the seventh row of the
+        table is closed for the network.
+      - **The line of the wait.** After an attach that takes the kernel container out
+        of the no-network mode, the command prints one line on stderr when the wait
+        begins, through the writer of progress lines (decision 16), after the line of
+        the instance:
+
+        ```text
+        waiting 5 s after the first attach of the kernel container <name>: its resolver reads the new network within that time
+        ```
+
+        The figure is the bound of ADR-047 decision 51 as the code holds it. The line
+        `kernel container <name>: attached` follows when the wait ends, so the lines
+        of the output keep their order. A later attach prints no such line. `Started`
+        gains no field for the wait.
+      - **Fifteen commands.** With decision 72 the row registers fifteen commands,
+        and the sentence at the head of this decision is read with it.
+      - **Not fixed yet,** and due by a dated note here before `Start` merges: the
+        words of the other refusals that ADR-047 leaves to this part, which are a uid
+        of the instance that the host sees as 0 or as the site user's (ADR-047
+        decision 30), two running containers that bind the `run/` of one home
+        (ADR-047 decision 33), and a point that the runtime does not report (ADR-047
+        decision 36); where in the order above `aiopsctl` labels the directory of the
+        instance on a host with SELinux, which the owner's answer of this set to
+        question Q20 of the S2b part of ADR-047 has it do at every `plugin start`,
+        and what it prints for it; and what the rendering of ADR-047 decision 32 for
+        Podman, which the answer to question Q23 of that part has found and run
+        before that part is accepted, changes in the words above.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
     the version that `main` holds when the change merges, with `compatibleFrom: "0.1"`
@@ -2085,6 +2141,18 @@ such runs can be made; none was made for this text.
 
     The fake passes the suite. The cases that need the files or a container runtime
     are T1 tests of `plugins/operations` and steps of the exit (decision 58).
+
+    Note of 2026-11-28, the second set of answers of that date (decisions 72 to 75).
+    The minor of this decision, or the minor after it where this one has merged, also
+    carries what decisions 70 and 71 add: the method `RenewKernel` with
+    `RenewKernelRequest` and `Renewed`, the error `ErrNotRestarted`, the fingerprint of
+    the kernel's certificate in `Home.Remote`, and the field `Repository` in the
+    request of `Smoke`. The sentence above, "`Smoke` and `Verify` keep their requests
+    and results", is read with that field: the request of `Smoke` gains it, and its
+    result does not change. The method table gains the row of `RenewKernel` as
+    decision 70 writes it, and the row of `Smoke` gains `[--repository <repository>]`
+    in its command and no toolbox part. The suite revision of that minor gains the
+    cases of decisions 70 and 71. `operations` then holds twenty-five methods.
 
 47. **The container runtime is reached through `Tools`, and only there.** At `bbfd839`
     the one place where `aiopsctl` runs a container runtime is the builder, a part of
@@ -2532,6 +2600,19 @@ such runs can be made; none was made for this text.
     - What the `suites` step compares with the attestation, and whether the attestation
       names the runtimes its suites ran in, is the S2b part of ADR-020
       (`ADR-063:842-844`).
+    - Note of 2026-11-28, the second set of answers of that date (decision 76, the
+      owner's answer (a) to question Q24). The bullet "The container" leaves how the
+      runner reaches the container to question Q15, and the step `suites` passes when
+      "the container started, the handshake passed". Both are read with decision 76.
+      `Unit` starts the container as the unit of a throwaway home, on the network of
+      ADR-047 decision 32. `Suite` starts the runner as a second container of the run
+      on that network, and the runner dials the unit name on port 7443 over mutual
+      TLS with the throwaway kernel pair. The step reports from the exit code of the
+      runner container and from the report in the run directory. Both containers, the
+      network, the throwaway home and the run directory are removed when the command
+      returns. The toolbox parts of `Verify` stay `Unit` and `Suite` (decision 46).
+      The image that the runner container runs from is question Q25, and `Verify` of
+      remote code does not merge before its answer is recorded.
 
 55. **`plugin smoke <dir> --against <release>` of remote code attaches the plugin's
     image to the released image** (`07:1583`). The points that `07:1583` leaves open for
@@ -2587,6 +2668,16 @@ such runs can be made; none was made for this text.
       made, and writes no home of the site and nothing beside the plugin, as at S2a
       (`sdk/def/operations/v0/operations.go:484`). `Smoke` keeps its request and its
       result (decision 16).
+    - Note of 2026-11-28, the second set of answers of that date (decisions 71, 74 and
+      75). The form gains `[--repository <repository>]`, required where the manifest
+      lists `remote` and not read for a manifest that lists `inproc` alone. A push to
+      that repository follows step 1, and step 2 installs the spec by digest that the
+      push answered. Steps 3 to 6 stand. Under "What it leaves", the sentence "writes
+      no home of the site and nothing beside the plugin" gains the repository that
+      the author named: smoke leaves there what it pushed and says so (decision 75).
+      On the host it still leaves nothing. "`Smoke` keeps its request and its result"
+      is read with the field `Repository`, which its request gains; its result does
+      not change.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
@@ -2672,6 +2763,20 @@ such runs can be made; none was made for this text.
     | C2 | `plugin enable` before `plugin start`: refusal 3 of decision 52, with its text |
     | C3 | `plugin start` (decisions 45 to 47), with the assumptions of decision 45, then `plugin enable` with the final result `passed` |
     | D2 | `plugin enable` of a started instance that offers another major: refusal 5 of decision 52, with the check and both lists |
+
+    Note of 2026-11-28, the second set of answers of that date: the tests of decisions
+    70 and 71 join the list above as those decisions write them, under the same rules.
+    For decision 70: the T1 tests of `plugins/operations` on the files; the two cases
+    of the job that holds a container runtime; and the help golden of `plugin
+    renew-kernel`, its cases in `fixtures/commands/` and its exit codes, with exit 1
+    and an error that matches `ErrNotRestarted` where a unit that ran was not
+    restarted (decision 73). For decision 71: the help golden of `plugin smoke`; the
+    two usage errors, with nothing pushed; the smoke case of ADR-063 decision 28 with
+    a repository of the exit's registry; and, in that case, that the line of decision
+    75 holds the spec that was installed. The words of the three refusals of a
+    network and the line of the wait, which the note of the same set at decision 45
+    fixes, are held by the cases of the refusals of `plugin start` (ADR-047 decision
+    41) and by a case of the first attach.
 
 #### What the S2b part takes from the other parts, and what it does not settle
 
@@ -3192,6 +3297,17 @@ the same date, and each is recorded in its own ADR.
     the condition of decision 67, recorded 2026-11-28"). The work stops on the point,
     the owner is asked again as question Q24 of that section, and this decision,
     ADR-041 decision 27 and ADR-044 decision 38 stand as written until the answer.
+    Note of 2026-11-28, the second set of answers of that date: the owner answered Q24
+    with (a) (decision 76). This decision holds but for its dialler. The sentence "The
+    binary that runs the suites is the kernel side: it dials the address of the
+    container on that network with the throwaway kernel pair" is read so: the binary
+    that runs the suites is the kernel side and is the first process of a second
+    container of the run, which joins that network and dials the unit name on port
+    7443 with the throwaway kernel pair, as the kernel container does. The sentence of
+    the condition, "a process on the host reaches an address on an internal network of
+    the container runtime", no longer bears on the answer, since no process of the
+    host dials. Decision 76 says what the runner container gets. ADR-063 decisions 23
+    and 54 gain no note, as written above.
 
 66. **`plugin enable` of a remote row keeps its files and answers `not-running` while no
     process runs the profile** (Q16 (a)). The half "does not answer the handshake" of
@@ -3204,6 +3320,23 @@ the same date, and each is recorded in its own ADR.
     mismatch" (`08:477`; ADR-063 decision 66). `08:398`, `07:1870`, `02:326` and plugin
     record §11 gain "while a process runs the profile" for that half. `Enable` gains no
     toolbox part and makes no dial, and ADR-062 decision 27 gains no note.
+    Note of 2026-11-28, the second set of answers of that date. The owner's answer of
+    that set on the attempt value of a line of the endpoint table is (a), the form that
+    ADR-047 decision 53 proposes, and that part records it. That decision leaves to
+    this part whether `plugin enable` writes the value while no process runs the
+    profile. It does. `Enable` of a remote row replaces the
+    value in the line of the row's plugin in its write phase, under the lock and with
+    the other changes of the method, before it submits (ADR-041 decisions 18 and 42),
+    and it learns that no process runs the profile only from the submission (decision
+    17). The outcome `not-running` keeps the files, and the new value is kept with
+    them. `Enable` takes no branch on it and never reads the value. No process of
+    that profile exists then to hold a report, and a process of another profile of the
+    site that holds one against the old value dials once more at its next check, as
+    ADR-047 decision 53 says. Refusals 1 and 2 of decision 52 come before the snapshot
+    and write nothing, the value included, and a submission that is rolled back
+    restores the line with the other files. `Enable` is thereby a writer of the
+    endpoint table beside `plugin install` and `plugin start` (decision 60), its
+    toolbox part stays `Render`, and it still makes no dial.
 
 **Edits made with this record.** `00` is edited in the commit that records the answers
 (`08:999`), and that commit makes the edits that "Edits on acceptance of the S2b part"
@@ -3364,7 +3497,11 @@ revision of ADR-047 decision 29. The fourth has its answers, which the owner gav
 2026-11-28, and "Owner answers of 2026-11-28" names the dated note that decision 45
 still needs for them. Note of 2026-11-28, after the records and the runs of that date
 were read together: the third is made by decision 53 of the S2b part of ADR-047, which
-is still proposed, and the dated note at decision 45 is made.
+is still proposed, and the dated note at decision 45 is made. Note of 2026-11-28, the
+second set of answers of that date: decisions 70 and 71 are accepted (decisions 72 to
+75); the note of that set at decision 66 says that `plugin enable` writes the attempt
+value with no process on the profile too; and the note of that set at decision 45
+fixes the words of the three refusals of a network and the line of the wait.
 
 ### Owner answers of 2026-11-28
 
@@ -3415,6 +3552,14 @@ recorded in its own ADR. This record sets no text accepted and changes no status
       section "Run of the condition of decision 67, recorded 2026-11-28" holds the
       rows and puts the point to the owner as question Q24, with the two ways that
       Q17 names and two more that the run showed. Nothing is revised.
+    - Note of 2026-11-28, the second set of answers of that date: the owner answered
+      Q24 with (a), the runner as a second container of the run on the unit's network
+      (decision 76). The revisions that the second bullet above names are made with
+      the record of that answer, in the words of Q24 (a) and not in those of Q17 (a):
+      ADR-044 decisions 33 and 38 and ADR-020 decision 34 by dated notes, and the row
+      of ADR-041 decision 27 by the record of ADR-041. The first sentence of this
+      decision holds, and the dial with the throwaway kernel pair is the runner
+      container's.
 
 68. **The S2b part of ADR-047 carries the rule on when `sidecars-static` reads the
     endpoint table, in its decision 29** (Q18 (a)). The rule is the one of decision 60:
@@ -3691,6 +3836,8 @@ decision 65 words it. The text of Q17 (a) names two other ways, and the run adds
   ADR-063. (e) is not recommended. Blocks: `Verify` of remote code and its cases
   (`ADR-063:756-758`), the row of `plugin verify` in ADR-041 decision 27, and with it
   the acceptance of ADR-041.
+- **Answered 2026-11-28, the second set: (a)**, decision 76. The open point that the
+  option names, the image of the runner container, is question Q25.
 
 #### Edits made with this record, and left
 
@@ -3706,15 +3853,26 @@ has it, and, in the three other ADRs, the lines that the chosen option names. Le
 the section "Additions proposed 2026-11-28" below lists them: the answers to questions
 Q20 to Q23, on which decisions 70 and 71 wait.
 
+Note of 2026-11-28, the second set of answers of that date: both are made by the record
+of that set, the section "Owner answers of 2026-11-28, the second set". Decision 65 is
+read as decision 76 has it, ADR-044 and ADR-020 gain their dated notes, and the row of
+ADR-041 decision 27 is written by the record of ADR-041.
+
 ### Additions proposed 2026-11-28
 
-- Status: **proposed 2026-11-28, not accepted.** Decisions 70 and 71 are a proposal to
-  the owner and wait on questions Q20 to Q23 below. They are the two forms that the
-  section "Points for the owner after the records of 2026-11-27" names as missing: the
-  command that renews the kernel's pair (ADR-041 decision 43) and the form by which
-  `plugin smoke` of remote code names its repository (ADR-047 decision 42). The status
-  of the S2b part does not change with them (decision 69). No code that either governs
-  merges before the owner accepts it (ADR-063 decision 2).
+- Status: **accepted 2026-11-28 by the project owner**, with the second set of answers
+  of that date: (a) to each of questions Q20 to Q23 below, which the section "Owner
+  answers of 2026-11-28, the second set" records as decisions 72 to 75. Decisions 70
+  and 71 were proposed earlier on the same date and waited on those questions; the
+  word "Proposed" in their headings and the words "the recommended option" in their
+  text are of the proposal, and the text below stands as it was proposed. They are the
+  two forms that the section "Points for the owner after the records of 2026-11-27"
+  names as missing: the command that renews the kernel's pair (ADR-041 decision 43)
+  and the form by which `plugin smoke` of remote code names its repository (ADR-047
+  decision 42). The status of the S2b part does not change with them (decision 69). No
+  code that either governs merges before the owner accepts it (ADR-063 decision 2),
+  nor, from the acceptance, before the text that it rests on is accepted (decision
+  69).
 - What each blocks. Decision 70: the method and the command of the renewal, in group 3
   of ADR-063 decision 30. Decision 71: `Smoke` of remote code and its case in ADR-063
   decision 28.
@@ -3854,6 +4012,8 @@ Q20 to Q23, on which decisions 70 and 71 wait.
       reads and when. Of the container runtime and of the service manager the command
       assumes what decisions 45 and 48 assume, and nothing more.
     - **Licences.** The command runs no program that decision 57 does not list.
+    - Note of 2026-11-28, the second set of answers of that date: accepted, with the
+      owner's answers (a) to questions Q20 and Q21 (decisions 72 and 73).
 
 71. **Proposed: `plugin smoke` of remote code names its repository with the flag
     `--repository`.** ADR-047 decision 42 has remote code run from a registry only.
@@ -3924,6 +4084,8 @@ Q20 to Q23, on which decisions 70 and 71 wait.
       39 pulled an image by digest from the registry that the project pins, on the
       runtime of that run, and the push there was a script and not `plugin push`. The
       smoke case of ADR-063 decision 28 proves both on the runtime of the exit.
+    - Note of 2026-11-28, the second set of answers of that date: accepted, with the
+      owner's answers (a) to questions Q22 and Q23 (decisions 74 and 75).
 
 **What the additions ask of the other parts,** each by the revision of that part or by a
 dated note there, and none made with this proposal:
@@ -3939,6 +4101,14 @@ dated note there, and none made with this proposal:
 - ADR-063 decision 36: with question Q20 (a) `command-plugin` registers fifteen
   commands under the cap that was estimated for fourteen. The cap stands and stays an
   estimate.
+
+Note of 2026-11-28, the second set of answers of that date. Made with the record of that
+set, each by a dated note: the name of the command at ADR-041 decision 43; the command
+as a writer of two rows of the table of ADR-047 decision 28; and the renewal among the
+commands that check the closed directories, at ADR-047 decision 30. Not made, and left
+to the record of ADR-041: that an instance reads `kernel.pem` at its start, and the case
+of a dialler that holds the old kernel pair. ADR-063 decision 36 is not edited: the cap
+stands.
 
 **Edits on acceptance of the additions.** None is made with this proposal. The commit
 that records the owner's answers makes those that the chosen options name:
@@ -3959,6 +4129,11 @@ that records the owner's answers makes those that the chosen options name:
 - with Q21 (c), ADR-041 decision 43 and `00:413`, which have the command restart the
   units;
 - an option that the owner does not choose edits nothing.
+
+Note of 2026-11-28, the second set of answers of that date: the commit that records the
+answers makes these edits, and the section "Owner answers of 2026-11-28, the second set"
+lists each. The edits of decisions 16, 19 and 30 stand in decision 77, for the reason
+that it gives. Q21 (c) is not chosen, so its item edits nothing.
 
 #### Questions for the owner on the additions
 
@@ -3981,6 +4156,7 @@ the cell of `00:413`. No option keeps `00:137` as written.
   (c) adds a row and a group for one command. The cost of (a) is a fifteenth command
   under a cap that was estimated for fourteen (ADR-063 decision 36). Blocks: the
   command row, its help golden, and the edits of `00:137` and `00:413`.
+- **Answered 2026-11-28, the second set: (a)**, decision 72.
 
 **Q21. What does the command do with a unit that it could not restart?** ADR-041
 decision 43 has it restart "the units it finds running" and says nothing of a restart
@@ -4008,6 +4184,7 @@ site user (decision 48), or a check of `Start` refuses the unit once it is stopp
   written stays written, nothing is hidden behind exit 0, and the operator is given
   the one command that finishes the work. Blocks: the method, its error and its suite
   cases.
+- **Answered 2026-11-28, the second set: (a)**, decision 73.
 
 **Q22. How does the author name the repository of `plugin smoke`?** ADR-047 decision 42
 has the author name it and leaves the form here. No option edits a line of `00`. Each
@@ -4026,6 +4203,7 @@ of the form.
 - Recommended: (a). The author says exactly where the throwaway artifact lands, with
   the value that `plugin push` already takes, and the help shows it. Blocks: `Smoke` of
   remote code, the help golden of `plugin smoke` and the smoke case of the exit.
+- **Answered 2026-11-28, the second set: (a)**, decision 74.
 
 **Q23. What does smoke leave in the repository?** Decision 55 has smoke remove what it
 made. ADR-047 decision 42 has it push, and names no removal.
@@ -4046,3 +4224,414 @@ made. ADR-047 decision 42 has it push, and names no removal.
   `aiopsctl`, and what stays can be installed by no site. Its cost is said in the
   output: a repository that grows with each run until its owner clears it. Blocks:
   `Smoke` of remote code and the README of the remote templates.
+- **Answered 2026-11-28, the second set: (a)**, decision 75.
+
+### Owner answers of 2026-11-28, the second set
+
+The project owner answered a second time on 2026-11-28, after the records and the runs
+of that date. This section is named "the second set" to keep it apart from the section
+"Owner answers of 2026-11-28", which records the first answers of that date as
+decisions 67 to 69. In this set the owner answered questions Q20 to Q23 of the section
+"Additions proposed 2026-11-28" and question Q24 of the section "Run of the condition
+of decision 67, recorded 2026-11-28", each with (a), which is the recommended option of
+each. Decisions 70 and 71 are accepted with these answers. Each decision below names
+the question it answers, and decision 77 holds the edits of three decisions that are
+not written in place. One point of Q24 (a) is not answered and is question Q25 below.
+The owner answered questions Q22 to Q24 of ADR-041 and questions Q19 to Q23 of the S2b
+part of ADR-047 in the same set, and each is recorded in its own ADR. No status line of
+the S2b part changes (decision 69).
+
+72. **The command that renews the kernel's pair is `plugin renew-kernel`, the fifteenth
+    command of `command-plugin`** (Q20 (a)). Decision 70 is accepted with this answer
+    and with decision 73, as it is written: the form, the two phases, the lock, the
+    output, the refusals, the changes of the definition, the cases of the fake and of
+    the suite, the tests and the assumption.
+    - The name stands among the commands of P0 in `00:137` and in the cell of
+      `00:413`, and the acceptance is the owner's word for both edits.
+    - Options (b), `key renew-kernel`, and (c), a group `remote` with a sixth command
+      row, are not chosen. Decision 29 and the bundle `aiops-cli` gain no row.
+    - `command-plugin` then registers fifteen commands under the cap that ADR-063
+      decision 36 estimated for fourteen. The cap stands and stays an estimate, and a
+      growth past it needs the owner's word, as "Consequences of the S2b part" says.
+      `operations` holds twenty-five methods at the minor of decision 46.
+    - The assumption of decision 70 stays an assumption: that `sdk/remotehost` and
+      `serve()` read `kernel.pem` when the instance starts and not again while it
+      runs. ADR-041 fixes what each SDK reads and when.
+    - Decision 70 takes the files of the credentials and the function that makes a
+      pair from ADR-041, which is not accepted by this record. Its code does not merge
+      before that text is accepted, and it is corrected by a dated note first where
+      that text then differs (decision 69).
+
+73. **Where a unit could not be restarted, the new pair is kept, the command goes on
+    to the next unit, and it exits 1 after the last** (Q21 (a)). The method returns
+    `Renewed` and an error that matches `ErrNotRestarted`.
+    - The output names each such unit with its reason and the command to run, in the
+      line that decision 70 gives it: `not restarted <id>: <reason>: run "<command>"`.
+      The reason is the error of the runtime that did not stop the container, the
+      refusal of the service manager (decision 48), or the refusal of the check of
+      `Start` that met the unit once it was stopped.
+    - Where the container was not stopped, the command to run is the restart of the
+      target by the unit's name, `docker restart <unit name>` or `systemctl restart
+      <unit name>`, as decision 49 prints a stop: `plugin start` leaves an instance
+      that runs, so it would not make that instance read the new certificate. The
+      line then also says that the instance trusts the old certificate until that
+      restart.
+    - Where the container was stopped and not started, the command to run is `aiopsctl
+      plugin start <id>`, and the unit stays stopped until then.
+    - The lines of the units that were restarted or did not run are printed as well,
+      so the output lists every installed remote plugin id. The one line that the
+      `cli` row prints for a failed command (decision 10) follows them. Its words name
+      the home and that units were not restarted, and they are fixed with the code,
+      in a case of `fixtures/commands/`.
+    - A restart never undoes the renewal, as decision 70 says: the old key is in no
+      file of the home from the release of the lock.
+    - Option (b), which kept the snapshot and the lock through the restarts, is not
+      chosen, and decision 19 is not edited for it. Option (c), which restarted
+      nothing, is not chosen, and ADR-041 decision 43 and `00:413` keep "restarts the
+      units it finds running".
+
+74. **The author names the repository of `plugin smoke` with the flag `--repository
+    <repository>`** (Q22 (a)). It is required where the manifest lists `remote` and is
+    not read for a manifest that lists `inproc` alone, and its value is what `plugin
+    push` takes as its argument: the host of a registry and the path of a repository,
+    with no tag and no digest. Decision 71 is accepted with this answer and with
+    decision 75, as it is written: the form, the push after step 1 and the install of
+    the spec by digest, the credentials, the gate, the refusals, the field
+    `Repository`, the cases and the assumptions.
+    - Options (b), a flag `--registry <host>`, and (c), the variable
+      `AIOPS_SMOKE_REPOSITORY`, are not chosen.
+    - `07:1583`, the row `Smoke` of `07:1537` and plugin record §14 name the flag.
+    - The two assumptions of decision 71 stay assumptions, and the smoke case of
+      ADR-063 decision 28 proves both on the runtime of the exit.
+    - Decision 71 takes the push, the tag of the image and the image reference of a
+      unit from the S2b part of ADR-047, which is proposed. Its code waits as the
+      code of decision 70 does (decision 69).
+
+75. **Smoke leaves in the repository what it pushed, and says so** (Q23 (a)).
+    - On stderr, once the push has returned, smoke prints one line, whether it then
+      passes or not:
+
+      ```text
+      the artifact of this run stays in <repository>: oci://<repository>@sha256:<digest>
+      ```
+
+      The spec is the one by digest that the push answered and that step 2 installs.
+      Nothing is added to stdout, which keeps the rows (decisions 11 and 55).
+    - What stays is what the push put there: the image manifest with its tag and its
+      blobs, the artifact, and the signature of the throwaway key. That key is deleted
+      with the throwaway home and is in no `trust.yaml` of a site, and `allowUnsigned`
+      covers no remote artifact (ADR-020 decision 45), so no site installs it.
+    - On the host smoke still leaves nothing (decision 55).
+    - The README of each remote template tells the author to name a repository that
+      is kept for smoke. The sentence is written with the templates, in the file
+      `README.md` of the row "The rest" of decision 51.
+    - Options (b) and (c), a deletion through the registry, are not chosen. `aiopsctl`
+      gains no deletion in a registry.
+
+76. **The runner of `plugin verify` is a second container of the run, on the network
+    of the unit** (Q24 (a)). It dials the unit name on port 7443, as the kernel
+    container does. This is the way of row VC-C of the section "Run of the condition
+    of decision 67, recorded 2026-11-28".
+    - **What holds of decisions 65 and 67.** `plugin verify` makes a throwaway home,
+      renders the unit of the artifact into it with the renderer of install, and makes
+      a throwaway key pair for each side as install makes them. `Unit` starts the unit
+      on a network of its own, which is the network of ADR-047 decision 32. The
+      connection is the mutual TLS of ADR-041 decision 20, with both comparisons of
+      its decision 21. The container of the image gets exactly what a unit gives an
+      instance.
+    - **What changes is the dialler.** The suite binary of ADR-044 decision 31 is the
+      kernel side. It is no longer a child of `aiopsctl` on the host for this run: it
+      is the first process of a second container, the runner container, which `Suite`
+      starts for the step `suites` once `Unit` reports the unit running. The runner
+      container starts on the network of the unit and joins no other. It dials `<unit
+      name>:7443`, the address that the endpoint table gives a kernel (ADR-047
+      decision 29), which the resolver of the runtime answers on that network. No
+      process of the host dials, the host holds no address in the network, and no
+      port is published.
+    - **What the runner container gets.** The user who runs `aiopsctl`, by number; no
+      capability; no gain of privilege; a read-only root file system; the network of
+      the unit as its one network; and one writable bind, the run directory of ADR-044
+      decision 33. It gets no other path of the host: no path of a home, not the
+      throwaway home, and no socket of the container runtime. It listens on nothing.
+      Its environment holds the variable that names the run directory and nothing of
+      the environment of `aiopsctl`. Whether the binary lies in the run directory, as
+      in row VC-C, or reaches the container another way follows the answer to
+      question Q25.
+    - **The run directory** is made by `Suite`, of mode 0700 and owned by the user who
+      runs `aiopsctl`. For such a run it holds the report, the copy of `plugin.yaml`
+      and the signed manifest, as for a local process, and copies of the throwaway
+      kernel pair and of the pin of the instance, of mode 0600. It holds no socket.
+      The throwaway home lies outside it, so the runner never sees the key of the
+      instance.
+    - **The key in a container.** The key of the kernel side is bound into the runner
+      container, which Q24 (a) names as open with the image. It is a key made for the
+      run, outside every home and deleted with the run, and never the kernel key of a
+      site (ADR-020 decision 34). The answer accepts it for a container whose first
+      process is the first-party binary. Whether the image of that container is
+      first-party as well is part of question Q25.
+    - **How the result comes back.** By the exit code of the runner container and by
+      the report in the run directory, which `Suite` reads as it reads those of a
+      child (ADR-044 decision 33).
+    - **The members of the network** are the instance and the runner container.
+      `plugin verify` attaches no kernel container. In row VC-C the instance stayed
+      without a route out with the runner as a member, and the runner had none
+      either.
+    - **Removal.** When the command returns, on a pass, a failure, a refusal or an
+      interrupt, it removes the runner container, the container of the image, their
+      network, the throwaway home and the run directory (decision 54; ADR-020 decision
+      34).
+    - **In decision 47,** the row of `Suite` says that in `plugin verify` "the subject
+      is the container of question Q15". It is read with this decision: the subject
+      is the unit that `Unit` started, and the part runs the binary in the runner
+      container. The actions of `Unit` and the parts that `Verify` calls do not
+      change.
+    - **What was run, and what was not.** Row VC-C ran on one engine, Docker Engine
+      29.10.1, rootful, with stand-ins: a probe in the place of the suite binary, a
+      `docker run` in the place of the rendered fragment, and the image of the
+      instance in the place of the image of the runner. Not run: the suite binary as
+      the runner, the unit of a rendered fragment, a runtime with SELinux, on which
+      the bind of the run directory needs a label, and Podman, for which a rendering
+      of ADR-047 decision 32 is found and run before the S2b part of ADR-047 is
+      accepted, by the owner's answer of this set to its question Q23. The case of
+      `ADR-063:756-758` proves the channel on the runtime of the exit.
+    - **Words that change,** each by a dated note of this set: here, decision 65, and
+      decisions 54 and 67 where they restate the channel; ADR-044 decisions 33 and 38;
+      and ADR-020 decision 34, with reading 3 of its decision 43. ADR-041 decision 27
+      gains a row for this runner, which the record of ADR-041 writes, with the
+      function that makes the dial (ADR-044 decision 45; ADR-041 decision 60).
+    - **Not chosen:** (b), the runner in the network namespace of the instance; (c), a
+      relay container; (d), the Unix socket, so ADR-063 decisions 23 and 54 gain no
+      note; and (e), a plain internal network, so ADR-047 decisions 32 and 36 are not
+      weakened.
+    - **What waits.** `Verify` of remote code and its cases (`ADR-063:756-758`) do not
+      merge before the answer to question Q25 is recorded, the row of ADR-041 decision
+      27 is written and ADR-041 is accepted (decision 69).
+
+77. **Decisions 16, 19 and 30 are read with the text below.** "Edits on acceptance of
+    the additions" names an edit in each of the three. They lie above lines of this ADR
+    that other records cite by number (`ADR-061:934`, `:1014-1016` and `:1407`), and a
+    row or a note added there would move those lines. So no line is added there: each
+    of the three gains a pointer to this decision on a line that exists, and the text
+    that each gains stands here. From 2026-11-28 each is read with it.
+    - **Decision 16.** The sketch gains one method, the type table two types and two
+      fields, and the method table one row:
+
+      ```go
+      RenewKernel(ctx context.Context, r RenewKernelRequest) (Renewed, error) // decision 70
+      ```
+
+      | Type | Fields |
+      |---|---|
+      | `RenewKernelRequest` | `Caller` and `Home` (decision 70) |
+      | `Renewed` | `Fingerprint`, of the new certificate; `Units`, one entry per installed remote plugin id, with `ID`, `Outcome` (`restarted`, `not-running` or `not-restarted`, with the reason of the last), `Image` and `Target`; and `Change`, whose `Written` and `Notes` hold what the write phase wrote (decision 70) |
+      | `Home`, in `Remote` | The fingerprint of the kernel's certificate, through which the suite reads the renewal (decision 70) |
+      | The request of `Smoke` | `Repository`, the value of `--repository`; empty for a manifest that lists `inproc` alone (decision 71). `Smoke` takes `BuildRequest`, which `Build` takes too, and `Build` does not read the field |
+
+      | Method | Command (decision 30) | Writes the home under the lock | Gate entry point (ADR-060 decision 17) | Toolbox parts (decision 21) | Source |
+      |---|---|---|---|---|---|
+      | `RenewKernel` | `plugin renew-kernel` | Yes, in its write phase alone: `remote/kernel/`, and `kernel.pem` in the directory of every instance | None | `Unit` | ADR-041 decisions 25 and 43; `00:413`; decisions 70, 72 and 73 |
+
+      The error `ErrNotRestarted` joins the errors of the definition: it matches the
+      error of a `RenewKernel` that kept the new pair and did not restart a unit that
+      ran (decision 73). The row of `Smoke` gains `[--repository <repository>]` in its
+      command, no gate entry point and no toolbox part. All of it arrives with the
+      minor of decision 46, or the minor after it where that one has merged, with a
+      raised suite revision; until that minor merges, `sdk/def/operations/v0` holds
+      none of it.
+    - **Decision 19.** `RenewKernel` writes the home and holds the lock for its write
+      phase alone, as `Start` does: from before the checks that read the home, through
+      the snapshot and the renames, to the removal of the snapshot. It restarts the
+      units after it has released the lock, since a restart waits for the runtime and
+      a holder holds the lock through bounded steps only.
+    - **Decision 30.** The row of `command-plugin` gains `plugin renew-kernel`, its
+      fifteenth command, which is written in that row. The CLI spec gains one row and
+      a form of the row of `plugin smoke`:
+
+      | Command | Synopsis | Source |
+      |---|---|---|
+      | `plugin renew-kernel` | `plugin renew-kernel` | ADR-041 decision 43; `00:413`; decisions 70 and 72 |
+      | `plugin smoke`, from this date | `plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--builder image\|local]` | Decisions 55, 71 and 74: `--repository` is required where the manifest lists `remote` and is not read for a manifest that lists `inproc` alone |
+
+      The help goldens change with the code that builds each.
+
+**What the answers of the same set on the other parts ask of this part.** None is a
+question, and each is due by a dated note here before the code that it governs merges.
+
+- The owner answered question Q23 of the S2b part of ADR-047 with (b), which is not the
+  option that the part recommends: units on Podman stay in S2b, and a rendering of
+  ADR-047 decision 32 for Podman is found and run before that part is accepted. The
+  three refusals of a network of decision 45, the program of decision 47 and the
+  runner container of decision 76 follow that rendering where it changes a word.
+- The owner answered question Q20 of that part with (a): `aiopsctl` labels the
+  directory of an instance at install and at every `plugin start`. Where that step
+  stands in the order of decision 45 and in the restart of decision 70, and what a
+  command prints for it, follow the record of that answer.
+- The owner answered the form of the attempt value of ADR-047 decision 53 with (a), as
+  proposed. The dated note of this set at decision 66 says when `plugin enable` writes
+  the value.
+- No answer of this set on ADR-041 names a line of this ADR. Its row for the runner of
+  `plugin verify` is written by its own record.
+
+**Edits made with this record.**
+
+- This ADR, below the lines that other records cite by number: this section; the
+  status of the section "Additions proposed 2026-11-28", which reads accepted; the
+  line "Answered 2026-11-28, the second set" under Q20 to Q24; and dated notes of this
+  set at the acceptance order of the part, at decisions 45, 46, 54, 55, 58, 65, 66, 67,
+  70 and 71, under "What the other records ask of this part", after "Edits made with
+  this record, and left" of the run, and under "What the additions ask of the other
+  parts" and "Edits on acceptance of the additions".
+- This ADR, on lines that exist and with no line added: the pointer to decision 77 at
+  the end of decision 16 and in the note of 2026-11-27 of decision 19, and
+  `renew-kernel` in the row of `command-plugin` in decision 30. The two status lines
+  at the head of this ADR are not edited (decision 69).
+- `00:137`: `renew-kernel` among the `plugin` commands of P0. `00:413`: the name of the
+  command, in place of "the form of the command is the S2b part of ADR-061".
+- `07:1583`, which is line 1588 of the file as this record finds it: the name of the
+  flag. With it the lines that restate what smoke needs: the row `Smoke` of
+  `07:1537`, now line 1542, and plugin record §14. Each edit is inside its line, and
+  no line of `00`, of `07` or of the plugin record moves.
+- ADR-044: a dated note at the end of decision 33 and one at the end of decision 38.
+- ADR-020: a dated note in decision 34, at the end of the bullet "The fence", and one
+  at the end of reading 3 of decision 43.
+- ADR-041: a dated note at the end of decision 43, with the name of the command. No
+  other line of ADR-041 is edited.
+- ADR-047: a dated note in decision 28, after the bullet that begins "This part does
+  not close the list of writers", and one at the end of decision 30. No other line of
+  ADR-047 is edited.
+
+Not edited: the ADR table of `08` §3, where the row of this ADR states the acceptance
+of the part, which does not change (decision 69), and lists the subjects of the part
+and not its commands. ADR-063: decisions 23 and 54 gain no note (decision 76), and
+decision 36 keeps its cap (decision 72). ADR-062. The licence record and the upstream
+register: no item is read or first used with this record. An option that the owner
+did not choose edits nothing.
+
+Left to later commits, each named:
+
+- the row of ADR-041 decision 27 for the runner of `plugin verify`, its case in ADR-041
+  decision 37 and the row of ADR-020 in ADR-041 decision 39, with the record of ADR-041
+  for this set; and, asked of that record by decision 70, that an instance reads
+  `kernel.pem` at its start and the case of a dialler that holds the old kernel pair;
+- the answer to question Q25, and with it the image in ADR-044 decision 38 and in the
+  row of ADR-041 decision 27;
+- the items "Not fixed yet" of the note of this set at decision 45, each by a dated
+  note there before `Start` merges;
+- the label of the bind of the run directory on a host with SELinux (decision 76), with
+  the record of the owner's answers to questions Q20 and Q21 of the S2b part of
+  ADR-047;
+- the sentence of the README of each remote template (decision 75), with the
+  templates;
+- the minors of `operations` and `launch`, the suite cases, the help goldens and the
+  words of the error of decision 73, with the code of group 3 of ADR-063 decision 30.
+
+#### Question for the owner after the second set
+
+The question gives its options, the recommended one, why, and what the answer blocks.
+An option that changes a written line names the lines.
+
+**Q25. Which image does the runner container of `plugin verify` run from on an
+operator's host?** Decision 76 has the suite binary run as the first process of a
+second container of the run. A container is made from an image, and no decision names
+one. Row VC-C used the image of the instance as a stand-in, and the limits of that run
+say: "Which image a runner or a relay container runs from on the host of an operator
+was not determined". What is written:
+
+- The binary is `suites/runtime-remote.test`. A release build compiles it with cgo off
+  and the release `aiopsctl` embeds it; an `aiopsctl` built in the repository or by a
+  site embeds none (ADR-044 decisions 31, 34 and 44). It compares a pin and builds no
+  chain (ADR-041 decision 21), and it reads no path outside its run directory (ADR-044
+  decision 33). So it needs of an image no library, no shell and no trust store.
+- An operator's host holds `aiopsctl` and the program `docker` with its Compose
+  plugin, and no Go toolchain and no Python (ADR-063 decision 27; ADR-047 decision 31).
+  At S2b the instance of a unit is reached by a kernel container only (ADR-047
+  decision 44), so the runtime of a site that runs a unit holds the image of its
+  kernel, which `image.yaml` of the home names by digest (ADR-047 decision 13). After
+  the step `image` of `plugin verify` the runtime also holds the plugin's image under
+  its pinned digest (decision 54).
+- A release has two images of its own, each with no base layer: the server image, and
+  the builder image, which holds the Go toolchain and the release `aiopsctl` as its
+  entry point and which the release artifact names by digest (ADR-044 decisions 1, 4,
+  17 and 18).
+- ADR-063 decision 35 lets no image merge unread. ADR-020 decision 34 lets nothing but
+  the container that the runner started answer the runner, "since its answer would
+  stand as a proof of conformance".
+
+Under every option the runner container gets what decision 76 gives it, and the keys
+and the report are in the run directory.
+
+- (a) **The image of the plugin's own unit,** by its pinned digest, with the suite
+  binary bound in read-only and run in the place of the entry point of the image. This
+  is what row VC-C ran, with its stand-ins. Nothing more is pulled, pinned, shipped or
+  read for a licence, and it works on a host that reaches the repository of the
+  artifact and nothing else. Its cost: the judge runs on a root file system and under
+  an image configuration that the judged party wrote. The configuration of an image
+  reaches a container that is made from it: its variables of the environment, its
+  volumes, its user, its working directory and, where the runtime runs one, a health
+  check, which is a command of the third party run inside the container that holds
+  the throwaway kernel key and writes the report. Each has to be shown switched off by
+  an argument of the run, on every runtime that qualifies, and a key that a later
+  runtime adds is on until it is switched off. None of that was read in a source or
+  run for this record. It is one step short of the way that row VC-NOTRUN refused by
+  reading, the binary run inside the instance's own container. It changes no written
+  line; decision 76 gains the arguments.
+- (b) **The builder image of the release,** a pinned first-party image that exists.
+  `aiopsctl` reads its digest from the release artifact, as `dist build` and `plugin
+  smoke` of in-process code do on the image path (ADR-044 decision 1). It carries its
+  licence files, its SBOM and its register entry already (ADR-044 decisions 5 and 17),
+  and the `aiopsctl` in it embeds the binary. Its cost: `plugin verify` of remote
+  code then needs the release artifact, so it reads `--against` and `--mirror`, which
+  decision 54 has not read for an artifact that holds no module; the host pulls an
+  image that holds a toolchain in order to run one binary, and an air-gapped site
+  mirrors it; and an image that every other use runs with no network is run on the
+  network of a unit. It edits decision 54 and the CLI spec row of `plugin verify`, and
+  the sentence of ADR-044 decision 34 that `plugin verify` of remote code does not run
+  the builder gains a note.
+- (c) **A new first-party image for the runner,** with no base layer: the suite binary
+  and its licence files, and nothing else. Its file system and its configuration are
+  then first-party and hold nothing that the run does not need. Its cost: a third
+  image of the release. It needs a definition under `dist/`, the files of ADR-044
+  decision 6, an SBOM and a register entry (ADR-060 decisions 34 and 51), and a digest
+  that the release artifact names, so `--against` and `--mirror` are read as in (b)
+  and an air-gapped site mirrors one more image. Nothing is published outside the
+  tests until L14 clears. It edits what (b) edits, and ADR-044 gains the image.
+- (d) **The image of the kernel container:** the image that `image.yaml` of the home
+  names, which `dist use` verified, with the suite binary bound in read-only and run
+  in the place of the server. The runner then dials as the kernel container does, from
+  the image that the kernel container has. That image is the release's or the site's
+  own build and has no base layer (ADR-044 decision 18). Every site on which S2b lets
+  a unit run holds it in its runtime (ADR-047 decision 44), and nothing is added to a
+  release, pulled from a second repository or read. Its cost: `plugin verify` of
+  remote code needs a home that names an image and a runtime that holds it or can
+  pull it. On a host with none, the step `suites` is `not-run` and names what it
+  lacks, as it does with no container runtime. The proof of conformance then runs on
+  an image of the site, of which only the bound binary runs. A second container of
+  the kernel's image is on the host for the length of the run; `plugin start` does not
+  take it for the kernel container, which it finds by the bind of `<home>/run`
+  (ADR-047 decision 33). Not run: that a runtime runs a bound binary in the place of
+  the entry point of an image with no base layer, since the stand-in of row VC-C is an
+  image with a base layer. It edits decision 54, where `plugin verify` reads the
+  `trust.yaml` of the home and nothing else of it.
+- (e) **An image that `aiopsctl` makes on the host for the run,** from the binary that
+  it embeds and nothing else, handed to the runtime and removed with the run, as
+  ADR-020 decision 34 already has a run remove "the image that it handed to the
+  runtime". It is first-party content alone, with nothing pulled, pinned or shipped,
+  and it needs no home and no release artifact. Its cost: it rests on behaviour that
+  was read in no source and run on no runtime, that a runtime takes a root file system
+  of one file as an image and runs it with what decision 76 gives the runner, on
+  Docker and on Podman. `plugin verify` then writes into the image store of the
+  runtime, where it only pulls today, and a command that is killed leaves an image
+  there. It edits decision 47, where the part that hands the image over gains that
+  action.
+- Recommended: (d), with the one point that was not run for it run before `Verify` is
+  written. It keeps the judge off every file and every setting that the judged party
+  wrote, which (a) does not, and it adds no image to a release and no reading, which
+  (b) and (c) do. It rests on what row VC-C ran but for the entry point, where (e)
+  rests on a behaviour that no run shows. It is also the plain reading of the owner's
+  answer, a runner that dials as the kernel container does. Its limit is said in the
+  output: a host whose home names no image cannot run the step. (c) is the way if
+  `plugin verify` of remote code must run on a host with no distribution, at the cost
+  of a shipped image; (e) is the same without a shipped image, once it is run. (a) is
+  the cheapest and is not recommended, for the reason of ADR-020 decision 34. Blocks:
+  `Verify` of remote code and its cases (`ADR-063:756-758`); the image in ADR-044
+  decision 38 and in the row of ADR-041 decision 27.

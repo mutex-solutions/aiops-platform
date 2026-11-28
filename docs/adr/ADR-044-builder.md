@@ -1407,6 +1407,31 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       credential directory and a TCP address, and nothing of an artifact sets a
       variable of a unit (ADR-063 decision 25). Decision 37 holds a case on each
       rendered target.
+    - Note of 2026-11-28, the second set of answers of that date. The owner answered
+      question Q24 of the S2b part of ADR-061 with (a), its decision 76: the runner of
+      `plugin verify` is a second container of the run on the network of the unit.
+      This decision holds as written for `plugin check`, where `Image` is empty. For a
+      run with `Image` set, three of its sentences are read so:
+      - "The binary that this part runs as its child": `Suite` starts a container of
+        the run, the runner container, and the binary is its first process. `Suite`
+        reads the exit code of that container and the report in the run directory, as
+        it reads those of a child.
+      - "The parent starts the plugin's process and the child alone dials it": the
+        part `Unit` starts the plugin's process, as the unit of a throwaway home, and
+        the binary alone dials it, from the runner container. The run is then the
+        `aiopsctl` process, the runner container and the instance, and no other
+        process takes part.
+      - "The binary dials that one socket and nothing else", and "no input of it names
+        an address": the binary dials one address and nothing else, the unit name of
+        that run on port 7443, which `Suite` gives it in the run directory. It still
+        reads no address from a flag, from a variable of the environment or from the
+        artifact.
+
+      The run directory holds for such a run no socket. It holds copies of the
+      throwaway kernel pair and of the pin of the instance, of mode 0600, under fixed
+      names, and it is the one writable bind of the runner container. What that
+      container gets is ADR-061 decision 76. The image that it runs from is question
+      Q25 of the S2b part of ADR-061, which is open.
 34. **Which `aiopsctl` carries the binary, and what the binary adds to the reports.**
     - A release build embeds the binary. An `aiopsctl` built in the repository, or by
       a site's build, embeds no suite binary (ADR-060 decision 46). For the runtime
@@ -1667,6 +1692,44 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       proves it on a container whose user is not that user.
     - **Without a container runtime** the part fails with the error that the S2b part
       of ADR-061 gives a part of `Tools` that lacks one, and runs nothing.
+    - Note of 2026-11-28, the second set of answers of that date. The owner answered
+      question Q24 of the S2b part of ADR-061 with (a), its decision 76, after the run
+      of the condition of its question Q17 showed that no process of the host reaches
+      the network of a unit. The words of this decision change as that answer has
+      them.
+      - **"The binary gains no second dial"** no longer holds. For `plugin verify` the
+        binary makes the mutual-TLS dial of ADR-041 decision 20, with a throwaway
+        kernel pair and the pin of the instance, to the unit name on port 7443. The
+        kernel-side package exports that dial (decision 45; ADR-041 decision 60), and
+        the binary links that package (decision 32). The row that ADR-041 decision 27
+        gains for this runner words which function it calls. The Unix dial of
+        `internal/remotesuite` stays the dial of `plugin check`.
+      - **"How the binary reaches the container"** is read so: the container is the
+        unit of the artifact, rendered into a throwaway home and started on the
+        network of ADR-047 decision 32, and the binary is the first process of a
+        second container of the run on that network (note of the same set at decision
+        33). No socket directory is bound into the container of the image, no port is
+        published and no process of the host dials. Reading 2 of ADR-063 decision 54
+        is not used for this run: both sides are authenticated before `Hello`, as on
+        a server (ADR-063 decision 23).
+      - **"A process that it started"** holds: the unit and the runner container are
+        made by this run of `aiopsctl` and removed when it ends, with their network,
+        the throwaway home and the run directory.
+      - **Of "What the forms of the command may not relax",** the first, second,
+        fourth and sixth points and the removal hold as written. The third is read:
+        the container has the network of a unit and no other, with the runner
+        container as its one other member, and no route out. The fifth is read: its
+        one bind is the credential directory of the instance in the throwaway home,
+        read-only, as a unit binds it (ADR-047 decision 30), and its environment is
+        the one that the rendered unit gives it. No path of a site's home, no
+        credential of a site and no variable of the environment of `aiopsctl`
+        reaches it.
+      - **"The modes"** bullet speaks of the socket directory, which this run does
+        not have. The run directory stays of mode 0700 and of the user who runs
+        `aiopsctl`, and the runner container runs as that user.
+      - The image that the runner container runs from is question Q25 of the S2b part
+        of ADR-061. `Verify` of remote code does not merge before its answer is
+        recorded.
 39. **The generated module table at S2b.** The builder generates the table of a release
     and of a site (`gen.go:21-31`), and `plugingen` generates `dist/modules.go` for the
     repository (ADR-060 decision 20). ADR-063 decisions 12 and 41 carry the factory:

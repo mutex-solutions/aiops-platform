@@ -1837,6 +1837,14 @@ answers of 2026-11-28" records the answers as decisions 54 to 60, and each of de
     S2b part of ADR-061 (decision 39). The lifetime and revocation cells of `00:412` and
     `00:413` read as decisions 25 and 26 have them, in place of "fixed by ADR-041", with
     the command in the cells of the kernel's pair.
+    Note of 2026-11-28, the second set of answers of that date: the command is
+    `aiopsctl plugin renew-kernel`. The owner accepted its form as decision 70 of the
+    S2b part of ADR-061, with the answers (a) to questions Q20 and Q21 of that part
+    (its decisions 72 and 73). "Under the write lock" is read for the writes: the
+    command holds the lock while it makes the pair and writes the files, and it
+    restarts the units after it has released the lock. Where a unit that ran is not
+    restarted, the new pair is kept and the command exits 1 and names the unit. The
+    cell of `00:413` names the command.
 
 44. **The instance's user reads its credential through the site user's group** (Q5 (a)).
     The directory `remote/instances/<plugin id>/` is of mode 0750 and its three files
