@@ -626,7 +626,7 @@ Open ADRs this document depends on:
 - ADR-036 (S0 for the bench, S4b for the cost model): the tenancy cost budget for tenant trees.
 - ADR-038 (S4a for the restore on one process, then S4b): generations: how the single committer takes its lock (A22), what a rollback does not revert, hooks and gates under mixed generations (A9).
 - ADR-040 (decided): a version per definition, the generated `requires` and `serves` that gate check 2 compares, and the support window (§8.1, §8.6).
-- ADR-041 (S2b, S5, S4b): the remote protocol, its callback set, which gains `tools` for the offered set of the active run, and the instance identity on a single-tenant self-host. The protocol major and the frozen handshake are decided (§8.6).
+- ADR-041 (accepted 2026-11-29 for S2b, provisional; ratified at S5 and S4b): the remote protocol, its callback set, which gains `tools` for the offered set of the active run, and the instance identity on a single-tenant self-host. The protocol major and the frozen handshake are decided (§8.6).
 - ADR-043 (S5): hook stages (A17).
 - ADR-045 (S0 spike, S3): the cross-plugin transaction on the real stack.
 - ADR-046 (S5): gate availability when an expected listener is FAILED.

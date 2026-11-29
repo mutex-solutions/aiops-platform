@@ -161,7 +161,7 @@ An operator can install the agent on a VM and a cluster, see four signals, recei
 3. The first message of the chosen major carries the plugin id, version and manifest digest (which must equal the digest of the manifest that `plugins.lock` pins; amended 2026-11-27, ADR-063 decision 58), the activation id, the definitions the plugin registers with as `name@major.minor`, and feature names. The tenant and the row come from the connection certificate, never from a field. One optional field is reserved for a record the kernel passes to the plugin, so that an enterprise plugin can later verify an entitlement offline; nothing reads it now.
 4. A dispatcher accepts a registration when it serves that major and the minor rule of 4.1 holds.
 
-The callback set, deadlines for remote gate listeners, the reconnect budget and the instance identity on a single-tenant self-host, where no cell certificate authority exists, stay with ADR-041: provisional at S2b, ratified at S5 (policy callbacks) and S4b (one tenant per connection, activations across replicas).
+The callback set, deadlines for remote gate listeners, the reconnect budget and the instance identity on a single-tenant self-host, where no cell certificate authority exists, stay with ADR-041, accepted for S2b on 2026-11-29 (amended 2026-11-29, ADR-041 decision 67): provisional at S2b, ratified at S5 (policy callbacks) and S4b (one tenant per connection, activations across replicas).
 
 ### 4.4 Manifest schema 1.0
 

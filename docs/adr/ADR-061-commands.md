@@ -1713,6 +1713,20 @@ otherwise, the decision here holds.
   label. `Verify` of remote code waits for their answers and, by decision 69, for the
   acceptance of ADR-041. The part stays accepted, and its status line is not edited
   (decision 69).
+  Note of 2026-11-29, with the acceptance of ADR-041 on that date (its section
+  "Reading of the records of the owner answers of 2026-11-29, and acceptance"):
+  ADR-041 is accepted, provisional, so the wait of decision 69 on it is met. The code
+  of each point that decision 59 takes from ADR-041 no longer waits for its
+  acceptance, and each row of decision 59 that ADR-041 owns is read against its
+  accepted text by a dated note here before the code of that point merges, as the
+  list "Left to later commits" of the section "Owner answers of 2026-11-27" has it.
+  `Verify` of remote code waits for the answers to questions Q26 to Q29. The S2b part
+  of ADR-047 is still proposed: it waits for the owner on its question Q32, and the
+  code of each point that decision 59 takes from it waits for its acceptance
+  (decision 69). Still left in this part: the dated notes at decisions 45, 47, 48 and
+  76 that the answers of 2026-11-29 on the S2b part of ADR-047 ask for, each before
+  the code that it governs merges. The status line of the part is not edited
+  (decision 69).
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
