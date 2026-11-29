@@ -3636,14 +3636,14 @@ site user, with the stand-ins of row VC-C (rows RD-TLS and PV-R1-RUNNER of that 
 Both comparisons of decision 21 refused a wrong pin, another id and a dialler that holds
 a pair the instance does not trust (rows RD-PIN and PV-R1-PIN), as rows VC-PIN, R1-A4
 and R1-A7 did. On every handshake `grpcio` logged that the server name that the dialler
-sends, the unit name, matches no name of the certificate of the instance, which names
-none; no handshake was refused for it, and decision 21 compares the pin and builds no
-chain. The four points that the run brings back are questions Q26 to Q29 of the S2b part
-of ADR-061, on the user, the condition of `not-run`, the paths and the label of the
-runner container, and each names words of ADR-061 and ADR-044 and none of this ADR. The
-runs on Podman of the S2b part of ADR-047 bring back its questions Q33 and Q34, on its
-decisions 51 and 36, and the record of its decision 70 its question Q32; none names a
-line of this ADR.
+sends, the unit name, matches no name of the certificate of the instance, which names no
+host: its one URI name is `aiops://plugin/<plugin id>` (decision 20); no handshake was
+refused for it, and decision 21 compares the pin and builds no chain. The four points
+that the run brings back are questions Q26 to Q29 of the S2b part of ADR-061, on the
+user, the condition of `not-run`, the paths and the label of the runner container, and
+each names words of ADR-061 and ADR-044 and none of this ADR. The runs on Podman of the
+S2b part of ADR-047 bring back its questions Q33 and Q34, on its decisions 51 and 36,
+and the record of its decision 70 its question Q32; none names a line of this ADR.
 
 **The ADR is accepted on 2026-11-29** (decision 67). Q25 and Q26 are answered (decisions
 65 and 66), and the three records agree. The ADR is provisional by its row in the ADR

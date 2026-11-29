@@ -5131,7 +5131,8 @@ written before them.
   sides compared their pin, and each wrong pin, other id and untrusted dialler was
   refused (RD-TLS, RD-PIN, PV-R1-RUNNER, PV-R1-PIN). On every handshake `grpcio` logged
   that the server name that the dialler sends matches no name of the certificate of the
-  instance, which names none; no handshake was refused for it.
+  instance, which names no host: its one URI name is `aiops://plugin/<plugin id>`
+  (ADR-041 decision 20); no handshake was refused for it.
 - **ADR-044 decision 33** is read as decision 76 reads it, and the questions below name
   its words where an answer changes them.
 
