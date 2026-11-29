@@ -3703,3 +3703,8 @@ Not edited. The decisions of this ADR keep their words, with their notes, and th
 and readings of the sections of runs stand as records of what was run. The lines of the
 S2b parts of ADR-047 and ADR-061 that cite this ADR as not accepted are dated text and
 stand as of their dates; the note of this date in ADR-061 says that it is accepted.
+
+Note of 2026-11-29: open item O11 of the community record §9, the instance identity of a
+remote plugin on a single-tenant self-host, is the point of item 25 of `02` §6, and the
+edits of the list above did not name it. It is closed with the same date and marked as
+amended, as `docs/design/community-first-2026-11.md:164` is.

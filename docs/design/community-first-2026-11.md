@@ -424,7 +424,7 @@ All 47 findings were applied except those below. The largest applied groups: the
 | O8 | The project's mark policy for third-party marketplaces and for the word "certified" | Owner | Before a third-party index is announced |
 | O9 | The window numbers (12 months, two minor releases) | Chief architect | CR1 review |
 | O10 | Whether a `signals` contribution may supply its own signature verifier; today the auth vocabulary of a route is bearer token or HMAC | ADR-047 | S8a start |
-| O11 | Instance identity of a remote plugin on a single-tenant self-host | ADR-041 | S2b |
+| O11 | Closed 2026-11-29: settled by ADR-041, accepted for S2b on that date, provisional at S2b and ratified at S5 and S4b (amended 2026-11-29, ADR-041 decision 67). The item as it was put: instance identity of a remote plugin on a single-tenant self-host | ADR-041 | S2b |
 | O12 | Counsel: a plugin id as a technical identifier for marks whose owners publish no naming rule or a strict one | Counsel | Before the first vendor pack is listed |
 | O13 | Amended 2026-11-11: the ADR-003 spike is re-scoped to the optional HolmesGPT plugin and runs time-boxed in S8a; the tool list procedure is the digest rule of `tool-mcp` | ADR-003 | S8a |
 | O14 | 07 gives no Go signature for `metricsQuery`, `logsQuery` or `annotations`; their neutrality is rechecked when the signatures are written | 07 | S8a start |
