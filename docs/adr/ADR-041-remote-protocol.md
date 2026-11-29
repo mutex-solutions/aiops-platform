@@ -71,10 +71,9 @@
   acceptance it blocked the protocol packages `sdk/remote` and `sdk/remotehost`, the
   proxy plugin and its authenticated dial, the deployment unit, every command that
   reads or writes a credential (`plugin install`, `start`, `enable`, `disable` and
-  `remove`), `serve()`
-  and the fixture of the Python SDK, the stubs of the failure matrix and `test/remote/`;
-  each of them still merges only once every other text that governs it is accepted.
-  The proposal was revised on 2026-11-27 after its review.
+  `remove`), `serve()` and the fixture of the Python SDK, the stubs of the failure
+  matrix and `test/remote/`; each of them still merges only once every other text that
+  governs it is accepted. The proposal was revised on 2026-11-27 after its review.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or

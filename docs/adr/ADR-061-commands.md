@@ -4890,8 +4890,9 @@ S2b part of ADR-047 on Podman has it.
 
 Not edited: the ADR table of `08` §3, where the row of this ADR states the acceptance of
 the part, which does not change (decision 69). ADR-047: the answer to Q25 names no line
-of it. `00`, `07` and the plugin record: no chosen option names a line. The licence record and the upstream register: no item is read or first used with
-this record. An option that the owner did not choose edits nothing.
+of it. `00`, `07` and the plugin record: no chosen option names a line. The licence
+record and the upstream register: no item is read or first used with this record. An
+option that the owner did not choose edits nothing.
 
 Left to later commits, each named:
 

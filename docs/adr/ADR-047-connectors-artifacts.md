@@ -3451,12 +3451,11 @@ the owner has not chosen, it chooses nothing.
   their headings and the words "the text below uses its option (a)" are of the
   proposal, and the text stands as it was proposed. The status of the S2b part does not
   change with the addition, and the rule of the bullet "What they rest on" on ADR-041
-  stands. They are the points that the first
-  record of this date lists as left: the definition `sidecars` beyond `Endpoint` and
-  `Report`, which ADR-041 decisions 36 and 39 send to this part and which no text
-  fixed. One more point is put with them, the case of a row that is enabled and
-  PENDING because the table held no line of its instance when the process booted
-  (question Q24).
+  stands. They are the points that the first record of this date lists as left: the
+  definition `sidecars` beyond `Endpoint` and `Report`, which ADR-041 decisions 36 and
+  39 send to this part and which no text fixed. One more point is put with them, the
+  case of a row that is enabled and PENDING because the table held no line of its
+  instance when the process booted (question Q24).
 - What they block: the definition package `sdk/def/sidecars/v0`, the row
   `sidecars-static` and the proxy, in groups 2 and 3 of ADR-063 decision 30. The part
   itself waits for the run of decision 59.
@@ -4525,14 +4524,14 @@ Note of 2026-11-29. A throwaway run was made on that date, after the owner answe
 the run of decision 59 built it. The S2b part of ADR-061 records the machine, the image
 of the kernel container and the first row of the run in its section "Run of decision 79,
 recorded 2026-11-29" (rows PV-MACHINE, PV-IMAGE and PV-R1-RUNNER to PV-R1-ENV). This
-section records the other two rows: row 2, the run of the Go probe that decision 69 asks for before `plugin
-start` merges, and row 3, Compose against the rootless Podman of the site user, which
-the run of decision 59 left not run. The run committed nothing and edited no file of the
-repository. The machine, with every container, network, image, the registry and the
-throwaway homes of the run in it, was shut down and removed with its disk, and nothing
-was made on the container runtime of the local machine. A row "holds" when the run
-showed what its second column asks, "fails" when it showed otherwise, and "not run"
-where nothing ran; nothing is inferred for what was not run.
+section records the other two rows: row 2, the run of the Go probe that decision 69 asks
+for before `plugin start` merges, and row 3, Compose against the rootless Podman of the
+site user, which the run of decision 59 left not run. The run committed nothing and
+edited no file of the repository. The machine, with every container, network, image, the
+registry and the throwaway homes of the run in it, was shut down and removed with its
+disk, and nothing was made on the container runtime of the local machine. A row "holds"
+when the run showed what its second column asks, "fails" when it showed otherwise, and
+"not run" where nothing ran; nothing is inferred for what was not run.
 
 **What the run shows.**
 
@@ -4556,9 +4555,9 @@ where nothing ran; nothing is inferred for what was not run.
   a value that the owner has not accepted: question Q32.
 
 **The part is not marked accepted by this record.** Q32 holds the acceptance: decision
-70 has its value accepted with the part, and the owner has not accepted it. Q33 and Q34 are needed before `plugin
-start` merges, as decisions 51 and 69 and the code of `Unit` have them, and they do not
-hold the acceptance.
+70 has its value accepted with the part, and the owner has not accepted it. Q33 and Q34
+are needed before `plugin start` merges, as decisions 51 and 69 and the code of `Unit`
+have them, and they do not hold the acceptance.
 
 #### Versions and stand-ins
 
