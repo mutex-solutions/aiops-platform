@@ -54,10 +54,11 @@
   above changes but the dated notes that the answers to Q8, Q9, Q20, Q21, Q29 and Q30
   add, at decisions 1, 14 and 15. The section "Runs on Podman after the answers of
   2026-11-29, recorded 2026-11-29" records the run of the Go probe that decision 69
-  asks for and Compose against the rootless Podman of the site user. They raise
-  question Q33, on the wait of decision 51 on Podman, and question Q34, on what
-  `plugin start` reads as the image of an instance on Podman; each is needed before
-  `plugin start` merges, and neither holds the acceptance. The path of the unit for
+  asks for and Compose against the rootless Podman of the site user. By the answer to
+  Q30 the run of the probe decides the wait of decision 51 on Podman: `plugin start`
+  returns after the first connect with no wait. The runs raise question Q34, on what
+  `plugin start` reads as the image of an instance on Podman, which is needed before
+  `plugin start` merges and does not hold the acceptance. The path of the unit for
   Podman, which decision 70 proposes to be accepted with the part, is question Q32:
   the owner has not accepted it, so the part is not marked accepted before its answer.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
@@ -969,12 +970,13 @@ edited for this point.
   commit that marks it accepted follows it (decision 59). The section "Runs on Podman
   after the answers of 2026-11-29, recorded 2026-11-29" records the run of the Go probe
   that decision 69 asks for and Compose against the rootless Podman of the site user,
-  and it raises questions Q33 and Q34, on the wait of decision 51 and on what `plugin
-  start` reads as the image of an instance on Podman, each needed before `plugin start`
-  merges. With them it puts to the owner, as question Q32, the path of the unit for
+  and by the answer to Q30 that run decides that `plugin start` does not wait after the
+  first connect on Podman (decision 51). The section raises question Q34, on what
+  `plugin start` reads as the image of an instance on Podman, needed before `plugin
+  start` merges, and it puts to the owner, as question Q32, the path of the unit for
   Podman that decision 70 proposes to be accepted with the part, which the owner has
-  not accepted; the part is not marked accepted before that answer. Decisions 1 to
-  22 stand as accepted; where a decision of this part adds to one of them, it names it.
+  not accepted; the part is not marked accepted before that answer. Decisions 1 to 22
+  stand as accepted; where a decision of this part adds to one of them, it names it.
   - No behaviour of a container runtime was run for the proposal of this part, and the
     project pins no container runtime yet. Decision 39 lists what was read, at which
     version, and what a run has to show; question Q14 asks whether the part is accepted
@@ -2684,8 +2686,14 @@ question they answer, and decision 53 writes what that fifth answer puts into de
       that the resolver of Go made after `podman network connect` returned was answered
       at once, and in 12 of 12 polling repeats the unit name resolved before the
       connect returned, since the resolver of the kernel container's own network
-      answers it. Whether `plugin start` therefore returns with no wait on Podman is
-      question Q33 of that section, and this decision stands until the answer.
+      answers it. By the answer to Q30, option (a), that run decides the point: on
+      Podman under decision 69, `plugin start` returns after the first connect with no
+      wait. This decision as worded makes no wait there, and no word of it changes. The
+      fixed 5 s stay for the attach on Docker that takes the kernel container out of the
+      no-network mode. The bullet on a channel of `grpc-go` above holds on Podman as
+      written, and that case was not run there. What `plugin start` prints for the wait
+      on each runtime is ADR-061 decision 45's. Question Q33 of that section, which put
+      the point to the owner, is withdrawn.
 
 52. **A stopped container that the fragment made is started again or replaced** (Q18
     (a)). Step 2 of decision 33 reads "started again or replaced" where it says
@@ -4525,9 +4533,9 @@ Left, each named:
 Note of 2026-11-29, after the runs of that date (section "Runs on Podman after the
 answers of 2026-11-29, recorded 2026-11-29"): the first item waits for the owner's
 answer to question Q32, the path of the unit for Podman. The second is made by that
-section and by the note of this date at decision 51, and what follows for decision 51
-is question Q33. The others are still left, and with them question Q34, before `plugin
-start` merges.
+section and by the note of this date at decision 51, which records what the run
+decides for decision 51 under the answer to Q30. The others are still left, and with
+them question Q34, before `plugin start` merges.
 
 Note of 2026-11-29, with the acceptance of ADR-041 on that date: of the sixth item, what
 the list above asks of ADR-041 is made by the note of that date at ADR-041 decision 18,
@@ -4560,7 +4568,8 @@ when the run showed what its second column asks, "fails" when it showed otherwis
   in 30 of 30 repeats, and in 12 of 12 polling repeats the name already resolved before
   the connect returned. The resolver of the kernel container's own network answers the
   unit name once the container is a member of both networks, so the 5 s of decision 51
-  do not arise there. What follows for decision 51 is question Q33.
+  do not arise there. By the answer to Q30 the run decides the point: on Podman `plugin
+  start` returns after the first connect with no wait (decision 51).
 - Row 3. Through the Docker-compatible socket of the site user's Podman, the compose
   fragment as recorded yields the network of decision 68, with its two gateway-mode
   options dropped, and the checks of decisions 36, 50 and 68 accept that network and
@@ -4575,9 +4584,9 @@ when the run showed what its second column asks, "fails" when it showed otherwis
   a value that the owner has not accepted: question Q32.
 
 **The part is not marked accepted by this record.** Q32 holds the acceptance: decision
-70 has its value accepted with the part, and the owner has not accepted it. Q33 and Q34
-are needed before `plugin start` merges, as decisions 51 and 69 and the code of `Unit`
-have them, and they do not hold the acceptance.
+70 has its value accepted with the part, and the owner has not accepted it. Q34 is
+needed before `plugin start` merges, with the code of `Unit`, and it does not hold the
+acceptance.
 
 #### Versions and stand-ins
 
@@ -4650,8 +4659,9 @@ have them, and they do not hold the acceptance.
 #### What the results touch
 
 - **Decision 51 on Podman** (PV-R2-POLL, PV-R2-PRIME-IDLE, PV-R2-RESOLVER). The run that
-  decision 69 asks for is made, and it shows no lag on Podman under decision 69.
-  Question Q33.
+  decision 69 asks for is made, and it shows no lag on Podman under decision 69. By the
+  answer to Q30 it decides the point: `plugin start` returns after the first connect
+  with no wait on Podman, by the note of this date at decision 51.
 - **Decision 69 and ADR-063 decision 27 for Podman.** The kernel container started on an
   internal network of its own, was connected to the network of the unit with no restart,
   kept `RestartCount` 0 and stayed on both networks across a stop, a start and a
@@ -4749,6 +4759,10 @@ the container is a member of both networks (PV-R2-RESOLVER).
   its resolver, was not run on Podman either, and a generation that is submitted after
   `plugin start` has returned does not meet it (decision 51). Needed before `plugin
   start` merges; it does not hold the acceptance of this part.
+- **Withdrawn 2026-11-29.** The owner's answer (a) to question Q30 has the run of the Go
+  probe on Podman decide whether `plugin start` waits after the first connect there,
+  and the run is recorded above. It decides the point as option (a) words it, and the
+  note of this date at decision 51 records it. No answer of the owner is asked.
 
 **Q34. What does `plugin start` read as the image of an instance on Podman?** Decision
 36 never keeps a running container of the unit name "whose image reference is not the
@@ -4789,7 +4803,8 @@ Left, each named:
 - the owner's answer to Q32, and after it the commit that marks this part accepted, with
   every edit of the section "Edits on acceptance of the S2b part" that no chosen option
   names, `08:1293` among them;
-- the owner's answers to Q33 and Q34, by dated notes at decisions 51 and 36, before
-  `plugin start` merges;
+- the owner's answer to Q34, by a dated note at decision 36, before `plugin start`
+  merges. Q33 is withdrawn, and the note of this date at decision 51 records what the
+  run decides;
 - the items of the list "Left" of the section "Owner answers of 2026-11-29" but the
   first two: the first waits for Q32, and the second is made by this section.
