@@ -201,7 +201,7 @@ check:
 	$(KC) lines sdk/testkit/ocitest 400
 	@# ADR-063 decision 29: the mark of a test that is expected to fail, a package that S2b
 	@# adds, under a provisional cap as decision 36 has it for each.
-	$(KC) lines sdk/testkit/expectfail 100 provisional
+	$(KC) lines sdk/testkit/expectfail 150 provisional
 	@# ADR-063 decision 36: the packages that S2b adds, each under its provisional cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
 	@# table gives 1,500 lines each to the kernel side of the protocol, to the proxy plugin

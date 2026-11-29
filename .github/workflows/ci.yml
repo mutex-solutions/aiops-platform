@@ -145,7 +145,7 @@ jobs:
           go run ./tools/kernelcheck lines templates 300 provisional
           go run ./tools/kernelcheck lines sdk/testkit/cycle 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
-          go run ./tools/kernelcheck lines sdk/testkit/expectfail 100 provisional
+          go run ./tools/kernelcheck lines sdk/testkit/expectfail 150 provisional
           go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
           go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance

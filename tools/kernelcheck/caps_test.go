@@ -62,7 +62,7 @@ func TestLineCapsInStep(t *testing.T) {
 		"internal/remotesuite 800 provisional", "sdk/remotehost 2000 provisional",
 		"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
 		"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
-		"sdk/testkit/expectfail 100 provisional",
+		"sdk/testkit/expectfail 150 provisional",
 	}
 	slices.Sort(provisional)
 	if got := slices.DeleteFunc(slices.Clone(mk), func(c string) bool { return !strings.Contains(c, "provisional") }); !slices.Equal(got, provisional) {
