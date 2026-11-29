@@ -1747,6 +1747,10 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       verify` and that the binary links it, in the first point of the note above, is
       the reading of ADR-041 decision 64, and it stands until the owner answers
       question Q26 of ADR-041.
+    - Note of 2026-11-29, with the owner answers of that date: the owner answered
+      question Q26 of ADR-041 with (a), its decision 66. The dial of `plugin verify` is
+      the one TLS dial that the kernel-side package exports, and `internal/remotesuite`
+      gains no TLS dial, so the first point of the note of the second set above stands.
 39. **The generated module table at S2b.** The builder generates the table of a release
     and of a site (`gen.go:21-31`), and `plugingen` generates `dist/modules.go` for the
     repository (ADR-060 decision 20). ADR-063 decisions 12 and 41 carry the factory:
