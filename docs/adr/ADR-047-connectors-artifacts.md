@@ -6,10 +6,12 @@
   ADR-047 stays for S8a start, as the scope below says.
 - S2b part: **proposed; answers recorded 2026-11-27, twice on 2026-11-28 and on
   2026-11-29, the runs of decision 39 recorded 2026-11-27, all ten rows holding, the
-  runs after the answers recorded 2026-11-28, and the run of decision 59 on Podman
-  recorded 2026-11-28; every question of the part and of its addition on the
-  definition `sidecars` is answered, and the part waits for the commit that marks it
-  accepted.** The
+  runs after the answers recorded 2026-11-28, the run of decision 59 on Podman
+  recorded 2026-11-28, and the runs on Podman after the answers recorded 2026-11-29;
+  questions Q8 to Q31 of the part and of its addition on the definition `sidecars`
+  are answered, and the part waits for the owner on question Q32, the path of the
+  systemd unit for Podman that decision 70 proposes, and then for the commit that
+  marks it accepted.** The
   section "S2b part" at the
   end of this file holds it, with decisions 23 to 41 and questions Q8 to Q14 (ADR-063
   decisions 2 and 34). The owner answered the seven questions on 2026-11-27 with the
@@ -50,7 +52,14 @@
   network of its own; and install renders a second systemd unit, for Podman. That
   record does not mark the part accepted. Until the owner accepts the part, nothing
   above changes but the dated notes that the answers to Q8, Q9, Q20, Q21, Q29 and Q30
-  add, at decisions 1, 14 and 15.
+  add, at decisions 1, 14 and 15. The section "Runs on Podman after the answers of
+  2026-11-29, recorded 2026-11-29" records the run of the Go probe that decision 69
+  asks for and Compose against the rootless Podman of the site user. They raise
+  question Q33, on the wait of decision 51 on Podman, and question Q34, on what
+  `plugin start` reads as the image of an instance on Podman; each is needed before
+  `plugin start` merges, and neither holds the acceptance. The path of the unit for
+  Podman, which decision 70 proposes to be accepted with the part, is question Q32:
+  the owner has not accepted it, so the part is not marked accepted before its answer.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
   gate check 8" (`00:781`; `08:1178`; community:438), with every point ADR-060 decision 33
   lists for it.
@@ -897,9 +906,11 @@ edited for this point.
 
 - Status: **proposed; answers recorded 2026-11-27, twice on 2026-11-28 and on
   2026-11-29, the runs of decision 39 recorded 2026-11-27, all ten rows holding, the
-  runs after the answers recorded 2026-11-28, and the run of decision 59 on Podman
-  recorded 2026-11-28; every question of the part and of its addition on the definition
-  `sidecars` is answered, and the part waits for the commit that marks it
+  runs after the answers recorded 2026-11-28, the run of decision 59 on Podman recorded
+  2026-11-28, and the runs on Podman after the answers recorded 2026-11-29; questions
+  Q8 to Q31 of the part and of its addition on the definition `sidecars` are answered,
+  and the part waits for the owner on question Q32, the path of the systemd unit for
+  Podman that decision 70 proposes, and then for the commit that marks it
   accepted.** This part is
   an addition to ADR-047, written as ADR-063 decision 2 has the S2b parts of accepted
   ADRs written, and
@@ -955,7 +966,14 @@ edited for this point.
   code is refused by name on rootful Podman. On Podman the kernel container starts on
   an internal network of its own, and install renders a second systemd unit for the
   rootless Podman of the site user. That record does not mark the part accepted: the
-  commit that marks it accepted follows it (decision 59). Decisions 1 to
+  commit that marks it accepted follows it (decision 59). The section "Runs on Podman
+  after the answers of 2026-11-29, recorded 2026-11-29" records the run of the Go probe
+  that decision 69 asks for and Compose against the rootless Podman of the site user,
+  and it raises questions Q33 and Q34, on the wait of decision 51 and on what `plugin
+  start` reads as the image of an instance on Podman, each needed before `plugin start`
+  merges. With them it puts to the owner, as question Q32, the path of the unit for
+  Podman that decision 70 proposes to be accepted with the part, which the owner has
+  not accepted; the part is not marked accepted before that answer. Decisions 1 to
   22 stand as accepted; where a decision of this part adds to one of them, it names it.
   - No behaviour of a container runtime was run for the proposal of this part, and the
     project pins no container runtime yet. Decision 39 lists what was read, at which
@@ -974,7 +992,8 @@ edited for this point.
     in its question Q28. Note of 2026-11-29, the owner answers of that date: the owner
     accepted those values as proposed (decision 67). The record of that date proposes
     one more value of this part, the path of the systemd unit for Podman under
-    `remote/units/<plugin id>/` (decision 70).
+    `remote/units/<plugin id>/` (decision 70). Note of 2026-11-29, after the runs of
+    that date: the owner has not accepted that value, and it is question Q32.
 - Scope: what ADR-063 decision 34 lists for this part, with what its decisions 25 and 27
   leave to it: the layer and media type of the image reference; the image and its digest
   (ADR-063 decision 61); the SBOM of remote code; the one row of a remote bundle (ADR-063
@@ -1680,7 +1699,13 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       30: such a container is replaced or refused as decision 33 says, with the
       difference named. A container left from an earlier version of the plugin
       therefore never serves: a new version arrives by `remove` and `install` (ADR-063
-      decision 69), and `remove` stops the old container (decision 37).
+      decision 69), and `remove` stops the old container (decision 37). Note of
+      2026-11-29, after the runs of that date (row PV-R3-IMAGEREF of the section "Runs
+      on Podman after the answers of 2026-11-29, recorded 2026-11-29"): for a container
+      that Compose made through the compatible API of Podman, `ImageName` and
+      `Config.Image` hold a tag of the same repository where the image carries one, and
+      not the reference by digest. What `plugin start` reads as the image reference on
+      Podman is question Q34 of that section; this bullet stands as written.
     - **The user as the host sees it,** as decision 30 says.
     - **The directories** of decision 30, their owner and their mode.
     - A refusal after the fragment ran stops what this run started and leaves the
@@ -2651,6 +2676,15 @@ question they answer, and decision 53 writes what that fifth answer puts into de
       Whether `plugin start` waits after the first connect on Podman is decided by a
       run of the Go probe of row G-POLL on Podman before `plugin start` merges, and that
       run is recorded by a dated note here. On Docker this decision stands.
+    - Note of 2026-11-29, after the runs of that date (rows PV-R2-POLL, PV-R2-PRIME-IDLE
+      and PV-R2-RESOLVER of the section "Runs on Podman after the answers of
+      2026-11-29, recorded 2026-11-29"): the run that the note above asks for is made,
+      with Podman 6.1.3 and aardvark-dns 2.1.0. In 30 of 30 repeats the first lookup
+      that the resolver of Go made after `podman network connect` returned was answered
+      at once, and in 12 of 12 polling repeats the unit name resolved before the
+      connect returned, since the resolver of the kernel container's own network
+      answers it. Whether `plugin start` therefore returns with no wait on Podman is
+      question Q33 of that section, and this decision stands until the answer.
 
 52. **A stopped container that the fragment made is started again or replaced** (Q18
     (a)). Step 2 of decision 33 reads "started again or replaced" where it says
@@ -4361,7 +4395,10 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
       `podman/<unit name>.service`, under `remote/units/<plugin id>/`. Root copies it
       into the manager's own directory under its own name, `<unit name>.service`, so the
       unit has the unit name in the service manager on either runtime, which is the
-      name by which ADR-061 decision 48 finds the target of an id.
+      name by which ADR-061 decision 48 finds the target of an id. Note of 2026-11-29,
+      after the runs of that date: the owner has not accepted this value, and it is
+      question Q32 of the section "Runs on Podman after the answers of 2026-11-29,
+      recorded 2026-11-29". The part is not marked accepted before the answer.
     - **The shape of row P4-UNIT.** The unit for Podman differs from the unit for Docker
       in that it names the uid and the gid of the site user in `User=` and `Group=`;
       sets the runtime directory of that user in its environment; has `Requires=` and
@@ -4473,3 +4510,267 @@ Left, each named:
   text;
 - not run: a reboot with lingering on (limits of the run of decision 59). The systemd
   job of ADR-063 decision 50 proves the unit for Podman on what is built.
+
+Note of 2026-11-29, after the runs of that date (section "Runs on Podman after the
+answers of 2026-11-29, recorded 2026-11-29"): the first item waits for the owner's
+answer to question Q32, the path of the unit for Podman. The second is made by that
+section and by the note of this date at decision 51, and what follows for decision 51
+is question Q33. The others are still left, and with them question Q34, before `plugin
+start` merges.
+
+### Runs on Podman after the answers of 2026-11-29, recorded 2026-11-29
+
+Note of 2026-11-29. A throwaway run was made on that date, after the owner answers of
+2026-11-29, on the tree of commit `62675bd`, in one throwaway virtual machine built as
+the run of decision 59 built it. The S2b part of ADR-061 records the machine, the image
+of the kernel container and the first row of the run in its section "Run of decision 79,
+recorded 2026-11-29" (rows PV-MACHINE, PV-IMAGE and PV-R1-RUNNER to PV-R1-ENV). This
+section records the other two rows: row 2, the run of the Go probe that decision 69 asks for before `plugin
+start` merges, and row 3, Compose against the rootless Podman of the site user, which
+the run of decision 59 left not run. The run committed nothing and edited no file of the
+repository. The machine, with every container, network, image, the registry and the
+throwaway homes of the run in it, was shut down and removed with its disk, and nothing
+was made on the container runtime of the local machine. A row "holds" when the run
+showed what its second column asks, "fails" when it showed otherwise, and "not run"
+where nothing ran; nothing is inferred for what was not run.
+
+**What the run shows.**
+
+- Row 2. On Podman under decision 69, the first lookup of the unit name that the
+  resolver of Go makes after `podman network connect` has returned is answered at once,
+  in 30 of 30 repeats, and in 12 of 12 polling repeats the name already resolved before
+  the connect returned. The resolver of the kernel container's own network answers the
+  unit name once the container is a member of both networks, so the 5 s of decision 51
+  do not arise there. What follows for decision 51 is question Q33.
+- Row 3. Through the Docker-compatible socket of the site user's Podman, the compose
+  fragment as recorded yields the network of decision 68, with its two gateway-mode
+  options dropped, and the checks of decisions 36, 50 and 68 accept that network and
+  refuse each bad one that was made, rootful Podman among them. Compose uses a network
+  of the unit name that exists before the fragment runs, whatever it is, and only the
+  check of decision 50 closes that gap, as on Docker. A stopped container is started
+  again as the same container (decision 52). One reading of the run of decision 59 does
+  not hold: through the compatible API Podman reports as the image of a container a tag
+  of the same repository, in the place of the reference by digest that the fragment
+  wrote. What follows for the check of the instance in decision 36 is question Q34.
+- Beside the runs, one value of decision 70, the path of the systemd unit for Podman, is
+  a value that the owner has not accepted: question Q32.
+
+**The part is not marked accepted by this record.** Q32 holds the acceptance: decision
+70 has its value accepted with the part, and the owner has not accepted it. Q33 and Q34 are needed before `plugin
+start` merges, as decisions 51 and 69 and the code of `Unit` have them, and they do not
+hold the acceptance.
+
+#### Versions and stand-ins
+
+- **The machine and the image of the kernel container:** rows PV-MACHINE and PV-IMAGE of
+  the section of ADR-061 named above. Fedora Cloud Base 45, the image and the package
+  versions of the run of decision 59: Podman 6.1.3, netavark 2.1.0, aardvark-dns 2.1.0,
+  crun 1.29.1 and pasta, SELinux enforcing, lingering on for the site user. The image is
+  the server image that the release builder writes, of the manifest
+  `sha256:6f0928bc62460a70b14e160af5d855585014bfa4fec7a876b2bd7a5c1e627855`.
+- **The probe `look`** is a stand-in on the standard library alone, built as the
+  repository builds the kernel binary, `CGO_ENABLED=0 go build -trimpath
+  -tags=grpcnotrace` with Go `go1.26.8`; its first line reports `-tags=grpcnotrace`,
+  `-trimpath=true` and `CGO_ENABLED=0`. It looks the unit name up with the resolver of
+  Go every 20 ms from its start, or as its flags `-prime-at`, `-loop-from` and
+  `-idle-until` say, and prints the time and the answer of each lookup. It runs bound
+  read-only as the entry point of the kernel image, in the place of `/aiops`.
+- **The kernel container** in the form of decision 15 with the mapping that keeps the
+  user, on an internal network of its own (decision 69): `podman network create
+  --internal <kernel network>`; `podman run -d --name <kernel> --network <kernel
+  network> --userns=keep-id --user <uid>:<gid> -v <home>:<home>:ro,z -v
+  <home>/run:<home>/run:z -e AIOPS_HOME=<home> --mount type=bind,src=<probe
+  directory>/look,dst=/aiops-probe/look,readonly --entrypoint /aiops-probe/look <kernel
+  image> -name <unit> -for <time>`.
+- **The instance** is the stand-in of row VC-C of the S2b part of ADR-061, as in row
+  PV-R1-RUNNER there, with its directory labelled by `chcon` as decision 56 has it; the
+  network of the unit for row 2 is `podman network create --internal <unit>` (decision
+  68).
+- **Compose.** Docker Compose v5.8.1, the release binary `docker-compose-linux-x86_64`
+  with the SHA-256 `cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`,
+  equal to its release `.sha256`, installed as the CLI plugin of `docker-cli` 29.9.3
+  from the packages of Fedora 45. That package pulled in `moby-engine` 29.9.3 as a
+  dependency, whose daemon was not started. Compose reached the site user's Podman
+  through `systemctl --user start podman.socket` and `DOCKER_HOST` naming the socket in
+  the runtime directory of the site user; the compatible API of Podman 6.1.3 is version
+  1.44.
+- **The fragment,** rendered by hand in the form of row 7 of decision 39: a top-level
+  `name`, `<unit>`; one service with `container_name` `<unit>`, the image by digest,
+  `user: "65532:65532"`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`,
+  the two variables `AIOPS_REMOTE_*`, one bind of `<home>/remote/instances/<id>` at
+  `/aiops/identity` with `read_only: true` and `create_host_path: false`, no restart
+  policy and no port; and one network `<unit>` with the driver `bridge`, `internal:
+  true`, `enable_ipv6: false` and the two `driver_opts` of the gateway mode set to
+  `isolated`.
+- **The check,** `check.sh <unit> <kernel>`, is a shell stand-in of the line of row
+  P4-UNIT with the names of the members read from `podman network inspect`. It prints
+  `network ok: <what it read>`, or the point that fails with what it read.
+- **A registry in the machine,** `docker.io/library/registry:3` (distribution 3.1.2),
+  reached over plain HTTP on the loopback address, for rows PV-R3-RESTART and
+  PV-R3-IMAGEREF.
+
+#### Row 2: the wait after the first connect on Podman (decisions 51 and 69)
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| PV-R2-POLL | The kernel container started on an internal network of its own with no other member, with a Go probe that looks the unit name up every 20 ms from its start; then `podman network connect` to the network of the unit after 1 to 9 s chosen at random; measured from the return of the connect to the first answer; twelve repeats | As above | `podman network create --internal <kernel network>`. Each repeat: the kernel container as listed above with `-for 17s`; a wait of 1 to 9 s; `date +%s%N`; `podman network connect <unit> <kernel>`; `date +%s%N`; `stat -c %.9Y` of the container's `resolv.conf` (`podman inspect --format {{.ResolvConfPath}}`) and of the file `<unit>%int` of aardvark-dns under the runtime directory of the site user; `podman wait`; `podman logs <kernel>`; `podman rm -f <kernel>` | holds | 12 of 12 resolved with no restart. In every repeat the first answer came before `podman network connect` returned, 3.9 to 124.3 ms before (3.9, 6.0, 8.5, 15.8, 17.0, 19.4, 22.2, 22.7, 34.5, 34.7, 83.6 and 124.3 ms), so the lag after the return was nothing. One trial repeat before the series: 154 ms before the return, with a connect of 1289 ms. The connect took 166.6 to 908.1 ms. The file of aardvark-dns for the unit network was rewritten 142 to 856 ms after the connect began, and `resolv.conf` 158 to 890 ms after, which is 7.7 to 79 ms before the connect returned. The address that resolved was the instance's. From the first lookup of the probe to its first answer: 1.634 to 9.514 s, with no grouping at 5.0 or 10.0 s. On Docker every answer of row G-POLL fell 5.005 to 5.033 s or 10.006 to 10.033 s after the first lookup, the check of `tryUpdate`, and its lag was 1.87 to 4.62 s after the connect returned |
+| PV-R2-PRIME-IDLE | The worst case and the case with no lookup, as rows G-PRIME and G-IDLE: one lookup just before the connect and none until it has returned, twelve repeats; and no lookup before the connect, six repeats | As PV-R2-POLL | As PV-R2-POLL, with `look -prime-at <t> -loop-from <t+2 s>` and the connect at `<t+0.2 s>`; and with `look -idle-until <t+6 s>` and the connect at about `<t+4 s>` | holds | Prime, 12 of 12: the prime lookup got `no such host` from the resolver of the kernel network, and the connect took 167.5 to 243.9 ms and returned before the loop began. The first lookup after the return came 2.0 s after the prime lookup, inside the 5 s of `tryUpdate` and so on the old configuration, which lists only the resolver of the kernel network, and it was answered within 1.4 to 2.2 ms. Row G-PRIME on Docker: 4.909 to 4.935 s. Idle, 6 of 6: the connect took 160.6 to 310.3 ms, and the first lookup after the return was answered within 4.9 to 5.8 ms |
+| PV-R2-RESOLVER | How aardvark-dns and the `resolv.conf` of the kernel container change on the connect | As PV-R2-POLL | Before and after `podman network connect <unit> <kernel>`: the container's `resolv.conf`; the files `<unit>%int` and `<kernel network>%int` of aardvark-dns; `podman unshare --rootless-netns ss -lnup` and `ss -lntp`; `pgrep -a aardvark`; `podman inspect <kernel>`, its networks and `RestartCount` | holds | `resolv.conf` before: `search dns.podman .` and the gateway of the kernel network as the resolver; after, the gateway of the unit network first, then the gateway of the kernel network. The files of aardvark-dns are named `<network>%int` for an internal network; each holds the gateway in its first line, then one line per member with the container id, its address and its names. On the connect the file of the unit network gains the line of the kernel container, with its address there and the names `<kernel>` and its short id; the file of the kernel network does not change. One process of aardvark-dns, run with `--config <its directory> -p 53 run`, listens on both gateways on UDP and TCP port 53 in the rootless network namespace, and it answered the unit name on the listener of the kernel network once the kernel container was a member of both networks. The Go process gets the name from the resolver it already asks, so the check of `resolv.conf` at most once in 5 s does not matter. The container kept its process, with `RestartCount` 0 |
+
+#### Row 3: Compose against the rootless Podman of the site user (decisions 31, 36, 50, 52 and 70)
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| PV-R3-NET | Compose against the socket of the site user's rootless Podman. The compose program that the texts name is the Compose plugin of the program `docker` (decision 31; ADR-063 decisions 27, 35 and 50). Whether the network of the fragment comes out as decision 68 has it: internal, the resolver on, IPv6 off and no option | As above | `systemctl --user start podman.socket`; `DOCKER_HOST` naming the socket; `docker compose -f <home>/remote/units/<id>/compose.yaml config -q`; `docker compose -f ... up -d`; the same without the `driver_opts`; `podman network inspect <unit>`; `podman inspect <unit>`; `podman top <unit> huser hgroup user group`; a raw `POST /v1.44/networks/create` with each option set | holds | With the recorded fragment and without its `driver_opts` alike: the driver `bridge`, `internal` true, `ipv6_enabled` false, `dns_enabled` true, one subnet and `options` `map[]`, with the labels `com.docker.compose.config-hash`, `.network`, `.project` and `.version` (5.8.1). The two gateway-mode options are dropped: the compatible API answers `networks/create` with `"com.docker.network.bridge.gateway_mode_ipv6: isolated" is not a recognized option`, naming one of the two, and Compose prints no warning. The container has the user `65532:65532` with a subordinate id of the host, one bind in `Mounts`, read-only, no capability, `no-new-privileges`, the restart policy `no` and no port; its aliases on the network are `<unit>`, the name of the service and its short id. The instance read its key from the directory that `chcon` had labelled; the long form of the bind carried no label option |
+| PV-R3-CHECK | The checks of decisions 36 and 50 as decision 68 lists them, `host.security.rootless`, the backend, the driver, `internal`, `ipv6_enabled`, `dns_enabled`, one subnet, an empty map of options, and the members, accept the network that Compose made and refuse a bad one | As PV-R3-NET | The check after `up -d` of the recorded fragment, with the instance alone and with the kernel container connected. Then `up -d` of fragments with `internal: false`, with `enable_ipv6: true` and with the `driver_opts` `isolate: "false"`, each followed by the check and `docker compose down`. `podman run -d --name <third> --network <unit> ...`; `podman network create --internal -o isolate=false <unit>`; as root, `sudo podman network create --internal <rootful network>` and the same check run by root | holds | Accepted: `network ok: true/netavark bridge/true/false/true/1/map[]`, with the instance alone and with the instance and the kernel container. Refused, naming what it read: `internal: false` gave `true/netavark bridge/false/false/true/1/map[]`; `enable_ipv6: true` gave `true/netavark bridge/true/true/true/2/map[]`; a third container gave `has a member that is neither the instance nor the kernel container: <third>`; the network made on the command line with `-o isolate=false` gave `...map[isolate:false]`; root's Podman gave `false/netavark bridge/true/false/true/1/map[]`. The fragment with `isolate: "false"` came out with `options` `map[]`: the compatible API dropped that option too, again with a warning that Compose does not show, and the check accepted the network. No network that carries an option comes from a fragment through Compose |
+| PV-R3-PREEXIST | Decision 50: a network of the unit name that exists before the fragment runs | As PV-R3-NET | `podman network create <unit>`; the check; `docker compose -f <fragment> up -d`; `podman network inspect <unit>`; `docker compose down`; `podman network rm <unit>`. The same with `podman network create --internal <unit>` | holds | The plain network: the check refused it, `is not the network of the unit: true/netavark bridge/false/false/true/1/map[]`, before anything ran. Run anyway, Compose printed `a network with name <unit> exists but was not created by compose. Set 'external: true' to use an existing network`, exited 0 and started the instance on that network, which is not internal. This is the gap of question Q16 on Podman, and only the check of decision 50 closes it. The internal network made by hand: the check accepted it with no member, and Compose used it with the same warning |
+| PV-R3-RESTART | Decision 52: whether a stopped container is started again or replaced, with the kernel container attached as decision 69 has it | As PV-R3-NET; the image by digest from the registry in the machine, in the form of decision 31 | `docker compose -f <fragment> up -d`; `podman network connect <unit> <kernel>`, the kernel container of row 2 with `-for 600s`; `up -d` again unchanged; `podman stop -t 2 <unit>`, then `up -d`; `docker stop -t 2 <unit>` through the socket, then `up -d`; a fragment with one more variable, then `up -d`; `podman inspect <unit> --format '{{.Id}} {{.Created}} {{.State.StartedAt}} {{.State.Status}} ...'` and the check after each; `podman logs <kernel>`; `podman inspect <kernel>`, `RestartCount` and its networks; with the kernel container disconnected, `docker compose down` | holds | Unchanged: `Running`, the same container. After `podman stop` and after `docker stop`: `Starting`, `Started`. The container keeps its id and its time of creation, gets a new start time and runs again, so it is started again and not replaced. It got a new address on the network at each start, and the probe of the kernel container resolved each new address; while the instance was stopped the name answered `no such host`. The changed fragment: `Recreate`, `Recreated`, a new id. The kernel container stayed on both networks with `RestartCount` 0 throughout, and the check passed after each step. `down` removed the network once the kernel container was disconnected |
+| PV-R3-IMAGEREF | Beside decision 52: what Podman reports as the image of a container that Compose created through the compatible API, against the reading of the run of decision 59 that `ImageName` and `Config.Image` are the string that the creator passed (row P3-CHECK) | As PV-R3-RESTART | `podman inspect <unit> --format '{{.ImageName}} {{.Config.Image}} {{.ImageDigest}}'` after `up -d` with the image `<instance image>@sha256:e938c041...`; the same after `docker create <reference>`, after `podman create <reference>` and after a raw `POST /v1.44/containers/create` with `{Image: <reference>}`; then with the image pushed to and pulled from the registry in the machine as `<registry>/<repository>@sha256:17b6dfda...` | fails | The reading does not hold. For an image that carries a tag in the same repository, `<instance image>:1`, Compose, `docker create` and a raw call of the compatible API all left `ImageName` and `Config.Image` as the tag, and not as the reference by digest that the fragment wrote; only the native `podman create` kept the reference by digest. With the reference of the registry, whose repository has no tag in the store, the compatible API kept the reference by digest, and `ImageDigest` was `sha256:e938...`, the manifest digest of the local build, because the pull stored the same image, with the same id, under a second manifest. Untagged, a local image was `image not known` by `<name>@<digest>` |
+| R23-NOTRUN | What rows 2 and 3 did not run | None | None | not run | (1) The systemd target of decision 70, the unit for Podman under the service manager, and a reboot with lingering on. (2) A channel of `grpc-go` and its `dns` resolver, row G-GRPC. (3) The real `/aiops` as the process of the kernel container: the probe ran in its place. (4) `aiopsctl`, `plugin start`, `Unit` and a rendered template: the fragment was written by hand and the check is a shell stand-in. (5) `dist use` from a registry. (6) slirp4netns in the place of pasta. (7) Another version of Podman, among them one that refuses the two gateway-mode options |
+
+#### What the results touch
+
+- **Decision 51 on Podman** (PV-R2-POLL, PV-R2-PRIME-IDLE, PV-R2-RESOLVER). The run that
+  decision 69 asks for is made, and it shows no lag on Podman under decision 69.
+  Question Q33.
+- **Decision 69 and ADR-063 decision 27 for Podman.** The kernel container started on an
+  internal network of its own, was connected to the network of the unit with no restart,
+  kept `RestartCount` 0 and stayed on both networks across a stop, a start and a
+  replacement of the instance (PV-R2-POLL, PV-R2-RESOLVER, PV-R3-RESTART). They hold.
+  The name of that network and the words of the operator's step are still due (decision
+  69).
+- **Decision 70, the compose fragment.** As decision 70 has it, the network of decision
+  68 comes out through Compose by the drop of the two gateway-mode options. The
+  compatible API answers with a warning that names one of the two, and Compose prints
+  none, so the operator sees nothing (PV-R3-NET). The compatible API drops every option
+  of a fragment, `isolate` among them, so no network with an option comes from a
+  fragment through Compose (PV-R3-CHECK). No line changes: `plugin start` reads that
+  network as decision 68 says before it attaches anything.
+- **Decisions 36, 50 and 68, the checks of the network on Podman** (PV-R3-CHECK). The
+  list of decision 68 accepts the network that Compose made, with the instance alone and
+  with the kernel container, and refuses a network that is not internal, one with IPv6,
+  one with an option, one with a third member and the network of rootful Podman. They
+  hold.
+- **Decision 50 on Podman** (PV-R3-PREEXIST). Compose uses a network of the unit name
+  that it did not make, with a warning and exit 0, even one that is not internal, and
+  the check of decision 50 refuses it before anything runs. It holds as the answer to
+  Q16 has it.
+- **Decision 52 on Podman** (PV-R3-RESTART). A stopped container of an unchanged
+  fragment is started again as the same container, and a changed fragment replaces it.
+  It holds.
+- **Decision 30, the user as the host sees it** (PV-R3-NET). The container that Compose
+  made has the user 65532 inside and a subordinate id of the host, as row P3-CHECK read.
+  No change.
+- **Decision 36, "The instance"** (PV-R3-IMAGEREF). Question Q34.
+- **The program.** Compose ran as the plugin of the program `docker` against the socket
+  of the site user's Podman, with `DOCKER_HOST` naming it. Which program `plugin start`
+  runs on Podman is ADR-061 decision 47's, which the list "What this record asks of the
+  other texts" of the section "Owner answers of 2026-11-29" names.
+
+#### Limits of the run
+
+- One machine, one distribution and one set of versions: Fedora Cloud Base 45 with
+  Podman 6.1.3, netavark 2.1.0, aardvark-dns 2.1.0, crun 1.29.1 and pasta, as in the run
+  of decision 59. Row 2 ran 12 polling, 12 prime and 6 idle repeats; each case of row 3
+  ran once.
+- Row 2 used a probe on the standard library alone, run as the entry point of the kernel
+  image and not as `/aiops`. That aardvark-dns answers, on the listener of one network,
+  the names of every network that the asker belongs to was observed and not read in
+  source. No channel of `grpc-go` was driven.
+- Compose ran as the CLI plugin of `docker-cli` 29.9.3 from Fedora, whose package pulled
+  `moby-engine` 29.9.3 in; its daemon stayed inactive. The registry in the machine was
+  reached over plain HTTP on the loopback address. The pulled image of the instance
+  merged with the local build under one id, which is why `ImageDigest` showed the
+  manifest of the local build.
+- The fragment was written by hand in the form of row 7 of decision 39, and the check is
+  a shell stand-in of the line of row P4-UNIT with the names of the members.
+
+#### Questions for the owner after the runs of 2026-11-29
+
+Each question gives its options, the recommended one, why, and what it blocks. An option
+that changes a written line names the lines.
+
+**Q32. Where does install write the systemd unit for Podman?** Decision 70 proposes the
+path of the second file, a value that no written line gives, to be accepted with the
+part: `podman/<unit name>.service` under `remote/units/<plugin id>/`, which root copies
+into the manager's own directory under the name `<unit name>.service`, so that the unit
+has the unit name in the service manager on either runtime. The owner answered Q31 with
+(b) and named no path, so this is the one value of the part that the owner has not
+accepted.
+- (a) As proposed: a subdirectory `podman/`, with the same unit name in the service
+  manager on both runtimes.
+- (b) A file beside the unit for Docker with a suffix, such as `<unit
+  name>.podman.service`, which root renames when it copies it.
+- (c) Another path or name that the owner gives.
+- Recommended: (a). ADR-061 decision 48 finds the target of an id by a unit of the unit
+  name in the service manager, and the commands that it prints use `systemctl` with
+  `<unit name>`, so the same name on both runtimes changes none of them. With (b) the
+  operator renames the file on copy, and where the rename is forgotten the target is
+  taken as compose. Needed before this part is accepted; it blocks install of remote
+  code, the templates and the systemd job of ADR-063 decision 50.
+
+**Q33. Does `plugin start` wait after the first connect on Podman?** Decision 51 waits a
+fixed 5 s after an attach that takes the kernel container out of the no-network mode,
+and by decision 69 a run of the Go probe of row G-POLL on Podman decides whether `plugin
+start` waits after the first connect there. In that run the first lookup made after
+`podman network connect` returned was answered at once in 30 of 30 repeats, and in 12 of
+12 polling repeats the name already resolved before the return, where the lag on Docker
+was 1.87 to 4.62 s (PV-R2-POLL, PV-R2-PRIME-IDLE). The resolver of the kernel
+container's own network, which the Go process already asks, answers the unit name once
+the container is a member of both networks (PV-R2-RESOLVER).
+- (a) A dated note at decision 51: on Podman under decision 69, `plugin start` returns
+  after the connect with no wait. The decision keeps its wait for the attach that leaves
+  the no-network mode, which only Docker has. ADR-061 decision 45 words the line of the
+  wait on each runtime.
+- (b) A fixed 5 s on both runtimes, for one path of the code, at a cost of 5 s for each
+  first attach on Podman.
+- Recommended: (a). It is what the run shows on the runtime that decision 68 admits, and
+  decision 51 as worded already makes no wait there, so no word of it changes but the
+  dated note. The case of row G-GRPC, a channel of `grpc-go` already in the backoff of
+  its resolver, was not run on Podman either, and a generation that is submitted after
+  `plugin start` has returned does not meet it (decision 51). Needed before `plugin
+  start` merges; it does not hold the acceptance of this part.
+
+**Q34. What does `plugin start` read as the image of an instance on Podman?** Decision
+36 never keeps a running container of the unit name "whose image reference is not the
+reference by digest of the rendered unit". The run of decision 59 read the image on
+Podman from `ImageDigest`, "since `ImageName` and `Config.Image` are the creator's
+string", on a container that `podman create` made (row P3-CHECK). For a container that
+Compose made through the compatible API, `ImageName` and `Config.Image` hold a tag of
+the same repository wherever the image carries one, in the place of the reference by
+digest that the fragment wrote, and where the store holds one image under two manifests,
+`ImageDigest` reports one of them (PV-R3-IMAGEREF). Such a tag can come from a pull of
+the tag `image-<hex>` of decision 47. A check that compares `Config.Image` refuses a
+good instance.
+- (a) On Podman the check reads the manifest digest, `ImageDigest` with `RepoDigests`,
+  and the repository, as the record of the run of decision 59 reads it. One edge
+  remains: a store that holds one image under two manifests reports one of them, in the
+  run the local build's, and the check then refuses a good instance; it fails closed.
+- (b) The check keeps reading `Config.Image` and refuses a tag, and the operator removes
+  the tag.
+- No line of decision 36 changes under either option; what does not hold is the reading
+  of the run of decision 59 that `ImageName` and `Config.Image` are the creator's
+  string.
+- Recommended: (a). It refuses only where the store cannot show the digest of the unit,
+  which leaves no instance unfenced, and it asks nothing of the operator in the common
+  case. (b) refuses every good instance whose image the store also holds by a tag of its
+  repository, after each pull of the artifact's tag. Needed before `plugin start`
+  merges, with the code of `Unit`; it does not hold the acceptance of this part.
+
+#### Edits made with this record, and left
+
+Made, in this file: this section; the status of this part, at the head of the file and
+at the head of the part, with a note at its list of proposed values; dated notes at
+decisions 36, 51 and 70; and a note after the list "Left" of the section "Owner answers
+of 2026-11-29". Elsewhere: the row of ADR-047 in the ADR table of `08` §3. No line of
+ADR-041 or ADR-061 is edited.
+
+Left, each named:
+
+- the owner's answer to Q32, and after it the commit that marks this part accepted, with
+  every edit of the section "Edits on acceptance of the S2b part" that no chosen option
+  names, `08:1293` among them;
+- the owner's answers to Q33 and Q34, by dated notes at decisions 51 and 36, before
+  `plugin start` merges;
+- the items of the list "Left" of the section "Owner answers of 2026-11-29" but the
+  first two: the first waits for Q32, and the second is made by this section.
