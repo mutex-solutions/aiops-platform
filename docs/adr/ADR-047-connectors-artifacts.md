@@ -3466,6 +3466,13 @@ the owner has not chosen, it chooses nothing.
   and 54 of this part. ADR-041 is not accepted, and where its accepted text differs
   from what is assumed here, the decision is corrected by a dated note before its code
   merges.
+  Note of 2026-11-29, with the acceptance of ADR-041 on that date (its section "Reading
+  of the records of the owner answers of 2026-11-29, and acceptance"): ADR-041 is
+  accepted, provisional. That reading read its record of the owner answers of
+  2026-11-29 against the record of the same answers here, decisions 63 to 70, and
+  found no difference, so no decision of this part is corrected for it. The lines of
+  this part that cite ADR-041 as not accepted, in the citations at the head of the
+  part, at decision 60 and in this bullet, are dated text and stand as of their dates.
 - What was run and what was read. Nothing was run for this proposal. Read at
   `bbfd839`: `sdk/kernel/key.go:158`, `:236`, `:272`, `:320` and `:381`,
   `sdk/kernel/root.go:406` and `:442`, `plugins/reload-socket/plugin.go:82-88`, and the
@@ -4521,6 +4528,14 @@ answer to question Q32, the path of the unit for Podman. The second is made by t
 section and by the note of this date at decision 51, and what follows for decision 51
 is question Q33. The others are still left, and with them question Q34, before `plugin
 start` merges.
+
+Note of 2026-11-29, with the acceptance of ADR-041 on that date: of the sixth item, what
+the list above asks of ADR-041 is made by the note of that date at ADR-041 decision 18,
+the case of a name with no line (decision 63) and the need of the proxy declared with
+the plugin id of its artifact (decision 64). ADR-041 leaves, before the proxy merges,
+that the proxy can so declare its need, which was read and not run, and what the proxy
+does when `Endpoint` returns `ErrNotReady` (decision 62). What the list asks of the S2b
+part of ADR-061 is still left.
 
 ### Runs on Podman after the answers of 2026-11-29, recorded 2026-11-29
 
