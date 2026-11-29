@@ -969,6 +969,17 @@ list against the code and the texts at `bbfd839` shows these facts:
     container, the suite binary that question Q25 (d) of the S2b part of ADR-061 has
     bound in read-only among them, is ADR-061's (decision 64).
 
+    Note of 2026-11-29, the owner answers of 2026-11-29 (the owner's answer (d) to
+    question Q25 of the S2b part of ADR-061, its decision 78): the transport and the
+    identity of the row of `plugin verify` stand, as decision 64 has them. The runner
+    container runs from the image of the kernel container that `image.yaml` of the home
+    names, with the binary that runs the suites bound in read-only and run in the place
+    of the entry point of that image. The words "through its one bind, the run
+    directory", in the row and in the bullet "The identity" of decision 64, are read:
+    through the run directory, its one writable bind; its one other bind holds the
+    binary, read-only. ADR-061 decision 79 has the entry point of an image with no base
+    layer run before `Verify` of remote code is written.
+
 ### The dial of the proxy and the lists of plugin vet
 
 28. **Two dial functions, and no listener in a plugin.**
