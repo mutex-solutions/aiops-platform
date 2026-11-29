@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -32,9 +33,17 @@ func main() {
 }
 
 func run(args []string) error {
-	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
+	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
 	if len(args) == 0 {
 		return usage
+	}
+	if args[0] == "expectfail" && len(args) == 2 {
+		marks, err := expectFailMarks(args[1])
+		for _, m := range marks {
+			fmt.Println("expected to fail:", m)
+		}
+		fmt.Printf("%6d marked expected to fail (ADR-063 decision 29)\n", len(marks))
+		return err
 	}
 	if args[0] == "pluginvet" {
 		if len(args) < 2 {
@@ -79,9 +88,110 @@ func run(args []string) error {
 	}
 }
 
-// expectFailMarks is a stub of the report of the tests that are marked expected to fail
-// (ADR-063 decision 29): it lists none.
-func expectFailMarks(root string) ([]string, error) { return nil, nil }
+// expectFailMarks lists the tests under root that are marked expected to fail (ADR-063
+// decision 29), one line each: each call of Run of sdk/testkit/expectfail with the
+// function that holds it, and each case of a Set literal, with the reason. It reads the
+// source, so a reason or a case name that is not a string literal is an error.
+func expectFailMarks(root string) ([]string, error) {
+	root = filepath.Clean(root)
+	var marks []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		names := importNames(f, "sdk/testkit/expectfail", "expectfail")
+		if len(names) == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		// of is whether e names sel of the package: expectfail.Run, expectfail.Set.
+		of := func(e ast.Expr, sel string) bool {
+			x, ok := e.(*ast.SelectorExpr)
+			if !ok {
+				return false
+			}
+			id, ok := x.X.(*ast.Ident)
+			return ok && x.Sel.Name == sel && names[id.Name]
+		}
+		mark := func(at ast.Node, name string, reason ast.Expr) {
+			pos := fmt.Sprintf("%s:%d", filepath.ToSlash(rel), fset.Position(at.Pos()).Line)
+			lit, ok := reason.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING || name == "" {
+				err = errors.Join(err, fmt.Errorf("%s: a mark stands in a function and gives its reason, and a Set each case, as string literals, which the report reads", pos))
+				return
+			}
+			text, _ := strconv.Unquote(lit.Value)
+			marks = append(marks, fmt.Sprintf("%s: %s: %s", pos, name, text))
+		}
+		for _, decl := range f.Decls {
+			holder := ""
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				holder = fn.Name.Name
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CallExpr:
+					if of(x.Fun, "Run") && len(x.Args) == 3 {
+						mark(x, holder, x.Args[1])
+					}
+				case *ast.CompositeLit:
+					if x.Type == nil || !of(x.Type, "Set") {
+						break
+					}
+					for _, el := range x.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok { // not a map literal, so not Go that compiles
+							continue
+						}
+						name := ""
+						if k, ok := kv.Key.(*ast.BasicLit); ok && k.Kind == token.STRING {
+							name = k.Value
+						}
+						mark(kv, name, kv.Value)
+					}
+				}
+				return true
+			})
+		}
+		return err
+	})
+	return marks, err
+}
+
+// importNames returns the names under which f imports the package whose path is suffix
+// or ends in "/"+suffix; std is the name that an import with no name gives it.
+func importNames(f *ast.File, suffix, std string) map[string]bool {
+	names := map[string]bool{}
+	for _, im := range f.Imports {
+		path, _ := strconv.Unquote(im.Path.Value)
+		if path != suffix && !strings.HasSuffix(path, "/"+suffix) {
+			continue
+		}
+		name := std
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		names[name] = true
+	}
+	return names
+}
 
 // testCtorHomes are the only directories, relative to the repository root, that
 // may reference kernel.NewForTest (ADR-034 owner decision 1).
@@ -123,18 +233,7 @@ func checkTestCtor(root string) error {
 		if err != nil {
 			return err
 		}
-		names := map[string]bool{}
-		for _, im := range f.Imports {
-			path, _ := strconv.Unquote(im.Path.Value)
-			if path != "sdk/kernel" && !strings.HasSuffix(path, "/sdk/kernel") {
-				continue
-			}
-			name := "kernel"
-			if im.Name != nil {
-				name = im.Name.Name
-			}
-			names[name] = true
-		}
+		names := importNames(f, "sdk/kernel", "kernel")
 		if len(names) == 0 {
 			return nil
 		}

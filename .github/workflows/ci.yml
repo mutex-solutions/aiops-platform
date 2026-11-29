@@ -249,13 +249,9 @@ jobs:
       - name: Tests marked expected to fail
         # ADR-063 decision 29: a commit that adds a failing test marks it as expected to
         # fail (sdk/testkit/expectfail), and the commit that makes it pass removes the
-        # mark. Until the report of the marks exists, the stand-in of the tests of the mark
-        # and of its report (xfail) logs each of its marks, and the step lists and counts
-        # them from the log of those tests; a marked test that passes fails them.
-        run: |
-          out=$( (cd sdk/testkit && go test -count=1 -v ./expectfail) && go test -short -count=1 -v ./tools/kernelcheck ) || { echo "$out"; exit 1; }
-          echo "$out" | grep ': expected to fail ('
-          printf '%6d marked expected to fail (ADR-063 decision 29)\n' "$(echo "$out" | grep -c ': expected to fail (')"
+        # mark. The step lists the marks with their reasons and counts them; a marked
+        # test that passes fails the race tests above.
+        run: go run ./tools/kernelcheck expectfail .
 
   s1-suites:
     name: S1 exit suites on the built binary

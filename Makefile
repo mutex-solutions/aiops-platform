@@ -253,10 +253,6 @@ check:
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 29: the report and the count of the tests that are marked expected
-	@# to fail. Until the report exists, the stand-in of the tests of the mark and of its
-	@# report (xfail) logs each of its marks, and this step lists and counts them from the
-	@# log of those tests. Each fails on this commit and none fails the check; one that
-	@# passes fails it.
-	@out=$$( (cd sdk/testkit && go test -count=1 -v ./expectfail) && go test -short -count=1 -v ./tools/kernelcheck ) || { echo "$$out"; exit 1; }; \
-		echo "$$out" | grep ': expected to fail (' && \
-		printf '%6d marked expected to fail (ADR-063 decision 29)\n' $$(echo "$$out" | grep -c ': expected to fail (')
+	@# to fail (sdk/testkit/expectfail). Each fails on this commit and none fails the
+	@# check; one that passes fails it until its mark is removed.
+	$(KC) expectfail .
