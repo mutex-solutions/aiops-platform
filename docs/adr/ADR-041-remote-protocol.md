@@ -3408,6 +3408,22 @@ rewritten: a decision that an answer touches keeps its words and gains a note of
     - Option (b) is not chosen: the ADR is not held until the image is named and the
       channel of `plugin verify` has been run on a rendering of ADR-047 decision 32 for
       Podman.
+    - Note of 2026-11-29, after the acceptance: the sentence "No sentence of this ADR
+      names the image or a runtime" does not hold as worded, and it is read so: no
+      decision and no row of this ADR depends on the image of the runner or on a choice
+      of runtime. The notes of 2026-11-29 at decisions 27 and 64 name the image; each
+      names it as the answer to question Q25 of the S2b part of ADR-061, which ADR-061
+      decision 78 records, and decides nothing here. Decision 64 names rootful Docker
+      and Podman in its bullet "What was run" alone, and decisions 38, 57, 58 and 62
+      name rootful Docker and rootless Podman with the user kept as the runtimes and
+      mappings of runs and of their rows; what decision 62 decides holds on every
+      runtime, and the case of decision 37 on the modes runs on each runtime and mapping
+      that ADR-047 decision 14 admits. ADR-061 decision 78 lists the row of `plugin
+      verify` in decision 27 among its words that change: the change is its note at
+      decision 27, and the row keeps its words, as "do not change for it" in the list
+      below has it. The section "Reading of the records of the owner answers of
+      2026-11-29, and acceptance" reads the image half of the sentence the same way. The
+      condition of this decision holds as it did, and the acceptance stands.
 
 **The other answers of the set** are recorded in their own ADRs. What each changes in
 this ADR:
