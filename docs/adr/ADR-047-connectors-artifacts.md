@@ -4347,7 +4347,11 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
       places a further listener in the rootless network namespace was not read in
       source.
     - Edits: dated notes at decisions 14, 32, 36, 38, 41, 50 and 59. The words of the
-      refusals in ADR-061 decision 45 are that text's (the list below).
+      refusals in ADR-061 decision 45 are that text's (the list below). No chosen
+      option names decision 38. Its note follows from the checks of decisions 36 and
+      50 above (Q29 (a)) and from the connect of decision 69 (Q30 (a)), since decision
+      38 lists what `Unit` does and reports for the steps of decisions 33, 36 and 37;
+      it changes that list and no other word of decision 38.
     - Options (b), (c) and (d) are not chosen: no filter table of the host, no network
       without a resolver and no hosts entry, and units on Podman stay in S2b.
 
