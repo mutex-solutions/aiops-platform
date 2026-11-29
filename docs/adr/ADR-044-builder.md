@@ -1432,6 +1432,14 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       names, and it is the one writable bind of the runner container. What that
       container gets is ADR-061 decision 76. The image that it runs from is question
       Q25 of the S2b part of ADR-061, which is open.
+    - Note of 2026-11-29, the owner answers of 2026-11-29: question Q25 of the S2b
+      part of ADR-061 is answered with (d), its decision 78. The runner container runs
+      from the image of the kernel container that `image.yaml` of the home names, and
+      the binary is its first process, in the place of the entry point of that image.
+      For such a run the binary does not lie in the run directory, as "The directory
+      holds the binary" has it for `plugin check`: `Suite` writes it into a directory
+      of its own for the run, made and removed as the run directory is, and binds that
+      directory read-only. The run directory stays the one writable bind.
 34. **Which `aiopsctl` carries the binary, and what the binary adds to the reports.**
     - A release build embeds the binary. An `aiopsctl` built in the repository, or by
       a site's build, embeds no suite binary (ADR-060 decision 46). For the runtime
@@ -1747,6 +1755,22 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       verify` and that the binary links it, in the first point of the note above, is
       the reading of ADR-041 decision 64, and it stands until the owner answers
       question Q26 of ADR-041.
+    - Note of 2026-11-29, with the owner answers of that date: the owner answered
+      question Q26 of ADR-041 with (a), its decision 66. The dial of `plugin verify` is
+      the one TLS dial that the kernel-side package exports, and `internal/remotesuite`
+      gains no TLS dial, so the first point of the note of the second set above stands.
+    - Note of 2026-11-29, the owner answers of 2026-11-29. The owner answered question
+      Q25 of the S2b part of ADR-061 with (d), its decision 78: the runner container
+      runs from the image of the kernel container that `image.yaml` of the home names
+      by digest, a server image of decision 18, with this binary bound in read-only and
+      run in the place of the entry point of that image. Only the binary runs, and the
+      run uses the `serves` table and the suites of the release that the `aiopsctl`
+      embeds, whatever release the image is of. The sentence of decision 34 that
+      neither `plugin smoke` nor `plugin verify` of remote code runs the builder holds,
+      and no image is added to a release. That a runtime runs a bound binary in the
+      place of the entry point of an image with no base layer was not run, and ADR-061
+      decision 79 has it run before `Verify` of remote code is written. The last point
+      of the note of the second set above is answered.
 39. **The generated module table at S2b.** The builder generates the table of a release
     and of a site (`gen.go:21-31`), and `plugingen` generates `dist/modules.go` for the
     repository (ADR-060 decision 20). ADR-063 decisions 12 and 41 carry the factory:

@@ -1543,6 +1543,15 @@ What the code holds at `bbfd839`:
       holds through the pin that the runner compares (ADR-041 decision 21). Under
       "What it leaves", the run removes the runner container as well. The image that
       the runner container runs from is question Q25 of that part, which is open.
+
+      Note of 2026-11-29, the owner answers of 2026-11-29: the owner answered question
+      Q25 of the S2b part of ADR-061 with (d), its decision 78. The runner container
+      runs from the image of the kernel container that `image.yaml` of the home names,
+      which `dist use` verified, with the suite binary bound in read-only and run in
+      the place of the entry point of that image. Only that binary runs in it, and the
+      image of the plugin stays the image of the container under check. The image of
+      the runner is not one that the run handed to the runtime, so "What it leaves"
+      does not remove it.
     - **It passes** only when the suites pass and what ran is what the attestation
       names: the definitions, their versions, the suite revisions and the halves, the
       rule that holds `plugin verify` of in-process code (ADR-060 decision 46, second

@@ -1698,6 +1698,40 @@ otherwise, the decision here holds.
   the same set on the other parts ask of this part" says. Decision 76 is not touched
   by the run, and on Podman its runner container starts on the network that the
   answer to Q29 gives.
+  Note of 2026-11-29, the owner answers of 2026-11-29: the owner answered Q25 with
+  (d), and the section "Owner answers of 2026-11-29" records the answer as decisions
+  78 and 79. No question of this part is open. `Verify` of remote code waits for the
+  run of decision 79 and, by decision 69, for the acceptance of ADR-041. The owner
+  answered the open questions of ADR-041 and of the S2b part of ADR-047 in the same
+  set, and each of the two records its answers and says where it stands. The status
+  line of the part is not edited (decision 69).
+  Note of 2026-11-29, after the run of decision 79: the section "Run of decision 79,
+  recorded 2026-11-29" records it. The point of option (d) that was not run holds on
+  rootful Docker and on the rootless Podman of the site user, and four points come
+  back to the owner as questions Q26 to Q29 of that section: the user of the runner
+  container, when the step `suites` is not-run, the paths of its two binds and their
+  label. `Verify` of remote code waits for their answers and, by decision 69, for the
+  acceptance of ADR-041. The part stays accepted, and its status line is not edited
+  (decision 69).
+  Note of 2026-11-29, with the acceptance of ADR-041 on that date (its section
+  "Reading of the records of the owner answers of 2026-11-29, and acceptance"):
+  ADR-041 is accepted, provisional, so the wait of decision 69 on it is met. The code
+  of each point that decision 59 takes from ADR-041 no longer waits for its
+  acceptance, and each row of decision 59 that ADR-041 owns is read against its
+  accepted text by a dated note here before the code of that point merges, as the
+  list "Left to later commits" of the section "Owner answers of 2026-11-27" has it.
+  `Verify` of remote code waits for the answers to questions Q26 to Q29. The S2b part
+  of ADR-047 is still proposed: it waits for the owner on its question Q32, and the
+  code of each point that decision 59 takes from it waits for its acceptance
+  (decision 69). Still left in this part: the dated notes at decisions 45, 47, 48 and
+  76 that the answers of 2026-11-29 on the S2b part of ADR-047 ask for, each before
+  the code that it governs merges. The status line of the part is not edited
+  (decision 69).
+  Note of 2026-11-29, with the section "Question for the owner on the names of
+  decision 78, 2026-11-29": the field `RunnerImage`, the error `ErrNoImage` and the
+  form of the reason that decision 78 proposes are question Q30 of that section, which
+  the owner has not answered. `Verify` of remote code waits for the answers to
+  questions Q26 to Q30. The status line of the part is not edited (decision 69).
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
@@ -2625,6 +2659,18 @@ such runs can be made; none was made for this text.
       returns. The toolbox parts of `Verify` stay `Unit` and `Suite` (decision 46).
       The image that the runner container runs from is question Q25, and `Verify` of
       remote code does not merge before its answer is recorded.
+    - Note of 2026-11-29, the owner answers of 2026-11-29 (decision 78, the owner's
+      answer (d) to question Q25). The runner container runs from the image of the
+      kernel container that `image.yaml` of the home names, with the suite binary
+      bound in read-only. So, under "Form", `plugin verify` of remote code reads
+      `image.yaml` of the home, its one field `image`, beside `trust.yaml`; it reads
+      nothing else of the home and still writes nothing there. Under "Outcomes and
+      exit", the step `suites` is also `not-run` where the home names no image or the
+      runtime neither holds that image nor pulls it, with the reason of decision 78,
+      and the command exits 1: `plugin verify` of remote code needs a container
+      runtime and a home that names an image. The last sentence of the note of
+      2026-11-28 above is answered, and `Verify` of remote code waits for the run of
+      decision 79.
 
 55. **`plugin smoke <dir> --against <release>` of remote code attaches the plugin's
     image to the released image** (`07:1583`). The points that `07:1583` leaves open for
@@ -3320,6 +3366,12 @@ the same date, and each is recorded in its own ADR.
     the container runtime", no longer bears on the answer, since no process of the
     host dials. Decision 76 says what the runner container gets. ADR-063 decisions 23
     and 54 gain no note, as written above.
+    Note of 2026-11-29, the owner answers of 2026-11-29: the owner answered question
+    Q25 with (d) (decision 78). The second container of the run runs from the image of
+    the kernel container that `image.yaml` of the home names, with the binary that runs
+    the suites bound in read-only and run in the place of the entry point of that
+    image. The one point of that option that was not run is run before `Verify` of
+    remote code is written (decision 79).
 
 66. **`plugin enable` of a remote row keeps its files and answers `not-running` while no
     process runs the profile** (Q16 (a)). The half "does not answer the handshake" of
@@ -3572,6 +3624,11 @@ recorded in its own ADR. This record sets no text accepted and changes no status
       of ADR-041 decision 27 by the record of ADR-041. The first sentence of this
       decision holds, and the dial with the throwaway kernel pair is the runner
       container's.
+    - Note of 2026-11-29, the owner answers of 2026-11-29: the runner container runs
+      from the image of the kernel container, with the suite binary bound in read-only
+      (decision 78), and the run of decision 79 comes before `Verify` of remote code is
+      written. The row of ADR-041 decision 27, ADR-044 decisions 33 and 38 and ADR-020
+      decision 34 gain the image by dated notes of the same set.
 
 68. **The S2b part of ADR-047 carries the rule on when `sidecars-static` reads the
     endpoint table, in its decision 29** (Q18 (a)). The rule is the one of decision 60:
@@ -4420,6 +4477,25 @@ the S2b part changes (decision 69).
     - **What waits.** `Verify` of remote code and its cases (`ADR-063:756-758`) do not
       merge before the answer to question Q25 is recorded, the row of ADR-041 decision
       27 is written and ADR-041 is accepted (decision 69).
+    - Note of 2026-11-29, the owner answers of 2026-11-29: the owner answered question
+      Q25 with (d) (decision 78). Under "What the runner container gets", the binary
+      reaches the container by a bind of its own, read-only, and does not lie in the
+      run directory, which stays the one writable bind; "It gets no other path of the
+      host" is read as no path but those two binds. Under "The key in a container",
+      the image of the runner container is the image of the kernel container of the
+      home, the release's or the site's own build, of which only the bound binary
+      runs. Under "Removal", that image is not removed. Under "What waits", the answer
+      is recorded and the row of ADR-041 decision 27 is written, with a note of this
+      set on the image, and `Verify` of remote code also waits for the run of decision
+      79.
+    - Note of 2026-11-29, after the run of decision 79 (section "Run of decision 79,
+      recorded 2026-11-29"): the runner held as this decision gives it on rootful
+      Docker, and on the rootless Podman of the site user with the mapping that keeps
+      the user and with the label `container_file_t` on its two binds. Under "What was
+      run, and what was not", a runtime with SELinux and Podman are now run, with
+      stand-ins. Three points of this decision are questions Q26, Q28 and Q29 of that
+      section: the user on rootless Podman, the paths of the two binds and their label.
+      The decision stands until the answers.
 
 77. **Decisions 16, 19 and 30 are read with the text below.** "Edits on acceptance of
     the additions" names an edit in each of the three. They lie above lines of this ADR
@@ -4569,6 +4645,10 @@ Left to later commits, each named:
 - the minors of `operations` and `launch`, the suite cases, the help goldens and the
   words of the error of decision 73, with the code of group 3 of ADR-063 decision 30.
 
+Note of 2026-11-29, the owner answers of 2026-11-29: the second item of the list above
+is made by the section "Owner answers of 2026-11-29", with the image in ADR-044
+decision 38 and in the row of ADR-041 decision 27, each by a dated note.
+
 #### Question for the owner after the second set
 
 The question gives its options, the recommended one, why, and what the answer blocks.
@@ -4679,3 +4759,597 @@ and the report are in the run directory.
   the cheapest and is not recommended, for the reason of ADR-020 decision 34. Blocks:
   `Verify` of remote code and its cases (`ADR-063:756-758`); the image in ADR-044
   decision 38 and in the row of ADR-041 decision 27.
+- **Answered 2026-11-29: (d)**, decision 78, with the point that was not run for it run
+  before `Verify` is written, decision 79.
+
+### Owner answers of 2026-11-29
+
+The project owner answered question Q25 of the section "Owner answers of 2026-11-28,
+the second set" on 2026-11-29 with (d), which is the recommended option. The answers of
+that date are named "the owner answers of 2026-11-29". Decision 78 records the answer,
+and decision 79 the run that the answer asks for before `Verify` of remote code is
+written. In the same set the owner answered questions Q25 to Q27 of ADR-041 and
+questions Q24 to Q31 of the S2b part of ADR-047, each with its recommended option, and
+each is recorded in its own ADR. The owner also set the cap of `sdk/testkit/expectfail`
+at 150 lines, which a dated note of this set records at ADR-063 decision 36. No status
+line of the S2b part changes (decision 69).
+
+78. **The runner container of `plugin verify` runs from the image of the kernel
+    container, with the suite binary bound in read-only** (Q25 (d)). The image is the
+    one that `image.yaml` of the home names by digest, which `dist use` verified and
+    from which the kernel container of the home runs (ADR-047 decisions 13 and 15). It
+    is a server image of the release or of the site's own build, with no base layer
+    (ADR-044 decision 18).
+    - **What `plugin verify` reads.** For remote code `Verify` reads `image.yaml` of the
+      home, its one field `image`, beside `trust.yaml`, and nothing else of the home,
+      and it writes nothing there (decision 54). It gives the reference to `Suite` in
+      the request: `SuiteRequest` gains the field `RunnerImage`, empty for `plugin
+      check`, in the minor of `launch` that carries the fields of ADR-044 decision 33.
+    - **The binary.** The suite binary of ADR-044 decision 31, which the release
+      `aiopsctl` embeds, is the first process of the runner container, run in the place
+      of the entry point of the image with the arguments of ADR-044 decision 33.
+      `Suite` writes it for the run into a directory of its own, made, owned and
+      removed as the run directory is, and binds that directory read-only at a fixed
+      path. The binary does not lie in the run directory, which stays the one writable
+      bind, and the two binds are the only paths of the host that the runner container
+      gets. Nothing of the image runs but the bound binary, and the run uses the
+      `serves` table and the suites of the release that this `aiopsctl` embeds,
+      whatever release the image is of (ADR-020 decision 34).
+    - **The pull.** `Suite` starts the runner container from the reference by digest,
+      and pulls the image by that digest first where the runtime does not hold it. The
+      run does not remove the image: it is the image of the site's kernel container,
+      which a site that runs a unit holds (ADR-047 decision 44).
+    - **Where the step cannot run.** Where the home holds no `image.yaml`, where its
+      field `image` is empty, or where the runtime holds no image of that digest and
+      the pull fails, the step `suites` is `not-run`, as it is with no container
+      runtime (decision 47); nothing starts, and the command exits 1 (decision 54). The
+      reason names what the host lacks, in the form of the text of decision 47: `no
+      kernel image: <what>: <error>`, where `<what>` is the path of `image.yaml` or the
+      reference whose pull failed and `<error>` the error of the read or of the pull.
+      `Suite` reports a failed pull of that image with an error that matches
+      `ErrNoImage`, which the same minor adds to `launch` beside `ErrNoRuntime`. The
+      words are fixed with the code, in a case of `fixtures/commands/`.
+    - **The kernel container is not taken for it.** The runner container holds no bind
+      of `<home>/run`, so `plugin start` and `plugin renew-kernel`, which find the
+      kernel container of a home by that bind (ADR-047 decision 33), do not take it for
+      one while the run lasts.
+    - **Why this image.** No file and no setting that the judged party wrote reaches
+      the judge: the image of the plugin stays the image of the container under check.
+      The throwaway kernel key is bound into a container of the image that runs the
+      kernel of the site, and never into one that the third party built (decision 76,
+      "The key in a container"). Nothing is added to a release, pulled from a second
+      repository or read for a licence, and no image comes under ADR-063 decision 35.
+    - **Not chosen:** (a), the image of the plugin's own unit; (b), the builder image of
+      the release, so decision 54 still reads neither `--against` nor `--mirror` for an
+      artifact that holds no module and ADR-044 decision 34 gains no note; (c), a new
+      image of the release, so ADR-044 gains no image; and (e), an image that
+      `aiopsctl` makes for the run, so decision 47 gains no action.
+    - **Words that change,** each by a dated note of this set: decisions 54, 65, 67 and
+      76; ADR-044 decisions 33 and 38; the row of `plugin verify` in ADR-041 decision
+      27; and the bullet "The fence" of ADR-020 decision 34. Reading 3 of ADR-020
+      decision 43 names no image and is not edited.
+    - Note of 2026-11-29: option (d) of Q25 names no field, no error and no reason.
+      The field `RunnerImage` of `SuiteRequest`, the error `ErrNoImage` and the form
+      of the reason `no kernel image: <what>: <error>` are values that no written line
+      gives. This decision proposes them, and the owner has not accepted them: they
+      are question Q30 of the section "Question for the owner on the names of decision
+      78, 2026-11-29". The rest of this decision stands.
+
+79. **The point of option (d) that was not run is run before `Verify` is written** (Q25
+    (d)). That a runtime runs a bound binary in the place of the entry point of an
+    image with no base layer was read in no source and run on no runtime: the stand-in
+    of row VC-C is an image with a base layer.
+    - **The run.** A runner container as decisions 76 and 78 give it, from a server
+      image of ADR-044 decision 18 by its digest, with a static binary compiled as
+      ADR-044 decision 31 compiles the suite binary, bound read-only and run in the
+      place of the entry point, on the network of ADR-047 decision 32 beside a unit. It
+      holds when that binary runs as the first process and completes the dial of row
+      VC-C, its report lands in the run directory, and the exit code of the container is
+      the binary's. It runs on the runtime of the exit (ADR-060 decision 30) and on the
+      site user's rootless Podman, on the network that the owner's answer of this set
+      to question Q29 of the S2b part of ADR-047 gives a unit there.
+    - **The record.** The result is recorded in this ADR by a dated section, as the run
+      of the condition of decision 67 is, before `Verify` of remote code is written.
+      Where it does not hold, the work stops on that point and the owner is asked again
+      (ADR-063 decision 33), and decision 78 stands until the answer.
+    - **What waits.** `Verify` of remote code and its cases (`ADR-063:756-758`) wait for
+      that record and, by decision 69, for the acceptance of ADR-041. The row of `plugin
+      verify` in ADR-041 decision 27 is written (ADR-041 decision 64).
+    - Note of 2026-11-29: the run is recorded in the section "Run of decision 79,
+      recorded 2026-11-29". The point holds on rootful Docker and on the rootless
+      Podman of the site user. Four points come back to the owner as questions Q26 to
+      Q29 of that section, and `Verify` of remote code also waits for their answers.
+
+**What the answers of the same set on the other parts ask of this part.** None is a
+question. Each word that an answer changes here changes by a dated note before the code
+that it governs merges, as the note of 2026-11-28 after the run of decision 59 of the
+S2b part of ADR-047 on Podman has it.
+
+- ADR-047, question Q29 (a): on Podman the network of a unit is the internal network
+  that the site user's rootless Podman creates, and rootful Podman is refused by name
+  for remote code. The words of the three refusals of a network at decision 45 follow
+  it, and on Podman the runner container of decision 76 starts on that network.
+  Decision 76 also gains what the step `suites` of `plugin verify` does on rootful
+  Podman, where no network of ADR-047 decision 32 exists.
+- ADR-047, question Q30 (a): on Podman the kernel container starts on an internal
+  network of its own and `plugin start` connects it to the network of each unit with no
+  restart; on Docker decision 45 stands. The attach and the wait at decision 45 follow
+  it, and whether the wait is needed on Podman is decided by a run before `plugin start`
+  merges.
+- ADR-047, question Q31 (b): install renders two systemd units for every id, one for
+  Docker and one for the site user's rootless Podman, and lingering is a step of root
+  on Podman. The systemd target of decision 48 and the program of decision 47 follow it.
+- ADR-041, question Q26 (a): the dial of `plugin verify` is the one TLS dial of ADR-041
+  decisions 28 and 60. Decision 67 left the package that makes the dial to the revision
+  of ADR-041 decision 27 and of ADR-044 decision 38, and the answer settles it there.
+  No line of this part changes for it.
+- ADR-041, questions Q25 (a) and Q27 (a), and ADR-047, questions Q24 to Q28, name no
+  line of this ADR.
+
+**Edits made with this record.**
+
+- This ADR, below the lines that other records cite by number: this section; the line
+  "Answered 2026-11-29" under Q25; and dated notes of this set at the acceptance order
+  of the part, at decisions 54, 65, 67 and 76, and after the list "Left to later
+  commits" of the section "Owner answers of 2026-11-28, the second set". The two status
+  lines at the head of this ADR are not edited (decision 69).
+- ADR-044: a dated note after the note of the second set at decision 33, and one at the
+  end of decision 38.
+- ADR-020: a dated note at the end of the bullet "The fence" of decision 34.
+- ADR-041: a dated note after the note of 2026-11-28 at decision 27, on the row of
+  `plugin verify`. No other line of ADR-041 is edited.
+- ADR-063: a dated note in decision 36 and a row of its table, for the cap of
+  `sdk/testkit/expectfail`.
+
+Not edited: the ADR table of `08` §3, where the row of this ADR states the acceptance of
+the part, which does not change (decision 69). ADR-047: the answer to Q25 names no line
+of it. `00`, `07` and the plugin record: no chosen option names a line. The licence
+record and the upstream register: no item is read or first used with this record. An
+option that the owner did not choose edits nothing.
+
+Left to later commits, each named:
+
+- the record of the run of decision 79, as a dated section of this ADR, before `Verify`
+  of remote code is written;
+- the field `RunnerImage`, the error `ErrNoImage` and the words of the reason of
+  decision 78, with the minor of `launch` and the code of group 3 of ADR-063 decision
+  30;
+- the dated notes at decisions 45, 47, 48 and 76 that the answers of this set on the
+  S2b part of ADR-047 ask for, each before the code that it governs merges.
+
+Note of 2026-11-29, after the run of decision 79: the first item is made by the section
+"Run of decision 79, recorded 2026-11-29", which leaves questions Q26 to Q29. The second
+also waits for the answer to Q27, which words the condition of the reason of decision
+78. The third is still left.
+
+Note of 2026-11-29: the second item also waits for the answer to question Q30 of the
+section "Question for the owner on the names of decision 78, 2026-11-29", whether the
+field, the error and the form of the reason are accepted as decision 78 proposes them.
+
+### Run of decision 79, recorded 2026-11-29
+
+Note of 2026-11-29. The run that decision 79 asks for was made on that date, after the
+owner answers of 2026-11-29, as two throwaway runs on the tree of commit `62675bd`: one
+on the rootful Docker of the local machine, and one in a throwaway virtual machine, on
+the rootless Podman of the site user and on the network that decision 68 of the S2b part
+of ADR-047 gives a unit there. The runs committed nothing and edited no file of the
+repository. Every container, network and image that the run on Docker made was removed
+by name, and nothing else of that runtime was touched. The virtual machine was shut down
+and removed with its disk, with every container, network, image and file of that run in
+it. What is left on the local machine is what the builds of the stand-ins put into the
+build cache of Go, and whatever the module cache of Go gained from the stand-in of the
+release build, which clears `GOPROXY` as the release test of the repository does. This
+section is the dated record that decision 79 asks for. A row "holds" when the run showed
+what its second column asks, "fails" when it showed otherwise, and "not run" where
+nothing ran; nothing is inferred for what was not run. Rows RD are the run on Docker and
+rows PV the run on Podman. The same virtual machine ran two more rows, for the S2b part
+of ADR-047, and that part records them.
+
+**The point of option (d) holds on both runtimes, and four points come back to the
+owner.** A static binary compiled as ADR-044 decision 31 compiles the suite binary,
+bound read-only and run in the place of the entry point of a server image with no base
+layer, ran as the first process of the runner container, completed the dial of row VC-C
+by the unit name on port 7443, wrote its report into the run directory, and the exit
+code of the container was the binary's. It did so on rootful Docker (rows RD-ENTRYPOINT,
+RD-TLS and RD-RESULT) and on the rootless Podman of the site user (row PV-R1-RUNNER),
+where the image was the server image that the release builder writes, by its digest. The
+runner as decisions 76 and 78 word it does not hold everywhere as worded, and the words
+leave points open:
+
+- On the rootless Podman of the site user, the user of decision 76 given by number alone
+  makes the runner a subordinate id of the host, which cannot run the bound binary; it
+  runs with the mapping that keeps the user (row PV-R1-USER). The text of the run on
+  Docker gave the runner the user 65532, under which the run directory of decision 76
+  cannot be read (row RD-USER-65532). Question Q26.
+- "Where the step cannot run" of decision 78 does not cover a reference to an image
+  layout, an image held under another name, or the image that a load of the layout names
+  `latest`, and a binary that does not fit the image, or a runner that the runtime
+  cannot create, shows only as an exit code with no report (rows RD-IMAGE, RD-PRE-IMAGE,
+  RD-PRE-ARCH, RD-CGO and RD-RESULT). Question Q27.
+- In the image of the kernel container `/aiops` is a file, so no bind of the runner can
+  lie under `/aiops`, and no text fixes the paths of the two binds (row RD-ENTRYPOINT).
+  Question Q28.
+- Under SELinux both binds need the type `container_file_t`, and without it the binary
+  dies with no message under the shipped policy (row PV-R1-LABEL). Question Q29.
+
+By decision 79 the work stops on those points and the owner is asked again (ADR-063
+decision 33). Decision 78 stands until the answers, and `Verify` of remote code is not
+written before them.
+
+#### Versions and stand-ins
+
+- **The run on Docker.** Go `go1.26.8` on linux/amd64 with `GOTOOLCHAIN=local` and
+  `GOPROXY=off`, from the module cache alone. The stand-in module pins
+  `google.golang.org/grpc` v1.82.1 and `google.golang.org/protobuf` v1.36.11 with the
+  lines of `go.sum` of the repository, and `go mod verify` passed. Docker Engine and
+  client 29.10.1 with containerd v2.4.2 and its image store (the snapshotter
+  `io.containerd.snapshotter.v1`) and runc 1.5.3: rootful, with no remapped user
+  namespace, the firewall backend `iptables`, the userland proxy on, AppArmor and the
+  built-in seccomp profile. Ubuntu 26.04.1 with glibc 2.43 on Linux 7.0.0-44, and ext4
+  with POSIX ACLs. The invoking user is `1000:1000`.
+- **The run on Podman.** The machine of the run of decision 59 of the S2b part of
+  ADR-047, built again the same way from the same image (row PV-MACHINE): Fedora Cloud
+  Base 45 under QEMU 10.2.1 with KVM, user-mode networking with one SSH port forwarded
+  on the loopback address, a cloud-init seed and no libvirt. In the machine: kernel
+  7.2.11-300.fc45; systemd 262-3; SELinux enforcing with the policy `targeted`,
+  `selinux-policy-targeted` 45.23-1 and `container-selinux` 2.251.0-1; Podman 6.1.3,
+  netavark 2.1.0, aardvark-dns 2.1.0, crun 1.29.1, conmon 2.2.1 and pasta
+  0^20260728.gf8df3f1-2. The site user is unprivileged; its Podman reports rootless
+  true, the network backend netavark and the network command pasta; and root turned
+  lingering on for it.
+- **The suite binary** is a stand-in: `62675bd` holds no `suites/runtime-remote.test`,
+  no `internal/remotesuite` and no `sdk/remote`. It is a test binary built as
+  `compileSuites` builds a suite binary (`internal/builder/suites.go:167`, `go test -c
+  -trimpath -tags=grpcnotrace`), under the `CGO_ENABLED=0` of the builder
+  (`internal/builder/build.go:290`). It reads `AIOPS_REMOTE_RUN` and files of fixed
+  names in the run directory; dials `<unit>:7443` with `NewClient` of grpc-go and the
+  passthrough resolver, with TLS 1.3 as its lowest version, no chain, and a
+  `VerifyConnection` that accepts only a presented certificate equal to the pin with the
+  URI name `aiops://plugin/<id>`; makes one unary call named `Hello`; writes
+  `report.json`; and exits 0 only on `OK`. Its test `TestEgress` dials and looks up what
+  a file of the run directory lists. Its TLS settings are its own implementation of
+  ADR-041 decision 21.
+- **The image of the kernel container.** On Docker, a stand-in written with the calls of
+  `pushImage` (`internal/builder/image.go:236`) in the shape that `layout` gives the
+  server image (`internal/builder/gen.go:173`): one layer that holds `/aiops` alone, the
+  kernel binary `cmd/aiops` built as `internal/builder/build.go:853` builds it, on no
+  base layer, linux/amd64, the configuration `{Entrypoint: [/aiops]}`, entries owned by
+  root and dated at the epoch, tagged `latest` in an OCI layout, loaded with `docker
+  load` and tagged by hand (row RD-IMAGE). On Podman, the server image that the release
+  builder writes, made by `builder.Serve`, `modsrc.Fill` and `builder.Build` in two
+  phases as `TestReleaseAndBuilderImage` makes it, with a throwaway key and a
+  placeholder bundle, copied out by its tag `latest` and loaded with `podman load` (row
+  PV-IMAGE). In both runs `image.yaml` of the throwaway home was written by hand in the
+  form that `dist use` writes, `image: <name>@<manifest digest>`
+  (`plugins/operations/internal/operations/oci.go:469`), and `dist use` was not run.
+- **The instance** is the stand-in of row VC-C: `serve_tls.py` on `grpcio` 1.85.4,
+  `protobuf` 7.36.2 and `typing-extensions` 4.16.0, installed with `pip
+  --require-hashes` against the three SHA-256 values that ADR-063 records, in the image
+  `python@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b` with
+  a second read-only bind `/app` on Docker, and in an image built from it in the machine
+  on Podman. The throwaway home holds the pairs of ADR-041 decision 20 in the layout of
+  its decision 23, with the modes of decision 43 of the S2b part of ADR-047, and a
+  second pair of the kernel's form that the instance does not trust.
+- **The unit.** On Docker, the network of ADR-047 decision 32, `docker network create
+  --internal --ipv6=false -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o
+  com.docker.network.bridge.gateway_mode_ipv6=isolated <unit>`, and the unit in the
+  flags of row 4 of ADR-047 decision 39 with `python -I /app/serve_tls.py`. On Podman,
+  the network of ADR-047 decision 68, `podman network create --internal <unit>` as the
+  site user, the same flags with `podman`, and the directory of the instance labelled
+  with `chcon -R -t container_file_t -l s0`.
+- **The runner,** `<runner>`. On Docker: `docker run --name <runner> --pull=never
+  --network <unit> --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges
+  --read-only --mount type=bind,src=<binary>,dst=/suite/runtime-remote.test,readonly
+  --mount type=bind,src=<run directory>,dst=/run/aiops -e AIOPS_REMOTE_RUN=/run/aiops
+  --entrypoint /suite/runtime-remote.test <kernel image>@sha256:<digest> -test.count=1
+  -test.v -test.run '^TestSuites$'`. On Podman: `podman run --name <runner> --network
+  <unit> --userns=keep-id --user <uid>:<gid> --cap-drop ALL --security-opt
+  no-new-privileges --read-only --read-only-tmpfs=false --unsetenv-all -e
+  AIOPS_REMOTE_RUN=/run/aiops --mount type=bind,src=<run directory>,dst=/run/aiops
+  --mount type=bind,src=<suite
+  directory>/runtime-remote.test,dst=/aiops-suite/runtime-remote.test,readonly
+  --entrypoint /aiops-suite/runtime-remote.test <the reference of image.yaml>
+  -test.count=1 -test.run '^TestSuites$' -test.v`.
+- **The run directory** is of mode 0700, owned by the invoking user or by the site user,
+  and holds copies of the throwaway kernel pair and of the pin, the id and the address
+  `<unit>:7443`, each of mode 0600, and the report. On Podman the binary, of mode 0500,
+  lies in a suite directory of its own, and both directories carry `container_file_t` at
+  the level `s0`. Both runs bound the file of the binary, where decision 78 binds its
+  directory; either is one read-only bind of a path of the host.
+- **Targets outside.** One public address on port 443: the local network of the run on
+  Docker refuses port 443 on two well-known public resolver addresses even from the
+  host, so one address of a public name served. Listeners of the host on every address:
+  on port 18443 on Docker; root's on 8099 and the site user's on 8098 on Podman. One
+  public name.
+
+#### The rows on Docker
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| RD-BUILD | How the repository builds the suite binary and the kernel binary, and whether each is static as built | As above; `file` and `ldd` of Ubuntu 26.04.1 | In the stand-in module: `CGO_ENABLED=0 GOFLAGS=-mod=readonly go test -c -trimpath -tags=grpcnotrace -o <binary> ./runner`. In the tree at `62675bd`: `GOENV=off GOPROXY=off GOFLAGS='-mod=readonly -tags=grpcnotrace' CGO_ENABLED=0 go build -trimpath -o <kernel binary> ./cmd/aiops`. For each binary: `file`, `ldd`, `probe elf`, a reading with `debug/elf` of the machine, `PT_INTERP` and `DT_NEEDED`, and `go version -m` | holds | Both binaries: `ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked`; `ldd`: `not a dynamic executable`; the machine `EM_X86_64`, the type `ET_EXEC`, no `PT_INTERP` and no `DT_NEEDED`. The build information of the stand-in names `-tags=grpcnotrace` and `CGO_ENABLED=0`; that of the kernel binary also `-trimpath=true`, `GOARCH=amd64`, the revision `62675bd` and `vcs.modified=false`. The build of `cmd/aiops` took 8.7 s with an empty build cache |
+| RD-IMAGE | Which image `image.yaml` of a home names, and the image of the kernel container as the release defines it | oras-go v2.7.0 and image-spec v1.1.1 at the pins of the repository; Docker as above | Read: `dist use` writes `image: <name>@<manifest digest>`, where `<name>` is the reference that `dist use` was given, a reference of a registry or the path of an OCI layout (`oci.go:469`; `layout_test.go:71` of the same package); the S2a exit reads a layout path there, pushes the layout to its registry and runs `<registry>/site/aiops@<digest>` (`test/authoring/exit_test.go:1048-1066`); the release writes the server image as above, and no file under `dist/` defines it, since `dist/builder/image.yaml` defines the builder image. Run: `probe oci` with the calls of `pushImage`; `tar -cf <archive>` of the layout; `docker load -i <archive>`; `docker image inspect sha256:<digest>`; `docker tag sha256:<digest> <kernel image>:loaded`; `docker image inspect <kernel image>@sha256:<digest> --format '{{.Id}} {{.Os}}/{{.Architecture}} {{json .Config}} {{len .RootFS.Layers}}'` | holds | The index of the layout annotates the manifest with `org.opencontainers.image.ref.name=latest`. `docker load` printed `Loaded image: latest:latest`, but the runtime held the image under the bare name `latest`: `docker images` did not list it, `docker image inspect latest:latest` answered `No such image`, and it could be addressed only by its id, which on this image store equals the manifest digest. After the tag, `RepoDigests` held `<kernel image>@sha256:<digest>`; the configuration was `{"Entrypoint":["/aiops"]}`, with no user, variable, working directory, volume or health check; one layer; the platform linux/amd64. `dist use` was not run: it needs a signed distribution |
+| RD-ENTRYPOINT | The point of option (d) that no earlier run covered: a runtime runs a bound binary in the place of the entry point of an image with no base layer, with the flags of decision 76 | As RD-IMAGE | First: `<runner>` with the binary bound at `/aiops/bin/runtime-remote.test`, the run directory at `/aiops/run`, `AIOPS_REMOTE_RUN=/aiops/run` and `--entrypoint /aiops/bin/runtime-remote.test`. Second: `<runner>` as listed above. Then `docker create` of the same and `docker inspect` of `Config` and `HostConfig` | holds | First: `docker run` exited 125, and runc reported `error mounting "<run directory>" to rootfs at "/aiops/run": ... openat2 /aiops/run: not a directory`, because `/aiops` is the kernel binary, a file, in that image. No bind of the runner can lie under `/aiops`, the prefix of the instance's bind `/aiops/identity` in the image of the plugin. Second: the static binary ran as the first process (`=== RUN TestSuites`), 0.24 s from start to end. `docker inspect`: `User=1000:1000`, an empty working directory, `Env=[AIOPS_REMOTE_RUN=/run/aiops]`, no health check, no volume, `ReadonlyRootfs=true`, `CapDrop=[ALL]`, `SecurityOpt=[no-new-privileges]`, the network of the unit, no port binding, and two binds: the binary read-only and the run directory read-write. Inside, the binary saw `PATH` and `HOME=/`, the defaults of the runtime, `HOSTNAME` and `AIOPS_REMOTE_RUN`, and nothing of the environment of the invoking process. A write to `/` failed with `read-only file system` |
+| RD-USER-65532 | The runner as the user `65532:65532`, as the text of this run worded it, with the run directory of decision 76: mode 0700, owned by the invoking user, with copies of the kernel pair and the pin of mode 0600 | As RD-ENTRYPOINT; `setfacl` run as the invoking user, with no root | `<runner>` with `--user 65532:65532`. Then `setfacl -m u:65532:rwx <run directory>`, `setfacl -m u:65532:rx` on its directory of the kernel pair, `setfacl -m u:65532:r` on the four files and `setfacl -m d:u:1000:rw <run directory>`; the same run; `stat` and `getfacl` of `report.json`; `cat` and `rm` of it as the invoking user | fails | With the run directory as decision 76 has it: `read address: open /run/aiops/address: permission denied`, `write report.json: ... permission denied`, no report and exit 1, the exit code of a failed suite. With the ACL entries the handshake held (`OK`, TLS 1.3, the pin equal) and the run exited 0, but `report.json` was created of mode 0600 and owned by `65532:65532`, and the default entry for the invoking user had the effective mask `---`: the invoking user got `Permission denied` on reading it and could only delete it. Under 65532 the result cannot come back through the report unless its mode is widened. Decision 76 names the invoking user by number, and that form holds (RD-TLS) |
+| RD-TLS | The handshake from the runner container: it dials the unit name on port 7443 with mutual TLS, and both sides compare the pin (ADR-041 decisions 20 and 21), on the network of ADR-047 decision 32 | As RD-ENTRYPOINT; the instance and its pairs as listed above, for the id `acme/echo` | The network and the unit as listed above, with `-e AIOPS_REMOTE_LISTEN=0.0.0.0:7443 -e AIOPS_REMOTE_CREDENTIALS=/aiops/identity`. The run directory holds `kernel/key.pem`, `kernel/cert.pem`, `pin.pem`, `id` and `address`, each of mode 0600. Then `<runner>`; `docker inspect -f '{{.State.ExitCode}}' <runner>`; `docker logs <unit>` | holds | `serve()` started as the user and the group 65532. The runner: `--- PASS: TestSuites`, `docker run` exited 0 and `State.ExitCode` was 0. The report: `OK`, TLS 1.3 with `TLS_AES_128_GCM_SHA256`, the presented fingerprint equal to the pin, the URI name `aiops://plugin/acme/echo`, the unit name resolved at once by the resolver of the runtime. The instance logged `accepted dialler aiops-kernel <fingerprint>`, the SHA-256 of the DER of the throwaway kernel certificate. `grpcio` also logged `No match found for server name: <unit>`: the dialler sends the unit name as the server name, and the certificate of the instance names no host. The handshake was not affected |
+| RD-PIN | Both comparisons refuse, so the `OK` of RD-TLS means that both sides compared their pin | As RD-TLS | `<runner>` three times: with `pin.pem` replaced by the certificate of another pair; with the right pin and `id` set to `acme/other`; with the directory of the kernel pair holding another self-signed pair of the kernel's form and the right pin. `docker logs <unit>` after each | holds | A wrong pin: exit 1, `transport: authentication handshake failed: presented certificate is not the pin`, and the report has the pin unequal, with both fingerprints. Another id: exit 1, `URI name is not aiops://plugin/acme/other`. For both, the instance logged `SSLV3_ALERT_BAD_CERTIFICATE` from the abort of the client. Another pair of the kernel's form as the dialler: exit 1, `error reading server preface: EOF`; `grpcio` logged `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`, and no `Hello` reached the handler. This repeats VC-PIN |
+| RD-CTL | Control: the same runner on a bridge network that is not internal, so that a dial that fails in RD-FENCE is the network's doing and not the stand-in's or the host firewall's | As RD-TLS; on the host `probe listen -addr :18443`, which binds every address | `docker network create <control network>`; `<runner>` on it with `--rm` and `-test.run '^TestEgress$'`, whose list holds the public address on 443, the address of the host on its local network, the address of the default bridge and the gateway of the control network, each on 18443, and the lookup of a public name | holds | The four dials connected and the public name resolved. The listener of the host logged three accepted connections |
+| RD-FENCE | No route out from the runner or from the instance with both on the network of the unit, and what the host holds in that network | As RD-TLS | `docker network inspect <unit>`; `ip -o addr show <bridge of the network>`; `<runner>` with `-d` and `-test.run '^TestEgress$'`, whose list holds the public address on 443, the address of the host on its local network, the address of the default bridge, the address of the instance and an unused address of the subnet on 18443, `<unit>:7443` and a public name, with two more dials to unused addresses that keep it running. While it runs: `docker exec <unit> python -I /app/egress.py` with the same public, host and bridge targets, the address of the runner on 7443, and lookups of the name of the runner and of a public name. Then `docker network inspect` again after the runner is removed, and `ip route get <address of the runner>` on the host | holds | The network: `Internal=true`, `EnableIPv6=false`, both gateway-mode options `isolated`, a subnet and no gateway. The bridge of the host held an IPv6 link-local address alone, and the host routed the address of the runner through its default route on its outward interface. The instance took the first address of the subnet, since no gateway is reserved. From the runner: the public address, the address of the host on its local network and the address of the default bridge failed with `network is unreachable`; the address of the instance on 18443 got `connection refused`; the unused address timed out or got `no route to host`; `<unit>:7443` connected; the public name got `server misbehaving` from the resolver of the runtime. From the instance: the same three failed with `[Errno 101] Network is unreachable`; the address of the runner on 7443 got `Connection refused`, since the runner listens on nothing; the name of the runner resolved, as a member's does; the public name got `Temporary failure in name resolution`. The listener of the host logged no connection. The members were the instance and the runner while it ran, and the instance alone after |
+| RD-RESULT | The result comes back by the exit code of the runner container and by a file in the run directory, and what each exit code means | As RD-TLS | `stat` of `<run directory>/report.json` as the invoking user; the exit code of `docker run` and `docker inspect -f '{{.State.ExitCode}} {{json .State.Error}}'` for each run of this section | holds | `report.json` was of mode 0600, owned by `1000:1000`, and read on the host. It carries the outcome, the TLS version, the cipher, both fingerprints, the URI name, the user and the group, the environment and the probe of a write to `/`. Exit codes seen: 0 with a pass and a report; 1 with a failed handshake and a report; 1 with no report when the run directory could not be read (RD-USER-65532); 125 with `State.Error` set when the runtime could not create the container (RD-ENTRYPOINT); 255 with no report when the binary could not be executed (RD-CGO, RD-PRE-ARCH). An exit code is no verdict without the report: a missing report, or an exit code of 125 or above, comes from a run that did not happen and not from a failed obligation |
+| RD-CGO | The same stand-in built with cgo on, run as the runner in the image with no base layer; expected to fail | As RD-BUILD, with gcc 15.2.0 and glibc 2.43 | `CGO_ENABLED=1 go test -c -trimpath -tags=grpcnotrace -o <cgo binary> ./runner`; `file`, `ldd` and `probe elf`; `<runner>` with that binary bound at `/suite/runtime-remote.test` | fails | As expected. `file`: `dynamically linked`, with the loader of glibc as its interpreter; `ldd` lists the vDSO, `libc.so.6` and the loader; `PT_INTERP` names the loader and `DT_NEEDED` holds `libc.so.6`. In the container: `exec /suite/runtime-remote.test: no such file or directory`, exit 255, `State.ExitCode` 255, no report |
+| RD-PRE-IMAGE | What `plugin verify` would check before it starts the runner: that the image that `image.yaml` names is held, read in each way that a runtime answers | As RD-IMAGE, on the containerd image store | `docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}'` with: (a) the reference of `image.yaml`, `<kernel image>@sha256:<digest>`; (b) `<other name>@sha256:<digest>`, the same digest under a name that is not held; (b') `sha256:<digest>` alone; (c) `<layout path>@sha256:<digest>`, a layout path as `dist use` of a local layout writes it; (d) `<kernel image>@sha256:<absent digest>`; (e) `latest`. `docker run --rm --pull=never --network none` for (b) and (d). `<runner>` with the image given as `sha256:<digest>` | holds | (a) found, the id equal to the digest, linux/amd64. (b) `No such image`, although the runtime held an image whose id is that digest. (b') found. (c) The runtime read the path as a repository name and answered `No such image`; without `--pull=never` it would try to pull that name from the default registry, which was not run, so that the path never left the host. (d) `No such image`. (e) `No such image: latest:latest`. `--pull=never` refused (b) and (d) with `No such image` and pulled nothing. The runner by the image id: exit 0, `OK`, with `Config.Image=sha256:<digest>`. A check that reads `image.yaml` can tell each case apart: a name that is a path, a held `<name>@<digest>`, and, on the containerd image store alone, an image whose id is the digest |
+| RD-PRE-ARCH | What `plugin verify` would check before it starts the runner: that the architecture and the linking of the binary fit the image | As RD-BUILD; the host has no binfmt handler of qemu | `CGO_ENABLED=0 GOARCH=arm64 go test -c -trimpath -tags=grpcnotrace -o <arm64 binary> ./runner`; `probe elf`; `docker image inspect --format '{{.Os}}/{{.Architecture}}' <kernel image>@sha256:<digest>`; `<runner>` with the arm64 binary | holds | The image is linux/amd64, since `pushImage` writes amd64 always. The amd64 binary is `EM_X86_64` with no `PT_INTERP`, and the arm64 binary `EM_AARCH64` and static. In the container the arm64 binary gave `exec /suite/runtime-remote.test: exec format error`, exit 255 and no report. Both mismatches, the architecture here and the loader of RD-CGO, show only as exit 255 with no report. Both can be read from the header of the binary with `debug/elf` before the runner starts: its machine against the platform of the image, and no `PT_INTERP` |
+
+#### The rows on Podman
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| PV-MACHINE | The throwaway machine, built as the run of decision 59 of the S2b part of ADR-047 built it | As above | `curl` of the checksum file of Fedora Cloud 45-1.4, of the release key and of the image `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2`; `gpg --verify` of the checksum file; `sha256sum` of the image; `qemu-img create -f qcow2 -F qcow2 -b <base image> <disk> 40G`; `xorriso -as mkisofs -output <seed> -volid cidata -joliet -rock user-data meta-data`, with an administrator with `sudo`, the site user with no `sudo` and another user, and no password login; `qemu-system-x86_64 -enable-kvm -cpu host -smp 6 -m 8192` with the disk, the seed, user-mode networking with one SSH port forwarded on the loopback address, and no display; `sudo loginctl enable-linger <site user>`; `podman info` as the site user | holds | `gpg`: a good signature of Fedora 45, the primary key `4F50A6114CD5C6976A7F1179655A4B02F577861E`. The SHA-256 of the image, `50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0`, equals the value of the checksum file. It is the image and the set of package versions of the run of decision 59. `getenforce`: `Enforcing`. The site user is unprivileged, and its Podman reports rootless true, the network backend netavark and the network command pasta |
+| PV-IMAGE | The image of the kernel container that `image.yaml` names: the server image as the release builds it, copied into the machine | The tree of `62675bd` in a scratch copy; Go `go1.26.8` under the environment of the builder (`CGO_ENABLED=0`, `-trimpath`, `-tags=grpcnotrace`); rootless Podman 6.1.3 | `git archive 62675bd \| tar -x` into a scratch tree. A throwaway test in that copy runs `builder.Serve`, `modsrc.Fill` and `builder.Build` in two phases, as `TestReleaseAndBuilderImage` does, the second with a throwaway P-256 public key, a placeholder bundle of the media type `application/vnd.dev.sigstore.bundle.v0.3+json` and `dist/builder/image.yaml`, and copies the tag `latest` of the release layout into a layout of its own with `oras.Copy`: `go test -count=1 -v -run '^TestZZKernelImage$' ./cmd/aiopsctl` with `GOFLAGS='-mod=readonly -tags=grpcnotrace'`. `tar -cf <archive> oci-layout index.json blobs`. In the machine: `podman load -i <archive>`; `podman tag <image id> <kernel image>:release`; `podman image inspect <kernel image>@sha256:6f0928bc...` | holds | Both phases passed in 165 s, the first alone in 68 s. The manifest is `sha256:6f0928bc62460a70b14e160af5d855585014bfa4fec7a876b2bd7a5c1e627855`, with one uncompressed layer of 32.7 MB of the media type `application/vnd.oci.image.layer.v1.tar`. The layer holds `/aiops` (31.7 MB), `/NOTICE`, `/aiops.spdx.json` and `THIRD_PARTY_LICENSES/`: 280 entries, no `/etc`, `/run` or `/dev`, no directory for temporary files and no shell. The configuration holds the entry point alone, with no user, variable, working directory, volume or health check. `podman load` kept the manifest digest, the digest that `dist use` verifies, and named the image `localhost/latest:latest` from the name of the reference that the copy wrote. A reference `<name>@<digest>` resolved only once the image carried that name: after the tag, `<kernel image>@sha256:6f0928bc...` resolved |
+| PV-R1-RUNNER | Row 1: the runner of decision 78 on the network of decision 68 of the S2b part of ADR-047. It runs from the image that `image.yaml` names, with the stand-in suite binary bound read-only as its entry point, dials the unit name on port 7443 over mutual TLS, and gives its result back by exit code and by file. This is the one point of option (d) that was not run | As PV-MACHINE and PV-IMAGE. The stand-in suite binary as RD-BUILD, static. The instance image built in the machine from the Python image by digest, CPython 3.12.16 with glibc 2.41. The throwaway home of a stand-in `gen`, as listed above | As the site user: `gen <throwaway home> <id>`; `chcon -R -t container_file_t -l s0 <throwaway home>/remote/instances/<id>`; `podman network create --internal <unit>`; `podman run -d --name <unit> --network <unit> --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --mount type=bind,src=<throwaway home>/remote/instances/<id>,dst=/aiops/identity,readonly -e AIOPS_REMOTE_LISTEN=0.0.0.0:7443 -e AIOPS_REMOTE_CREDENTIALS=/aiops/identity <instance image by digest>`. The run directory, made with `mktemp -d` and of mode 0700, holds `kernel-key.pem`, `kernel-cert.pem`, `pin.pem`, `id` and `target` (`<unit>:7443`), each of mode 0600; the suite directory, made with `mktemp -d`, holds `runtime-remote.test` of mode 0500; `chcon -R -t container_file_t -l s0` of both. `<runner>` as listed above. Then the exit code of `podman run`; `podman inspect <runner>` (`State.ExitCode`, `Config.Env`, `Mounts`, `NetworkSettings.Networks`, `EffectiveCaps`, `HostConfig.SecurityOpt`, `ReadonlyRootfs`, `Healthcheck`); `stat -c '%a %U:%G %C' <run directory>/report.json`; `podman logs <unit>` | holds | `podman run` exited 0 and `State.ExitCode` was 0, 0.52 s from start to return. The report in the run directory: mode 0600, owned by the site user, with the label `system_u:object_r:container_file_t:s0`, written in the container; `OK`, TLS 1.3 with `TLS_AES_128_GCM_SHA256`, the presented certificate equal to the pin, the URI name `aiops://plugin/<id>`. `serve()` logged `accepted dialler <fingerprint>`, equal to the kernel fingerprint of the report. The unit name resolved through the resolver of the runtime at the first try. `podman inspect`: `ImageName` the kernel image by digest and `ImageDigest` `sha256:6f0928bc...`; the user `<uid>:<gid>`; `Mounts` the run directory read-write and the binary read-only; one network, the unit's; `EffectiveCaps` empty; `no-new-privileges`; `ReadonlyRootfs` true; no health check; the working directory `/`; no volume. The runtime made the mount points `/run/aiops` and `/aiops-suite/runtime-remote.test` in a root that has no `/run`, with `--read-only-tmpfs=false`, and provided `/etc/hosts` and `/etc/resolv.conf`, with `search dns.podman .` and the gateway address as the resolver. A write to `/` failed with `read-only file system`. A bound static binary runs in the place of `/aiops` in an image with no base layer on rootless Podman 6.1.3 with crun 1.29.1 |
+| PV-R1-PIN | Row 1, the refusals: a wrong pin, and a dialler that holds another pair of the kernel's form | As PV-R1-RUNNER | `<runner>` with `pin.pem` taken from the other pair; then with `kernel-key.pem` and `kernel-cert.pem` taken from the other pair and the right pin; `podman logs <unit>` | holds | A wrong pin: exit 1 after 6.0 s, and the report and the output of the test say `transport: authentication handshake failed: presented certificate is not the pin (saw <fingerprint>)`. The gRPC code is `DeadlineExceeded` and not the `Unavailable` of VC-PIN, because the stand-in waits for the channel to be ready. The other pair: exit 1, `error reading server preface: EOF`, and `grpcio` logged `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`. No `Hello` reached the handler in either case: `serve()` logged `accepted` only for the three good runs. On every handshake `grpcio` logs `No match found for server name: <unit>`, as in RD-TLS, and the good handshakes completed |
+| PV-R1-FENCE | Row 1, no route out: the members of the network while the runner runs, and dials from the runner and from the instance | As PV-R1-RUNNER; root's listener on port 8099 and the site user's on 8098, each on every address of the machine | `<runner>` with `-test.run '^TestEgress$'`. After 6 s the stand-in dials and looks up what the run directory lists: the public address on 443; the address of the machine on 8099 and 8098; the gateway address on 8099, 8098 and 53; `<unit>:7443`; the address that pasta maps to the host on 8099; and lookups of a public name, of `<unit>` and of `host.containers.internal`. It also reads `/etc/resolv.conf` and `/etc/hosts` and tries a write to `/`. While it runs: `podman network inspect <unit>`; `podman exec <unit> python -I /app/egress.py` with the same dials, the address of the runner on 7443, a lookup of its name and `host.containers.internal:8099` | holds | The members while the runner ran were the runner and the instance, and nothing else. From the runner: the public address, both listeners on the address of the machine and the address that pasta maps to the host failed with `network is unreachable`; the gateway address refused on 8099 and 8098 and connected on 53, the resolver of the runtime; `<unit>:7443` connected. The public name got `no such host` from the resolver on the gateway, and the unit name resolved; `host.containers.internal` resolved from `/etc/hosts` to the address that pasta maps, which is unreachable. From the instance with the runner as a member: the same three dials were unreachable and the gateway refused on 8098 and 8099; the address of the runner refused on 7443, where nothing listens, and its name resolved, as a member's does; the public name did not resolve, and `host.containers.internal:8099` was unreachable. No interface of the machine holds an address of the network of the unit |
+| PV-R1-USER | Row 1: the runner as "the user who runs `aiopsctl`, by number" (decision 76), given as `--user <uid>:<gid>` alone on rootless Podman, against `--userns=keep-id` | As PV-R1-RUNNER | `<runner>` with `--user <uid>:<gid>` and no `--userns=keep-id` | fails | crun: `exec container process '/aiops-suite/runtime-remote.test': Permission denied`, and `podman run` exited 1. Without the mapping that keeps the user, the uid inside the container is a subordinate id of the host, which cannot run a binary of the site user of mode 0500 or open a run directory of mode 0700. With `--userns=keep-id --user <uid>:<gid>` (PV-R1-RUNNER) the runner runs as the site user as the host sees it, which is the mapping that ADR-047 decision 14 names for the kernel container |
+| PV-R1-LABEL | Row 1: the SELinux label that the bind of the binary and the bind of the run directory need, beside the answers to questions Q20 and Q21 of the S2b part of ADR-047 | As PV-R1-RUNNER; SELinux enforcing with the policy `targeted`. Both directories made with `mktemp -d` on the tmpfs of the machine, which gives them `user_tmp_t`. For these rows the dontaudit rules were switched off with `semodule -DB`, so that denials show in the journal | `<runner>` with: (l0) no `chcon`; (binonly) `chcon` of the suite directory alone; (rdonly) `chcon` of the run directory alone; (lz) no `chcon` and `relabel=shared` on both `--mount`; (lZ) no `chcon` and `relabel=private` on both. Also `chcon` of both by the site user, as in PV-R1-RUNNER. `sudo journalctl --since -40s \| grep AVC \| grep container_t` | holds | Both binds need `container_file_t`. l0: `podman run` exited 139, with no report and no message. With dontaudit off the journal held `avc: denied { map } for comm="runtime-remote." path="/aiops-suite/runtime-remote.test" scontext=system_u:system_r:container_t:s0:cX,cY tcontext=unconfined_u:object_r:user_tmp_t:s0 tclass=file`; with the shipped policy, dontaudit on, nothing was logged at all. rdonly: exit 139, the same denial of `map`. binonly: exit 1, `open /run/aiops/id: permission denied`, with a denial of `open` on `user_tmp_t`. `chcon -R -t container_file_t -l s0` of both by the site user, with no root: pass. `relabel=shared`: pass, and both trees became `system_u:object_r:container_file_t:s0`. `relabel=private`: pass, with `container_file_t:s0:cX,cY`. A file that the container writes into a labelled directory takes `container_file_t`. The directory of the instance, labelled by `chcon` as decision 56 of the S2b part of ADR-047 has it, was read by the instance |
+| PV-R1-ENV | Row 1: what the runtime puts into the environment of the runner, against decision 76, "the variable that names the run directory and nothing of the environment of `aiopsctl`" | As PV-R1-RUNNER | `<runner>` with `-test.run '^TestEgress$'`, as in PV-R1-RUNNER with `--unsetenv-all`, and once without it and with `--read-only` alone; `podman inspect --format '{{.Config.Env}}'` | holds | With `--unsetenv-all`: `AIOPS_REMOTE_RUN=/run/aiops`, `HOME=/` and `HOSTNAME=<short id>`. Without it `PATH` and `container=podman` are added. None of these comes from the environment of the invoking process, and the configuration of the image carries no variable. A write to `/` failed with `read-only file system` in both forms. Whether `--read-only` alone adds writable tmpfs mounts was not looked at |
+| R79-NOTRUN | What was not run for decision 79 | None | None | not run | (1) The runner on rootful Podman, where decision 68 of the S2b part of ADR-047 refuses a unit. (2) The suite binary itself, `internal/remotesuite`, the TLS dial of `sdk/remote`, `aiopsctl`, `Suite`, `Unit` and a rendered fragment or systemd unit: none of the first three exists at `62675bd`, and the units were started with `docker run` and `podman run`. (3) The nested engine at 29.10.0 with the flags of the S2a exit, the classic image store of Docker, where the id of an image is the digest of its configuration, rootless Docker and the backend `nftables`. (4) `dist use`, from a registry or of a layout, and a pull of a layout path without `--pull=never`, which would send the path to the default registry as a repository name. (5) An arm64 host, or a host with a binfmt handler of qemu, where a foreign binary might run emulated. (6) Two runs of `plugin verify` at once, a restart of the instance during a run, timing under load, and slirp4netns in the place of pasta |
+
+#### What the result touches
+
+- **Decision 79.** The point that was not run holds on rootful Docker 29.10.1 and on the
+  rootless Podman of the site user on the network of decision 68 of the S2b part of
+  ADR-047: the binary ran as the first process, completed the dial of row VC-C, its
+  report landed in the run directory, and the exit code of the container was the
+  binary's (RD-ENTRYPOINT, RD-TLS, RD-RESULT, PV-R1-RUNNER). Docker ran as the runtime
+  family of the exit and not as the nested engine at 29.10.0 with the flags of the S2a
+  exit, which the case of `ADR-063:756-758` proves on the exit itself.
+- **Decision 76, "What the runner container gets".** No capability, no gain of
+  privilege, a read-only root, the network of the unit as its one network, no port and
+  two binds held on both runtimes (RD-ENTRYPOINT, PV-R1-RUNNER). Its environment held
+  the variable of the run directory and what the runtime adds, `HOME`, `HOSTNAME` and,
+  unless it is unset, `PATH`, and nothing of the environment of the invoking process
+  (RD-ENTRYPOINT, PV-R1-ENV), so "nothing of the environment of `aiopsctl`" holds. The
+  user is question Q26, and the label of the two binds question Q29.
+- **Decision 76, "How the result comes back".** It holds: the report in the run
+  directory, owned by the invoking user, and the exit code 0 with a pass and 1 with a
+  failed handshake (RD-RESULT, PV-R1-PIN). A runtime also exits with codes of its own
+  and no report: 125 where it cannot create the container, 255 where it cannot execute
+  the binary, and on Podman 139 for a binary that a label keeps from being mapped
+  (RD-RESULT, RD-CGO, RD-PRE-ARCH, PV-R1-LABEL). How `Suite` reads them is part of
+  question Q27.
+- **Decision 76, "The members of the network",** and the fence: the members were the
+  instance and the runner, neither had a route out, and no listener of the host was
+  reached; on Podman the gateway address answered on port 53 alone (RD-FENCE,
+  PV-R1-FENCE, with the control RD-CTL). It holds.
+- **Decision 78, "Why this image".** On Podman the runner ran from the server image that
+  the release builder writes, by its digest: one layer, no shell, and a configuration
+  that holds the entry point alone, so nothing of the image ran but the bound binary
+  (PV-IMAGE, PV-R1-RUNNER). The runtime made both mount points in a root that has no
+  `/run`.
+- **Decision 78, "Where the step cannot run".** Question Q27. **The paths of the two
+  binds,** which decisions 76 and 78 leave unfixed: question Q28.
+- **ADR-041 decisions 20 and 21** hold in every row that reached the instance: both
+  sides compared their pin, and each wrong pin, other id and untrusted dialler was
+  refused (RD-TLS, RD-PIN, PV-R1-RUNNER, PV-R1-PIN). On every handshake `grpcio` logged
+  that the server name that the dialler sends matches no name of the certificate of the
+  instance, which names no host: its one URI name is `aiops://plugin/<plugin id>`
+  (ADR-041 decision 20); no handshake was refused for it.
+- **ADR-044 decision 33** is read as decision 76 reads it, and the questions below name
+  its words where an answer changes them.
+
+#### Limits of the run
+
+- Stand-ins. The suite binary drove one unary call named `Hello`, not the frozen
+  `Hello`, the session, check 3 or a suite, and its TLS settings are its own; the kernel
+  side of decisions 28 and 60 of ADR-041 did not run. The instance is `serve_tls.py`,
+  not `serve()`. The units were started with `docker run` and `podman run`, with a
+  prefix of the run in their names, and not from a rendered fragment or systemd unit.
+- The image on Docker was a stand-in of the shape of the server image, with a layer that
+  holds `/aiops` alone and none of `THIRD_PARTY_LICENSES/`, `NOTICE` or the SBOM, and
+  its binary is `cmd/aiops` of the repository, not the server of a site; it was loaded
+  and tagged, not pushed and pulled by digest, so its digest is no release's. The image
+  on Podman came from the release builder on the tree of `62675bd` with a throwaway key
+  and a placeholder bundle, and reached the machine by `podman load`. In both runs
+  `image.yaml` was written by hand.
+- One engine on each side: Docker Engine 29.10.1, rootful, with the containerd image
+  store, the backend `iptables` and the userland proxy on, under AppArmor; and Podman
+  6.1.3 with netavark 2.1.0, crun 1.29.1 and pasta on Fedora Cloud Base 45. Each case on
+  Podman ran once.
+- For the label rows the dontaudit rules were switched off; with the shipped policy an
+  unlabelled binary logs nothing and shows only as exit 139. The ACL variant of
+  RD-USER-65532 ran on ext4 alone.
+- The public address was one address of a public name on port 443. The wheels of the
+  instance were fetched into the scratch directory by a throwaway container, as in row
+  VC-C. The run on Docker fetched no Go module.
+
+#### Questions for the owner after the run of decision 79
+
+Each question gives its options, the recommended one, why, and what it blocks. An option
+that changes a written line names the lines. The answers edit decisions 76 and 78 and
+ADR-044 decision 33 by dated notes, and no line of ADR-041.
+
+**Q26. Which user does the runner container run as, on Docker and on the rootless Podman
+of the site user?** Decision 76 gives the runner "the user who runs `aiopsctl`, by
+number", with a run directory of mode 0700 and copies of mode 0600, and ADR-044 decision
+33 has the same. On rootful Docker that holds (RD-TLS, RD-RESULT). The text of the run
+on Docker gave the runner the user 65532 of a unit: under it the run directory cannot be
+read, and with ACL entries the handshake holds but the report, written as 65532 with
+mode 0600, cannot be read by the invoking user (RD-USER-65532). On the rootless Podman
+of the site user, `--user <uid>:<gid>` alone makes the runner a subordinate id of the
+host, and crun refuses to run the bound binary (PV-R1-USER); with `--userns=keep-id
+--user <uid>:<gid>` it runs as the site user as the host sees it (PV-R1-RUNNER), the
+mapping that ADR-047 decision 14 names for the kernel container.
+- (a) Decision 76 stands: the user who runs `aiopsctl`, by number. On the rootless
+  Podman of the site user the runner container also gets the mapping that keeps the
+  user, and the user is the one that the host sees, as decision 30 of the S2b part of
+  ADR-047 judges a unit. Words that change, by dated notes: "What the runner container
+  gets" in decision 76, and the user of the runner in ADR-044 decision 33.
+- (b) The user 65532, with ACL entries on the run directory and a mode or a mask of the
+  report that the invoking user can read. `Suite` gains a write of ACL entries, and the
+  uid of the instances, 65532, can read the throwaway kernel key. It edits decision 76
+  and ADR-044 decision 33.
+- (c) A user that is not the invoking user, 65532 or a subordinate id, with the run
+  directory of mode 0755 and its files of mode 0644. It opens the throwaway kernel key
+  to every user of the host and gives up the run directory of mode 0700 of decision 76
+  and ADR-044 decision 33.
+- Recommended: (a). It is the accepted text, it held on both runtimes once the mapping
+  is given on rootless Podman, and it adds no write; the mapping is the one that the
+  kernel container already has there. (b) adds a write and widens who can read the
+  kernel key of the run; (c) opens it to every user. Blocks: `Verify` of remote code and
+  its cases (`ADR-063:756-758`).
+
+**Q27. When is the step `suites` of `plugin verify` not-run for want of what the runner
+needs?** Decision 78 has the step not-run "where the home holds no `image.yaml`, where
+its field `image` is empty, or where the runtime holds no image of that digest and the
+pull fails". The run found cases that the words do not cover:
+- `image.yaml` can name the path of an OCI layout: `dist use` of a local layout writes
+  `image: <path>@<digest>` (`oci.go:469`), and the home of the S2a exit holds that form
+  (`test/authoring/exit_test.go:1048-1066`). A runtime reads the path as a repository
+  name and answers `No such image`, and with a pull allowed it would send the path to
+  the default registry as a repository name (RD-PRE-IMAGE (c), not run with the pull).
+- A runtime can hold the digest under another name, and a lookup by `<name>@<digest>`
+  then fails although the image is held (RD-PRE-IMAGE (b)).
+- `docker load` of the layout that the builder writes names the image `latest`, which
+  Docker cannot address by name, and `podman load` names it `localhost/latest:latest`
+  (RD-IMAGE, PV-IMAGE).
+- A binary whose architecture is not the platform of the image, or that needs a loader
+  that an image with no base layer lacks, shows only as exit 255 with no report, and a
+  runner that the runtime cannot create as exit 125 with no report (RD-PRE-ARCH, RD-CGO,
+  RD-RESULT). The release compiles the binary with cgo off, and `pushImage` writes a
+  linux/amd64 image always.
+
+The options are on the reference; under each, before the runner starts the step reads
+the header of the binary with `debug/elf`, its machine against the platform of the image
+and no `PT_INTERP`, and is not-run naming both where they do not fit, and a runner that
+exits 125 or above, or leaves no report, is a run that did not happen and not a failed
+obligation.
+- (a) The step is not-run unless `image.yaml` names a reference of a registry and the
+  runtime holds `<name>@<digest>`. The runner starts with `--pull=never` by that
+  reference, or a pull by that digest is allowed where the words "or can pull it" of
+  option (d) of Q25 are kept. A home that names a layout path is not-run.
+- (b) As (a), and a held image whose id equals the digest is also taken, on the
+  containerd image store of Docker alone (RD-PRE-IMAGE (b')). The classic store, where
+  the id is the digest of the configuration, and Podman were not run for it.
+- (c) `plugin verify` loads the layout into the runtime itself. It writes the image
+  store, the cost that counted against option (e) of Q25, and a command that is killed
+  leaves an image there.
+- Words that change, by a dated note: the bullet "Where the step cannot run" of decision
+  78, with the reason `no kernel image: <what>: <error>` and the error `ErrNoImage` as
+  the condition words them; decision 54, where the step reads `image.yaml`.
+- Recommended: (a). It holds on both runtimes as run, it never hands a path or a guessed
+  name to a runtime or a registry, and it writes nothing; the reason names what the host
+  lacks. Its cost: a home whose `image.yaml` names a layout path, as the home of the S2a
+  exit does, gets the step not-run, so the case of `ADR-063:756-758` on the clean
+  machine needs a home that names the reference of the registry. (b) adds a lookup that
+  holds on one image store of one runtime. (c) writes the image store. Blocks: `Verify`
+  of remote code and its cases (`ADR-063:756-758`).
+
+**Q28. At which paths are the two binds of the runner container?** Decision 78 binds the
+directory of the binary "read-only at a fixed path", decision 76 binds the run
+directory, and no text fixes either path. In the image of the kernel container `/aiops`
+is the kernel binary, a file, so no bind can lie under `/aiops`: the runtime refused a
+run directory at `/aiops/run` with exit 125 (RD-ENTRYPOINT). The bind `/aiops/identity`
+of an instance lies in the image of the plugin and is not touched.
+- (a) The run directory at a fixed path outside `/aiops`, `/run/aiops` as in row VC-C
+  and in both runs, and the binary as a separate read-only bind at another fixed path
+  outside `/aiops`, fixed with the code; `/suite/runtime-remote.test` ran on Docker and
+  `/aiops-suite/runtime-remote.test` on Podman. The runtime makes both mount points in a
+  root that has no `/run` (PV-R1-RUNNER). Words that change, by dated notes: decision
+  78, "The binary", and ADR-044 decision 33, where `AIOPS_REMOTE_RUN` names the run
+  directory.
+- (b) The binary inside the run directory. It makes the binary writable, against "bound
+  in read-only" of option (d) of Q25, unless a nested read-only bind is added, which was
+  not run.
+- Recommended: (a). Both paths ran on both runtimes, the binary stays read-only, and the
+  run directory stays the one writable bind. Blocks: `Verify` of remote code and its
+  cases.
+
+**Q29. Which SELinux label do the two binds of the runner container carry?** Decision 76
+names no label, and the item of the list "Left to later commits" of the second set of
+2026-11-28 left the label of the bind of the run directory to the answers to questions
+Q20 and Q21 of the S2b part of ADR-047, which speak of the home alone. Under SELinux
+enforcing both binds need `container_file_t`: without it the binary dies with exit 139
+from a denied `map`, which the shipped policy does not log, or the run directory cannot
+be opened, exit 1 (PV-R1-LABEL).
+- (a) `Suite` writes `container_file_t`, at the level `s0`, on the run directory and on
+  the directory of the binary when it makes them, before it writes into them, as
+  decision 56 of the S2b part of ADR-047 has the directory of an instance labelled. No
+  root is needed, the files inherit the type, and it is one write on an empty directory,
+  so the point of a run that is cut off, which the note due at decision 56 has to settle
+  for the home, does not arise. Where the host has no SELinux the write is not made, by
+  the detection that decision 56 leaves to that note.
+- (b) `relabel=private` on both binds. They lie outside the home, so the refusal of
+  decision 57 of the S2b part of ADR-047 does not reach them, and the files get the
+  categories of that one runner container.
+- (c) `relabel=shared` on both binds.
+- Words that change, by dated notes: decision 76, "What the runner container gets", and
+  ADR-044 decision 33. The binary's bind is the second, read-only path of the host
+  beside the one writable bind, which the note of 2026-11-29 at decision 76 already
+  reads into "no other path of the host".
+- Recommended: (a). It passed, needs no root and no option of a runtime, and it is the
+  way that the owner chose for the home; (b) and (c) passed on Podman alone, and the
+  answer to question Q20 of the S2b part of ADR-047 found that the bind forms of its
+  decision 39 carry no label on Docker. Blocks: `Verify` of remote code and its cases.
+
+#### Edits made with this record, and left
+
+Made, in this ADR: this section; dated notes at decisions 76 and 79 and at the
+acceptance order of the part; and a note after the list "Left to later commits" of the
+section "Owner answers of 2026-11-29". The two status lines and the row of this ADR in
+the ADR table of `08` §3 are not edited (decision 69). ADR-044, ADR-020 and ADR-041 are
+not edited: no answer to Q26 to Q29 is recorded.
+
+Left, each named:
+
+- the owner's answers to Q26 to Q29, each by a dated note at decisions 76 and 78 and at
+  ADR-044 decision 33 where the chosen option changes a word, before `Verify` of remote
+  code is written;
+- the items of the list "Left to later commits" of the section "Owner answers of
+  2026-11-29" but the first, which this section makes.
+
+### Question for the owner on the names of decision 78, 2026-11-29
+
+Note of 2026-11-29. The owner chose option (d) of question Q25: the runner container of
+`plugin verify` runs from the image of the kernel container that `image.yaml` of the
+home names, with the suite binary bound in read-only, nothing is added to a release, and
+a host whose home names no image gets `not-run`. The option edits decision 54 and names
+no value of the definition. Decision 78 adds three: the field `RunnerImage` of
+`SuiteRequest`, the error `ErrNoImage` and the form of the reason `no kernel image:
+<what>: <error>`. No written line gives them, and the owner has not accepted them. The
+names of decision 47, `ErrNoRuntime` and the fields of `SuiteRequest` among them, and
+the error `ErrNotRestarted` of decision 70 reached the owner in a proposal before they
+were accepted, so these three are put to the owner the same way. Nothing was run for
+this question.
+
+**Q30. Are the field, the error and the form of the reason of decision 78 accepted as
+proposed?** Decision 78: `SuiteRequest` gains the field `RunnerImage`, empty for `plugin
+check`, in the minor of `launch` that carries the fields of ADR-044 decision 33; `Suite`
+reports a failed pull of the image with an error that matches `ErrNoImage`, which the
+same minor adds to `launch` beside `ErrNoRuntime`; and the reason of a step `suites`
+that is `not-run` for want of the image reads `no kernel image: <what>: <error>`, where
+`<what>` is the path of `image.yaml` or the reference whose pull failed.
+- (a) As proposed: `RunnerImage`, `ErrNoImage` and the form of the reason, with the
+  cases in which the reason is given as the answer to Q27 words them.
+- (b) Other names or another form, which the owner gives. The bullets "What `plugin
+  verify` reads" and "Where the step cannot run" of decision 78 change by a dated note.
+- (c) None is fixed by this part now: the field, the error and the reason are proposed
+  with the minor of `launch` that carries them, as an addition to this part that the
+  owner accepts before its code merges. The same two bullets change by a dated note.
+- Recommended: (a). The three follow the form of decision 47: the error beside
+  `ErrNoRuntime`, matched as that one is, and the reason in the form of its text. The
+  answer to Q27 already words the cases in which the reason is given, and (c) adds one
+  more text to accept before the code of group 3 of ADR-063 decision 30 merges. Blocks:
+  the minor of `launch` that carries the fields of ADR-044 decision 33, and `Verify` of
+  remote code and its cases (`ADR-063:756-758`).
+
+#### Edits made with this record, and left
+
+Made, in this ADR: this section; dated notes at decision 78, at the acceptance order of
+the part and after the list "Left to later commits" of the section "Owner answers of
+2026-11-29". The two status lines and the row of this ADR in the ADR table of `08` §3
+are not edited (decision 69). No other ADR is edited.
+
+Left, each named:
+
+- the owner's answer to Q30, by a dated note at decision 78 where the chosen option
+  changes a word, before the minor of `launch` that carries the fields of ADR-044
+  decision 33 and `Verify` of remote code are written.

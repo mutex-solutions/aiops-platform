@@ -161,7 +161,7 @@ An operator can install the agent on a VM and a cluster, see four signals, recei
 3. The first message of the chosen major carries the plugin id, version and manifest digest (which must equal the digest of the manifest that `plugins.lock` pins; amended 2026-11-27, ADR-063 decision 58), the activation id, the definitions the plugin registers with as `name@major.minor`, and feature names. The tenant and the row come from the connection certificate, never from a field. One optional field is reserved for a record the kernel passes to the plugin, so that an enterprise plugin can later verify an entitlement offline; nothing reads it now.
 4. A dispatcher accepts a registration when it serves that major and the minor rule of 4.1 holds.
 
-The callback set, deadlines for remote gate listeners, the reconnect budget and the instance identity on a single-tenant self-host, where no cell certificate authority exists, stay with ADR-041: provisional at S2b, ratified at S5 (policy callbacks) and S4b (one tenant per connection, activations across replicas).
+The callback set, deadlines for remote gate listeners, the reconnect budget and the instance identity on a single-tenant self-host, where no cell certificate authority exists, stay with ADR-041, accepted for S2b on 2026-11-29 (amended 2026-11-29, ADR-041 decision 67): provisional at S2b, ratified at S5 (policy callbacks) and S4b (one tenant per connection, activations across replicas).
 
 ### 4.4 Manifest schema 1.0
 
@@ -424,7 +424,7 @@ All 47 findings were applied except those below. The largest applied groups: the
 | O8 | The project's mark policy for third-party marketplaces and for the word "certified" | Owner | Before a third-party index is announced |
 | O9 | The window numbers (12 months, two minor releases) | Chief architect | CR1 review |
 | O10 | Whether a `signals` contribution may supply its own signature verifier; today the auth vocabulary of a route is bearer token or HMAC | ADR-047 | S8a start |
-| O11 | Instance identity of a remote plugin on a single-tenant self-host | ADR-041 | S2b |
+| O11 | Closed 2026-11-29: settled by ADR-041, accepted for S2b on that date, provisional at S2b and ratified at S5 and S4b (amended 2026-11-29, ADR-041 decision 67). The item as it was put: instance identity of a remote plugin on a single-tenant self-host | ADR-041 | S2b |
 | O12 | Counsel: a plugin id as a technical identifier for marks whose owners publish no naming rule or a strict one | Counsel | Before the first vendor pack is listed |
 | O13 | Amended 2026-11-11: the ADR-003 spike is re-scoped to the optional HolmesGPT plugin and runs time-boxed in S8a; the tool list procedure is the digest rule of `tool-mcp` | ADR-003 | S8a |
 | O14 | 07 gives no Go signature for `metricsQuery`, `logsQuery` or `annotations`; their neutrality is rechecked when the signatures are written | 07 | S8a start |
