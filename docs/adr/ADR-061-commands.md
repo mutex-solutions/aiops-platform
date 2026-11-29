@@ -4869,6 +4869,8 @@ S2b part of ADR-047 on Podman has it.
   that the site user's rootless Podman creates, and rootful Podman is refused by name
   for remote code. The words of the three refusals of a network at decision 45 follow
   it, and on Podman the runner container of decision 76 starts on that network.
+  Decision 76 also gains what the step `suites` of `plugin verify` does on rootful
+  Podman, where no network of ADR-047 decision 32 exists.
 - ADR-047, question Q30 (a): on Podman the kernel container starts on an internal
   network of its own and `plugin start` connects it to the network of each unit with no
   restart; on Docker decision 45 stands. The attach and the wait at decision 45 follow
@@ -4912,8 +4914,8 @@ Left to later commits, each named:
 - the field `RunnerImage`, the error `ErrNoImage` and the words of the reason of
   decision 78, with the minor of `launch` and the code of group 3 of ADR-063 decision
   30;
-- the dated notes at decisions 45, 47 and 48 that the answers of this set on the S2b
-  part of ADR-047 ask for, each before the code that it governs merges.
+- the dated notes at decisions 45, 47, 48 and 76 that the answers of this set on the
+  S2b part of ADR-047 ask for, each before the code that it governs merges.
 
 Note of 2026-11-29, after the run of decision 79: the first item is made by the section
 "Run of decision 79, recorded 2026-11-29", which leaves questions Q26 to Q29. The second
