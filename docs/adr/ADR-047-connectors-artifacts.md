@@ -1290,7 +1290,7 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     | Path under `$AIOPS_HOME` | Written by | The kernel mounts it | Source |
     |---|---|---|---|
     | `sidecars.json`, the endpoint table (decision 29) | `aiopsctl` `install`, `remove`; and `plugin start`, which writes a missing line (ADR-061 decisions 45 and 60, its question Q10 (a), answered 2026-11-27); and `plugin enable`, which replaces the attempt value of a line (decision 53, recorded 2026-11-28; ADR-041 decisions 18 and 42) | Read-only; the row `sidecars-static` reads it | `08:1293`; `02:215`; ADR-063 decisions 17 and 39 |
-    | `remote/units/<plugin id>/`: `compose.yaml`, the compose fragment, and `<unit name>.service`, the systemd unit (decision 31); and `podman/<unit name>.service`, the systemd unit for the rootless Podman of the site user, beside `<unit name>.service` for Docker (decision 70, recorded 2026-11-29) | `aiopsctl` `install`, `remove` | Read-only, and the kernel does not read it: the host starts the instance from it | ADR-063 decisions 25 and 50 |
+    | `remote/units/<plugin id>/`: `compose.yaml`, the compose fragment, and `<unit name>.service`, the systemd unit (decision 31); and a second systemd unit, for the rootless Podman of the site user, beside `<unit name>.service` for Docker, at the path that decision 70 proposes and that waits for the owner on question Q32 (decision 70, recorded 2026-11-29) | `aiopsctl` `install`, `remove` | Read-only, and the kernel does not read it: the host starts the instance from it | ADR-063 decisions 25 and 50 |
     | `remote/kernel/`: the key pair and the certificate of the kernel | `aiopsctl` `install`, on first need; what deletes it is ADR-041's; `plugin renew-kernel` replaces the pair, and the `remove` of the site's last remote plugin deletes the directory (decision 60, recorded 2026-11-28; ADR-041 decisions 25 and 43; ADR-061 decision 70) | Read-only; the proxy reads it | ADR-063 decisions 23 and 55; `00:413` |
     | `remote/pins/`: the pin of the certificate of each installed instance, one entry per plugin id | `aiopsctl`: `install` writes it, `disable` and `remove` delete it; the command that writes a pin again after a revocation is ADR-041's; it is `plugin start`, which writes the pin of a new pair for an id that has none (decision 60, recorded 2026-11-28; ADR-041 decisions 26 and 50) | Read-only; the proxy reads it at every dial | ADR-063 decision 55; `00:412` |
     | `remote/instances/<plugin id>/`: the key pair and the certificate of that instance, and the certificate of the kernel | `aiopsctl` `install`; `remove` deletes it; the command that replaces a revoked pair is ADR-041's; it is `plugin start`, which replaces the three files where it makes a new pair, and `plugin renew-kernel` writes the certificate of the kernel there again (decision 60, recorded 2026-11-28; ADR-041 decisions 26, 43 and 50; ADR-061 decision 70) | Read-only, and the kernel does not read it: it is the one directory that the unit of that instance binds (decision 30) | ADR-063 decisions 25 and 55 |
@@ -1433,10 +1433,11 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       `remote/units/<plugin id>/`: `compose.yaml` and `<unit name>.service`. They name
       the same container and the same network, so one of them runs at a time, which is
       the one shared instance of `08:388`. Note of 2026-11-29 (the owner answers of that
-      date, to question Q31; decision 70): install also renders
-      `podman/<unit name>.service` under the same directory, a systemd unit for the
-      rootless Podman of the site user. It names the same container and the same
-      network, and the operator copies the systemd unit for the runtime of the site.
+      date, to question Q31; decision 70): install also renders a second systemd
+      unit under the same directory, for the rootless Podman of the site user, at the
+      path that decision 70 proposes and that waits for the owner on question Q32. It
+      names the same container and the same network, and the operator copies the
+      systemd unit for the runtime of the site.
     - **The compose fragment** is a Compose file of one service and one network.
       `plugin start` runs it with the Compose plugin of the program `docker` (`docker
       compose`), which is "what `plugin start` needs" on the clean machine (ADR-063
