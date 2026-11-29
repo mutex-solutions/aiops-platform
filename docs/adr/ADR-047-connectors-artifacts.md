@@ -4,11 +4,12 @@
   answered all seven questions on the same date with the recommended option of each; the
   section "Owner answers of 2026-11-23" records them as decisions 16 to 22. The rest of
   ADR-047 stays for S8a start, as the scope below says.
-- S2b part: **proposed; answers recorded 2026-11-27 and twice on 2026-11-28, the runs
-  of decision 39 recorded 2026-11-27, all ten rows holding, the runs after the answers
-  recorded 2026-11-28, and the run of decision 59 on Podman recorded 2026-11-28;
-  questions Q19 to Q23 are answered, and the part waits for the owner on questions Q29
-  to Q31, which the run of decision 59 raises.** The
+- S2b part: **proposed; answers recorded 2026-11-27, twice on 2026-11-28 and on
+  2026-11-29, the runs of decision 39 recorded 2026-11-27, all ten rows holding, the
+  runs after the answers recorded 2026-11-28, and the run of decision 59 on Podman
+  recorded 2026-11-28; every question of the part and of its addition on the
+  definition `sidecars` is answered, and the part waits for the commit that marks it
+  accepted.** The
   section "S2b part" at the
   end of this file holds it, with decisions 23 to 41 and questions Q8 to Q14 (ADR-063
   decisions 2 and 34). The owner answered the seven questions on 2026-11-27 with the
@@ -40,9 +41,16 @@
   accept; on rootful Podman none holds. The kernel container cannot be attached from
   the no-network mode on Podman, and the Docker form of the systemd unit does not run
   there. Those three results come back to the owner as questions Q29 to Q31, and the
-  part is not marked accepted. Until the owner accepts the part,
-  nothing above changes but the dated notes that the answers to Q8, Q9, Q20 and Q21
-  add, at decisions 1 and 14.
+  part is not marked accepted. The owner answered Q24 to Q31 on 2026-11-29, each with
+  the recommended option: (a) for Q24 to Q30 and (b) for Q31. The section "Owner
+  answers of 2026-11-29" records them as decisions 63 to 70. With them the addition on
+  the definition `sidecars` is accepted. On Podman a unit runs on the rootless Podman of
+  the site user under the reading of the run, and rootful Podman is refused by name for
+  remote code, which narrows decision 14; the kernel container joins from an internal
+  network of its own; and install renders a second systemd unit, for Podman. That
+  record does not mark the part accepted. Until the owner accepts the part, nothing
+  above changes but the dated notes that the answers to Q8, Q9, Q20, Q21, Q29 and Q30
+  add, at decisions 1, 14 and 15.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
   gate check 8" (`00:781`; `08:1178`; community:438), with every point ADR-060 decision 33
   lists for it.
@@ -541,7 +549,15 @@ gaps:
     kernel's key, and the guard is the closed directories and the mount namespace, as
     on a host without SELinux. The option `Z` is never written on a bind of the home.
     The directory of an instance gets its label from no bind: `aiopsctl` writes it, at
-    install of remote code and at every `plugin start` (decision 30).
+    install of remote code and at every `plugin start` (decision 30). Note of 2026-11-29
+    (the owner answers of that date, to question Q29; decision 68): for remote code on
+    Podman this decision is narrowed, and the owner accepts the narrowing with the
+    answer. A unit runs on the rootless Podman of the site user alone, and so does the
+    kernel container of a site with remote code on Podman, since the kernel and the
+    instances are containers of one runtime (ADR-063 decision 27). `plugin start` and
+    the systemd unit for Podman refuse rootful Podman by name. For the kernel container
+    of a site with no remote code, rootful Podman with the user of the home qualifies
+    as written.
 
 15. **The container form.** A `kernel` container gets the home bound at the same path it
     has on the host, read-only; `run/` bound over it at the same path, read-write; the
@@ -562,7 +578,13 @@ gaps:
     0600, and step C4 passes only when the kernel has composed `dev` from those files and
     written `run/status.json`, which the host sees owned by the home's owner. How a chart
     delivers the home to a cluster, and to several replicas, stays with `deploy/helm` and
-    ADR-038 (`02:479`, item 22).
+    ADR-038 (`02:479`, item 22). Note of 2026-11-29 (the owner answers of that date, to
+    question Q30; decisions 45 and 69): the networks of a kernel container at S2b. On
+    Docker it starts with no network, and from the first `plugin start` its only networks
+    are those of instances (decision 45). On Podman it starts on an internal network that
+    holds it alone, which the operator makes on the rootless Podman of the site user
+    before starting it, and `plugin start` connects it to the network of each instance
+    with no restart.
 
 ## Consequences
 
@@ -873,11 +895,12 @@ edited for this point.
 
 ## S2b part: the artifact of remote code, its rows of the home and its network
 
-- Status: **proposed; answers recorded 2026-11-27 and twice on 2026-11-28, the runs of
-  decision 39 recorded 2026-11-27, all ten rows holding, the runs after the answers
-  recorded 2026-11-28, and the run of decision 59 on Podman recorded 2026-11-28;
-  questions Q19 to Q23 are answered, and the part waits for the owner on questions Q29
-  to Q31, which the run of decision 59 raises.** This part is
+- Status: **proposed; answers recorded 2026-11-27, twice on 2026-11-28 and on
+  2026-11-29, the runs of decision 39 recorded 2026-11-27, all ten rows holding, the
+  runs after the answers recorded 2026-11-28, and the run of decision 59 on Podman
+  recorded 2026-11-28; every question of the part and of its addition on the definition
+  `sidecars` is answered, and the part waits for the commit that marks it
+  accepted.** This part is
   an addition to ADR-047, written as ADR-063 decision 2 has the S2b parts of accepted
   ADRs written, and
   it is accepted before the code it governs merges into `main`. The owner answered the
@@ -924,7 +947,15 @@ edited for this point.
   of the runtime and not in that of the host. On Podman a kernel container that started
   with no network cannot be attached, and the systemd unit runs only in a shape that
   names the site user. The run leaves three questions to the owner, Q29 to Q31, and
-  decisions 31 to 33 and 36 stand as written until they are answered. Decisions 1 to
+  decisions 31 to 33 and 36 stand as written until they are answered. The owner
+  answered Q24 to Q31 on 2026-11-29, each with the recommended option, (a) for Q24 to
+  Q30 and (b) for Q31; the section "Owner answers of 2026-11-29" records the answers as
+  decisions 63 to 70. Decisions 61 and 62 are accepted with them. The owner accepts the
+  rootless reading for a unit on Podman, and with it a limit of decision 14: remote
+  code is refused by name on rootful Podman. On Podman the kernel container starts on
+  an internal network of its own, and install renders a second systemd unit for the
+  rootless Podman of the site user. That record does not mark the part accepted: the
+  commit that marks it accepted follows it (decision 59). Decisions 1 to
   22 stand as accepted; where a decision of this part adds to one of them, it names it.
   - No behaviour of a container runtime was run for the proposal of this part, and the
     project pins no container runtime yet. Decision 39 lists what was read, at which
@@ -940,7 +971,10 @@ edited for this point.
     of the endpoint table (decision 53). Note of 2026-11-28, the second set of the
     owner's answers of that date: the owner accepted that value as proposed (decision
     55). The values that the addition on the definition `sidecars` proposes are listed
-    in its question Q28.
+    in its question Q28. Note of 2026-11-29, the owner answers of that date: the owner
+    accepted those values as proposed (decision 67). The record of that date proposes
+    one more value of this part, the path of the systemd unit for Podman under
+    `remote/units/<plugin id>/` (decision 70).
 - Scope: what ADR-063 decision 34 lists for this part, with what its decisions 25 and 27
   leave to it: the layer and media type of the image reference; the image and its digest
   (ADR-063 decision 61); the SBOM of remote code; the one row of a remote bundle (ADR-063
@@ -1237,7 +1271,7 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     | Path under `$AIOPS_HOME` | Written by | The kernel mounts it | Source |
     |---|---|---|---|
     | `sidecars.json`, the endpoint table (decision 29) | `aiopsctl` `install`, `remove`; and `plugin start`, which writes a missing line (ADR-061 decisions 45 and 60, its question Q10 (a), answered 2026-11-27); and `plugin enable`, which replaces the attempt value of a line (decision 53, recorded 2026-11-28; ADR-041 decisions 18 and 42) | Read-only; the row `sidecars-static` reads it | `08:1293`; `02:215`; ADR-063 decisions 17 and 39 |
-    | `remote/units/<plugin id>/`: `compose.yaml`, the compose fragment, and `<unit name>.service`, the systemd unit (decision 31) | `aiopsctl` `install`, `remove` | Read-only, and the kernel does not read it: the host starts the instance from it | ADR-063 decisions 25 and 50 |
+    | `remote/units/<plugin id>/`: `compose.yaml`, the compose fragment, and `<unit name>.service`, the systemd unit (decision 31); and `podman/<unit name>.service`, the systemd unit for the rootless Podman of the site user, beside `<unit name>.service` for Docker (decision 70, recorded 2026-11-29) | `aiopsctl` `install`, `remove` | Read-only, and the kernel does not read it: the host starts the instance from it | ADR-063 decisions 25 and 50 |
     | `remote/kernel/`: the key pair and the certificate of the kernel | `aiopsctl` `install`, on first need; what deletes it is ADR-041's; `plugin renew-kernel` replaces the pair, and the `remove` of the site's last remote plugin deletes the directory (decision 60, recorded 2026-11-28; ADR-041 decisions 25 and 43; ADR-061 decision 70) | Read-only; the proxy reads it | ADR-063 decisions 23 and 55; `00:413` |
     | `remote/pins/`: the pin of the certificate of each installed instance, one entry per plugin id | `aiopsctl`: `install` writes it, `disable` and `remove` delete it; the command that writes a pin again after a revocation is ADR-041's; it is `plugin start`, which writes the pin of a new pair for an id that has none (decision 60, recorded 2026-11-28; ADR-041 decisions 26 and 50) | Read-only; the proxy reads it at every dial | ADR-063 decision 55; `00:412` |
     | `remote/instances/<plugin id>/`: the key pair and the certificate of that instance, and the certificate of the kernel | `aiopsctl` `install`; `remove` deletes it; the command that replaces a revoked pair is ADR-041's; it is `plugin start`, which replaces the three files where it makes a new pair, and `plugin renew-kernel` writes the certificate of the kernel there again (decision 60, recorded 2026-11-28; ADR-041 decisions 26, 43 and 50; ADR-061 decision 70) | Read-only, and the kernel does not read it: it is the one directory that the unit of that instance binds (decision 30) | ADR-063 decisions 25 and 55 |
@@ -1314,6 +1348,12 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       availability check and again at each `Endpoint(name)`. How the row learns the
       path and what it calls ready are proposed in decision 62, with questions Q26
       and Q27.
+    - Note of 2026-11-29 (the owner answers of that date; decisions 65 to 67).
+      Decision 62 is accepted. The row reads the home from the key `cmdline` of
+      `launch` and joins the file name `sidecars.json`, a constant of the definition
+      package. An instance is ready as decision 62 says, and none is ready at an answer
+      whose read finds a file that the row cannot read or that is not the closed form.
+      An absent file stays an empty table.
 
 30. **The one directory a unit binds, and the user of a unit.** The unit of an instance
     binds `remote/instances/<plugin id>/` of the home, read-only, at `/aiops/identity`
@@ -1373,7 +1413,11 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     - **Both targets are rendered at install** (ADR-063 decision 50), into
       `remote/units/<plugin id>/`: `compose.yaml` and `<unit name>.service`. They name
       the same container and the same network, so one of them runs at a time, which is
-      the one shared instance of `08:388`.
+      the one shared instance of `08:388`. Note of 2026-11-29 (the owner answers of that
+      date, to question Q31; decision 70): install also renders
+      `podman/<unit name>.service` under the same directory, a systemd unit for the
+      rootless Podman of the site user. It names the same container and the same
+      network, and the operator copies the systemd unit for the runtime of the site.
     - **The compose fragment** is a Compose file of one service and one network.
       `plugin start` runs it with the Compose plugin of the program `docker` (`docker
       compose`), which is "what `plugin start` needs" on the clean machine (ADR-063
@@ -1399,7 +1443,17 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       start` uses and leaves the host reachable (rows P2-GATEWAY-MODE-OPTIONS and
       P4-ROOTFUL). A unit over Podman runs in one shape, which names the site user
       (row P4-UNIT). This bullet stands as written until the owner answers question
-      Q29 and question Q31.
+      Q29 and question Q31. Note of 2026-11-29 (the owner answers of that date, to
+      questions Q29 and Q31; decisions 68 and 70): this bullet holds for the unit for
+      Docker, `<unit name>.service`. The unit for Podman is the second file, in the
+      shape of row P4-UNIT: it runs the rootless Podman of the site user, names that
+      user in `User=` and `Group=`, sets that user's runtime directory and depends on
+      that user's manager. It creates the network with no gateway-mode option, and in
+      the place of the gateway mode it checks the fields of decision 68. Root copies it
+      into the manager's own directory under its own name, `<unit name>.service`, and on
+      Podman turns lingering on for the site user, with `loginctl enable-linger <site
+      user>`, beside `systemctl enable --now` of the copy: with lingering off the unit
+      stops at the last logout of the site user (row P4-REBOOT).
     - **Neither template restarts a container by itself at S2b.** The fragment sets no
       restart policy and the unit file no restart directive, so a container that
       `aiopsctl` stops through the runtime stays stopped (decision 37). After a reboot
@@ -1442,7 +1496,16 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       resolver of the runtime listens, and points 1 to 3 hold from inside the instance
       (section "Run of decision 59 on Podman, recorded 2026-11-28"). Whether that
       reading is this decision on Podman is question Q29, and the decision stands as
-      written until the answer.
+      written until the answer. Note of 2026-11-29 (the owner answers of that date, to
+      question Q29; decision 68): on Podman the network of an instance is the network
+      that `podman network create --internal <unit name>` makes on the rootless Podman
+      of the site user: the driver `bridge`, the resolver on, IPv6 off and no option.
+      On the rootless Podman of the site user the gateway address of the network is
+      held in the network namespace of the runtime, where only the resolver of the
+      runtime listens, and not in that of the host; a process that the site user or
+      root places in that namespace reaches the instance, as a process that root places
+      anywhere does. On rootful Podman no setting gives this network, and remote code
+      is refused there by name (decision 36).
     - Its members are the instance and the kernel container of decision 33, and nothing
       else. The instance joins no other network and publishes no port. Its name on the
       network is the unit name, and it listens on port 7443 of that network alone.
@@ -1501,7 +1564,11 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       2026-11-28, after the run of decision 59: on Podman 6.1.3 a container that started
       in the no-network mode is neither attached nor detached from that mode (row
       P2-ATTACH), so decision 45 does not hold there. How the kernel container joins
-      on Podman is question Q30.
+      on Podman is question Q30. Note of 2026-11-29 (the owner answers of that date, to
+      question Q30; decision 69): on Podman the kernel container starts on an internal
+      network that holds it alone, and its networks at S2b are that network and those
+      of instances. Step 4 below connects it to the network of the instance with no
+      detach. On Docker decision 45 stands.
     - The kernel and the instances are containers of one runtime (ADR-063 decision 27).
     - **What `plugin start` does,** in this order, after any write that ADR-041 or the
       S2b part of ADR-061 gives it:
@@ -1599,7 +1666,14 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       a refusal then starts nothing. Note of 2026-11-28, after the run of decision 59:
       Podman reports no field from which "the host holds an address in it" can be
       read, so as this bullet stands `plugin start` refuses every network of Podman
-      (row P3-CHECK). What it would read there in its place is question Q29.
+      (row P3-CHECK). What it would read there in its place is question Q29. Note of
+      2026-11-29 (the owner answers of that date, to question Q29; decision 68): on
+      Podman the point "one in which the host holds an address" is read as the list of
+      decision 68: the runtime is rootless (`host.security.rootless`) with the network
+      backend `netavark`, and the network has the driver `bridge`, `internal` true,
+      `ipv6_enabled` false, `dns_enabled` true, exactly one subnet and an empty map of
+      options. `plugin start` refuses rootful Podman by name. The point on the members
+      stands as written.
     - **The instance.** It never keeps a running container of the unit name whose
       image reference is not the reference by digest of the rendered unit, whose user
       is not the user of the template, or whose binds are not the one bind of decision
@@ -1666,7 +1740,12 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       is internal, whether the host holds an address in it and which members it has;
       to find the kernel container of a home by its bind; to attach it to a network
       and to detach it from one, the no-network mode included; and to stop and remove
-      a container and a network.
+      a container and a network. Note of 2026-11-29 (the owner answers of that date;
+      decisions 68 and 69): on Podman, in the place of whether the host holds an
+      address in a network, it reports whether the runtime is rootless, its network
+      backend, and of the network the fields that decision 68 lists; and it connects
+      the kernel container to the network of an instance from the network of its own,
+      with no detach.
     - No server process builds an image, starts or stops a unit or changes a network,
       whoever consumes `operations` there (`08:447`, `:1293`).
 
@@ -1759,7 +1838,12 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       home; a fragment whose digest differs from the kept `artifact.json`. Note of
       2026-11-28 (decision 50): where the network exists before the run, each of the
       three refusals of a network is made before the fragment runs, and the case
-      asserts that no container of the unit name was started.
+      asserts that no container of the unit name was started. Note of 2026-11-29
+      (decision 68): on Podman the refusal of a network in which the host holds an
+      address is a refusal of each point of the list of decision 68, each with the
+      point named: a rootful runtime, named as such; another network backend; another
+      driver; IPv6 on; the resolver off; a count of subnets other than one; and an
+      option on the network.
     - From inside an instance no connection reaches a listener that the test opens on
       the host, on the gateway address of the network and on another address of the
       host (decision 32, point 2).
@@ -1838,6 +1922,12 @@ leaves:
   endpoint table and the credential directories are files of the home.
 - The row of ADR-047 in the ADR table of `08` §3 (`08:1181`): the S2b part and its date.
 - The lines that the chosen option of each question names.
+
+Note of 2026-11-29 (the owner answers of that date; decisions 69 and 70). The item on
+decision 15 is made by the note of that date there. `08:1293` gains, with the edits
+above, that install renders a second systemd unit, for the rootless Podman of the site
+user, which root copies as the other, and that on Podman root turns lingering on for
+the site user beside `systemctl enable --now`.
 
 Left to the commit that builds the clause in the one gate text (ADR-060 decision 16):
 `08:506` says that the bundle of a remote artifact is denied when it holds no row, when
@@ -2150,7 +2240,11 @@ here settles it.
     Q17. Note of 2026-11-28, after the run of decision 59: row 6 was run on Podman 6.1.3,
     rootful and rootless, and does not hold there (row P2-ATTACH). On Docker the
     condition stays met. For a unit on Podman the owner is asked again, as this decision
-    says, with option (b) of Q11 among the options: question Q30.
+    says, with option (b) of Q11 among the options: question Q30. Note of 2026-11-29 (the
+    owner answers of that date, to question Q30; decision 69): on Podman option (b) of
+    Q11 is taken. The kernel container starts on an internal network that holds it
+    alone, and `plugin start` connects it to the network of each instance with no
+    restart (row P2-ATTACH (a)). On Docker this decision stands.
 
 46. **The name of a unit is one derived form for every id** (Q12 (b)): `remote-plugin-`,
     then `<owner>--<name>` cut to its first 32 bytes with any hyphen at its end removed,
@@ -2508,6 +2602,15 @@ question they answer, and decision 53 writes what that fifth answer puts into de
     - The answer edits steps 2 and 3 of decision 33, the systemd bullet of decision 31,
       the network check of decision 36 and one case of decision 41. Each gains a dated
       note, and no line of `docs/architecture/` changes.
+    - Note of 2026-11-29 (the owner answers of that date, to questions Q29 and Q31;
+      decisions 68 and 70). On Podman both checks read, in the place of "one in which
+      the host holds an address" and of the gateway mode, the list of decision 68: the
+      runtime is rootless with the network backend `netavark`, and the network has the
+      driver `bridge`, `internal` true, IPv6 off, the resolver on, one subnet and no
+      option. The systemd unit for Podman makes that check in one line before it runs
+      the container, as row P4-UNIT ran it, and fails to start on a network that does
+      not pass it (row P4-BAD-NET) and on rootful Podman (row P4-ROOTFUL). As on Docker
+      it reads no member of the network.
 
 51. **After an attach that takes the kernel container out of the no-network mode,
     `plugin start` waits before it returns** (Q17 (b)). Row 6 of decision 39: for 2.6 s
@@ -2542,6 +2645,12 @@ question they answer, and decision 53 writes what that fifth answer puts into de
       run. A generation that is submitted after `plugin start` has returned dials
       after the wait and does not meet that case.
     - The value is that of `go1.26.8`.
+    - Note of 2026-11-29 (the owner answers of that date, to question Q30; decision 69):
+      on Podman the kernel container starts on a network of its own, so no attach takes
+      it out of the no-network mode, and this decision as worded makes no wait there.
+      Whether `plugin start` waits after the first connect on Podman is decided by a
+      run of the Go probe of row G-POLL on Podman before `plugin start` merges, and that
+      run is recorded by a dated note here. On Docker this decision stands.
 
 52. **A stopped container that the fragment made is started again or replaced** (Q18
     (a)). Step 2 of decision 33 reads "started again or replaced" where it says
@@ -2627,6 +2736,12 @@ question they answer, and decision 53 writes what that fifth answer puts into de
       proposed above, and answered question Q19 with (a): `Endpoint(name)` reads the
       file again, and the row keeps no copy of the table. How the row learns the path
       and what it calls ready are proposed in decision 62.
+    - Note of 2026-11-29 (the owner answers of that date; decisions 63 to 67). Point 1
+      also covers the check that the row asks for, on the waits of ADR-041 decision 18,
+      for a name that a check refused for want of a line (decision 63). How the row
+      learns the path of the file, what it calls ready and what it answers on a file
+      that it cannot read or that is not the closed form are fixed by decision 62, which
+      is accepted with those answers.
 
 #### Question for the owner after the answers of 2026-11-28
 
@@ -3078,7 +3193,8 @@ the owner has not chosen, it chooses nothing.
     - The cost is one read of a small file for each lookup.
     - What `Endpoint(name)` answers where the read of a lookup finds no line of the
       name, because a `remove` or a restored file took it after the check, is not
-      fixed by the answer. Decision 62 proposes it.
+      fixed by the answer. Decision 62 proposes it. Note of 2026-11-29: decision 62 is
+      accepted with that answer (decision 67).
     - Option (b), under which the row held a copy from one check to the next, is not
       chosen, so no rule on when a copy is dropped is written.
     - This settles the bullet of decision 53 that left the lookup open. Decisions 29
@@ -3248,6 +3364,14 @@ the owner has not chosen, it chooses nothing.
       the systemd unit of decision 31. By the bullet "If no rendering holds" the
       points come back to the owner as questions Q29 to Q31, and the part is not
       marked accepted.
+    - Note of 2026-11-29 (the owner answers of that date, to questions Q29 to Q31;
+      decisions 68 to 70). The owner accepted the reading of the run, and with it a
+      limit of decision 14 for remote code on rootful Podman, against the words of the
+      first bullet above that decision 14 is not narrowed (ADR-063 decision 33). A unit
+      on Podman runs on the rootless Podman of the site user, the kernel container
+      joins from an internal network of its own, and the systemd unit for Podman is a
+      second file in the shape of row P4-UNIT. The part is not marked accepted by that
+      record; the commit that marks it accepted follows it.
 
 60. **The writers of the home that the owner's answers on ADR-041 and on the S2b part
     of ADR-061 name.** This adds to the table of decision 28, whose last bullets left
@@ -3286,8 +3410,14 @@ the owner has not chosen, it chooses nothing.
 
 #### Addition proposed 2026-11-28: the definition `sidecars` and its static provider
 
-- Status: **proposed 2026-11-28, not accepted.** Decisions 61 and 62 are a proposal to
-  the owner and wait on questions Q24 to Q28 below. They are the points that the first
+- Status: **proposed 2026-11-28; accepted 2026-11-29 by the project owner**, with the
+  owner answers of that date: (a) to each of questions Q24 to Q28 below, which the
+  section "Owner answers of 2026-11-29" records as decisions 63 to 67. Decisions 61 and
+  62 were proposed to the owner and waited on those questions. The word "Proposed" in
+  their headings and the words "the text below uses its option (a)" are of the
+  proposal, and the text stands as it was proposed. The status of the S2b part does not
+  change with the addition, and the rule of the bullet "What they rest on" on ADR-041
+  stands. They are the points that the first
   record of this date lists as left: the definition `sidecars` beyond `Endpoint` and
   `Report`, which ADR-041 decisions 36 and 39 send to this part and which no text
   fixed. One more point is put with them, the case of a row that is enabled and
@@ -3474,6 +3604,7 @@ ADR-061 decision 60 gives `plugin start` its write for.
   18 has it for an instance that comes back. (b) leaves a row PENDING with
   no way back but a restart, after the command that `plugin enable` prints has been
   followed. Blocks: `sidecars-static`.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 63.
 
 **Q25. How does a provider of `sidecars` tell which instance a consumer waits for?**
 ADR-041 decisions 36 and 39 send the point here. The kernel hands an availability check
@@ -3500,6 +3631,7 @@ caller.
 - Recommended: (a). It is the one way that the SDK already gives, it serves the names
   of both kinds, and it keeps the PENDING of `03:113`. Blocks: the definition, in
   group 2, with `sidecars-static` and the proxy.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 64.
 
 **Q26. How does `sidecars-static` learn the path of the endpoint table?** Decision 29
 leaves it to the row. The table is `$AIOPS_HOME/sidecars.json` (decision 29), and a
@@ -3519,6 +3651,7 @@ kernel container has the home at the same path as the host (decision 15).
 - Recommended: (a). A row of the release already learns a path of the home this way,
   and nothing is added to `launch` or to a bundle. Its cost is the third inject and
   two lines that list the injects. Blocks: `sidecars-static`.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 65.
 
 **Q27. What does `sidecars-static` answer on a table that it cannot read, or that is
 not the closed form?** Decision 53 leaves it to the row. `aiopsctl` writes the file
@@ -3538,6 +3671,7 @@ edited by hand or damaged. The row reads it at an answer and not at its load
 - Recommended: (a). The file has one writer and one form, so any other form is
   refused whole and no address of a damaged file is dialled. The PENDING of `03:113`
   holds, and the row needs no way to fail outside its load. Blocks: `sidecars-static`.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 66.
 
 **Q28. Are the values of the definition accepted as proposed?** No written line gives
 them, and decisions 61 and 62 propose each: `stability: preview`, the version `0.1`
@@ -3550,6 +3684,7 @@ the suite; and the closed form of the file in decision 62.
   the two toy registries, and the rest follows the two methods that ADR-041 decision
   18 fixes and the form that decisions 29 and 55 give the file. Blocks: the
   definition package, in group 2.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 67.
 
 #### What this record asks of the other texts
 
@@ -3613,6 +3748,12 @@ Note of 2026-11-28, after the run of decision 59: the first item of the list abo
 made by the section "Run of decision 59 on Podman, recorded 2026-11-28". The part is
 not marked accepted: the run brings three points back to the owner, questions Q29 to
 Q31 of that section.
+
+Note of 2026-11-29: the owner answers of that date make the third item of the list
+above. Q24 to Q28 are answered with (a), and decisions 61 and 62 are accepted as they
+were proposed (decisions 63 to 67). The items of the list "What this record asks of
+the other texts" stand, with the options that they name now chosen; the item on
+ADR-063 decision 39 and `03:113` is made by that record.
 
 ### Run of decision 59 on Podman, recorded 2026-11-28
 
@@ -3914,6 +4055,7 @@ leaves").
   no command can check; (c) changes three accepted lines and the order in which an
   operator starts containers; (d) reverses the answer to Q23. Needed before this part is
   accepted; it blocks the templates and `plugin start`.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 68.
 
 **Q30. How does the kernel container join the network of a unit on Podman?** Decision 45
 (Q11 (a), on its condition), with decision 15 and ADR-063 decision 27: the kernel
@@ -3950,6 +4092,7 @@ condition stays met.
   reports and keeps. (b) rests on a state reached by a sequence that the operator has
   to repeat; (c) breaks step C4. Needed before `plugin start` merges and before this
   part is accepted.
+- **Answered 2026-11-29, in the owner answers of that date: (a)**, decision 69.
 
 **Q31. How are the two templates rendered for a unit on Podman?** Decision 31: both
 templates name the program `docker`, and the systemd unit is a unit of the system's
@@ -3985,6 +4128,7 @@ a second template with other semantics, not a rendering of this one (P4-QUADLET)
   and a second systemd job. (a) adds an input that install has to be told; (c) leaves
   Podman with one target where Docker has two. Needed before the templates merge and
   before this part is accepted.
+- **Answered 2026-11-29, in the owner answers of that date: (b)**, decision 70.
 
 #### Edits made with this record, and left
 
@@ -4008,3 +4152,324 @@ Left, each named:
 - the points that decision 56 lists as not fixed, with how the write of the labels is
   made safe against a run that is cut off, by a dated note before install of remote
   code and `plugin start` merge.
+
+Note of 2026-11-29: the owner answers of that date make the third item of the list
+above, and the first but for the run that decision 69 asks for, which is due before
+`plugin start` merges (decisions 63 to 70). The second and the fourth stand, and the
+section "Owner answers of 2026-11-29" lists what is left.
+
+### Owner answers of 2026-11-29
+
+The project owner answered on 2026-11-29 every question that this part and its addition
+on the definition `sidecars` waited on: questions Q24 to Q28 of the section "Owner
+answers of 2026-11-28, the second set", and questions Q29 to Q31 of the section "Run of
+decision 59 on Podman, recorded 2026-11-28". This record names that set "the owner
+answers of 2026-11-29". Each answer is the option that the record recommended: (a) for
+Q24 to Q30, and (b) for Q31. Decisions 63 to 70 each name the question they answer.
+With decisions 63 to 67 the addition, decisions 61 and 62, is accepted as it was
+proposed.
+
+In the same set the owner answered questions Q25 to Q27 of ADR-041 and question Q25 of
+the S2b part of ADR-061, and each is recorded in its own ADR. Two of those answers bear
+on this part and edit no line of it. By question Q27 of ADR-041, option (a), the
+acceptance of ADR-041 does not wait for the answers on a unit on Podman. By question Q25
+of the S2b part of ADR-061, option (d), the runner container of `plugin verify` runs
+from the image of the kernel container; decision 33 finds the kernel container by its
+read-write bind of `<home>/run`, which the runner container does not have (ADR-061
+decision 76).
+
+**The part is not marked accepted by this record, and the record holds the result of
+no run.** By decision 59 the commit that follows the record of the run of decision 59
+marks the part accepted or brings the point back to the owner. The owner has answered
+the points that the run brought back, so the commit that marks the part accepted
+follows this record, with every edit of the section "Edits on acceptance of the S2b
+part" that no chosen option names. The run that decision 69 asks for is due before
+`plugin start` merges, and not before the part is accepted.
+
+63. **`sidecars-static` asks for the check again for a name with no line** (Q24 (a)).
+    The bullet "A name with no line" of decision 62 stands as written.
+    - The row holds each name that a check refused for want of a line of the endpoint
+      table, as it holds an instance that was reported, and asks the kernel for the
+      check again through the key of ADR-041 decision 49, on the waits of ADR-041
+      decision 18: 5 s after the refusal, doubling to 60 s while the line stays
+      missing.
+    - Each request costs one read of the file and, while the line is missing, no load
+      and no dial. A line that `plugin start` writes for a row that is already enabled
+      is then answered within a minute, with no command and no new start of the
+      process.
+    - The cost stands as the option states it: an enabled row whose instance never
+      gets a line costs one request and one read of the file a minute for as long as
+      the process runs.
+    - The row gains no inject for it. Point 1 of decision 53 gains a dated note: the
+      check that the row asks for is also asked for a name with no line.
+    - `03:113` gains the words, by this record. The case is added to "what clears a
+      report" of ADR-041 decision 18 by a dated note in ADR-041 (the list below).
+    - The case of decision 62 stands: a process that booted with a row enabled and no
+      line of its instance admits the row within one wait after the line is written,
+      with no command.
+    - Options (b), (c) and (d) are not chosen: the note of `plugin start` in ADR-061
+      decision 45 gains no sentence, the reload socket keeps the submissions of ADR-062
+      decision 15, and the row does not watch the file (decision 53, point 5).
+
+64. **A consumer names the instances that it waits for in its need of `sidecars`** (Q25
+    (a)). The bullet "Which instance a consumer waits for" of decision 61 stands as
+    written.
+    - The key declares an intercept config type that holds a list of instance names
+      (`sdk/kernel/key.go:158`). A consumer declares its need with `NeedWith` (`:320`),
+      and the provider reads the names with `Intercepts` (`:381`) from the caller of
+      its check and of its view (`sdk/kernel/root.go:406`).
+    - The kernel does not change (ADR-063 decision 3).
+    - A name is whatever the table holds: a plugin id, or the role name of an upstream
+      process (decision 29).
+    - **Read and not run:** that the proxy, a row built from the manifest at install
+      (`03:490`), can declare its need with the plugin id of its own artifact. ADR-041
+      owns the proxy, and the list below asks it of that text.
+    - Options (b) and (c) are not chosen: ADR-034 gains no read of the plugin id of a
+      caller, and the check stays per instance, so "its consumer is PENDING and never
+      FAILED" of `03:113` holds.
+
+65. **`sidecars-static` learns the home from the key `cmdline`** (Q26 (a)). The bullet
+    "The path" of decision 62 stands as written.
+    - The row injects the key `cmdline` of `launch` and reads the home from it, as
+      `reload-socket` learns `run/` (`plugins/reload-socket/plugin.go:82-88`), and joins
+      the file name `sidecars.json`, a constant of the definition package. A kernel
+      container has the home bound at its own path and `AIOPS_HOME` set to it
+      (decision 15), so the path is the same for both forms of the kernel.
+    - With no home the row fails at its load and names what it lacks.
+    - `cmdline` is open to every consumer, so no binding list changes, and the count of
+      consumer-bound keys stays as ADR-041 decision 49 has it.
+    - The row injects three keys: `clock`, the key of ADR-041 decision 49, and
+      `cmdline`. By this record `03:113` names `cmdline` among the injects of the row,
+      and ADR-063 decision 39 gains a dated note that names it.
+    - Options (b) and (c) are not chosen: the row has no config key `path`, and `launch`
+      gains no field for it.
+
+66. **A table that the row cannot read, or that is not the closed form, makes no
+    instance ready** (Q27 (a)). The bullet of decision 62 on such a file stands as
+    written.
+    - At that answer no instance is ready. The row stays ACTIVE, every consumer that
+      names an instance is PENDING, the row logs the path and the fault once for each
+      fault, and it reads the file again at the next answer. With decision 63 a repaired
+      file is answered within a minute.
+    - An absent file stays an empty table and is no fault (decision 29).
+    - The case of decision 62 stands: a file that is not the closed form leaves every
+      such row PENDING and none FAILED, and the answer that follows its repair admits.
+    - Options (b) and (c) are not chosen: the row does not fail for the file, and no
+      line of a damaged file is answered.
+
+67. **The values of the definition are accepted as proposed** (Q28 (a)): `stability:
+    preview`, the version `0.1` and the suite revision 1; the error `ErrNotReady`; the
+    file name `sidecars.json` as a constant of the definition package; the fake as
+    decision 61 has it; the six cases of the suite; and the closed form of the file in
+    decision 62.
+    - With decisions 63 to 66, decisions 61 and 62 are accepted as written. The status
+      of the addition says so, and the list of proposed values at the head of this part
+      gains a dated note.
+    - What decision 61 leaves "Not fixed here" stays open: how the fake and the factory
+      of the suite ask the kernel to run the check again. It is fixed with the minor of
+      `launch` that adds the key of ADR-041 decision 49, before the definition merges.
+    - Option (b) is not chosen: no value changes.
+
+68. **On Podman the network of a unit is the rootless reading** (Q29 (a)).
+    - **The network.** On Podman the network of a unit is the network that `podman
+      network create --internal <unit name>` makes on the rootless Podman of the site
+      user: the driver `bridge`, the resolver on, IPv6 off and no option (section "The
+      rendering that the run leaves").
+    - **The sentence of decision 32,** by a dated note there: on the rootless Podman of
+      the site user the gateway address of the network is held in the network
+      namespace of the runtime, where only the resolver of the runtime listens, and not
+      in that of the host; a process that the site user or root places in that
+      namespace reaches the instance, as a process that root places anywhere does.
+      Points 1 to 4 of decision 32 stand, and on Podman they are read with that
+      sentence.
+    - **The checks on Podman.** In the place of "one in which the host holds an
+      address" of decision 36, and of "its gateway mode is `isolated`" of decision 50,
+      `plugin start` and the systemd unit for Podman read: `host.security.rootless`
+      true; the network backend `netavark`; and of the network the driver `bridge`,
+      `internal` true, `ipv6_enabled` false, `dns_enabled` true, exactly one subnet and
+      an empty map of options. `plugin start` refuses a runtime or a network that fails
+      one, naming the network and the point (rows P3-CHECK and P3-BAD). The unit for
+      Podman checks the same in one line before it runs the container, and fails to
+      start where one fails, with what it read in the journal (rows P4-UNIT and
+      P4-BAD-NET). The check of the members in decision 36 stands on Podman, and the
+      unit reads no member on either runtime (decision 50).
+    - **Rootful Podman is refused by name for remote code.** On rootful Podman no
+      setting gives the network of decision 32 (rows P1-ROOTFUL, P2-BRIDGE-OPTIONS,
+      P2-NO-RESOLVER, P2-UNMANAGED, P2-VRF and P2-MACVLAN-IPVLAN). `plugin start`
+      refuses a rootful Podman and says that it is rootful (row P3-BAD), and the unit
+      for Podman fails to start on it (row P4-ROOTFUL). The words of the refusal are
+      ADR-061 decision 45's.
+    - **Decision 14 is narrowed for remote code on rootful Podman,** and the owner
+      accepts the narrowing with the answer (ADR-063 decision 33). A site with remote
+      code on Podman runs its units and its kernel container on the rootless Podman of
+      the site user, since the kernel and the instances are containers of one runtime
+      (ADR-063 decision 27). For the kernel container of a site with no remote code,
+      rootful Podman with the user of the home qualifies as written. This revises the
+      words of the answer to Q23 that decision 14 is not narrowed (decision 59).
+    - **What `Unit` reports** on Podman (decision 38): whether the runtime is rootless,
+      its network backend, and of a network the fields of the checks above.
+    - **The limits of the run of decision 59 stand.** The reading rests on one version
+      of Podman with pasta, and whether another version or another network command
+      places a further listener in the rootless network namespace was not read in
+      source.
+    - Edits: dated notes at decisions 14, 32, 36, 38, 41, 50 and 59. The words of the
+      refusals in ADR-061 decision 45 are that text's (the list below).
+    - Options (b), (c) and (d) are not chosen: no filter table of the host, no network
+      without a resolver and no hosts entry, and units on Podman stay in S2b.
+
+69. **On Podman the kernel container starts on an internal network of its own** (Q30
+    (a), which is option (b) of Q11 for Podman).
+    - On Podman the kernel container starts on an internal network that holds it alone,
+      on the rootless Podman of the site user. The operator makes that network before
+      starting the kernel container, one step more by hand until `deploy/compose`.
+      `plugin start` connects the kernel container to the network of each unit with no
+      restart and detaches it from nothing (row P2-ATTACH (a)). Under decision 68 the
+      network of the kernel container has its gateway address in the rootless network
+      namespace, as the network of a unit has.
+    - On Docker decision 45 stands: the kernel container starts in the no-network mode,
+      and the first `plugin start` detaches it once and attaches it (row 6 of decision
+      39).
+    - Decision 15 names that network for Podman, "its only networks are those of
+      instances" of decision 33 gains it, and decision 45 gains the answer, each by a
+      dated note. ADR-063 decision 27 reads, for Podman, "starts on a network that
+      holds it alone", by a dated note there. The exit's clean machine runs rootful
+      Docker (decision 14), so no step of the exit changes.
+    - **The wait of decision 51 on Podman.** No attach on Podman takes the kernel
+      container out of the no-network mode, so decision 51 as worded makes no wait
+      there. Right after the connect the first resolver of the kernel container
+      already answered the unit name, read with a raw query and not with a Go process
+      (row P2-ATTACH). Whether `plugin start` waits after the first connect on Podman
+      is decided by a run of the Go probe of row G-POLL on Podman before `plugin start`
+      merges, and the run is recorded by a dated note at decision 51. This record holds
+      no result of it.
+    - **Not fixed by the answer,** and due by a dated note before `plugin start`
+      merges: the name of the network of the kernel container, which two homes on one
+      host cannot share (decision 33), and the words of the step by which the operator
+      makes it.
+    - Options (b), (c) and (d) are not chosen: the operator removes no throwaway
+      network, `plugin start` creates no kernel container, and units on Podman stay in
+      S2b.
+
+70. **Install renders two systemd units for every id** (Q31 (b)).
+    - Install renders into `remote/units/<plugin id>/` the compose fragment
+      `compose.yaml`; `<unit name>.service`, the systemd unit for Docker, as recorded;
+      and a second systemd unit, for the rootless Podman of the site user, in the shape
+      of row P4-UNIT. Both units name the same container and the same network. Install
+      still needs no container runtime at hand and is told no runtime.
+    - **The path of the second file** is a value that no written line gives, proposed
+      here and accepted with the part (the head of this part):
+      `podman/<unit name>.service`, under `remote/units/<plugin id>/`. Root copies it
+      into the manager's own directory under its own name, `<unit name>.service`, so the
+      unit has the unit name in the service manager on either runtime, which is the
+      name by which ADR-061 decision 48 finds the target of an id.
+    - **The shape of row P4-UNIT.** The unit for Podman differs from the unit for Docker
+      in that it names the uid and the gid of the site user in `User=` and `Group=`;
+      sets the runtime directory of that user in its environment; has `Requires=` and
+      `After=` on the user manager of that user, `user@<uid>.service`; runs the program
+      `podman`; creates the network with `--internal` and no gateway-mode option; and
+      checks the list of decision 68 in the place of the gateway mode. It runs the image
+      by digest with the user `65532:65532`, no capability, no gain of privilege and the
+      one bind in the `--mount` form, as the unit for Docker does, and sets no restart
+      directive (decision 31). The output of the instance is read with `podman logs` as
+      the site user and is not in the journal of the unit (row P4-UNIT).
+    - **Lingering is a step of root on Podman.** With lingering off the unit stops at
+      the last logout of the site user and stays failed (row P4-REBOOT). On Podman root
+      turns lingering on for the site user, with `loginctl enable-linger <site user>`,
+      beside the copy and `systemctl enable --now`. The step is written where `systemctl
+      enable --now` is written: in decision 31, by a dated note, and in `08:1293` and in
+      ADR-061 decision 48, which the lists below name. A reboot with lingering on was
+      not run (limits of the run of decision 59).
+    - **The inputs of the template.** The uid and the gid of the site user become inputs
+      of the unit for Podman. They are the owner of the home and no input of the
+      artifact, so the three inputs of ADR-063 decision 25 stand, and its list of what
+      the template writes gains them, by a dated note there. The user of the container
+      stays the number of the template (decision 30), and install's refusal where the
+      uid of the site user is 65532 holds for both units.
+    - **The compose fragment** stays one file for both runtimes, as recorded. On Podman
+      it yields the network of decision 68 through the Docker-compatible socket only
+      because Podman drops its two gateway-mode options with a warning, which a later
+      version may refuse (row P2-GATEWAY-MODE-OPTIONS). `plugin start` reads that
+      network as decision 68 says before it attaches anything. Which program `plugin
+      start` runs on Podman is ADR-061 decision 47's.
+    - **ADR-063 decision 50 runs the systemd job on both units:** the job starts each on
+      a runner whose init is systemd and asserts of each what steps C2 and C3 assert of
+      the fragment. If no job can run the unit for Podman, the work stops on that point
+      and the owner is asked (ADR-063 decisions 33 and 50).
+    - `plugin start` judges the running container and not the file (decision 36), so the
+      second file adds nothing to trust.
+    - Edits: the row of `remote/units/<plugin id>/` in decision 28; dated notes at
+      decision 31, at its bullet on both targets and at its bullet on the systemd unit;
+      and dated notes at ADR-063 decisions 25 and 50.
+    - Options (a) and (c) are not chosen: install gains no input that names a runtime,
+      and Podman keeps both targets.
+
+#### What this record asks of the other texts
+
+No line of ADR-041 or ADR-061 is edited with this record. Each point below is made by
+the record of that text, or by a dated note there before the code that it governs
+merges. The items of the list of the same name in the section "Owner answers of
+2026-11-28, the second set" stand, with the options that they name now chosen; its item
+on ADR-063 decision 39 and `03:113` is made by this record. Its two items on ADR-041
+that Q24 (a) and Q25 (a) name are now due: the dated note at "what clears a report" of
+ADR-041 decision 18 (decision 63), and the need of the proxy declared with the plugin
+id of its artifact (decision 64). Beside them:
+
+- the S2b part of ADR-061, at its decision 45: the words of the refusals on Podman,
+  each point of the checks of decision 68 and a rootful Podman named as such; and the
+  line of the wait after the first connect on Podman, once the run of decision 69 is
+  recorded;
+- the S2b part of ADR-061, at its decision 47: the program by which `plugin start`
+  reaches the rootless Podman of the site user;
+- the S2b part of ADR-061, at its decision 48: the copy of the unit for Podman under
+  its own name, and the step of lingering, `loginctl enable-linger <site user>`, as a
+  step of root beside `systemctl enable --now` on Podman (decision 70);
+- the S2b part of ADR-061, at its decision 76: what the step `suites` of `plugin
+  verify` does on rootful Podman, where no network of decision 32 exists (decision
+  68).
+
+#### Edits made with this record, and left
+
+Made, in this file: the status of this part, at the head of the file and at the head of
+the part, with a note at its list of proposed values; the status of the addition on the
+definition `sidecars`; in the table of decision 28, the unit for Podman in the row of
+`remote/units/<plugin id>/`; dated notes at decision 14 (decision 68), decision 15
+(decision 69), decision 29 (decisions 65 to 67), decision 31 (its bullets on both
+targets and on the systemd unit; decisions 68 and 70), decision 32 (decision 68),
+decision 33 (its networks at S2b; decision 69), decision 36 (its network check;
+decision 68), decision 38 (decisions 68 and 69), decision 41 (decision 68), decision 45
+(decision 69), decision 50 (decisions 68 and 70), decision 51 (decision 69), decision 53
+(decisions 63 to 67), decision 54 (decision 67) and decision 59 (decisions 68 to 70);
+a note after the list of the section "Edits on acceptance of the S2b part"; the answer
+under each of the questions Q24 to Q31; notes after the last lists of the sections
+"Owner answers of 2026-11-28, the second set" and "Run of decision 59 on Podman,
+recorded 2026-11-28"; and this section.
+
+Made, elsewhere: in `03:113`, `cmdline` among the injects of `sidecars-static`
+(decision 65) and the request for a name with no line (decision 63); dated notes at
+ADR-063 decisions 25 and 50 (decision 70), 27 (decision 69) and 39 (decision 65); and
+the row of ADR-047 in the ADR table of `08` §3, which names this record. No line of
+ADR-041 or ADR-061 is edited.
+
+Not made, since the owner chose another option: a limit of units to Docker (Q29 (d) and
+Q30 (d)), a filter table of the host (Q29 (b)), a network with no resolver (Q29 (c)),
+an input of install that names a runtime (Q31 (a)), and a sentence of `plugin start` on
+a row that stays PENDING (Q24 (b)).
+
+Left, each named:
+
+- the commit that marks this part accepted, with every edit of the section "Edits on
+  acceptance of the S2b part" that no chosen option names, as the records of
+  2026-11-27, of 2026-11-28 and of this date list them, `08:1293` among them;
+- the run of the Go probe of row G-POLL on Podman, and the dated note at decision 51
+  that records it, before `plugin start` merges (decision 69);
+- the name of the network of the kernel container on Podman and the words of the
+  operator's step, by a dated note before `plugin start` merges (decision 69);
+- how the fake and the factory of the suite ask for the check again, with the minor of
+  `launch` that adds the key of ADR-041 decision 49 (decision 67);
+- the points that decision 56 lists as not fixed, with how the write of the labels is
+  made safe against a run that is cut off, by a dated note before install of remote
+  code and `plugin start` merge;
+- what the list above asks of ADR-041 and of the S2b part of ADR-061, each in its own
+  text;
+- not run: a reboot with lingering on (limits of the run of decision 59). The systemd
+  job of ADR-063 decision 50 proves the unit for Podman on what is built.

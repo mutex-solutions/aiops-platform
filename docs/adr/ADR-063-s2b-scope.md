@@ -584,6 +584,15 @@ gaps:
       decision 14). It binds no path of the home and not `run/`, except the one
       directory that holds that instance's own credential, read-only (decision 23).
     - Its network is the one of decision 24.
+    - Note of 2026-11-29, with the owner answers of that date on the S2b part of
+      ADR-047 (its decision 70): install also renders a systemd unit for the rootless
+      Podman of the site user. Of what that template writes, the uid and the gid of the
+      site user in `User=` and `Group=`, that user's runtime directory in the
+      environment of the service and a dependency on that user's manager are new. They
+      are the owner of the home and no input of the artifact, so the three inputs above
+      stand. The container keeps the user that the template names, which is neither the
+      site user nor root, and the variable is set for the runtime and not for the
+      instance.
 
     The paths of the unit files, of the endpoint table and of the credentials under the
     home, and the network of a kernel container, are the S2b part of ADR-047 (decision
@@ -659,7 +668,13 @@ gaps:
       decision 34. The runtime of an S2a environment runs with no bridge and no packet
       filter (`test/authoring/env_test.go:134-137`); at S2b it changes as far as such a
       network needs, and the environment's own network still reaches the registry and
-      nothing else.
+      nothing else. Note of 2026-11-29, with the owner answers of that date on the S2b
+      part of ADR-047 (its decision 69): on Podman the kernel container starts on a
+      network that holds it alone, an internal network on the rootless Podman of the
+      site user, and `plugin start` connects it to the network of each instance with no
+      restart, since Podman attaches no container that started with no network. On
+      Docker it starts with no network, as written. The clean machine runs rootful
+      Docker (ADR-047 decision 14), so no step below changes.
 
     Each step passes only as stated:
     - **G1.** In the author's repository `aiopsctl plugin new`, in the form that question
@@ -1792,7 +1807,12 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     49): `sidecars-static` no longer injects nothing. It injects `clock`, for the timer
     on which it offers an endpoint again, and the consumer-bound key of the launch
     definition by which a provider of `sidecars` asks the kernel to run the
-    availability check again. The row of the two providers in `03` §2.2 says so.
+    availability check again. The row of the two providers in `03` §2.2 says so. Note
+    of 2026-11-29, with the owner answers of that date on the S2b part of ADR-047 (its
+    decision 65): it also injects the key `cmdline` of `launch`, from which it reads the
+    home and so the path of the endpoint table, as `reload-socket` reads `run/`. It
+    injects three keys, and the row in `03` §2.2 names the third. `cmdline` is open to
+    every consumer, so no binding list changes.
 
 40. **The proxy injects no `tenantMint` at S2b** (Q3 (a)). It gains that inject at S4a
     with the handle, as the two-tenant tests wait for S4a (ADR-060 decision 43). `03:72`
@@ -1899,7 +1919,13 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     `deploy/helm`. Compose is read and pinned first (decision 35). The owner chose (a)
     with no condition. A systemd unit that is rendered and only compared as text does
     not meet this decision; if no job can run a systemd unit, the work stops on that
-    point and the owner is asked (decision 33).
+    point and the owner is asked (decision 33). Note of 2026-11-29, with the owner
+    answers of that date on the S2b part of ADR-047 (its decision 70): install renders
+    two systemd units for every id, one for Docker and one for the rootless Podman of
+    the site user, and the systemd job runs both. It starts each on a runner whose init
+    is systemd, the unit for Podman with lingering on for the site user, and asserts of
+    each what steps C2 and C3 assert of the fragment. The rule of this decision on a job
+    that cannot run a unit holds for each.
 
 51. **The callback path and the remote listener path are built at S2b on a test
     definition** (Q14 (a)). S2b proves them on a test definition marked `callback` and a
