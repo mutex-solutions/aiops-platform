@@ -47,10 +47,11 @@ func TestLineCapsInStep(t *testing.T) {
 			t.Errorf("no cap %q in the Makefile and ci.yml", want)
 		}
 	}
-	for _, c := range mk {
-		if strings.Contains(c, "provisional") {
-			t.Errorf("a provisional cap after the S2a exit: %q", c)
-		}
+	// The provisional caps are those of the packages that S2b adds or grows (ADR-063
+	// decision 36), and no other cap is provisional.
+	provisional := []string{"sdk/testkit/expectfail 100 provisional"}
+	if got := slices.DeleteFunc(slices.Clone(mk), func(c string) bool { return !strings.Contains(c, "provisional") }); !slices.Equal(got, provisional) {
+		t.Errorf("the provisional caps are %q, want %q", got, provisional)
 	}
 	// The launcher of internal/aiopsctl came out of cmd/aiopsctl, whose row of ADR-060
 	// decision 35 is the only one: the two share its budget, and neither has a cap of its

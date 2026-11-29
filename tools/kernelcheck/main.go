@@ -79,6 +79,10 @@ func run(args []string) error {
 	}
 }
 
+// expectFailMarks is a stub of the report of the tests that are marked expected to fail
+// (ADR-063 decision 29): it lists none.
+func expectFailMarks(root string) ([]string, error) { return nil, nil }
+
 // testCtorHomes are the only directories, relative to the repository root, that
 // may reference kernel.NewForTest (ADR-034 owner decision 1).
 var testCtorHomes = []string{"sdk/kernel", "sdk/testkit/kerneltest"}
