@@ -984,6 +984,11 @@ gaps:
     `internal/remotesuite`, the runner of the binary that drives a remote process, with
     a provisional cap of 800 lines, enforced from the package's first commit and
     settled at the S2b exit under the rule above.
+    Note of 2026-11-29 (the owner answers of 2026-11-29): the table gains the row of
+    `sdk/testkit/expectfail`, the package of the mark of decision 29, with a
+    provisional cap of 150 lines, enforced from the package's first commit and settled
+    at the S2b exit under the rule above. The branch `s2b/integration` held a
+    provisional cap of 100 lines for the package, which this table did not hold.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|
@@ -999,6 +1004,7 @@ gaps:
 | `internal/authoring` | 827 | 1,000 | 1,500, provisional |
 | `internal/packsuite` | 310 | 400 | 800, provisional |
 | `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional |
+| `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional |
 | `templates` | 121 | 200 | 300, provisional |
 | each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional |
 | the kernel side of the protocol, hand-written (decision 9) | new | | 1,500, provisional |
