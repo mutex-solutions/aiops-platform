@@ -1727,6 +1727,11 @@ otherwise, the decision here holds.
   76 that the answers of 2026-11-29 on the S2b part of ADR-047 ask for, each before
   the code that it governs merges. The status line of the part is not edited
   (decision 69).
+  Note of 2026-11-29, with the section "Question for the owner on the names of
+  decision 78, 2026-11-29": the field `RunnerImage`, the error `ErrNoImage` and the
+  form of the reason that decision 78 proposes are question Q30 of that section, which
+  the owner has not answered. `Verify` of remote code waits for the answers to
+  questions Q26 to Q30. The status line of the part is not edited (decision 69).
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
@@ -4823,6 +4828,12 @@ line of the S2b part changes (decision 69).
       76; ADR-044 decisions 33 and 38; the row of `plugin verify` in ADR-041 decision
       27; and the bullet "The fence" of ADR-020 decision 34. Reading 3 of ADR-020
       decision 43 names no image and is not edited.
+    - Note of 2026-11-29: option (d) of Q25 names no field, no error and no reason.
+      The field `RunnerImage` of `SuiteRequest`, the error `ErrNoImage` and the form
+      of the reason `no kernel image: <what>: <error>` are values that no written line
+      gives. This decision proposes them, and the owner has not accepted them: they
+      are question Q30 of the section "Question for the owner on the names of decision
+      78, 2026-11-29". The rest of this decision stands.
 
 79. **The point of option (d) that was not run is run before `Verify` is written** (Q25
     (d)). That a runtime runs a bound binary in the place of the entry point of an
@@ -4908,6 +4919,10 @@ Note of 2026-11-29, after the run of decision 79: the first item is made by the 
 "Run of decision 79, recorded 2026-11-29", which leaves questions Q26 to Q29. The second
 also waits for the answer to Q27, which words the condition of the reason of decision
 78. The third is still left.
+
+Note of 2026-11-29: the second item also waits for the answer to question Q30 of the
+section "Question for the owner on the names of decision 78, 2026-11-29", whether the
+field, the error and the form of the reason are accepted as decision 78 proposes them.
 
 ### Run of decision 79, recorded 2026-11-29
 
@@ -5287,3 +5302,51 @@ Left, each named:
   code is written;
 - the items of the list "Left to later commits" of the section "Owner answers of
   2026-11-29" but the first, which this section makes.
+
+### Question for the owner on the names of decision 78, 2026-11-29
+
+Note of 2026-11-29. The owner chose option (d) of question Q25: the runner container of
+`plugin verify` runs from the image of the kernel container that `image.yaml` of the
+home names, with the suite binary bound in read-only, nothing is added to a release, and
+a host whose home names no image gets `not-run`. The option edits decision 54 and names
+no value of the definition. Decision 78 adds three: the field `RunnerImage` of
+`SuiteRequest`, the error `ErrNoImage` and the form of the reason `no kernel image:
+<what>: <error>`. No written line gives them, and the owner has not accepted them. The
+names of decision 47, `ErrNoRuntime` and the fields of `SuiteRequest` among them, and
+the error `ErrNotRestarted` of decision 70 reached the owner in a proposal before they
+were accepted, so these three are put to the owner the same way. Nothing was run for
+this question.
+
+**Q30. Are the field, the error and the form of the reason of decision 78 accepted as
+proposed?** Decision 78: `SuiteRequest` gains the field `RunnerImage`, empty for `plugin
+check`, in the minor of `launch` that carries the fields of ADR-044 decision 33; `Suite`
+reports a failed pull of the image with an error that matches `ErrNoImage`, which the
+same minor adds to `launch` beside `ErrNoRuntime`; and the reason of a step `suites`
+that is `not-run` for want of the image reads `no kernel image: <what>: <error>`, where
+`<what>` is the path of `image.yaml` or the reference whose pull failed.
+- (a) As proposed: `RunnerImage`, `ErrNoImage` and the form of the reason, with the
+  cases in which the reason is given as the answer to Q27 words them.
+- (b) Other names or another form, which the owner gives. The bullets "What `plugin
+  verify` reads" and "Where the step cannot run" of decision 78 change by a dated note.
+- (c) None is fixed by this part now: the field, the error and the reason are proposed
+  with the minor of `launch` that carries them, as an addition to this part that the
+  owner accepts before its code merges. The same two bullets change by a dated note.
+- Recommended: (a). The three follow the form of decision 47: the error beside
+  `ErrNoRuntime`, matched as that one is, and the reason in the form of its text. The
+  answer to Q27 already words the cases in which the reason is given, and (c) adds one
+  more text to accept before the code of group 3 of ADR-063 decision 30 merges. Blocks:
+  the minor of `launch` that carries the fields of ADR-044 decision 33, and `Verify` of
+  remote code and its cases (`ADR-063:756-758`).
+
+#### Edits made with this record, and left
+
+Made, in this ADR: this section; dated notes at decision 78, at the acceptance order of
+the part and after the list "Left to later commits" of the section "Owner answers of
+2026-11-29". The two status lines and the row of this ADR in the ADR table of `08` §3
+are not edited (decision 69). No other ADR is edited.
+
+Left, each named:
+
+- the owner's answer to Q30, by a dated note at decision 78 where the chosen option
+  changes a word, before the minor of `launch` that carries the fields of ADR-044
+  decision 33 and `Verify` of remote code are written.
