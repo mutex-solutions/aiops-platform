@@ -10,8 +10,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The listen forms of ADR-041 decision 23: sdk/remotehost listens in exactly two forms,
@@ -20,14 +18,6 @@ import (
 // combinations that must not start).
 func TestListenRefusals(t *testing.T) {
 	ids := newIdentities(t)
-	mark := expectfail.Set{
-		"no listen address":                          "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a TCP address with no credential directory": "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a Unix socket with a credential directory":  "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a socket directory of another mode":         "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a socket directory of another owner":        "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a credential directory that lacks a file":   "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-	}
 	for _, tc := range []struct {
 		name string
 		env  func(t testing.TB) func(string) string
@@ -58,18 +48,16 @@ func TestListenRefusals(t *testing.T) {
 		}, []string{"the credential directory", "lacks kernel.pem"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mark.Run(t, tc.name, func(t testing.TB) {
-				h := &host{log: (&logs{}).logger()}
-				lis, _, err := h.listen(tc.env(t))
-				if lis != nil {
-					lis.Close()
+			h := &host{log: (&logs{}).logger()}
+			lis, _, err := h.listen(tc.env(t))
+			if lis != nil {
+				lis.Close()
+			}
+			for _, w := range tc.want {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("listen: %v, want an error that says %q", err, w)
 				}
-				for _, w := range tc.want {
-					if err == nil || !strings.Contains(err.Error(), w) {
-						t.Errorf("listen: %v, want an error that says %q", err, w)
-					}
-				}
-			})
+			}
 		})
 	}
 }
@@ -84,30 +72,20 @@ func TestListenRefusals(t *testing.T) {
 // the two log lines; the note of 2026-11-28 at decision 21).
 func TestListenTLS(t *testing.T) {
 	ids := newIdentities(t)
-	mark := expectfail.Set{
-		"the kernel's certificate":                   "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"another certificate":                        "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a certificate signed by the kernel's key":   "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"a certificate signed by the instance's key": "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"no certificate":                             "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-		"plaintext":                                  "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)",
-	}
 	other := newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, nil)
 	byKernel := newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, &ids.kernel)
 	byInstance := newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, &ids.instance)
 	t.Run("the kernel's certificate", func(t *testing.T) {
-		mark.Run(t, "the kernel's certificate", func(t testing.TB) {
-			s := start(t, &host{}, env("127.0.0.1:0", ids.directory(t, "")))
-			cc := s.dial(t, kernelTLS(&ids.kernel))
-			for range 2 {
-				if _, err := hello(t, cc, kernelHello(0)); status.Code(err) == codes.Unavailable {
-					t.Fatalf("the kernel's certificate is refused: %v", err)
-				}
+		s := start(t, &host{}, env("127.0.0.1:0", ids.directory(t, "")))
+		cc := s.dial(t, kernelTLS(&ids.kernel))
+		for range 2 {
+			if _, err := hello(t, cc, kernelHello(0)); status.Code(err) == codes.Unavailable {
+				t.Fatalf("the kernel's certificate is refused: %v", err)
 			}
-			if n := count(s.log.String(), "aiops-kernel", ids.kernel.fingerprint()); n != 1 {
-				t.Errorf("%d lines name the kernel and its fingerprint, want one for the connection:\n%s", n, s.log)
-			}
-		})
+		}
+		if n := count(s.log.String(), "aiops-kernel", ids.kernel.fingerprint()); n != 1 {
+			t.Errorf("%d lines name the kernel and its fingerprint, want one for the connection:\n%s", n, s.log)
+		}
 	})
 	for _, tc := range []struct {
 		name string
@@ -122,23 +100,21 @@ func TestListenTLS(t *testing.T) {
 		{"plaintext", nil, false, "refused a dialler"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mark.Run(t, tc.name, func(t testing.TB) {
-				s := start(t, &host{}, env("127.0.0.1:0", ids.directory(t, "")))
-				creds := kernelTLS(tc.cert)
-				if !tc.tls {
-					creds = nil
-				}
-				if _, err := hello(t, s.dial(t, creds), kernelHello(0)); status.Code(err) != codes.Unavailable {
-					t.Errorf("the dialler is not refused before Hello: %v", err)
-				}
-				log := waitLog(s, "refused a dialler", tc.want)
-				if count(log, "refused a dialler", tc.want) == 0 {
-					t.Errorf("the log of the refusal does not hold %q:\n%s", tc.want, log)
-				}
-				if strings.Contains(log, ids.kernel.fingerprint()) || strings.Contains(log, "accepted a Hello") {
-					t.Errorf("the log names the kernel or a Hello:\n%s", log)
-				}
-			})
+			s := start(t, &host{}, env("127.0.0.1:0", ids.directory(t, "")))
+			creds := kernelTLS(tc.cert)
+			if !tc.tls {
+				creds = nil
+			}
+			if _, err := hello(t, s.dial(t, creds), kernelHello(0)); status.Code(err) != codes.Unavailable {
+				t.Errorf("the dialler is not refused before Hello: %v", err)
+			}
+			log := waitLog(s, "refused a dialler", tc.want)
+			if count(log, "refused a dialler", tc.want) == 0 {
+				t.Errorf("the log of the refusal does not hold %q:\n%s", tc.want, log)
+			}
+			if strings.Contains(log, ids.kernel.fingerprint()) || strings.Contains(log, "accepted a Hello") {
+				t.Errorf("the log names the kernel or a Hello:\n%s", log)
+			}
 		})
 	}
 }
@@ -147,16 +123,14 @@ func TestListenTLS(t *testing.T) {
 // directory of mode 0700 that the user of the process owns, with no credential directory
 // and no TLS. A dialler of the socket reaches the host.
 func TestListenUnix(t *testing.T) {
-	expectfail.Run(t, "sdk/remotehost does not listen yet (ADR-063 decision 30, group 1)", func(t testing.TB) {
-		path := filepath.Join(socketDir(t), "s.sock")
-		s := start(t, &host{}, env(path, ""))
-		if s.addr.Network() != "unix" || s.addr.String() != path {
-			t.Errorf("the host listens on %s %s, want unix %s", s.addr.Network(), s.addr, path)
-		}
-		if _, err := hello(t, s.dial(t, nil), kernelHello(0)); status.Code(err) == codes.Unavailable {
-			t.Errorf("a dialler of the socket is refused: %v", err)
-		}
-	})
+	path := filepath.Join(socketDir(t), "s.sock")
+	s := start(t, &host{}, env(path, ""))
+	if s.addr.Network() != "unix" || s.addr.String() != path {
+		t.Errorf("the host listens on %s %s, want unix %s", s.addr.Network(), s.addr, path)
+	}
+	if _, err := hello(t, s.dial(t, nil), kernelHello(0)); status.Code(err) == codes.Unavailable {
+		t.Errorf("a dialler of the socket is refused: %v", err)
+	}
 }
 
 // waitLog returns the log of s once a line holds every one of words, or after 5 s. The

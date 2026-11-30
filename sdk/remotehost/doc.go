@@ -10,7 +10,10 @@
 // sdk/remotehost beside the module sdk/remote, with a closed require list of its own,
 // and a release serves it at the release version with the other five release modules
 // (ADR-063 decision 43; ADR-044 decision 28). Its importer is the main package of a
-// remote Go plugin, and no binary of a release links it (ADR-044 decision 30). The
-// package holds no code yet: the host lands with the remote protocol in group 1 of
-// ADR-063 decision 30.
+// remote Go plugin, and no binary of a release links it (ADR-044 decision 30).
+//
+// The host listens in one of the two forms of ADR-041 decision 23, which
+// AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give. The entry that a main calls,
+// Serve of the addition of 2026-11-30 under ADR-041 decision 35, is written once the
+// owner answers question Q28 of that ADR, how the version reaches it.
 package remotehost

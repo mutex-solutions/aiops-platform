@@ -3,12 +3,23 @@
 package remotehost
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
+	"syscall"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -26,15 +37,134 @@ type host struct {
 	log      *slog.Logger
 }
 
+// The two variables that the unit template sets and no artifact can set (ADR-041
+// decision 23; ADR-063 decision 25).
+const (
+	envListen      = "AIOPS_REMOTE_LISTEN"
+	envCredentials = "AIOPS_REMOTE_CREDENTIALS"
+)
+
 // getuid is the user of the process, which a test changes.
 var getuid = os.Getuid
 
-// listen opens the listener of one of the two forms of ADR-041 decision 23.
+// listen opens the listener of one of the two forms of ADR-041 decision 23. With TLS,
+// AIOPS_REMOTE_LISTEN is a TCP address and AIOPS_REMOTE_CREDENTIALS names the
+// instance's directory, whose three files it reads now. Without TLS, for a check runner,
+// AIOPS_REMOTE_LISTEN is the path of a Unix socket in a directory of mode 0700 that the
+// user of the process owns, and AIOPS_REMOTE_CREDENTIALS is not set. Every other
+// combination is refused with what is wrong. No option serves TCP in plaintext.
 func (h *host) listen(getenv func(string) string) (net.Listener, credentials.TransportCredentials, error) {
-	return nil, nil, errors.New("sdk/remotehost does not listen yet")
+	addr, dir := getenv(envListen), getenv(envCredentials)
+	switch {
+	case addr == "":
+		return nil, nil, errors.New("no listen address: " + envListen + " is not set")
+	case filepath.IsAbs(addr) && dir != "":
+		return nil, nil, fmt.Errorf("a Unix socket with a credential directory: %s names the socket %s and %s is set", envListen, addr, envCredentials)
+	case filepath.IsAbs(addr):
+		if err := ownDir(filepath.Dir(addr)); err != nil {
+			return nil, nil, err
+		}
+		lis, err := net.Listen("unix", addr)
+		return lis, nil, err
+	case dir == "":
+		return nil, nil, fmt.Errorf("a TCP address with no credential directory: %s names %s and %s is not set", envListen, addr, envCredentials)
+	}
+	creds, err := h.tls(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	lis, err := net.Listen("tcp", addr)
+	return lis, creds, err
+}
+
+// ownDir refuses a socket directory that is not of mode 0700 or that another user owns.
+func ownDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("the socket directory: %w", err)
+	}
+	if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		return fmt.Errorf("the socket directory %s is of mode %#o, not 0700", dir, fi.Mode().Perm())
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
+		return fmt.Errorf("the socket directory %s is not owned by the user of the process", dir)
+	}
+	return nil
+}
+
+// tls reads the instance's directory and returns the TLS of decision 21: TLS 1.3, the
+// instance's certificate, and a dialler accepted only when the certificate it presents
+// equals the kernel's, kernel.pem, with no chain built.
+func (h *host) tls(dir string) (credentials.TransportCredentials, error) {
+	files := map[string][]byte{}
+	var errs []error
+	for _, name := range []string{"key.pem", "cert.pem", "kernel.pem"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			err = fmt.Errorf("the credential directory %s lacks %s", dir, name)
+		}
+		files[name], errs = b, append(errs, err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	own, err := tls.X509KeyPair(files["cert.pem"], files["key.pem"])
+	if err != nil {
+		return nil, fmt.Errorf("the credential directory %s: %w", dir, err)
+	}
+	b, _ := pem.Decode(files["kernel.pem"])
+	if b == nil || b.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("the credential directory %s: kernel.pem holds no certificate", dir)
+	}
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{own}, ClientAuth: tls.RequireAnyClientCert,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if !bytes.Equal(raw[0], b.Bytes) {
+				return fmt.Errorf("the certificate %s is not the kernel's", fingerprint(raw[0]))
+			}
+			return nil
+		},
+	}
+	return logged{credentials.NewTLS(cfg), h.log}, nil
+}
+
+// fingerprint is how a log names a certificate: the SHA-256 of its DER encoding, the pin
+// of decision 21.
+func fingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
+}
+
+// logged is the TLS of the host, which logs each dialler it refuses with what it saw
+// and, once per connection, the kernel it accepted (decision 21).
+type logged struct {
+	credentials.TransportCredentials
+	log *slog.Logger
+}
+
+func (l logged) ServerHandshake(c net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	conn, info, err := l.TransportCredentials.ServerHandshake(c)
+	if err != nil {
+		l.log.Warn("refused a dialler before Hello", "peer", c.RemoteAddr().String(), "error", err)
+		return conn, info, err
+	}
+	cert := info.(credentials.TLSInfo).State.PeerCertificates[0]
+	l.log.Info("the kernel", "name", cert.Subject.CommonName, "fingerprint", fingerprint(cert.Raw))
+	return conn, info, nil
+}
+
+func (l logged) Clone() credentials.TransportCredentials {
+	return logged{l.TransportCredentials.Clone(), l.log}
 }
 
 // run serves the protocol on lis until ctx ends.
 func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
-	return errors.New("sdk/remotehost does not serve yet")
+	var opts []grpc.ServerOption
+	if creds != nil {
+		opts = append(opts, grpc.Creds(creds))
+	}
+	s := grpc.NewServer(opts...)
+	stop := context.AfterFunc(ctx, s.Stop)
+	defer stop()
+	return s.Serve(lis)
 }
