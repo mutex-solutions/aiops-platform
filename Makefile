@@ -185,7 +185,8 @@ check:
 	@# each provisional cap becomes the measured count plus ten per cent, rounded up to the
 	@# next hundred, here, in ci.yml and in the ADR together. A generated file counts
 	@# against no cap and is listed apart (decision 53), where its line names it with
-	@# generated=<pattern> as a file that a parity check writes again; no line does yet.
+	@# generated=<pattern> as a file that a parity check writes again, as the lines of the
+	@# module sdk/remote do.
 	@# ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on the
 	@# commit that closes S2a plus ten per cent, rounded up to the next hundred.
 	$(KC) lines sdk/plugin 1800 provisional
@@ -214,11 +215,21 @@ check:
 	$(KC) lines sdk/testkit/expectfail 150 provisional
 	@# ADR-063 decision 36: the packages that S2b adds, each under its provisional cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
-	@# table gives 1,500 lines each to the kernel side of the protocol, to the proxy plugin
-	@# with its internal package and to the adapter generator, whose directories no
-	@# accepted decision names: the line of each arrives with its first commit.
+	@# table gives 1,500 lines each to the kernel side of the protocol and to the adapter
+	@# generator, whose directories the addition of 2026-11-30 under ADR-041 decision 35
+	@# names, and to the proxy plugin with its internal package, whose directory no
+	@# accepted decision names yet: its line arrives with its first commit. The note of
+	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
+	@# its subpackages skipped; the generated handshake; the messages of aiops.remote.v0;
+	@# and the generated Go of each contrib definition, in the loop of the toy definitions
+	@# below. Their generated files are listed apart.
 	$(KC) lines internal/remotesuite 800 provisional
 	$(KC) lines sdk/remotehost 2000 provisional
+	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside def
+	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
+	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
+	$(KC) lines sdk/remote/kernelside 1500 provisional
+	$(KC) lines tools/adaptergen 1500 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
 	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional
@@ -256,11 +267,14 @@ check:
 	$(KC) vocab loader tools/kernelcheck/vocabulary-loader.txt
 	$(KC) coverage cover-loader.out $(MOD)/loader
 	@# ADR-060 decision 35 and ADR-063 decision 36: each toy definition package, at the cap
-	@# fixed at the S2a exit, and its fake and its suite, at their provisional caps of S2b.
+	@# fixed at the S2a exit, and its fake and its suite, at their provisional caps of S2b;
+	@# and the generated Go of the definition in the module sdk/remote, at the provisional
+	@# cap of the note of 2026-11-30 (decision 44).
 	for d in echoers stampers; do \
 		$(KC) lines sdk/def/$$d/v0 100 fake conformance && \
 		$(KC) lines sdk/def/$$d/v0/fake 300 provisional && \
-		$(KC) lines sdk/def/$$d/v0/conformance 700 provisional || exit 1; \
+		$(KC) lines sdk/def/$$d/v0/conformance 700 provisional && \
+		$(KC) lines sdk/remote/def/$$d/v0 100 provisional generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 200
