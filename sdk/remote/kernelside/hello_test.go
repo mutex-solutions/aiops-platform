@@ -20,27 +20,12 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // stalls is a Hello that never answers.
 func stalls(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
-}
-
-// helloMarks are the cases of TestHello that fail until the Hello exchange is written.
-var helloMarks = expectfail.Set{
-	"the Hello of the kernel":                               "the Hello exchange of the kernel side is not written",
-	"a Hello of the wrong kind":                             "the Hello exchange of the kernel side is not written",
-	"no common major":                                       "the Hello exchange of the kernel side is not written",
-	"the highest common major":                              "the Hello exchange of the kernel side is not written",
-	"no call of a major before the Hello answer":            "the Hello exchange of the kernel side is not written",
-	"a Hello over a bound":                                  "the Hello exchange of the kernel side is not written",
-	"an accepted Hello is logged escaped":                   "the Hello exchange of the kernel side is not written",
-	"a Hello that does not come":                            "the Hello exchange of the kernel side is not written",
-	"at load the bound is four fifths of the load deadline": "the Hello exchange of the kernel side is not written",
-	"the bound runs from Over":                              "the Hello exchange of the kernel side is not written",
 }
 
 // The Hello exchange of ADR-041 decisions 2, 3, 16 and 19, which opens each connection,
@@ -254,6 +239,6 @@ func TestHello(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { helloMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

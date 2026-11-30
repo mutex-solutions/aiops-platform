@@ -4,15 +4,28 @@ package kernelside
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 )
+
+// module is the module path of the kernel side, which Hello.diagnostics carries as sdk.
+const module = "github.com/mutex-solutions/aiops-platform/sdk/remote"
 
 // Peer is what the caller of the kernel side chose before the dial, from the row that the
 // generation mounts (ADR-041 decision 6), and how it judges the plugin.
@@ -52,6 +65,11 @@ type Conn struct {
 	cc    *grpc.ClientConn
 	t     Timings
 	start time.Time
+	p     Peer
+
+	stream grpc.BidiStreamingClient[remotev0.KernelFrame, remotev0.PluginFrame]
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // Over is the seam of ADR-044 decision 32: the kernel side over cc, a connection that its
@@ -62,13 +80,137 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 }
 
 // Handshake exchanges Hello and opens the session of the highest common major (ADR-041
-// decisions 2, 3, 16 and 19). It is a stub.
+// decisions 2, 3 and 19). It is bounded by Timings.Handshake from Over, and by four
+// fifths of what was left then of the deadline of ctx, the load deadline at load
+// (decision 16); passing it is an error that matches context.DeadlineExceeded. A refusal
+// is a *remote.Error that names its reason, and the connection is closed.
 func (c *Conn) Handshake(ctx context.Context, p Peer) error {
-	return errors.New("kernelside: the handshake is not written")
+	if p.Log == nil {
+		p.Log = slog.Default()
+	}
+	c.p = p
+	limit := c.start.Add(c.t.Handshake)
+	if d, ok := ctx.Deadline(); ok {
+		if at := c.start.Add(d.Sub(c.start) * 4 / 5); at.Before(limit) {
+			limit = at
+		}
+	}
+	hctx, cancel := context.WithDeadline(ctx, limit)
+	defer cancel()
+	err := c.handshake(hctx)
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		err = fmt.Errorf("kernelside: the handshake: %w", ctx.Err())
+	case hctx.Err() != nil:
+		err = fmt.Errorf("kernelside: the handshake passed its bound: %w", context.DeadlineExceeded)
+	}
+	c.Close()
+	return err
 }
 
-// pick returns the highest major that both lists hold (ADR-041 decision 3). It is a stub.
-func pick(kernel, plugin []uint32) (uint32, bool) { return 0, false }
+// handshake runs the steps of Handshake and returns why it failed.
+func (c *Conn) handshake(ctx context.Context) error {
+	mine := &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_KERNEL,
+		Diagnostics: map[string]string{"sdk": module, "sdkVersion": sdkVersion(), "release": c.p.Release}}
+	peer, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine)
+	if err != nil {
+		return statusErr(err, nil)
+	}
+	if err := c.checkHello(peer); err != nil {
+		return err
+	}
+	major, ok := pick(mine.Majors, peer.Majors)
+	if !ok {
+		c.p.Log.Warn("kernelside: no common major", "plugin", c.p.Plugin, "kernel", fmt.Sprint(mine.Majors), "peer", fmt.Sprint(peer.Majors))
+		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3,
+			Message: fmt.Sprintf("no common major: the kernel speaks %v, the plugin %v", mine.Majors, peer.Majors)}.Err()
+	}
+	return c.open(major)
+}
 
-// Close closes the connection.
-func (c *Conn) Close() error { return c.cc.Close() }
+// checkHello holds the Hello of the plugin to the bounds of ADR-041 decision 19 and to
+// the kind PLUGIN. A refusal logs the peer, the bound and the size and nothing of the
+// content; an accepted Hello is logged with each key and value quoted.
+func (c *Conn) checkHello(h *handshake.Hello) error {
+	refuse := func(bound string, size int) error {
+		c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "bound", bound, "size", size)
+		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound,
+			Message: fmt.Sprintf("a Hello over the bound of %s: %d", bound, size)}.Err()
+	}
+	switch {
+	case proto.Size(h) > remote.HelloBytes:
+		return refuse("4096 bytes", proto.Size(h))
+	case len(h.Majors) > remote.HelloMajors:
+		return refuse("16 majors", len(h.Majors))
+	case len(h.Diagnostics) > remote.HelloDiagnostics:
+		return refuse("8 diagnostics", len(h.Diagnostics))
+	}
+	keys := slices.Sorted(maps.Keys(h.Diagnostics))
+	for _, k := range keys {
+		if len(k) > remote.DiagnosticKey {
+			return refuse("a key of 64 bytes", len(k))
+		}
+		if v := h.Diagnostics[k]; len(v) > remote.DiagnosticValue {
+			return refuse("a value of 256 bytes", len(v))
+		}
+	}
+	if h.Kind != handshake.Kind_PLUGIN {
+		return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello of the kind " + h.Kind.String()}.Err()
+	}
+	var diag []string
+	for _, k := range keys {
+		diag = append(diag, strconv.Quote(k)+"="+strconv.Quote(h.Diagnostics[k]))
+	}
+	c.p.Log.Info("kernelside: the Hello of a plugin", "plugin", c.p.Plugin, "majors", fmt.Sprint(h.Majors), "diagnostics", strings.Join(diag, " "))
+	return nil
+}
+
+// pick returns the highest major that both lists hold (ADR-041 decision 3).
+func pick(kernel, plugin []uint32) (uint32, bool) {
+	best, ok := uint32(0), false
+	for _, m := range plugin {
+		if slices.Contains(kernel, m) && (!ok || m > best) {
+			best, ok = m, true
+		}
+	}
+	return best, ok
+}
+
+// sdkVersion is the version of this module that the build information of the binary
+// records.
+func sdkVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	if bi.Main.Path == module {
+		return bi.Main.Version
+	}
+	for _, d := range bi.Deps {
+		if d.Path == module {
+			return d.Version
+		}
+	}
+	return ""
+}
+
+// statusErr reads the error of a call as the status of ADR-041 decision 10, the reason
+// from the trailer.
+func statusErr(err error, trailer metadata.MD) error {
+	s := status.Convert(err)
+	st := remote.Status{Code: s.Code(), Message: s.Message()}
+	if r := trailer.Get(remote.MetadataReason); len(r) > 0 {
+		st.Reason = r[0]
+	}
+	return st.Err()
+}
+
+// Close closes the session and the connection.
+func (c *Conn) Close() error {
+	if c.cancel != nil {
+		c.cancel()
+	}
+	return c.cc.Close()
+}
