@@ -13,7 +13,7 @@ require (
 	github.com/mutex-solutions/aiops-platform/sdk/remote v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/testkit v0.0.0
 	google.golang.org/grpc v1.82.1
-	google.golang.org/protobuf v1.36.11 // indirect
+	google.golang.org/protobuf v1.36.11
 )
 
 // The modules that the packages of gRPC reach, at the versions of the build list of the
