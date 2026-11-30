@@ -222,6 +222,14 @@ jobs:
         # the licences its scan detects (ADR-060 decisions 20 and 28; ADR-044 decision 3),
         # and the release's serves names no definition outside sdk/def (ADR-060 decision 28).
         run: go run ./tools/plugingen .
+      - name: Adapter parity
+        # ADR-063 decisions 13 and 45, and ADR-063 decision 37 with its note of 2026-11-30: the
+        # generated Go of the remote protocol is what tools/adaptergen writes now. It
+        # fetches the compiler release v36.2 from its release page by version and by the
+        # SHA-256 of its archive and of its binary into a temporary directory that it
+        # removes, runs it unmodified, and fails on a generated file that differs, is
+        # missing or is a stray. make check runs it too.
+        run: go run ./tools/adaptergen .
       - name: Register check (U7), name lint (U1) and suite neutrality (U3)
         # ADR-054 decision 12, ADR-060 decisions 36 and 51: every module of the package
         # graphs has an entry of tools/upstream-components.yaml at its pin, and no entry
@@ -230,7 +238,8 @@ jobs:
         # the ids of the plugins and the documentation places of 00-decisions.md outside
         # the places the register gives it. From S2b the entries grpc-go and protobuf-go
         # hold the wire of the remote protocol, whose tokens the item of ADR-054 decision
-        # 26 places (decisions 27 and 35).
+        # 26 places (decisions 27 and 35), and the entry protoc the compiler release that
+        # the adapter generator runs (decision 33).
         run: go run ./tools/register .
       - name: Boot and loader statement coverage profiles
         run: |

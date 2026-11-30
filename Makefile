@@ -255,6 +255,12 @@ check:
 	@# and of the signed distribution manifest of each binary built in the repository; the
 	@# release serves no definition outside sdk/def.
 	go run ./tools/plugingen .
+	@# ADR-063 decisions 13 and 45, and ADR-063 decision 37 with its note of 2026-11-30: the adapter
+	@# parity check. The generator fetches the compiler release v36.2 by version and by the
+	@# SHA-256 of its archive and of its binary into a temporary directory that it removes,
+	@# so it needs the network and linux/amd64, and fails on a generated file under
+	@# sdk/remote that differs from what it writes, is missing or is a stray.
+	go run ./tools/adaptergen .
 	@# ADR-054 decisions 12, 14, 15 and 22, ADR-060 decision 51: the register check U7,
 	@# the name lint U1 and suite neutrality U3.
 	go run ./tools/register .

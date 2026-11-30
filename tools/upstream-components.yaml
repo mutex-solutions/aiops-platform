@@ -550,6 +550,38 @@ entries:
       - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
     default: false
 
+  # The proto compiler release of protocolbuffers/protobuf, the one compiler of ADR-063
+  # decision 45, in the form of ADR-054 decision 33. The adapter generator fetches it by
+  # version and by the SHA-256 of its archive and of its binary into a temporary
+  # directory that it removes, and runs it unmodified; it is never copied into the
+  # repository, never mirrored and baked into no image, since its binary is linked
+  # statically with LGPL and GPL parts and carries no licence text (licence record 10.2).
+  # The owner accepted it as a build tool on 2026-11-30 (licence record 10.5 (d)). The
+  # generated files are the project's own by the closing paragraph of its LICENSE.
+  - id: protoc
+    names: [protoc, protobuf, protocol-buffers]
+    form: process
+    behind: none
+    pin: v36.2
+    licence: BSD-3-Clause AND Apache-2.0 AND MIT AND LGPL-2.1-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched by the adapter generator by version and by the SHA-256 of protoc-36.2-linux-x86_64.zip and of its bin/protoc into a temporary directory that it removes, run unmodified, never copied into the repository, never mirrored and baked into no image of the project (08 §5.3; ADR-063 decisions 37 and 45)", row: L5}
+    evidence:
+      - {source: "protoc-36.2-linux-x86_64.zip, SHA-256 121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278, with its bin/protoc, SHA-256 f6ee22d65361338459208da8bff801c9ca689741cba9187b34990dd45198f864, and readme.txt; at the tag v36.2, commit 2c74169b34, LICENSE, third_party/utf8_range/LICENSE, version.json, MODULE.bazel and src/google/protobuf/compiler/notices.h; the LICENSE of Abseil at 20250814.0 and 20250814.1; COPYING3, COPYING.RUNTIME and libgcc/unwind-dw2.c of GCC 10.2.0 and 4.8.5; COPYING.LIB and LICENSES of the GNU C Library 2.17 (licence record 10.2)", read: "2026-11-27", version: v36.2}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/remote, decision: "ADR-054 decision 33: the Go that protoc-gen-go writes from its output names it, for the handshake, the protocol and each contrib definition"}
+      - {dir: tools/adaptergen, decision: "ADR-063 decision 45; ADR-054 decision 33: the adapter generator fetches and runs it"}
+    contains:
+      - {package: abseil-cpp, version: LTS 20250814, licence: Apache-2.0}
+      - {package: upb, version: v36.2, licence: BSD-3-Clause}
+      - {package: utf8_range, version: v36.2, licence: MIT}
+      - {package: GNU C Library, version: "2.17", licence: LGPL-2.1-or-later}
+      - {package: libstdc++ and libgcc, version: GCC 4.8.5 and 10.2.1, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+    default: false
+
   - id: spdx-license-list
     names: [spdx]
     form: content

@@ -159,6 +159,8 @@ func TestLinesCountAGeneratedFileThatNoParityCheckHolds(t *testing.T) {
 func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 	held := []string{
 		"dist/modules.go", // go run ./tools/plugingen . (ADR-060 decision 20)
+		// go run ./tools/adaptergen . (ADR-063 decision 13)
+		"sdk/remote/handshake/call.pb.go", "sdk/remote/handshake/handshake.pb.go", "sdk/remote/handshake/zz_call.go",
 	}
 	var got []string
 	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
