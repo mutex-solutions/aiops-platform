@@ -28,6 +28,7 @@ type activation struct {
 	id      remote.ID
 	s       *session
 	fibers  []*kernel.Fiber // the adapters', then the plugin's last
+	plugin  *kernel.Fiber   // the plugin's, once it is mounted
 	mu      sync.Mutex
 	active  bool           // ACTIVE on the wire: from Activate to Deactivate or the end of the session
 	next    uint64         // the last effect id

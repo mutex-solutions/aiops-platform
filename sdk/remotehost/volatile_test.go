@@ -16,7 +16,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // volatileManifest is the plugin.yaml of a plugin whose config type has the Volatile
@@ -100,13 +99,6 @@ func (k *scripted) update(id *remotev0.ActivationId, config string, unknown []by
 // has no hand-off and answers protocol, and so does an update for an activation that the
 // session does not hold; a field naming a tenant or a row changes nothing (case 9).
 func TestVolatileUpdate(t *testing.T) {
-	mark := expectfail.Set{
-		"committed through the hand-off":   "sdk/remotehost applies no volatile update yet (ADR-063 decision 30, group 1)",
-		"a config that Decode refuses":     "sdk/remotehost applies no volatile update yet (ADR-063 decision 30, group 1)",
-		"a plugin with no hand-off":        "sdk/remotehost applies no volatile update yet (ADR-063 decision 30, group 1)",
-		"an activation the session lacks":  "sdk/remotehost applies no volatile update yet (ADR-063 decision 30, group 1)",
-		"a field naming a tenant or a row": "sdk/remotehost applies no volatile update yet (ADR-063 decision 30, group 1)",
-	}
 	activated := func(t testing.TB, handOff bool) (*noter, *scripted) {
 		n := &noter{}
 		m := volatileManifest
@@ -130,57 +122,47 @@ func TestVolatileUpdate(t *testing.T) {
 	}
 	t.Run("committed through the hand-off", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "committed through the hand-off", func(t testing.TB) {
-			n, k := activated(t, true)
-			if s := k.update(actID, `{"note":"b","size":1}`, nil).GetStatus(); s.GetCode() != 0 {
-				t.Errorf("ConfigUpdated: %v", s)
-			}
-			note(t, n, k, "b")
-		})
+		n, k := activated(t, true)
+		if s := k.update(actID, `{"note":"b","size":1}`, nil).GetStatus(); s.GetCode() != 0 {
+			t.Errorf("ConfigUpdated: %v", s)
+		}
+		note(t, n, k, "b")
 	})
 	t.Run("a config that Decode refuses", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a config that Decode refuses", func(t testing.TB) {
-			n, k := activated(t, true)
-			if s := k.update(actID, `{"note":5,"size":1}`, nil).GetStatus(); s.GetCode() == 0 || !strings.Contains(s.GetMessage(), "note is not a string") {
-				t.Errorf("ConfigUpdated with a config that Decode refuses: %v, want its error", s)
-			}
-			note(t, n, k, "a")
-		})
+		n, k := activated(t, true)
+		if s := k.update(actID, `{"note":5,"size":1}`, nil).GetStatus(); s.GetCode() == 0 || !strings.Contains(s.GetMessage(), "note is not a string") {
+			t.Errorf("ConfigUpdated with a config that Decode refuses: %v, want its error", s)
+		}
+		note(t, n, k, "a")
 	})
 	t.Run("a plugin with no hand-off", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a plugin with no hand-off", func(t testing.TB) {
-			n, k := activated(t, false)
-			if s := k.update(actID, `{"note":"b","size":1}`, nil).GetStatus(); !statusIs(s, codes.InvalidArgument, remote.ReasonProtocol) {
-				t.Errorf("ConfigUpdated of a plugin with no hand-off: %v, want protocol", s)
-			}
-			note(t, n, k, "a")
-		})
+		n, k := activated(t, false)
+		if s := k.update(actID, `{"note":"b","size":1}`, nil).GetStatus(); !statusIs(s, codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("ConfigUpdated of a plugin with no hand-off: %v, want protocol", s)
+		}
+		note(t, n, k, "a")
 	})
 	t.Run("an activation the session lacks", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "an activation the session lacks", func(t testing.TB) {
-			n, k := activated(t, true)
-			superseded := &remotev0.ActivationId{Replica: actID.GetReplica(), Epoch: 0}
-			if s := k.update(superseded, `{"note":"b","size":1}`, nil).GetStatus(); !statusIs(s, codes.InvalidArgument, remote.ReasonProtocol) {
-				t.Errorf("ConfigUpdated of a superseded activation: %v, want protocol", s)
-			}
-			note(t, n, k, "a")
-		})
+		n, k := activated(t, true)
+		superseded := &remotev0.ActivationId{Replica: actID.GetReplica(), Epoch: 0}
+		if s := k.update(superseded, `{"note":"b","size":1}`, nil).GetStatus(); !statusIs(s, codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("ConfigUpdated of a superseded activation: %v, want protocol", s)
+		}
+		note(t, n, k, "a")
 	})
 	t.Run("a field naming a tenant or a row", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a field naming a tenant or a row", func(t testing.TB) {
-			n, k := activated(t, true)
-			unknown := protowire.AppendString(protowire.AppendTag(nil, 90, protowire.BytesType), "tenant=other")
-			unknown = protowire.AppendString(protowire.AppendTag(unknown, 91, protowire.BytesType), "row=acme/other")
-			if s := k.update(actID, `{"note":"b","size":1}`, unknown).GetStatus(); s.GetCode() != 0 {
-				t.Errorf("ConfigUpdated: %v", s)
-			}
-			note(t, n, k, "b")
-			k.ping()
-		})
+		n, k := activated(t, true)
+		unknown := protowire.AppendString(protowire.AppendTag(nil, 90, protowire.BytesType), "tenant=other")
+		unknown = protowire.AppendString(protowire.AppendTag(unknown, 91, protowire.BytesType), "row=acme/other")
+		if s := k.update(actID, `{"note":"b","size":1}`, unknown).GetStatus(); s.GetCode() != 0 {
+			t.Errorf("ConfigUpdated: %v", s)
+		}
+		note(t, n, k, "b")
+		k.ping()
 	})
 }
 
@@ -189,61 +171,47 @@ func TestVolatileUpdate(t *testing.T) {
 // of configSchema in the manifest bytes, with no YAML module, in the form that plugingen
 // writes. Bytes that it cannot read make the host refuse at start.
 func TestVolatileMarks(t *testing.T) {
-	mark := expectfail.Set{
-		"a mark":              "sdk/remotehost reads no volatile mark yet (ADR-063 decision 30, group 1)",
-		"no mark":             "sdk/remotehost reads no volatile mark yet (ADR-063 decision 30, group 1)",
-		"what it cannot read": "sdk/remotehost reads no volatile mark yet (ADR-063 decision 30, group 1)",
-		"refused at start":    "sdk/remotehost reads no volatile mark yet (ADR-063 decision 30, group 1)",
-	}
 	schema := func(body string) []byte {
 		return []byte("id: acme/echo\nversion: 1.2.3\n# --- generated by plugingen from the Spec; CI fails on a difference ---\nhooks: []\n" + body + "durable: []\n")
 	}
 	t.Run("a mark", func(t *testing.T) {
-		mark.Run(t, "a mark", func(t testing.TB) {
-			if v, err := volatile(volatileManifest); !v || err != nil {
-				t.Errorf("the volatile marks of a manifest that marks note: %v, %v", v, err)
-			}
-		})
+		if v, err := volatile(volatileManifest); !v || err != nil {
+			t.Errorf("the volatile marks of a manifest that marks note: %v, %v", v, err)
+		}
 	})
 	t.Run("no mark", func(t *testing.T) {
-		mark.Run(t, "no mark", func(t testing.TB) {
-			for _, m := range [][]byte{manifest, schema("configSchema: {}\n"),
-				schema("configSchema:\n  properties:\n    size:\n      type: integer\n  type: object\n")} {
-				if v, err := volatile(m); v || err != nil {
-					t.Errorf("the volatile marks of\n%s: %v, %v, want none", m, v, err)
-				}
+		for _, m := range [][]byte{manifest, schema("configSchema: {}\n"),
+			schema("configSchema:\n  properties:\n    size:\n      type: integer\n  type: object\n")} {
+			if v, err := volatile(m); v || err != nil {
+				t.Errorf("the volatile marks of\n%s: %v, %v, want none", m, v, err)
 			}
-		})
+		}
 	})
 	t.Run("what it cannot read", func(t *testing.T) {
-		mark.Run(t, "what it cannot read", func(t testing.TB) {
-			for _, m := range [][]byte{
-				[]byte("id: acme/echo\n"),
-				schema("configSchema: {}\nconfigSchema: {}\n"),
-				schema("configSchema: {type: object}\n"),
-				schema("configSchema: {properties: {note: {type: string, x-aiops-volatile: true}}}\n"),
-				schema("configSchema:\n  properties:\n    note: {type: string, x-aiops-volatile: true}\n"),
-				schema("configSchema:\n  properties:\n    note:\n      x-aiops-volatile: false\n"),
-				schema("configSchema: {}\nx-aiops-volatile: true\n"),
-			} {
-				if v, err := volatile(m); err == nil || !strings.Contains(err.Error(), "does not read") && !strings.Contains(err.Error(), "no configSchema") {
-					t.Errorf("the volatile marks of\n%s: %v, %v, want an error that says what it does not read", m, v, err)
-				}
+		for _, m := range [][]byte{
+			[]byte("id: acme/echo\n"),
+			schema("configSchema: {}\nconfigSchema: {}\n"),
+			schema("configSchema: {type: object}\n"),
+			schema("configSchema: {properties: {note: {type: string, x-aiops-volatile: true}}}\n"),
+			schema("configSchema:\n  properties:\n    note: {type: string, x-aiops-volatile: true}\n"),
+			schema("configSchema:\n  properties:\n    note:\n      x-aiops-volatile: false\n"),
+			schema("configSchema: {}\nx-aiops-volatile: true\n"),
+		} {
+			if v, err := volatile(m); err == nil || !strings.Contains(err.Error(), "does not read") && !strings.Contains(err.Error(), "no configSchema") {
+				t.Errorf("the volatile marks of\n%s: %v, %v, want an error that says what it does not read", m, v, err)
 			}
-		})
+		}
 	})
 	t.Run("refused at start", func(t *testing.T) {
-		mark.Run(t, "refused at start", func(t testing.TB) {
-			h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: []byte("id: acme/echo\n"), log: (&logs{}).logger()}
-			lis, creds, err := h.listen(env(filepath.Join(socketDir(t), "s.sock"), ""))
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if err := h.run(ctx, lis, creds); err == nil || !strings.Contains(err.Error(), "the manifest") {
-				t.Errorf("run with manifest bytes that the reader cannot read: %v, want a refusal", err)
-			}
-		})
+		h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: []byte("id: acme/echo\n"), log: (&logs{}).logger()}
+		lis, creds, err := h.listen(env(filepath.Join(socketDir(t), "s.sock"), ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := h.run(ctx, lis, creds); err == nil || !strings.Contains(err.Error(), "the manifest") {
+			t.Errorf("run with manifest bytes that the reader cannot read: %v, want a refusal", err)
+		}
 	})
 }

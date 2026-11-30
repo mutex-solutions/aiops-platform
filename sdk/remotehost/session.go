@@ -49,9 +49,12 @@ func (h *host) kernelConfig() kernel.Config {
 // session is the session of one connection (ADR-041 decisions 4 to 9): the kernel's
 // frames in, the plugin's frames out, and at most one activation.
 type session struct {
-	h    *host
-	s    grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFrame]
-	work chan *remotev0.KernelFrame // Open, Activate and Deactivate, in order
+	h *host
+	s grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFrame]
+	// work holds Open, Activate, UpdateConfig and Deactivate, in order. A kernel sends
+	// one at a time; one that sends more than its room while Apply runs stalls the
+	// reader of its own session.
+	work chan *remotev0.KernelFrame
 
 	mu      sync.Mutex                       // guards next, pending and the stream's sends
 	next    uint64                           // the id of the last frame the plugin sent
@@ -98,7 +101,7 @@ func (ss *session) read() error {
 			return nil
 		case *remotev0.KernelFrame_Result:
 			ss.deliver(f)
-		case *remotev0.KernelFrame_Open, *remotev0.KernelFrame_Activate, *remotev0.KernelFrame_Deactivate:
+		case *remotev0.KernelFrame_Open, *remotev0.KernelFrame_Activate, *remotev0.KernelFrame_UpdateConfig, *remotev0.KernelFrame_Deactivate:
 			ss.work <- f
 		default:
 			ss.result(f.GetId(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that this plugin does not know"})
@@ -119,6 +122,9 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 	case *remotev0.KernelFrame_Activate:
 		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{
 			Activation: m.Activate.GetActivation(), Status: wireStatus(ss.activate(m.Activate))}}})
+	case *remotev0.KernelFrame_UpdateConfig:
+		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{
+			Activation: m.UpdateConfig.GetActivation(), Status: wireStatus(ss.update(m.UpdateConfig))}}})
 	case *remotev0.KernelFrame_Deactivate:
 		if ss.act == nil || !sameID(m.Deactivate.GetActivation(), ss.open) {
 			ss.result(f.GetId(), protocol("a Deactivate of an activation that this session does not hold"))
@@ -166,9 +172,33 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 			return remote.StatusOf(err)
 		}
 	}
-	plugin := realm.Plugin(h.plugin, raw)
-	a.fibers = append(a.fibers, plugin)
-	return remote.StatusOf(active(ctx, plugin, "the plugin"))
+	a.plugin = realm.Plugin(h.plugin, raw)
+	a.fibers = append(a.fibers, a.plugin)
+	return remote.StatusOf(active(ctx, a.plugin, "the plugin"))
+}
+
+// update commits the config of m, the committed config whole, on the fiber of the
+// activation through the plugin's own hand-off, and returns the status that
+// ConfigUpdated carries (ADR-041 decisions 31, 59 and 63; ADR-063 decision 49; ADR-034,
+// S2b part, point 16). Apply is not called again, and a config that Decode refuses
+// retains nothing and is the error. An update for a plugin with no hand-off, whose
+// manifest marks no path volatile, and one for an activation that the session does not
+// hold ACTIVE on the wire, are refused protocol.
+func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
+	a := ss.act
+	if a == nil || a.plugin == nil || !sameID(m.GetActivation(), ss.open) {
+		return protocol("an UpdateConfig of an activation that this session does not hold")
+	}
+	if !ss.h.volatile {
+		return protocol("an UpdateConfig for a plugin with no hand-off: its manifest marks no path volatile")
+	}
+	var raw any
+	if err := json.Unmarshal(m.GetConfig(), &raw); err != nil {
+		return protocol("an UpdateConfig whose config is not one JSON value: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*ss.h.kernelConfig().LoadDeadline)
+	defer cancel()
+	return remote.StatusOf(a.plugin.Commit(ctx, raw))
 }
 
 // active waits for the activation of f, the fiber of what, and returns its error, or

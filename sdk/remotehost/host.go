@@ -41,6 +41,7 @@ type host struct {
 	log      *slog.Logger
 
 	digest    string          // the manifest digest of decision 11
+	volatile  bool            // the manifest marks a path volatile: the plugin has a hand-off
 	providers []kernel.Plugin // the fiber of each adapter, by its index
 	root      *kernel.Root    // the one kernel root of the process
 
@@ -57,11 +58,6 @@ const (
 
 // getuid is the user of the process, which a test changes.
 var getuid = os.Getuid
-
-// volatile reports whether the manifest marks a path of its configSchema volatile.
-func volatile([]byte) (bool, error) {
-	return false, errors.New("the reader of the volatile marks is not written")
-}
 
 // listen opens the listener of one of the two forms of ADR-041 decision 23. With TLS,
 // AIOPS_REMOTE_LISTEN is a TCP address and AIOPS_REMOTE_CREDENTIALS names the
@@ -173,35 +169,48 @@ func (l logged) Clone() credentials.TransportCredentials {
 	return logged{l.TransportCredentials.Clone(), l.log}
 }
 
-// run serves the protocol on lis until ctx ends, on the one kernel root of the process
-// (the addition of 2026-11-30 under ADR-041 decision 35, answer 12).
-func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
+// start reads the manifest bytes and the adapters and builds the one kernel root of the
+// process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12).
+// Manifest bytes that the reader cannot read, and an adapter with no key or with the key
+// of another, refuse the start.
+func (h *host) start() error {
 	sum := sha256.Sum256(h.manifest)
 	h.digest = "sha256:" + hex.EncodeToString(sum[:])
+	v, err := volatile(h.manifest)
+	if err != nil {
+		return fmt.Errorf("the manifest: %w", err)
+	}
+	h.volatile = v
 	h.acts = map[remote.ID]*activation{}
 	keys := map[kernel.AnyKey]bool{}
 	for _, a := range h.adapters {
 		if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
-			lis.Close()
 			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", a.Definition())
 		}
 		keys[a.Key()] = true
 		h.providers = append(h.providers, kernel.Define(kernel.Plugin{ID: "remotehost/" + a.Definition(), Provides: []kernel.AnyKey{a.Key()}}))
 	}
-	root, err := kernel.New(h.kernelConfig())
-	if err != nil {
-		lis.Close()
+	if h.root, err = kernel.New(h.kernelConfig()); err != nil {
 		return fmt.Errorf("the kernel of the plugin process: %w", err)
 	}
-	h.root = root
+	return nil
+}
+
+// run serves the protocol on lis until ctx ends. Each session ends, and with it its
+// activation, before the kernel root of the process closes.
+func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
+	if err := h.start(); err != nil {
+		lis.Close()
+		return err
+	}
 	defer func() {
 		closing, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := root.Close(closing); err != nil {
+		if err := h.root.Close(closing); err != nil {
 			h.log.Error("the kernel of the plugin process", "error", err)
 		}
 	}()
-	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}),
+	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}), grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
 		opts = append(opts, grpc.Creds(creds))
