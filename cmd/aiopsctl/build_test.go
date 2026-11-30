@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
@@ -166,14 +165,12 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	allow = []string{"google.golang.org/grpc"}
 	_, _, err = build(t.TempDir(), rpc)
 	allow = nil
-	expectfail.Run(t, "a finding names no version of an exception (ADR-044 decision 36)", func(t testing.TB) {
-		for _, want := range []string{"init deny-list: a global codec: google.golang.org/grpc/encoding.RegisterCodecV2 in google.golang.org/grpc/encoding/proto.init",
-			"; the exception names it at google.golang.org/grpc v1.82.1, the version it was read at, and this build links v1.82.2"} {
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("a raise of gRPC with --allow-bump: the refusal lacks %q: %v", want, err)
-			}
+	for _, want := range []string{"init deny-list: a global codec: google.golang.org/grpc/encoding.RegisterCodecV2 in google.golang.org/grpc/encoding/proto.init",
+		"; the exception names it at google.golang.org/grpc v1.82.1, the version it was read at, and this build links v1.82.2"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a raise of gRPC with --allow-bump: the refusal lacks %q: %v", want, err)
 		}
-	})
+	}
 
 	built, printed, err := build(site, echo)
 	out := filepath.Join(site, "build")

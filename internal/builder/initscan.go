@@ -75,13 +75,23 @@ var exceptions = []exception{
 }
 
 // Finding is one registration the scan found: its kind, the call, the function that
-// makes it and the init it is reached from.
+// makes it and the init it is reached from; and, where an exception names the
+// registration at another version, the module and version that the exception was read
+// at and the version that the build links.
 type Finding struct {
 	Kind, Call, In, From string
+	Read, Links          string
 }
 
+// String names the version an exception was read at, since a site adds no exception and
+// cannot raise a module whose registration one names, gRPC among them (ADR-044 decisions
+// 21 and 36).
 func (f Finding) String() string {
-	return fmt.Sprintf("%s: %s in %s, reached from the init of %s", f.Kind, f.Call, f.In, f.From)
+	s := fmt.Sprintf("%s: %s in %s, reached from the init of %s", f.Kind, f.Call, f.In, f.From)
+	if f.Read != "" {
+		s += fmt.Sprintf("; the exception names it at %s, the version it was read at, and this build links %s (ADR-044 decisions 21 and 36)", f.Read, f.Links)
+	}
+	return s
 }
 
 // ScanInits loads the program of the main packages mains in dir with env, with the build
@@ -150,7 +160,9 @@ func ScanInits(ctx context.Context, dir string, env []string, mains ...string) (
 		for _, e := range n.Out {
 			if kind, call := registration(e); kind != "" {
 				f := Finding{Kind: kind, Call: call, In: e.Caller.Func.String(), From: seen[n]}
-				if !excepted(e.Caller.Func, call, versions) && !slices.Contains(out, f) {
+				ok, read, links := excepted(e.Caller.Func, call, versions)
+				f.Read, f.Links = read, links
+				if !ok && !slices.Contains(out, f) {
 					out = append(out, f)
 				}
 				continue // the registry's own body is not followed
@@ -230,13 +242,22 @@ func loads(fn *ssa.Function) []string {
 }
 
 // excepted reports whether an exception names the registration call made in fn, at the
-// version of its module that versions records.
-func excepted(fn *ssa.Function, call string, versions map[string]string) bool {
+// version of its module that versions records. Where one names it at another version
+// only, it returns that module and version, and the version the build links.
+func excepted(fn *ssa.Function, call string, versions map[string]string) (ok bool, read, links string) {
 	if fn.Pkg == nil {
-		return false
+		return false, "", ""
 	}
 	path := fn.Pkg.Pkg.Path()
-	return slices.ContainsFunc(exceptions, func(x exception) bool {
-		return x.pkg == path && x.call == call && versions[path] == x.module+"@"+x.version
-	})
+	for _, x := range exceptions {
+		switch {
+		case x.pkg != path || x.call != call:
+		case versions[path] == x.module+"@"+x.version:
+			return true, "", ""
+		default:
+			_, links, _ = strings.Cut(versions[path], "@")
+			read = x.module + " " + x.version
+		}
+	}
+	return false, read, links
 }

@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // fixtureEnv is the environment of the scan of testdata/inits, a module of its own that
@@ -114,20 +113,18 @@ func TestInitDenyList(t *testing.T) {
 func TestFindingNamesTheVersionReadAt(t *testing.T) {
 	reviewed := exceptions
 	defer func() { exceptions = reviewed }()
-	expectfail.Run(t, "a finding names no version of an exception (ADR-044 decision 36)", func(t testing.TB) {
-		exceptions = nil
-		for _, x := range reviewed {
-			if x.module == "google.golang.org/grpc" {
-				x.version = "v1.82.0"
-			}
-			exceptions = append(exceptions, x)
+	exceptions = nil
+	for _, x := range reviewed {
+		if x.module == "google.golang.org/grpc" {
+			x.version = "v1.82.0"
 		}
-		got := scan(t)["google.golang.org/grpc/encoding/proto"]
-		want := "; the exception names it at google.golang.org/grpc v1.82.0, the version it was read at, and this build links v1.82.1 (ADR-044 decisions 21 and 36)"
-		if len(got) != 1 || !strings.HasSuffix(got[0].String(), want) {
-			t.Errorf("the codec of a moved pin: %v, want a finding that ends with %q", got, want)
-		}
-	})
+		exceptions = append(exceptions, x)
+	}
+	got := scan(t)["google.golang.org/grpc/encoding/proto"]
+	want := "; the exception names it at google.golang.org/grpc v1.82.0, the version it was read at, and this build links v1.82.1 (ADR-044 decisions 21 and 36)"
+	if len(got) != 1 || !strings.HasSuffix(got[0].String(), want) {
+		t.Errorf("the codec of a moved pin: %v, want a finding that ends with %q", got, want)
+	}
 	exceptions = nil
 	if got := scan(t)["google.golang.org/grpc/encoding/proto"]; len(got) != 1 || strings.Contains(got[0].String(), "read at") {
 		t.Errorf("the codec with no exception: %v", got)
