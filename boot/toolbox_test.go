@@ -485,13 +485,13 @@ func TestToolboxGateComposesAPackAsAServerBundle(t *testing.T) {
 func TestToolboxReadManifest(t *testing.T) {
 	b := newBox(t)
 	b.extra["plug/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/echo", "registers: [{key: echoers, major: 0}]",
-		"provides: [{key: store, major: 0}]", "requires: {pluginApi: \"0.1\", definitions: {echoers: [\"0.1\"]}}"))}
+		"provides: [{key: store, major: 0}]", "requires: {pluginApi: \"0.1\", definitions: {echoers: [\"0.2\"]}}"))}
 	b.extra["bad/plugin.yaml"] = &fstest.MapFile{Data: []byte("manifestVersion: \"1.0\"\nid: [\n")}
 	tb := b.start(t, nil)
 	ctx := t.Context()
 	s, ds, err := tb.ReadManifest(ctx, launch.ManifestRequest{Dir: "/x/plug"})
 	want := launch.ManifestSummary{ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"inproc"}, Provides: []string{"store"},
-		Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.1"}}}
+		Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}}
 	if err != nil || len(ds) != 0 || s.ID != want.ID || s.Version != want.Version || !slices.Equal(s.Runtimes, want.Runtimes) ||
 		!slices.Equal(s.Provides, want.Provides) || !slices.Equal(s.Registers, want.Registers) || !slices.Equal(s.Definitions["echoers"], want.Definitions["echoers"]) {
 		t.Errorf("ReadManifest = %+v, %+v, %v", s, ds, err)
@@ -599,7 +599,7 @@ func TestToolboxReadManifestLints(t *testing.T) {
 func packManifestOf(id string) string {
 	owner, _, _ := strings.Cut(id, "/")
 	return "manifestVersion: \"1.0\"\nid: " + id + "\nversion: 0.1.0\ntitle: Pack\nlicense: Apache-2.0\npublisher: {id: " + owner +
-		"}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires:\n  definitions: {echoers: [\"0.1\"]}\n"
+		"}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires:\n  definitions: {echoers: [\"0.2\"]}\n"
 }
 
 func TestToolboxShipped(t *testing.T) {
@@ -620,7 +620,7 @@ func TestToolboxRelease(t *testing.T) {
 	b := newBox(t)
 	d := newTestDist().
 		add(manifestText("aiops/echo", "instantiable: true", "registers: [{key: echoers, major: 0}]", "configSchema: {$schema: \"https://json-schema.org/draft/2020-12/schema\", examples: [{greeting: hi}]}",
-			"uses: [{key: clock, major: 0, as: need}]", "requires: {pluginApi: \"0.1\", definitions: {clock: [\"0.1\"], echoers: [\"0.1\"]}}"), "").
+			"uses: [{key: clock, major: 0, as: need}]", "requires: {pluginApi: \"0.1\", definitions: {clock: [\"0.1\"], echoers: [\"0.2\"]}}"), "").
 		add(manifestText("aiops/bare", "instantiable: true", "registers: [{key: echoers, major: 0}]"), "").
 		add(manifestText("aiops/plain"), "")
 	b.extra["dist.yaml"] = &fstest.MapFile{Data: d.text()}
@@ -634,7 +634,7 @@ func TestToolboxRelease(t *testing.T) {
 	r, err = tb.Release(ctx, "/x/dist.yaml")
 	if err != nil || len(r.Plugins) != 2 || r.Plugins[0].ID != "aiops/bare" || r.Plugins[0].Example != nil ||
 		r.Plugins[1].ID != "aiops/echo" || fmt.Sprint(r.Plugins[1].Example) != "map[greeting:hi]" ||
-		fmt.Sprint(r.Plugins[1].Feeds) != "map[echoers:[0.1]]" || len(r.Plugins[0].Feeds) != 0 {
+		fmt.Sprint(r.Plugins[1].Feeds) != "map[echoers:[0.2]]" || len(r.Plugins[0].Feeds) != 0 {
 		t.Errorf("the release of --against = %+v, %v", r.Plugins, err)
 	}
 	for _, against := range []string{"x/dist.yaml", "/x/none.yaml", "/x/bad.yaml"} {

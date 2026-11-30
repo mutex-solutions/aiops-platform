@@ -90,7 +90,7 @@ var standIns = authoring.Tools{Suites: fstest.MapFS{
 // echoer of the test release, with content and a fixture (ADR-060 decision 38).
 var echoPack = map[string]string{
 	"plugin.yaml": "manifestVersion: \"1.0\"\nid: acme/echo-pack\nversion: 0.1.0\ntitle: Acme echo pack\nlicense: Apache-2.0\n" +
-		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {echoers: [\"0.1\"]}}\n",
+		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {echoers: [\"0.2\"]}}\n",
 	"bundle.yaml":        "- insert:\n    - {id: hello, plugin: aiops/example-echoer, roles: [api], enabled: false, config: {name: hello}}\n",
 	"content/README.md":  "# Echo pack\n",
 	"fixtures/echo.json": "{}\n",

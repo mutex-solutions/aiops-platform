@@ -114,7 +114,7 @@ func TestVetExamplesOfAnInstantiablePlugin(t *testing.T) {
 		"stability: experimental\nscope: [process]\nruntimes: [inproc]\ninstantiable: true\nuses:\n  - {key: echoers, major: 0, as: need}\nprovides: []\n" +
 		"registers:\n  - {key: echoers, major: 0}\nhooks: []\n" +
 		"configSchema:\n  $schema: https://json-schema.org/draft/2020-12/schema\n  properties:\n    name: {type: string}\n  type: object\n" +
-		"durable: []\nrequires: {pluginApi: \"0.4\", definitions: {echoers: [\"0.1\"]}}\n"
+		"durable: []\nrequires: {pluginApi: \"0.4\", definitions: {echoers: [\"0.2\"]}}\n"
 	for _, c := range []struct {
 		name       string
 		files      map[string]string
@@ -195,7 +195,7 @@ func TestLint(t *testing.T) {
 func TestPackSuiteNotCarried(t *testing.T) {
 	tl := Tools{}
 	dir := t.TempDir()
-	if _, err := tl.Suite(t.Context(), launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.1"}}); !errors.Is(err, launch.ErrNotCarried) || !strings.Contains(err.Error(), "echoers") {
+	if _, err := tl.Suite(t.Context(), launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.2"}}); !errors.Is(err, launch.ErrNotCarried) || !strings.Contains(err.Error(), "echoers") {
 		t.Errorf("Suite of a pack with no embedded binary: %v", err)
 	}
 	if _, err := tl.Scenario(t.Context(), launch.ScenarioRequest{Dir: dir, Name: "echo"}); !errors.Is(err, launch.ErrNotCarried) || !strings.Contains(err.Error(), "echo") {

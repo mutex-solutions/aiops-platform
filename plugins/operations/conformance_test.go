@@ -163,7 +163,7 @@ func (b box) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteRepo
 // Release answers a release that serves the key echoers under echoers, from which step
 // 5 maps the key that the plugin of plugin check registers with to its definition.
 func (box) Release(context.Context, string) (launch.Release, error) {
-	return launch.Release{Digest: "sha256:ab", Manifest: []byte("serves:\n  definitions:\n    echoers:\n      - version: \"0.1\"\n" +
+	return launch.Release{Digest: "sha256:ab", Manifest: []byte("serves:\n  definitions:\n    echoers:\n      - version: \"0.2\"\n" +
 		"        classes:\n          echoers: {provider: open, consumer: open}\n")}, nil
 }
 

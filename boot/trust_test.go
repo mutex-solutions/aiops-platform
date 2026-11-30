@@ -19,7 +19,7 @@ const statement = `{
   "predicateType": "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1",
   "predicate": {
     "definitions": {
-      "echoers": {"version": "0.1", "suite": 1, "halves": ["obligations", "guard"]},
+      "echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]},
       "toy": {"version": "0.1", "suite": 0},
       "clock": {"version": "0.2"}
     },
@@ -33,7 +33,7 @@ func TestReadAttestation(t *testing.T) {
 	one, zero := 1, 0
 	want := Attestation{Name: "acme/connector-x@0.1.0", Digest: "sha256:" + hexA,
 		Definitions: map[string]AttestedDefinition{
-			"echoers": {Version: "0.1", Suite: &one, Halves: []string{"obligations", "guard"}},
+			"echoers": {Version: "0.2", Suite: &one, Halves: []string{"obligations", "guard"}},
 			"toy":     {Version: "0.1", Suite: &zero},
 			"clock":   {Version: "0.2"},
 		},

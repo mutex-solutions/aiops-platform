@@ -256,7 +256,7 @@ func TestGateJudgesARemoteArtifactWithNoRebuildClause(t *testing.T) {
 
 	for _, entry := range []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryBoot} {
 		g := newGateFix()
-		man := remoteText("acme/far", echoRegisters, `requires: {remoteProtocol: [0], definitions: {echoers: ["0.1"]}}`)
+		man := remoteText("acme/far", echoRegisters, `requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}`)
 		g.arts["acme/far"] = Artifact{ID: "acme/far", Digest: "sha256:" + hexA,
 			Kept: Kept{Manifest: []byte(man), Bundle: []byte("- insert:\n    - {id: f1, plugin: acme/far, enabled: false}\n")},
 			Record: Record{Kind: "artifact", Digest: "sha256:" + hexA, Signer: keyP256ID, ID: "acme/far", Version: "0.1.0", Runtimes: []string{"remote"},

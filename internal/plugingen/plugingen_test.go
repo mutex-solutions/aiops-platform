@@ -32,7 +32,7 @@ func mustDef(t *testing.T, path, src string) Definition {
 
 func defs(t *testing.T) []Definition {
 	return []Definition{
-		mustDef(t, mod+"/sdk/def/echoers/v0", "key: echoers\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\n"),
+		mustDef(t, mod+"/sdk/def/echoers/v0", "key: echoers\nversion: \"0.2\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\n"),
 		mustDef(t, mod+"/sdk/def/launch/v0", "key: launch\nversion: \"0.3\"\nstability: preview\nclass:\n  catalog: {provider: bound, consumer: open}\n  appExit: {provider: bound, consumer: bound}\nremote: \"no\"\ncompatibleFrom: \"0.2\"\nsuite: 2\n"),
 		mustDef(t, mod+"/sdk/def/reload/v0", "key: reload\nversion: \"0.1\"\nstability: preview\nclass: {provider: open, consumer: bound}\nremote: \"no\"\nsuite: 1\nhooks:\n  reload/operation: {stages: [default], access: open, remote: \"no\"}\n"),
 	}
@@ -50,7 +50,7 @@ func TestParseDefinition(t *testing.T) {
 	}
 	for name, src := range map[string]string{
 		"a major other than the path's": "key: echoers\nversion: \"1.0\"\nstability: preview\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\n",
-		"an unknown field":              "key: echoers\nversion: \"0.1\"\nstability: preview\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\nflavour: x\n",
+		"an unknown field":              "key: echoers\nversion: \"0.2\"\nstability: preview\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\nflavour: x\n",
 	} {
 		if _, err := ParseDefinition(mod+"/sdk/def/echoers/v0", []byte(src)); err == nil {
 			t.Errorf("%s: parsed", name)
@@ -75,7 +75,7 @@ func TestRequires(t *testing.T) {
 	if err := Requires(&g, defs(t)); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"echoers": {"0.1"}, "launch": {"0.3"}, "reload": {"0.1"}}
+	want := map[string][]string{"echoers": {"0.2"}, "launch": {"0.3"}, "reload": {"0.1"}}
 	if !reflect.DeepEqual(g.Requires.Definitions, want) {
 		t.Fatalf("definitions = %v, want %v", g.Requires.Definitions, want)
 	}
@@ -102,7 +102,7 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 	if err := Requires(&g, ds); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string][]string{"echoers": {"0.1", "1.0"}}; !reflect.DeepEqual(g.Requires.Definitions, want) {
+	if want := map[string][]string{"echoers": {"0.2", "1.0"}}; !reflect.DeepEqual(g.Requires.Definitions, want) {
 		t.Errorf("definitions = %v, want %v", g.Requires.Definitions, want)
 	}
 	g = plugin.Generated{Provides: []plugin.KeyRef{{Key: "echoers", Major: 2}}}
@@ -223,7 +223,7 @@ func generated() plugin.Generated {
 		Hooks:        []plugin.HookRef{},
 		ConfigSchema: map[string]any{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer", "minimum": 0.0}}, "additionalProperties": false},
 		Durable:      []any{},
-		Requires:     plugin.Requires{PluginAPI: plugin.APIVersion, Definitions: map[string][]string{"echoers": {"0.1"}}},
+		Requires:     plugin.Requires{PluginAPI: plugin.APIVersion, Definitions: map[string][]string{"echoers": {"0.2"}}},
 	}
 }
 
@@ -237,7 +237,7 @@ func TestRewrite(t *testing.T) {
 	text := string(out)
 	for _, line := range []string{"# The hand-written half (07-c4-plugin-sdk.md section 2).", `manifestVersion: "1.0"`,
 		"publisher: {id: aiops}", "scope: [process]   # a set", "  - {key: echoers, major: 0, as: need}", "provides: []",
-		"# " + Marker, `  pluginApi: "` + plugin.APIVersion + `"`, `    echoers: ["0.1"]`,
+		"# " + Marker, `  pluginApi: "` + plugin.APIVersion + `"`, `    echoers: ["0.2"]`,
 		"description: A description long enough to pass the width at which an emitter might fold a plain scalar onto a second line."} {
 		if !strings.Contains(text, line+"\n") {
 			t.Errorf("Rewrite lost or changed %q:\n%s", line, text)
@@ -322,7 +322,7 @@ func TestParity(t *testing.T) {
 	for field, edit := range map[string][2]string{
 		"registers":    {"registers:\n  - {key: echoers, major: 0}", "registers: []"},
 		"configSchema": {"minimum: 0", "minimum: 1"},
-		"requires":     {`echoers: ["0.1"]`, `echoers: ["0.2"]`},
+		"requires":     {`echoers: ["0.2"]`, `echoers: ["0.3"]`},
 		"durable":      {"durable: []\n", ""},
 	} {
 		changed := strings.Replace(string(out), edit[0], edit[1], 1)
@@ -407,7 +407,7 @@ func TestGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(r.Generated.Registers, []plugin.KeyRef{{Key: "echoers", Major: 0}}) ||
-		!reflect.DeepEqual(r.Generated.Requires.Definitions, map[string][]string{"echoers": {"0.1"}}) ||
+		!reflect.DeepEqual(r.Generated.Requires.Definitions, map[string][]string{"echoers": {"0.2"}}) ||
 		r.Generated.ConfigSchema["type"] != "object" {
 		t.Errorf("echo = %+v", r.Generated)
 	}

@@ -152,7 +152,7 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 		return protocol("an Activate whose config is not one JSON value: %v", err)
 	}
 	h := ss.h
-	a := &activation{id: id, s: ss, active: true, targets: map[uint64]any{}}
+	a := &activation{id: id, s: ss, active: true, targets: map[uint64]registered{}}
 	h.mu.Lock()
 	h.acts[id] = a
 	h.mu.Unlock()

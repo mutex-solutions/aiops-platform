@@ -95,7 +95,7 @@ func row(log *slog.Logger) Peer {
 
 // identify is the Identify of the kept manifest.
 func identify() *remotev0.Identify {
-	return &remotev0.Identify{Plugin: "acme/echo", Version: "1.2.3", ManifestDigest: "sha256:" + strings.Repeat("ab", 32), Definitions: []string{"echoers@0.1"}}
+	return &remotev0.Identify{Plugin: "acme/echo", Version: "1.2.3", ManifestDigest: "sha256:" + strings.Repeat("ab", 32), Definitions: []string{"echoers@0.2"}}
 }
 
 // script is a session of the plugin that reads Open, sends id and goes on with rest, or

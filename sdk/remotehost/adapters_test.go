@@ -23,17 +23,7 @@ import (
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// adapterMarks are the cases of TestGeneratedAdapters, which fail until the adapters
-// of echoers and stampers are generated and sdk/remotehost serves them.
-var adapterMarks = expectfail.Set{
-	"registrations and calls":                                  "the adapters of echoers and stampers are not generated (ADR-063 decisions 13 and 44)",
-	"a refused registration and a disposed one":                "the adapters of echoers and stampers are not generated (ADR-063 decisions 13 and 44)",
-	"the statuses that the kernel answers a registration with": "the adapters of echoers and stampers are not generated (ADR-063 decisions 13 and 44)",
-	"the statuses that a contribution returns":                 "the adapters of echoers and stampers are not generated (ADR-063 decisions 13 and 44)",
-}
 
 // rows are the rows of the table of ADR-041 decision 10, each as the error that its
 // sender returns, the code and the reason that cross, and the Go value that the
@@ -173,144 +163,136 @@ func TestGeneratedAdapters(t *testing.T) {
 	const config = `{"echoers":["a","b"],"stampers":["s"]}`
 	t.Run("registrations and calls", func(t *testing.T) {
 		t.Parallel()
-		adapterMarks.Run(t, "registrations and calls", func(t testing.TB) {
-			u := &contributor{}
-			k := openSession(t, newHost(u))
-			regs := k.activateUser(config, ok)
-			want := []*remotev0.Register{register("echoers@0.2", 1, "a", "", ""), register("echoers@0.2", 2, "b", "", ""), register("stampers@0.2", 3, "s", "", "")}
-			if len(regs) != len(want) {
-				t.Fatalf("the Register frames: %v", regs)
+		u := &contributor{}
+		k := openSession(t, newHost(u))
+		regs := k.activateUser(config, ok)
+		want := []*remotev0.Register{register("echoers@0.2", 1, "a", "", ""), register("echoers@0.2", 2, "b", "", ""), register("stampers@0.2", 3, "s", "", "")}
+		if len(regs) != len(want) {
+			t.Fatalf("the Register frames: %v", regs)
+		}
+		for i, r := range regs {
+			if !proto.Equal(r.GetRegister(), want[i]) {
+				t.Errorf("Register %d: %v, want %v", i, r.GetRegister(), want[i])
 			}
-			for i, r := range regs {
-				if !proto.Equal(r.GetRegister(), want[i]) {
-					t.Errorf("Register %d: %v, want %v", i, r.GetRegister(), want[i])
-				}
+		}
+		for effect, name := range map[uint64]string{1: "a", 2: "b"} {
+			in, _ := echo(name).Echo(context.Background(), "x")
+			if out, _, err := k.echoVia(effect, "x"); err != nil || out != in {
+				t.Errorf("Echo of effect %d: %q, %v; in process %q", effect, out, err, in)
 			}
-			for effect, name := range map[uint64]string{1: "a", 2: "b"} {
-				in, _ := echo(name).Echo(context.Background(), "x")
-				if out, _, err := k.echoVia(effect, "x"); err != nil || out != in {
-					t.Errorf("Echo of effect %d: %q, %v; in process %q", effect, out, err, in)
-				}
-			}
-			in, _ := stamp("s").Stamp(context.Background(), "x")
-			if out, _, err := k.stampVia(3, "x"); err != nil || out != in {
-				t.Errorf("Stamp of effect 3: %q, %v; in process %q", out, err, in)
-			}
-			// A call names a registration of the service's own definition.
-			if _, md, err := k.echoVia(3, "x"); !refusedWith(err, md, codes.FailedPrecondition, remote.ReasonInactive) {
-				t.Errorf("Echo of the effect of a stamper: %v, %v; want inactive", err, md)
-			}
-			errs, e, s, denied := u.state()
-			if slices.ContainsFunc(errs, func(err error) bool { return err != nil }) {
-				t.Errorf("the registrations: %v", errs)
-			}
-			if !errors.Is(denied[0], remote.ErrNotOffered) || !errors.Is(denied[1], remote.ErrNotOffered) || denied[0].Error() != "not offered to a remote plugin" {
-				t.Errorf("Echo and Stamp of the registries: %v, %v; want %v", denied[0], denied[1], remote.ErrNotOffered)
-			}
-			if got := e.Inventory(); !slices.Equal(got, []string{"a", "b"}) || !slices.Equal(s.Inventory(), []string{"s"}) {
-				t.Errorf("the inventories: %v and %v, want [a b] and [s]", got, s.Inventory())
-			}
-		})
+		}
+		in, _ := stamp("s").Stamp(context.Background(), "x")
+		if out, _, err := k.stampVia(3, "x"); err != nil || out != in {
+			t.Errorf("Stamp of effect 3: %q, %v; in process %q", out, err, in)
+		}
+		// A call names a registration of the service's own definition.
+		if _, md, err := k.echoVia(3, "x"); !refusedWith(err, md, codes.FailedPrecondition, remote.ReasonInactive) {
+			t.Errorf("Echo of the effect of a stamper: %v, %v; want inactive", err, md)
+		}
+		errs, e, s, denied := u.state()
+		if slices.ContainsFunc(errs, func(err error) bool { return err != nil }) {
+			t.Errorf("the registrations: %v", errs)
+		}
+		if !errors.Is(denied[0], remote.ErrNotOffered) || !errors.Is(denied[1], remote.ErrNotOffered) || denied[0].Error() != "not offered to a remote plugin" {
+			t.Errorf("Echo and Stamp of the registries: %v, %v; want %v", denied[0], denied[1], remote.ErrNotOffered)
+		}
+		if got := e.Inventory(); !slices.Equal(got, []string{"a", "b"}) || !slices.Equal(s.Inventory(), []string{"s"}) {
+			t.Errorf("the inventories: %v and %v, want [a b] and [s]", got, s.Inventory())
+		}
 	})
 	t.Run("a refused registration and a disposed one", func(t *testing.T) {
 		t.Parallel()
-		adapterMarks.Run(t, "a refused registration and a disposed one", func(t testing.TB) {
-			u := &contributor{}
-			k := openSession(t, newHost(u))
-			gate9 := func(f *remotev0.PluginFrame) *remotev0.Status {
-				if f.GetRegister().GetContribution().GetName() == "b" {
-					return &remotev0.Status{Code: uint32(codes.PermissionDenied), Reason: remote.ReasonGateCheck9, Message: "b is outside the contribution set"}
-				}
-				return &remotev0.Status{}
+		u := &contributor{}
+		k := openSession(t, newHost(u))
+		gate9 := func(f *remotev0.PluginFrame) *remotev0.Status {
+			if f.GetRegister().GetContribution().GetName() == "b" {
+				return &remotev0.Status{Code: uint32(codes.PermissionDenied), Reason: remote.ReasonGateCheck9, Message: "b is outside the contribution set"}
 			}
-			regs := k.activateUser(`{"echoers":["a","b"],"stampers":[],"child":"c"}`, gate9)
-			var e *remote.Error
-			if errs, _, _, _ := u.state(); len(errs) != 2 || errs[0] != nil || !errors.As(errs[1], &e) || e.Code != codes.PermissionDenied ||
-				e.Reason != remote.ReasonGateCheck9 || e.Message != "b is outside the contribution set" {
-				t.Errorf("the registrations: %v; want the second refused with gate-check-9", errs)
-			}
-			if len(regs) < 3 { // the child may register after Activated
-				f := k.recv()
-				k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
-			}
-			_, reg, _, _ := u.state()
-			eventually(t, "the child's registration", func() bool { return slices.Equal(reg.Inventory(), []string{"a", "c"}) })
-			u.mu.Lock()
-			child := u.child
-			u.mu.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := child.Dispose(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if f := k.recv(); f.GetUnregister() == nil {
-				t.Fatalf("the frame after the disposal: %v, want Unregister", f)
-			}
-			if got := reg.Inventory(); !slices.Equal(got, []string{"a"}) {
-				t.Errorf("the inventory after the disposal: %v, want [a]", got)
-			}
-		})
+			return &remotev0.Status{}
+		}
+		regs := k.activateUser(`{"echoers":["a","b"],"stampers":[],"child":"c"}`, gate9)
+		var e *remote.Error
+		if errs, _, _, _ := u.state(); len(errs) != 2 || errs[0] != nil || !errors.As(errs[1], &e) || e.Code != codes.PermissionDenied ||
+			e.Reason != remote.ReasonGateCheck9 || e.Message != "b is outside the contribution set" {
+			t.Errorf("the registrations: %v; want the second refused with gate-check-9", errs)
+		}
+		if len(regs) < 3 { // the child may register after Activated
+			f := k.recv()
+			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+		}
+		_, reg, _, _ := u.state()
+		eventually(t, "the child's registration", func() bool { return slices.Equal(reg.Inventory(), []string{"a", "c"}) })
+		u.mu.Lock()
+		child := u.child
+		u.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := child.Dispose(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f := k.recv(); f.GetUnregister() == nil {
+			t.Fatalf("the frame after the disposal: %v, want Unregister", f)
+		}
+		if got := reg.Inventory(); !slices.Equal(got, []string{"a"}) {
+			t.Errorf("the inventory after the disposal: %v, want [a]", got)
+		}
 	})
 	t.Run("the statuses that the kernel answers a registration with", func(t *testing.T) {
 		t.Parallel()
-		adapterMarks.Run(t, "the statuses that the kernel answers a registration with", func(t testing.TB) {
-			u := &contributor{}
-			k := openSession(t, newHost(u))
-			var names []string
+		u := &contributor{}
+		k := openSession(t, newHost(u))
+		var names []string
+		for _, r := range rows {
+			names = append(names, `"`+r.name+`"`)
+		}
+		k.activateUser(`{"echoers":[`+strings.Join(names, ",")+`],"stampers":[]}`, func(f *remotev0.PluginFrame) *remotev0.Status {
 			for _, r := range rows {
-				names = append(names, `"`+r.name+`"`)
-			}
-			k.activateUser(`{"echoers":[`+strings.Join(names, ",")+`],"stampers":[]}`, func(f *remotev0.PluginFrame) *remotev0.Status {
-				for _, r := range rows {
-					if r.name == f.GetRegister().GetContribution().GetName() {
-						return wireStatus(remote.StatusOf(r.err))
-					}
-				}
-				return &remotev0.Status{}
-			})
-			errs, e, _, _ := u.state()
-			if len(errs) != len(rows) {
-				t.Fatalf("%d registrations, want %d", len(errs), len(rows))
-			}
-			for i, r := range rows {
-				var re *remote.Error
-				got, text := errs[i], remote.StatusOf(r.err).Message
-				if r.code == codes.Unknown || r.code == codes.Internal {
-					if got == nil || errors.As(got, &re) || got.Error() != text {
-						t.Errorf("%s answered to a Register reads as %#v in the plugin, want a plain error %q", r.name, got, text)
-					}
-				} else if !errors.As(got, &re) || re.Code != r.code || re.Reason != r.reason || re.Message != text || r.is != nil && !errors.Is(got, r.is) {
-					t.Errorf("%s answered to a Register reads as %#v in the plugin", r.name, got)
+				if r.name == f.GetRegister().GetContribution().GetName() {
+					return wireStatus(remote.StatusOf(r.err))
 				}
 			}
-			if got := e.Inventory(); len(got) != 0 {
-				t.Errorf("the inventory after every Register was refused: %v", got)
-			}
+			return &remotev0.Status{}
 		})
+		errs, e, _, _ := u.state()
+		if len(errs) != len(rows) {
+			t.Fatalf("%d registrations, want %d", len(errs), len(rows))
+		}
+		for i, r := range rows {
+			var re *remote.Error
+			got, text := errs[i], remote.StatusOf(r.err).Message
+			if r.code == codes.Unknown || r.code == codes.Internal {
+				if got == nil || errors.As(got, &re) || got.Error() != text {
+					t.Errorf("%s answered to a Register reads as %#v in the plugin, want a plain error %q", r.name, got, text)
+				}
+			} else if !errors.As(got, &re) || re.Code != r.code || re.Reason != r.reason || re.Message != text || r.is != nil && !errors.Is(got, r.is) {
+				t.Errorf("%s answered to a Register reads as %#v in the plugin", r.name, got)
+			}
+		}
+		if got := e.Inventory(); len(got) != 0 {
+			t.Errorf("the inventory after every Register was refused: %v", got)
+		}
 	})
 	t.Run("the statuses that a contribution returns", func(t *testing.T) {
 		t.Parallel()
-		adapterMarks.Run(t, "the statuses that a contribution returns", func(t testing.TB) {
-			k := openSession(t, newHost(&contributor{}))
-			k.activateUser(config, ok)
-			check := func(in string, code codes.Code, reason, text string) {
-				t.Helper()
-				for effect, call := range map[uint64]func(uint64, string) (string, metadata.MD, error){1: k.echoVia, 3: k.stampVia} {
-					_, md, err := call(effect, in)
-					if s := status.Convert(err); s.Code() != code || s.Message() != text || !slices.Equal(md.Get(remote.MetadataReason), reasons(reason)) {
-						t.Errorf("%s from the contribution of effect %d crosses as %v %q %v, want %v %q %q", in, effect, s.Code(), s.Message(), md, code, text, reason)
-					}
+		k := openSession(t, newHost(&contributor{}))
+		k.activateUser(config, ok)
+		check := func(in string, code codes.Code, reason, text string) {
+			t.Helper()
+			for effect, call := range map[uint64]func(uint64, string) (string, metadata.MD, error){1: k.echoVia, 3: k.stampVia} {
+				_, md, err := call(effect, in)
+				if s := status.Convert(err); s.Code() != code || s.Message() != text || !slices.Equal(md.Get(remote.MetadataReason), reasons(reason)) {
+					t.Errorf("%s from the contribution of effect %d crosses as %v %q %v, want %v %q %q", in, effect, s.Code(), s.Message(), md, code, text, reason)
 				}
 			}
-			for _, r := range rows {
-				check(r.name, r.code, r.reason, remote.StatusOf(r.err).Message)
-			}
-			check("panic", codes.Internal, "", "the contribution panicked")
-			if n := count(k.s.log.String(), "a call panicked", "the contribution panics", "adapters_test.go"); n != 2 {
-				t.Errorf("%d log lines of a panic with its stack, want 2:\n%s", n, k.s.log.String())
-			}
-			k.ping()
-		})
+		}
+		for _, r := range rows {
+			check(r.name, r.code, r.reason, remote.StatusOf(r.err).Message)
+		}
+		check("panic", codes.Internal, "", "the contribution panicked")
+		if n := count(k.s.log.String(), "a call panicked", "the contribution panics", "adapters_test.go"); n != 2 {
+			t.Errorf("%d log lines of a panic with its stack, want 2:\n%s", n, k.s.log.String())
+		}
+		k.ping()
 	})
 }
 

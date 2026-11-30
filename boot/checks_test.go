@@ -19,9 +19,9 @@ import (
 
 const (
 	echoRegisters = "registers: [{key: echoers, major: 0}]"
-	echoRequires  = `requires: {pluginApi: "0.1", definitions: {echoers: ["0.1"]}}`
-	echoAttested  = `{"echoers": {"version": "0.1", "suite": 1, "halves": ["obligations", "guard"]}}`
-	servedDefs    = `{echoers: [{version: "0.1", suite: 1, classes: {echoers: {provider: open, consumer: open}}}],
+	echoRequires  = `requires: {pluginApi: "0.1", definitions: {echoers: ["0.2"]}}`
+	echoAttested  = `{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}}`
+	servedDefs    = `{echoers: [{version: "0.2", suite: 1, classes: {echoers: {provider: open, consumer: open}}}],
   toy: [{version: "0.2", compatibleFrom: "0.1", suite: 0, classes: {toy.store: {provider: open, consumer: open}, toy.secret: {provider: open, consumer: signed}},
     hooks: {toy/signed: {stages: [default], access: signed, remote: "no"}}}],
   stable: [{version: "1.3", suite: 2, classes: {stable.k: {provider: open, consumer: open}}}]}`
@@ -30,7 +30,7 @@ const (
 // packManifestText is the manifest of the pack id: no code, feeding echoers.
 func packManifestText(id string) string {
 	return manifestText(id, "runtimes: []", "uses: -", "provides: -", "registers: -", "hooks: -", "configSchema: -", "durable: -",
-		`requires: {definitions: {echoers: ["0.1"]}}`)
+		`requires: {definitions: {echoers: ["0.2"]}}`)
 }
 
 // statementOf writes a statement of subject name at the digest sha256:<hex>, with the
@@ -78,7 +78,7 @@ func newGateFix() *gateFix {
 			"acme/pack": {ID: "acme/pack", Digest: "sha256:" + hexA,
 				Kept: Kept{Manifest: []byte(packManifestText("acme/pack")), Bundle: []byte("- insert:\n    - {id: e1, plugin: aiops/echo, enabled: false, config: {reply: hi}}\n")},
 				Record: Record{Kind: "artifact", Digest: "sha256:" + hexA, Signer: keyP256ID, ID: "acme/pack", Version: "0.1.0",
-					Attestation: []byte(statementOf("acme/pack@0.1.0", hexA, `{"echoers": {"version": "0.1", "suite": 1, "halves": ["obligations"]}}`,
+					Attestation: []byte(statementOf("acme/pack@0.1.0", hexA, `{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations"]}}`,
 						`, "scenario": {"name": "echo", "version": 1, "halves": ["kernel"]}`))}},
 			"acme/echoer": {ID: "acme/echoer", Digest: "sha256:" + hexB,
 				Kept: Kept{Manifest: []byte(echoer), Bundle: []byte("- insert:\n    - {id: e2, plugin: acme/echoer, enabled: false}\n")},
@@ -203,8 +203,8 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 			fx.dist.add(manifestText("o/plain", `requires: {pluginApi: "0.1", definitions: {toy: ["0.0"]}}`), `{"toy": {"version": "0.0"}}`)
 		}, []string{"2 plain unserved-definition stop=false"}},
 		{"a minor above the served one at major 0", func(fx *gateFix) {
-			fx.dist.add(manifestText("o/plain", `requires: {pluginApi: "0.1", definitions: {toy: ["0.3"], echoers: ["0.1"]}}`),
-				`{"toy": {"version": "0.3"}, "echoers": {"version": "0.1"}}`)
+			fx.dist.add(manifestText("o/plain", `requires: {pluginApi: "0.1", definitions: {toy: ["0.3"], echoers: ["0.2"]}}`),
+				`{"toy": {"version": "0.3"}, "echoers": {"version": "0.2"}}`)
 		}, []string{"2 plain unserved-definition stop=false"}},
 		{"a stable minor above the served one", func(fx *gateFix) {
 			fx.dist.add(manifestText("o/plain", `requires: {pluginApi: "0.1", definitions: {stable: ["1.4"]}}`), `{"stable": {"version": "1.4"}}`)
@@ -358,7 +358,7 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 		// one, stands in for nothing; one whose manifest differs from the module's does.
 		{"an artifact of the release's own module whose group takes the id of its required row", func(fx *gateFix) {
 			fx.reserve("aiops/pack")
-			fx.dist.add(packManifestText("aiops/pack"), `{"echoers": {"version": "0.1"}}`)
+			fx.dist.add(packManifestText("aiops/pack"), `{"echoers": {"version": "0.2"}}`)
 			fx.dist.bindings = "{required: {rows: [pack]}}"
 		}, []string{"5 pack:e1 signer stop=false"}},
 		{"an artifact of a first-party id whose manifest is not the module's, whose group takes the id of a required row", func(fx *gateFix) {
@@ -412,7 +412,7 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 		}, []string{"10 prov attestation stop=false"}},
 		// Decision 55: an attestation passes when it names the served revision.
 		{"a statement of suite revision 0 for a definition served at 1", func(fx *gateFix) {
-			fx.dist.add(manifestText("aiops/echo", "instantiable: true", echoRegisters, echoRequires), `{"echoers": {"version": "0.1", "suite": 0}}`)
+			fx.dist.add(manifestText("aiops/echo", "instantiable: true", echoRegisters, echoRequires), `{"echoers": {"version": "0.2", "suite": 0}}`)
 		}, []string{"10 pack:e1 attestation stop=false"}},
 		{"a statement of a positive suite revision for a definition served at 0", func(fx *gateFix) {
 			fx.dist.add(manifestText("o/prov", "provides: [{key: toy.store, major: 0}]", `requires: {pluginApi: "0.1", definitions: {toy: ["0.2"]}}`),
@@ -420,12 +420,12 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 		}, []string{"10 prov attestation stop=false"}},
 		{"a pack's statement of a stale suite revision of a registry it feeds", func(fx *gateFix) {
 			fx.art("acme/pack", func(a *Artifact) {
-				a.Record.Attestation = art("acme/pack@0.1.0", hexA, `{"echoers": {"version": "0.1", "suite": 0}}`, `, "scenario": {"name": "echo", "version": 1, "halves": ["kernel"]}`)
+				a.Record.Attestation = art("acme/pack@0.1.0", hexA, `{"echoers": {"version": "0.2", "suite": 0}}`, `, "scenario": {"name": "echo", "version": 1, "halves": ["kernel"]}`)
 			})
 		}, []string{"10 pack:e1 attestation stop=false"}},
 		{"a pack's statement that lacks the suite of a registry it feeds", func(fx *gateFix) {
 			fx.art("acme/pack", func(a *Artifact) {
-				a.Record.Attestation = art("acme/pack@0.1.0", hexA, `{"echoers": {"version": "0.1"}}`, `, "scenario": {"name": "echo", "version": 1, "halves": ["kernel"]}`)
+				a.Record.Attestation = art("acme/pack@0.1.0", hexA, `{"echoers": {"version": "0.2"}}`, `, "scenario": {"name": "echo", "version": 1, "halves": ["kernel"]}`)
 			})
 		}, []string{"10 pack:e1 attestation stop=false"}},
 		{"a pack's statement with no scenario", func(fx *gateFix) {
@@ -520,8 +520,8 @@ func TestGateGroupClashIsNamed(t *testing.T) {
 // signedEchoer makes acme/echoer listen on toy/signed, a hook of the signed class.
 func (fx *gateFix) signedEchoer() {
 	m := manifestText("acme/echoer", echoRegisters, "hooks: [{hook: toy/signed, stage: default}]",
-		`requires: {pluginApi: "0.1", definitions: {echoers: ["0.1"], toy: ["0.2"]}}`)
-	defs := `{"echoers": {"version": "0.1", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`
+		`requires: {pluginApi: "0.1", definitions: {echoers: ["0.2"], toy: ["0.2"]}}`)
+	defs := `{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`
 	fx.dist.add(m, defs)
 	fx.art("acme/echoer", func(a *Artifact) {
 		a.Kept.Manifest, a.Record.Attestation = []byte(m), []byte(statementOf("acme/echoer@0.1.0", hexB, defs, ""))
@@ -612,7 +612,7 @@ func TestGateEvaluatesDisabledArtifactRows(t *testing.T) {
 			fx.in.Entry, fx.disabled = tc.entry, true
 			fx.bundles["b"] += "    - {id: off, plugin: o/plain, enabled: false}\n"
 			fx.art("acme/pack", func(a *Artifact) {
-				a.Kept.Manifest = []byte(strings.Replace(packManifestText("acme/pack"), `["0.1"]`, `["0.9"]`, 1))
+				a.Kept.Manifest = []byte(strings.Replace(packManifestText("acme/pack"), `["0.2"]`, `["0.9"]`, 1))
 				a.Record.Signer, a.Record.Attestation = Unsigned, nil
 			})
 			g := fx.run(t)
@@ -640,12 +640,12 @@ func TestGateEvaluatesDisabledArtifactRows(t *testing.T) {
 func TestGateInstallBeforeTheRebuild(t *testing.T) {
 	secret := func(fx *gateFix) {
 		m := manifestText("acme/echoer", echoRegisters, "uses: [{key: toy.secret, major: 0, as: need}]",
-			`requires: {pluginApi: "0.1", definitions: {echoers: ["0.1"], toy: ["0.2"]}}`)
+			`requires: {pluginApi: "0.1", definitions: {echoers: ["0.2"], toy: ["0.2"]}}`)
 		fx.dist.bindings = "{consumers: {toy.secret: [o/user]}}"
 		fx.art("acme/echoer", func(a *Artifact) {
 			a.Kept.Manifest = []byte(m)
 			a.Record.Attestation = []byte(statementOf("acme/echoer@0.1.0", hexB,
-				`{"echoers": {"version": "0.1", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`, ""))
+				`{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`, ""))
 		})
 	}
 	for _, tc := range []struct {
@@ -734,8 +734,8 @@ func TestLicensed(t *testing.T) {
 // check 2's pass. A row that another check denies gets none.
 func TestGateWarnsOfADeprecatedMajor(t *testing.T) {
 	fx := newGateFix()
-	fx.dist.definitions = strings.Replace(servedDefs, `{echoers: [{version: "0.1",`,
-		`{echoers: [{version: "0.1", deprecated: {since: "0.2.0", removeNotBefore: "2027-06-01", successor: v1},`, 1)
+	fx.dist.definitions = strings.Replace(servedDefs, `{echoers: [{version: "0.2",`,
+		`{echoers: [{version: "0.2", deprecated: {since: "0.2.0", removeNotBefore: "2027-06-01", successor: v1},`, 1)
 	fx.art("acme/echoer", func(a *Artifact) { a.Err = &Error{Rule: RuleKept, Msg: "x"} })
 	g := fx.run(t)
 	if f, denied := g.Denial("pack:e1"); denied || len(g.Slots[CheckDefinitions-1].Fails) > 0 {
@@ -744,7 +744,7 @@ func TestGateWarnsOfADeprecatedMajor(t *testing.T) {
 	var rows []string
 	for _, w := range g.Warnings {
 		rows = append(rows, w.Row)
-		for _, s := range []string{"echoers 0.1", "deprecated since 0.2.0", "not before 2027-06-01", "successor is v1"} {
+		for _, s := range []string{"echoers 0.2", "deprecated since 0.2.0", "not before 2027-06-01", "successor is v1"} {
 			if w.Check != CheckDefinitions || w.Rule != RuleDeprecated || !strings.Contains(w.Reason, s) {
 				t.Errorf("warning %+v: want check 2, rule %s and %q", w, RuleDeprecated, s)
 			}

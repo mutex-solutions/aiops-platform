@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,9 +31,15 @@ type activation struct {
 	fibers  []*kernel.Fiber // the adapters', then the plugin's last
 	plugin  *kernel.Fiber   // the plugin's, once it is mounted
 	mu      sync.Mutex
-	active  bool           // ACTIVE on the wire: from Activate to Deactivate or the end of the session
-	next    uint64         // the last effect id
-	targets map[uint64]any // by effect id
+	active  bool                  // ACTIVE on the wire: from Activate to Deactivate or the end of the session
+	next    uint64                // the last effect id
+	targets map[uint64]registered // by effect id
+}
+
+// registered is a registration that the activation holds, and the target of its calls.
+type registered struct {
+	remote.Registration
+	target any
 }
 
 var _ remote.Session = (*activation)(nil)
@@ -75,7 +82,7 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 			return nil, err
 		}
 		a.mu.Lock()
-		a.targets[effect] = target
+		a.targets[effect] = registered{r, target}
 		a.mu.Unlock()
 		return func(context.Context) error {
 			a.mu.Lock()
@@ -123,8 +130,19 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 
 // Names lists, sorted, the names of the contributions of definition that the activation
 // holds, which the registry of a contrib definition answers Inventory with in a plugin
-// process (ADR-041 decision 35, addition of 2026-11-30, answer 11). It is a stub.
-func (a *activation) Names(definition string) []string { return nil }
+// process (ADR-041 decision 35, addition of 2026-11-30, answer 11).
+func (a *activation) Names(definition string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var names []string
+	for _, r := range a.targets {
+		if r.Definition == definition && r.Hook == "" {
+			names = append(names, r.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
 
 // inactive is the error of a registration or a callback of an activation that is not
 // ACTIVE on the wire, with the reason of decision 9.
@@ -179,12 +197,11 @@ func (ss *session) deliver(f *remotev0.KernelFrame) {
 	}
 }
 
-// target is what the service of an adapter calls to find the registration that a call
-// names: the activation id and the effect id of the call's metadata (ADR-041 decision
-// 9). A call before Hello, or whose metadata names no activation and effect, is refused
-// protocol; one of an activation that is not ACTIVE on the wire, or for a registration
-// that it does not hold, inactive. It does not compare the definition of the
-// registration with the definition of the service yet.
+// target is what the service of an adapter calls to find the registration of its
+// definition that a call names: the activation id and the effect id of the call's
+// metadata (ADR-041 decision 9). A call before Hello, or whose metadata names no
+// activation and effect, is refused protocol; one of an activation that is not ACTIVE on
+// the wire, or for a registration of the definition that it does not hold, inactive.
 func (h *host) target(ctx context.Context, definition string) (any, error) {
 	c := connOf(ctx)
 	c.mu.Lock()
@@ -201,11 +218,11 @@ func (h *host) target(ctx context.Context, definition string) (any, error) {
 	h.mu.Unlock()
 	if a != nil {
 		a.mu.Lock()
-		t, held := a.targets[effect]
-		held = held && a.active
+		r, held := a.targets[effect]
+		held = held && a.active && r.Definition == definition
 		a.mu.Unlock()
 		if held {
-			return t, nil
+			return r.target, nil
 		}
 	}
 	return nil, refusal(ctx, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive,

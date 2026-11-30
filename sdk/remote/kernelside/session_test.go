@@ -23,7 +23,7 @@ var ok0 = &remotev0.Status{} // OK
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
 	return &remotev0.PluginFrame{Id: 100 + effect, Message: &remotev0.PluginFrame_Register{Register: &remotev0.Register{Activation: id, EffectId: effect,
-		Definition: "echoers@0.1", Kind: &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: "e"}}}}}
+		Definition: "echoers@0.2", Kind: &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: "e"}}}}}
 }
 
 func unregister(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -100,7 +100,7 @@ func TestSession(t *testing.T) {
 			}{
 				{"a plugin id outside the grammar", func(*remotev0.Identify) {}, func(string) error { return errors.New("not an id") }},
 				{"a version of 65 bytes", func(id *remotev0.Identify) { id.Version = strings.Repeat("1", 65) }, nil},
-				{"65 definitions", func(id *remotev0.Identify) { id.Definitions = slices.Repeat([]string{"echoers@0.1"}, 65) }, nil},
+				{"65 definitions", func(id *remotev0.Identify) { id.Definitions = slices.Repeat([]string{"echoers@0.2"}, 65) }, nil},
 				{"a definition of 129 bytes", func(id *remotev0.Identify) { id.Definitions = []string{strings.Repeat("d", 125) + "@0.1"} }, nil},
 				{"65 feature names", func(id *remotev0.Identify) { id.Features = slices.Repeat([]string{"x"}, 65) }, nil},
 				{"a feature name of 129 bytes", func(id *remotev0.Identify) { id.Features = []string{strings.Repeat("x", 129)} }, nil},
@@ -153,7 +153,7 @@ func TestSession(t *testing.T) {
 			var got Identity
 			p.Verdict = func(_ context.Context, id Identity) error { got = id; return errors.New("the digest differs") }
 			err := c.Handshake(timeout(t, 5*time.Second), p)
-			want := Identity{Kernel: []uint32{0}, Plugin: []uint32{0, 3}, Digest: identify().ManifestDigest, Definitions: []string{"echoers@0.1"}}
+			want := Identity{Kernel: []uint32{0}, Plugin: []uint32{0, 3}, Digest: identify().ManifestDigest, Definitions: []string{"echoers@0.2"}}
 			if !slices.Equal(got.Kernel, want.Kernel) || !slices.Equal(got.Plugin, want.Plugin) || got.Digest != want.Digest || !slices.Equal(got.Definitions, want.Definitions) {
 				t.Errorf("the verdict got %+v, want %+v", got, want)
 			}

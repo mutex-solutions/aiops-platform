@@ -312,7 +312,7 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 		statement = d.Plugins["acme/echo"].Attestation
 	}
 	if err != nil || !strings.Contains(progress.String(), "suites: go test "+echo.path+"/...") || !strings.Contains(progress.String(), "suites: the suite of echoers on "+echo.path) ||
-		!strings.Contains(string(statement), `"echoers":{"version":"0.1","suite":3,"halves":["obligations"]}`) {
+		!strings.Contains(string(statement), `"echoers":{"version":"0.2","suite":3,"halves":["obligations"]}`) {
 		t.Errorf("plugin verify of %s: %v, the statement %s\n%s", echo.path, err, statement, progress.String())
 	}
 	badDir := filepath.Join(filepath.Dir(dir), "badecho")

@@ -17,12 +17,15 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -210,7 +213,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 			h.log.Error("the kernel of the plugin process", "error", err)
 		}
 	}()
-	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}), grpc.WaitForHandlers(true),
+	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
 		grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
 		opts = append(opts, grpc.Creds(creds))
@@ -224,4 +227,24 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 	stop := context.AfterFunc(ctx, s.Stop)
 	defer stop()
 	return s.Serve(lis)
+}
+
+// answer is the interceptor of each unary call that the host serves, the calls of a
+// definition's service among them, which turns what a contribution returns into a
+// status of ADR-041 decision 10: an error that is a status already, as a refusal of the
+// host is, crosses as it is; any other crosses as remote.StatusOf has it, its reason in
+// the trailer aiops-reason, so a contribution's own error is UNKNOWN with its text; and a
+// panic is INTERNAL, its value and its stack in the log of the process.
+func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			h.log.Error("a call panicked", "method", info.FullMethod, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+			resp, err = nil, status.Error(codes.Internal, "the contribution panicked")
+		}
+	}()
+	resp, err = handler(ctx, req)
+	if _, ok := status.FromError(err); ok {
+		return resp, err
+	}
+	return nil, refusal(ctx, remote.StatusOf(err))
 }

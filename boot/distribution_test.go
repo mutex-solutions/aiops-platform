@@ -49,8 +49,8 @@ serves:
       internal/status: {stages: [default], access: sealed, remote: "no"}
   definitions:
     echoers:
-      - version: "0.1"
-        compatibleFrom: "0.1"
+      - version: "0.2"
+        compatibleFrom: "0.2"
         suite: 1
         classes:
           echoers: {provider: open, consumer: open}
@@ -102,7 +102,7 @@ func distValue(digest string) Distribution {
 			Kernel: ServedDefinition{Classes: map[string]KeyClass{"logger": {"open", "open"}, "registry": {"bound", "bound"}},
 				Hooks: map[string]ServedHook{"internal/status": {[]string{"default"}, "sealed", "no"}}},
 			Definitions: map[string][]ServedDefinition{
-				"echoers": {{Version: "0.1", CompatibleFrom: "0.1", Suite: 1, Classes: map[string]KeyClass{"echoers": {"open", "open"}}}},
+				"echoers": {{Version: "0.2", CompatibleFrom: "0.2", Suite: 1, Classes: map[string]KeyClass{"echoers": {"open", "open"}}}},
 				"notifiers": {
 					{Version: "0.3", Suite: 2, Deprecated: map[string]string{"since": "0.4.0", "removeNotBefore": "2027-11-23", "successor": "v1"},
 						Classes: map[string]KeyClass{"notifiers": {"bound", "signed"}},
@@ -179,15 +179,15 @@ func TestReadDistribution(t *testing.T) {
 		{"a stage twice", []string{"[early, default]", "[early, early]"}, RuleDist, "names each stage once"},
 		{"a stage name", []string{"[early, default]", "[early, \"de fault\"]"}, RuleDist, "stage"},
 		{"a definition name", []string{"    echoers:\n      - version", "    Echoers:\n      - version"}, RuleDist, `serves.definitions names "Echoers"`},
-		{"no major", []string{"    echoers:\n      - version: \"0.1\"\n        compatibleFrom: \"0.1\"\n        suite: 1\n        classes:\n          echoers: {provider: open, consumer: open}\n",
+		{"no major", []string{"    echoers:\n      - version: \"0.2\"\n        compatibleFrom: \"0.2\"\n        suite: 1\n        classes:\n          echoers: {provider: open, consumer: open}\n",
 			"    echoers: []\n"}, RuleDist, "serves.definitions echoers serves no major"},
 		{"unsorted majors", []string{`version: "1.0"`, `version: "0.4"`}, RuleDist, "serves.definitions notifiers is a set"},
 		{"no suite", []string{"        suite: 2\n", ""}, RuleDist, "states suite"},
 		{"a negative suite", []string{"suite: 2", "suite: -2"}, RuleType, "non-negative integer"},
-		{"compatibleFrom above the version", []string{`compatibleFrom: "0.1"`, `compatibleFrom: "0.2"`}, RuleDist, "compatibleFrom 0.2"},
+		{"compatibleFrom above the version", []string{`compatibleFrom: "0.2"`, `compatibleFrom: "0.3"`}, RuleDist, "compatibleFrom 0.3"},
 		{"compatibleFrom of a stable major", []string{"        suite: 1\n        classes:\n          notifiers: {provider: bound, consumer: open}",
 			"        compatibleFrom: \"1.0\"\n        suite: 1\n        classes:\n          notifiers: {provider: bound, consumer: open}"}, RuleDist, "compatibleFrom 1.0"},
-		{"compatibleFrom of another major", []string{`compatibleFrom: "0.1"`, `compatibleFrom: "1.0"`}, RuleDist, "compatibleFrom 1.0"},
+		{"compatibleFrom of another major", []string{`compatibleFrom: "0.2"`, `compatibleFrom: "1.0"`}, RuleDist, "compatibleFrom 1.0"},
 		{"a date", []string{`"2027-11-23"`, `"23 Nov 2027"`}, RuleDist, "deprecated removeNotBefore"},
 		{"a successor of the same major", []string{"successor: v1", "successor: v0"}, RuleDist, "deprecated successor"},
 		{"a successor with a leading zero", []string{"successor: v1", "successor: v01"}, RuleDist, "deprecated successor"},
