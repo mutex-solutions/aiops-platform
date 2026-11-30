@@ -1,0 +1,7 @@
+# A definition of the tests of the adapter generator, marked contrib.
+key: greeters
+version: "0.2"
+stability: experimental
+class: {provider: open, consumer: open}
+remote: contrib
+suite: 1
