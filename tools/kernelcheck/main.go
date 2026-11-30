@@ -92,7 +92,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return vet.Imports(args[1], reg, vet.GoListDeps)
+		// U2 over Go files with the analyzer that aiopsctl shares, then over the imports of
+		// .proto files, which is code of tools/ alone (ADR-054 decision 38).
+		return errors.Join(vet.Imports(args[1], reg, vet.GoListDeps), checkProtoImports(args[1], args[2]))
 	default:
 		return checkCoverage(args[1], args[2])
 	}

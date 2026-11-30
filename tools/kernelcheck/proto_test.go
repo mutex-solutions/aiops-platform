@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
@@ -18,15 +16,6 @@ import (
 // outside the repository fails, and so does an import that resolves under no root and
 // has no prefix of an entry. A file under testdata and a commented import are not read.
 func TestProtoImports(t *testing.T) {
-	marks := expectfail.Set{
-		"an import in a proto under sdk/def":                  "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-		"an import in the handshake file":                     "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-		"an upstream file outside the importers of its entry": "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-		"a root outside the repository":                       "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-		"an import that resolves under no root":               "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-		"a prefix matched on part of a segment":               "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-		"a repository file that the table refuses":            "the import boundary reads no .proto file before the first one after the handshake file (ADR-054 decision 44)",
-	}
 	const reg = "entries:\n  - id: up\n    names: [up]\n    form: library\n    modules: [example.org/up]\n" +
 		"    imports: {proto: [up/api]}\n    importers:\n      - {dir: sdk/remote, decision: a decision}\nexceptions: []\n"
 	base := map[string]string{
@@ -59,20 +48,18 @@ func TestProtoImports(t *testing.T) {
 			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				d, r := t.TempDir(), t.TempDir()
-				for name, content := range base {
-					write(t, d, name, content)
-				}
-				for name, content := range tc.files {
-					write(t, d, name, content)
-				}
-				write(t, r, "register.yaml", reg)
-				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			d, r := t.TempDir(), t.TempDir()
+			for name, content := range base {
+				write(t, d, name, content)
+			}
+			for name, content := range tc.files {
+				write(t, d, name, content)
+			}
+			write(t, r, "register.yaml", reg)
+			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 		})
 	}
 }

@@ -1,0 +1,20 @@
+// The call that carries Hello (ADR-041 decision 1): one service, Handshake, with one
+// unary call, Hello, whose request and answer are the frozen message. The call belongs
+// to no major, so every SDK of every major serves it, and the kernel makes it first on
+// each connection and makes no call of a major before its answer (07-c4-plugin-sdk.md
+// §5, rule 2).
+//
+// Frozen-additive from the commit that adds it (ADR-041 decision 41): the package, the
+// service name, the call name and its two message types never change, and a call may
+// be added (call_test.go). The file imports the frozen file and nothing else, and it
+// carries no option: the Go import path is given to the generator (ADR-063 decision 6).
+syntax = "proto3";
+
+package aiops.remote.handshake;
+
+import "sdk/remote/handshake/handshake.proto";
+
+service Handshake {
+  // The message is named in full: inside the service, Hello names the call.
+  rpc Hello(.aiops.remote.handshake.Hello) returns (.aiops.remote.handshake.Hello);
+}

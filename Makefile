@@ -240,7 +240,9 @@ check:
 	$(KC) lines sdk/kernel 8200
 	$(KC) testctor .
 	$(KC) coverage sdk/kernel/cover.out $(MOD)/sdk/kernel
-	@# ADR-054 decision 13: the import boundary U2 reads the upstream register. ADR-060
+	@# ADR-054 decision 13: the import boundary U2 reads the upstream register, and from
+	@# the first .proto file after the handshake file the imports of every .proto file,
+	@# resolved against the roots of tools/proto-roots.txt (decisions 39 and 44). ADR-060
 	@# decision 28: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl. ADR-061
 	@# decision 21: no part of the toolbox (plugingen, the analyzer, the templates, the
 	@# suites) in cmd/aiops. ADR-044, Consequences: no package of golang.org/x/mod in

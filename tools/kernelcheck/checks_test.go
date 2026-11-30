@@ -11,10 +11,6 @@ import (
 	"testing"
 )
 
-const mp = "github.com/mutex-solutions/aiops-platform"
-
-func hasPath(p, prefix string) bool { return p == prefix || strings.HasPrefix(p, prefix+"/") }
-
 func imp(paths ...string) string {
 	s := "package p\n\nimport (\n"
 	for _, p := range paths {

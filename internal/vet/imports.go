@@ -259,6 +259,13 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	return out
 }
 
+// TableReasons returns the rules of the import boundary table of 07 §1.1 that a non-test
+// file at the repository path rel breaks by importing the package of the repository at
+// the import path imp. The clause of U2 over .proto files, which is code of tools/ alone,
+// applies the table to the directories of the importing and the imported file (ADR-054
+// decision 39).
+func TableReasons(rel, imp string) []string { return importReasons(rel, false, imp, nil) }
+
 // pluginLayout reports a non-test Go file of a plugin that is neither plugin.go
 // nor under internal/ (07-c4-plugin-sdk.md:46).
 func pluginLayout(rel string) string {

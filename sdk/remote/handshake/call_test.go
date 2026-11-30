@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // frozenCall records call.proto with its comments left out: the call that carries Hello
@@ -66,15 +64,13 @@ func checkCall(src string) error {
 }
 
 func TestFrozenCall(t *testing.T) {
-	expectfail.Run(t, "call.proto is not written: the handshake call lands with the import clause over proto files (ADR-054 decision 44)", func(t testing.TB) {
-		src, err := os.ReadFile("call.proto")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := checkCall(string(src)); err != nil {
-			t.Fatalf("call.proto changed other than by an added call:\n%v", err)
-		}
-	})
+	src, err := os.ReadFile("call.proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCall(string(src)); err != nil {
+		t.Fatalf("call.proto changed other than by an added call:\n%v", err)
+	}
 }
 
 func TestCheckCall(t *testing.T) {

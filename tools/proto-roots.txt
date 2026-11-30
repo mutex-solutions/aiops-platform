@@ -1,0 +1,6 @@
+# The roots against which an import of a .proto file of the repository resolves, one
+# directory of the repository per line (ADR-054 decision 39). The import boundary U2
+# reads them (tools/kernelcheck imports), and the adapter generator gives the same roots
+# to the compiler. The one root is the root of the repository, so a .proto file imports
+# another by its path from there (ADR-041 decision 35, addition of 2026-11-30).
+.

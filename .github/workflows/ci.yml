@@ -197,6 +197,8 @@ jobs:
       - name: Import boundaries (U2)
         # docs/architecture/07-c4-plugin-sdk.md:27-48; the import boundary U2 of ADR-054
         # decision 13 reads the modules, plugins and importers of the upstream register.
+        # It reads the imports of every .proto file outside testdata too, resolved
+        # against the roots of tools/proto-roots.txt (ADR-054 decisions 39 and 44).
         # The closure of cmd/aiops holds no fake or sdk/testkit package, no part of the
         # toolbox that aiopsctl alone links (ADR-061 decision 21) and no package of
         # golang.org/x/mod but semver and sumdb/note, which sigstore-go links, since the
