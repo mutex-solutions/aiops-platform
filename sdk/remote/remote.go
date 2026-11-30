@@ -5,78 +5,172 @@
 // statuses of ADR-041 decision 10 in both directions, the names of the call metadata, the
 // form of the activation id and the bounds of ADR-041 decision 19, which the kernel
 // side, sdk/remotehost and the generated adapters share, and the contract of a generated
-// adapter.
-//
-// This commit states it in its tests: what follows is a stub.
+// adapter. It writes no trailer aiops-error: no contrib definition declares errors of its
+// own yet (ADR-041 decisions 10 and 36).
 package remote
 
-import "google.golang.org/grpc/codes"
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"strconv"
 
-// Majors returns the majors of the remote protocol that this version of the module speaks.
-func Majors() []uint32 { return nil }
+	"google.golang.org/grpc/codes"
 
-// The names of the call metadata.
-const (
-	MetadataActivation = ""
-	MetadataEffect     = ""
-	MetadataReason     = ""
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// The reasons of the closed list of ADR-041 decision 10.
+// Majors returns the majors of the remote protocol that this version of the module
+// speaks, ascending, with no major twice, in the type of Hello.majors, as a new slice on
+// each call, so that no importer changes it for another (ADR-048 decision 37). It is the
+// one list: sdk/remotehost and the kernel side send it in Hello, plugingen writes it as
+// requires.remoteProtocol and the builder as serves.remoteProtocol. Its body is one
+// return of a literal, which a reader of the source reads (ADR-044 decision 35).
+func Majors() []uint32 { return []uint32{0} }
+
+// The names of the call metadata (ADR-041 decisions 9 and 10): on each call of a
+// definition's service the activation id and the effect_id, in decimal, of the
+// registration that the call is for; and the trailer that carries the reason of a status.
 const (
-	ReasonInactiveEffect = ""
-	ReasonInactive       = ""
-	ReasonGateCheck9     = ""
-	ReasonGateCheck3     = ""
-	ReasonBound          = ""
-	ReasonUnknown        = ""
-	ReasonProtocol       = ""
-	ReasonRevoked        = ""
+	MetadataActivation = "aiops-activation"
+	MetadataEffect     = "aiops-effect"
+	MetadataReason     = "aiops-reason"
 )
 
-// Status is a status of ADR-041 decision 10.
+// The reasons of the closed list of ADR-041 decision 10. The list grows by addition, and a
+// receiver that does not know a reason, or gets none, acts on the code alone.
+const (
+	ReasonInactiveEffect = "inactive-effect"
+	ReasonInactive       = "inactive"
+	ReasonGateCheck9     = "gate-check-9"
+	ReasonGateCheck3     = "gate-check-3"
+	ReasonBound          = "bound"
+	ReasonUnknown        = "unknown"
+	ReasonProtocol       = "protocol"
+	ReasonRevoked        = "revoked"
+)
+
+// Status is a status of ADR-041 decision 10: the code of the transport, a reason of the
+// closed list or none, and the text, which a receiver logs as data and never as a format.
+// On a call of a definition's service the code is the transport's status code and the
+// reason the trailer MetadataReason; in a session message the three are the fields of the
+// message Status.
 type Status struct {
 	Code    codes.Code
 	Reason  string
 	Message string
 }
 
-// StatusOf returns the status that err crosses the boundary as.
-func StatusOf(err error) Status { return Status{} }
+// StatusOf returns the status that err crosses the boundary as: a status that was read
+// keeps its code and reason; an error that matches kernel.ErrInactiveEffect, as a
+// registration on an inactive context does, is inactive-effect; one that matches
+// kernel.ErrInactive is inactive; the errors of a context are CANCELLED and
+// DEADLINE_EXCEEDED; any other error, a contribution's own, is UNKNOWN. The text is the
+// error's. A panic is INTERNAL, which the side that recovers it writes.
+func StatusOf(err error) Status {
+	var e *Error
+	switch {
+	case err == nil:
+		return Status{Code: codes.OK}
+	case errors.As(err, &e):
+		return e.Status
+	case errors.Is(err, kernel.ErrInactiveEffect):
+		return Status{codes.FailedPrecondition, ReasonInactiveEffect, err.Error()}
+	case errors.Is(err, kernel.ErrInactive):
+		return Status{codes.FailedPrecondition, ReasonInactive, err.Error()}
+	case errors.Is(err, context.Canceled):
+		return Status{codes.Canceled, "", err.Error()}
+	case errors.Is(err, context.DeadlineExceeded):
+		return Status{codes.DeadlineExceeded, "", err.Error()}
+	}
+	return Status{codes.Unknown, "", err.Error()}
+}
 
-// Err returns the Go value that a receiver reads from s.
-func (s Status) Err() error { return nil }
+// Err returns the Go value that a receiver reads from s, or nil for OK. inactive-effect
+// matches kernel.ErrInactiveEffect and kernel.ErrInactive, as the kernel's own refusal of
+// an inactive context does; inactive matches kernel.ErrInactive; CANCELLED and
+// DEADLINE_EXCEEDED match the errors of a context. Each is an *Error that keeps the
+// status, as is every other status that has no Go value of its own: a refusal that names
+// its rule, UNAVAILABLE, which a dispatcher's breaker counts as any error, and a code with
+// a reason that the receiver does not know, or none. UNKNOWN and INTERNAL, a
+// contribution's error and a panic, are a plain error with the text.
+func (s Status) Err() error {
+	var is []error
+	switch {
+	case s.Code == codes.OK:
+		return nil
+	case s.Code == codes.Unknown || s.Code == codes.Internal:
+		return errors.New(s.Message)
+	case s.Code == codes.FailedPrecondition && s.Reason == ReasonInactiveEffect:
+		is = []error{kernel.ErrInactiveEffect, kernel.ErrInactive}
+	case s.Code == codes.FailedPrecondition && s.Reason == ReasonInactive:
+		is = []error{kernel.ErrInactive}
+	case s.Code == codes.Canceled:
+		is = []error{context.Canceled}
+	case s.Code == codes.DeadlineExceeded:
+		is = []error{context.DeadlineExceeded}
+	}
+	return &Error{Status: s, is: is}
+}
 
-// Error is a status read back that has no Go value of its own.
-type Error struct{ Status }
+// Error is a status that a side read: it keeps the status, so that it crosses again
+// unchanged, and matches the Go values of its row.
+type Error struct {
+	Status
+	is []error
+}
 
-func (e *Error) Error() string { return "" }
+// Error writes the code, the reason and the text.
+func (e *Error) Error() string {
+	s := e.Code.String()
+	if e.Reason != "" {
+		s += " (" + e.Reason + ")"
+	}
+	if e.Message != "" {
+		s += ": " + e.Message
+	}
+	return s
+}
 
-// ID is the activation id of ADR-041 decision 12.
+// Unwrap returns the Go values that the status matches.
+func (e *Error) Unwrap() []error { return e.is }
+
+// ID is the activation id of ADR-041 decision 12: the replica, 16 bytes that the kernel
+// process draws from the system's random source when it boots, and the epoch, the
+// proxy's count of its activations in that process, from 1.
 type ID struct {
 	Replica [16]byte
 	Epoch   uint64
 }
 
-func (id ID) String() string { return "" }
+// String writes the id as a log and the metadata MetadataActivation write it: the replica
+// in hexadecimal, a "/" and the epoch in decimal.
+func (id ID) String() string {
+	return hex.EncodeToString(id.Replica[:]) + "/" + strconv.FormatUint(id.Epoch, 10)
+}
 
-// The bounds of ADR-041 decision 19.
+// The bounds of ADR-041 decision 19 on what a peer may send, which the receiver checks
+// before it uses the content, the kernel side and each SDK alike. The bound on the
+// sessions that a proxy row loses is a value of decision 18, which the kernel side holds.
 const (
-	HelloBytes        = 0
-	HelloMajors       = 0
-	HelloDiagnostics  = 0
-	DiagnosticKey     = 0
-	DiagnosticValue   = 0
-	MessageBytes      = 0
-	VersionBytes      = 0
-	IdentifyNames     = 0
-	NameBytes         = 0
-	Registrations     = 0
-	CallbacksInFlight = 0
+	HelloBytes        = 4096    // a Hello, as encoded
+	HelloMajors       = 16      // the majors of a Hello
+	HelloDiagnostics  = 8       // the entries of Hello.diagnostics
+	DiagnosticKey     = 64      // the bytes of a key of Hello.diagnostics
+	DiagnosticValue   = 256     // the bytes of a value of Hello.diagnostics
+	MessageBytes      = 4 << 20 // any other message, as encoded, in either direction
+	VersionBytes      = 64      // the bytes of Identify.version
+	IdentifyNames     = 64      // the definitions of Identify, and its feature names
+	NameBytes         = 128     // the bytes of each of those names
+	Registrations     = 256     // the registrations that one activation holds
+	CallbacksInFlight = 64      // the callbacks in flight on one activation
 )
 
-// Adapter is the contract of a generated adapter of a contrib definition.
+// Adapter is the contract of a generated adapter of a contrib definition, which the main
+// of a remote Go plugin passes to sdk/remotehost (ADR-041 decision 35, addition of
+// 2026-11-30). The adapter writer of the generator gives it the rest of its contract.
 type Adapter interface {
-	// Definition returns the name@major.minor of the definition.
+	// Definition returns the name@major.minor of the definition, which
+	// Identify.definitions carries (ADR-041 decision 6).
 	Definition() string
 }

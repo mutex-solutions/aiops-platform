@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Majors is the one list of the majors that the module speaks (ADR-048 decision 37): [0]
@@ -22,32 +21,30 @@ import (
 // and a function whose body is a literal return, so that a reader of the source reads it
 // (ADR-044 decision 35).
 func TestMajors(t *testing.T) {
-	expectfail.Run(t, "the root package of sdk/remote is a stub (ADR-048 decision 37)", func(t testing.TB) {
-		got := Majors()
-		if !slices.Equal(got, []uint32{0}) || !slices.IsSorted(got) || len(slices.Compact(slices.Clone(got))) != len(got) {
-			t.Fatalf("Majors() = %v, want [0]", got)
-		}
-		got[0] = 7
-		if again := Majors(); again[0] != 0 {
-			t.Errorf("a caller changed the majors: %v", again)
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), "remote.go", nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		literal := false
-		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "Majors" && fn.Recv == nil && len(fn.Body.List) == 1 {
-				if r, ok := fn.Body.List[0].(*ast.ReturnStmt); ok && len(r.Results) == 1 {
-					lit, ok := r.Results[0].(*ast.CompositeLit)
-					literal = ok && !slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool { b, ok := e.(*ast.BasicLit); return !ok || b.Kind != token.INT })
-				}
+	got := Majors()
+	if !slices.Equal(got, []uint32{0}) || !slices.IsSorted(got) || len(slices.Compact(slices.Clone(got))) != len(got) {
+		t.Fatalf("Majors() = %v, want [0]", got)
+	}
+	got[0] = 7
+	if again := Majors(); again[0] != 0 {
+		t.Errorf("a caller changed the majors: %v", again)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "remote.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	literal := false
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "Majors" && fn.Recv == nil && len(fn.Body.List) == 1 {
+			if r, ok := fn.Body.List[0].(*ast.ReturnStmt); ok && len(r.Results) == 1 {
+				lit, ok := r.Results[0].(*ast.CompositeLit)
+				literal = ok && !slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool { b, ok := e.(*ast.BasicLit); return !ok || b.Kind != token.INT })
 			}
 		}
-		if !literal {
-			t.Error("Majors is not one return of a literal of integers")
-		}
-	})
+	}
+	if !literal {
+		t.Error("Majors is not one return of a literal of integers")
+	}
 }
 
 // Each row of the table of ADR-041 decision 10, sent by one side and read by the other:
@@ -58,24 +55,6 @@ func TestMajors(t *testing.T) {
 // the status and acts on the code alone; a contribution's own error and a panic read as a
 // plain error with the text. The text crosses as data, never as a format.
 func TestStatuses(t *testing.T) {
-	marks := expectfail.Set{
-		"inactive-effect": "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"the kernel's refusal of an inactive context": "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"inactive":                  "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"cancelled":                 "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"deadline":                  "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"gate-check-9":              "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"gate-check-3":              "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"bound":                     "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"unknown":                   "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"protocol":                  "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"revoked":                   "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"unavailable":               "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"a contribution's error":    "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"a panic":                   "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"a reason the reader lacks": "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-		"no reason":                 "the root package of sdk/remote is a stub (ADR-041 decision 10)",
-	}
 	for _, tc := range []struct {
 		name   string
 		err    error   // the Go error a side sends, or nil for a status only read
@@ -107,42 +86,40 @@ func TestStatuses(t *testing.T) {
 		{"no reason", nil, Status{codes.FailedPrecondition, "", "text"}, nil, []error{kernel.ErrInactive, kernel.ErrInactiveEffect}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				if tc.err != nil {
-					if got := StatusOf(tc.err); got != tc.status {
-						t.Errorf("StatusOf(%v) = %+v, want %+v", tc.err, got, tc.status)
-					}
+			if tc.err != nil {
+				if got := StatusOf(tc.err); got != tc.status {
+					t.Errorf("StatusOf(%v) = %+v, want %+v", tc.err, got, tc.status)
 				}
-				back := tc.status.Err()
-				if back == nil {
-					t.Fatalf("%+v reads back as no error", tc.status)
+			}
+			back := tc.status.Err()
+			if back == nil {
+				t.Fatalf("%+v reads back as no error", tc.status)
+			}
+			for _, e := range tc.is {
+				if !errors.Is(back, e) {
+					t.Errorf("%v does not match %v", back, e)
 				}
-				for _, e := range tc.is {
-					if !errors.Is(back, e) {
-						t.Errorf("%v does not match %v", back, e)
-					}
+			}
+			for _, e := range tc.isNot {
+				if errors.Is(back, e) {
+					t.Errorf("%v matches %v", back, e)
 				}
-				for _, e := range tc.isNot {
-					if errors.Is(back, e) {
-						t.Errorf("%v matches %v", back, e)
-					}
-				}
-				var re *Error
-				switch {
-				case tc.plain && (errors.As(back, &re) || back.Error() != tc.status.Message):
-					t.Errorf("%+v reads back as %#v, want a plain error with the text", tc.status, back)
-				case !tc.plain && tc.is == nil && (!errors.As(back, &re) || re.Status != tc.status):
-					t.Errorf("%+v reads back as %#v, want an *Error that keeps the status", tc.status, back)
-				}
-				if !tc.plain && !strings.Contains(back.Error(), tc.status.Message) {
-					t.Errorf("%+v reads back with the text %q", tc.status, back.Error())
-				}
-				// What a side reads it sends on unchanged, the code and the reason with it,
-				// but for a plain error, which is the reader's own.
-				if again := StatusOf(back); !tc.plain && (again.Code != tc.status.Code || again.Reason != tc.status.Reason) {
-					t.Errorf("%+v read back and sent again is %+v", tc.status, again)
-				}
-			})
+			}
+			var re *Error
+			switch {
+			case tc.plain && (errors.As(back, &re) || back.Error() != tc.status.Message):
+				t.Errorf("%+v reads back as %#v, want a plain error with the text", tc.status, back)
+			case !tc.plain && tc.is == nil && (!errors.As(back, &re) || re.Status != tc.status):
+				t.Errorf("%+v reads back as %#v, want an *Error that keeps the status", tc.status, back)
+			}
+			if !tc.plain && !strings.Contains(back.Error(), tc.status.Message) {
+				t.Errorf("%+v reads back with the text %q", tc.status, back.Error())
+			}
+			// What a side reads it sends on unchanged, the code and the reason with it,
+			// but for a plain error, which is the reader's own.
+			if again := StatusOf(back); !tc.plain && (again.Code != tc.status.Code || again.Reason != tc.status.Reason) {
+				t.Errorf("%+v read back and sent again is %+v", tc.status, again)
+			}
 		})
 	}
 	// OK is no error either way.
@@ -154,12 +131,6 @@ func TestStatuses(t *testing.T) {
 // The names of the call metadata and of the reasons (ADR-041 decisions 9 and 10), the
 // form of the activation id (decision 12) and the bounds of decision 19, as written.
 func TestNamesAndBounds(t *testing.T) {
-	marks := expectfail.Set{
-		"metadata":      "the root package of sdk/remote is a stub (ADR-041 decisions 9, 10, 12 and 19)",
-		"reasons":       "the root package of sdk/remote is a stub (ADR-041 decisions 9, 10, 12 and 19)",
-		"activation id": "the root package of sdk/remote is a stub (ADR-041 decisions 9, 10, 12 and 19)",
-		"bounds":        "the root package of sdk/remote is a stub (ADR-041 decisions 9, 10, 12 and 19)",
-	}
 	for name, ok := range map[string]func() bool{
 		"metadata": func() bool {
 			return MetadataActivation == "aiops-activation" && MetadataEffect == "aiops-effect" && MetadataReason == "aiops-reason"
@@ -178,11 +149,9 @@ func TestNamesAndBounds(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			marks.Run(t, name, func(t testing.TB) {
-				if !ok() {
-					t.Errorf("the %s differ from what ADR-041 writes", name)
-				}
-			})
+			if !ok() {
+				t.Errorf("the %s differ from what ADR-041 writes", name)
+			}
 		})
 	}
 }
