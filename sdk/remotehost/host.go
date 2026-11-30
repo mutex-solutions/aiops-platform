@@ -173,3 +173,6 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 	defer stop()
 	return s.Serve(lis)
 }
+
+// kernelConfig is the kernel.Config of a plugin process.
+func (h *host) kernelConfig() kernel.Config { return kernel.Config{} }
