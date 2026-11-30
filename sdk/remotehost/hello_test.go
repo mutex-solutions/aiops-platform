@@ -162,9 +162,10 @@ func TestHello(t *testing.T) {
 
 // The bound of ADR-041 decision 19 on any other message: a frame of the kernel over
 // 4 MiB ends the session with RESOURCE_EXHAUSTED (ADR-041 decision 37, each bound of decision
-// 19). The transport refuses it before any code of the SDK reads it, so the status
-// carries no aiops-reason, and the kernel acts on the code alone (decision 10), as for
-// the refusals of the transport in the note of 2026-11-28 at decision 31.
+// 19). The transport refuses it before any code of the SDK reads it and writes that
+// status itself, so the status carries no aiops-reason: the kernel side reads it as
+// bound by the text that gRPC writes for its size limits, which tells it from a
+// refusal of the transport, a dial that got no session (decisions 10, 61 and 65).
 func TestFrameOverTheBound(t *testing.T) {
 	_, cc := unixHost(t, &host{})
 	if _, err := hello(t, cc, kernelHello(0)); err != nil {

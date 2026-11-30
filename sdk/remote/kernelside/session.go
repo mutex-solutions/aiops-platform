@@ -5,51 +5,87 @@ package kernelside
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 )
 
-// open opens the session of major, the one major that remote.Majors holds, sends Open
-// and starts reading the frames of the plugin (ADR-041 decisions 4 and 6). A frame over
-// remote.MessageBytes either way ends the session (decision 19).
-func (c *Conn) open(major uint32) error {
+// open opens the session of major, the one major that remote.Majors holds, on the
+// connection of the Hello, hello, sends Open and starts reading the frames of the plugin
+// (ADR-041 decisions 2, 4, 5 and 6), all within ctx, the bound of the handshake
+// (decisions 16 and 52). A frame over remote.MessageBytes either way ends the session
+// (decision 19).
+func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) error {
 	if major != 0 {
 		return fmt.Errorf("kernelside: no session of major %d", major)
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
+	stop := context.AfterFunc(ctx, c.cancel)
 	stream, err := remotev0.NewRemoteClient(c.cc).Session(c.ctx,
 		grpc.MaxCallRecvMsgSize(remote.MessageBytes), grpc.MaxCallSendMsgSize(remote.MessageBytes))
+	if !stop() {
+		return ctx.Err()
+	}
 	if err != nil {
 		c.cancel()
 		return statusErr(err, nil)
 	}
+	// The channel dials again on its own, so a session can open on another connection
+	// than its Hello: that dial got no session (decisions 2 and 5). A known ceiling: a
+	// connection is told by its two addresses, so a new one on the same pair passes.
+	if at, ok := peer.FromContext(stream.Context()); ok && !sameConn(hello, at) {
+		c.cancel()
+		return fmt.Errorf("%w: the session opened on another connection than its Hello", ErrNoSession)
+	}
 	c.stream = stream
 	go c.recv()
-	return c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}})
+	by, _ := ctx.Deadline()
+	err = c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}}, by)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		// The plugin ended the stream, which Send reads as io.EOF, or the reader has
+		// already ended the session for the status that Recv read: either way that
+		// status is why.
+		select {
+		case <-c.done:
+			return c.Err()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return err
 }
 
-// recv reads the frames of the plugin until the stream ends. A stream that the plugin
-// ends with RESOURCE_EXHAUSTED, or that carried a frame over the bound, ends the session
-// as a failure with bound; any other end is a lost session (decisions 18 and 19).
+// recv reads the frames of the plugin until the stream ends, and ends the session for
+// the reason that refused reads from the end of the stream: a stream that the plugin ends
+// with OK, or that no reason, no bound and no refusal of the transport ends, is a lost
+// session (decisions 10, 18, 19 and 61).
 func (c *Conn) recv() {
 	defer close(c.recvDone)
+	framed := false
 	for {
 		f, err := c.stream.Recv()
 		if err != nil {
-			why := fmt.Errorf("%w: %w", ErrLost, err)
-			if s := status.Convert(err); s.Code() == codes.ResourceExhausted {
-				why = remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: s.Message()}.Err()
+			var why error
+			if err != io.EOF {
+				why = refused(status.Convert(err), c.stream.Trailer(), framed)
+			}
+			if e := (*remote.Error)(nil); !errors.Is(why, ErrNoSession) && !(errors.As(why, &e) && e.Reason != "") {
+				why = fmt.Errorf("%w: %w", ErrLost, err)
 			}
 			c.end(why, nil, time.Time{})
 			return
 		}
+		framed = true
 		c.handle(f)
 	}
 }
@@ -89,7 +125,7 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 
 // answer sends the Result of the frame f.
 func (c *Conn) answer(f *remotev0.PluginFrame, payload []byte, st remote.Status) {
-	c.send(&remotev0.KernelFrame{Re: f.Id, Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: wire(st), Payload: payload}}})
+	c.send(&remotev0.KernelFrame{Re: f.Id, Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: wire(st), Payload: payload}}}, time.Time{})
 }
 
 // mine says whether id is the activation of the session and that activation is ACTIVE on
@@ -149,10 +185,11 @@ func (c *Conn) unregister(u *remotev0.Unregister) remote.Status {
 
 // callback hands cb to the caller on a goroutine of its own, under what is left of the
 // deadline of the plugin's call, and answers with the caller's payload (decision 13).
+// timeout_ms 0 is a deadline that has passed, and the caller is not asked (decision 16).
 func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 	c.mu.Lock()
-	mine, full := c.mine(cb.Activation), c.inflight >= remote.CallbacksInFlight
-	if mine && !full {
+	mine, full, late := c.mine(cb.Activation), c.inflight >= remote.CallbacksInFlight, cb.TimeoutMs == 0
+	if mine && !full && !late {
 		c.inflight++
 	}
 	c.mu.Unlock()
@@ -163,12 +200,17 @@ func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 	case full:
 		c.answer(f, nil, remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("%d callbacks are in flight", remote.CallbacksInFlight)})
 		return
+	case late:
+		c.answer(f, nil, remote.Status{Code: codes.DeadlineExceeded, Message: "a callback whose deadline has passed"})
+		return
+	}
+	// A timeout_ms too large for a duration is the longest one.
+	timeout := time.Duration(math.MaxInt64)
+	if cb.TimeoutMs < uint64(math.MaxInt64/int64(time.Millisecond)) {
+		timeout = time.Duration(cb.TimeoutMs) * time.Millisecond
 	}
 	go func() {
-		ctx, cancel := c.ctx, context.CancelFunc(func() {})
-		if cb.TimeoutMs > 0 {
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(cb.TimeoutMs)*time.Millisecond)
-		}
+		ctx, cancel := context.WithTimeout(c.ctx, timeout)
 		defer cancel()
 		payload, st := []byte(nil), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "no callback is served"}
 		if c.p.Callback != nil {
@@ -196,7 +238,7 @@ func (c *Conn) ping() {
 		case <-c.pong:
 		default:
 		}
-		if c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}}) != nil {
+		if c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}}, time.Time{}) != nil {
 			return
 		}
 		select {
@@ -217,28 +259,35 @@ func (c *Conn) id() *remotev0.ActivationId {
 
 // Activate sends Activate with the row's config, from which the activation is ACTIVE on
 // the wire, and waits for Activated within the deadline of ctx, the load deadline it is
-// given (decision 16). An Activated with an error, or none, ends the session with Bye and
-// is returned.
+// given (decision 16); Activate answers Identify (decision 8). An Activated with an
+// error, or none, ends the session with Bye and is returned.
 func (c *Conn) Activate(ctx context.Context, generation string, config []byte) error {
 	c.mu.Lock()
 	c.active = !c.ending
+	re := c.re
+	c.re = 0
 	c.mu.Unlock()
-	if err := c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}); err != nil {
-		return c.failed(err)
-	}
-	var st remote.Status
-	select {
-	case f := <-c.activated:
-		if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
-			return nil
-		}
-	case <-c.done:
-		return c.Err()
-	case <-ctx.Done():
-		st = remote.Status{Code: codes.DeadlineExceeded, Message: "no Activated within the load deadline"}
-	}
 	by, _ := ctx.Deadline()
-	c.end(st.Err(), &st, by)
+	missed := remote.Status{Code: codes.DeadlineExceeded, Message: "no Activated within the load deadline"}
+	var st remote.Status
+	if err := c.send(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}, by); err != nil {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return c.failed(err)
+		}
+		st = missed
+	} else {
+		select {
+		case f := <-c.activated:
+			if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
+				return nil
+			}
+		case <-c.done:
+			return c.Err()
+		case <-ctx.Done():
+			st = missed
+		}
+	}
+	c.stop(st.Err(), &st, by)
 	return st.Err()
 }
 
@@ -249,30 +298,36 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, c.t.UpdateConfig)
 	defer cancel()
-	if err := c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}); err != nil {
-		return c.failed(err)
-	}
+	by, _ := ctx.Deadline()
+	missed := remote.Status{Code: codes.DeadlineExceeded, Message: fmt.Sprintf("no ConfigUpdated within %v", c.t.UpdateConfig)}
 	var st remote.Status
-	select {
-	case f := <-c.updated:
-		if st = unwire(f.GetConfigUpdated().GetStatus()); st.Code == codes.OK {
-			return nil
+	if err := c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}, by); err != nil {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return c.failed(err)
 		}
-	case <-c.done:
-		return c.Err()
-	case <-ctx.Done():
-		st = remote.Status{Code: codes.DeadlineExceeded, Message: fmt.Sprintf("no ConfigUpdated within %v", c.t.UpdateConfig)}
+		st = missed
+	} else {
+		select {
+		case f := <-c.updated:
+			if st = unwire(f.GetConfigUpdated().GetStatus()); st.Code == codes.OK {
+				return nil
+			}
+		case <-c.done:
+			return c.Err()
+		case <-ctx.Done():
+			st = missed
+		}
 	}
 	err := fmt.Errorf("%w: %w", ErrLost, st.Err())
-	c.end(err, &st, time.Now().Add(c.t.UpdateConfig))
+	c.stop(err, &st, time.Now().Add(c.t.UpdateConfig))
 	return err
 }
 
 // Deactivate ends the activation: it sends Deactivate, waits for Deactivated no longer
 // than the smaller of Timings.Deactivate and half of what is left of the deadline of ctx,
 // the dispose deadline, sends Bye and closes the connection whether or not the answer
-// came (decisions 16 and 17). No answer is an error that matches
-// context.DeadlineExceeded.
+// came (decisions 16 and 17). No answer, or a Deactivate not sent by that bound, is an
+// error that matches context.DeadlineExceeded.
 func (c *Conn) Deactivate(ctx context.Context) error {
 	wait := c.t.Deactivate
 	if d, ok := ctx.Deadline(); ok {
@@ -283,7 +338,9 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 	c.active = false
 	c.mu.Unlock()
 	var err error
-	if c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}) == nil {
+	if sent := c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, by); errors.Is(sent, context.DeadlineExceeded) {
+		err = fmt.Errorf("kernelside: Deactivate not sent within %v: %w", wait, sent)
+	} else if sent == nil {
 		t := time.NewTimer(wait)
 		select {
 		case <-c.deactivated:
@@ -293,7 +350,7 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 		}
 		t.Stop()
 	}
-	c.end(ErrClosed, &remote.Status{Code: codes.OK, Message: "deactivated"}, by)
+	c.stop(ErrClosed, &remote.Status{Code: codes.OK, Message: "deactivated"}, by)
 	return err
 }
 

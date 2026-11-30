@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -93,6 +96,7 @@ type Conn struct {
 	last   bool   // Bye was sent, or the kernel's side closed: no frame follows
 
 	mu       sync.Mutex
+	re       uint64          // the id of Identify, until Activate answers it
 	active   bool            // the activation is ACTIVE on the wire
 	held     map[uint64]bool // the effect ids of the activation, true while registered
 	nheld    int
@@ -122,7 +126,8 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // (ADR-041 decisions 2 to 7 and 19). It is bounded by Timings.Handshake from Over, and
 // by four fifths of what was left then of the deadline of ctx, the load deadline at
 // load (decision 16); passing it is an error that matches context.DeadlineExceeded. A
-// refusal is a *remote.Error that names its reason, and the connection is closed.
+// refusal is a *remote.Error that names its reason, and a dial that got no session
+// matches ErrNoSession; either way the connection is closed.
 func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	if p.ValidID == nil || p.Verdict == nil {
 		c.Close()
@@ -151,7 +156,7 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 		err = fmt.Errorf("kernelside: the handshake passed its bound: %w", context.DeadlineExceeded)
 		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
 	}
-	c.end(err, bye, limit)
+	c.stop(err, bye, limit)
 	return err
 }
 
@@ -160,26 +165,31 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	mine := &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_KERNEL,
 		Diagnostics: map[string]string{"sdk": module, "sdkVersion": sdkVersion(), "release": c.p.Release}}
-	peer, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine)
+	var trailer metadata.MD
+	var at peer.Peer
+	theirs, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine, grpc.Trailer(&trailer), grpc.Peer(&at))
 	if err != nil {
-		return nil, statusErr(err, nil)
+		return nil, refused(status.Convert(err), trailer, false)
 	}
-	if err := c.checkHello(peer); err != nil {
+	if err := c.checkHello(theirs); err != nil {
 		return nil, err
 	}
-	major, ok := pick(mine.Majors, peer.Majors)
+	major, ok := pick(mine.Majors, theirs.Majors)
 	if !ok {
-		c.p.Log.Warn("kernelside: no common major", "plugin", c.p.Plugin, "kernel", fmt.Sprint(mine.Majors), "peer", fmt.Sprint(peer.Majors))
+		c.p.Log.Warn("kernelside: no common major", "plugin", c.p.Plugin, "kernel", fmt.Sprint(mine.Majors), "peer", fmt.Sprint(theirs.Majors))
 		return nil, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3,
-			Message: fmt.Sprintf("no common major: the kernel speaks %v, the plugin %v", mine.Majors, peer.Majors)}.Err()
+			Message: fmt.Sprintf("no common major: the kernel speaks %v, the plugin %v", mine.Majors, theirs.Majors)}.Err()
 	}
-	if err := c.open(major); err != nil {
+	if err := c.open(ctx, major, &at); err != nil {
 		return nil, err
 	}
 	var id *remotev0.Identify
 	select {
 	case f := <-c.identify:
 		id = f.GetIdentify()
+		c.mu.Lock()
+		c.re = f.Id
+		c.mu.Unlock()
 	case <-c.done:
 		return nil, c.Err()
 	case <-ctx.Done():
@@ -188,7 +198,7 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	if st, ok := c.checkIdentify(id); !ok {
 		return &st, st.Err()
 	}
-	if err := c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: peer.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions}); err != nil {
+	if err := c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions}); err != nil {
 		st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: err.Error()}
 		return &st, st.Err()
 	}
@@ -306,12 +316,59 @@ func statusErr(err error, trailer metadata.MD) error {
 	return st.Err()
 }
 
+// refused reads the end of the Hello call, or of a session that framed says carried a
+// frame of the plugin: a status with the reason of its trailer is the refusal of the
+// plugin (decision 10); a frame over the receive bound of the kernel side is bound
+// (decision 19); RESOURCE_EXHAUSTED with no reason before any frame is a refusal of the
+// transport, a dial that got no session (decisions 61 and 65); any other end is the
+// status that the call ended with.
+func refused(s *status.Status, trailer metadata.MD, framed bool) error {
+	reason := ""
+	if r := trailer.Get(remote.MetadataReason); len(r) > 0 {
+		reason = r[0]
+	}
+	switch {
+	case reason != "":
+		return remote.Status{Code: s.Code(), Reason: reason, Message: s.Message()}.Err()
+	case overrun(s):
+		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: s.Message()}.Err()
+	case s.Code() == codes.ResourceExhausted && !framed:
+		return fmt.Errorf("%w: %s", ErrNoSession, s.Message())
+	}
+	return remote.Status{Code: s.Code(), Message: s.Message()}.Err()
+}
+
+// overrun says whether s is the refusal of a frame over remote.MessageBytes by a size
+// limit of the transport, in the form in which gRPC writes it: the send limit of the
+// kernel side, or the receive limit of either side. A receive limit refuses the frame
+// before any code reads it, and gRPC writes that status itself, so sdk/remotehost cannot
+// add the reason bound to it. A peer that sends the same text only fails its own proxy,
+// as a bound does.
+func overrun(s *status.Status) bool {
+	m := s.Message()
+	return s.Code() == codes.ResourceExhausted && strings.HasSuffix(m, fmt.Sprintf(" vs. %d)", remote.MessageBytes)) &&
+		(strings.HasPrefix(m, "grpc: received message larger than max (") || strings.HasPrefix(m, "trying to send message larger than max ("))
+}
+
+// sameConn says whether the peer of the session is the connection of the Hello, by the
+// two addresses of the transport. Where they do not tell two connections apart, as on a
+// Unix socket, it holds.
+func sameConn(hello, session *peer.Peer) bool {
+	name := func(a net.Addr) string {
+		if a == nil {
+			return ""
+		}
+		return a.Network() + " " + a.String()
+	}
+	return name(hello.Addr) == name(session.Addr) && name(hello.LocalAddr) == name(session.LocalAddr)
+}
+
 // Done is closed when the session has ended; Err then says why.
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
-// Err is nil while the session runs. Then it matches ErrLost for a lost session, is a
-// *remote.Error for a session that a refusal or a bound ended, and matches ErrClosed
-// after Deactivate or Close.
+// Err is nil while the session runs. Then it matches ErrLost for a lost session and
+// ErrNoSession for a dial that got no session, is a *remote.Error for a session that a
+// refusal or a bound ended, and matches ErrClosed after Deactivate or Close.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -320,13 +377,21 @@ func (c *Conn) Err() error {
 
 // Close ends the session with no Bye and closes the connection.
 func (c *Conn) Close() error {
-	c.end(ErrClosed, nil, time.Time{})
+	c.stop(ErrClosed, nil, time.Time{})
 	return nil
+}
+
+// stop is end for a caller of the kernel side, which returns once the connection is
+// closed, also where the reader of the session ends it at the same time.
+func (c *Conn) stop(why error, bye *remote.Status, by time.Time) {
+	c.end(why, bye, by)
+	<-c.done
 }
 
 // end ends the session once, for why: it sends Bye with bye unless bye is nil, waits
 // until by for the plugin to end its side, so that the plugin reads the Bye, and closes
-// the connection. A second call returns at once.
+// the connection. A second call returns at once, so that the reader, which the first
+// may wait for, ends.
 func (c *Conn) end(why error, bye *remote.Status, by time.Time) {
 	c.mu.Lock()
 	if c.ending {
@@ -334,10 +399,11 @@ func (c *Conn) end(why error, bye *remote.Status, by time.Time) {
 		return
 	}
 	c.ending, c.active, c.err = true, false, why
+	re := c.re
 	c.mu.Unlock()
 	if c.stream != nil {
 		if bye != nil {
-			c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: wire(*bye)}}})
+			c.send(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: wire(*bye)}}}, by)
 		}
 		c.sendMu.Lock()
 		c.last = true
@@ -355,9 +421,10 @@ func (c *Conn) end(why error, bye *remote.Status, by time.Time) {
 	close(c.done)
 }
 
-// send sends f as the next frame of the kernel, within Timings.Pong. No frame follows
-// Bye.
-func (c *Conn) send(f *remotev0.KernelFrame) error {
+// send sends f as the next frame of the kernel, within Timings.Pong, and by by unless by
+// is zero: a frame cut at by is an error that matches context.DeadlineExceeded. No frame
+// follows Bye.
+func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.last || c.stream == nil {
@@ -367,10 +434,20 @@ func (c *Conn) send(f *remotev0.KernelFrame) error {
 	f.Id = c.next
 	_, c.last = f.Message.(*remotev0.KernelFrame_Bye)
 	// A plugin that reads nothing for Timings.Pong is gone, as one whose Pong does not
-	// come is (decision 16): the stream is cancelled, which ends the session as lost.
-	cut := time.AfterFunc(c.t.Pong, c.cancel)
-	defer cut.Stop()
-	return c.stream.Send(f)
+	// come is, and no frame is sent past the deadline of the step that sends it (decisions
+	// 16 and 17): either cancels the stream, which ends the session.
+	wait, own := c.t.Pong, false
+	if left := time.Until(by); !by.IsZero() && left < wait {
+		wait, own = left, true
+	}
+	var cut atomic.Bool
+	t := time.AfterFunc(wait, func() { cut.Store(true); c.cancel() })
+	defer t.Stop()
+	err := c.stream.Send(f)
+	if err != nil && own && cut.Load() {
+		return fmt.Errorf("kernelside: a frame not sent by its deadline: %w", context.DeadlineExceeded)
+	}
+	return err
 }
 
 // wire is st as the message Status.

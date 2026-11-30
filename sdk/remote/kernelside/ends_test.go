@@ -20,28 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// endMarks marks the cases that the kernel side passes once it reads the reason of a
-// refusal, bounds the opening of the session and each frame it sends by their own
-// deadlines, holds the session to the connection of its Hello, answers Identify with its
-// id and refuses a callback whose deadline has passed (ADR-063 decision 29).
-var endMarks = expectfail.Set{
-	"a Hello refused with no reason":                    "the kernel side reads the reason of a refusal from its trailer (ADR-041 decisions 10 and 61)",
-	"a Hello refused with bound":                        "the kernel side reads the reason of a refusal from its trailer (ADR-041 decisions 10 and 61)",
-	"a Hello refused with protocol":                     "the kernel side reads the reason of a refusal from its trailer (ADR-041 decisions 10 and 61)",
-	"a session refused with no reason, and with bound":  "the kernel side reads the reason of a refusal from its trailer (ADR-041 decisions 10 and 61)",
-	"a session refused with protocol":                   "the kernel side reads the reason of a refusal from its trailer (ADR-041 decisions 10 and 61)",
-	"a session that does not open":                      "the opening of the session is not bounded by the handshake (ADR-041 decisions 16 and 52)",
-	"a session on another connection than its Hello":    "the session is not held to the connection of its Hello (ADR-041 decisions 2 and 5)",
-	"the answers to Identify":                           "Activate and the Bye of the handshake do not carry the id of Identify (ADR-041 decision 8)",
-	"an Activate that the plugin does not read":         "a frame is sent within Timings.Pong, not its own deadline (ADR-041 decisions 16 and 17)",
-	"an UpdateConfig that the plugin does not read":     "a frame is sent within Timings.Pong, not its own deadline (ADR-041 decisions 16 and 17)",
-	"a Deactivate that the plugin does not read":        "a frame is sent within Timings.Pong, not its own deadline (ADR-041 decisions 16 and 17)",
-	"a callback whose deadline has passed":              "a callback of timeout_ms 0 runs with no deadline (ADR-041 decision 16)",
-	"a callback whose deadline does not fit a duration": "a callback of timeout_ms 0 runs with no deadline (ADR-041 decision 16)",
-}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -372,6 +351,6 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
