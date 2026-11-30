@@ -4,12 +4,13 @@
   answered all seven questions on the same date with the recommended option of each; the
   section "Owner answers of 2026-11-23" records them as decisions 16 to 22. The rest of
   ADR-047 stays for S8a start, as the scope below says.
-- S2b part: **proposed; answers recorded 2026-11-27, twice on 2026-11-28, on 2026-11-29
-  and on 2026-11-30, the runs of decision 39 recorded 2026-11-27, all ten rows holding,
-  the runs after the answers recorded 2026-11-28, the run of decision 59 on Podman
-  recorded 2026-11-28, and the runs on Podman after the answers recorded 2026-11-29;
-  questions Q8 to Q34 of the part and of its addition on the definition `sidecars`
-  are answered, and the part waits for the commit that marks it accepted.** The section
+- S2b part: **accepted 2026-11-30 by the project owner. Answers recorded 2026-11-27,
+  twice on 2026-11-28, on 2026-11-29 and on 2026-11-30, the runs of decision 39
+  recorded 2026-11-27, all ten rows holding, the runs after the answers recorded
+  2026-11-28, the run of decision 59 on Podman recorded 2026-11-28, and the runs on
+  Podman after the answers recorded 2026-11-29; questions Q8 to Q34 of the part and of
+  its addition on the definition `sidecars` are answered, and the section "Acceptance
+  of the S2b part, 2026-11-30" marks the part accepted.** The section
   "S2b part" at the end of this file holds it, with decisions 23 to 41 and questions Q8
   to Q14 (ADR-063 decisions 2 and 34). The owner answered the seven questions on
   2026-11-27 with the recommended option of each, Q11 on its condition; the section
@@ -63,7 +64,11 @@
   path of the unit for Podman is accepted as decision 70 proposes it, `plugin start`
   returns after the first connect on Podman with no wait, and on Podman it reads the
   image of an instance by its manifest digest and its repository. That record does not
-  mark the part accepted: the commit that marks it accepted follows it.
+  mark the part accepted: the commit that marks it accepted follows it. The section
+  "Acceptance of the S2b part, 2026-11-30" marks the part accepted on that date, with
+  the edits of the section "Edits on acceptance of the S2b part" and the dated notes
+  that it names at decisions 1, 2, 10, 11, 13 and 14. No question that the owner
+  answers of 2026-11-30 left open names a decision of the part.
 - Scope: the S2a part of ADR-047 only, "the pack artifact form and the insert-only rule of
   gate check 8" (`00:781`; `08:1178`; community:438), with every point ADR-060 decision 33
   lists for it.
@@ -194,7 +199,12 @@ gaps:
      the site's `dist.yaml` (`08:401`), so install prints the `dist.yaml` lines of `08:397`
      from it.
    - The image reference of a remote plugin arrives at S2b with the remote runtime
-     (ADR-060 decision 29), as one more layer type under the same `artifactType`.
+     (ADR-060 decision 29), as one more layer type under the same `artifactType`. Note
+     of 2026-11-30, with the acceptance of the S2b part (decision 23): the layer is
+     `image.json`, of the media type `application/vnd.aiops.plugin.image.v1+json`,
+     after the module layer in the order of the table. It holds the descriptor of the
+     plugin image's manifest and names no registry, repository or tag, and its
+     descriptor carries the annotation `aiops.plugin.image.digest`.
    - The SBOM is an SPDX 2.3 document in its JSON form, which `aiopsctl` writes itself
      with the standard library's `encoding/json`: `plugin pack` of a pack runs where
      `aiopsctl` is alone, with no builder image and no container runtime (ADR-060
@@ -230,7 +240,12 @@ gaps:
    install and verify of remote code take a registry spec. Each refuses a local-path
    spec of remote code, names the reason and `plugin push`, and writes nothing;
    `inspect` and `gate --against` read a local path of remote code as they read any
-   other.
+   other. Note of 2026-11-30, with the acceptance of the S2b part (decision 47, the
+   answer to question Q13 of that part): for remote code `index.json` also names the
+   manifest of the plugin image, with `org.opencontainers.image.ref.name` set to
+   `image-` and the 64 hexadecimal digits of its digest, and `plugin push` tags the
+   image so. The rule above stands: exactly one manifest of the `artifactType`
+   `application/vnd.aiops.plugin.v1`.
 
 2. **What each command fetches and verifies.** Every blob is checked against the digest of
    its descriptor before it is used. A command that verifies the signature over the image
@@ -252,6 +267,13 @@ gaps:
      SBOM.
    - `plugin verify` verifies the signature and fetches what install fetches and the
      fixtures (`07:1512`); from S6a an index fetches the fixtures too (community:192).
+   - Note of 2026-11-30, with the acceptance of the S2b part (decision 25): for remote
+     code, `plugin push` copies the image before the artifact, into the same
+     repository; `plugin inspect` prints the image reference from the annotation of
+     the image layer and fetches no blob of the image; `plugin install` also fetches
+     `image.json` and nothing of the image; and `plugin verify` has the container
+     runtime pull the image by the reference that a unit names, only after the
+     signature and the attestation hold.
 
 3. **The content layer and the content digest.**
    - `plugin pack` writes the artifact's `content/` directory as one uncompressed tar in a
@@ -428,7 +450,16 @@ gaps:
     removes such a leftover, and says so, after the checks of decision 7 and before it
     writes. Note of 2026-11-23: `remove` deletes the two directories only after a final
     result that shows the change, or when no process runs the profile, and keeps them
-    where the verdict stays unknown (ADR-062 decision 11).
+    where the verdict stays unknown (ADR-062 decision 11). Note of 2026-11-30, with the
+    acceptance of the S2b part (decisions 35 and 37): for remote code, install writes
+    the files of decision 28 in the same write as the kept files, before the lock and
+    the bundle list change. `disable` and `remove` delete the pin first, before the
+    submission that unloads the proxy. When no profile names the id, `remove` deletes
+    the unit files, the directory of the instance and the line of the endpoint table
+    with the two directories above, under the same note of 2026-11-23, and it stops a
+    unit that still runs before it deletes the unit files. `disable` stops a shared
+    unit when no enabled row of any profile names its plugin, after a result that shows
+    the change.
 
 ### The gate rule
 
@@ -442,7 +473,13 @@ gaps:
     plugin, so the clause denies it: the group is the launcher's (decision 5), and an
     include would mount a file the artifact does not carry. Which other fields such a row
     may set is question Q4. Each entry point that evaluates check 8 (ADR-060 decision 17)
-    evaluates this clause on the bundle it reads.
+    evaluates this clause on the bundle it reads. Note of 2026-11-30, with the
+    acceptance of the S2b part (decision 27): for remote code the clause is narrower.
+    The bundle holds exactly one row, and that row's `plugin` is the artifact's own id;
+    a first-party plugin marked `instantiable` is not open to it. A remote bundle with
+    no row, with a second row or with a row of another plugin is refused by `plugin
+    check` and denied under check 8, and the one gate text gains the three with the
+    commit that builds the clause (`08:506`).
 
 ### The connector template
 
@@ -522,6 +559,13 @@ gaps:
     step: `tenants/` at S4b and `profiles/<p>/compatibility.yaml` at S6b (`08:508`). From
     S6a `plugin-manager` writes the profile files from inside the kernel (`08:369`;
     `03:71`), so the step that builds it changes the mount of the paths it writes.
+    Note of 2026-11-30, with the acceptance of the S2b part (decisions 28 and 60). At
+    S2b the rows of remote code join the table: `sidecars.json`,
+    `remote/units/<plugin id>/`, `remote/kernel/`, `remote/pins/` and
+    `remote/instances/<plugin id>/`, with the writers of the table of decision 28,
+    among them `plugin start`, `plugin enable` and `plugin renew-kernel`, which ADR-041
+    and the S2b part of ADR-061 add. The kernel mounts each read-only and still writes
+    nothing outside `run/`.
 
 14. **Ownership.** One user of the host, the site user, owns the home and everything in
     it. `aiopsctl` creates the home and `run/` with mode 0700, writes each file with mode
@@ -570,7 +614,12 @@ gaps:
     instances are containers of one runtime (ADR-063 decision 27). `plugin start` and
     the systemd unit for Podman refuse rootful Podman by name. For the kernel container
     of a site with no remote code, rootful Podman with the user of the home qualifies
-    as written.
+    as written. Note of 2026-11-30, with the acceptance of the S2b part (decision 30):
+    `aiopsctl` creates `remote/`, `remote/instances/` and `remote/instances/<owner>/`
+    with mode 0700. Install of remote code, `plugin start` and `plugin renew-kernel`
+    read the owner and the mode of the home and of those three, refuse one that the
+    site user does not own, and set one of another mode to 0700 and say so, as this
+    decision has `run/` set.
 
 15. **The container form.** A `kernel` container gets the home bound at the same path it
     has on the host, read-only; `run/` bound over it at the same path, read-write; the
@@ -908,12 +957,13 @@ edited for this point.
 
 ## S2b part: the artifact of remote code, its rows of the home and its network
 
-- Status: **proposed; answers recorded 2026-11-27, twice on 2026-11-28, on 2026-11-29
-  and on 2026-11-30, the runs of decision 39 recorded 2026-11-27, all ten rows holding,
-  the runs after the answers recorded 2026-11-28, the run of decision 59 on Podman
-  recorded 2026-11-28, and the runs on Podman after the answers recorded 2026-11-29;
-  questions Q8 to Q34 of the part and of its addition on the definition `sidecars` are
-  answered, and the part waits for the commit that marks it accepted.** This part is
+- Status: **accepted 2026-11-30 by the project owner. Answers recorded 2026-11-27,
+  twice on 2026-11-28, on 2026-11-29 and on 2026-11-30, the runs of decision 39
+  recorded 2026-11-27, all ten rows holding, the runs after the answers recorded
+  2026-11-28, the run of decision 59 on Podman recorded 2026-11-28, and the runs on
+  Podman after the answers recorded 2026-11-29; questions Q8 to Q34 of the part and of
+  its addition on the definition `sidecars` are answered, and the section "Acceptance
+  of the S2b part, 2026-11-30" marks the part accepted.** This part is
   an addition to ADR-047, written as ADR-063 decision 2 has the S2b parts of accepted
   ADRs written, and it is accepted before the code it governs merges into `main`. The
   owner answered the seven questions, Q8 to Q14, on 2026-11-27, each with its
@@ -980,8 +1030,10 @@ edited for this point.
   section had withdrawn it; the section "Owner answers of 2026-11-30" records the
   answers as decisions 71 to 73. With them no question of the part and no value of it
   waits for the owner, and the commit that marks the part accepted follows that record.
-  Decisions 1 to 22 stand as accepted; where a decision of this part adds to one of
-  them, it names it.
+  The section "Acceptance of the S2b part, 2026-11-30" at the end of this part marks
+  the part accepted on that date and makes the edits of the section "Edits on
+  acceptance of the S2b part". Decisions 1 to 22 stand as accepted; where a decision of
+  this part adds to one of them, it names it.
   - No behaviour of a container runtime was run for the proposal of this part, and the
     project pins no container runtime yet. Decision 39 lists what was read, at which
     version, and what a run has to show; question Q14 asks whether the part is accepted
@@ -1002,7 +1054,8 @@ edited for this point.
     `remote/units/<plugin id>/` (decision 70). Note of 2026-11-29, after the runs of
     that date: the owner has not accepted that value, and it is question Q32. Note of
     2026-11-30, the owner answers of that date: the owner accepted that value as
-    proposed (decision 71).
+    proposed (decision 71). Note of 2026-11-30, with the acceptance of the part on that
+    date: the values of this list are accepted with the part.
 - Scope: what ADR-063 decision 34 lists for this part, with what its decisions 25 and 27
   leave to it: the layer and media type of the image reference; the image and its digest
   (ADR-063 decision 61); the SBOM of remote code; the one row of a remote bundle (ADR-063
@@ -1972,6 +2025,11 @@ decision 15 is made by the note of that date there. `08:1293` gains, with the ed
 above, that install renders a second systemd unit, for the rootless Podman of the site
 user, which root copies as the other, and that on Podman root turns lingering on for
 the site user beside `systemctl enable --now`.
+
+Note of 2026-11-30, with the acceptance of the part on that date: the section "Acceptance
+of the S2b part, 2026-11-30" makes the edits above, `08:1293` with the second unit and
+the step of lingering as the note of 2026-11-29 has them, and names where each lies in
+its file now. The item on `08:506` below stays left.
 
 Left to the commit that builds the clause in the one gate text (ADR-060 decision 16):
 `08:506` says that the bundle of a remote artifact is denied when it holds no row, when
@@ -5000,6 +5058,121 @@ Left, each named:
   answers of 2026-11-29" and of this section ask of the S2b part of ADR-061, each in its
   own text, and what ADR-041 leaves before the proxy merges, as the note of 2026-11-29
   after the list "Left" of that section names it;
+- not run: the unit for Podman under the service manager and a reboot with lingering on
+  (row R23-NOTRUN). The systemd job of ADR-063 decision 50 proves the unit for Podman on
+  what is built.
+
+Note of 2026-11-30, with the acceptance of the part on that date: the first item is made
+by the section "Acceptance of the S2b part, 2026-11-30". The others are still left, and
+that section names them again.
+
+### Acceptance of the S2b part, 2026-11-30
+
+Note of 2026-11-30. By decision 59 the commit that follows the record of the run of
+decision 59 marks the part accepted or brings the point back to the owner. The owner
+answered the three points that the run brought back on 2026-11-29 (decisions 68 to 70),
+and on 2026-11-30 the three questions that the runs of 2026-11-29 raised, Q32 to Q34
+(decisions 71 to 73). The path of the unit for Podman, the one value of the part that
+the owner had not accepted, is accepted as decision 70 proposes it (decision 71). No
+question of the part or of its addition on the definition `sidecars`, and no value that
+the head of the part lists, waits for the owner.
+
+In the same set the owner answered questions Q26 to Q30 of the S2b part of ADR-061 and
+point 10.5 (d) of the licence record, each recorded in its own text. The record of those
+answers in ADR-061 puts two points to the owner: question Q31 of that part, on the error
+and the words by which `Suite` reports a binary that does not fit the image and a run
+that did not happen (ADR-061 decisions 81 and 84), and where the answer to point 10.5
+(d) is written, since section 10 of the licence record stands on the branch
+`s2b/integration` and not in this tree. Neither names a decision or a value of this
+part, so neither holds the acceptance. The points that this part leaves before `plugin
+start`, install of remote code or `Verify` of remote code merges are due before that
+code and not before the acceptance, as the sections "Owner answers of 2026-11-29" and
+"Owner answers of 2026-11-30" say.
+
+**The part is accepted on 2026-11-30**, with decisions 23 to 73 as they stand with their
+notes, the addition on the definition `sidecars` among them, and with the values that
+the head of the part lists. It is accepted before the code that it governs merges into
+`main`, as ADR-063 decision 2 has it. Each piece of that code still merges only once
+every other text that governs it is accepted, and the points left below are due before
+the code that each names.
+
+**Edits made with this record.** In this file: the status of the part, at the head of
+the file and at the head of the part, with a note at its list of proposed values; dated
+notes at decision 1 (the layer of decision 23, and decision 47 for question Q13),
+decision 2 (decision 25), decision 10 (decisions 35 and 37), decision 11 (decision 27),
+decision 13 (the rows of decision 28, with the writers that decision 60 takes from
+ADR-041 and from the S2b part of ADR-061) and decision 14 (the closed directories of
+decision 30); notes after the lists of the sections "Edits on acceptance of the S2b
+part" and "Owner answers of 2026-11-30"; and this section. Made before: the item on
+decision 15, by its note of 2026-11-29 (decision 69); the answer to question Q9 at
+decision 14, by its note of 2026-11-27 (decision 43); and the writers in the table of
+decision 28, by decision 60 and by the notes of 2026-11-29 and 2026-11-30 in its row of
+`remote/units/<plugin id>/`.
+
+Elsewhere, the lines that the section "Edits on acceptance of the S2b part" cites at
+`bbfd839`, each at its line in the tree of this record:
+
+- `07:1850`, the row `Artifact`, now `07:1855`, and `08:393`, at the same line: the
+  image digest of remote code is in the layer `image.json` and the image in the
+  artifact's own repository (decisions 23 and 25), and the one row of remote code is a
+  row of the artifact's own plugin (decision 27);
+- `07:1865`, now `07:1870`: for remote code `plugin inspect` prints the image reference
+  from the artifact's manifest (decision 25);
+- `07:1854`, the row `Unit`, now `07:1859`, and `08:1293` and `02:313`, both at the same
+  line: the fragment and the units under `remote/units/<plugin id>/` of the home, the
+  table `sidecars.json`, root's copy of the systemd unit out of the home and the enable
+  of the copy, and on the systemd target `aiopsctl plugin start <id>`, which attaches
+  the kernel container after `systemctl enable --now` (decisions 28, 29 and 31).
+  `08:1293` also gains the second unit, for the rootless Podman of the site user, at
+  `podman/<unit name>.service` and copied as `<unit name>.service`, and lingering, which
+  root turns on for the site user on Podman (decisions 70 and 71, and the note of
+  2026-11-29 after the list of the section "Edits on acceptance of the S2b part");
+- `08:432` (profile files) and `02:316` (composition source), both at the same line: the
+  units, the endpoint table and the credential directories are files of the home
+  (decision 28);
+- `08:1181`, the row of ADR-047 in the ADR table of `08` §3: the S2b part, accepted
+  2026-11-30.
+
+Lines that state where this ADR stands, kept in agreement with its status: its row in
+`00` §9, `00:785`, which gains the S2b part and its date; `03:633`;
+`docs/design/community-first-2026-11.md:439`, now line 440, marked as amended; and the
+plugin record, whose sections on publishing and on the start of a remote instance in §11
+restate `08:393` and `08:1293` and are edited with them, marked as amended, and whose
+list of amendments at its head gains a sentence on this acceptance. In ADR-041 and in
+the S2b part of ADR-061, which wait for this acceptance, a dated note each.
+
+Not edited:
+
+- `08:506`, which stays with the commit that builds the clause in the one gate text
+  (ADR-060 decision 16), as the section "Edits on acceptance of the S2b part" says;
+- `00` beyond its row in §9: this part changes no decision of `00`. The catalogue rows
+  of `sidecars` in `00:219` and in plugin record §5 state `Endpoint(name)` alone;
+  ADR-041 leaves them to this part (the list "Not that commit's" of its section of
+  acceptance), and the section "Edits on acceptance of the S2b part" does not name them;
+- the decisions of the part, which keep their words with their notes, and the sections
+  of runs, which stand as records of what was run. The lines of ADR-041, ADR-061 and
+  ADR-063 that cite this part as proposed are dated text and stand as of their dates.
+
+Left, each named, none of which holds the acceptance:
+
+- the code of `Unit` that reads the image on Podman as decision 73 says, before `plugin
+  start` merges;
+- the name of the network of the kernel container on Podman and the words of the
+  operator's step, by a dated note before `plugin start` merges (decision 69);
+- how the fake and the factory of the suite of `sidecars` ask for the check again, with
+  the minor of `launch` that adds the key of ADR-041 decision 49 (decision 67);
+- the points that decision 56 lists as not fixed, with how the write of the labels is
+  made safe against a run that is cut off, by a dated note before install of remote code
+  and `plugin start` merge. The detection of SELinux of ADR-061 decision 83 follows that
+  note, and `Verify` of remote code waits for it;
+- what the lists "What this record asks of the other texts" of the sections "Owner
+  answers of 2026-11-29" and "Owner answers of 2026-11-30" ask of the S2b part of
+  ADR-061, at its decisions 45, 47, 48 and 76, each by a dated note there before the
+  code that it governs merges; and what ADR-041 leaves before the proxy merges, as the
+  note of 2026-11-29 after the list "Left" of the section "Owner answers of 2026-11-29"
+  names it;
+- `08:506`, and the catalogue rows of `sidecars` in `00:219` and plugin record §5, each
+  by a commit that names its lines;
 - not run: the unit for Podman under the service manager and a reboot with lingering on
   (row R23-NOTRUN). The systemd job of ADR-063 decision 50 proves the unit for Podman on
   what is built.

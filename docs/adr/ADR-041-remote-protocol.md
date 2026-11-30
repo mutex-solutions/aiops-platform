@@ -3708,3 +3708,11 @@ Note of 2026-11-29: open item O11 of the community record §9, the instance iden
 remote plugin on a single-tenant self-host, is the point of item 25 of `02` §6, and the
 edits of the list above did not name it. It is closed with the same date and marked as
 amended, as `docs/design/community-first-2026-11.md:164` is.
+
+Note of 2026-11-30, with the acceptance of the S2b part of ADR-047 on that date (its
+section "Acceptance of the S2b part, 2026-11-30"): the code that this ADR blocked no
+longer waits for that part, which the paragraph "The ADR is accepted on 2026-11-29"
+above names among the texts that govern it. Of the list "Not that commit's" above, the
+catalogue rows of `sidecars` in `00:219` and plugin record §5 were left to that part;
+its edits on acceptance do not name them, and they are still left. The items of the list
+"Left" above are still left.

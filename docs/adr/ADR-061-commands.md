@@ -1743,6 +1743,19 @@ otherwise, the decision here holds.
   the dated notes at decisions 45, 47, 48 and 76 that the answers of 2026-11-29 and of
   this set on the S2b part of ADR-047 ask for, each before the code that it governs
   merges. The status line of the part is not edited (decision 69).
+  Note of 2026-11-30, with the acceptance of the S2b part of ADR-047 on that date (its
+  section "Acceptance of the S2b part, 2026-11-30"): that part is accepted, so the wait
+  of decision 69 on it is met, as the note of 2026-11-29 above has it met for ADR-041.
+  The code of each point that decision 59 takes from that part no longer waits for its
+  acceptance, and each row of decision 59 that the part owns is read against its
+  accepted text by a dated note here before the code of that point merges. The sentences
+  of the notes above that call that part proposed, or have it wait on its question Q32,
+  are dated text and stand as of their dates. One question of this part is open, Q31 of
+  the section "Owner answers of 2026-11-30", and `Verify` of remote code waits for its
+  answer and for the dated note due at ADR-047 decision 56 (decision 83). Still left in
+  this part: the dated notes at decisions 45, 47, 48 and 76 that the answers of
+  2026-11-29 and of 2026-11-30 on the S2b part of ADR-047 ask for, each before the code
+  that it governs merges. The status line of the part is not edited (decision 69).
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
