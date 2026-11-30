@@ -30,10 +30,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -62,7 +64,12 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(context.Background(), flag.Arg(0), *write); err != nil {
+	// An interrupt or a SIGTERM cancels the run, which ends the fetch, the build and the
+	// compiler, so that run removes its temporary directory before the process exits.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, flag.Arg(0), *write)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "adaptergen:", err)
 		os.Exit(1)
 	}

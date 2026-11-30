@@ -367,20 +367,31 @@ func snake(s string) string {
 	return b.String()
 }
 
-// camel is the Go name that protoc-gen-go gives the field of a snake-case name: run_id
-// is RunId, and result_1 is Result_1.
+// camel is the Go name that protoc-gen-go gives the field of a snake-case name, by its
+// rule for a name with no dot: an underscore before a lower-case letter is dropped, and
+// that letter, a first letter and a letter after a digit start a word in upper case. So
+// run_id is RunId, result_1 is Result_1 and ipv4addr is Ipv4Addr.
 func camel(s string) string {
-	var b strings.Builder
-	for i, part := range strings.Split(s, "_") {
-		if i > 0 && (part == "" || part[0] < 'a' || part[0] > 'z') {
-			b.WriteByte('_')
+	lower := func(i int) bool { return i < len(s) && 'a' <= s[i] && s[i] <= 'z' }
+	var b []byte
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '_' && i == 0:
+			b = append(b, 'X')
+		case c == '_' && lower(i+1):
+		case '0' <= c && c <= '9':
+			b = append(b, c)
+		default:
+			if lower(i) {
+				c -= 'a' - 'A'
+			}
+			b = append(b, c)
+			for ; lower(i + 1); i++ {
+				b = append(b, s[i+1])
+			}
 		}
-		if part != "" && part[0] >= 'a' && part[0] <= 'z' {
-			part = string(part[0]-'a'+'A') + part[1:]
-		}
-		b.WriteString(part)
 	}
-	return b.String()
+	return string(b)
 }
 
 // write is the source of the adapter, before gofmt.
