@@ -3,15 +3,16 @@
 // Package kernelside is the kernel side of the remote protocol (ADR-063 decision 9), in
 // the directory that the addition of 2026-11-30 under ADR-041 decision 35 names. Its seam,
 // Over, and the TLS dial of group 2, Dial, take its construction data, Timings.
-//
-// This commit states Timings in its test: Resolve is a stub.
 package kernelside
 
 import "time"
 
 // Timings is the construction data of the kernel side (ADR-041 decision 16, its last
 // bullet): the values of the table of decision 16 that the ADR gives and those of
-// decision 18, in one value whose zero value is the values written there.
+// decision 18, in one value whose zero value is the values written there, since a field
+// left zero takes its written value (Resolve). The proxy of a release passes the zero
+// value; the proxy of the test distribution and the tests pass shorter values. No file,
+// row config or key sets them.
 type Timings struct {
 	// Decision 16.
 	Handshake    time.Duration // the dial, the TLS handshake, Hello, Open, Identify and the gate's verdict
@@ -33,4 +34,26 @@ type Timings struct {
 }
 
 // Resolve returns t with each zero field set to the value that ADR-041 writes.
-func (t Timings) Resolve() Timings { return t }
+func (t Timings) Resolve() Timings {
+	for _, f := range []struct {
+		v *time.Duration
+		d time.Duration
+	}{
+		{&t.Handshake, 2 * time.Second}, {&t.UpdateConfig, 2 * time.Second}, {&t.Ping, 10 * time.Second},
+		{&t.Pong, 5 * time.Second}, {&t.Deactivate, 2 * time.Second},
+		{&t.Budget, 30 * time.Second}, {&t.FirstWait, 250 * time.Millisecond}, {&t.LastWait, 5 * time.Second},
+		{&t.Held, 60 * time.Second}, {&t.LossWindow, 10 * time.Minute},
+		{&t.FirstOffer, 5 * time.Second}, {&t.LastOffer, 60 * time.Second}, {&t.OfferReset, 60 * time.Second},
+	} {
+		if *f.v == 0 {
+			*f.v = f.d
+		}
+	}
+	if t.Jitter == 0 {
+		t.Jitter = 0.2
+	}
+	if t.Losses == 0 {
+		t.Losses = 8
+	}
+	return t
+}
