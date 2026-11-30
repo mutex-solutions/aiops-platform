@@ -214,10 +214,6 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || isHost(imp) || third || tk) {
 			add("sdk/remotehost imports the standard library, sdk/kernel, sdk/def, sdk/remote, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
 		}
-	case hasPath(rel, "cmd"), hasPath(rel, "internal"):
-		if isRemote(imp) || isHost(imp) {
-			add("a package under cmd/ or internal/ imports neither sdk/remote nor sdk/remotehost, tests included", docInProc)
-		}
 	case hasPath(rel, "boot"):
 		if !(std || isKernel(imp) || isDef(imp, bootDefs...) || third || tk) {
 			add("boot imports the standard library, sdk/kernel, sdk/def/{launch,loader,composition} and the upstream modules the register lists it for only; nothing from plugins, loader, cmd, test, dist", docBoot)
@@ -237,6 +233,13 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || tk) {
 			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
+		}
+	default:
+		// Every package outside the two remote modules is in-process code: cmd/,
+		// internal/, test/, tools/, dist/, templates/, the root package and the SDK
+		// packages that have no row of their own (ADR-054 decision 57).
+		if isRemote(imp) || isHost(imp) {
+			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included", docInProc)
 		}
 	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {
@@ -362,8 +365,9 @@ func GoListDeps(root, pkg string) ([]string, error) {
 // upstream register, to every Go file under root; the fake rule, the toolbox rule and
 // the rule of the module zip to the dependency closure of the server binary cmd/aiops;
 // and the link guard of ADR-060 decision 28,
-// no package under test/ or examples/, to the closures of cmd/aiops and cmd/aiopsctl,
-// each where the command exists.
+// no package under test/ or examples/, and the guard of ADR-044 decision 37, no package of
+// sdk/remotehost, to the closures of cmd/aiops and cmd/aiopsctl, each where the command
+// exists.
 func Imports(root string, reg []Upstream, list ListDeps) error {
 	bad, err := boundary(root, []string{"."}, reg)
 	if err != nil {
@@ -388,6 +392,9 @@ func Imports(root string, reg []Upstream, list ListDeps) error {
 			}
 			if bin == "aiops" && isModuleZip(d) {
 				bad = append(bad, fmt.Sprintf("cmd/aiops: dependency closure contains %s: no package of golang.org/x/mod in a server binary but semver and sumdb/note, which sigstore-go links; the module zip is the toolbox's (%s)", d, docModZip))
+			}
+			if isHost(d) {
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package of sdk/remotehost in cmd/aiops or cmd/aiopsctl (%s; ADR-044 decision 37)", bin, d, docInProc))
 			}
 			if hasPath(d, modPath+"/test") || hasPath(d, modPath+"/examples") {
 				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl (%s)", bin, d, docLink))

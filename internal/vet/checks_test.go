@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -188,35 +186,18 @@ func TestImports(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			inProcess.Run(t, tc.name, func(t testing.TB) {
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
-}
-
-// inProcess marks the cases of TestImports that U2 passes once it refuses the two remote
-// modules in every package outside them, as expected to fail until then (ADR-063
-// decision 29).
-var inProcess = expectfail.Set{
-	"test plugin remotehost": "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"test kernel side":       "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"tools test remotehost":  "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"dist remote":            "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"templates remotehost":   "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"root package remote":    "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"sdk/gate remotehost":    "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"sdk/entity test remote": "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
-	"sdk/testkit remotehost": "U2 refuses the remote modules only in the rows that it lists (ADR-054 decision 57)",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {
@@ -365,16 +346,14 @@ func TestImportsServerClosureLinksNoRemoteHost(t *testing.T) {
 	closure := func(deps map[string][]string) ListDeps {
 		return func(_, pkg string) ([]string, error) { return deps[pkg], nil }
 	}
-	expectfail.Run(t, "no closure rule holds sdk/remotehost out of the two binaries (ADR-044 decision 37)", func(t testing.TB) {
-		for _, bin := range []string{"aiops", "aiopsctl"} {
-			for _, leak := range []string{mp + "/sdk/remotehost", mp + "/sdk/remotehost/internal/x"} {
-				err := Imports(d, testRegister, closure(map[string][]string{"./cmd/" + bin: {"fmt", leak}}))
-				if err == nil || !strings.Contains(err.Error(), "cmd/"+bin+": dependency closure contains "+leak+": no package of sdk/remotehost") {
-					t.Errorf("%s links %s: %v", bin, leak, err)
-				}
+	for _, bin := range []string{"aiops", "aiopsctl"} {
+		for _, leak := range []string{mp + "/sdk/remotehost", mp + "/sdk/remotehost/internal/x"} {
+			err := Imports(d, testRegister, closure(map[string][]string{"./cmd/" + bin: {"fmt", leak}}))
+			if err == nil || !strings.Contains(err.Error(), "cmd/"+bin+": dependency closure contains "+leak+": no package of sdk/remotehost") {
+				t.Errorf("%s links %s: %v", bin, leak, err)
 			}
 		}
-	})
+	}
 	if err := Imports(d, testRegister, closure(map[string][]string{"./cmd/aiops": {mp + "/sdk/remotehostx"}})); err != nil {
 		t.Errorf("a look-alike path: %v", err)
 	}
