@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func imp(paths ...string) string {
@@ -230,5 +232,37 @@ func TestRunNewCommands(t *testing.T) {
 	}
 	if _, err := os.Stat(d); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// U2 over the real register for the wire of the remote protocol (ADR-054 decisions 27
+// and 44): the two remote modules and the adapter generator import gRPC and Protocol
+// Buffers, which the entries grpc-go and protobuf-go list them for, and a plugin that
+// imports gRPC is refused with the entry named.
+func TestRemoteWireImports(t *testing.T) {
+	marks := expectfail.Set{
+		"the remote modules and the generator import both": "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 27)",
+		"a plugin that imports gRPC":                       "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 27)",
+	}
+	reg := filepath.Join("..", "upstream-components.yaml")
+	for _, tc := range []struct {
+		name, file, src, want string
+	}{
+		{"the remote modules and the generator import both", "sdk/remote/x/x.go", imp("google.golang.org/grpc", "google.golang.org/protobuf/proto"), ""},
+		{"the remote modules and the generator import both", "sdk/remotehost/x.go", imp("google.golang.org/grpc/codes", "google.golang.org/protobuf/proto"), ""},
+		{"the remote modules and the generator import both", "tools/adaptergen/main.go", imp("google.golang.org/protobuf/types/descriptorpb"), ""},
+		{"a plugin that imports gRPC", "plugins/x/plugin.go", imp("google.golang.org/grpc"),
+			"plugins/x/plugin.go:4: imports google.golang.org/grpc: U2: imported outside the plugins and importers of its register entry grpc-go"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			marks.Run(t, tc.name, func(t testing.TB) {
+				d := t.TempDir()
+				write(t, d, tc.file, tc.src)
+				err := run([]string{"imports", d, reg})
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+					t.Errorf("err %v, want %q", err, tc.want)
+				}
+			})
+		})
 	}
 }
