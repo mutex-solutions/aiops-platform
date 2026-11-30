@@ -1657,7 +1657,13 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       at another version than the entry names, and the text names the version of the
       entry. A site's build with `--allow-bump google.golang.org/grpc` and a build list
       that raises it fails on "a global codec" with that text. A server graph that
-      imports `encoding/gzip` fails on "a global codec".
+      imports `encoding/gzip` fails on "a global codec". Note of 2026-11-30 (the owner
+      answers of 2026-11-30 on group 1, answer 14): the last case passes on its base.
+      The table of decision 11 already holds
+      `google.golang.org/grpc/encoding.RegisterCompressor` as "a global codec"
+      (`initscan.go:37`), so a server graph that imports the package fails on that text
+      today. The case lands unmarked, as a guard of the list below; the two cases before
+      it fail on their base and stand as written.
 
     The guards below pass on their base and must keep passing:
     - no package of `sdk/remotehost` is in the graph of the server, of `aiopsctl` or of
