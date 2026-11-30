@@ -584,8 +584,10 @@ func TestFullQueueRefusesSubmit(t *testing.T) {
 	if _, err := w.svc.Submit(t.Context(), def.Op{}); !errors.Is(err, def.ErrQueueFull) {
 		t.Fatalf("Submit on a full queue = %v, want ErrQueueFull", err)
 	}
-	close(g.release)
+	// The worker read ComposeFn before it entered the gate, so the swap is ordered before
+	// every later read once it precedes the release.
 	w.l.ComposeFn = func(context.Context) (launch.Composition, error) { return launch.Composition{}, nil }
+	close(g.release)
 	for _, id := range append([]def.ID{first}, queued...) {
 		if _, err := w.svc.Await(t.Context(), id); err != nil {
 			t.Fatal(err)
