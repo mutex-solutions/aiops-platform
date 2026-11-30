@@ -15,6 +15,7 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The site's dist.yaml has four fields (08:401): release by digest, the plugin modules,
@@ -54,7 +55,7 @@ func TestReadSite(t *testing.T) {
 
 // Strict versions (ADR-044 decisions 10 and 20): a pinned module raised by the build
 // fails unless --allow-bump names it, and passes with it, printed with the module that
-// requires it; the SDK modules and the root module fail with or without the flag, at
+// requires it; the five SDK modules and the root module fail with or without the flag, at
 // the release version whatever the pins hold of them; a raise from v0 to v1, or across
 // +incompatible, fails with it; a flag that names an unchanged module fails. A pin of
 // a go.mod alone names no selected version, so a module the build list holds above it
@@ -91,6 +92,23 @@ func TestStrictVersions(t *testing.T) {
 		if _, _, err := strict(release, c.list, c.allow, graph); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v with %v: %v, want %q", c.list, c.allow, err, c.want)
 		}
+	}
+	// From S2b the two remote modules are release modules too, held at the release
+	// version with or without the flag (ADR-044 decisions 20 and 28).
+	marks := expectfail.Set{
+		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
+		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
+	}
+	for _, m := range []string{"sdk/remote", "sdk/remotehost"} {
+		marks.Run(t, m, func(t testing.TB) {
+			for _, allow := range [][]string{nil, {rootModule + "/" + m}} {
+				_, _, err := strict(release, map[string]string{rootModule + "/" + m: "v0.4.0"}, allow, graph)
+				if err == nil || !strings.Contains(err.Error(), rootModule+"/"+m+", pinned by the release at v0.3.0, is v0.4.0 in this build") ||
+					!strings.Contains(err.Error(), "which --allow-bump never names") {
+					t.Errorf("a raise of %s with %v: %v", m, allow, err)
+				}
+			}
+		})
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 )
 
@@ -145,11 +146,11 @@ func TestManifestOfASite(t *testing.T) {
 }
 
 // The owner check runs on what the manifest records (ADR-060 decision 22; 08:402): a
-// package of a module outside the release that holds a plugin.yaml under aiops/ or
-// contrib/ is refused wherever it lies, under testdata/ too, which go builds once a
-// package imports it; and two packages that declare one id are refused, not one entry
-// kept. A server graph that links a package under testdata/, a fake package or a
-// package of sdk/testkit is refused too (ADR-060 decision 31).
+// package that holds a plugin.yaml under aiops/ or contrib/ is refused wherever it lies,
+// under testdata/ too, which go builds once a package imports it, unless its module is
+// one of the six that the release pipeline builds; and two packages that declare one id
+// are refused, not one entry kept. A server graph that links a package under testdata/,
+// a fake package or a package of sdk/testkit is refused too (ADR-060 decision 31).
 func TestManifestOwners(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "plugins", "clock", "plugin.yaml"))
 	if err != nil {
@@ -170,6 +171,26 @@ func TestManifestOwners(t *testing.T) {
 	if _, err := (Manifest{Graph: []Package{{ImportPath: third.Path, Dir: third.Dir, Module: third}}, Licences: map[string]string{third.Path: "Apache-2.0"}}).Write(); err == nil ||
 		!strings.Contains(err.Error(), "example.test/third declares the id contrib/clock: the owner contrib is reserved") {
 		t.Errorf("a contrib/ id outside the release: %v", err)
+	}
+	// The owners are reserved to the six modules that the release pipeline builds, the two
+	// remote modules among them from S2b; a module of the repository's path outside the
+	// six is refused, as before (ADR-044 decisions 28 and 37, its guards).
+	marks := expectfail.Set{
+		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
+		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
+	}
+	for _, m := range []string{"sdk/remote", "sdk/remotehost"} {
+		own := Module{Path: rootModule + "/" + m, Version: "v0.3.0", Sum: h1(m), Dir: moduleDir(t, map[string]string{"x/x.go": "package x\n", "x/plugin.yaml": string(src)})}
+		marks.Run(t, m, func(t testing.TB) {
+			if _, err := (Manifest{Graph: []Package{pkg(own, "x")}, Licences: map[string]string{own.Path: "Apache-2.0"}}).Write(); err != nil {
+				t.Errorf("the id aiops/clock in a package of %s: %v", own.Path, err)
+			}
+		})
+	}
+	outside := Module{Path: rootModule + "/examples/remote", Version: "v0.3.0", Sum: h1("outside"), Dir: moduleDir(t, map[string]string{"plugin.go": "package remote\n", "plugin.yaml": string(src)})}
+	if _, err := (Manifest{Graph: []Package{{ImportPath: outside.Path, Dir: outside.Dir, Module: outside}}, Licences: map[string]string{outside.Path: "Apache-2.0"}}).Write(); err == nil ||
+		!strings.Contains(err.Error(), outside.Path+" declares the id aiops/clock: the owner aiops is reserved") {
+		t.Errorf("an aiops/ id in a module of the repository's path outside the six: %v", err)
 	}
 	if _, err := (Manifest{Graph: []Package{root, {ImportPath: other.Path, Dir: other.Dir, Module: other}}, Licences: licences}).Write(); err == nil ||
 		!strings.Contains(err.Error(), "acme/clock is declared by example.test/sneak and by example.test/other") {

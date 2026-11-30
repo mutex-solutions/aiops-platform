@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -114,6 +116,40 @@ func TestBasePasses(t *testing.T) {
 	in.bakes = []baked{{Definition: "dist/builder/image.yaml", Entry: "tool", Version: "v8.0.0"}}
 	if got := run(t, ship, in); len(got) != 0 {
 		t.Fatalf("U7 failed a baked-in tool with its ship entry:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// U7 reads the module graph of each Go module of the repository (ADR-054 decision 28):
+// the six that a release serves, the two remote modules among them from S2b (ADR-044
+// decision 28), and the directory of every go.mod of the tree outside testdata/.
+func TestModulesOfTheRepository(t *testing.T) {
+	root := filepath.Join("..", "..")
+	marks := expectfail.Set{
+		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
+		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
+	}
+	for _, dir := range []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost"} {
+		marks.Run(t, dir, func(t testing.TB) {
+			if _, err := os.Stat(filepath.Join(root, dir, "go.mod")); err != nil || !slices.Contains(modules, dir) {
+				t.Errorf("U7 reads no module graph of %s: %v", dir, err)
+			}
+		})
+	}
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata"):
+			return filepath.SkipDir
+		case d.Name() == "go.mod":
+			if dir, _ := filepath.Rel(root, filepath.Dir(p)); !slices.Contains(modules, filepath.ToSlash(dir)) {
+				t.Errorf("U7 reads no module graph of %s, which holds a go.mod", dir)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
