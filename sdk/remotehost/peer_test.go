@@ -168,11 +168,15 @@ type started struct {
 	done chan error
 }
 
-// start opens the listener of h with getenv and runs h on it until the test ends.
+// start opens the listener of h with getenv and runs h on it until the test ends. A host
+// given no manifest runs with the manifest of the tests.
 func start(t testing.TB, h *host, getenv func(string) string) *started {
 	t.Helper()
 	s := &started{h: h, log: &logs{}, done: make(chan error, 1)}
 	h.log = s.log.logger()
+	if h.manifest == nil {
+		h.manifest = manifest
+	}
 	lis, creds, err := h.listen(getenv)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
