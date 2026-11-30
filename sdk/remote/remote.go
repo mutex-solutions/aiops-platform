@@ -183,9 +183,10 @@ type Adapter interface {
 	// one activation, with a value whose registrations and callbacks go through s.
 	Provide(c *kernel.Context, s Session) error
 	// Serve registers the service of the definition on r. A handler finds the target of
-	// the registration that the metadata of its call names with target, whose error it
-	// returns as it is.
-	Serve(r grpc.ServiceRegistrar, target func(context.Context) (any, error))
+	// the registration of its definition that the metadata of its call names with target,
+	// whose error it returns as it is, and returns the error of the target as it is too:
+	// sdk/remotehost turns it into its status (StatusOf) and a panic into INTERNAL.
+	Serve(r grpc.ServiceRegistrar, target func(ctx context.Context, definition string) (any, error))
 }
 
 // Session is what sdk/remotehost gives an adapter for one activation.
@@ -200,7 +201,22 @@ type Session interface {
 	// deadline of ctx, and returns the payload of the Result that answers it, or the error
 	// that its status reads as.
 	Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error)
+	// Names lists, sorted, the names of the contributions of definition that the
+	// activation holds: those registered and not yet disposed.
+	Names(definition string) []string
 }
+
+// Invoker is the call path of the kernel side (ADR-063 decision 9), through which the
+// kernel half of a generated adapter calls the service of its definition: a unary call
+// of method, its full name, for the registration effect of the activation.
+type Invoker interface {
+	Invoke(ctx context.Context, effect uint64, method string, in, out any) error
+}
+
+// ErrNotOffered is what a dispatch method of the registry of a contrib definition
+// answers in a plugin process, where it makes no call (ADR-041 decision 35, addition of
+// 2026-11-30, answer 11).
+var ErrNotOffered = errors.New("not offered to a remote plugin")
 
 // Registration is what a Register carries besides the activation and the effect id (ADR-041
 // decision 8), and the label of its effect.

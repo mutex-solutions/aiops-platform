@@ -69,10 +69,10 @@ type definition string
 var definitionKeys = map[definition]kernel.AnyKey{
 	"echoers@0.2": kernel.NewKey[int]("remotehost.echoers", 0), "stampers@0.2": kernel.NewKey[int]("remotehost.stampers", 0)}
 
-func (d definition) Definition() string                                            { return string(d) }
-func (d definition) Key() kernel.AnyKey                                            { return definitionKeys[d] }
-func (definition) Provide(*kernel.Context, remote.Session) error                   { return errors.New("not mounted") }
-func (definition) Serve(grpc.ServiceRegistrar, func(context.Context) (any, error)) {}
+func (d definition) Definition() string                                                    { return string(d) }
+func (d definition) Key() kernel.AnyKey                                                    { return definitionKeys[d] }
+func (definition) Provide(*kernel.Context, remote.Session) error                           { return errors.New("not mounted") }
+func (definition) Serve(grpc.ServiceRegistrar, func(context.Context, string) (any, error)) {}
 
 // actID is the activation id that the scripted kernel opens its session with.
 var actID = &remotev0.ActivationId{Replica: bytes.Repeat([]byte{7}, 16), Epoch: 1}

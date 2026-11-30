@@ -121,6 +121,11 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 	return res.GetPayload(), nil
 }
 
+// Names lists, sorted, the names of the contributions of definition that the activation
+// holds, which the registry of a contrib definition answers Inventory with in a plugin
+// process (ADR-041 decision 35, addition of 2026-11-30, answer 11). It is a stub.
+func (a *activation) Names(definition string) []string { return nil }
+
 // inactive is the error of a registration or a callback of an activation that is not
 // ACTIVE on the wire, with the reason of decision 9.
 func inactive(reason string) error {
@@ -178,8 +183,9 @@ func (ss *session) deliver(f *remotev0.KernelFrame) {
 // names: the activation id and the effect id of the call's metadata (ADR-041 decision
 // 9). A call before Hello, or whose metadata names no activation and effect, is refused
 // protocol; one of an activation that is not ACTIVE on the wire, or for a registration
-// that it does not hold, inactive.
-func (h *host) target(ctx context.Context) (any, error) {
+// that it does not hold, inactive. It does not compare the definition of the
+// registration with the definition of the service yet.
+func (h *host) target(ctx context.Context, definition string) (any, error) {
 	c := connOf(ctx)
 	c.mu.Lock()
 	helloed := c.hello && c.major

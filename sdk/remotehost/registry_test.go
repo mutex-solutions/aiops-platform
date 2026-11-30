@@ -52,14 +52,14 @@ func (testAdapter) Provide(c *kernel.Context, s remote.Session) error {
 	return testKey.Provide(c, &testRegistry{s})
 }
 
-func (testAdapter) Serve(r grpc.ServiceRegistrar, target func(context.Context) (any, error)) {
+func (testAdapter) Serve(r grpc.ServiceRegistrar, target func(context.Context, string) (any, error)) {
 	r.RegisterService(&grpc.ServiceDesc{ServiceName: "aiops.test.v0.Test", HandlerType: (*any)(nil), Metadata: "test.proto",
 		Methods: []grpc.MethodDesc{{MethodName: "Call", Handler: func(_ any, ctx context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
 			in := new(wrapperspb.StringValue)
 			if err := dec(in); err != nil {
 				return nil, err
 			}
-			t, err := target(ctx)
+			t, err := target(ctx, "test@0.1")
 			if err != nil {
 				return nil, err
 			}

@@ -4,11 +4,13 @@ go 1.26.0
 
 toolchain go1.26.8
 
-// sdk/kernel, whose errors cross the boundary (ADR-041 decision 10); gRPC and the message
-// library of the remote protocol (ADR-063 decision 42); and sdk/testkit, which the
-// _test.go files alone require, for the mark of a test that is expected to fail (ADR-063
-// decision 29).
+// sdk/kernel, whose errors cross the boundary (ADR-041 decision 10); sdk, whose contrib
+// definitions the generated adapters under def/ stand for (ADR-063 decision 44); gRPC and
+// the message library of the remote protocol (ADR-063 decision 42); and sdk/testkit,
+// which the _test.go files alone require, for the mark of a test that is expected to
+// fail (ADR-063 decision 29).
 require (
+	github.com/mutex-solutions/aiops-platform/sdk v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/testkit v0.0.0
 	google.golang.org/grpc v1.82.1
@@ -26,6 +28,7 @@ require (
 )
 
 replace (
+	github.com/mutex-solutions/aiops-platform/sdk => ../
 	github.com/mutex-solutions/aiops-platform/sdk/kernel => ../kernel
 	github.com/mutex-solutions/aiops-platform/sdk/testkit => ../testkit
 )
