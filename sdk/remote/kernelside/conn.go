@@ -4,6 +4,7 @@ package kernelside
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -26,6 +27,15 @@ import (
 
 // module is the module path of the kernel side, which Hello.diagnostics carries as sdk.
 const module = "github.com/mutex-solutions/aiops-platform/sdk/remote"
+
+var (
+	// ErrLost is a session that ended without a Deactivate, or whose Pong was missing,
+	// or that the kernel ended after an UpdateConfig was refused or not answered: the
+	// proxy dials again (ADR-041 decisions 16 and 18).
+	ErrLost = errors.New("kernelside: the session was lost")
+	// ErrClosed is a session that Deactivate or Close ended.
+	ErrClosed = errors.New("kernelside: the session is closed")
+)
 
 // Peer is what the caller of the kernel side chose before the dial, from the row that the
 // generation mounts (ADR-041 decision 6), and how it judges the plugin.
@@ -206,6 +216,14 @@ func statusErr(err error, trailer metadata.MD) error {
 	}
 	return st.Err()
 }
+
+// Done is closed when the session has ended; Err then says why. It is a stub.
+func (c *Conn) Done() <-chan struct{} { return nil }
+
+// Err is nil while the session runs. Then it matches ErrLost for a lost session, is a
+// *remote.Error for a session that a refusal or a bound ended, and matches ErrClosed
+// after Deactivate or Close. It is a stub.
+func (c *Conn) Err() error { return nil }
 
 // Close closes the session and the connection.
 func (c *Conn) Close() error {

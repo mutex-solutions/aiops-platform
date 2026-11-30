@@ -133,6 +133,34 @@ func drain(s session, frames chan<- *remotev0.KernelFrame) error {
 	}
 }
 
+// activate reads Activate and answers Activated with st.
+func activate(s session, st *remotev0.Status) (*remotev0.Activate, error) {
+	f, err := s.Recv()
+	if err != nil {
+		return nil, err
+	}
+	a := f.GetActivate()
+	if a == nil {
+		return nil, errors.New("the frame after Identify is not Activate: " + f.String())
+	}
+	return a, s.Send(&remotev0.PluginFrame{Id: 2, Re: f.Id, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: a.Activation, Status: st}}})
+}
+
+// result sends f and reads the Result that answers it.
+func result(s session, f *remotev0.PluginFrame) (*remotev0.Status, error) {
+	if err := s.Send(f); err != nil {
+		return nil, err
+	}
+	r, err := s.Recv()
+	if err != nil {
+		return nil, err
+	}
+	if r.GetResult() == nil || r.Re != f.Id {
+		return nil, errors.New("not the Result of the frame: " + r.String())
+	}
+	return r.GetResult().GetStatus(), nil
+}
+
 // logs is a log that a test reads.
 type logs struct {
 	mu sync.Mutex
@@ -181,5 +209,32 @@ func next[T any](t testing.TB, ch <-chan T) T {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the plugin did not get there")
 		panic("unreachable")
+	}
+}
+
+// all is each value of ch until it is closed, or those that came within 5 s.
+func all[T any](ch <-chan T) []T {
+	var out []T
+	end := time.After(5 * time.Second)
+	for {
+		select {
+		case v, ok := <-ch:
+			if !ok {
+				return out
+			}
+			out = append(out, v)
+		case <-end:
+			return out
+		}
+	}
+}
+
+// ended waits up to d for the session to end and says whether it did.
+func ended(c *Conn, d time.Duration) bool {
+	select {
+	case <-c.Done():
+		return true
+	case <-time.After(d):
+		return false
 	}
 }

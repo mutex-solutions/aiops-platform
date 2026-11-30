@@ -1,0 +1,646 @@
+package kernelside
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+var ok0 = &remotev0.Status{} // OK
+
+// register is a Register of a contribution of the activation id, with effect.
+func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
+	return &remotev0.PluginFrame{Id: 100 + effect, Message: &remotev0.PluginFrame_Register{Register: &remotev0.Register{Activation: id, EffectId: effect,
+		Definition: "echoers@0.1", Kind: &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: "e"}}}}}
+}
+
+func unregister(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
+	return &remotev0.PluginFrame{Id: 900 + effect, Message: &remotev0.PluginFrame_Unregister{Unregister: &remotev0.Unregister{Activation: id, EffectId: effect}}}
+}
+
+func callback(id *remotev0.ActivationId, n uint64) *remotev0.PluginFrame {
+	return &remotev0.PluginFrame{Id: 5000 + n, Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Activation: id, Definition: "test@0.1", Method: "Ask", TimeoutMs: 5000}}}
+}
+
+// statuses runs the session of the plugin after Activated: rest returns the status of
+// each Result it reads, which the test gets once the session of the plugin has run it.
+func statuses(rest func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error)) (*plugin, <-chan []*remotev0.Status) {
+	out := make(chan []*remotev0.Status, 1)
+	return &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+		if _, err := activate(s, ok0); err != nil {
+			return err
+		}
+		got, err := rest(s, o.Activation)
+		out <- got
+		if err != nil {
+			return err
+		}
+		return drain(s, nil)
+	})}, out
+}
+
+// codesOf is each status as its code and reason.
+func codesOf(sts []*remotev0.Status) []string {
+	var out []string
+	for _, st := range sts {
+		out = append(out, codes.Code(st.GetCode()).String()+"/"+st.GetReason())
+	}
+	return out
+}
+
+// sessionMarks are the cases of TestSession that fail until the session is written.
+var sessionMarks = expectfail.Set{
+	"Open":                     "the session of the kernel side is not written",
+	"an Identify over a bound": "the session of the kernel side is not written",
+	"an Identify that differs from the kept manifest": "the session of the kernel side is not written",
+	"the verdict of the gate":                         "the session of the kernel side is not written",
+	"an Identify that does not come":                  "the session of the kernel side is not written",
+	"Activate":                                        "the session of the kernel side is not written",
+	"another activation":                              "the session of the kernel side is not written",
+	"the bound on registrations":                      "the session of the kernel side is not written",
+	"the bound on callbacks in flight":                "the session of the kernel side is not written",
+	"a frame over the bound":                          "the session of the kernel side is not written",
+	"unknown frames, fields and features":             "the session of the kernel side is not written",
+	"the liveness check":                              "the session of the kernel side is not written",
+	"UpdateConfig":                                    "the session of the kernel side is not written",
+	"Deactivate":                                      "the session of the kernel side is not written",
+	"the messages handed to the caller":               "the session of the kernel side is not written",
+}
+
+// The session of one activation on the kernel side: Open and Identify, the gate's
+// verdict, the activation, the messages of the plugin, the bounds, the liveness check,
+// the config update and the end (ADR-041 decisions 6 to 9, 13, 16 to 19, 59; the
+// additions of 2026-11-30 under decision 35, answers 1 and 15).
+func TestSession(t *testing.T) {
+	another := func(id *remotev0.ActivationId, epoch uint64, replica byte) *remotev0.ActivationId {
+		r := slices.Clone(id.Replica)
+		r[15] ^= replica
+		return &remotev0.ActivationId{Replica: r, Epoch: epoch}
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(t testing.TB)
+	}{
+		// Open carries the caller's activation id and feature names and no record
+		// (decision 6).
+		{"Open", func(t testing.TB) {
+			opens := make(chan *remotev0.Open, 1)
+			c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error { opens <- o; return drain(s, nil) })}, Timings{})
+			p := row(nil)
+			p.Features = []string{"x-later"}
+			if err := c.Handshake(timeout(t, 5*time.Second), p); err != nil {
+				t.Fatal(err)
+			}
+			o := next(t, opens)
+			if o.GetActivation().GetEpoch() != 7 || string(o.GetActivation().GetReplica()) != string(kept.Replica[:]) || !slices.Equal(o.Features, []string{"x-later"}) || o.Record != nil {
+				t.Errorf("Open: %v, want the activation %v, the features [x-later] and no record", o, kept)
+			}
+		}},
+		// An Identify over a bound of decision 19, the grammar of the plugin id that the
+		// caller's validator holds among them, gets Bye with bound; the verdict is not
+		// asked.
+		{"an Identify over a bound", func(t testing.TB) {
+			for _, tc := range []struct {
+				what  string
+				id    func(*remotev0.Identify)
+				valid func(string) error
+			}{
+				{"a plugin id outside the grammar", func(*remotev0.Identify) {}, func(string) error { return errors.New("not an id") }},
+				{"a version of 65 bytes", func(id *remotev0.Identify) { id.Version = strings.Repeat("1", 65) }, nil},
+				{"65 definitions", func(id *remotev0.Identify) { id.Definitions = slices.Repeat([]string{"echoers@0.1"}, 65) }, nil},
+				{"a definition of 129 bytes", func(id *remotev0.Identify) { id.Definitions = []string{strings.Repeat("d", 125) + "@0.1"} }, nil},
+				{"65 feature names", func(id *remotev0.Identify) { id.Features = slices.Repeat([]string{"x"}, 65) }, nil},
+				{"a feature name of 129 bytes", func(id *remotev0.Identify) { id.Features = []string{strings.Repeat("x", 129)} }, nil},
+			} {
+				id := identify()
+				tc.id(id)
+				frames := make(chan *remotev0.KernelFrame, 8)
+				c := over(t, &plugin{session: script(id, func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
+				p := row(nil)
+				if tc.valid != nil {
+					p.ValidID = tc.valid
+				}
+				var asked atomic.Bool
+				p.Verdict = func(context.Context, Identity) error { asked.Store(true); return nil }
+				err := c.Handshake(timeout(t, 5*time.Second), p)
+				if f := next(t, frames); !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || f.GetBye().GetStatus().GetReason() != remote.ReasonBound || asked.Load() || !closed(c) {
+					t.Errorf("%s: %v, then %v, the verdict asked: %v; want bound, Bye with bound, no verdict", tc.what, err, f, asked.Load())
+				}
+			}
+		}},
+		// An Identify whose plugin id, or version, differs from the kept manifest gets
+		// Bye with protocol, with both values logged (decision 6).
+		{"an Identify that differs from the kept manifest", func(t testing.TB) {
+			for _, tc := range []struct{ plugin, version, sent string }{{"acme/other", "1.2.3", "acme/other"}, {"acme/echo", "1.2.4", "1.2.4"}} {
+				id := identify()
+				id.Plugin, id.Version = tc.plugin, tc.version
+				frames := make(chan *remotev0.KernelFrame, 8)
+				log, l := newLog()
+				c := over(t, &plugin{session: script(id, func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
+				err := c.Handshake(timeout(t, 5*time.Second), row(log))
+				mine := map[bool]string{true: "acme/echo", false: "1.2.3"}[tc.plugin != "acme/echo"]
+				if f := next(t, frames); !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || f.GetBye().GetStatus().GetReason() != remote.ReasonProtocol ||
+					!strings.Contains(l.String(), mine) || !strings.Contains(l.String(), tc.sent) {
+					t.Errorf("an Identify of %s %s: %v, then %v; want protocol, Bye with protocol and both values logged:\n%s", tc.plugin, tc.version, err, f, l)
+				}
+			}
+		}},
+		// The verdict gets both Hello lists, the digest and the definitions before any
+		// Activate, and a denial gets Bye with gate-check-3 and no Activate (decision 7).
+		{"the verdict of the gate", func(t testing.TB) {
+			frames := make(chan *remotev0.KernelFrame, 8)
+			c := over(t, &plugin{
+				hello: func(context.Context, *handshake.Hello) (*handshake.Hello, error) {
+					h := answer()
+					h.Majors = []uint32{0, 3}
+					return h, nil
+				},
+				session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
+			p := row(nil)
+			var got Identity
+			p.Verdict = func(_ context.Context, id Identity) error { got = id; return errors.New("the digest differs") }
+			err := c.Handshake(timeout(t, 5*time.Second), p)
+			want := Identity{Kernel: []uint32{0}, Plugin: []uint32{0, 3}, Digest: identify().ManifestDigest, Definitions: []string{"echoers@0.1"}}
+			if !slices.Equal(got.Kernel, want.Kernel) || !slices.Equal(got.Plugin, want.Plugin) || got.Digest != want.Digest || !slices.Equal(got.Definitions, want.Definitions) {
+				t.Errorf("the verdict got %+v, want %+v", got, want)
+			}
+			after := all(frames)
+			if !isStatus(err, codes.FailedPrecondition, remote.ReasonGateCheck3) || len(after) != 1 || after[0].GetBye().GetStatus().GetReason() != remote.ReasonGateCheck3 ||
+				!strings.Contains(after[0].GetBye().GetStatus().GetMessage(), "the digest differs") {
+				t.Errorf("a denial: %v, then %v; want gate-check-3 and Bye with gate-check-3 alone", err, after)
+			}
+		}},
+		// An Identify that does not come within the handshake bound fails the handshake
+		// (decision 16).
+		{"an Identify that does not come", func(t testing.TB) {
+			c := over(t, &plugin{session: func(s session) error { return drain(s, nil) }}, Timings{Handshake: 300 * time.Millisecond})
+			start := time.Now()
+			err := c.Handshake(context.Background(), row(nil))
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took < 250*time.Millisecond || took > 2*time.Second || !closed(c) {
+				t.Errorf("an Identify that does not come: %v after %v; want the bound of 300ms passed, closed", err, took)
+			}
+		}},
+		// Activate carries the activation, the generation and the config, and returns
+		// when Activated comes with no error; an Activated with an error, or none within
+		// the load deadline that it is given, fails and ends the session (decisions 9 and
+		// 16).
+		{"Activate", func(t testing.TB) {
+			got := make(chan *remotev0.Activate, 1)
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				a, err := activate(s, ok0)
+				got <- a
+				if err != nil {
+					return err
+				}
+				return drain(s, nil)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{"a":1}`)); err != nil {
+				t.Errorf("an Activated with no error: %v", err)
+			}
+			if a := next(t, got); a.GetActivation().GetEpoch() != 7 || a.GetGeneration() != "g1" || string(a.GetConfig()) != `{"a":1}` {
+				t.Errorf("Activate: %v", a)
+			}
+
+			frames := make(chan *remotev0.KernelFrame, 8)
+			c = over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				if _, err := activate(s, &remotev0.Status{Code: uint32(codes.Unknown), Message: "apply failed"}); err != nil {
+					return err
+				}
+				return drain(s, frames)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`))
+			if f := next(t, frames); err == nil || err.Error() != "apply failed" || f.GetBye() == nil || !ended(c, time.Second) {
+				t.Errorf("an Activated with an error: %v, then %v; want the error, Bye and the end of the session", err, f)
+			}
+
+			c = over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, nil) })}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			err = c.Activate(timeout(t, 300*time.Millisecond), "g1", []byte(`{}`))
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 2*time.Second || !ended(c, time.Second) {
+				t.Errorf("no Activated within the load deadline of 300ms: %v after %v; want the deadline passed and the end of the session", err, took)
+			}
+		}},
+		// A Register, an Unregister and a Callback count only for the activation of the
+		// session while it is ACTIVE on the wire: before Activate, with another epoch or
+		// replica, and after Deactivate, a Register is refused with inactive-effect and
+		// the others with inactive (decision 9).
+		{"another activation", func(t testing.TB) {
+			early, ready := make(chan struct{}), make(chan struct{})
+			out := make(chan []*remotev0.Status, 1)
+			c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+				id := o.Activation
+				var got []*remotev0.Status
+				send := func(f *remotev0.PluginFrame) error {
+					st, err := result(s, f)
+					got = append(got, st)
+					return err
+				}
+				defer func() { out <- got }()
+				if err := send(register(id, 1)); err != nil {
+					return err
+				}
+				close(early)
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				for _, f := range []*remotev0.PluginFrame{register(another(id, 6, 0), 2), register(another(id, 7, 1), 3),
+					unregister(another(id, 6, 0), 1), callback(another(id, 6, 0), 1), register(id, 4)} {
+					if err := send(f); err != nil {
+						return err
+					}
+				}
+				close(ready)
+				f, err := s.Recv()
+				if err != nil || f.GetDeactivate() == nil {
+					return errors.New("no Deactivate")
+				}
+				for _, f := range []*remotev0.PluginFrame{register(id, 5), unregister(id, 4), callback(id, 2)} {
+					if err := send(f); err != nil {
+						return err
+					}
+				}
+				s.Send(&remotev0.PluginFrame{Id: 3, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: id}}})
+				return drain(s, nil)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			next(t, early)
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-ready:
+			case <-time.After(5 * time.Second):
+			}
+			c.Deactivate(timeout(t, 5*time.Second))
+			ie, in := "FailedPrecondition/inactive-effect", "FailedPrecondition/inactive"
+			want := []string{ie, ie, ie, in, in, "OK/", ie, in, in}
+			if got := codesOf(next(t, out)); !slices.Equal(got, want) {
+				t.Errorf("the Results of the plugin's messages:\n%v, want\n%v", got, want)
+			}
+		}},
+		// The 257th registration of one activation is refused with bound and the session
+		// stays; one less held makes room again (decision 19).
+		{"the bound on registrations", func(t testing.TB) {
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				var got []*remotev0.Status
+				for e := uint64(1); e <= 257; e++ {
+					st, err := result(s, register(id, e))
+					if err != nil {
+						return got, err
+					}
+					got = append(got, st)
+				}
+				for _, f := range []*remotev0.PluginFrame{unregister(id, 1), register(id, 258)} {
+					st, err := result(s, f)
+					if err != nil {
+						return got, err
+					}
+					got = append(got, st)
+				}
+				return got, nil
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			got := codesOf(next(t, out))
+			want := append(slices.Repeat([]string{"OK/"}, 256), "ResourceExhausted/bound", "OK/", "OK/")
+			if !slices.Equal(got, want) || c.Err() != nil {
+				t.Errorf("257 registrations, an Unregister and one more: %d Results, the last four %v, the session %v; want 256 OK, bound, OK, OK and the session kept", len(got), got[max(0, len(got)-4):], c.Err())
+			}
+		}},
+		// The 65th callback in flight is refused with bound and the session stays; each
+		// callback is answered with the caller's payload (decisions 13 and 19).
+		{"the bound on callbacks in flight", func(t testing.TB) {
+			release := make(chan struct{})
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				for n := uint64(1); n <= 65; n++ {
+					if err := s.Send(callback(id, n)); err != nil {
+						return nil, err
+					}
+				}
+				var got []*remotev0.Status
+				for len(got) < 65 {
+					f, err := s.Recv()
+					if err != nil {
+						return got, err
+					}
+					if r := f.GetResult(); r != nil {
+						if len(got) == 0 {
+							close(release)
+						}
+						if r.GetStatus().GetCode() == 0 && string(r.Payload) != "answer" {
+							return got, errors.New("a callback answered with " + string(r.Payload))
+						}
+						got = append(got, r.GetStatus())
+					}
+				}
+				return got, nil
+			})
+			c := over(t, p, Timings{})
+			r := row(nil)
+			r.Callback = func(ctx context.Context, cb *remotev0.Callback) ([]byte, error) {
+				select {
+				case <-release:
+					return []byte("answer"), nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			got := codesOf(next(t, out))
+			want := append([]string{"ResourceExhausted/bound"}, slices.Repeat([]string{"OK/"}, 64)...)
+			if !slices.Equal(got, want) || c.Err() != nil {
+				t.Errorf("65 callbacks in flight: %v, the session %v; want bound first, then 64 OK, and the session kept", got, c.Err())
+			}
+		}},
+		// A frame over 4 MiB ends the session with bound, as a failure and not a loss
+		// (decision 19).
+		{"a frame over the bound", func(t testing.TB) {
+			p, _ := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				f := register(id, 1)
+				f.GetRegister().GetContribution().Spec = make([]byte, remote.MessageBytes)
+				return nil, s.Send(f)
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`))
+			if !ended(c, 5*time.Second) || !isStatus(c.Err(), codes.ResourceExhausted, remote.ReasonBound) || errors.Is(c.Err(), ErrLost) {
+				t.Errorf("a frame over 4 MiB: the session %v; want it ended with bound, not lost", c.Err())
+			}
+		}},
+		// A frame of a kind that the kernel does not know gets a Result with unknown and
+		// changes nothing; unknown fields and feature names are ignored (decision 8).
+		{"unknown frames, fields and features", func(t testing.TB) {
+			unknown := protowire.AppendBytes(protowire.AppendTag(nil, 99, protowire.BytesType), []byte("later"))
+			id := identify()
+			id.Features = []string{"x-unknown"}
+			id.ProtoReflect().SetUnknown(unknown)
+			out := make(chan []*remotev0.Status, 1)
+			c := over(t, &plugin{session: script(id, func(s session, o *remotev0.Open) error {
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				odd := &remotev0.PluginFrame{Id: 40}
+				odd.ProtoReflect().SetUnknown(unknown)
+				reg := register(o.Activation, 1)
+				reg.GetRegister().ProtoReflect().SetUnknown(unknown)
+				var got []*remotev0.Status
+				for _, f := range []*remotev0.PluginFrame{odd, reg} {
+					st, err := result(s, f)
+					if err != nil {
+						return err
+					}
+					got = append(got, st)
+				}
+				out <- got
+				return drain(s, nil)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatalf("an Identify with an unknown field and feature name: %v", err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			if got := codesOf(next(t, out)); !slices.Equal(got, []string{"Unimplemented/unknown", "OK/"}) || c.Err() != nil {
+				t.Errorf("a frame of an unknown kind, then a Register with an unknown field: %v, the session %v; want unknown, OK and the session kept", got, c.Err())
+			}
+		}},
+		// The kernel sends a Ping every Timings.Ping; a Pong that does not come within
+		// Timings.Pong is a lost session, and a plugin that answers keeps it (decision 16).
+		{"the liveness check", func(t testing.TB) {
+			pongs := func(s session) error {
+				for {
+					f, err := s.Recv()
+					if err != nil {
+						return nil
+					}
+					if f.GetPing() != nil {
+						s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+					}
+				}
+			}
+			tm := Timings{Ping: 50 * time.Millisecond, Pong: 100 * time.Millisecond}
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return pongs(s) })}, tm)
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if ended(c, 500*time.Millisecond) {
+				t.Errorf("a plugin that answers each Ping: the session ended with %v", c.Err())
+			}
+			c = over(t, &plugin{session: script(identify(), nil)}, tm)
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if !ended(c, 2*time.Second) || !errors.Is(c.Err(), ErrLost) {
+				t.Errorf("a plugin that answers no Ping: the session %v, want it lost", c.Err())
+			}
+		}},
+		// UpdateConfig carries the committed config whole; a ConfigUpdated with no error
+		// keeps the session, and one with an error, or none within Timings.UpdateConfig,
+		// gets Bye and ends the session as lost, so that the proxy dials again (decisions
+		// 16 and 59).
+		{"UpdateConfig", func(t testing.TB) {
+			for _, tc := range []struct {
+				what   string
+				answer *remotev0.Status // nil: no answer
+				fails  bool
+			}{
+				{"an answer with no error", ok0, false},
+				{"an answer with an error", &remotev0.Status{Code: uint32(codes.Unknown), Message: "refused"}, true},
+				{"no answer", nil, true},
+			} {
+				updates := make(chan *remotev0.UpdateConfig, 1)
+				frames := make(chan *remotev0.KernelFrame, 8)
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					updates <- f.GetUpdateConfig()
+					if tc.answer != nil {
+						s.Send(&remotev0.PluginFrame{Id: 3, Re: f.Id, Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{Activation: f.GetUpdateConfig().Activation, Status: tc.answer}}})
+					}
+					return drain(s, frames)
+				})}, Timings{UpdateConfig: 200 * time.Millisecond})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				err := c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{"a":2}`))
+				took := time.Since(start)
+				if u := next(t, updates); u.GetActivation().GetEpoch() != 7 || string(u.GetConfig()) != `{"a":2}` {
+					t.Errorf("%s: UpdateConfig %v, want the activation and the config", tc.what, u)
+				}
+				if !tc.fails {
+					if err != nil || c.Err() != nil {
+						t.Errorf("%s: %v, the session %v; want no error and the session kept", tc.what, err, c.Err())
+					}
+					continue
+				}
+				if f := next(t, frames); !errors.Is(err, ErrLost) || f.GetBye() == nil || !ended(c, time.Second) || !errors.Is(c.Err(), ErrLost) || took > 2*time.Second {
+					t.Errorf("%s: %v after %v, then %v, the session %v; want Bye and the session lost", tc.what, err, took, f, c.Err())
+				}
+			}
+		}},
+		// Deactivate waits for Deactivated no longer than the smaller of Timings.Deactivate
+		// and half the dispose deadline, and closes whether or not the answer came; Bye is
+		// the last frame of the kernel (decisions 8, 16 and 17).
+		{"Deactivate", func(t testing.TB) {
+			for _, tc := range []struct {
+				what           string
+				answers        bool
+				dispose        time.Duration
+				least, longest time.Duration
+			}{
+				{"a plugin that answers", true, 10 * time.Second, 0, 300 * time.Millisecond},
+				{"no answer, within its bound", false, 10 * time.Second, 350 * time.Millisecond, time.Second},
+				{"no answer, within half the dispose deadline", false, 200 * time.Millisecond, 80 * time.Millisecond, 300 * time.Millisecond},
+			} {
+				frames := make(chan *remotev0.KernelFrame, 8)
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					frames <- f
+					if tc.answers {
+						s.Send(&remotev0.PluginFrame{Id: 3, Re: f.Id, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: f.GetDeactivate().Activation}}})
+					}
+					return drain(s, frames)
+				})}, Timings{Deactivate: 400 * time.Millisecond})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				err := c.Deactivate(timeout(t, tc.dispose))
+				took := time.Since(start)
+				if (err == nil) != tc.answers || (!tc.answers && !errors.Is(err, context.DeadlineExceeded)) || took < tc.least || took > tc.longest || !closed(c) || !errors.Is(c.Err(), ErrClosed) {
+					t.Errorf("%s: %v after %v, the session %v; want the end within [%v, %v] and closed", tc.what, err, took, c.Err(), tc.least, tc.longest)
+				}
+				// A plugin that ignores Deactivate gets Bye if it is still read at the bound.
+				got := all(frames)
+				if len(got) < 1 || got[0].GetDeactivate().GetActivation().GetEpoch() != 7 || len(got) > 2 || tc.answers && len(got) != 2 || len(got) == 2 && got[1].GetBye() == nil {
+					t.Errorf("%s: the frames of the kernel after Activate: %v, want Deactivate, then Bye last", tc.what, got)
+				}
+			}
+		}},
+		// Each Register, Unregister and Callback that the kernel side accepts is handed
+		// to the caller, whose refusal crosses with its own status, so the proxy names its
+		// checks; an effect id used twice in the activation is refused with protocol
+		// (decisions 8, 9 and 13).
+		{"the messages handed to the caller", func(t testing.TB) {
+			var mu sync.Mutex
+			var registered, unregistered []uint64
+			var asked atomic.Value
+			r := row(nil)
+			r.Register = func(_ context.Context, reg *remotev0.Register) error {
+				mu.Lock()
+				defer mu.Unlock()
+				registered = append(registered, reg.EffectId)
+				if reg.EffectId == 2 {
+					return remote.Status{Code: codes.PermissionDenied, Reason: remote.ReasonGateCheck9, Message: "the manifest lists no such registry"}.Err()
+				}
+				return nil
+			}
+			r.Unregister = func(_ context.Context, effect uint64) error {
+				mu.Lock()
+				defer mu.Unlock()
+				unregistered = append(unregistered, effect)
+				return nil
+			}
+			r.Callback = func(ctx context.Context, cb *remotev0.Callback) ([]byte, error) {
+				d, _ := ctx.Deadline()
+				asked.Store(time.Until(d))
+				return []byte("answer:" + cb.Method), nil
+			}
+			payloads := make(chan string, 1)
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				var got []*remotev0.Status
+				for _, f := range []*remotev0.PluginFrame{register(id, 1), register(id, 2), unregister(id, 1), register(id, 1)} {
+					st, err := result(s, f)
+					if err != nil {
+						return got, err
+					}
+					got = append(got, st)
+				}
+				cb := callback(id, 1)
+				cb.GetCallback().TimeoutMs = 1500
+				if err := s.Send(cb); err != nil {
+					return got, err
+				}
+				f, err := s.Recv()
+				if err != nil {
+					return got, err
+				}
+				payloads <- string(f.GetResult().GetPayload())
+				return append(got, f.GetResult().GetStatus()), nil
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			got := codesOf(next(t, out))
+			if want := []string{"OK/", "PermissionDenied/gate-check-9", "OK/", "InvalidArgument/protocol", "OK/"}; !slices.Equal(got, want) {
+				t.Errorf("the Results: %v, want %v", got, want)
+			}
+			left, _ := asked.Load().(time.Duration)
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(registered, []uint64{1, 2}) || !slices.Equal(unregistered, []uint64{1}) || next(t, payloads) != "answer:Ask" || left <= time.Second || left > 1500*time.Millisecond {
+				t.Errorf("handed to the caller: registered %v, unregistered %v, a callback with %v of its deadline left", registered, unregistered, left)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
+	}
+}
