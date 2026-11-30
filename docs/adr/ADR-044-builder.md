@@ -1440,6 +1440,17 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       holds the binary" has it for `plugin check`: `Suite` writes it into a directory
       of its own for the run, made and removed as the run directory is, and binds that
       directory read-only. The run directory stays the one writable bind.
+    - Note of 2026-11-30, the owner answers of 2026-11-30: questions Q26, Q28 and Q29 of
+      the S2b part of ADR-061 are answered, each with (a), its decisions 80, 82 and 83.
+      For a run with `Image` set, the runner container runs as the user who runs
+      `aiopsctl`, by number, as ADR-061 decision 76 has it, and on the rootless Podman
+      of the site user it also gets `--userns=keep-id`, so that its user is the one that
+      the host sees. The run directory is bound at `/run/aiops`, and `AIOPS_REMOTE_RUN`
+      names that path inside the container; the directory of the binary is bound
+      read-only at a second fixed path outside `/aiops`, which is fixed with the code.
+      Where the host has SELinux, `Suite` writes the type `container_file_t`, at the
+      level `s0`, on both directories when it makes them and before it writes into them.
+      For `plugin check`, where `Image` is empty, this decision holds as written.
 34. **Which `aiopsctl` carries the binary, and what the binary adds to the reports.**
     - A release build embeds the binary. An `aiopsctl` built in the repository, or by
       a site's build, embeds no suite binary (ADR-060 decision 46). For the runtime
@@ -1646,7 +1657,13 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       at another version than the entry names, and the text names the version of the
       entry. A site's build with `--allow-bump google.golang.org/grpc` and a build list
       that raises it fails on "a global codec" with that text. A server graph that
-      imports `encoding/gzip` fails on "a global codec".
+      imports `encoding/gzip` fails on "a global codec". Note of 2026-11-30 (the owner
+      answers of 2026-11-30 on group 1, answer 14): the last case passes on its base.
+      The table of decision 11 already holds
+      `google.golang.org/grpc/encoding.RegisterCompressor` as "a global codec"
+      (`initscan.go:37`), so a server graph that imports the package fails on that text
+      today. The case lands unmarked, as a guard of the list below; the two cases before
+      it fail on their base and stand as written.
 
     The guards below pass on their base and must keep passing:
     - no package of `sdk/remotehost` is in the graph of the server, of `aiopsctl` or of

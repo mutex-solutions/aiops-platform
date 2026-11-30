@@ -822,6 +822,28 @@ gaps:
     3 and 9; (3) the operations library, the artifact, the unit with its credential and
     its network, and the commands; (4) the Python SDK and its template; (5) the
     failure-matrix cells and the exit test.
+    Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answers 3, 6, 7, 13
+    and 16; the addition of that date under ADR-041 decision 35 lists where each answer
+    of the set is recorded): five deliverables are placed in a group.
+    - The Python output of the adapter generator (decision 13) and its half of the
+      parity check are group 4's. Group 1 writes and checks the Go output only.
+    - Group 1 proves the adapter of each toy registry by the cross tests of the kernel
+      side with `sdk/remotehost` (decision 43, its note of this date): a round trip,
+      the rows of the table of ADR-041 decision 10 and the routing by effect. The
+      obligations half of each suite through its remote adapter, on the proxy fiber as
+      its subject (decision 14), is group 2's.
+    - Case 1 of the S2b part of ADR-034 is split. Group 1 proves its plugin-process
+      half: `sdk/remotehost` commits through the plugin's hand-off with no second
+      `Apply`, and a later call returns the new value. Group 2 proves its reload and
+      proxy half. A dated note in that part says so.
+    - Group 1 builds the side of `sdk/remotehost` of the test definition and the test
+      hooks of decision 51: the callback client, the remote-listener path, the
+      generated Go in the directory of `test/` of ADR-054 decision 56 with its importer
+      lines in the register entries of grpc-go, protobuf-go and the compiler release
+      `protoc`, and the cases against a scripted kernel. Group 2 builds the checks of
+      the proxy.
+    - The output `requires.remoteProtocol` of `plugingen` (ADR-048 decision 37) is built
+      in group 3, with `plugin check --write` and the remote Go form of the template.
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3
@@ -989,6 +1011,14 @@ gaps:
     provisional cap of 150 lines, enforced from the package's first commit and settled
     at the S2b exit under the rule above. The branch `s2b/integration` held a
     provisional cap of 100 lines for the package, which this table did not hold.
+    Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 10): the
+    table gains four rows of the module `sdk/remote` that it did not name, each with a
+    provisional cap, enforced from the package's first commit and settled at the S2b
+    exit under the rule above: the root package `sdk/remote`, 400 lines;
+    `sdk/remote/handshake`, 100; `sdk/remote/v0`, 100; and each
+    `sdk/remote/def/<name>/v<N>`, 100. Generated files are summed apart (decision 53),
+    so each cap holds hand-written Go only. The rows of the kernel side, of
+    `sdk/remotehost` and of the adapter generator stand.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|
@@ -1005,6 +1035,10 @@ gaps:
 | `internal/packsuite` | 310 | 400 | 800, provisional |
 | `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional |
 | `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional |
+| `sdk/remote`, the root package (note of 2026-11-30) | new | | 400, provisional |
+| `sdk/remote/handshake` (note of 2026-11-30) | no production Go | | 100, provisional |
+| `sdk/remote/v0` (note of 2026-11-30) | new | | 100, provisional |
+| each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional |
 | `templates` | 121 | 200 | 300, provisional |
 | each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional |
 | the kernel side of the protocol, hand-written (decision 9) | new | | 1,500, provisional |
@@ -1056,6 +1090,19 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     None pushes, publishes or holds a long-lived key. The exit jobs need what the S2a
     exit needs (s2a-report:471-472) and, in the pipeline part, the network to fetch the
     pinned inputs of decision 27.
+
+    Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 2): the
+    adapter parity check of decision 13 runs inside `make check` and as a step of the
+    `test` job. The generator fetches the compiler release `v36.2` (decision 45) into a
+    temporary directory that it deletes, checks the SHA-256 of the archive
+    `protoc-36.2-linux-x86_64.zip`,
+    `121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278`, and of the
+    binary `bin/protoc` in it,
+    `f6ee22d65361338459208da8bff801c9ca689741cba9187b34990dd45198f864` (the row of the
+    compiler in section 10.2 of the licence record, on the branch `s2b/integration`),
+    and refuses every platform other than `linux/amd64`, the one archive that was read.
+    The half of the check over the generated Python is group 4's (decision 30, its note
+    of this date).
 
 ## Consequences
 
@@ -1859,6 +1906,14 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     in ADR-060, at its decisions 21 and 54. ADR-056 and ADR-057 decision 1 record the
     three-module boundary as it stood when each was accepted and are not edited. The
     answer amends plugin record §2 and §14 (decision 4).
+    Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 5): the
+    cross tests that pair the real kernel side with `sdk/remotehost` and the generated
+    adapters live in the kernel side's own tests, which ADR-044 decision 32 lets
+    reference its seam. For those tests the require list of the module `sdk/remote`
+    names `sdk/remotehost`, which requires `sdk/remote`: a module cycle for tests only,
+    which Go admits. No package of `sdk/remotehost` is linked through it, which the
+    guard of ADR-044 decision 37 holds, and the hash of its `go.mod` is in every graph
+    that holds `sdk/remote`.
 
 44. **The generated Go of a `contrib` definition lives in the remote module** (Q7 (a)).
     The proto, which imports nothing, stays beside the definition (`08:1255`). The
@@ -1877,6 +1932,27 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     compiler release is read at its pin before its first use (decision 35). If that
     reading finds a text that the tool rule does not admit, the owner is asked again
     with it, and Q8 (a) is the other way, on the same condition for its wheel.
+    Note of 2026-11-30 (the owner answers of 2026-11-30): the compiler release was read
+    at its pin on 2026-11-27, in section 10 of the licence record, which stands on the
+    branch `s2b/integration`: the release `v36.2`, by the archive
+    `protoc-36.2-linux-x86_64.zip` at the SHA-256 that the release lists,
+    `121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278` (the row of the
+    compiler in section 10.2 of the licence record). The reading found no text that the
+    tool rule refuses, and it put the parts of the binary under LGPL-2.1-or-later and
+    GPL-3.0-or-later WITH GCC-exception-3.1 before the owner, since the condition is the
+    owner's (point 10.5 (d) of the licence record). On 2026-11-30 the owner accepted the
+    release as a build tool on the condition under which section 2.1 of the licence
+    record holds the test registry: nothing of it ships, the files that it generates are
+    the project's own, and it is recorded by name with the texts that it holds,
+    BSD-3-Clause for its own code and, statically linked, the GNU C Library 2.17 under
+    LGPL-2.1-or-later and libstdc++ and libgcc under GPL-3.0-or-later WITH
+    GCC-exception-3.1. The texts that it holds are those of the row of the compiler in
+    section 10.2, which also finds Abseil (Apache-2.0), upb (BSD-3-Clause) and
+    utf8_range (MIT) in the binary, each on the allow-list of section 7.1 of the licence
+    record, and has the entry hold them in `contains`. The owner's condition of this
+    decision is met for the compiler, and Q8 (a) is not taken. Points 10.5 (a) to (c)
+    and (e) to (g), on the Python packages, stay open until before the first Python
+    dependency merges (decision 52).
 
 46. **`serves` gains the protocol majors and the `remote` mark, and check 3 has a clause
     that needs no connection** (Q9 (a)). `serves` gains `remoteProtocol`, the majors the

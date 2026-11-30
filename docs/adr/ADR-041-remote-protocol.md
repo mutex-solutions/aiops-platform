@@ -2,12 +2,14 @@
 
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
-  (decision 35). Answers recorded 2026-11-27, 2026-11-28 and 2026-11-29, with the
-  owner's second answers of 2026-11-28; the three runs of decision 38 recorded
-  2026-11-27, and the two rows of the third run that were left, with the run of the
-  count of decision 56 under load, recorded 2026-11-28. Questions Q15 to Q27 are
-  answered, Q25 to Q27 by the owner answers of 2026-11-29, and no question of this ADR
-  is open. By the answer to Q27 the ADR is accepted once Q25 and Q26 are answered and
+  (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29 and 2026-11-30,
+  with the owner's second answers of 2026-11-28; the three runs of decision 38
+  recorded 2026-11-27, and the two rows of the third run that were left, with the run
+  of the count of decision 56 under load, recorded 2026-11-28. Questions Q15 to Q27
+  are answered, Q25 to Q27 by the owner answers of 2026-11-29. Questions Q28 and Q29
+  are open: the owner answers of 2026-11-30 on group 1 leave two points, which the
+  section "Questions for the owner after the addition of 2026-11-30" puts to the
+  owner. By the answer to Q27 the ADR is accepted once Q25 and Q26 are answered and
   the three records still agree; the section "Reading of the records of the owner
   answers of 2026-11-29, and acceptance" reads the records of those answers in this ADR
   and in the S2b parts of ADR-047 and ADR-061 against each other, finds that they
@@ -74,6 +76,12 @@
   `remove`), `serve()` and the fixture of the Python SDK, the stubs of the failure
   matrix and `test/remote/`; each of them still merges only once every other text that
   governs it is accepted. The proposal was revised on 2026-11-27 after its review.
+  The owner answers of 2026-11-30 on group 1 of ADR-063 decision 30 are recorded by a
+  dated addition under decision 35, which names the seam, the files and the entry of
+  `sdk/remotehost`. Two points that those answers do not settle are open questions
+  Q28 and Q29 of the section "Questions for the owner after the addition of
+  2026-11-30": how the version that `Identify.version` carries reaches `Serve`, and
+  the numbers of the fields of the messages of a definition.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -1212,6 +1220,118 @@ list against the code and the texts at `bbfd839` shows these facts:
     callbacks, `audit` and `credentials`, with the listener deadlines of decision 15 and
     the scrubbed payloads; S4b ratifies one tenant per connection, activations across
     replicas and the issued certificate (`08:1175`; `07:67`, R9).
+
+    Addition of 2026-11-30, the owner answers of 2026-11-30 on group 1. On 2026-11-30
+    the owner answered 18 points that the work of group 1 of ADR-063 decision 30 (the
+    protocol, the modules, the adapter generator and the `contrib` minor of the toy
+    registries) put to the owner. The set is named "the owner answers of 2026-11-30 on
+    group 1", and its answers are numbered 1 to 18. This addition records answers 1, 4,
+    11, 12 and 15, which fix names and values that no accepted line fixed: ADR-044
+    decision 32 has this ADR name the seam of the kernel side and its dial, and ADR-054
+    decision 39 has the roots of the compiler follow from where this ADR puts the files
+    of `aiops.remote.v0`. It adds names and values and changes none that decisions 1 to
+    34 write. The other answers are recorded where each is named: answers 2, 3, 5, 6,
+    7, 10, 13 and 16 by notes at ADR-063 decisions 30, 36, 37 and 43; answer 7 also by
+    a note under "How the work is run" in the S2b part of ADR-034; answer 8 by notes at
+    `08:470`, `07:1198` and plugin record §11; answer 9, which settles the row of the
+    S2b part of ADR-054 in decision 39, by an addition to that part; answer 14 by a note
+    at ADR-044 decision 37; and answer 17, on question Q31 of the S2b part of ADR-061,
+    in that part. Answer 18, on point 10.5 (d) of the licence record, is written on the
+    branch `s2b/integration`, where section 10 of that record stands.
+    - **The kernel side and its seam** (answer 1). The kernel side of the protocol
+      (ADR-063 decision 9) is the package `sdk/remote/kernelside` of the module
+      `sdk/remote`. Its seam (ADR-044 decision 32) is one function,
+      `Over(cc, t Timings) *Conn`, and the handshake, the session and the one call path
+      of the generated stubs are methods of `*Conn`. `cc` is a connection of the
+      transport that the kernel side can close: the kernel side closes it on a `Hello`
+      of the wrong kind, with no common major and when the session ends (decisions 2, 3
+      and 5), so its type is not `grpc.ClientConnInterface` alone, which has no `Close`.
+      The TLS dial of decision 28, built in group 2 of ADR-063 decision 30, is
+      `Dial(ctx, endpoint, files, t Timings) (*Conn, error)` and returns the same
+      `*Conn`. The proxy calls `Dial` and never references the seam, so the fence of
+      ADR-044 decision 32 holds as written. `Timings` is the one value of the last
+      bullet of decision 16: it holds the values of decisions 16 and 18, and its zero
+      value is those values. The set names no function of the proxy package, the
+      second seam of ADR-044 decision 32; this ADR names it before the code of the
+      proxy, in group 2.
+    - **The files and packages of the protocol** (answer 1). `aiops.remote.v0` is the
+      file `sdk/remote/v0/remote.proto`, in the Go package `remotev0`. The two kinds of
+      a `Register` (decision 8) are the nested messages `Register.Contribution` and
+      `Register.Listener`. The adapter generator (ADR-063 decision 13) is
+      `tools/adaptergen`, one main package of the root module. The roots file of
+      ADR-054 decision 39 is `tools/proto-roots.txt`, and it holds one root, `.`, the
+      root of the repository, so a `.proto` file imports another by its path from that
+      root.
+    - **The proto of a definition** (answer 1). It is
+      `sdk/def/<name>/v<N>/<name>.proto`, in the package `aiops.def.<name>.v<N>`: a
+      namespace of the definition's own and not of the protocol major, so a new major
+      of the protocol renames no service of a definition. It imports nothing (ADR-063
+      decision 44). It declares one service, named as the Go contribution interface of
+      the definition (`Echoer`, `Stamper`), with one rpc per method of that interface,
+      named as the method. The messages of a method are `<Method>Request` and
+      `<Method>Reply`. The request holds one field per Go parameter after the context,
+      and the reply one field per Go result before the error, each named as its Go
+      name in snake case. A result that the Go signature leaves unnamed is the field
+      `result` where it is the one result before the error, and `result_1`, `result_2`
+      and so on, in order, where there are several. So `EchoRequest` holds `msg`,
+      `StampRequest` holds `body`, and `EchoReply` and `StampReply` each hold
+      `result`, all of type `string`. The answer gives no field a number, and a number
+      is on the wire, so the rule that numbers the fields is question Q29 of the
+      section "Questions for the owner after the addition of 2026-11-30". No message
+      is declared for the spec of a `Register` while a `Register` takes only a name
+      and the contribution (`08:680`).
+    - **The generated files and the diagnostics** (answer 1). The generated Go of a
+      definition, under `sdk/remote/def/<name>/v<N>` (ADR-063 decision 44), is the Go
+      package `<name>`. A generated file is named `*.pb.go` where `protoc-gen-go` writes
+      it and `zz_*.go` where the adapter generator writes it. The entries of
+      `Hello.diagnostics` (decision 2) are `sdk`, the module path of the sender's SDK;
+      `sdkVersion`, the version of that module as the build information of the binary
+      records it; and `release`, the release of the kernel, which a plugin sends empty.
+    - **The entry of `sdk/remotehost`** (answer 4). The `main` of a remote Go plugin,
+      which the remote Go form of the template writes in group 3, calls
+      `remotehost.Serve(ctx, plugin, manifest []byte, adapters ...remote.Adapter) error`.
+      `plugin` is the plugin's value, `manifest` the bytes of the `plugin.yaml` that the
+      program was built with, whose digest `Identify` carries (decision 11), and
+      `adapters` the generated adapter of each registry that the plugin contributes to.
+      `remote.Adapter` is the adapter contract of the root package of the module
+      `sdk/remote`. `Serve` reads `AIOPS_REMOTE_LISTEN` and `AIOPS_REMOTE_CREDENTIALS`
+      and listens in one of the two forms of decision 23.
+      - Each generated adapter carries its `name@major.minor`, and `Serve` sends those
+        of the adapters it is given in `Identify.definitions` (decision 6).
+      - The `main` passes the version that `Identify.version` carries. The signature
+        names no parameter for it beside `plugin`, whose type the answer does not give,
+        and the `kernel.Plugin` that the question proposed holds no version. How the
+        version reaches `Serve` is question Q28 of the section "Questions for the owner
+        after the addition of 2026-11-30", which the owner answers before the commit
+        that fixes the signature of `Serve` (ADR-063 decision 33).
+      - Whether the plugin has a hand-off (decision 31) is read from the volatile marks
+        of `configSchema` in the manifest bytes, by a small reader in `sdk/remotehost`
+        that uses no YAML module. Manifest bytes that the reader cannot read make
+        `Serve` refuse at start.
+    - **The registry of a `contrib` definition inside a plugin process** (answer 11).
+      There the plugin half of the generated adapter provides the registry key of its
+      definition (ADR-063 decision 8). `Register` crosses as a session `Register` of
+      the activation (decision 8), and `sdk/remotehost` sends `Unregister` when the
+      effect is disposed. A dispatch method, `Echo` of `echoers` and `Stamp` of
+      `stampers`, makes no call and returns a fixed error with the text `not offered to
+      a remote plugin`. `Inventory` lists the names that this activation registered. So
+      one `Plugin` value registers in the same way in both runtimes (`07:1198`), reads
+      its own registrations, and never meets an inactive state that did not happen.
+    - **The kernel of a plugin process** (answer 12). `sdk/remotehost` builds one
+      kernel root per process with `kernel.New` and runs one fiber per activation on it
+      (decision 9; ADR-063 decision 8). It passes fixed values equal to the release's
+      limits for the kernel process: a load, a drain and a dispose deadline of 10 s each
+      (`dist/limits.yaml`), and the numbers that the file leaves to the launcher's
+      defaults (`boot/limits.go:54`), `ArchiveLimit` 256, `EventWindow` 1,024,
+      `ObserverQueue` 65,536, `OwnerInbox` 256 and `TerminalLimit` 256. The plugin's
+      `Apply` then has in its own process the load deadline that it has in the kernel
+      process (decision 16). Its log handler writes to the standard error stream.
+    - **The grammar of the plugin id** (answer 15). The bound of decision 19 on
+      `Identify.plugin`, the grammar of the manifest reader (ADR-048 decisions 4 and
+      29), is checked with a validator that the caller of the kernel side passes it: the
+      proxy, or the check runner, builds it on the manifest reader of `boot`. The
+      module `sdk/remote` holds no copy of the grammar. An id that the validator refuses
+      gets `Bye` with `bound`, and the proxy fails, as decision 19 has it.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
@@ -3708,3 +3828,87 @@ Note of 2026-11-29: open item O11 of the community record §9, the instance iden
 remote plugin on a single-tenant self-host, is the point of item 25 of `02` §6, and the
 edits of the list above did not name it. It is closed with the same date and marked as
 amended, as `docs/design/community-first-2026-11.md:164` is.
+
+Note of 2026-11-30, with the acceptance of the S2b part of ADR-047 on that date (its
+section "Acceptance of the S2b part, 2026-11-30"): the code that this ADR blocked no
+longer waits for that part, which the paragraph "The ADR is accepted on 2026-11-29"
+above names among the texts that govern it. Of the list "Not that commit's" above, the
+catalogue rows of `sidecars` in `00:219` and plugin record §5 were left to that part;
+its edits on acceptance do not name them, and they are still left. The items of the list
+"Left" above are still left.
+
+Note of 2026-11-30, after the acceptance of the S2b part of ADR-047: the catalogue rows
+of `sidecars` in `00:219` and plugin record §5 are edited, each with `Report(name,
+attempt)` beside `Endpoint(name)` (decision 18), as the note of that date at the end of
+the section "Acceptance of the S2b part, 2026-11-30" of ADR-047 records. Of the list
+"Not that commit's" above, the count of the launch keys, the line of `dist/dist.yaml`
+and the row of the gRPC runtime of the Python SDK in the licence record are still left,
+each with its own commit.
+
+## Questions for the owner after the addition of 2026-11-30
+
+Note of 2026-11-30. The addition of that date under decision 35 records the owner
+answers of 2026-11-30 on group 1. Two points that those answers do not settle are put
+to the owner here. Each question gives its options, the recommended one, why, and what
+the answer blocks. An option that changes a written line names the line. Nothing was
+run for them.
+
+**Q28. How does the version that `Identify.version` carries reach `Serve`?** Answer 4
+has the `main` of a remote Go plugin, which the remote Go form of the template writes
+in group 3, pass that version, and it gives the signature
+`remotehost.Serve(ctx, plugin, manifest []byte, adapters ...remote.Adapter) error`.
+The signature names no parameter for the version, and the `kernel.Plugin` that the
+question of answer 4 proposed for `plugin` holds none (`sdk/kernel/root.go:21-31`). By
+decision 6, `Identify.version` is the `version` of the `plugin.yaml`, and the kernel
+compares it with the `version` of the kept manifest.
+- (a) `Serve` takes the version as a parameter of its own, after `plugin`:
+  `remotehost.Serve(ctx, plugin kernel.Plugin, version string, manifest []byte,
+  adapters ...remote.Adapter) error`. The `main` passes the `version` of its
+  `plugin.yaml`.
+- (b) `plugin` is a value of a type of `sdk/remotehost` that holds the `kernel.Plugin`
+  and the version, and the signature of answer 4 stands as written.
+- (c) `Serve` reads the version from the manifest bytes, with the reader of the
+  volatile marks of answer 4, and the `main` passes it nowhere else. The signature of
+  answer 4 stands as written, and its words that the `main` passes the version change.
+- Words that change, by a dated note: the bullet "The entry of `sdk/remotehost`" of
+  the addition of 2026-11-30 under decision 35.
+- Recommended: (a). The `main` passes the version, as answer 4 has it, with one
+  parameter and no new type, and `plugin` stays the `kernel.Plugin` that
+  `plugin.Define` returns. By decision 6 a version that differs from the `version` of
+  the kept manifest gets `Bye` with `protocol` at `Identify`, with both values logged,
+  so a `main` out of step with its `plugin.yaml` fails at its first session. (c) keeps
+  one source for the version and the digest, at the cost of words of answer 4.
+  Blocks: the commit of `sdk/remotehost` that fixes the signature of `Serve` (ADR-063
+  decision 33), and the remote Go form of the template in group 3.
+
+**Q29. Which numbers do the fields of the messages of a definition's proto carry?**
+Answer 1 gives the messages of a method, `<Method>Request` and `<Method>Reply`, with
+one snake_case field per Go parameter after the context and per result before the
+error, and it has the record fix the names of unnamed results. It gives no field a
+number. A field number is on the wire, and by decision 35 a field changes only by a
+dated addition, so the addition of 2026-11-30 does not fix one. The adapter generator
+reads the proto and the Go interface of a definition, and its cases and the protos of
+`echoers` and `stampers` at their `contrib` minor need the numbers.
+- (a) Each message numbers its fields from 1 in the order of the Go signature: the
+  request in the order of the parameters after the context, the reply in the order of
+  the results before the error. The adapter generator refuses a definition proto whose
+  numbers differ. `EchoRequest.msg`, `StampRequest.body`, `EchoReply.result` and
+  `StampReply.result` are each field 1.
+- (b) The author of each definition proto writes its numbers, and the adapter
+  generator takes them from the descriptor and does not check them against the Go
+  signature.
+- Words that change, by a dated note: the bullet "The proto of a definition" of the
+  addition of 2026-11-30 under decision 35.
+- Recommended: (a). The proto then follows from the Go interface, so the generator
+  checks one against the other and no number is chosen by hand. A change to the
+  parameters or results of a method breaks its Go callers and implementers, so it
+  needs a new major of the definition, and the numbers hold within a major. Blocks:
+  the cases of the adapter generator that write the adapter of a `contrib` definition,
+  and the protos and generated Go of `echoers` and `stampers` at their `contrib` minor
+  (ADR-063 decisions 14 and 44).
+
+**Edits made with this section.** In this ADR: this section; the status, at its list
+of answers, its count of open questions and its sentence on the addition of
+2026-11-30; and in that addition, the bullet "The proto of a definition", which no
+longer numbers the fields, and the bullet "The entry of `sdk/remotehost`", which names
+Q28. No other line of this ADR is edited.

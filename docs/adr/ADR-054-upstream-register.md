@@ -8,7 +8,9 @@
   44. The owner answered questions Q10 to Q21 on the same date with the recommended
   option of each; the section "Owner answers of 2026-11-27" at the end of that section
   records them as decisions 45 to 56. The decisions above that this part amends carry a
-  dated note or are named in that record.
+  dated note or are named in that record. Answer 9 of the owner answers of 2026-11-30
+  on group 1 adds decision 57, in the section "Owner answers of 2026-11-30 on group 1"
+  at the end of this part.
 - Scope: ADR-054 of `00` §9 (`00:788`) and of the open ADR index (`08:1185`), due at S2a
   (`08:694`): the register schema of `tools/upstream-components.yaml`, which of the
   checks U1 to U8 run from S2a and which before the first community release, the
@@ -907,7 +909,9 @@ owner did not choose edits nothing.
 - Status: **accepted 2026-11-27 by the project owner.** Proposed and revised after
   review on the same date. The owner answered questions Q10 to Q21 on that date with the
   recommended option of each; the section "Owner answers of 2026-11-27" at the end of
-  this section records them as decisions 45 to 56. Nothing of it is built.
+  this section records them as decisions 45 to 56. Nothing of it is built. Answer 9
+  of the owner answers of 2026-11-30 on group 1 adds decision 57, in the section
+  "Owner answers of 2026-11-30 on group 1" at the end of this part.
   ADR-063 decision 2 has the S2b part of this ADR written as a dated addition, proposed
   to the owner before the code it governs and accepted before that code merges into
   `main`. Until it was accepted it blocked the first import of grpc-go or protobuf-go, and
@@ -2072,3 +2076,50 @@ and is not edited. The sections "Context of the S2b part", "Decision of the S2b 
 wording of their date, the words "with question" and "as question ... decides"
 included; the decisions above say which option holds. An option that the owner did not
 choose edits nothing.
+
+### Owner answers of 2026-11-30 on group 1
+
+On 2026-11-30 the owner answered the points that the work of group 1 of ADR-063 decision
+30 put to the owner, in the set named "the owner answers of 2026-11-30 on group 1",
+which the addition of that date under ADR-041 decision 35 lists. Answer 9 of the set
+settles the row of this part in ADR-041 decision 39: whether the import boundary refuses
+an import of `sdk/remotehost` by an in-process plugin. This addition to the S2b part
+records it as decision 57, continuing the numbering of this ADR. Decisions 26 to 56
+stand.
+
+57. **U2 refuses an import of `sdk/remotehost` and of `sdk/remote` by in-process code.**
+    Plugin vet reads calls and not what a library does, so an in-process plugin that
+    imported `sdk/remotehost` could open a listener through it (ADR-041 decision 28).
+    - `sdk/remotehost` is imported only by the packages of its own module and by the
+      main package of a remote Go plugin: the `main` of a remote example, or the `main`
+      that the remote Go form of the template writes.
+    - `sdk/remote` is imported only by the packages of its own module, by
+      `sdk/remotehost`, by the proxy plugin and by the check runner of `aiopsctl`
+      (ADR-063 decision 9). U2 admits the proxy plugin and the check runner each in the
+      commit that adds its code.
+    - Answer 5 of the same set has the cross tests of the kernel side import
+      `sdk/remotehost` (ADR-063 decision 43, its note of that date). U2 admits that
+      import in the test files of the kernel-side package, and nowhere else in the
+      module `sdk/remote`.
+    - Every other package is refused, tests included: in `plugins/`, `examples/`,
+      `boot/`, `loader/`, `sdk/def/` and `sdk/plugin/`, as U2 refuses both modules
+      there today, and in `cmd/` and `internal/`. U2 has no row for `cmd/` or
+      `internal/` (`internal/vet/imports.go:190-223`), so an import of either module
+      from there passes it today; U2 gains a row for each, so that the rule holds there
+      too.
+    - **Not chosen:** to admit both modules and leave the listener to the call rules of
+      plugin vet.
+
+**Edits made with this record.** In this file: this section and the same sentence in the
+status of the S2b part at the head of the file and in the status of the section
+"2026-11-27 proposed addition: the S2b part". ADR-041 lists the set under its
+decision 35. No line of `00` changes.
+
+Left to later commits, each named:
+
+- the rows of U2 for the two remote modules, for `cmd/` and for `internal/`, in group 1
+  of ADR-063 decision 30, and the admission of the proxy plugin and of the check
+  runner, each with its code;
+- the rows `plugins/<id>/`, `contrib/<name>/`, `templates/` and `examples/` of the
+  table of `07` §1.1, which say "The SDK", gain that in-process code imports neither
+  remote module, with the commit that lands the rows of U2.
