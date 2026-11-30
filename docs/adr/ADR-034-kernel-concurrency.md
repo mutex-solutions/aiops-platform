@@ -2872,6 +2872,14 @@ the matrix (ADR-063 decision 64).
   proxy, covers cases 3 to 8 and 11 to 13. Group 1, the protocol and the modules, covers
   the update message and cases 1, 9, 10 and 14. Group 4, the Python SDK, covers case 2
   and the Python half of case 9. The round on the whole step covers them together.
+  Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 7, also
+  recorded at ADR-063 decision 30): case 1 is split, since its kernel-process half needs
+  the forward of `FromManifest` and the proxy of group 2. Group 1 proves the
+  plugin-process half: `sdk/remotehost` commits the forwarded config through the
+  plugin's hand-off, the plugin process runs no second `Apply` of the plugin, and a
+  later call returns the new note. Group 2 proves the reload and proxy half: reload
+  reports the row `committed`, and the kernel process runs no second `Apply` of the
+  proxy and sends no second `Activate`. The other allocations of this bullet stand.
 - The cases run with the other cases of ADR-063 decision 28, in the jobs that ADR-063
   decision 37 gives them.
 
