@@ -3,8 +3,8 @@
 // (07-c4-plugin-sdk.md §5, rule 2). It is frozen-additive from its first release
 // (00-decisions.md §4.3) and frozen as a proto file at S2a (ADR-060 decision 42).
 // call.proto, the call that carries it, is frozen with it (ADR-041 decisions 1 and
-// 41; call_test.go). No Go is generated from them yet, so the package holds their
-// freeze tests only and needs no protobuf module.
+// 41; call_test.go). No Go is generated from them yet: stub.go stands for it, written
+// by hand, until the first run of the compiler.
 package handshake
 
 import (

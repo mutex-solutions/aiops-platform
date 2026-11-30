@@ -60,7 +60,7 @@ type exception struct {
 
 var exceptions = []exception{
 	{"google.golang.org/grpc/encoding/proto", "google.golang.org/grpc", "v1.82.1", "google.golang.org/grpc/encoding.RegisterCodecV2",
-		"gRPC's proto codec, registered by every binary that links gRPC, which sigstore-go links; with the tag grpcnotrace no other gRPC registration is in the graph (ADR-020 decision 27)"},
+		"gRPC's proto codec, registered by every binary that links gRPC, which sigstore-go and the remote protocol of sdk/remote and sdk/remotehost link; with the tag grpcnotrace no other gRPC registration is in the graph (ADR-020 decision 27; ADR-044 decision 36)"},
 	// sigstore-go links go-openapi, which links encoding/gob: gob's own init registers its
 	// basic types, which counts (ADR-044 decision 24), and two go-openapi packages
 	// register the generic map and slice types from init. Each enters only gob's own
