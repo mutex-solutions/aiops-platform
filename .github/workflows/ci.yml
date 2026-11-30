@@ -77,24 +77,45 @@ jobs:
           go test -race -count=1 ./...
       - name: SDK module build, vet, race tests
         # The module github.com/mutex-solutions/aiops-platform/sdk, rooted at sdk/ (ADR-060
-        # decision 54); sdk/kernel and sdk/testkit are nested modules of their own.
+        # decision 54); sdk/kernel, sdk/testkit, sdk/remote and sdk/remotehost are nested
+        # modules of their own (ADR-063 decision 43).
         working-directory: sdk
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Remote module build, vet, race tests
+        # ADR-063 decisions 37 and 43: the module
+        # github.com/mutex-solutions/aiops-platform/sdk/remote, the remote protocol, nested
+        # at sdk/remote; the SDK is five modules, and no other step enters this one.
+        working-directory: sdk/remote
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Plugin-side host module build, vet, race tests
+        # ADR-063 decisions 8, 37 and 43: the module
+        # github.com/mutex-solutions/aiops-platform/sdk/remotehost, nested at sdk/remotehost.
+        working-directory: sdk/remotehost
         run: |
           go build ./...
           go vet ./...
           go test -race -count=1 ./...
       - name: Handshake freeze
         # ADR-060 decision 42 (Q6 (a)): sdk/remote/handshake/handshake.proto changes only by
-        # an added field. The SDK module step runs it too; this step names it.
-        working-directory: sdk
-        run: go test -count=1 ./remote/handshake
+        # an added field. It is in the module sdk/remote (ADR-063 decisions 6 and 43), whose
+        # step runs it too; this step names it.
+        working-directory: sdk/remote
+        run: go test -count=1 ./handshake
       - name: Served go.mod copies
-        # ADR-060 decisions 21 and 36; ADR-044 decision 23: the served copy of the go.mod
-        # of the root module and of each SDK module names the release version in its
-        # require lines of the repository's modules, holds no replace line, and differs
-        # from the repository's file in nothing else. The race tests run it too; this
-        # step names it.
-        run: go test -count=1 -run '^TestServedGoMod$' ./internal/builder
+        # ADR-060 decisions 21 and 36; ADR-044 decisions 23, 28 and 29: the builder serves
+        # six modules, the root module and the five SDK modules. The served copy of the
+        # go.mod of each names the release version in its require lines of the
+        # repository's modules, holds no replace line, and differs from the repository's
+        # file in nothing else; no file is in two of the six zips, and a directory that
+        # holds a go.mod is in the zip of no module above it. The race tests run them too;
+        # this step names them.
+        run: go test -count=1 -run '^(TestServedGoMod|TestServedModuleFiles)$' ./internal/builder
       - name: Kernel statement coverage profile
         working-directory: sdk/kernel
         run: go test -count=1 -coverprofile=cover.out ./...
@@ -109,6 +130,12 @@ jobs:
         # 00-decisions.md §4.3: sdk requires sdk/kernel, and sdk/testkit for its tests only;
         # pgx v5 joins at S3 (ADR-060 decision 4).
         run: go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit
+      - name: Remote module require lists
+        # ADR-063 decisions 7 and 43: each remote module has a closed require list of its
+        # own, which gains a line only with the code that needs it.
+        run: |
+          go run ./tools/kernelcheck modfile sdk/remote
+          go run ./tools/kernelcheck modfile sdk/remotehost
       - name: Line caps of the production packages that S2a and S2b add
         # ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on
         # the commit that closes S2a plus ten per cent, rounded up to the next hundred

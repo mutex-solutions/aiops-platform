@@ -11,8 +11,6 @@ import (
 	"testing"
 
 	"golang.org/x/mod/modfile"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // servedDirs are the directories of the six modules that a release serves: the root
@@ -25,12 +23,8 @@ var servedDirs = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote",
 // file in nothing else (ADR-060 decision 21; ADR-044 decisions 23 and 28).
 func TestServedGoMod(t *testing.T) {
 	const version = "v0.2.0-s2a.1"
-	marks := expectfail.Set{
-		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-	}
 	for _, dir := range servedDirs {
-		marks.Run(t, dir, func(t testing.TB) {
+		t.Run(dir, func(t *testing.T) {
 			if m := strings.TrimSuffix(rootModule+"/"+dir, "/."); !slices.Contains(sdkModules, m) {
 				t.Errorf("the builder does not serve %s", m)
 			}
@@ -87,12 +81,8 @@ func TestServedModuleFiles(t *testing.T) {
 		}
 	}
 	under := func(p, dir string) bool { return dir == "." || p == dir || strings.HasPrefix(p, dir+"/") }
-	marks := expectfail.Set{
-		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-	}
 	for _, dir := range servedDirs {
-		marks.Run(t, dir, func(t testing.TB) {
+		t.Run(dir, func(t *testing.T) {
 			if len(zips[dir]) == 0 {
 				t.Fatalf("%s holds no go.mod: it is no module", dir)
 			}

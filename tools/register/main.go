@@ -43,8 +43,9 @@ const (
 	modPath      = "github.com/mutex-solutions/aiops-platform"
 )
 
-// modules are the directories of the repository's Go modules.
-var modules = []string{".", "sdk", "sdk/kernel", "sdk/testkit"}
+// modules are the directories of the repository's Go modules, the six that a release
+// serves (ADR-054 decision 28; ADR-063 decision 43).
+var modules = []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost"}
 
 func main() {
 	if len(os.Args) != 2 {

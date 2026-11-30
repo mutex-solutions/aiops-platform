@@ -15,7 +15,6 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The site's dist.yaml has four fields (08:401): release by digest, the plugin modules,
@@ -95,20 +94,14 @@ func TestStrictVersions(t *testing.T) {
 	}
 	// From S2b the two remote modules are release modules too, held at the release
 	// version with or without the flag (ADR-044 decisions 20 and 28).
-	marks := expectfail.Set{
-		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-	}
 	for _, m := range []string{"sdk/remote", "sdk/remotehost"} {
-		marks.Run(t, m, func(t testing.TB) {
-			for _, allow := range [][]string{nil, {rootModule + "/" + m}} {
-				_, _, err := strict(release, map[string]string{rootModule + "/" + m: "v0.4.0"}, allow, graph)
-				if err == nil || !strings.Contains(err.Error(), rootModule+"/"+m+", pinned by the release at v0.3.0, is v0.4.0 in this build") ||
-					!strings.Contains(err.Error(), "which --allow-bump never names") {
-					t.Errorf("a raise of %s with %v: %v", m, allow, err)
-				}
+		for _, allow := range [][]string{nil, {rootModule + "/" + m}} {
+			_, _, err := strict(release, map[string]string{rootModule + "/" + m: "v0.4.0"}, allow, graph)
+			if err == nil || !strings.Contains(err.Error(), rootModule+"/"+m+", pinned by the release at v0.3.0, is v0.4.0 in this build") ||
+				!strings.Contains(err.Error(), "which --allow-bump never names") {
+				t.Errorf("a raise of %s with %v: %v", m, allow, err)
 			}
-		})
+		}
 	}
 }
 

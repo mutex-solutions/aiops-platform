@@ -162,13 +162,23 @@ check:
 	cd sdk/kernel && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk/testkit && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk && go build ./... && go vet ./... && go test -race -count=1 ./...
-	cd sdk && go test -count=1 ./remote/handshake
-	@# ADR-060 decisions 21 and 36; ADR-044 decision 23: the served copies of the go.mod of
-	@# the root module and of each SDK module.
-	go test -count=1 -run '^TestServedGoMod$$' ./internal/builder
+	@# ADR-063 decisions 37 and 43: the two nested modules of the remote protocol, each in
+	@# its own directory, since no other step enters them. The SDK is five modules.
+	cd sdk/remote && go build ./... && go vet ./... && go test -race -count=1 ./...
+	cd sdk/remotehost && go build ./... && go vet ./... && go test -race -count=1 ./...
+	@# ADR-060 decision 42: the handshake freeze, in the module sdk/remote (ADR-063 decision 6).
+	cd sdk/remote && go test -count=1 ./handshake
+	@# ADR-060 decisions 21 and 36; ADR-044 decisions 23, 28 and 29: the served copies of
+	@# the go.mod of the root module and of each SDK module, six served modules, and the
+	@# files of their zips.
+	go test -count=1 -run '^(TestServedGoMod|TestServedModuleFiles)$$' ./internal/builder
 	cd sdk/kernel && go test -count=1 -coverprofile=cover.out ./...
 	$(KC) modfile sdk/kernel
 	$(KC) modfile sdk $(MOD)/sdk/kernel $(MOD)/sdk/testkit
+	@# ADR-063 decisions 7 and 43: the closed require list of each remote module, which
+	@# gains a line only with the code that needs it.
+	$(KC) modfile sdk/remote
+	$(KC) modfile sdk/remotehost
 	@# ADR-063 decision 36: during S2b a package that S2b grows or adds is under the
 	@# provisional cap of its row of the table, which growth passes only on the owner's
 	@# word, and every other package keeps the cap fixed at the S2a exit. At the S2b exit

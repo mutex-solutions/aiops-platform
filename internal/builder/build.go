@@ -89,9 +89,11 @@ type Result struct {
 	Unchecked, Bumps       []string
 }
 
-// sdkModules are the modules the release pipeline builds, which --allow-bump never
-// names (ADR-044 decision 20).
-var sdkModules = []string{rootModule, rootModule + "/sdk", rootModule + "/sdk/kernel", rootModule + "/sdk/testkit"}
+// sdkModules are the six modules the release pipeline builds and serves, the root module
+// and the five SDK modules, which --allow-bump never names (ADR-044 decisions 20 and
+// 28; ADR-063 decision 43).
+var sdkModules = []string{rootModule, rootModule + "/sdk", rootModule + "/sdk/kernel", rootModule + "/sdk/testkit",
+	rootModule + "/sdk/remote", rootModule + "/sdk/remotehost"}
 
 // scratchModule is the path of the scratch main module: under the root module path, so
 // that it may import the launcher packages under internal/ (cmd/aiops, cmd/aiopsctl).

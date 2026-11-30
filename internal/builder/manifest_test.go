@@ -19,7 +19,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 )
 
@@ -175,17 +174,11 @@ func TestManifestOwners(t *testing.T) {
 	// The owners are reserved to the six modules that the release pipeline builds, the two
 	// remote modules among them from S2b; a module of the repository's path outside the
 	// six is refused, as before (ADR-044 decisions 28 and 37, its guards).
-	marks := expectfail.Set{
-		"sdk/remote":     "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-		"sdk/remotehost": "S2b makes them release modules (ADR-044 decisions 28 and 29)",
-	}
 	for _, m := range []string{"sdk/remote", "sdk/remotehost"} {
 		own := Module{Path: rootModule + "/" + m, Version: "v0.3.0", Sum: h1(m), Dir: moduleDir(t, map[string]string{"x/x.go": "package x\n", "x/plugin.yaml": string(src)})}
-		marks.Run(t, m, func(t testing.TB) {
-			if _, err := (Manifest{Graph: []Package{pkg(own, "x")}, Licences: map[string]string{own.Path: "Apache-2.0"}}).Write(); err != nil {
-				t.Errorf("the id aiops/clock in a package of %s: %v", own.Path, err)
-			}
-		})
+		if _, err := (Manifest{Graph: []Package{pkg(own, "x")}, Licences: map[string]string{own.Path: "Apache-2.0"}}).Write(); err != nil {
+			t.Errorf("the id aiops/clock in a package of %s: %v", own.Path, err)
+		}
 	}
 	outside := Module{Path: rootModule + "/examples/remote", Version: "v0.3.0", Sum: h1("outside"), Dir: moduleDir(t, map[string]string{"plugin.go": "package remote\n", "plugin.yaml": string(src)})}
 	if _, err := (Manifest{Graph: []Package{{ImportPath: outside.Path, Dir: outside.Dir, Module: outside}}, Licences: map[string]string{outside.Path: "Apache-2.0"}}).Write(); err == nil ||

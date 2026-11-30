@@ -45,10 +45,10 @@ func Served(gomod []byte, version string) ([]byte, error) {
 }
 
 // Serve writes into the module source dir, in the download layout of the module proxy
-// protocol, the root module of the repository at root and the three SDK modules, each at
+// protocol, the root module of the repository at root and the five SDK modules, each at
 // version with its served go.mod: the module source that a release builds from and
 // that a site's builds reach, which serves only these until L14 clears (ADR-060
-// decisions 21 and 40; ADR-044 decision 23).
+// decisions 21 and 40; ADR-044 decisions 23 and 28).
 func Serve(root, version, dir string) error {
 	var errs []error
 	for _, m := range sdkModules {
