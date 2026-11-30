@@ -2,24 +2,35 @@
 // the parity check run as `go run ./tools/adaptergen [-write] <repository root>`. It
 // fetches the one compiler of ADR-063 decision 45, the release v36.2 of the proto
 // compiler, by version and by the SHA-256 of its archive and of its binary, into a
-// temporary directory that it removes, and writes the Go wire types through
-// protoc-gen-go and the service glue of every service. With no flag it is the parity
-// check; with -write it writes.
+// temporary directory that it removes; it builds protoc-gen-go there from the module
+// cache at the pin of the root module; and it runs the compiler over every .proto file of
+// the repository outside testdata, from the roots of tools/proto-roots.txt with relative
+// paths, so the files it writes name no local path. protoc-gen-go writes the Go wire
+// types (*.pb.go), each import path given as an M option, and the generator writes the
+// service glue of every service from the descriptor set (zz_*.go) on the public API of
+// grpc-go, which it names in what it writes and does not import.
 //
-// This commit states it in its tests: each function below is a stub.
+// With no flag it is the parity check: it fails on a committed file that differs from
+// what it writes now, on one that is missing and on a stray, a file that carries the
+// header of protoc-gen-go or of this generator and that it does not write. With -write it
+// writes the files and removes the strays. Only the release archive for linux/amd64 was
+// read, so it refuses every other platform (ADR-063 decision 37, note of 2026-11-30). It
+// writes Go only; the Python output is group 4's (ADR-063 decision 30, note of
+// 2026-11-30).
 package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
@@ -38,13 +49,12 @@ var compiler = release{
 	binary:  "f6ee22d65361338459208da8bff801c9ca689741cba9187b34990dd45198f864",
 }
 
-var errStub = errors.New("the adapter generator is a stub")
-
 func main() {
 	write := flag.Bool("write", false, "write the generated files and remove the strays, in place of the parity check")
+	flag.Usage = func() { fmt.Fprintln(os.Stderr, "usage: adaptergen [-write] <repository root>") }
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: adaptergen [-write] <repository root>")
+		flag.Usage()
 		os.Exit(2)
 	}
 	if err := run(context.Background(), flag.Arg(0), *write); err != nil {
@@ -53,33 +63,164 @@ func main() {
 	}
 }
 
-// run generates every file and checks the files of root against them, or writes them.
-func run(ctx context.Context, root string, write bool) error { return errStub }
-
-// fetchCompiler fetches the compiler release r into dir and returns the path of its binary.
-func fetchCompiler(ctx context.Context, c *http.Client, r release, goos, goarch, dir string) (string, error) {
-	return "", errStub
-}
-
-// parity checks the files of root against gen, or writes them with write.
-func parity(root string, gen map[string][]byte, write bool) error { return nil }
-
-// glue writes the service glue of every service of set.
-func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) { return nil, nil }
-
-// protocArgs are the arguments of the compiler.
-func protocArgs(roots, files []string, plugin, out, set string) ([]string, error) { return nil, nil }
-
-func sha(b []byte) string {
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:])
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
+// run generates every file into a temporary directory that it removes whatever happens,
+// and checks the files of root against them, or writes them with write.
+func run(ctx context.Context, root string, write bool) error {
+	tmp, err := os.MkdirTemp("", "adaptergen-")
+	if err != nil {
+		return err
 	}
-	slices.Sort(keys)
-	return keys
+	defer os.RemoveAll(tmp)
+	gen, err := generate(ctx, root, tmp)
+	if err != nil {
+		return err
+	}
+	return parity(root, gen, write)
+}
+
+// generate returns each file that the compiler, protoc-gen-go and the glue writer write
+// for the .proto files of root, by its slash path in root, working in tmp.
+func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) {
+	protoc, err := fetchCompiler(ctx, nil, compiler, runtime.GOOS, runtime.GOARCH, tmp)
+	if err != nil {
+		return nil, err
+	}
+	plugin := filepath.Join(tmp, "protoc-gen-go")
+	build := exec.CommandContext(ctx, "go", "build", "-o", plugin, "google.golang.org/protobuf/cmd/protoc-gen-go")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("build protoc-gen-go at the pin of the root module: %v\n%s", err, out)
+	}
+	files, err := protoFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	roots, err := protoRoots(root)
+	if err != nil {
+		return nil, err
+	}
+	out, set := filepath.Join(tmp, "out"), filepath.Join(tmp, "set.pb")
+	if err := os.Mkdir(out, 0o700); err != nil {
+		return nil, err
+	}
+	args, err := protocArgs(roots, files, plugin, out, set)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, protoc, args...)
+	cmd.Dir = root
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("protoc: %v\n%s", err, b)
+	}
+	gen := map[string][]byte{}
+	err = filepath.WalkDir(out, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(out, p)
+		gen[filepath.ToSlash(rel)] = b
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(set)
+	if err != nil {
+		return nil, err
+	}
+	var fds descriptorpb.FileDescriptorSet
+	if err := proto.Unmarshal(b, &fds); err != nil {
+		return nil, err
+	}
+	glued, err := glue(&fds)
+	for p, b := range glued {
+		gen[p] = b
+	}
+	return gen, err
+}
+
+// protoFiles lists the .proto files of root outside a testdata directory, by slash path.
+func protoFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && p != root && skip[d.Name()] {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(p, ".proto") {
+			rel, _ := filepath.Rel(root, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	slices.Sort(files)
+	return files, err
+}
+
+// skip are the directories that the generator reads nothing under, as the import
+// boundary does.
+var skip = map[string]bool{".git": true, ".claude": true, "node_modules": true, "testdata": true}
+
+// protoRoots reads the roots of tools/proto-roots.txt, which the import boundary U2 reads
+// too (ADR-054 decision 39).
+func protoRoots(root string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join(root, "tools", "proto-roots.txt"))
+	var roots []string
+	for _, l := range strings.Split(string(b), "\n") {
+		l, _, _ = strings.Cut(l, "#")
+		if l = strings.TrimSpace(l); l != "" {
+			roots = append(roots, l)
+		}
+	}
+	if err == nil && len(roots) == 0 {
+		err = fmt.Errorf("tools/proto-roots.txt names no root")
+	}
+	return roots, err
+}
+
+// protocArgs are the arguments of the compiler, run in the repository root: the roots
+// and the files as relative paths, so that a source comment of a generated file names a
+// repository path only; the descriptor set at set; and protoc-gen-go at plugin, writing
+// under out by import path with the module prefix left out, the import path and package
+// name of each file given by an M option, since no file carries go_package (ADR-063
+// decision 6).
+func protocArgs(roots, files []string, plugin, out, set string) ([]string, error) {
+	var args []string
+	for _, r := range roots {
+		args = append(args, "-I"+r)
+	}
+	args = append(args, "--plugin=protoc-gen-go="+plugin, "--go_out="+out, "--go_opt=module="+mp, "--descriptor_set_out="+set)
+	for _, f := range files {
+		imp, name, err := goPackage(f)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--go_opt=M"+f+"="+imp+";"+name)
+	}
+	return append(args, files...), nil
+}
+
+// goPackage is the Go import path and package name of the generated Go of the .proto
+// file f: the package of its directory under sdk/remote, named after the directory, or,
+// for a directory that names a major (v0), after its parent and the major, as remotev0
+// (ADR-041 decision 35, addition of 2026-11-30). The proto of a contrib definition gets
+// its rule with the first one.
+func goPackage(f string) (string, string, error) {
+	dir := filepath.ToSlash(filepath.Dir(f))
+	if !strings.HasPrefix(dir, "sdk/remote/") {
+		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote (ADR-063 decision 44)", f)
+	}
+	name := filepath.Base(dir)
+	if major(name) {
+		name = filepath.Base(filepath.Dir(dir)) + name
+	}
+	return mp + "/" + dir, name, nil
+}
+
+// major reports whether s names a major, v and digits.
+func major(s string) bool {
+	return len(s) > 1 && s[0] == 'v' && strings.Trim(s[1:], "0123456789") == ""
 }

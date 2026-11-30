@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -67,13 +65,6 @@ func serve(t testing.TB, body []byte) (*httptest.Server, *atomic.Int32) {
 // one archive that was read, are refused with nothing written, the last before any
 // request. No case reaches the network: the server is the test's own.
 func TestFetch(t *testing.T) {
-	marks := expectfail.Set{
-		"the pinned archive":                "the adapter generator is a stub (ADR-063 decision 13)",
-		"an archive of another SHA-256":     "the adapter generator is a stub (ADR-063 decision 13)",
-		"a binary of another SHA-256":       "the adapter generator is a stub (ADR-063 decision 13)",
-		"an archive that holds no compiler": "the adapter generator is a stub (ADR-063 decision 13)",
-		"another platform":                  "the adapter generator is a stub (ADR-063 decision 13)",
-	}
 	zipped := archive(t, map[string]string{"bin/protoc": "the compiler", "include/google/protobuf/empty.proto": "syntax = \"proto3\";\n", "readme.txt": "a release\n"})
 	bare := archive(t, map[string]string{"readme.txt": "a release\n"})
 	for _, tc := range []struct {
@@ -94,26 +85,24 @@ func TestFetch(t *testing.T) {
 			"the compiler release was read for linux/amd64 only, and this is darwin/arm64"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				srv, n := serve(t, tc.body)
-				dir := t.TempDir()
-				p, err := fetchCompiler(context.Background(), srv.Client(), tc.r(srv.URL+"/protoc-36.2-linux-x86_64.zip"), tc.goos, tc.goarch, dir)
-				entries, _ := os.ReadDir(dir)
-				if tc.want != "" {
-					if err == nil || !strings.Contains(err.Error(), tc.want) || len(entries) > 0 {
-						t.Errorf("err %v, %d files written, want %q and none", err, len(entries), tc.want)
-					}
-					if tc.goos != "linux" && n.Load() > 0 {
-						t.Errorf("another platform made %d requests", n.Load())
-					}
-					return
+			srv, n := serve(t, tc.body)
+			dir := t.TempDir()
+			p, err := fetchCompiler(context.Background(), srv.Client(), tc.r(srv.URL+"/protoc-36.2-linux-x86_64.zip"), tc.goos, tc.goarch, dir)
+			entries, _ := os.ReadDir(dir)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || len(entries) > 0 {
+					t.Errorf("err %v, %d files written, want %q and none", err, len(entries), tc.want)
 				}
-				b, rerr := os.ReadFile(p)
-				st, serr := os.Stat(p)
-				if err != nil || rerr != nil || serr != nil || string(b) != "the compiler" || st.Mode().Perm()&0o100 == 0 || len(entries) != 1 {
-					t.Errorf("fetch: %q, %v; it wrote %q (%v, %v) and %d files", p, err, b, rerr, serr, len(entries))
+				if tc.goos != "linux" && n.Load() > 0 {
+					t.Errorf("another platform made %d requests", n.Load())
 				}
-			})
+				return
+			}
+			b, rerr := os.ReadFile(p)
+			st, serr := os.Stat(p)
+			if err != nil || rerr != nil || serr != nil || string(b) != "the compiler" || st.Mode().Perm()&0o100 == 0 || len(entries) != 1 {
+				t.Errorf("fetch: %q, %v; it wrote %q (%v, %v) and %d files", p, err, b, rerr, serr, len(entries))
+			}
 		})
 	}
 }
@@ -121,18 +110,16 @@ func TestFetch(t *testing.T) {
 // The generator works in a temporary directory that it removes whatever happens: a run
 // whose fetch fails leaves nothing behind.
 func TestRunLeavesNoTemporaryDirectory(t *testing.T) {
-	expectfail.Run(t, "the adapter generator is a stub (ADR-063 decision 13)", func(t testing.TB) {
-		srv, _ := serve(t, []byte("not the release"))
-		root, tmp := t.TempDir(), t.TempDir()
-		t.Setenv("TMPDIR", tmp)
-		defer func(r release) { compiler = r }(compiler)
-		compiler.url = srv.URL + "/protoc-36.2-linux-x86_64.zip"
-		err := run(context.Background(), root, false)
-		left, _ := os.ReadDir(tmp)
-		if err == nil || !strings.Contains(err.Error(), "the archive has SHA-256 "+sha([]byte("not the release"))) || len(left) > 0 {
-			t.Errorf("err %v, and %d entries left in the temporary directory", err, len(left))
-		}
-	})
+	srv, _ := serve(t, []byte("not the release"))
+	root, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	defer func(r release) { compiler = r }(compiler)
+	compiler.url = srv.URL + "/protoc-36.2-linux-x86_64.zip"
+	err := run(context.Background(), root, false)
+	left, _ := os.ReadDir(tmp)
+	if err == nil || !strings.Contains(err.Error(), "the archive has SHA-256 "+sha([]byte("not the release"))) || len(left) > 0 {
+		t.Errorf("err %v, and %d entries left in the temporary directory", err, len(left))
+	}
 }
 
 // The parity check (ADR-063 decision 13): a committed file that differs from what the
@@ -141,13 +128,6 @@ func TestRunLeavesNoTemporaryDirectory(t *testing.T) {
 // removes the strays. A file of another generator, as dist/modules.go, and a file under
 // testdata are not this check's.
 func TestParity(t *testing.T) {
-	marks := expectfail.Set{
-		"a differing file":                           "the adapter generator is a stub (ADR-063 decision 13)",
-		"a missing file":                             "the adapter generator is a stub (ADR-063 decision 13)",
-		"a stray of this generator":                  "the adapter generator is a stub (ADR-063 decision 13)",
-		"a stray of protoc-gen-go below its comment": "the adapter generator is a stub (ADR-063 decision 13)",
-		"write": "the adapter generator is a stub (ADR-063 decision 13)",
-	}
 	const glued = "// Code generated by adaptergen from sdk/remote/a/a.proto. DO NOT EDIT.\n\npackage a\n"
 	const wire = "// The message.\n\n// Code generated by protoc-gen-go. DO NOT EDIT.\n// source: sdk/remote/a/a.proto\n\npackage a\n"
 	gen := map[string][]byte{"sdk/remote/a/zz_a.go": []byte(glued), "sdk/remote/a/a.pb.go": []byte(wire)}
@@ -170,28 +150,26 @@ func TestParity(t *testing.T) {
 		{"write", map[string]string{"sdk/remote/a/a.pb.go": "package a\n", "sdk/remote/c/c.pb.go": wire}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				root := t.TempDir()
-				for name, content := range tc.files {
-					p := filepath.Join(root, filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-						t.Fatal(err)
-					}
+			root := t.TempDir()
+			for name, content := range tc.files {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
 				}
-				err := parity(root, gen, tc.write)
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
+				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
 				}
-				if tc.write {
-					_, gone := os.Stat(filepath.Join(root, "sdk", "remote", "c", "c.pb.go"))
-					if err := parity(root, gen, false); err != nil || !os.IsNotExist(gone) {
-						t.Errorf("after -write: %v; the stray: %v", err, gone)
-					}
+			}
+			err := parity(root, gen, tc.write)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
+			if tc.write {
+				_, gone := os.Stat(filepath.Join(root, "sdk", "remote", "c", "c.pb.go"))
+				if err := parity(root, gen, false); err != nil || !os.IsNotExist(gone) {
+					t.Errorf("after -write: %v; the stray: %v", err, gone)
 				}
-			})
+			}
 		})
 	}
 }
@@ -216,12 +194,6 @@ func glueSet(t testing.TB) *descriptorpb.FileDescriptorSet {
 // its full method name and uses the public API of grpc-go. A client stream, a message of
 // another Go package and a file that carries go_package are refused.
 func TestGlue(t *testing.T) {
-	marks := expectfail.Set{
-		"the golden":                     "the adapter generator is a stub (ADR-063 decision 13)",
-		"a client stream":                "the adapter generator is a stub (ADR-063 decision 13)",
-		"a message of another package":   "the adapter generator is a stub (ADR-063 decision 13)",
-		"a file that carries go_package": "the adapter generator is a stub (ADR-063 decision 13)",
-	}
 	golden := filepath.Join("testdata", "zz_x.go.golden")
 	for _, tc := range []struct {
 		name string
@@ -244,27 +216,25 @@ func TestGlue(t *testing.T) {
 		}, "sdk/remote/x/x.proto carries go_package"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				set := glueSet(t)
-				tc.edit(set)
-				gen, err := glue(set)
-				if tc.want != "" {
-					if err == nil || !strings.Contains(err.Error(), tc.want) {
-						t.Errorf("err %v, want %q", err, tc.want)
-					}
-					return
+			set := glueSet(t)
+			tc.edit(set)
+			gen, err := glue(set)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("err %v, want %q", err, tc.want)
 				}
-				got := gen["sdk/remote/x/zz_x.go"]
-				if *update && got != nil {
-					if err := os.WriteFile(golden, got, 0o644); err != nil {
-						t.Fatal(err)
-					}
+				return
+			}
+			got := gen["sdk/remote/x/zz_x.go"]
+			if *update && got != nil {
+				if err := os.WriteFile(golden, got, 0o644); err != nil {
+					t.Fatal(err)
 				}
-				want, rerr := os.ReadFile(golden)
-				if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
-					t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
-				}
-			})
+			}
+			want, rerr := os.ReadFile(golden)
+			if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
+				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
+			}
 		})
 	}
 	// The golden itself: generated, formatted, each call by its full method name.
@@ -320,11 +290,7 @@ func TestGlueBuildsOnGRPC(t *testing.T) {
 // 2026-11-30: sdk/remote/v0 is the package remotev0). A .proto file outside sdk/remote
 // has no Go package yet.
 func TestProtocArgs(t *testing.T) {
-	marks := expectfail.Set{
-		"the handshake and the protocol": "the adapter generator is a stub (ADR-063 decision 13)",
-		"a file outside sdk/remote":      "the adapter generator is a stub (ADR-063 decision 13)",
-	}
-	marks.Run(t, "the handshake and the protocol", func(t testing.TB) {
+	t.Run("the handshake and the protocol", func(t *testing.T) {
 		files := []string{"sdk/remote/handshake/call.proto", "sdk/remote/handshake/handshake.proto", "sdk/remote/v0/remote.proto"}
 		got, err := protocArgs([]string{"."}, files, "/t/protoc-gen-go", "/t/out", "/t/set.pb")
 		want := []string{"-I.", "--plugin=protoc-gen-go=/t/protoc-gen-go", "--go_out=/t/out", "--go_opt=module=" + mp, "--descriptor_set_out=/t/set.pb",
@@ -335,7 +301,7 @@ func TestProtocArgs(t *testing.T) {
 			t.Errorf("protocArgs: %v\n%q\nwant\n%q", err, got, append(want, files...))
 		}
 	})
-	marks.Run(t, "a file outside sdk/remote", func(t testing.TB) {
+	t.Run("a file outside sdk/remote", func(t *testing.T) {
 		if _, err := protocArgs([]string{"."}, []string{"plugins/x/x.proto"}, "p", "o", "s"); err == nil ||
 			!strings.Contains(err.Error(), "plugins/x/x.proto: no Go package for a .proto file outside sdk/remote") {
 			t.Errorf("a file outside sdk/remote: %v", err)
