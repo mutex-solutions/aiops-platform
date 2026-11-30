@@ -5602,7 +5602,14 @@ that it governs merges.
   service manager as `<unit name>.service`, the unit name of the unit for Docker. No
   line of this ADR changes for it: decision 48 finds the target of an id by a unit of
   the unit name in the service manager, and the commands that it prints name the unit,
-  which has the same name on both runtimes.
+  which has the same name on both runtimes. The answer fixes the words of the dated
+  note at decision 48 that the answers of 2026-11-29 on that part ask for, on the copy
+  of the unit for Podman and the step of lingering: root copies
+  `remote/units/<plugin id>/podman/<unit name>.service` into the manager's own
+  directory as `<unit name>.service`, and on Podman turns lingering on for the site
+  user beside `systemctl enable --now` (ADR-047 decisions 70 and 71). The bullet "The
+  first start is the operator's" of decision 48 takes the path of the unit file from
+  `08:1293`, which the acceptance of that part edits to name both units.
 - ADR-047, question Q33 (a): on Podman `plugin start` returns after the connect with no
   wait, and the wait of 5 s stays for the attach that leaves the no-network mode, which
   only Docker has. The line of the wait at decision 45 is worded on each runtime by the
