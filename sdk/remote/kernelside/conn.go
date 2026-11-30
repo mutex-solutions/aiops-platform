@@ -36,6 +36,11 @@ var (
 	ErrLost = errors.New("kernelside: the session was lost")
 	// ErrClosed is a session that Deactivate or Close ended.
 	ErrClosed = errors.New("kernelside: the session is closed")
+	// ErrNoSession is a dial that got no session: a Hello or a Session that the transport
+	// refused with RESOURCE_EXHAUSTED and no reason, or a session that the channel opened
+	// on another connection than its Hello. The proxy dials again, and it counts no loss
+	// (ADR-041 decisions 2, 5, 61 and 65).
+	ErrNoSession = errors.New("kernelside: the dial got no session")
 )
 
 // Peer is what the caller of the kernel side chose before the dial, from the row that the
