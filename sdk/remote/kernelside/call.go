@@ -5,6 +5,13 @@ package kernelside
 import (
 	"context"
 	"errors"
+	"strconv"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 )
 
 // ErrNoDeadline is a call whose context has no deadline, refused with no RPC (ADR-041
@@ -12,8 +19,27 @@ import (
 var ErrNoDeadline = errors.New("kernelside: a call whose context has no deadline")
 
 // Invoke is the one call path of every generated stub (ADR-063 decision 9): a unary call
-// of method for the registration effect of the activation (ADR-041 decision 9). It is a
-// stub.
+// of method, the full name of a call of a definition's service, for the registration
+// effect of the activation (ADR-041 decision 9). It carries the metadata
+// aiops-activation and aiops-effect, refuses a context with no deadline with
+// ErrNoDeadline and no RPC (decision 16), and reads the status of the answer as its Go
+// value (decision 10, remote.Status.Err). After the session has ended it answers
+// UNAVAILABLE with no RPC.
 func (c *Conn) Invoke(ctx context.Context, effect uint64, method string, in, out any) error {
-	return errors.New("kernelside: the call path is not written")
+	if _, ok := ctx.Deadline(); !ok {
+		return ErrNoDeadline
+	}
+	select {
+	case <-c.done:
+		return remote.Status{Code: codes.Unavailable, Message: "the session has ended"}.Err()
+	default:
+	}
+	ctx = metadata.AppendToOutgoingContext(ctx, remote.MetadataActivation, c.p.Activation.String(), remote.MetadataEffect, strconv.FormatUint(effect, 10))
+	var trailer metadata.MD
+	err := c.cc.Invoke(ctx, method, in, out, grpc.Trailer(&trailer),
+		grpc.MaxCallRecvMsgSize(remote.MessageBytes), grpc.MaxCallSendMsgSize(remote.MessageBytes))
+	if err != nil {
+		return statusErr(err, trailer)
+	}
+	return nil
 }

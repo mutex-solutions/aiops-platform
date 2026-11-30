@@ -15,7 +15,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo is the full name of a call of a definition's service.
@@ -32,14 +31,6 @@ func serving(calls *atomic.Int32, answer func(md metadata.MD, in *remotev0.Resul
 		md, _ := metadata.FromIncomingContext(s.Context())
 		return answer(md, in, s)
 	}}
-}
-
-// callMarks are the cases of TestCall that fail until the call path is written.
-var callMarks = expectfail.Set{
-	"the metadata of a call":           "the call path of the kernel side is not written",
-	"a call with no deadline":          "the call path of the kernel side is not written",
-	"the statuses that a plugin sends": "the call path of the kernel side is not written",
-	"a call after the session":         "the call path of the kernel side is not written",
 }
 
 // A call of a definition's service on the kernel side: the one call path of every
@@ -139,6 +130,6 @@ func TestCall(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { callMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
