@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -176,43 +174,18 @@ func TestImports(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			remoteRows.Run(t, tc.name, func(t testing.TB) {
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
-}
-
-// remoteRows marks the cases of TestImports that the rows of U2 for the two remote
-// modules, for cmd/ and for internal/ make pass (ADR-054 decision 57), as expected to
-// fail until those rows land (ADR-063 decision 29).
-var remoteRows = expectfail.Set{
-	"remote boot":                     "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remote loader":                   "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remote plugin":                   "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remote sdk/plugin":               "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remote root-module package":      "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remote non-test testkit":         "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"kernel side non-test remotehost": "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remote other test remotehost":    "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remotehost boot":                 "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remotehost loader":               "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remotehost sdk/plugin":           "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remotehost root-module package":  "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"remotehost non-test testkit":     "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
-	"server remotehost":               "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
-	"aiopsctl test remote":            "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
-	"internal remote":                 "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
-	"internal test remotehost":        "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {

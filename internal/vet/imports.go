@@ -35,6 +35,8 @@ const (
 	docMain    = "ADR-061 decision 28"
 	docTools   = "ADR-061 decision 21; ADR-044, Consequences"
 	docModZip  = "ADR-044, Consequences; the owner's decision of 2026-11-24"
+	docRemote  = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
+	docInProc  = "ADR-054 decision 57; ADR-041 decision 28"
 )
 
 // toolbox are the packages that aiopsctl alone links and hands to boot (ADR-061
@@ -147,6 +149,8 @@ func hasPath(p, prefix string) bool { return p == prefix || strings.HasPrefix(p,
 func isKernel(p string) bool    { return hasPath(p, modPath+"/sdk/kernel") }
 func isTestkit(p string) bool   { return hasPath(p, modPath+"/sdk/testkit") }
 func isSDKPlugin(p string) bool { return hasPath(p, modPath+"/sdk/plugin") }
+func isRemote(p string) bool    { return hasPath(p, modPath+"/sdk/remote") }
+func isHost(p string) bool      { return hasPath(p, modPath+"/sdk/remotehost") }
 
 func isFakePath(p string) bool {
 	if isTestkit(p) {
@@ -175,8 +179,8 @@ func isDef(p string, names ...string) bool {
 
 // importReasons returns one reason per rule that the import breaks. rel is the
 // slash path of the file below the repository root. An import from outside the
-// repository is U2's to judge in boot/ and in a plugin; the other rules refuse it
-// whatever the register lists.
+// repository is U2's to judge in boot/, in a plugin and in the two remote modules; the
+// other rules refuse it whatever the register lists.
 func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	var out []string
 	std := isStd(imp)
@@ -199,6 +203,20 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	case hasPath(rel, "sdk/plugin"):
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || tk) {
 			add("sdk/plugin imports the standard library, sdk/kernel and sdk/def only (sdk/testkit too in tests)", docSDKPkg)
+		}
+	case hasPath(rel, "sdk/remote"):
+		// The cross tests of the kernel side run it against sdk/remotehost.
+		host := test && hasPath(rel, "sdk/remote/kernelside") && isHost(imp)
+		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || host || third || tk) {
+			add("sdk/remote imports the standard library, sdk/kernel, sdk/def, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests, sdk/remotehost in the tests of the kernel side); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
+		}
+	case hasPath(rel, "sdk/remotehost"):
+		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || isHost(imp) || third || tk) {
+			add("sdk/remotehost imports the standard library, sdk/kernel, sdk/def, sdk/remote, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
+		}
+	case hasPath(rel, "cmd"), hasPath(rel, "internal"):
+		if isRemote(imp) || isHost(imp) {
+			add("a package under cmd/ or internal/ imports neither sdk/remote nor sdk/remotehost, tests included", docInProc)
 		}
 	case hasPath(rel, "boot"):
 		if !(std || isKernel(imp) || isDef(imp, bootDefs...) || third || tk) {
