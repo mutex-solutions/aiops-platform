@@ -137,7 +137,10 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Stop(10 * time.Second); _ = os.RemoveAll(p.Home) })
-	if s, ok := p.Until(time.Minute, harness.Snapshot.Running); !ok || s.RowState("reload-socket") != "ACTIVE" {
+	// The phase running can come before a row that the first load leaves LOADING is
+	// ACTIVE, so the wait is for the row that install and enable submit through.
+	running := func(s harness.Snapshot) bool { return s.Running() && s.RowState("reload-socket") == "ACTIVE" }
+	if s, ok := p.Until(time.Minute, running); !ok {
 		t.Fatalf("aiops-test did not run the shipped dev with reload-socket ACTIVE: %+v\n%s", s.State.Rows, p.Output())
 	}
 	work := t.TempDir()
