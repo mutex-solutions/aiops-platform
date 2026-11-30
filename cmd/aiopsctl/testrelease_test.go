@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -21,9 +22,12 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/mod/sumdb/dirhash"
+
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -35,9 +39,11 @@ import (
 // clause it does not evaluate, and the source pass, the import boundary and the suites
 // and generated tests of each plugin, as on every release; its manifest's module table
 // is the input's, the release table plus the dispatcher, the instantiable echoer, the
-// caller and teststate. The second writes the server and the aiopsctl of that
-// distribution, and that aiopsctl boots on its built-in record with no trust.yaml and
-// runs the case of the connector template of the template job on its pack. It
+// caller and teststate; and its pins hold the hashes of each of the six modules that it
+// serves, sdk/remotehost among them, which no binary links. The second writes the server
+// and the aiopsctl of that distribution, and that aiopsctl boots on its built-in record
+// with no trust.yaml and runs the case of the connector template of the template job on
+// its pack. It
 // builds from nothing with the pinned toolchain module, so -short skips it and the CI job
 // builder runs it.
 func TestTestRelease(t *testing.T) {
@@ -102,6 +108,21 @@ func TestTestRelease(t *testing.T) {
 	if m, err := boot.ReadManifest("echoer", d.Plugins["aiops/example-echoer"].Manifest, boot.ManifestLenient); err != nil || !m.Instantiable {
 		t.Errorf("the echoer of the test release is not instantiable: %v", err)
 	}
+	// The signed manifest records, for each of the six modules that the release serves,
+	// the hash of its zip and of its go.mod as the module source serves them, whether or
+	// not a release binary compiles it (ADR-044 decisions 37 and 40).
+	expectfail.Run(t, "S2b records a pin for each served module (ADR-044 decision 40)", func(t testing.TB) {
+		for _, m := range []string{"", "/sdk", "/sdk/kernel", "/sdk/testkit", "/sdk/remote", "/sdk/remotehost"} {
+			path := "github.com/mutex-solutions/aiops-platform" + m
+			at := filepath.Join(src, path, "@v", testVersion) // the path needs no escape
+			zip, err := dirhash.HashZip(at+".zip", dirhash.Hash1)
+			mod, merr := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return os.Open(at + ".mod") })
+			i := slices.IndexFunc(d.Pins, func(p boot.DistPin) bool { return p.Path == path && p.Version == testVersion })
+			if err != nil || merr != nil || i < 0 || d.Pins[i].Sum != zip || d.Pins[i].GoMod != mod || d.Pins[i].Unchecked {
+				t.Errorf("the signed manifest pins %s %s at index %d of %v; want the hashes %s and %s of its zip and go.mod (%v, %v)", path, testVersion, i, d.Pins, zip, mod, err, merr)
+			}
+		}
+	})
 
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -114,6 +135,20 @@ func TestTestRelease(t *testing.T) {
 	q.Signed = &builder.Signed{Manifest: first.Manifest, Bundle: bundle, Key: pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), Definition: def}
 	if _, err := builder.Build(ctx, q); err != nil {
 		t.Fatalf("the second phase: %v\n%s", err, progress.String())
+	}
+	// No package of sdk/remotehost is linked for its pin: none is in the graph of the
+	// server, of aiopsctl or of a suite binary that aiopsctl embeds, whose SBOM lists the
+	// modules of each (ADR-044 decisions 30, 37 and 40).
+	const remotehost = "github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	for _, p := range d.Packages {
+		if p == remotehost || strings.HasPrefix(p, remotehost+"/") {
+			t.Errorf("the server of the test release links %s", p)
+		}
+	}
+	for _, f := range []string{"aiops/aiops.spdx.json", "aiopsctl/aiopsctl.spdx.json"} {
+		if b, err := os.ReadFile(filepath.Join(q.Out, filepath.FromSlash(f))); err != nil || bytes.Contains(b, []byte(`"`+remotehost)) {
+			t.Errorf("the SBOM %s names %s, or does not read: %v", f, remotehost, err)
+		}
 	}
 	cmd := exec.Command(filepath.Join(q.Out, "aiopsctl", "aiopsctl"), "profile", "verify")
 	cmd.Env = []string{"AIOPS_HOME=" + t.TempDir(), "HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}

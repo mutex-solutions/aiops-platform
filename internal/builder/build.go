@@ -366,6 +366,14 @@ func (b *build) module(ctx context.Context) error {
 	return nil
 }
 
+// ownSums returns the go.sum lines of the six modules that the release pipeline builds,
+// at version, as the module source serves them: the hash of the zip and of the go.mod
+// of each (ADR-044 decision 40). A file that the source does not hold is left out,
+// unless all is set, where it fails. It is a stub until the commit that records them.
+func (b *build) ownSums(version string, all bool) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
 // goSum records the lines of the go.sum inside the module zip of m in the module
 // source, if it holds one: the file its author resolved with (ADR-044 decision 8).
 func (b *build) goSum(m module.Version) error {
