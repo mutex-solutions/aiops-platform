@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -39,8 +40,12 @@ type host struct {
 	adapters []remote.Adapter
 	log      *slog.Logger
 
-	digest string       // the manifest digest of decision 11
-	root   *kernel.Root // the one kernel root of the process
+	digest    string          // the manifest digest of decision 11
+	providers []kernel.Plugin // the fiber of each adapter, by its index
+	root      *kernel.Root    // the one kernel root of the process
+
+	mu   sync.Mutex
+	acts map[remote.ID]*activation // the activations of the process, by id
 }
 
 // The two variables that the unit template sets and no artifact can set (ADR-041
@@ -52,9 +57,6 @@ const (
 
 // getuid is the user of the process, which a test changes.
 var getuid = os.Getuid
-
-// errNoDeadline refuses a callback whose context has no deadline.
-var errNoDeadline = errors.New("a callback needs a deadline")
 
 // listen opens the listener of one of the two forms of ADR-041 decision 23. With TLS,
 // AIOPS_REMOTE_LISTEN is a TCP address and AIOPS_REMOTE_CREDENTIALS names the
@@ -171,6 +173,16 @@ func (l logged) Clone() credentials.TransportCredentials {
 func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
 	sum := sha256.Sum256(h.manifest)
 	h.digest = "sha256:" + hex.EncodeToString(sum[:])
+	h.acts = map[remote.ID]*activation{}
+	keys := map[kernel.AnyKey]bool{}
+	for _, a := range h.adapters {
+		if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
+			lis.Close()
+			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", a.Definition())
+		}
+		keys[a.Key()] = true
+		h.providers = append(h.providers, kernel.Define(kernel.Plugin{ID: "remotehost/" + a.Definition(), Provides: []kernel.AnyKey{a.Key()}}))
+	}
 	root, err := kernel.New(h.kernelConfig())
 	if err != nil {
 		lis.Close()
@@ -192,6 +204,9 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 	s := grpc.NewServer(opts...)
 	handshake.RegisterHandshakeServer(s, h)
 	remotev0.RegisterRemoteServer(s, h)
+	for _, a := range h.adapters {
+		a.Serve(s, h.target)
+	}
 	stop := context.AfterFunc(ctx, s.Stop)
 	defer stop()
 	return s.Serve(lis)

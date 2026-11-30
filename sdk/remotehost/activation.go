@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package remotehost
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+)
+
+// activation is one activation of the plugin (ADR-041 decision 9): the fiber of the
+// plugin and the fiber of each adapter on the kernel root of the process, and the
+// registrations it holds, each the target of the calls that name its effect. It is the
+// remote.Session that the adapters of the activation register and call back through.
+type activation struct {
+	id      remote.ID
+	s       *session
+	fibers  []*kernel.Fiber // the adapters', then the plugin's last
+	mu      sync.Mutex
+	active  bool           // ACTIVE on the wire: from Activate to Deactivate or the end of the session
+	next    uint64         // the last effect id
+	targets map[uint64]any // by effect id
+}
+
+var _ remote.Session = (*activation)(nil)
+
+// errNoDeadline refuses a callback whose context has no deadline: its timeout is what
+// is left of the deadline of the plugin's call (ADR-041 decision 16).
+var errNoDeadline = errors.New("a callback needs a deadline: its timeout is what is left of the deadline of the plugin's call")
+
+// Register sends the Register of r for the activation, as an effect of c's fiber, and
+// holds target as that registration until the effect is disposed, which sends
+// Unregister while the activation is ACTIVE on the wire (ADR-041 decisions 8 and 9).
+func (a *activation) Register(c *kernel.Context, r remote.Registration, target any) error {
+	label := r.Label
+	if label == "" {
+		label = "remote " + r.Definition + " " + r.Name + r.Hook + "/" + r.Stage
+	}
+	return c.Effect(label, func() (kernel.Disposer, error) {
+		a.mu.Lock()
+		live := a.active
+		a.next++
+		effect := a.next
+		a.mu.Unlock()
+		if !live {
+			return nil, inactive(remote.ReasonInactiveEffect)
+		}
+		reg := &remotev0.Register{Activation: wireID(a.id), EffectId: effect, Definition: r.Definition}
+		if r.Hook != "" {
+			reg.Kind = &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: r.Hook, Stage: r.Stage}}
+		} else {
+			reg.Kind = &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: r.Name, Spec: r.Spec}}
+		}
+		// A Register that is sent waits for its Result or the end of the session, whatever
+		// the fiber does meanwhile, so that one the kernel accepts is always unregistered:
+		// on an unloading fiber the kernel runs the disposer at once.
+		res, err := a.s.call(context.Background(), &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Register{Register: reg}}, remote.ReasonInactiveEffect)
+		if err == nil {
+			err = statusOf(res.GetStatus()).Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		a.targets[effect] = target
+		a.mu.Unlock()
+		return func(context.Context) error {
+			a.mu.Lock()
+			delete(a.targets, effect)
+			live := a.active
+			a.mu.Unlock()
+			if live {
+				a.s.send(&remotev0.PluginFrame{Message: &remotev0.PluginFrame_Unregister{Unregister: &remotev0.Unregister{Activation: wireID(a.id), EffectId: effect}}})
+			}
+			return nil
+		}, nil
+	})
+}
+
+// Callback sends a Callback of the activation, whose timeout_ms is what is left of the
+// deadline of ctx, rounded up, and returns the payload of the Result that answers it
+// (ADR-041 decisions 8, 13 and 16). A callback over the bound of 4 MiB is refused with
+// bound and not sent (decision 19).
+func (a *activation) Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil, errNoDeadline
+	}
+	left := time.Until(deadline)
+	if left <= 0 {
+		return nil, context.DeadlineExceeded
+	}
+	a.mu.Lock()
+	live := a.active
+	a.mu.Unlock()
+	if !live {
+		return nil, inactive(remote.ReasonInactive)
+	}
+	cb := &remotev0.Callback{Activation: wireID(a.id), Definition: definition, Method: method, Payload: payload,
+		TimeoutMs: uint64((left + time.Millisecond - 1) / time.Millisecond), Handle: handle}
+	res, err := a.s.call(ctx, &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: cb}}, remote.ReasonInactive)
+	if err != nil {
+		return nil, err
+	}
+	if err := statusOf(res.GetStatus()).Err(); err != nil {
+		return nil, err
+	}
+	return res.GetPayload(), nil
+}
+
+// inactive is the error of a registration or a callback of an activation that is not
+// ACTIVE on the wire, with the reason of decision 9.
+func inactive(reason string) error {
+	return remote.Status{Code: codes.FailedPrecondition, Reason: reason, Message: "the activation is not ACTIVE on the wire"}.Err()
+}
+
+// call sends f, a Register or a Callback, and waits for the Result that answers it, for
+// ctx, or for the end of the session, which is the error of reason. A frame over the
+// bound of 4 MiB is refused with bound and not sent (decision 19).
+func (ss *session) call(ctx context.Context, f *remotev0.PluginFrame, reason string) (*remotev0.Result, error) {
+	if n := proto.Size(f); n > remote.MessageBytes {
+		return nil, bound("a frame of %d bytes over the bound of %d", n, remote.MessageBytes).Err()
+	}
+	answer := make(chan *remotev0.Result, 1)
+	ss.mu.Lock()
+	ss.next++
+	f.Id = ss.next
+	ss.pending[f.Id] = answer
+	err := ss.s.Send(f)
+	ss.mu.Unlock()
+	defer func() {
+		ss.mu.Lock()
+		delete(ss.pending, f.Id)
+		ss.mu.Unlock()
+	}()
+	if err != nil {
+		return nil, inactive(reason)
+	}
+	select {
+	case r := <-answer:
+		return r, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-ss.done:
+		return nil, inactive(reason)
+	}
+}
+
+// deliver hands a Result of the kernel to the call that waits for it. A Result that no
+// call waits for, as the one that answers an Unregister, is dropped.
+func (ss *session) deliver(f *remotev0.KernelFrame) {
+	ss.mu.Lock()
+	answer := ss.pending[f.GetRe()]
+	ss.mu.Unlock()
+	if answer == nil {
+		return
+	}
+	select {
+	case answer <- f.GetResult():
+	default: // a second Result for one frame
+	}
+}
+
+// target is what the service of an adapter calls to find the registration that a call
+// names: the activation id and the effect id of the call's metadata (ADR-041 decision
+// 9). A call before Hello, or whose metadata names no activation and effect, is refused
+// protocol; one of an activation that is not ACTIVE on the wire, or for a registration
+// that it does not hold, inactive.
+func (h *host) target(ctx context.Context) (any, error) {
+	c := connOf(ctx)
+	c.mu.Lock()
+	helloed := c.hello && c.major
+	c.mu.Unlock()
+	md, _ := metadata.FromIncomingContext(ctx)
+	id, ok := parseID(md.Get(remote.MetadataActivation))
+	effect, err := strconv.ParseUint(first(md.Get(remote.MetadataEffect)), 10, 64)
+	if !helloed || !ok || err != nil {
+		return nil, refusal(ctx, protocol("a call before Hello, or whose metadata names no activation and effect"))
+	}
+	h.mu.Lock()
+	a := h.acts[id]
+	h.mu.Unlock()
+	if a != nil {
+		a.mu.Lock()
+		t, held := a.targets[effect]
+		held = held && a.active
+		a.mu.Unlock()
+		if held {
+			return t, nil
+		}
+	}
+	return nil, refusal(ctx, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive,
+		Message: "no registration " + strconv.FormatUint(effect, 10) + " of the activation " + id.String() + " ACTIVE on the wire"})
+}
+
+// parseID reads the one value of the metadata aiops-activation: the replica in
+// hexadecimal, a "/" and the epoch in decimal (ADR-041 decision 12).
+func parseID(values []string) (remote.ID, bool) {
+	var id remote.ID
+	replica, epoch, ok := strings.Cut(first(values), "/")
+	b, err := hex.DecodeString(replica)
+	n, nerr := strconv.ParseUint(epoch, 10, 64)
+	if len(values) != 1 || !ok || err != nil || nerr != nil || len(b) != len(id.Replica) {
+		return id, false
+	}
+	copy(id.Replica[:], b)
+	id.Epoch = n
+	return id, true
+}
+
+func first(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+// wireID writes an activation id of decision 12 as the message ActivationId.
+func wireID(id remote.ID) *remotev0.ActivationId {
+	return &remotev0.ActivationId{Replica: id.Replica[:], Epoch: id.Epoch}
+}

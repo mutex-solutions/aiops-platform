@@ -177,7 +177,8 @@ func (h *host) Session(s grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0
 	if !ok {
 		return refusal(s.Context(), protocol("a session that does not follow one Hello with a common major on its connection"))
 	}
-	return (&session{h: h, s: s, work: make(chan *remotev0.KernelFrame, 16)}).serve()
+	return (&session{h: h, s: s, work: make(chan *remotev0.KernelFrame, 16),
+		pending: map[uint64]chan *remotev0.Result{}, done: make(chan struct{})}).serve()
 }
 
 // ended is what a session returns when its stream ends with err: nothing when the

@@ -18,7 +18,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // testKey is the key of the definition of the tests in a plugin process, which the
@@ -184,14 +183,6 @@ func register(def string, effect uint64, name, hook, stage string) *remotev0.Reg
 // an activation that is not ACTIVE on the wire is answered inactive (ADR-041 decision 37, the
 // case on two contributions and two listeners).
 func TestRegistrations(t *testing.T) {
-	mark := expectfail.Set{
-		"a registration crosses":                     "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
-		"a refused registration":                     "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
-		"two contributions of one definition":        "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
-		"two listeners on one hook at two stages":    "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
-		"disposal sends Unregister":                  "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
-		"a call of no activation ACTIVE on the wire": "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
-	}
 	newHost := func(u *user) *host {
 		return &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}}
 	}
@@ -200,121 +191,109 @@ func TestRegistrations(t *testing.T) {
 	}
 	t.Run("a registration crosses", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a registration crosses", func(t testing.TB) {
-			k := openSession(t, newHost(&user{}))
-			regs := k.activateUser(`{"register":["a"],"listen":[]}`, ok)
-			if len(regs) != 1 || regs[0].GetId() == 0 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "a", "", "")) {
-				t.Errorf("the Register frames: %v", regs)
-			}
-			if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
-				t.Errorf("a call of the registration: %q, %v", out, err)
-			}
-		})
+		k := openSession(t, newHost(&user{}))
+		regs := k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+		if len(regs) != 1 || regs[0].GetId() == 0 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "a", "", "")) {
+			t.Errorf("the Register frames: %v", regs)
+		}
+		if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+			t.Errorf("a call of the registration: %q, %v", out, err)
+		}
 	})
 	t.Run("a refused registration", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a refused registration", func(t testing.TB) {
-			u := &user{}
-			k := openSession(t, newHost(u))
-			refuse := func(*remotev0.PluginFrame) *remotev0.Status {
-				return &remotev0.Status{Code: uint32(codes.ResourceExhausted), Reason: remote.ReasonBound, Message: "the 257th registration"}
-			}
-			k.activateUser(`{"register":["a"],"listen":[]}`, refuse)
-			var e *remote.Error
-			if errs := u.errors(); len(errs) != 1 || !errors.As(errs[0], &e) || e.Code != codes.ResourceExhausted || e.Reason != remote.ReasonBound ||
-				e.Message != "the 257th registration" {
-				t.Errorf("a refused Register returns %v, want the error of its Result", errs)
-			}
-			if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
-				t.Errorf("a call of a refused registration: %v, %v, want inactive", err, md)
-			}
-			k.ping()
-		})
+		u := &user{}
+		k := openSession(t, newHost(u))
+		refuse := func(*remotev0.PluginFrame) *remotev0.Status {
+			return &remotev0.Status{Code: uint32(codes.ResourceExhausted), Reason: remote.ReasonBound, Message: "the 257th registration"}
+		}
+		k.activateUser(`{"register":["a"],"listen":[]}`, refuse)
+		var e *remote.Error
+		if errs := u.errors(); len(errs) != 1 || !errors.As(errs[0], &e) || e.Code != codes.ResourceExhausted || e.Reason != remote.ReasonBound ||
+			e.Message != "the 257th registration" {
+			t.Errorf("a refused Register returns %v, want the error of its Result", errs)
+		}
+		if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
+			t.Errorf("a call of a refused registration: %v, %v, want inactive", err, md)
+		}
+		k.ping()
 	})
 	t.Run("two contributions of one definition", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "two contributions of one definition", func(t testing.TB) {
-			k := openSession(t, newHost(&user{}))
-			regs := k.activateUser(`{"register":["a","b"],"listen":[]}`, ok)
-			if len(regs) != 2 || !proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "b", "", "")) {
-				t.Errorf("the Register frames: %v", regs)
+		k := openSession(t, newHost(&user{}))
+		regs := k.activateUser(`{"register":["a","b"],"listen":[]}`, ok)
+		if len(regs) != 2 || !proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "b", "", "")) {
+			t.Errorf("the Register frames: %v", regs)
+		}
+		for effect, want := range map[uint64]string{1: "a:x", 2: "b:x"} {
+			if out, _, err := k.call(actID, effect, "x"); err != nil || out != want {
+				t.Errorf("a call for effect %d: %q, %v, want %q", effect, out, err, want)
 			}
-			for effect, want := range map[uint64]string{1: "a:x", 2: "b:x"} {
-				if out, _, err := k.call(actID, effect, "x"); err != nil || out != want {
-					t.Errorf("a call for effect %d: %q, %v, want %q", effect, out, err, want)
-				}
-			}
-			if _, md, err := k.call(actID, 3, "x"); !inactive(err, md) {
-				t.Errorf("a call for an effect that is not registered: %v, %v, want inactive", err, md)
-			}
-		})
+		}
+		if _, md, err := k.call(actID, 3, "x"); !inactive(err, md) {
+			t.Errorf("a call for an effect that is not registered: %v, %v, want inactive", err, md)
+		}
 	})
 	t.Run("two listeners on one hook at two stages", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "two listeners on one hook at two stages", func(t testing.TB) {
-			k := openSession(t, newHost(&user{}))
-			regs := k.activateUser(`{"register":[],"listen":["pre","post"]}`, ok)
-			if len(regs) != 2 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "", "test/hook", "pre")) ||
-				!proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "", "test/hook", "post")) {
-				t.Errorf("the Register frames: %v", regs)
+		k := openSession(t, newHost(&user{}))
+		regs := k.activateUser(`{"register":[],"listen":["pre","post"]}`, ok)
+		if len(regs) != 2 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "", "test/hook", "pre")) ||
+			!proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "", "test/hook", "post")) {
+			t.Errorf("the Register frames: %v", regs)
+		}
+		for effect, want := range map[uint64]string{1: "pre:x", 2: "post:x"} {
+			if out, _, err := k.call(actID, effect, "x"); err != nil || out != want {
+				t.Errorf("a call for effect %d: %q, %v, want %q", effect, out, err, want)
 			}
-			for effect, want := range map[uint64]string{1: "pre:x", 2: "post:x"} {
-				if out, _, err := k.call(actID, effect, "x"); err != nil || out != want {
-					t.Errorf("a call for effect %d: %q, %v, want %q", effect, out, err, want)
-				}
-			}
-		})
+		}
 	})
 	t.Run("disposal sends Unregister", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "disposal sends Unregister", func(t testing.TB) {
-			u := &user{}
-			k := openSession(t, newHost(u))
-			regs := k.activateUser(`{"register":["a"],"listen":[],"child":"c"}`, ok)
-			if len(regs) < 2 { // the child may register after Activated
-				f := k.recv()
-				k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
-				regs = append(regs, f)
-			}
-			if len(regs) != 2 || !proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "c", "", "")) {
-				t.Fatalf("the Register frames: %v", regs)
-			}
-			eventually(t, "the child's activation", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.child != nil })
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := u.child.Dispose(ctx); err != nil {
-				t.Fatal(err)
-			}
+		u := &user{}
+		k := openSession(t, newHost(u))
+		regs := k.activateUser(`{"register":["a"],"listen":[],"child":"c"}`, ok)
+		if len(regs) < 2 { // the child may register after Activated
 			f := k.recv()
-			if !proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 2}) {
-				t.Fatalf("the frame after the disposal of the registration: %v, want Unregister", f)
-			}
 			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
-			if _, md, err := k.call(actID, 2, "x"); !inactive(err, md) {
-				t.Errorf("a call for an effect that was unregistered: %v, %v, want inactive", err, md)
-			}
-			if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
-				t.Errorf("a call of the registration that stays: %q, %v", out, err)
-			}
-			k.ping()
-		})
+			regs = append(regs, f)
+		}
+		if len(regs) != 2 || !proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "c", "", "")) {
+			t.Fatalf("the Register frames: %v", regs)
+		}
+		eventually(t, "the child's activation", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.child != nil })
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := u.child.Dispose(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f := k.recv()
+		if !proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 2}) {
+			t.Fatalf("the frame after the disposal of the registration: %v, want Unregister", f)
+		}
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+		if _, md, err := k.call(actID, 2, "x"); !inactive(err, md) {
+			t.Errorf("a call for an effect that was unregistered: %v, %v, want inactive", err, md)
+		}
+		if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+			t.Errorf("a call of the registration that stays: %q, %v", out, err)
+		}
+		k.ping()
 	})
 	t.Run("a call of no activation ACTIVE on the wire", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a call of no activation ACTIVE on the wire", func(t testing.TB) {
-			k := openSession(t, newHost(&user{}))
-			k.activateUser(`{"register":["a"],"listen":[]}`, ok)
-			other := &remotev0.ActivationId{Replica: actID.GetReplica(), Epoch: 2}
-			if _, md, err := k.call(other, 1, "x"); !inactive(err, md) {
-				t.Errorf("a call of another activation: %v, %v, want inactive", err, md)
-			}
-			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
-			if f, regs := k.frames(ok, func(f *remotev0.PluginFrame) bool { return f.GetDeactivated() != nil }); f.GetRe() != id || len(regs) != 0 {
-				t.Errorf("the answer to Deactivate: %v, after %v, want Deactivated and no Unregister", f, regs)
-			}
-			if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
-				t.Errorf("a call after Deactivate: %v, %v, want inactive", err, md)
-			}
-		})
+		k := openSession(t, newHost(&user{}))
+		k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+		other := &remotev0.ActivationId{Replica: actID.GetReplica(), Epoch: 2}
+		if _, md, err := k.call(other, 1, "x"); !inactive(err, md) {
+			t.Errorf("a call of another activation: %v, %v, want inactive", err, md)
+		}
+		id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+		if f, regs := k.frames(ok, func(f *remotev0.PluginFrame) bool { return f.GetDeactivated() != nil }); f.GetRe() != id || len(regs) != 0 {
+			t.Errorf("the answer to Deactivate: %v, after %v, want Deactivated and no Unregister", f, regs)
+		}
+		if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
+			t.Errorf("a call after Deactivate: %v, %v, want inactive", err, md)
+		}
 	})
 }

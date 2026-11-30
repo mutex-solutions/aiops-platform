@@ -24,13 +24,19 @@ import (
 // that the file leaves to the launcher's defaults (boot.DefaultLimits), so that the
 // plugin's Apply has in its own process the load deadline it has in the kernel process
 // (ADR-041 decision 16). The log handler writes where the host logs, the standard error
-// stream. Each key that the plugin injects and that is bound on the consumer side is
-// bound to the plugin, the one consumer in its process.
+// stream. Each key that an adapter provides and that is bound on the provider side is
+// bound to the adapter's fiber, and each key that the plugin injects and that is bound
+// on the consumer side to the plugin, the one consumer in its process.
 func (h *host) kernelConfig() kernel.Config {
 	c := kernel.Config{
 		LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
 		ArchiveLimit: 256, EventWindow: 1024, ObserverQueue: 65536, OwnerInbox: 256, TerminalLimit: 256,
-		LogHandler: h.log.Handler(), Consumers: kernel.Bindings{},
+		LogHandler: h.log.Handler(), Providers: kernel.Bindings{}, Consumers: kernel.Bindings{},
+	}
+	for i, p := range h.providers {
+		if provider, _, _ := kernel.KeyClasses(h.adapters[i].Key()); provider {
+			c.Providers[h.adapters[i].Key()] = []kernel.Plugin{p}
+		}
 	}
 	for _, d := range h.plugin.Inject {
 		if _, consumer, ok := kernel.KeyClasses(d.Key()); ok && consumer {
@@ -47,18 +53,13 @@ type session struct {
 	s    grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFrame]
 	work chan *remotev0.KernelFrame // Open, Activate and Deactivate, in order
 
-	mu   sync.Mutex // guards next and the stream's sends
-	next uint64     // the id of the last frame the plugin sent
+	mu      sync.Mutex                       // guards next, pending and the stream's sends
+	next    uint64                           // the id of the last frame the plugin sent
+	pending map[uint64]chan *remotev0.Result // the frames that wait for a Result, by id
+	done    chan struct{}                    // closed when the reader has ended
 
 	open *remotev0.ActivationId // the activation of Open, nil before it
 	act  *activation            // the activation of Activate, nil before it
-}
-
-// activation is one activation of the plugin: its fiber on the kernel root of the
-// process.
-type activation struct {
-	id    remote.ID
-	fiber *kernel.Fiber
 }
 
 // serve runs the session until the kernel ends it, says Bye or the connection is lost.
@@ -75,6 +76,7 @@ func (ss *session) serve() error {
 		ss.dispose()
 	}()
 	err := ss.read()
+	close(ss.done)
 	close(ss.work)
 	<-done
 	return err
@@ -94,6 +96,8 @@ func (ss *session) read() error {
 			s := statusOf(m.Bye.GetStatus())
 			ss.h.log.Info("the kernel ended the session", "code", s.Code.String(), "reason", s.Reason, "message", s.Message)
 			return nil
+		case *remotev0.KernelFrame_Result:
+			ss.deliver(f)
 		case *remotev0.KernelFrame_Open, *remotev0.KernelFrame_Activate, *remotev0.KernelFrame_Deactivate:
 			ss.work <- f
 		default:
@@ -126,9 +130,12 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 	}
 }
 
-// activate mounts the one fiber of the activation with the config of m and returns
-// the status that Activated carries: OK once the plugin's Apply has returned, or the
-// error that refused the config or that Apply returned.
+// activate mounts the fibers of the activation, with the config of m for the plugin's,
+// and returns the status that Activated carries: OK once the plugin's Apply has
+// returned, or the error that refused the config or that Apply returned. The key of each
+// adapter lives in a realm of the activation's own, where the adapter's fiber provides
+// it for this activation and the plugin's fiber resolves it, so that two activations of
+// one process, as a reconnect that overlaps the session it replaces, never share one.
 func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	id, ok := idOf(m.GetActivation())
 	if ss.open == nil || ss.act != nil || !ok || !sameID(m.GetActivation(), ss.open) {
@@ -138,28 +145,65 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	if err := json.Unmarshal(m.GetConfig(), &raw); err != nil {
 		return protocol("an Activate whose config is not one JSON value: %v", err)
 	}
-	ss.act = &activation{id: id, fiber: ss.h.root.Plugin(ss.h.plugin, raw)}
-	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*ss.h.kernelConfig().LoadDeadline)
+	h := ss.h
+	a := &activation{id: id, s: ss, active: true, targets: map[uint64]any{}}
+	h.mu.Lock()
+	h.acts[id] = a
+	h.mu.Unlock()
+	ss.act = a
+	realm := h.root.Context()
+	for _, ad := range h.adapters {
+		realm = realm.Isolate(ad.Key(), kernel.NewLabel(ad.Definition()))
+	}
+	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*h.kernelConfig().LoadDeadline)
 	defer cancel()
-	if err := ss.act.fiber.Await(ctx); err != nil {
-		return remote.StatusOf(err)
+	for i, ad := range h.adapters {
+		p := h.providers[i]
+		p.Apply = func(c *kernel.Context, _ any) error { return ad.Provide(c, a) }
+		f := realm.Plugin(p, nil)
+		a.fibers = append(a.fibers, f)
+		if err := active(ctx, f, "the adapter of "+ad.Definition()); err != nil {
+			return remote.StatusOf(err)
+		}
 	}
-	if st, err := ss.act.fiber.State(ctx); err != nil || st != kernel.Active {
-		return remote.StatusOf(fmt.Errorf("the plugin's fiber is %v after its activation: %v", st, err))
-	}
-	return remote.Status{Code: codes.OK}
+	plugin := realm.Plugin(h.plugin, raw)
+	a.fibers = append(a.fibers, plugin)
+	return remote.StatusOf(active(ctx, plugin, "the plugin"))
 }
 
-// dispose ends the fiber of the activation and waits for its disposers.
+// active waits for the activation of f, the fiber of what, and returns its error, or
+// one that names its state when it is not ACTIVE.
+func active(ctx context.Context, f *kernel.Fiber, what string) error {
+	if err := f.Await(ctx); err != nil {
+		return err
+	}
+	if st, err := f.State(ctx); err != nil || st != kernel.Active {
+		return fmt.Errorf("the fiber of %s is %v after its activation: %v", what, st, err)
+	}
+	return nil
+}
+
+// dispose ends the activation: it is no longer ACTIVE on the wire, so the disposal of
+// its registrations sends no Unregister, and its fibers end, the plugin's first, and
+// it waits for their disposers.
 func (ss *session) dispose() {
-	if ss.act == nil {
+	a := ss.act
+	if a == nil {
 		return
 	}
+	a.mu.Lock()
+	a.active = false
+	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*ss.h.kernelConfig().DisposeDeadline)
 	defer cancel()
-	if ss.act.fiber.Dispose(ctx) == nil {
-		_ = ss.act.fiber.Await(ctx)
+	for _, f := range slices.Backward(a.fibers) {
+		if f.Dispose(ctx) == nil {
+			_ = f.Await(ctx)
+		}
 	}
+	ss.h.mu.Lock()
+	delete(ss.h.acts, a.id)
+	ss.h.mu.Unlock()
 	ss.act = nil
 }
 

@@ -13,7 +13,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -43,13 +42,6 @@ func (u *user) echo(ctx context.Context, payload []byte) <-chan error {
 // (decision 19: the SDKs apply the size bounds to what they send). After Deactivate a
 // callback is refused inactive.
 func TestCallbacks(t *testing.T) {
-	mark := expectfail.Set{
-		"a callback":                  "sdk/remotehost has no callback client yet (ADR-063 decision 30, group 1)",
-		"a refused callback":          "sdk/remotehost has no callback client yet (ADR-063 decision 30, group 1)",
-		"a callback with no deadline": "sdk/remotehost has no callback client yet (ADR-063 decision 30, group 1)",
-		"a callback over 4 MiB":       "sdk/remotehost has no callback client yet (ADR-063 decision 30, group 1)",
-		"a callback after Deactivate": "sdk/remotehost has no callback client yet (ADR-063 decision 30, group 1)",
-	}
 	activated := func(t testing.TB) (*user, *scripted) {
 		u := &user{}
 		k := openSession(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
@@ -66,77 +58,67 @@ func TestCallbacks(t *testing.T) {
 	}
 	t.Run("a callback", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a callback", func(t testing.TB) {
-			u, k := activated(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			done := u.echo(ctx, []byte("ping"))
-			f := callback(k)
-			cb := f.GetCallback()
-			if !proto.Equal(cb.GetActivation(), actID) || cb.GetDefinition() != "test@0.1" || cb.GetMethod() != "Echo" ||
-				string(cb.GetPayload()) != "ping" || cb.Handle != nil || cb.GetTimeoutMs() > 3000 || cb.GetTimeoutMs() < 2000 {
-				t.Errorf("the Callback: %v, want Echo of test@0.1 with what is left of 3 s", cb)
-			}
-			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
-			if err := <-done; err != nil {
-				t.Error(err)
-			}
-		})
+		u, k := activated(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		done := u.echo(ctx, []byte("ping"))
+		f := callback(k)
+		cb := f.GetCallback()
+		if !proto.Equal(cb.GetActivation(), actID) || cb.GetDefinition() != "test@0.1" || cb.GetMethod() != "Echo" ||
+			string(cb.GetPayload()) != "ping" || cb.Handle != nil || cb.GetTimeoutMs() > 3000 || cb.GetTimeoutMs() < 2000 {
+			t.Errorf("the Callback: %v, want Echo of test@0.1 with what is left of 3 s", cb)
+		}
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
 	})
 	t.Run("a refused callback", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a refused callback", func(t testing.TB) {
-			u, k := activated(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			done := u.echo(ctx, []byte("ping"))
-			f := callback(k)
-			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{
-				Status: &remotev0.Status{Code: uint32(codes.PermissionDenied), Reason: remote.ReasonGateCheck9, Message: "test outside uses"}}}})
-			var e *remote.Error
-			if err := <-done; !errors.As(err, &e) || e.Code != codes.PermissionDenied || e.Reason != remote.ReasonGateCheck9 {
-				t.Errorf("a refused callback returns %v, want gate-check-9", err)
-			}
-			k.ping()
-		})
+		u, k := activated(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		done := u.echo(ctx, []byte("ping"))
+		f := callback(k)
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{
+			Status: &remotev0.Status{Code: uint32(codes.PermissionDenied), Reason: remote.ReasonGateCheck9, Message: "test outside uses"}}}})
+		var e *remote.Error
+		if err := <-done; !errors.As(err, &e) || e.Code != codes.PermissionDenied || e.Reason != remote.ReasonGateCheck9 {
+			t.Errorf("a refused callback returns %v, want gate-check-9", err)
+		}
+		k.ping()
 	})
 	t.Run("a callback with no deadline", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a callback with no deadline", func(t testing.TB) {
-			u, k := activated(t)
-			if err := <-u.echo(context.Background(), []byte("ping")); err == nil || !errors.Is(err, errNoDeadline) {
-				t.Errorf("a callback with no deadline: %v, want a refusal", err)
-			}
-			k.ping()
-		})
+		u, k := activated(t)
+		if err := <-u.echo(context.Background(), []byte("ping")); err == nil || !errors.Is(err, errNoDeadline) {
+			t.Errorf("a callback with no deadline: %v, want a refusal", err)
+		}
+		k.ping()
 	})
 	t.Run("a callback over 4 MiB", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a callback over 4 MiB", func(t testing.TB) {
-			u, k := activated(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			var e *remote.Error
-			if err := <-u.echo(ctx, make([]byte, remote.MessageBytes)); !errors.As(err, &e) || e.Code != codes.ResourceExhausted || e.Reason != remote.ReasonBound {
-				t.Errorf("a callback over 4 MiB returns %v, want bound", err)
-			}
-			k.ping()
-		})
+		u, k := activated(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var e *remote.Error
+		if err := <-u.echo(ctx, make([]byte, remote.MessageBytes)); !errors.As(err, &e) || e.Code != codes.ResourceExhausted || e.Reason != remote.ReasonBound {
+			t.Errorf("a callback over 4 MiB returns %v, want bound", err)
+		}
+		k.ping()
 	})
 	t.Run("a callback after Deactivate", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a callback after Deactivate", func(t testing.TB) {
-			u, k := activated(t)
-			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
-			if f := k.recv(); f.GetDeactivated() == nil {
-				t.Fatalf("the answer to Deactivate: %v", f)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			if err := <-u.echo(ctx, []byte("ping")); !errors.Is(err, kernel.ErrInactive) {
-				t.Errorf("a callback after Deactivate returns %v, want inactive", err)
-			}
-			k.ping()
-		})
+		u, k := activated(t)
+		k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+		if f := k.recv(); f.GetDeactivated() == nil {
+			t.Fatalf("the answer to Deactivate: %v", f)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := <-u.echo(ctx, []byte("ping")); !errors.Is(err, kernel.ErrInactive) {
+			t.Errorf("a callback after Deactivate returns %v, want inactive", err)
+		}
+		k.ping()
 	})
 }
