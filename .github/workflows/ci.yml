@@ -126,6 +126,11 @@ jobs:
           go run ./tools/kernelcheck lines sdk/kernel 8200
           go run ./tools/kernelcheck testctor .
           go run ./tools/kernelcheck coverage sdk/kernel/cover.out github.com/mutex-solutions/aiops-platform/sdk/kernel
+      - name: Seam fence
+        # ADR-044 decisions 32 and 37: the seam of the kernel side of the remote protocol,
+        # Over, is referenced by its own package and internal/remotesuite alone, tests
+        # included; the proxy package adds its seam with its first code.
+        run: go run ./tools/kernelcheck seam .
       - name: SDK module require list
         # 00-decisions.md §4.3: sdk requires sdk/kernel, and sdk/testkit for its tests only;
         # pgx v5 joins at S3 (ADR-060 decision 4).

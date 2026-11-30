@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -33,7 +34,7 @@ func main() {
 }
 
 func run(args []string) error {
-	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [generated=<pattern>]... [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
+	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [generated=<pattern>]... [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | seam <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
 	if len(args) == 0 {
 		return usage
 	}
@@ -51,7 +52,7 @@ func run(args []string) error {
 		}
 		return vet.PluginVet(os.Stdout, args[1:])
 	}
-	need := map[string]int{"modfile": 2, "vocab": 3, "lines": 3, "coverage": 3, "testctor": 2, "imports": 3}
+	need := map[string]int{"modfile": 2, "vocab": 3, "lines": 3, "coverage": 3, "testctor": 2, "seam": 2, "imports": 3}
 	n, ok := need[args[0]]
 	if (args[0] == "lines" || args[0] == "modfile") && len(args) > n {
 		n = len(args)
@@ -87,6 +88,8 @@ func run(args []string) error {
 		return checkLines(args[1], c, provisional, generated, subs...)
 	case "testctor":
 		return checkTestCtor(args[1])
+	case "seam":
+		return checkSeams(args[1])
 	case "imports":
 		reg, err := vet.ReadRegister(args[2])
 		if err != nil {
@@ -273,10 +276,48 @@ var testCtorHomes = []string{"sdk/kernel", "sdk/testkit/kerneltest"}
 var skipDirs = map[string]bool{".git": true, ".claude": true, "node_modules": true, "testdata": true}
 
 // checkTestCtor fails when a .go file outside testCtorHomes references NewForTest
-// of a package imported from a path ending in sdk/kernel. The package name is
-// taken from the file's own import, so an alias does not hide a use.
-// ponytail: a local variable shadowing the import name is still flagged.
+// of a package imported from a path ending in sdk/kernel.
 func checkTestCtor(root string) error {
+	bad, err := refs(root, "sdk/kernel", "NewForTest", func(dir string) bool {
+		return slices.ContainsFunc(testCtorHomes, func(h string) bool { return dir == h || strings.HasPrefix(dir, h+"/") })
+	})
+	if err != nil {
+		return err
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("kernel.NewForTest outside %s:\n%s", strings.Join(testCtorHomes, " and "), strings.Join(bad, "\n"))
+	}
+	return nil
+}
+
+// seams are the seams of ADR-044 decision 32, each the directory of a package that takes
+// its connection from its caller and the exported function that does. The proxy package
+// adds its function with its first code, in group 2 of ADR-063 decision 30.
+var seams = []struct{ dir, name string }{{"sdk/remote/kernelside", "Over"}}
+
+// checkSeams fails when a .go file, tests included, references a seam outside the
+// directory of the seam's package and internal/remotesuite (ADR-044 decisions 32 and 37).
+func checkSeams(root string) error {
+	var bad []string
+	for _, s := range seams {
+		b, err := refs(root, s.dir, s.name, func(dir string) bool { return dir == s.dir || dir == "internal/remotesuite" })
+		if err != nil {
+			return err
+		}
+		bad = append(bad, b...)
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("a seam of ADR-044 decision 32 outside its own package and internal/remotesuite:\n%s", strings.Join(bad, "\n"))
+	}
+	return nil
+}
+
+// refs lists each reference to the function name of the package whose import path ends
+// in pkg, in the .go files under root whose directory, relative to root, home does not
+// admit. The package name is taken from the file's own import, the last element of pkg
+// when the import names none, so an alias does not hide a use.
+// ponytail: a local variable shadowing the import name is still flagged.
+func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) {
 	root = filepath.Clean(root)
 	var bad []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -297,47 +338,34 @@ func checkTestCtor(root string) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		for _, h := range testCtorHomes {
-			if strings.HasPrefix(rel, h+"/") {
-				return nil
-			}
+		if home(path.Dir(rel)) {
+			return nil
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}
-		names := importNames(f, "sdk/kernel", "kernel")
+		names := importNames(f, pkg, path.Base(pkg))
 		if len(names) == 0 {
 			return nil
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.SelectorExpr:
-				if id, ok := x.X.(*ast.Ident); ok && x.Sel.Name == "NewForTest" && names[id.Name] {
-					bad = append(bad, rel+": references NewForTest")
+				if id, ok := x.X.(*ast.Ident); ok && x.Sel.Name == name && names[id.Name] {
+					bad = append(bad, rel+": references "+name)
 				}
 			case *ast.Ident:
-				if names["."] && x.Name == "NewForTest" {
-					bad = append(bad, rel+": references NewForTest")
+				if names["."] && x.Name == name {
+					bad = append(bad, rel+": references "+name)
 				}
 			}
 			return true
 		})
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if len(bad) > 0 {
-		return fmt.Errorf("kernel.NewForTest outside %s:\n%s", strings.Join(testCtorHomes, " and "), strings.Join(bad, "\n"))
-	}
-	return nil
+	return bad, err
 }
-
-// checkSeams fails when a .go file, tests included, references a seam of ADR-044
-// decision 32 outside the directory of the seam's package and internal/remotesuite
-// (decisions 32 and 37). It is a stub.
-func checkSeams(root string) error { return nil }
 
 // checkModfile fails on any exclude directive of dir/go.mod, and on a require or
 // replace directive for a module not in allowed. With no allowed module, as for
