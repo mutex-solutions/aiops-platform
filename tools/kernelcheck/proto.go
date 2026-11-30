@@ -24,10 +24,11 @@ const mp = "github.com/mutex-solutions/aiops-platform"
 // adapter generator gives the same roots to the compiler (ADR-054 decision 39).
 const rootsFile = "tools/proto-roots.txt"
 
-// protoImport matches an import statement of a .proto file whose comments are blanked;
+// protoImport matches an import statement of a .proto file whose comments are blanked,
+// in either quote and with or without a blank after a keyword, as the compiler reads it;
 // protoComment matches a comment.
 var (
-	protoImport  = regexp.MustCompile(`\bimport\s+(?:(?:public|weak)\s+)?"([^"]*)"\s*;`)
+	protoImport  = regexp.MustCompile(`\bimport\b\s*(?:(?:public|weak)\b\s*)?(?:"([^"]*)"|'([^']*)')\s*;`)
 	protoComment = regexp.MustCompile(`//[^\n]*|(?s:/\*.*?\*/)`)
 )
 
@@ -82,6 +83,9 @@ func checkProtoImports(root, register string) error {
 		// A comment is blanked to its line ends, so a line number reads as written.
 		text := protoComment.ReplaceAllStringFunc(string(src), func(c string) string { return strings.Repeat("\n", strings.Count(c, "\n")) })
 		for _, m := range protoImport.FindAllStringSubmatchIndex(text, -1) {
+			if m[2] < 0 {
+				m[2], m[3] = m[4], m[5]
+			}
 			imp := text[m[2]:m[3]]
 			if why := protoReason(root, roots, reg.Entries, rel, imp); why != "" {
 				bad = append(bad, fmt.Sprintf("%s:%d: imports %q: %s", rel, strings.Count(text[:m[0]], "\n")+1, imp, why))

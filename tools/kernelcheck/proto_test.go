@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
@@ -19,11 +17,6 @@ import (
 // has no prefix of an entry. A file under testdata and a commented import are not read;
 // an import in single quotes, and one with no blank after its keyword, are read.
 func TestProtoImports(t *testing.T) {
-	forms := expectfail.Set{
-		"a single-quoted import":                          "the clause reads a double-quoted import after a blank only (ADR-054 decision 39)",
-		"an import with no blank after the keyword":       "the clause reads a double-quoted import after a blank only (ADR-054 decision 39)",
-		"a public import with no blank after its keyword": "the clause reads a double-quoted import after a blank only (ADR-054 decision 39)",
-	}
 	const reg = "entries:\n  - id: up\n    names: [up]\n    form: library\n    modules: [example.org/up]\n" +
 		"    imports: {proto: [up/api]}\n    importers:\n      - {dir: sdk/remote, decision: a decision}\nexceptions: []\n"
 	base := map[string]string{
@@ -72,12 +65,10 @@ func TestProtoImports(t *testing.T) {
 				write(t, d, name, content)
 			}
 			write(t, r, "register.yaml", reg)
-			forms.Run(t, tc.name, func(t testing.TB) {
-				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 		})
 	}
 }
