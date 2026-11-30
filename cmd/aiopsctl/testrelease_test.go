@@ -27,7 +27,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -111,18 +110,16 @@ func TestTestRelease(t *testing.T) {
 	// The signed manifest records, for each of the six modules that the release serves,
 	// the hash of its zip and of its go.mod as the module source serves them, whether or
 	// not a release binary compiles it (ADR-044 decisions 37 and 40).
-	expectfail.Run(t, "S2b records a pin for each served module (ADR-044 decision 40)", func(t testing.TB) {
-		for _, m := range []string{"", "/sdk", "/sdk/kernel", "/sdk/testkit", "/sdk/remote", "/sdk/remotehost"} {
-			path := "github.com/mutex-solutions/aiops-platform" + m
-			at := filepath.Join(src, path, "@v", testVersion) // the path needs no escape
-			zip, err := dirhash.HashZip(at+".zip", dirhash.Hash1)
-			mod, merr := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return os.Open(at + ".mod") })
-			i := slices.IndexFunc(d.Pins, func(p boot.DistPin) bool { return p.Path == path && p.Version == testVersion })
-			if err != nil || merr != nil || i < 0 || d.Pins[i].Sum != zip || d.Pins[i].GoMod != mod || d.Pins[i].Unchecked {
-				t.Errorf("the signed manifest pins %s %s at index %d of %v; want the hashes %s and %s of its zip and go.mod (%v, %v)", path, testVersion, i, d.Pins, zip, mod, err, merr)
-			}
+	for _, m := range []string{"", "/sdk", "/sdk/kernel", "/sdk/testkit", "/sdk/remote", "/sdk/remotehost"} {
+		path := "github.com/mutex-solutions/aiops-platform" + m
+		at := filepath.Join(src, path, "@v", testVersion) // the path needs no escape
+		zip, err := dirhash.HashZip(at+".zip", dirhash.Hash1)
+		mod, merr := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return os.Open(at + ".mod") })
+		i := slices.IndexFunc(d.Pins, func(p boot.DistPin) bool { return p.Path == path && p.Version == testVersion })
+		if err != nil || merr != nil || i < 0 || d.Pins[i].Sum != zip || d.Pins[i].GoMod != mod || d.Pins[i].Unchecked {
+			t.Errorf("the signed manifest pins %s %s at index %d of %v; want the hashes %s and %s of its zip and go.mod (%v, %v)", path, testVersion, i, d.Pins, zip, mod, err, merr)
 		}
-	})
+	}
 
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

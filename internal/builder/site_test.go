@@ -19,7 +19,6 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The site's dist.yaml has four fields (08:401): release by digest, the plugin modules,
@@ -234,18 +233,12 @@ func TestPinOfEachServedModule(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		b := &build{q: Request{ModCache: src}, scratch: t.TempDir(), recorded: map[string]string{},
+		b := &build{q: Request{ModCache: src}, scratch: t.TempDir(), recorded: map[string]string{}, from: map[string]string{},
 			release: &boot.Distribution{Pins: pins, Modules: []boot.DistModule{{GoModule: boot.GoModule{Path: rootModule, Version: version}}}},
 			site:    Site{Plugins: []module.Version{p}, Sums: map[string]string{plugin: sum}}}
 		return b, b.module(t.Context())
 	}
-	marks := expectfail.Set{
-		"the release records each": "S2b records a pin for each served module (ADR-044 decision 40)",
-		"a site requires each":     "S2b records a pin for each served module (ADR-044 decision 40)",
-		"a go.sum against the pin": "S2b records a pin for each served module (ADR-044 decision 40)",
-		"no go.sum, on the pin":    "S2b records a pin for each served module (ADR-044 decision 40)",
-	}
-	marks.Run(t, "the release records each", func(t testing.TB) {
+	t.Run("the release records each", func(t *testing.T) {
 		if len(own) != 2*len(sdkModules) {
 			t.Errorf("%d hashes for the six modules: %v", len(own), own)
 		}
@@ -258,7 +251,7 @@ func TestPinOfEachServedModule(t *testing.T) {
 			}
 		}
 	})
-	marks.Run(t, "a site requires each", func(t testing.TB) {
+	t.Run("a site requires each", func(t *testing.T) {
 		for _, v := range []string{"v0.1.0", "v0.2.0"} {
 			b, err := site(same, v)
 			if err != nil {
@@ -280,7 +273,7 @@ func TestPinOfEachServedModule(t *testing.T) {
 			}
 		}
 	})
-	marks.Run(t, "a go.sum against the pin", func(t testing.TB) {
+	t.Run("a go.sum against the pin", func(t *testing.T) {
 		_, err := site(other, "v0.2.0")
 		for _, want := range []string{"the go.sum of " + plugin + " records " + remotehost + " " + version + " h1:",
 			", and the release's signed manifest records " + own[remotehost+" "+version]} {
@@ -289,7 +282,7 @@ func TestPinOfEachServedModule(t *testing.T) {
 			}
 		}
 	})
-	marks.Run(t, "no go.sum, on the pin", func(t testing.TB) {
+	t.Run("no go.sum, on the pin", func(t *testing.T) {
 		_, err := site(other, "v0.1.0")
 		for _, want := range []string{"the module source serves " + remotehost + " " + version + " h1:",
 			", and the release's signed manifest records " + own[remotehost+" "+version]} {

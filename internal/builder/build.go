@@ -109,7 +109,9 @@ type build struct {
 	keyID    string // the release key's id, for a release's second phase
 	scratch  string
 	recorded map[string]string // go.sum line key ("<path> <version>[/go.mod]") to hash
+	from     map[string]string // the source that recorded each hash of recorded first, which a refusal names
 	served   map[string]string // a release build: the go.sum lines of the modules it serves
+	own      map[string]string // a release build: the hashes of the six modules it serves (ADR-044 decision 40)
 	base     []tablePlugin     // a site build: the release's module table
 	plugins  []tablePlugin     // what the build builds: the site's plugins, or the release's table
 	progress io.Writer
@@ -123,7 +125,7 @@ type tablePlugin struct {
 
 // Build runs one build on the local path.
 func Build(ctx context.Context, q Request) (Result, error) {
-	b := &build{q: q, recorded: map[string]string{}, progress: cmp.Or[io.Writer](q.Progress, io.Discard)}
+	b := &build{q: q, recorded: map[string]string{}, from: map[string]string{}, progress: cmp.Or[io.Writer](q.Progress, io.Discard)}
 	scratch, err := os.MkdirTemp("", "aiopsctl-build-")
 	if b.scratch = scratch; err != nil {
 		return Result{}, err
@@ -225,6 +227,9 @@ func (b *build) inputs(ctx context.Context) error {
 			errs = append(errs, b.goSum(module.Version{Path: m, Version: q.Root}))
 		}
 		b.served, b.recorded = b.recorded, map[string]string{} // checked as go writes them (resolve)
+		var oerr error
+		b.own, oerr = b.ownSums(q.Root, true)
+		errs = append(errs, oerr)
 		if s := q.Signed; s != nil {
 			var bundle struct{ MediaType string }
 			var kerr, berr error
@@ -255,17 +260,6 @@ func (b *build) inputs(ctx context.Context) error {
 	if v := b.releaseVersion(rootModule); v == "" {
 		return errors.New("the release's signed manifest names the root module at no version: it was built in the repository, not from served modules, and a site builds only on a release (ADR-060 decision 21)")
 	}
-	for _, p := range d.Pins {
-		if p.Path == Toolchain {
-			continue
-		}
-		if p.Sum != "" {
-			b.recorded[p.Path+" "+p.Version] = p.Sum
-		}
-		if p.GoMod != "" {
-			b.recorded[p.Path+" "+p.Version+"/go.mod"] = p.GoMod
-		}
-	}
 	return b.sameRelease(ctx)
 }
 
@@ -294,7 +288,11 @@ func (b *build) env(goroot string) []string {
 }
 
 // module writes the scratch main module: go.mod, the go.sum lines that the sources
-// record, and the module table with the two main packages.
+// record, and the module table with the two main packages. A site's scratch module
+// requires each module that the release pins with the hash of its zip, the six that it
+// serves among them, and the build checks each file of the six that the module source
+// serves, compiled or not, against the hash a source records (ADR-044 decisions 8 and
+// 40).
 func (b *build) module(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -313,9 +311,18 @@ func (b *build) module(ctx context.Context) error {
 	if b.release == nil {
 		_ = f.AddRequire(rootModule, b.q.Root)
 	} else {
+		const signed = "the release's signed manifest"
 		for _, p := range b.release.Pins {
+			var err error
 			if p.Sum != "" && p.Path != Toolchain {
 				_ = f.AddRequire(p.Path, p.Version)
+				err = b.record(p.Path+" "+p.Version, p.Sum, signed)
+			}
+			if p.GoMod != "" && p.Path != Toolchain {
+				err = errors.Join(err, b.record(p.Path+" "+p.Version+"/go.mod", p.GoMod, signed))
+			}
+			if err != nil {
+				return err
 			}
 		}
 	}
@@ -324,6 +331,17 @@ func (b *build) module(ctx context.Context) error {
 			return err
 		}
 		_ = f.AddRequire(p.Path, p.Version)
+	}
+	if b.release != nil {
+		own, err := b.ownSums(b.releaseVersion(rootModule), false)
+		for _, k := range sortedKeys(own) {
+			if have, ok := b.recorded[k]; ok && have != own[k] && err == nil {
+				err = fmt.Errorf("the module source serves %s %s, and %s records %s (ADR-044 decisions 8 and 40)", k, own[k], b.from[k], have)
+			}
+		}
+		if err != nil {
+			return err
+		}
 	}
 	f.Cleanup()
 	gomod, err := f.Format()
@@ -369,9 +387,24 @@ func (b *build) module(ctx context.Context) error {
 // ownSums returns the go.sum lines of the six modules that the release pipeline builds,
 // at version, as the module source serves them: the hash of the zip and of the go.mod
 // of each (ADR-044 decision 40). A file that the source does not hold is left out,
-// unless all is set, where it fails. It is a stub until the commit that records them.
+// unless all is set, where it fails.
 func (b *build) ownSums(version string, all bool) (map[string]string, error) {
-	return map[string]string{}, nil
+	out := map[string]string{}
+	for _, m := range sdkModules {
+		zip := b.zip(module.Version{Path: m, Version: version})
+		mod := strings.TrimSuffix(zip, ".zip") + ".mod"
+		var err, merr error
+		if all || fileExists(zip) {
+			out[m+" "+version], err = dirhash.HashZip(zip, dirhash.Hash1)
+		}
+		if all || fileExists(mod) {
+			out[m+" "+version+"/go.mod"], merr = dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return os.Open(mod) })
+		}
+		if err = errors.Join(err, merr); err != nil {
+			return nil, fmt.Errorf("module %s %s: %w", m, version, err)
+		}
+	}
+	return out, nil
 }
 
 // goSum records the lines of the go.sum inside the module zip of m in the module
@@ -548,10 +581,14 @@ func readZip(f *zip.File) ([]byte, error) {
 }
 
 // record adds one go.sum line that a source records, and fails when another source
-// records another hash for it.
+// records another hash for it, naming both.
 func (b *build) record(key, hash, source string) error {
-	if have, ok := b.recorded[key]; ok && have != hash {
-		return fmt.Errorf("%s records %s %s, and another source records %s (ADR-044 decision 8)", source, key, hash, have)
+	have, ok := b.recorded[key]
+	if ok && have != hash {
+		return fmt.Errorf("%s records %s %s, and %s records %s (ADR-044 decision 8)", source, key, hash, cmp.Or(b.from[key], "another source"), have)
+	}
+	if !ok {
+		b.from[key] = source
 	}
 	b.recorded[key] = hash
 	return nil
@@ -564,8 +601,10 @@ func (b *build) record(key, hash, source string) error {
 // 8), but in a release build that of a module it serves, its own source. A release
 // build writes no line before go runs and checks each that go writes against the go.sum
 // of the modules it serves, before anything compiles, so its pins are the lines of its
-// own build. go completes the scratch go.mod with the requirements of the modules that give
-// packages, whose versions the strict-version check then holds to the release.
+// own build, with the hashes of the zip and the go.mod of each of the six modules it
+// serves, compiled or not (ADR-044 decision 40). go completes the scratch go.mod with
+// the requirements of the modules that give packages, whose versions the strict-version
+// check then holds to the release.
 func (b *build) resolve(ctx context.Context) ([]string, error) {
 	args := []string{"list", "-mod=mod", "-deps", "-test", "-tags=grpcnotrace", "./..."}
 	for _, p := range b.site.Plugins {
@@ -592,6 +631,7 @@ func (b *build) resolve(ctx context.Context) ([]string, error) {
 			b.recorded[fs[0]+" "+fs[1]] = fs[2]
 		}
 	}
+	maps.Copy(b.recorded, b.own)
 	return out, nil
 }
 
