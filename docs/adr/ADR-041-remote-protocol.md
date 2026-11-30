@@ -3716,3 +3716,11 @@ above names among the texts that govern it. Of the list "Not that commit's" abov
 catalogue rows of `sidecars` in `00:219` and plugin record §5 were left to that part;
 its edits on acceptance do not name them, and they are still left. The items of the list
 "Left" above are still left.
+
+Note of 2026-11-30, after the acceptance of the S2b part of ADR-047: the catalogue rows
+of `sidecars` in `00:219` and plugin record §5 are edited, each with `Report(name,
+attempt)` beside `Endpoint(name)` (decision 18), as the note of that date at the end of
+the section "Acceptance of the S2b part, 2026-11-30" of ADR-047 records. Of the list
+"Not that commit's" above, the count of the launch keys, the line of `dist/dist.yaml`
+and the row of the gRPC runtime of the Python SDK in the licence record are still left,
+each with its own commit.

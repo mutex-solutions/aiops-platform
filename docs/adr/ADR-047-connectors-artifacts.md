@@ -5176,3 +5176,13 @@ Left, each named, none of which holds the acceptance:
 - not run: the unit for Podman under the service manager and a reboot with lingering on
   (row R23-NOTRUN). The systemd job of ADR-063 decision 50 proves the unit for Podman on
   what is built.
+
+Note of 2026-11-30, after this record: the catalogue rows of `sidecars` in `00:219` and
+in plugin record §5, which ADR-041 leaves to this part, are edited, since `00` wins over
+the files that state both methods (`07:3`). Each gains `Report(name, attempt)` beside
+`Endpoint(name)`, the two methods that ADR-041 decision 18 fixes and decision 61 keeps,
+in the words of `03:113`, and each cites ADR-041 decision 18 and decision 61. The row of
+plugin record §5 is marked as amended, and the sentence on this acceptance in the list
+of amendments at the head of the plugin record names it. No other line of `00` beyond
+its row in §9 is edited. Of the item of the list "Left" above on these rows, `08:506` is
+still left.
