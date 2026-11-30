@@ -2775,6 +2775,13 @@ This addition adds them.
   the kernel process ask the instance before the admission needs a kernel change, since
   `Decode` must be pure and the kernel hooks "carry no fiber identity" (line 1714). It is
   then also an addition to this ADR under ADR-063 decision 3.
+  Note of 2026-11-30 (the owner answers of 2026-11-30 on group 1, answer 8): the owner
+  answered this point as the wire of ADR-041 has it, with no kernel change. A config
+  that a remote instance refuses fails the proxy at its next `Activate` (ADR-041
+  decisions 9 and 16): the row is FAILED and `restart-policy` retries. `08:470`,
+  `07:1198` and the paragraph "One plugin, either runtime" of plugin record §11 say, by
+  dated notes, that the config of a remote row can be refused after the admission,
+  unlike in process. Case 10 below is written to that answer.
 - ADR-041 states the reading of "No call" for a Python contribution and what a
   contribution reads while an update arrives (point 17).
 - Which change of a remote row is volatile-only stays the loader's decision (line 1674;
