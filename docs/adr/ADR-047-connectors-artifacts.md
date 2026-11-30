@@ -4926,9 +4926,11 @@ Podman decides the point, and the note of that date at decision 51 records what 
 decides. The owner answered it all the same, with the option that words that point, and
 decision 72 records the answer.
 
-In the same set the owner answered questions Q26 to Q30 of the S2b part of ADR-061 and
-point 10.5 (d) of the licence record, each recorded in its own text. None of those
-answers edits a line of this part.
+In the same set the owner answered questions Q26 to Q30 of the S2b part of ADR-061,
+which that ADR records, and point 10.5 (d) of the licence record, which a dated note at
+ADR-063 decision 45 records, since section 10 of the licence record stands on the branch
+`s2b/integration` and not in this tree. None of those answers edits a line of this
+part.
 
 **The part is not marked accepted by this record.** With these answers every question of
 the part and of its addition on the definition `sidecars` is answered, and no value of
@@ -5077,17 +5079,18 @@ the owner had not accepted, is accepted as decision 70 proposes it (decision 71)
 question of the part or of its addition on the definition `sidecars`, and no value that
 the head of the part lists, waits for the owner.
 
-In the same set the owner answered questions Q26 to Q30 of the S2b part of ADR-061 and
-point 10.5 (d) of the licence record, each recorded in its own text. The record of those
-answers in ADR-061 puts two points to the owner: question Q31 of that part, on the error
-and the words by which `Suite` reports a binary that does not fit the image and a run
-that did not happen (ADR-061 decisions 81 and 84), and where the answer to point 10.5
-(d) is written, since section 10 of the licence record stands on the branch
-`s2b/integration` and not in this tree. Neither names a decision or a value of this
-part, so neither holds the acceptance. The points that this part leaves before `plugin
-start`, install of remote code or `Verify` of remote code merges are due before that
-code and not before the acceptance, as the sections "Owner answers of 2026-11-29" and
-"Owner answers of 2026-11-30" say.
+In the same set the owner answered questions Q26 to Q30 of the S2b part of ADR-061,
+which that ADR records, and point 10.5 (d) of the licence record, which a dated note at
+ADR-063 decision 45 records. The record of those answers in ADR-061 puts one question to
+the owner, Q31 of that part, on the error and the words by which `Suite` reports a
+binary that does not fit the image and a run that did not happen (ADR-061 decisions 81
+and 84). It leaves the write of the answer to point 10.5 (d) into the licence record to
+a commit on the branch `s2b/integration`, since section 10 of that record stands there
+and not in this tree (its list "Left to later commits"). Neither names a decision or a
+value of this part, so neither holds the acceptance. The points that this part leaves
+before `plugin start`, install of remote code or `Verify` of remote code merges are due
+before that code and not before the acceptance, as the sections "Owner answers of
+2026-11-29" and "Owner answers of 2026-11-30" say.
 
 **The part is accepted on 2026-11-30**, with decisions 23 to 73 as they stand with their
 notes, the addition on the definition `sidecars` among them, and with the values that
