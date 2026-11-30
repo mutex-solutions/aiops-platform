@@ -8,7 +8,9 @@
   44. The owner answered questions Q10 to Q21 on the same date with the recommended
   option of each; the section "Owner answers of 2026-11-27" at the end of that section
   records them as decisions 45 to 56. The decisions above that this part amends carry a
-  dated note or are named in that record.
+  dated note or are named in that record. Answer 9 of the owner answers of 2026-11-30
+  on group 1 adds decision 57, in the section "Owner answers of 2026-11-30 on group 1"
+  at the end of this part.
 - Scope: ADR-054 of `00` §9 (`00:788`) and of the open ADR index (`08:1185`), due at S2a
   (`08:694`): the register schema of `tools/upstream-components.yaml`, which of the
   checks U1 to U8 run from S2a and which before the first community release, the
@@ -2108,14 +2110,16 @@ stand.
     - **Not chosen:** to admit both modules and leave the listener to the call rules of
       plugin vet.
 
-**Edits made with this record.** In this file: this section and a sentence in the status
-of the S2b part. ADR-041 lists the set under its decision 35. No line of `00` changes.
+**Edits made with this record.** In this file: this section and the same sentence in the
+status of the S2b part at the head of the file and in the status of the section
+"2026-11-27 proposed addition: the S2b part". ADR-041 lists the set under its
+decision 35. No line of `00` changes.
 
 Left to later commits, each named:
 
 - the rows of U2 for the two remote modules, for `cmd/` and for `internal/`, in group 1
   of ADR-063 decision 30, and the admission of the proxy plugin and of the check
   runner, each with its code;
-- the rows `plugins/<id>/`, `templates/` and `examples/` of the table of `07` §1.1,
-  which say "The SDK", gain that in-process code imports neither remote module, with
-  the commit that lands the rows of U2.
+- the rows `plugins/<id>/`, `contrib/<name>/`, `templates/` and `examples/` of the
+  table of `07` §1.1, which say "The SDK", gain that in-process code imports neither
+  remote module, with the commit that lands the rows of U2.

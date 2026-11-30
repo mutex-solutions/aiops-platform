@@ -2,12 +2,14 @@
 
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
-  (decision 35). Answers recorded 2026-11-27, 2026-11-28 and 2026-11-29, with the
-  owner's second answers of 2026-11-28; the three runs of decision 38 recorded
-  2026-11-27, and the two rows of the third run that were left, with the run of the
-  count of decision 56 under load, recorded 2026-11-28. Questions Q15 to Q27 are
-  answered, Q25 to Q27 by the owner answers of 2026-11-29, and no question of this ADR
-  is open. By the answer to Q27 the ADR is accepted once Q25 and Q26 are answered and
+  (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29 and 2026-11-30,
+  with the owner's second answers of 2026-11-28; the three runs of decision 38
+  recorded 2026-11-27, and the two rows of the third run that were left, with the run
+  of the count of decision 56 under load, recorded 2026-11-28. Questions Q15 to Q27
+  are answered, Q25 to Q27 by the owner answers of 2026-11-29. Questions Q28 and Q29
+  are open: the owner answers of 2026-11-30 on group 1 leave two points, which the
+  section "Questions for the owner after the addition of 2026-11-30" puts to the
+  owner. By the answer to Q27 the ADR is accepted once Q25 and Q26 are answered and
   the three records still agree; the section "Reading of the records of the owner
   answers of 2026-11-29, and acceptance" reads the records of those answers in this ADR
   and in the S2b parts of ADR-047 and ADR-061 against each other, finds that they
@@ -76,7 +78,10 @@
   governs it is accepted. The proposal was revised on 2026-11-27 after its review.
   The owner answers of 2026-11-30 on group 1 of ADR-063 decision 30 are recorded by a
   dated addition under decision 35, which names the seam, the files and the entry of
-  `sdk/remotehost` and puts one point of answer 4 back to the owner.
+  `sdk/remotehost`. Two points that those answers do not settle are open questions
+  Q28 and Q29 of the section "Questions for the owner after the addition of
+  2026-11-30": how the version that `Identify.version` carries reaches `Serve`, and
+  the numbers of the fields of the messages of a definition.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -1265,14 +1270,16 @@ list against the code and the texts at `bbfd839` shows these facts:
       the definition (`Echoer`, `Stamper`), with one rpc per method of that interface,
       named as the method. The messages of a method are `<Method>Request` and
       `<Method>Reply`. The request holds one field per Go parameter after the context,
-      and the reply one field per Go result before the error, numbered from 1 in the
-      order of the Go signature, each named as its Go name in snake case. A result that
-      the Go signature leaves unnamed is the field `result` where it is the one result
-      before the error, and `result_1`, `result_2` and so on, in order, where there are
-      several. So `EchoRequest` holds `msg` 1, `StampRequest` holds `body` 1, and
-      `EchoReply` and `StampReply` each hold `result` 1, all of type `string`. No
-      message is declared for the spec of a `Register` while a `Register` takes only a
-      name and the contribution (`08:680`).
+      and the reply one field per Go result before the error, each named as its Go
+      name in snake case. A result that the Go signature leaves unnamed is the field
+      `result` where it is the one result before the error, and `result_1`, `result_2`
+      and so on, in order, where there are several. So `EchoRequest` holds `msg`,
+      `StampRequest` holds `body`, and `EchoReply` and `StampReply` each hold
+      `result`, all of type `string`. The answer gives no field a number, and a number
+      is on the wire, so the rule that numbers the fields is question Q29 of the
+      section "Questions for the owner after the addition of 2026-11-30". No message
+      is declared for the spec of a `Register` while a `Register` takes only a name
+      and the contribution (`08:680`).
     - **The generated files and the diagnostics** (answer 1). The generated Go of a
       definition, under `sdk/remote/def/<name>/v<N>` (ADR-063 decision 44), is the Go
       package `<name>`. A generated file is named `*.pb.go` where `protoc-gen-go` writes
@@ -1294,8 +1301,9 @@ list against the code and the texts at `bbfd839` shows these facts:
       - The `main` passes the version that `Identify.version` carries. The signature
         names no parameter for it beside `plugin`, whose type the answer does not give,
         and the `kernel.Plugin` that the question proposed holds no version. How the
-        version reaches `Serve` goes back to the owner before the commit that fixes the
-        signature of `Serve` (ADR-063 decision 33).
+        version reaches `Serve` is question Q28 of the section "Questions for the owner
+        after the addition of 2026-11-30", which the owner answers before the commit
+        that fixes the signature of `Serve` (ADR-063 decision 33).
       - Whether the plugin has a hand-off (decision 31) is read from the volatile marks
         of `configSchema` in the manifest bytes, by a small reader in `sdk/remotehost`
         that uses no YAML module. Manifest bytes that the reader cannot read make
@@ -3836,3 +3844,71 @@ the section "Acceptance of the S2b part, 2026-11-30" of ADR-047 records. Of the 
 "Not that commit's" above, the count of the launch keys, the line of `dist/dist.yaml`
 and the row of the gRPC runtime of the Python SDK in the licence record are still left,
 each with its own commit.
+
+## Questions for the owner after the addition of 2026-11-30
+
+Note of 2026-11-30. The addition of that date under decision 35 records the owner
+answers of 2026-11-30 on group 1. Two points that those answers do not settle are put
+to the owner here. Each question gives its options, the recommended one, why, and what
+the answer blocks. An option that changes a written line names the line. Nothing was
+run for them.
+
+**Q28. How does the version that `Identify.version` carries reach `Serve`?** Answer 4
+has the `main` of a remote Go plugin, which the remote Go form of the template writes
+in group 3, pass that version, and it gives the signature
+`remotehost.Serve(ctx, plugin, manifest []byte, adapters ...remote.Adapter) error`.
+The signature names no parameter for the version, and the `kernel.Plugin` that the
+question of answer 4 proposed for `plugin` holds none (`sdk/kernel/root.go:21-31`). By
+decision 6, `Identify.version` is the `version` of the `plugin.yaml`, and the kernel
+compares it with the `version` of the kept manifest.
+- (a) `Serve` takes the version as a parameter of its own, after `plugin`:
+  `remotehost.Serve(ctx, plugin kernel.Plugin, version string, manifest []byte,
+  adapters ...remote.Adapter) error`. The `main` passes the `version` of its
+  `plugin.yaml`.
+- (b) `plugin` is a value of a type of `sdk/remotehost` that holds the `kernel.Plugin`
+  and the version, and the signature of answer 4 stands as written.
+- (c) `Serve` reads the version from the manifest bytes, with the reader of the
+  volatile marks of answer 4, and the `main` passes it nowhere else. The signature of
+  answer 4 stands as written, and its words that the `main` passes the version change.
+- Words that change, by a dated note: the bullet "The entry of `sdk/remotehost`" of
+  the addition of 2026-11-30 under decision 35.
+- Recommended: (a). The `main` passes the version, as answer 4 has it, with one
+  parameter and no new type, and `plugin` stays the `kernel.Plugin` that
+  `plugin.Define` returns. By decision 6 a version that differs from the `version` of
+  the kept manifest gets `Bye` with `protocol` at `Identify`, with both values logged,
+  so a `main` out of step with its `plugin.yaml` fails at its first session. (c) keeps
+  one source for the version and the digest, at the cost of words of answer 4.
+  Blocks: the commit of `sdk/remotehost` that fixes the signature of `Serve` (ADR-063
+  decision 33), and the remote Go form of the template in group 3.
+
+**Q29. Which numbers do the fields of the messages of a definition's proto carry?**
+Answer 1 gives the messages of a method, `<Method>Request` and `<Method>Reply`, with
+one snake_case field per Go parameter after the context and per result before the
+error, and it has the record fix the names of unnamed results. It gives no field a
+number. A field number is on the wire, and by decision 35 a field changes only by a
+dated addition, so the addition of 2026-11-30 does not fix one. The adapter generator
+reads the proto and the Go interface of a definition, and its cases and the protos of
+`echoers` and `stampers` at their `contrib` minor need the numbers.
+- (a) Each message numbers its fields from 1 in the order of the Go signature: the
+  request in the order of the parameters after the context, the reply in the order of
+  the results before the error. The adapter generator refuses a definition proto whose
+  numbers differ. `EchoRequest.msg`, `StampRequest.body`, `EchoReply.result` and
+  `StampReply.result` are each field 1.
+- (b) The author of each definition proto writes its numbers, and the adapter
+  generator takes them from the descriptor and does not check them against the Go
+  signature.
+- Words that change, by a dated note: the bullet "The proto of a definition" of the
+  addition of 2026-11-30 under decision 35.
+- Recommended: (a). The proto then follows from the Go interface, so the generator
+  checks one against the other and no number is chosen by hand. A change to the
+  parameters or results of a method breaks its Go callers and implementers, so it
+  needs a new major of the definition, and the numbers hold within a major. Blocks:
+  the cases of the adapter generator that write the adapter of a `contrib` definition,
+  and the protos and generated Go of `echoers` and `stampers` at their `contrib` minor
+  (ADR-063 decisions 14 and 44).
+
+**Edits made with this section.** In this ADR: this section; the status, at its list
+of answers, its count of open questions and its sentence on the addition of
+2026-11-30; and in that addition, the bullet "The proto of a definition", which no
+longer numbers the fields, and the bullet "The entry of `sdk/remotehost`", which names
+Q28. No other line of this ADR is edited.
