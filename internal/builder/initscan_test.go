@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // fixtureEnv is the environment of the scan of testdata/inits, a module of its own that
@@ -25,7 +26,7 @@ func fixtureEnv() []string {
 
 // scan returns, by main package of testdata/inits/cmd, the findings in the functions of
 // that package or of the module's fixture registries reached from its init.
-func scan(t *testing.T) map[string][]Finding {
+func scan(t testing.TB) map[string][]Finding {
 	t.Helper()
 	fs, err := ScanInits(context.Background(), filepath.Join("testdata", "inits"), fixtureEnv(), "./cmd/...")
 	if err != nil {
@@ -47,9 +48,10 @@ func scan(t *testing.T) map[string][]Finding {
 // (iter.Pull); a mux of its own is no default mux. The default mux and the default
 // registry count however init reaches them: through an interface value, a method
 // value, a variable that holds them, a parameter, or a factory of promauto; the
-// default mux used after init does not. The exceptions table, keyed by
-// package and version, admits gRPC's proto codec at its pin and gob's own registration,
-// which fail without it (ADR-044 decision 21; ADR-020 decision 27).
+// default mux used after init does not, and gRPC's gzip compressor is a global codec.
+// The exceptions table, keyed by package and version, admits gRPC's proto codec at its
+// pin and gob's own registration, which fail without it (ADR-044 decision 21; ADR-020
+// decision 27).
 func TestInitDenyList(t *testing.T) {
 	got := scan(t)
 	const mux, reg = "a default-mux handler: net/http.DefaultServeMux in example.test/inits/cmd/", "a default-registry collector: github.com/prometheus/client_golang/prometheus.DefaultRegisterer in example.test/inits/cmd/"
@@ -69,6 +71,10 @@ func TestInitDenyList(t *testing.T) {
 		"parammux":    mux + "parammux.init#1",
 		"aliasreg":    reg + "aliasreg.init",
 		"promwith":    reg + "promwith.init",
+		// ADR-044 decision 36: gRPC's gzip compressor registers itself from init, a
+		// global codec that no exception names. The table holds RegisterCompressor
+		// already, so the case is a guard (ADR-044 decision 37, note of 2026-11-30).
+		"google.golang.org/grpc/encoding/gzip": "a global codec: google.golang.org/grpc/encoding.RegisterCompressor in google.golang.org/grpc/encoding/gzip.init",
 	} {
 		if !slices.ContainsFunc(got[main], func(f Finding) bool { return strings.HasPrefix(f.String(), want) }) {
 			t.Errorf("%s: %v, want %q", main, got[main], want)
@@ -98,6 +104,33 @@ func TestInitDenyList(t *testing.T) {
 				t.Errorf("%s %s: %v", from, name, got[from])
 			}
 		}
+	}
+}
+
+// A registration that an exception names at another version than the build links is
+// reported with the version the exception was read at and the one the build links, since
+// a site cannot raise gRPC, which carries the first-party wire (ADR-044 decisions 21, 36
+// and 37). A registration that no exception names is reported without them.
+func TestFindingNamesTheVersionReadAt(t *testing.T) {
+	reviewed := exceptions
+	defer func() { exceptions = reviewed }()
+	expectfail.Run(t, "a finding names no version of an exception (ADR-044 decision 36)", func(t testing.TB) {
+		exceptions = nil
+		for _, x := range reviewed {
+			if x.module == "google.golang.org/grpc" {
+				x.version = "v1.82.0"
+			}
+			exceptions = append(exceptions, x)
+		}
+		got := scan(t)["google.golang.org/grpc/encoding/proto"]
+		want := "; the exception names it at google.golang.org/grpc v1.82.0, the version it was read at, and this build links v1.82.1 (ADR-044 decisions 21 and 36)"
+		if len(got) != 1 || !strings.HasSuffix(got[0].String(), want) {
+			t.Errorf("the codec of a moved pin: %v, want a finding that ends with %q", got, want)
+		}
+	})
+	exceptions = nil
+	if got := scan(t)["google.golang.org/grpc/encoding/proto"]; len(got) != 1 || strings.Contains(got[0].String(), "read at") {
+		t.Errorf("the codec with no exception: %v", got)
 	}
 }
 
