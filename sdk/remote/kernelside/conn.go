@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -70,7 +71,8 @@ type Identity struct {
 }
 
 // Conn is the kernel side of one connection: one Hello exchange, one session and at
-// most one activation (ADR-041 decision 5).
+// most one activation (ADR-041 decision 5). Handshake, Activate, UpdateConfig,
+// Deactivate and Invoke run it.
 type Conn struct {
 	cc    *grpc.ClientConn
 	t     Timings
@@ -78,23 +80,49 @@ type Conn struct {
 	p     Peer
 
 	stream grpc.BidiStreamingClient[remotev0.KernelFrame, remotev0.PluginFrame]
-	ctx    context.Context
+	ctx    context.Context // the session's, which the hooks get
 	cancel context.CancelFunc
+
+	sendMu sync.Mutex
+	next   uint64 // the id of the last frame sent
+	last   bool   // Bye was sent, or the kernel's side closed: no frame follows
+
+	mu       sync.Mutex
+	active   bool            // the activation is ACTIVE on the wire
+	held     map[uint64]bool // the effect ids of the activation, true while registered
+	nheld    int
+	inflight int // callbacks
+	ending   bool
+	err      error
+
+	identify, activated, updated, deactivated, pong chan *remotev0.PluginFrame
+	recvDone, done                                  chan struct{}
 }
 
 // Over is the seam of ADR-044 decision 32: the kernel side over cc, a connection that its
 // caller made and that the kernel side closes when the session ends (the addition of
 // 2026-11-30 under ADR-041 decision 35). The handshake bound of t runs from this call.
+// In the repository only this package and internal/remotesuite reference it, which
+// kernelcheck seam holds; the TLS dial of decision 28, Dial, returns the same *Conn, so
+// the proxy never references Over.
 func Over(cc *grpc.ClientConn, t Timings) *Conn {
-	return &Conn{cc: cc, t: t.Resolve(), start: time.Now()}
+	ch := func() chan *remotev0.PluginFrame { return make(chan *remotev0.PluginFrame, 1) }
+	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), held: map[uint64]bool{},
+		identify: ch(), activated: ch(), updated: ch(), deactivated: ch(), pong: ch(),
+		recvDone: make(chan struct{}), done: make(chan struct{})}
 }
 
-// Handshake exchanges Hello and opens the session of the highest common major (ADR-041
-// decisions 2, 3 and 19). It is bounded by Timings.Handshake from Over, and by four
-// fifths of what was left then of the deadline of ctx, the load deadline at load
-// (decision 16); passing it is an error that matches context.DeadlineExceeded. A refusal
-// is a *remote.Error that names its reason, and the connection is closed.
+// Handshake exchanges Hello, opens the session of the highest common major, sends Open,
+// checks Identify against the bounds and the kept manifest and runs the gate's verdict
+// (ADR-041 decisions 2 to 7 and 19). It is bounded by Timings.Handshake from Over, and
+// by four fifths of what was left then of the deadline of ctx, the load deadline at
+// load (decision 16); passing it is an error that matches context.DeadlineExceeded. A
+// refusal is a *remote.Error that names its reason, and the connection is closed.
 func (c *Conn) Handshake(ctx context.Context, p Peer) error {
+	if p.ValidID == nil || p.Verdict == nil {
+		c.Close()
+		return errors.New("kernelside: a handshake needs the validator of the plugin id and the verdict of the gate")
+	}
 	if p.Log == nil {
 		p.Log = slog.Default()
 	}
@@ -107,37 +135,59 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	}
 	hctx, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
-	err := c.handshake(hctx)
+	bye, err := c.handshake(hctx)
 	switch {
 	case err == nil:
+		go c.ping()
 		return nil
 	case ctx.Err() != nil:
-		err = fmt.Errorf("kernelside: the handshake: %w", ctx.Err())
+		err, bye = fmt.Errorf("kernelside: the handshake: %w", ctx.Err()), nil
 	case hctx.Err() != nil:
 		err = fmt.Errorf("kernelside: the handshake passed its bound: %w", context.DeadlineExceeded)
+		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
 	}
-	c.Close()
+	c.end(err, bye, limit)
 	return err
 }
 
-// handshake runs the steps of Handshake and returns why it failed.
-func (c *Conn) handshake(ctx context.Context) error {
+// handshake runs the steps of Handshake. It returns the status of the Bye that ends the
+// session, or nil where no Bye is sent, and why it failed.
+func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	mine := &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_KERNEL,
 		Diagnostics: map[string]string{"sdk": module, "sdkVersion": sdkVersion(), "release": c.p.Release}}
 	peer, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine)
 	if err != nil {
-		return statusErr(err, nil)
+		return nil, statusErr(err, nil)
 	}
 	if err := c.checkHello(peer); err != nil {
-		return err
+		return nil, err
 	}
 	major, ok := pick(mine.Majors, peer.Majors)
 	if !ok {
 		c.p.Log.Warn("kernelside: no common major", "plugin", c.p.Plugin, "kernel", fmt.Sprint(mine.Majors), "peer", fmt.Sprint(peer.Majors))
-		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3,
+		return nil, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3,
 			Message: fmt.Sprintf("no common major: the kernel speaks %v, the plugin %v", mine.Majors, peer.Majors)}.Err()
 	}
-	return c.open(major)
+	if err := c.open(major); err != nil {
+		return nil, err
+	}
+	var id *remotev0.Identify
+	select {
+	case f := <-c.identify:
+		id = f.GetIdentify()
+	case <-c.done:
+		return nil, c.Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if st, ok := c.checkIdentify(id); !ok {
+		return &st, st.Err()
+	}
+	if err := c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: peer.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions}); err != nil {
+		st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: err.Error()}
+		return &st, st.Err()
+	}
+	return nil, nil
 }
 
 // checkHello holds the Hello of the plugin to the bounds of ADR-041 decision 19 and to
@@ -175,6 +225,40 @@ func (c *Conn) checkHello(h *handshake.Hello) error {
 	}
 	c.p.Log.Info("kernelside: the Hello of a plugin", "plugin", c.p.Plugin, "majors", fmt.Sprint(h.Majors), "diagnostics", strings.Join(diag, " "))
 	return nil
+}
+
+// checkIdentify holds Identify to the bounds of ADR-041 decision 19 and to the kept
+// manifest (decision 6).
+func (c *Conn) checkIdentify(id *remotev0.Identify) (remote.Status, bool) {
+	bound := func(what string, size int) (remote.Status, bool) {
+		c.p.Log.Warn("kernelside: refused the Identify of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "bound", what, "size", size)
+		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("an Identify over the bound of %s: %d", what, size)}, false
+	}
+	if err := c.p.ValidID(id.Plugin); err != nil {
+		return bound("the grammar of a plugin id", len(id.Plugin))
+	}
+	if len(id.Version) > remote.VersionBytes {
+		return bound("a version of 64 bytes", len(id.Version))
+	}
+	for _, l := range []struct {
+		what  string
+		names []string
+	}{{"definitions", id.Definitions}, {"feature names", id.Features}} {
+		if len(l.names) > remote.IdentifyNames {
+			return bound("64 "+l.what, len(l.names))
+		}
+		for _, n := range l.names {
+			if len(n) > remote.NameBytes {
+				return bound("128 bytes of each of the "+l.what, len(n))
+			}
+		}
+	}
+	if id.Plugin != c.p.Plugin || id.Version != c.p.Version {
+		c.p.Log.Warn("kernelside: an Identify that differs from the kept manifest", "target", c.cc.Target(),
+			"plugin", strconv.Quote(c.p.Plugin), "sent", strconv.Quote(id.Plugin), "version", strconv.Quote(c.p.Version), "sentVersion", strconv.Quote(id.Version))
+		return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "an Identify that differs from the kept manifest"}, false
+	}
+	return remote.Status{}, true
 }
 
 // pick returns the highest major that both lists hold (ADR-041 decision 3).
@@ -217,18 +301,74 @@ func statusErr(err error, trailer metadata.MD) error {
 	return st.Err()
 }
 
-// Done is closed when the session has ended; Err then says why. It is a stub.
-func (c *Conn) Done() <-chan struct{} { return nil }
+// Done is closed when the session has ended; Err then says why.
+func (c *Conn) Done() <-chan struct{} { return c.done }
 
 // Err is nil while the session runs. Then it matches ErrLost for a lost session, is a
 // *remote.Error for a session that a refusal or a bound ended, and matches ErrClosed
-// after Deactivate or Close. It is a stub.
-func (c *Conn) Err() error { return nil }
+// after Deactivate or Close.
+func (c *Conn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
 
-// Close closes the session and the connection.
+// Close ends the session with no Bye and closes the connection.
 func (c *Conn) Close() error {
-	if c.cancel != nil {
+	c.end(ErrClosed, nil, time.Time{})
+	return nil
+}
+
+// end ends the session once, for why: it sends Bye with bye unless bye is nil, waits
+// until by for the plugin to end its side, so that the plugin reads the Bye, and closes
+// the connection. A second call returns at once.
+func (c *Conn) end(why error, bye *remote.Status, by time.Time) {
+	c.mu.Lock()
+	if c.ending {
+		c.mu.Unlock()
+		return
+	}
+	c.ending, c.active, c.err = true, false, why
+	c.mu.Unlock()
+	if c.stream != nil {
+		if bye != nil {
+			c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: wire(*bye)}}})
+		}
+		c.sendMu.Lock()
+		c.last = true
+		c.stream.CloseSend()
+		c.sendMu.Unlock()
+		cut := time.AfterFunc(time.Until(by), c.cancel)
+		select {
+		case <-c.recvDone:
+		case <-c.ctx.Done():
+		}
+		cut.Stop()
 		c.cancel()
 	}
-	return c.cc.Close()
+	c.cc.Close()
+	close(c.done)
+}
+
+// send sends f as the next frame of the kernel, within Timings.Pong. No frame follows
+// Bye.
+func (c *Conn) send(f *remotev0.KernelFrame) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.last || c.stream == nil {
+		return ErrClosed
+	}
+	c.next++
+	f.Id = c.next
+	_, c.last = f.Message.(*remotev0.KernelFrame_Bye)
+	// A plugin that reads nothing for Timings.Pong is gone, as one whose Pong does not
+	// come is (decision 16): the stream is cancelled, which ends the session as lost.
+	cut := time.AfterFunc(c.t.Pong, c.cancel)
+	defer cut.Stop()
+	return c.stream.Send(f)
+}
+
+// wire is st as the message Status.
+func wire(st remote.Status) *remotev0.Status {
+	return &remotev0.Status{Code: uint32(st.Code), Reason: st.Reason, Message: st.Message}
 }

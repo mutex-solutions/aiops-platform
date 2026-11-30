@@ -16,7 +16,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -59,25 +58,6 @@ func codesOf(sts []*remotev0.Status) []string {
 		out = append(out, codes.Code(st.GetCode()).String()+"/"+st.GetReason())
 	}
 	return out
-}
-
-// sessionMarks are the cases of TestSession that fail until the session is written.
-var sessionMarks = expectfail.Set{
-	"Open":                     "the session of the kernel side is not written",
-	"an Identify over a bound": "the session of the kernel side is not written",
-	"an Identify that differs from the kept manifest": "the session of the kernel side is not written",
-	"the verdict of the gate":                         "the session of the kernel side is not written",
-	"an Identify that does not come":                  "the session of the kernel side is not written",
-	"Activate":                                        "the session of the kernel side is not written",
-	"another activation":                              "the session of the kernel side is not written",
-	"the bound on registrations":                      "the session of the kernel side is not written",
-	"the bound on callbacks in flight":                "the session of the kernel side is not written",
-	"a frame over the bound":                          "the session of the kernel side is not written",
-	"unknown frames, fields and features":             "the session of the kernel side is not written",
-	"the liveness check":                              "the session of the kernel side is not written",
-	"UpdateConfig":                                    "the session of the kernel side is not written",
-	"Deactivate":                                      "the session of the kernel side is not written",
-	"the messages handed to the caller":               "the session of the kernel side is not written",
 }
 
 // The session of one activation on the kernel side: Open and Identify, the gate's
@@ -641,6 +621,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
