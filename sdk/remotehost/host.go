@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -37,6 +38,9 @@ type host struct {
 	manifest []byte
 	adapters []remote.Adapter
 	log      *slog.Logger
+
+	digest string       // the manifest digest of decision 11
+	root   *kernel.Root // the one kernel root of the process
 }
 
 // The two variables that the unit template sets and no artifact can set (ADR-041
@@ -159,8 +163,24 @@ func (l logged) Clone() credentials.TransportCredentials {
 	return logged{l.TransportCredentials.Clone(), l.log}
 }
 
-// run serves the protocol on lis until ctx ends.
+// run serves the protocol on lis until ctx ends, on the one kernel root of the process
+// (the addition of 2026-11-30 under ADR-041 decision 35, answer 12).
 func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
+	sum := sha256.Sum256(h.manifest)
+	h.digest = "sha256:" + hex.EncodeToString(sum[:])
+	root, err := kernel.New(h.kernelConfig())
+	if err != nil {
+		lis.Close()
+		return fmt.Errorf("the kernel of the plugin process: %w", err)
+	}
+	h.root = root
+	defer func() {
+		closing, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := root.Close(closing); err != nil {
+			h.log.Error("the kernel of the plugin process", "error", err)
+		}
+	}()
 	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}),
 		grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
@@ -173,6 +193,3 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 	defer stop()
 	return s.Serve(lis)
 }
-
-// kernelConfig is the kernel.Config of a plugin process.
-func (h *host) kernelConfig() kernel.Config { return kernel.Config{} }

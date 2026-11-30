@@ -21,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -182,53 +181,37 @@ func statusIs(s *remotev0.Status, code codes.Code, reason string) bool {
 // nothing, and a frame out of order is refused protocol. The host logs the status of the
 // kernel's Bye.
 func TestSession(t *testing.T) {
-	mark := expectfail.Set{
-		"identify":                    "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"activate":                    "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"a config the plugin refuses": "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"an Apply that fails":         "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"deactivate":                  "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"a lost session":              "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"ping":                        "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"an unknown frame":            "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"frames out of order":         "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-		"the status of Bye is logged": "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)",
-	}
 	newHost := func(p *probe, adapters ...remote.Adapter) *host {
 		return &host{plugin: p.plugin(), version: "1.2.3", manifest: manifest, adapters: adapters}
 	}
 	t.Run("identify", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "identify", func(t testing.TB) {
-			k := openSession(t, newHost(&probe{}, definition("stampers@0.2"), definition("echoers@0.2")))
-			// A feature, and a field that names a row or a tenant, that the plugin does
-			// not know are ignored (decision 6; 07:1126).
-			open := &remotev0.Open{Activation: actID, Features: []string{"x-unknown"}}
-			unknown := protowire.AppendString(protowire.AppendTag(nil, 90, protowire.BytesType), "tenant=other")
-			open.ProtoReflect().SetUnknown(unknown)
-			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: open}})
-			f := k.recv()
-			sum := sha256.Sum256(manifest)
-			want := &remotev0.Identify{Plugin: "acme/echo", Version: "1.2.3", ManifestDigest: "sha256:" + hex.EncodeToString(sum[:]),
-				Definitions: []string{"echoers@0.2", "stampers@0.2"}}
-			if f.GetRe() != id || f.GetId() == 0 || !proto.Equal(f.GetIdentify(), want) {
-				t.Errorf("the answer to Open: %v, want Identify %v", f, want)
-			}
-		})
+		k := openSession(t, newHost(&probe{}, definition("stampers@0.2"), definition("echoers@0.2")))
+		// A feature, and a field that names a row or a tenant, that the plugin does
+		// not know are ignored (decision 6; 07:1126).
+		open := &remotev0.Open{Activation: actID, Features: []string{"x-unknown"}}
+		unknown := protowire.AppendString(protowire.AppendTag(nil, 90, protowire.BytesType), "tenant=other")
+		open.ProtoReflect().SetUnknown(unknown)
+		id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: open}})
+		f := k.recv()
+		sum := sha256.Sum256(manifest)
+		want := &remotev0.Identify{Plugin: "acme/echo", Version: "1.2.3", ManifestDigest: "sha256:" + hex.EncodeToString(sum[:]),
+			Definitions: []string{"echoers@0.2", "stampers@0.2"}}
+		if f.GetRe() != id || f.GetId() == 0 || !proto.Equal(f.GetIdentify(), want) {
+			t.Errorf("the answer to Open: %v, want Identify %v", f, want)
+		}
 	})
 	t.Run("activate", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "activate", func(t testing.TB) {
-			p := &probe{}
-			k := openSession(t, newHost(p))
-			k.open()
-			if a := k.activate(`{"note":"a"}`); !proto.Equal(a.GetActivation(), actID) || a.GetStatus().GetCode() != 0 {
-				t.Errorf("Activated: %v", a)
-			}
-			if got := p.configs(); len(got) != 1 || got[0].(map[string]any)["note"] != "a" {
-				t.Errorf("Apply ran with %v, want one activation with the config of Activate", got)
-			}
-		})
+		p := &probe{}
+		k := openSession(t, newHost(p))
+		k.open()
+		if a := k.activate(`{"note":"a"}`); !proto.Equal(a.GetActivation(), actID) || a.GetStatus().GetCode() != 0 {
+			t.Errorf("Activated: %v", a)
+		}
+		if got := p.configs(); len(got) != 1 || got[0].(map[string]any)["note"] != "a" {
+			t.Errorf("Apply ran with %v, want one activation with the config of Activate", got)
+		}
 	})
 	for _, tc := range []struct{ name, config, text string }{
 		{"a config the plugin refuses", `{"refuse":true}`, "refused by the plugin"},
@@ -236,109 +219,95 @@ func TestSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			mark.Run(t, tc.name, func(t testing.TB) {
-				k := openSession(t, newHost(&probe{}))
-				k.open()
-				if s := k.activate(tc.config).GetStatus(); s.GetCode() == 0 || !strings.Contains(s.GetMessage(), tc.text) {
-					t.Errorf("Activated with %s: %v, want an error that says %q", tc.config, s, tc.text)
-				}
-			})
+			k := openSession(t, newHost(&probe{}))
+			k.open()
+			if s := k.activate(tc.config).GetStatus(); s.GetCode() == 0 || !strings.Contains(s.GetMessage(), tc.text) {
+				t.Errorf("Activated with %s: %v, want an error that says %q", tc.config, s, tc.text)
+			}
 		})
 	}
 	t.Run("deactivate", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "deactivate", func(t testing.TB) {
-			p := &probe{}
-			k := openSession(t, newHost(p))
-			k.open()
-			k.activate(`{}`)
-			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
-			if f := k.recv(); f.GetRe() != id || !proto.Equal(f.GetDeactivated().GetActivation(), actID) {
-				t.Errorf("the answer to Deactivate: %v", f)
-			}
-			if p.disposed.Load() != 1 {
-				t.Errorf("Deactivated before the fiber was disposed")
-			}
-			k.ping()
-		})
+		p := &probe{}
+		k := openSession(t, newHost(p))
+		k.open()
+		k.activate(`{}`)
+		id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+		if f := k.recv(); f.GetRe() != id || !proto.Equal(f.GetDeactivated().GetActivation(), actID) {
+			t.Errorf("the answer to Deactivate: %v", f)
+		}
+		if p.disposed.Load() != 1 {
+			t.Errorf("Deactivated before the fiber was disposed")
+		}
+		k.ping()
 	})
 	t.Run("a lost session", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "a lost session", func(t testing.TB) {
-			p := &probe{}
-			k := openSession(t, newHost(p))
-			k.open()
-			k.activate(`{}`)
-			k.end()
-			eventually(t, "the end of the fiber of a lost session", func() bool { return p.disposed.Load() == 1 })
-		})
+		p := &probe{}
+		k := openSession(t, newHost(p))
+		k.open()
+		k.activate(`{}`)
+		k.end()
+		eventually(t, "the end of the fiber of a lost session", func() bool { return p.disposed.Load() == 1 })
 	})
 	t.Run("ping", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "ping", func(t testing.TB) {
-			k := openSession(t, newHost(&probe{}))
-			k.ping()
-			k.open()
-			k.ping()
-		})
+		k := openSession(t, newHost(&probe{}))
+		k.ping()
+		k.open()
+		k.ping()
 	})
 	t.Run("an unknown frame", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "an unknown frame", func(t testing.TB) {
-			p := &probe{}
-			k := openSession(t, newHost(p))
-			k.open()
-			f := &remotev0.KernelFrame{}
-			f.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 30, protowire.BytesType), []byte("a later kind")))
-			id := k.send(f)
-			if r := k.recv(); r.GetRe() != id || !statusIs(r.GetResult().GetStatus(), codes.Unimplemented, remote.ReasonUnknown) {
-				t.Errorf("the answer to a frame of an unknown kind: %v, want Result unknown", r)
-			}
-			k.activate(`{}`)
-			k.ping()
-		})
+		p := &probe{}
+		k := openSession(t, newHost(p))
+		k.open()
+		f := &remotev0.KernelFrame{}
+		f.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 30, protowire.BytesType), []byte("a later kind")))
+		id := k.send(f)
+		if r := k.recv(); r.GetRe() != id || !statusIs(r.GetResult().GetStatus(), codes.Unimplemented, remote.ReasonUnknown) {
+			t.Errorf("the answer to a frame of an unknown kind: %v, want Result unknown", r)
+		}
+		k.activate(`{}`)
+		k.ping()
 	})
 	t.Run("frames out of order", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "frames out of order", func(t testing.TB) {
-			p := &probe{}
-			k := openSession(t, newHost(p))
-			if a := k.activate(`{}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
-				t.Errorf("Activate before Open: %v, want protocol", a)
-			}
-			k.open()
-			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: actID}}})
-			if r := k.recv(); r.GetRe() != id || !statusIs(r.GetResult().GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
-				t.Errorf("a second Open: %v, want Result protocol", r)
-			}
-			other := &remotev0.ActivationId{Replica: bytes.Repeat([]byte{8}, 16), Epoch: 1}
-			id = k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: other, Config: []byte(`{}`)}}})
-			if r := k.recv(); r.GetRe() != id || !statusIs(r.GetActivated().GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
-				t.Errorf("Activate of another activation than Open's: %v, want protocol", r)
-			}
-			k.activate(`{}`)
-			if a := k.activate(`{}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
-				t.Errorf("a second Activate: %v, want protocol", a)
-			}
-			if n := len(p.configs()); n != 1 {
-				t.Errorf("%d activations, want one", n)
-			}
-		})
+		p := &probe{}
+		k := openSession(t, newHost(p))
+		if a := k.activate(`{}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("Activate before Open: %v, want protocol", a)
+		}
+		k.open()
+		id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: actID}}})
+		if r := k.recv(); r.GetRe() != id || !statusIs(r.GetResult().GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("a second Open: %v, want Result protocol", r)
+		}
+		other := &remotev0.ActivationId{Replica: bytes.Repeat([]byte{8}, 16), Epoch: 1}
+		id = k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: other, Config: []byte(`{}`)}}})
+		if r := k.recv(); r.GetRe() != id || !statusIs(r.GetActivated().GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("Activate of another activation than Open's: %v, want protocol", r)
+		}
+		k.activate(`{}`)
+		if a := k.activate(`{}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("a second Activate: %v, want protocol", a)
+		}
+		if n := len(p.configs()); n != 1 {
+			t.Errorf("%d activations, want one", n)
+		}
 	})
 	t.Run("the status of Bye is logged", func(t *testing.T) {
 		t.Parallel()
-		mark.Run(t, "the status of Bye is logged", func(t testing.TB) {
-			k := openSession(t, newHost(&probe{}))
-			k.open()
-			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: &remotev0.Status{
-				Code: uint32(codes.FailedPrecondition), Reason: remote.ReasonGateCheck3, Message: "the definition echoers@0.9 is not served"}}}})
-			if _, err := k.st.Recv(); err == nil {
-				t.Errorf("the session goes on after Bye")
-			}
-			if count(k.s.log.String(), "the kernel ended the session", "FailedPrecondition", "gate-check-3", "echoers@0.9 is not served") != 1 {
-				t.Errorf("the status of Bye is not logged once:\n%s", k.s.log)
-			}
-		})
+		k := openSession(t, newHost(&probe{}))
+		k.open()
+		k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: &remotev0.Status{
+			Code: uint32(codes.FailedPrecondition), Reason: remote.ReasonGateCheck3, Message: "the definition echoers@0.9 is not served"}}}})
+		if _, err := k.st.Recv(); err == nil {
+			t.Errorf("the session goes on after Bye")
+		}
+		if count(k.s.log.String(), "the kernel ended the session", "FailedPrecondition", "gate-check-3", "echoers@0.9 is not served") != 1 {
+			t.Errorf("the status of Bye is not logged once:\n%s", k.s.log)
+		}
 	})
 }
 
@@ -348,21 +317,19 @@ func TestSession(t *testing.T) {
 // dist/limits.yaml leaves to the launcher's defaults, and a log handler that writes
 // where the host logs, the standard error stream of the process.
 func TestKernelOfTheProcess(t *testing.T) {
-	expectfail.Run(t, "sdk/remotehost does not serve the session yet (ADR-063 decision 30, group 1)", func(t testing.TB) {
-		log := &logs{}
-		h := &host{plugin: (&probe{}).plugin(), log: log.logger()}
-		c := h.kernelConfig()
-		if c.LoadDeadline != 10*time.Second || c.DrainDeadline != 10*time.Second || c.DisposeDeadline != 10*time.Second ||
-			c.ArchiveLimit != 256 || c.EventWindow != 1024 || c.ObserverQueue != 65536 || c.OwnerInbox != 256 || c.TerminalLimit != 256 ||
-			c.LogHandler != h.log.Handler() {
-			t.Errorf("the kernel config of a plugin process: %+v", c)
-		}
-		r, err := kernel.New(c)
-		if err != nil {
-			t.Fatalf("kernel.New: %v", err)
-		}
-		if err := r.Close(context.Background()); err != nil {
-			t.Error(err)
-		}
-	})
+	log := &logs{}
+	h := &host{plugin: (&probe{}).plugin(), log: log.logger()}
+	c := h.kernelConfig()
+	if c.LoadDeadline != 10*time.Second || c.DrainDeadline != 10*time.Second || c.DisposeDeadline != 10*time.Second ||
+		c.ArchiveLimit != 256 || c.EventWindow != 1024 || c.ObserverQueue != 65536 || c.OwnerInbox != 256 || c.TerminalLimit != 256 ||
+		c.LogHandler != h.log.Handler() {
+		t.Errorf("the kernel config of a plugin process: %+v", c)
+	}
+	r, err := kernel.New(c)
+	if err != nil {
+		t.Fatalf("kernel.New: %v", err)
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Error(err)
+	}
 }

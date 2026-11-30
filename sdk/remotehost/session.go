@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package remotehost
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+)
+
+// kernelConfig is the kernel.Config of a plugin process (the addition of 2026-11-30
+// under ADR-041 decision 35, answer 12): the release's limits for the kernel process, a
+// load, a drain and a dispose deadline of 10 s each (dist/limits.yaml) and the numbers
+// that the file leaves to the launcher's defaults (boot.DefaultLimits), so that the
+// plugin's Apply has in its own process the load deadline it has in the kernel process
+// (ADR-041 decision 16). The log handler writes where the host logs, the standard error
+// stream. Each key that the plugin injects and that is bound on the consumer side is
+// bound to the plugin, the one consumer in its process.
+func (h *host) kernelConfig() kernel.Config {
+	c := kernel.Config{
+		LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
+		ArchiveLimit: 256, EventWindow: 1024, ObserverQueue: 65536, OwnerInbox: 256, TerminalLimit: 256,
+		LogHandler: h.log.Handler(), Consumers: kernel.Bindings{},
+	}
+	for _, d := range h.plugin.Inject {
+		if _, consumer, ok := kernel.KeyClasses(d.Key()); ok && consumer {
+			c.Consumers[d.Key()] = []kernel.Plugin{h.plugin}
+		}
+	}
+	return c
+}
+
+// session is the session of one connection (ADR-041 decisions 4 to 9): the kernel's
+// frames in, the plugin's frames out, and at most one activation.
+type session struct {
+	h    *host
+	s    grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFrame]
+	work chan *remotev0.KernelFrame // Open, Activate and Deactivate, in order
+
+	mu   sync.Mutex // guards next and the stream's sends
+	next uint64     // the id of the last frame the plugin sent
+
+	open *remotev0.ActivationId // the activation of Open, nil before it
+	act  *activation            // the activation of Activate, nil before it
+}
+
+// activation is one activation of the plugin: its fiber on the kernel root of the
+// process.
+type activation struct {
+	id    remote.ID
+	fiber *kernel.Fiber
+}
+
+// serve runs the session until the kernel ends it, says Bye or the connection is lost.
+// The frames that change the activation run in order on a goroutine of their own, so
+// that the reader goes on answering Ping while the plugin's Apply runs. When the session
+// ends its activation ends with it, with or without a Deactivate (decision 9).
+func (ss *session) serve() error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for f := range ss.work {
+			ss.change(f)
+		}
+		ss.dispose()
+	}()
+	err := ss.read()
+	close(ss.work)
+	<-done
+	return err
+}
+
+// read reads the kernel's frames until the session ends.
+func (ss *session) read() error {
+	for {
+		f, err := ss.s.Recv()
+		if err != nil {
+			return ended(err)
+		}
+		switch m := f.GetMessage().(type) {
+		case *remotev0.KernelFrame_Ping:
+			ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+		case *remotev0.KernelFrame_Bye:
+			s := statusOf(m.Bye.GetStatus())
+			ss.h.log.Info("the kernel ended the session", "code", s.Code.String(), "reason", s.Reason, "message", s.Message)
+			return nil
+		case *remotev0.KernelFrame_Open, *remotev0.KernelFrame_Activate, *remotev0.KernelFrame_Deactivate:
+			ss.work <- f
+		default:
+			ss.result(f.GetId(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that this plugin does not know"})
+		}
+	}
+}
+
+// change applies one frame that changes the session or its activation.
+func (ss *session) change(f *remotev0.KernelFrame) {
+	switch m := f.GetMessage().(type) {
+	case *remotev0.KernelFrame_Open:
+		if _, ok := idOf(m.Open.GetActivation()); !ok || ss.open != nil {
+			ss.result(f.GetId(), protocol("an Open that is not the first, or whose activation id is not 16 bytes and an epoch"))
+			return
+		}
+		ss.open = m.Open.GetActivation()
+		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Identify{Identify: ss.h.identify()}})
+	case *remotev0.KernelFrame_Activate:
+		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{
+			Activation: m.Activate.GetActivation(), Status: wireStatus(ss.activate(m.Activate))}}})
+	case *remotev0.KernelFrame_Deactivate:
+		if ss.act == nil || !sameID(m.Deactivate.GetActivation(), ss.open) {
+			ss.result(f.GetId(), protocol("a Deactivate of an activation that this session does not hold"))
+			return
+		}
+		ss.dispose()
+		ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Deactivated{
+			Deactivated: &remotev0.Deactivated{Activation: m.Deactivate.GetActivation()}}})
+	}
+}
+
+// activate mounts the one fiber of the activation with the config of m and returns
+// the status that Activated carries: OK once the plugin's Apply has returned, or the
+// error that refused the config or that Apply returned.
+func (ss *session) activate(m *remotev0.Activate) remote.Status {
+	id, ok := idOf(m.GetActivation())
+	if ss.open == nil || ss.act != nil || !ok || !sameID(m.GetActivation(), ss.open) {
+		return protocol("an Activate before Open, after an Activate, or of another activation than Open's")
+	}
+	var raw any
+	if err := json.Unmarshal(m.GetConfig(), &raw); err != nil {
+		return protocol("an Activate whose config is not one JSON value: %v", err)
+	}
+	ss.act = &activation{id: id, fiber: ss.h.root.Plugin(ss.h.plugin, raw)}
+	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*ss.h.kernelConfig().LoadDeadline)
+	defer cancel()
+	if err := ss.act.fiber.Await(ctx); err != nil {
+		return remote.StatusOf(err)
+	}
+	if st, err := ss.act.fiber.State(ctx); err != nil || st != kernel.Active {
+		return remote.StatusOf(fmt.Errorf("the plugin's fiber is %v after its activation: %v", st, err))
+	}
+	return remote.Status{Code: codes.OK}
+}
+
+// dispose ends the fiber of the activation and waits for its disposers.
+func (ss *session) dispose() {
+	if ss.act == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*ss.h.kernelConfig().DisposeDeadline)
+	defer cancel()
+	if ss.act.fiber.Dispose(ctx) == nil {
+		_ = ss.act.fiber.Await(ctx)
+	}
+	ss.act = nil
+}
+
+// identify is the plugin's first message (ADR-041 decisions 6 and 11): its id, the
+// version the main passes, the digest of the manifest bytes, and the definition of
+// each adapter, name@major.minor. It names no feature: none is defined at S2b.
+func (h *host) identify() *remotev0.Identify {
+	defs := make([]string, 0, len(h.adapters))
+	for _, a := range h.adapters {
+		defs = append(defs, a.Definition())
+	}
+	slices.Sort(defs)
+	return &remotev0.Identify{Plugin: h.plugin.ID, Version: h.version, ManifestDigest: h.digest, Definitions: slices.Compact(defs)}
+}
+
+// send sends f, a frame of the plugin, with the next frame id. A send on a session that
+// ended is dropped: the reader sees the end.
+func (ss *session) send(f *remotev0.PluginFrame) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	ss.next++
+	f.Id = ss.next
+	_ = ss.s.Send(f)
+}
+
+// result answers the kernel's frame re with a Result of status s.
+func (ss *session) result(re uint64, s remote.Status) {
+	ss.send(&remotev0.PluginFrame{Re: re, Message: &remotev0.PluginFrame_Result{Result: &remotev0.Result{Status: wireStatus(s)}}})
+}
+
+// idOf reads an activation id of decision 12: 16 bytes of replica and an epoch.
+func idOf(a *remotev0.ActivationId) (remote.ID, bool) {
+	var id remote.ID
+	if len(a.GetReplica()) != len(id.Replica) {
+		return id, false
+	}
+	copy(id.Replica[:], a.GetReplica())
+	id.Epoch = a.GetEpoch()
+	return id, true
+}
+
+// sameID reports whether a and b are one activation id.
+func sameID(a, b *remotev0.ActivationId) bool {
+	x, ok := idOf(a)
+	y, oky := idOf(b)
+	return ok && oky && x == y
+}
+
+// wireStatus and statusOf turn a status of decision 10 into the message Status and back.
+func wireStatus(s remote.Status) *remotev0.Status {
+	return &remotev0.Status{Code: uint32(s.Code), Reason: s.Reason, Message: s.Message}
+}
+
+func statusOf(s *remotev0.Status) remote.Status {
+	return remote.Status{Code: codes.Code(s.GetCode()), Reason: s.GetReason(), Message: s.GetMessage()}
+}
