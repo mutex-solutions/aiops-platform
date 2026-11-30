@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -31,7 +33,8 @@ func write(t *testing.T, dir, name, content string) {
 
 // testRegister holds what U2 reads of the upstream register (ADR-054 decision 13): the
 // YAML library with its importers, pgx and River for the S0 probes, an upstream that a
-// plugin wraps, and two entries where one module path holds the other.
+// plugin wraps, two entries where one module path holds the other, and the wire of the
+// two remote modules.
 var testRegister = []Upstream{
 	{ID: "go-yaml", Modules: []string{"go.yaml.in/yaml/v3"}, Importers: append(dirs("boot", "tools", "internal/plugingen"), ImportDir{Dir: "cmd/aiopsctl", Tests: true})},
 	{ID: "river", Modules: []string{"github.com/riverqueue/river", "github.com/riverqueue/river/rivertype"}, Importers: dirs("plugins/jobs-river")},
@@ -39,6 +42,7 @@ var testRegister = []Upstream{
 	{ID: "wrapped", Modules: []string{"example.org/wrapped"}, Plugins: []string{"aiops/wrapper"}},
 	{ID: "a", Modules: []string{"example.org/a"}, Importers: dirs("internal/serve")},
 	{ID: "b", Modules: []string{"example.org/a/b"}, Importers: dirs("tools")},
+	{ID: "grpc-go", Modules: []string{"google.golang.org/grpc"}, Importers: dirs("sdk/remote", "sdk/remotehost")},
 }
 
 func dirs(d ...string) []ImportDir {
@@ -134,22 +138,81 @@ func TestImports(t *testing.T) {
 		{"commands fake in an aiopsctl test", "cmd/aiopsctl/x_test.go", imp(mp + "/sdk/def/commands/v0/fake"), "no command code in a main"},
 		{"launch in aiopsctl", "cmd/aiopsctl/x.go", imp(mp + "/sdk/def/launch/v0"), ""},
 		{"commands in a command row", "plugins/command-x/plugin.go", imp(mp + "/sdk/def/commands/v0"), ""},
+		// The rows of the two remote modules (07-c4-plugin-sdk.md:32) and the refusal of
+		// both by in-process code, cmd/ and internal/ included (ADR-054 decision 57).
+		{"remote allowed", "sdk/remote/kernelside/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/echoers/v0", mp+"/sdk/remote/handshake", "google.golang.org/grpc"), ""},
+		{"remote adapter", "sdk/remote/def/echoers/v0/a.go", imp(mp+"/sdk/def/echoers/v0", mp+"/sdk/remote", "google.golang.org/grpc/codes"), ""},
+		{"remote test testkit", "sdk/remote/a_test.go", imp(mp+"/sdk/testkit/cycle", mp+"/sdk/def/echoers/v0/fake"), ""},
+		{"kernel side test remotehost", "sdk/remote/kernelside/a_test.go", imp(mp+"/sdk/remotehost", mp+"/sdk/remote/def/echoers/v0"), ""},
+		{"remote boot", "sdk/remote/kernelside/a.go", imp(mp + "/boot"), "sdk/remote imports"},
+		{"remote loader", "sdk/remote/a.go", imp(mp + "/loader"), "sdk/remote imports"},
+		{"remote plugin", "sdk/remote/a.go", imp(mp + "/plugins/x"), "sdk/remote imports"},
+		{"remote sdk/plugin", "sdk/remote/v0/a.go", imp(mp + "/sdk/plugin"), "sdk/remote imports"},
+		{"remote root-module package", "sdk/remote/a.go", imp(mp + "/internal/runfile"), "sdk/remote imports"},
+		{"remote non-test testkit", "sdk/remote/a.go", imp(mp + "/sdk/testkit/cycle"), "sdk/remote imports"},
+		{"kernel side non-test remotehost", "sdk/remote/kernelside/a.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"remote other test remotehost", "sdk/remote/handshake/a_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"remote upstream of another entry", "sdk/remote/a.go", imp("github.com/jackc/pgx/v5"), "U2: imported outside the plugins and importers of its register entry pgx"},
+		{"remotehost allowed", "sdk/remotehost/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/echoers/v0", mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remotehost/internal/x", "google.golang.org/grpc"), ""},
+		{"remotehost test testkit", "sdk/remotehost/a_test.go", imp(mp+"/sdk/testkit/expectfail", mp+"/sdk/def/echoers/v0/fake"), ""},
+		{"remotehost boot", "sdk/remotehost/a.go", imp(mp + "/boot"), "sdk/remotehost imports"},
+		{"remotehost loader", "sdk/remotehost/a.go", imp(mp + "/loader"), "sdk/remotehost imports"},
+		{"remotehost sdk/plugin", "sdk/remotehost/a.go", imp(mp + "/sdk/plugin"), "sdk/remotehost imports"},
+		{"remotehost root-module package", "sdk/remotehost/internal/x/x.go", imp(mp + "/internal/runfile"), "sdk/remotehost imports"},
+		{"remotehost non-test testkit", "sdk/remotehost/a.go", imp(mp + "/sdk/testkit/cycle"), "sdk/remotehost imports"},
+		{"server remotehost", "cmd/aiops/a.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"aiopsctl test remote", "cmd/aiopsctl/a_test.go", imp(mp + "/sdk/remote/kernelside"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"internal remote", "internal/builder/a.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"internal test remotehost", "internal/serve/a_test.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"plugin remotehost", "plugins/a/plugin.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
+		{"plugin remote", "plugins/a/internal/x/x.go", imp(mp + "/sdk/remote/v0"), "a plugin imports"},
+		{"example remotehost", "examples/a/plugin.go", imp(mp + "/sdk/remotehost"), "an example imports"},
+		{"example test remote", "examples/a/plugin_test.go", imp(mp + "/sdk/remote"), "an example imports"},
+		{"boot remote", "boot/a.go", imp(mp + "/sdk/remote"), "boot imports"},
+		{"loader test remotehost", "loader/a_test.go", imp(mp + "/sdk/remotehost"), "loader imports"},
+		{"def remote", "sdk/def/echoers/v0/a.go", imp(mp + "/sdk/remote"), "sdk/def imports"},
+		{"sdk/plugin test remotehost", "sdk/plugin/a_test.go", imp(mp + "/sdk/remotehost"), "sdk/plugin imports"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			err := Imports(d, testRegister, noList)
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatal(err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-				t.Errorf("report lacks file:line: %v", err)
-			}
+			remoteRows.Run(t, tc.name, func(t testing.TB) {
+				err := Imports(d, testRegister, noList)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Fatal(err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+					t.Errorf("report lacks file:line: %v", err)
+				}
+			})
 		})
 	}
+}
+
+// remoteRows marks the cases of TestImports that the rows of U2 for the two remote
+// modules, for cmd/ and for internal/ make pass (ADR-054 decision 57), as expected to
+// fail until those rows land (ADR-063 decision 29).
+var remoteRows = expectfail.Set{
+	"remote boot":                     "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remote loader":                   "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remote plugin":                   "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remote sdk/plugin":               "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remote root-module package":      "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remote non-test testkit":         "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"kernel side non-test remotehost": "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remote other test remotehost":    "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remotehost boot":                 "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remotehost loader":               "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remotehost sdk/plugin":           "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remotehost root-module package":  "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"remotehost non-test testkit":     "the rows of 07 §1.1 for the remote modules land in group 1 (ADR-063 decision 43)",
+	"server remotehost":               "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
+	"aiopsctl test remote":            "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
+	"internal remote":                 "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
+	"internal test remotehost":        "U2 has no row for cmd/ or internal/ yet (ADR-054 decision 57)",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {
