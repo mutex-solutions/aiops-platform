@@ -4898,6 +4898,12 @@ line of the S2b part changes (decision 69).
       answers of 2026-11-30". The field `RunnerImage`, the error `ErrNoImage` and the
       form of the reason are accepted (decision 84), and the note of 2026-11-29 above is
       answered.
+    - Note of 2026-11-30, the owner answers of 2026-11-30 on group 1 (decision 85, the
+      owner's answer (b) to question Q31). Under "Where the step cannot run", the same
+      minor of `launch` adds a second error beside `ErrNoImage`, `ErrNoRun`, for a run
+      that did not happen, with the reason `no suite run: exit <status>: <error>`. A
+      binary that does not fit the image is reported under `ErrNoImage`, in the form of
+      that bullet.
 
 79. **The point of option (d) that was not run is run before `Verify` is written** (Q25
     (d)). That a runtime runs a bound binary in the place of the entry point of an
@@ -5510,7 +5516,11 @@ at ADR-063 decision 45. No status line of the S2b part changes (decision 69).
       under the reference, the reason is the one of decision 78, `no kernel image:
       <what>: <error>` (decision 84). How `Suite` reports a binary that does not fit the
       image and a run that did not happen, and in which words, no line gives: question
-      Q31 below.
+      Q31 below. Note of 2026-11-30, the owner answers of 2026-11-30 on group 1
+      (decision 85): a binary that does not fit the image has the reason of decision
+      78 too, with an error that matches `ErrNoImage`, and a run that did not happen
+      has the reason `no suite run: exit <status>: <error>`, with an error that matches
+      `ErrNoRun`.
     - **The case of `ADR-063:756-758`.** A home whose `image.yaml` names a layout path,
       as the home of the S2a exit does, gets the step `not-run`. So that case needs a
       home whose `image.yaml` names a reference of a registry, as the S2a exit runs the
@@ -5584,7 +5594,11 @@ at ADR-063 decision 45. No status line of the S2b part changes (decision 69).
       is the reference and `<error>` the error of the check that `Suite` makes, and
       `Suite` returns an error that matches `ErrNoImage`. With no pull (decision 81), "a
       failed pull of that image" in decision 78 is read as an image that the runtime
-      does not hold under the reference.
+      does not hold under the reference. Note of 2026-11-30, the owner answers of
+      2026-11-30 on group 1 (decision 85): the cases also hold a binary that does not
+      fit the image, where `<what>` is the reference of `image.yaml` and `<error>` names
+      the machine of the binary and the platform of the image, or the interpreter that
+      the binary names, and `Suite` returns an error that matches `ErrNoImage`.
     - The words are fixed with the code, in a case of `fixtures/commands/`, as decision
       78 has them.
     - **Not chosen:** (b), other names or another form, and (c), names proposed with the
@@ -5664,6 +5678,10 @@ Left to later commits, each named:
   S2b part of ADR-047 ask for, with what the answers of this set on that part ask above,
   each before the code that it governs merges.
 
+Note of 2026-11-30, the owner answers of 2026-11-30 on group 1: the first item is made by
+decision 85, with dated notes at decisions 78, 81 and 84. The error `ErrNoRun` and the
+words of its reason join the second item.
+
 #### Question for the owner after the answers of 2026-11-30
 
 The question gives its options, the recommended one, why, and what the answer blocks. An
@@ -5703,3 +5721,52 @@ The reasons of decisions 47 and 84 have the form `no <what the host lacks>: <wha
   a run that the runtime could not make as a missing image. Blocks: the minor of
   `launch` that carries `RunnerImage`, and `Verify` of remote code and its cases
   (`ADR-063:756-758`).
+- **Answered 2026-11-30, in the owner answers of 2026-11-30 on group 1: (b)**, decision
+  85.
+
+### Owner answers of 2026-11-30 on group 1
+
+On 2026-11-30 the owner answered question Q31 of the section "Owner answers of
+2026-11-30" with (b), its recommended option, in a second set of answers of that date,
+named "the owner answers of 2026-11-30 on group 1". The other answers of that set are on
+group 1 of ADR-063 decision 30, and the addition of that date under ADR-041 decision 35
+lists where each is recorded. Decision 85 records the answer. No status line of the S2b
+part changes (decision 69).
+
+85. **A binary that does not fit the image is reported under `ErrNoImage`, and a run
+    that did not happen under a new error, `ErrNoRun`** (Q31 (b)).
+    - **The binary that does not fit.** Where the machine of the binary does not fit
+      the platform of the image, or the binary names an interpreter (decision 81),
+      `Suite` returns an error that matches `ErrNoImage`, and the reason has the form
+      of decision 84, `no kernel image: <what>: <error>`: `<what>` is the reference of
+      `image.yaml`, and `<error>` names the machine of the binary and the platform of
+      the image, or the interpreter. The image that the home names cannot run the
+      binary that this `aiopsctl` embeds.
+    - **The run that did not happen.** Where the runner container exits with a status
+      of 125 or above, or leaves no report in the run directory (decision 81), `Suite`
+      returns an error that matches `ErrNoRun`, which the minor of `launch` that adds
+      `ErrNoImage` adds beside it, matched as `ErrNoRuntime` and `ErrNoImage` are. The
+      reason reads `no suite run: exit <status>: <error>`, where `<status>` is the exit
+      status of the runner container and `<error>` the error that the runtime reported,
+      or `no report`.
+    - In both cases the step `suites` is `not-run` and the command exits 1 (decision
+      81), and the reason names what the host lacks, as the reasons of decisions 47 and
+      84 do: an image that runs the binary, or a run of the suites.
+    - The words are fixed with the code, in a case of `fixtures/commands/`, as decision
+      78 has them.
+    - **Not chosen:** (a), both cases under `ErrNoImage`, so a run that the runtime
+      could not make is not worded as a missing image; and (c), other names or forms.
+    - **Words that change,** each by a dated note of this set: the bullet "Where the
+      step cannot run" of decision 78, the bullet "The reasons" of decision 81 and the
+      bullet "The cases" of decision 84.
+
+**Edits made with this record.** In this ADR, below the lines that other records cite by
+number: this section; the line "Answered 2026-11-30" under Q31; dated notes of this set
+at decisions 78, 81 and 84; and a dated note after the list "Left to later commits" of
+the section "Owner answers of 2026-11-30". Not edited: ADR-044, `00`, `07` and the
+plugin record, since the chosen option names no line of them, as decision 84 named none
+for `ErrNoImage`.
+
+Left to later commits, each named: the error `ErrNoRun`, the check of the binary against
+the image and the words of both reasons, with the minor of `launch` that carries
+`RunnerImage` and the code of group 3 of ADR-063 decision 30.
