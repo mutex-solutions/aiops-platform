@@ -334,6 +334,11 @@ func checkTestCtor(root string) error {
 	return nil
 }
 
+// checkSeams fails when a .go file, tests included, references a seam of ADR-044
+// decision 32 outside the directory of the seam's package and internal/remotesuite
+// (decisions 32 and 37). It is a stub.
+func checkSeams(root string) error { return nil }
+
 // checkModfile fails on any exclude directive of dir/go.mod, and on a require or
 // replace directive for a module not in allowed. With no allowed module, as for
 // sdk/kernel, every require and replace line fails. The go command parses the
