@@ -24,6 +24,8 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 )
 
 // host is the plugin side of the protocol for one plugin process: the plugin's value,
@@ -159,11 +161,14 @@ func (l logged) Clone() credentials.TransportCredentials {
 
 // run serves the protocol on lis until ctx ends.
 func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
-	var opts []grpc.ServerOption
+	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}),
+		grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
 		opts = append(opts, grpc.Creds(creds))
 	}
 	s := grpc.NewServer(opts...)
+	handshake.RegisterHandshakeServer(s, h)
+	remotev0.RegisterRemoteServer(s, h)
 	stop := context.AfterFunc(ctx, s.Stop)
 	defer stop()
 	return s.Serve(lis)

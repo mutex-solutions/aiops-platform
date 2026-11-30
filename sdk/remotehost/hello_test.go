@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -45,60 +44,41 @@ func refusedWith(err error, md metadata.MD, code codes.Code, reason string) bool
 // before it is refused protocol (ADR-041 decision 37: Hello of the wrong kind, a call of a major
 // before Hello, each bound of decision 19).
 func TestHello(t *testing.T) {
-	mark := expectfail.Set{
-		"the answer":                     "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"an accepted Hello is logged":    "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"the wrong kind":                 "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"over 4096 bytes":                "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"over 16 majors":                 "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"over 8 diagnostics":             "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"a key over 64 bytes":            "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"a value over 256 bytes":         "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"no common major":                "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"a session before Hello":         "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-		"a session with no common major": "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)",
-	}
 	t.Run("the answer", func(t *testing.T) {
-		mark.Run(t, "the answer", func(t testing.TB) {
-			_, cc := unixHost(t, &host{})
-			out, err := hello(t, cc, kernelHello(0))
-			if err != nil {
-				t.Fatal(err)
-			}
-			d := out.GetDiagnostics()
-			if !slices.Equal(out.GetMajors(), remote.Majors()) || out.GetKind() != handshake.Kind_PLUGIN || len(d) != 3 ||
-				d["sdk"] != "github.com/mutex-solutions/aiops-platform/sdk/remotehost" || d["sdkVersion"] == "" || d["release"] != "" ||
-				proto.Size(out) > remote.HelloBytes || len(d["sdkVersion"]) > remote.DiagnosticValue {
-				t.Errorf("the answer: %v", out)
-			}
-		})
+		_, cc := unixHost(t, &host{})
+		out, err := hello(t, cc, kernelHello(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := out.GetDiagnostics()
+		if !slices.Equal(out.GetMajors(), remote.Majors()) || out.GetKind() != handshake.Kind_PLUGIN || len(d) != 3 ||
+			d["sdk"] != "github.com/mutex-solutions/aiops-platform/sdk/remotehost" || d["sdkVersion"] == "" || d["release"] != "" ||
+			proto.Size(out) > remote.HelloBytes || len(d["sdkVersion"]) > remote.DiagnosticValue {
+			t.Errorf("the answer: %v", out)
+		}
 	})
 	t.Run("an accepted Hello is logged", func(t *testing.T) {
-		mark.Run(t, "an accepted Hello is logged", func(t testing.TB) {
-			s, cc := unixHost(t, &host{})
-			in := kernelHello(0)
-			in.Diagnostics["release"] = "v0.3.0\nlevel=ERROR forged"
-			if _, err := hello(t, cc, in); err != nil {
-				t.Fatal(err)
-			}
-			log := s.log.String()
-			if count(log, "accepted a Hello", "[0]", `\"v0.3.0\\nlevel=ERROR forged\"`) != 1 || strings.Contains(log, "\nlevel=ERROR forged") {
-				t.Errorf("the log of an accepted Hello does not hold its majors and its diagnostics escaped:\n%s", log)
-			}
-		})
+		s, cc := unixHost(t, &host{})
+		in := kernelHello(0)
+		in.Diagnostics["release"] = "v0.3.0\nlevel=ERROR forged"
+		if _, err := hello(t, cc, in); err != nil {
+			t.Fatal(err)
+		}
+		log := s.log.String()
+		if count(log, "accepted a Hello", "[0]", `\"v0.3.0\\nlevel=ERROR forged\"`) != 1 || strings.Contains(log, "\nlevel=ERROR forged") {
+			t.Errorf("the log of an accepted Hello does not hold its majors and its diagnostics escaped:\n%s", log)
+		}
 	})
 	t.Run("the wrong kind", func(t *testing.T) {
-		mark.Run(t, "the wrong kind", func(t testing.TB) {
-			_, cc := unixHost(t, &host{})
-			for _, kind := range []handshake.Kind{handshake.Kind_PLUGIN, handshake.Kind_KIND_UNSPECIFIED} {
-				in := kernelHello(0)
-				in.Kind = kind
-				var md metadata.MD
-				if _, err := hello(t, cc, in, grpc.Trailer(&md)); !refusedWith(err, md, codes.InvalidArgument, remote.ReasonProtocol) {
-					t.Errorf("a Hello of kind %s: %v, %v, want protocol", kind, err, md)
-				}
+		_, cc := unixHost(t, &host{})
+		for _, kind := range []handshake.Kind{handshake.Kind_PLUGIN, handshake.Kind_KIND_UNSPECIFIED} {
+			in := kernelHello(0)
+			in.Kind = kind
+			var md metadata.MD
+			if _, err := hello(t, cc, in, grpc.Trailer(&md)); !refusedWith(err, md, codes.InvalidArgument, remote.ReasonProtocol) {
+				t.Errorf("a Hello of kind %s: %v, %v, want protocol", kind, err, md)
 			}
-		})
+		}
 	})
 	const content = "content-of-the-hello"
 	for _, tc := range []struct {
@@ -133,30 +113,26 @@ func TestHello(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mark.Run(t, tc.name, func(t testing.TB) {
-				s, cc := unixHost(t, &host{})
-				var md metadata.MD
-				if _, err := hello(t, cc, tc.hello(), grpc.Trailer(&md)); !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) {
-					t.Errorf("a Hello %s: %v, %v, want bound", tc.name, err, md)
-				}
-				log := s.log.String()
-				if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
-					t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
-				}
-			})
+			s, cc := unixHost(t, &host{})
+			var md metadata.MD
+			if _, err := hello(t, cc, tc.hello(), grpc.Trailer(&md)); !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) {
+				t.Errorf("a Hello %s: %v, %v, want bound", tc.name, err, md)
+			}
+			log := s.log.String()
+			if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
+				t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
+			}
 		})
 	}
 	t.Run("no common major", func(t *testing.T) {
-		mark.Run(t, "no common major", func(t testing.TB) {
-			s, cc := unixHost(t, &host{})
-			out, err := hello(t, cc, kernelHello(7, 9))
-			if err != nil || !slices.Equal(out.GetMajors(), remote.Majors()) {
-				t.Errorf("the answer to a Hello with no common major: %v, %v", out, err)
-			}
-			if count(s.log.String(), "no common major", "[7 9]", "[0]") != 1 {
-				t.Errorf("the log does not hold both lists once:\n%s", s.log)
-			}
-		})
+		s, cc := unixHost(t, &host{})
+		out, err := hello(t, cc, kernelHello(7, 9))
+		if err != nil || !slices.Equal(out.GetMajors(), remote.Majors()) {
+			t.Errorf("the answer to a Hello with no common major: %v, %v", out, err)
+		}
+		if count(s.log.String(), "no common major", "[7 9]", "[0]") != 1 {
+			t.Errorf("the log does not hold both lists once:\n%s", s.log)
+		}
 	})
 	session := func(t testing.TB, majors ...uint32) {
 		_, cc := unixHost(t, &host{})
@@ -177,10 +153,10 @@ func TestHello(t *testing.T) {
 		}
 	}
 	t.Run("a session before Hello", func(t *testing.T) {
-		mark.Run(t, "a session before Hello", func(t testing.TB) { session(t) })
+		session(t)
 	})
 	t.Run("a session with no common major", func(t *testing.T) {
-		mark.Run(t, "a session with no common major", func(t testing.TB) { session(t, 7) })
+		session(t, 7)
 	})
 }
 
@@ -190,23 +166,21 @@ func TestHello(t *testing.T) {
 // carries no aiops-reason, and the kernel acts on the code alone (decision 10), as for
 // the refusals of the transport in the note of 2026-11-28 at decision 31.
 func TestFrameOverTheBound(t *testing.T) {
-	expectfail.Run(t, "sdk/remotehost does not answer Hello yet (ADR-063 decision 30, group 1)", func(t testing.TB) {
-		_, cc := unixHost(t, &host{})
-		if _, err := hello(t, cc, kernelHello(0)); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		st, err := remotev0.NewRemoteClient(cc).Session(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		big := &remotev0.KernelFrame{Id: 1, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Config: make([]byte, remote.MessageBytes)}}}
-		if err := st.Send(big); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = st.Recv(); status.Code(err) != codes.ResourceExhausted {
-			t.Errorf("a frame over 4 MiB: %v, want RESOURCE_EXHAUSTED", err)
-		}
-	})
+	_, cc := unixHost(t, &host{})
+	if _, err := hello(t, cc, kernelHello(0)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := remotev0.NewRemoteClient(cc).Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := &remotev0.KernelFrame{Id: 1, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Config: make([]byte, remote.MessageBytes)}}}
+	if err := st.Send(big); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.Recv(); status.Code(err) != codes.ResourceExhausted {
+		t.Errorf("a frame over 4 MiB: %v, want RESOURCE_EXHAUSTED", err)
+	}
 }
