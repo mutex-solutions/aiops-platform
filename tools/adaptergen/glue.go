@@ -14,13 +14,14 @@ import (
 type goType struct{ imp, name string }
 
 // glue writes the service glue of every service of set on the public API of grpc-go, one
-// file zz_<file>.go beside the wire types of each .proto file that declares a service,
-// keyed by its slash path in the repository: per service a client interface and its
-// constructor over a grpc.ClientConnInterface, a server interface, its registration and
-// the grpc.ServiceDesc, and the full method name of each call, /<package>.<service>/<call>.
-// A call is unary, a server stream or a bidirectional stream, the kinds that the protocol
-// and a definition use (ADR-041 decision 4); a client stream, a message of another Go
-// package and a file that carries go_package are refused.
+// file zz_<file>.go beside the wire types of each .proto file that declares a service, in
+// the directory of its Go package, keyed by its slash path in the repository: per
+// service a client interface and its constructor over a grpc.ClientConnInterface, a
+// server interface, its registration and the grpc.ServiceDesc, and the full method name
+// of each call, /<package>.<service>/<call>. A call is unary, a server stream or a
+// bidirectional stream, the kinds that the protocol and a definition use (ADR-041
+// decision 4); a client stream, a message of another Go package and a file that carries
+// go_package are refused.
 func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 	types := map[string]goType{}
 	for _, f := range set.File {
@@ -60,7 +61,7 @@ func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: the glue does not parse: %w", f.GetName(), err)
 		}
-		out[path.Join(path.Dir(f.GetName()), "zz_"+strings.TrimSuffix(path.Base(f.GetName()), ".proto")+".go")] = src
+		out[path.Join(strings.TrimPrefix(imp, mp+"/"), "zz_"+strings.TrimSuffix(path.Base(f.GetName()), ".proto")+".go")] = src
 	}
 	return out, nil
 }

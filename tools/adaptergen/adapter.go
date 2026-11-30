@@ -1,25 +1,457 @@
 package main
 
 import (
-	"errors"
+	"bytes"
+	"fmt"
 	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 )
 
-// errNoAdapter is what the stubs of the adapter writer answer.
-var errNoAdapter = errors.New("the adapter writer is not written")
-
 // definitionOf reads, for the proto f of a definition, sdk/def/<name>/v<N>/<name>.proto,
-// the definition.yaml beside it and the Go files of its package under root. It is a stub.
+// the definition.yaml beside it and the Go files of its package under root.
 func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.Definition, []*ast.File, error) {
-	return plugingen.Definition{}, nil, errNoAdapter
+	dir := path.Dir(f.GetName())
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dir), "definition.yaml"))
+	if err != nil {
+		return plugingen.Definition{}, nil, err
+	}
+	d, err := plugingen.ParseDefinition(mp+"/"+dir, src)
+	if err != nil {
+		return d, nil, err
+	}
+	names, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*.go"))
+	var files []*ast.File
+	for _, n := range names {
+		if strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), n, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return d, nil, err
+		}
+		files = append(files, file)
+	}
+	return d, files, nil
 }
 
+// rpc is a method of the contribution interface with the call of the service that
+// stands for it: the Go names of the parameters after the context and the proto names
+// of its fields, and as many results before the error as the reply has fields.
+type rpc struct {
+	name           string
+	params, fields []string
+	results        []string // the fields of the reply
+}
+
+// reserved are the names that the adapter writes beside the parameters of a method.
+var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remote", "kernel", "grpc", "context"}
+
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
-// whose package is files (ADR-063 decisions 13 and 44). It is a stub.
+// whose package is files (ADR-063 decisions 13 and 44; ADR-041 decision 35, addition of
+// 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing
+// more (08-profiles-roadmap-adrs.md:680): one service named as the contribution
+// interface, a unary call per method, each message <Method>Request or <Method>Reply with
+// a string field per parameter after the context or result before the error, named in
+// snake case, the one unnamed result `result`; a registry Registry whose Register takes
+// a name and the contribution, an Inventory and dispatch methods; the key Key; and the
+// ledger label Label. The numbers of the fields are read from the proto and not checked
+// (ADR-041 question Q29).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
-	return nil, nil
+	where := f.GetName() + ": "
+	switch {
+	case d.Remote != "contrib":
+		return nil, fmt.Errorf("%sthe definition is marked remote %q; the generator writes the adapter of a definition marked contrib (ADR-063 decision 13)", where, d.Remote)
+	case len(f.Dependency) > 0:
+		return nil, fmt.Errorf("%simports %s; the proto of a definition imports nothing (ADR-063 decision 44)", where, strings.Join(f.Dependency, ", "))
+	case len(f.Service) != 1:
+		return nil, fmt.Errorf("%sdeclares %d services; the proto of a definition declares one, named as its contribution interface", where, len(f.Service))
+	}
+	s := f.Service[0]
+	iface, registry := interfaceOf(files, s.GetName()), interfaceOf(files, "Registry")
+	switch {
+	case iface == nil:
+		return nil, fmt.Errorf("%sthe definition package declares no interface %s, the name of the service", where, s.GetName())
+	case registry == nil || !declares(files, "Key") || !declares(files, "Label"):
+		return nil, fmt.Errorf("%sthe definition package declares no interface Registry, no key Key or no func Label", where)
+	}
+	msgs := map[string]*descriptorpb.DescriptorProto{}
+	for _, m := range f.MessageType {
+		msgs["."+f.GetPackage()+"."+m.GetName()] = m
+	}
+	methods := map[string]*ast.FuncType{}
+	for _, m := range iface.Methods.List {
+		ft, ok := m.Type.(*ast.FuncType)
+		if !ok {
+			return nil, fmt.Errorf("%sthe interface %s embeds another; the toys' set has methods only", where, s.GetName())
+		}
+		methods[m.Names[0].Name] = ft
+	}
+	var rpcs []rpc
+	for _, m := range s.Method {
+		n := m.GetName()
+		gm := methods[n]
+		delete(methods, n)
+		var r rpc
+		var err error
+		switch {
+		case gm == nil:
+			err = fmt.Errorf("the rpc %s.%s has no method %s in the interface %s", s.GetName(), n, n, s.GetName())
+		case m.GetClientStreaming() || m.GetServerStreaming():
+			err = fmt.Errorf("the rpc %s.%s is a stream; a contribution method is a unary call", s.GetName(), n)
+		case m.GetInputType() != "."+f.GetPackage()+"."+n+"Request" || m.GetOutputType() != "."+f.GetPackage()+"."+n+"Reply":
+			err = fmt.Errorf("the rpc %s.%s takes %s and returns %s, not %sRequest and %sReply", s.GetName(), n, m.GetInputType(), m.GetOutputType(), n, n)
+		default:
+			r, err = method(n, gm, msgs[m.GetInputType()], msgs[m.GetOutputType()])
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s%w", where, err)
+		}
+		rpcs = append(rpcs, r)
+	}
+	if len(methods) > 0 {
+		return nil, fmt.Errorf("%sthe method %s of the interface %s has no rpc in the service", where, slices.Sorted(maps.Keys(methods))[0], s.GetName())
+	}
+	stubs, err := dispatch(registry, s.GetName())
+	if err != nil {
+		return nil, fmt.Errorf("%s%w", where, err)
+	}
+	src := write(f, d, s.GetName(), rpcs, stubs)
+	out, err := format.Source(src)
+	if err != nil {
+		return nil, fmt.Errorf("%sthe adapter does not parse: %w\n%s", where, err, src)
+	}
+	return out, nil
+}
+
+// interfaceOf finds the interface type name among files.
+func interfaceOf(files []*ast.File, name string) *ast.InterfaceType {
+	for _, f := range files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, sp := range g.Specs {
+				if t, ok := sp.(*ast.TypeSpec); ok && t.Name.Name == name {
+					it, _ := t.Type.(*ast.InterfaceType)
+					return it
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// declares reports whether files declare name at the top level, as a var or a func.
+func declares(files []*ast.File, name string) bool {
+	for _, f := range files {
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil && d.Name.Name == name {
+					return true
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					if v, ok := sp.(*ast.ValueSpec); ok && slices.ContainsFunc(v.Names, func(i *ast.Ident) bool { return i.Name == name }) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// method reads the Go method name of the contribution interface, of type ft, against the
+// messages of its call.
+func method(name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto) (rpc, error) {
+	r := rpc{name: name}
+	params := ft.Params.List
+	if len(params) == 0 || !isType(params[0].Type, "context", "Context") {
+		return r, fmt.Errorf("the method %s does not take the caller's context first", name)
+	}
+	for _, p := range params[1:] {
+		if !isType(p.Type, "", "string") || len(p.Names) == 0 {
+			return r, fmt.Errorf("the method %s takes a parameter outside the toys' set, a named string", name)
+		}
+		for _, n := range p.Names {
+			if slices.Contains(reserved, n.Name) {
+				return r, fmt.Errorf("the method %s names a parameter %s, a name that the adapter writes", name, n.Name)
+			}
+			r.params, r.fields = append(r.params, n.Name), append(r.fields, snake(n.Name))
+		}
+	}
+	type result struct {
+		name string // "" when the signature leaves it unnamed
+		typ  ast.Expr
+	}
+	var results []result
+	if ft.Results != nil {
+		for _, res := range ft.Results.List {
+			if len(res.Names) == 0 {
+				results = append(results, result{"", res.Type})
+			}
+			for _, n := range res.Names {
+				results = append(results, result{n.Name, res.Type})
+			}
+		}
+	}
+	if len(results) == 0 || !isType(results[len(results)-1].typ, "", "error") {
+		return r, fmt.Errorf("the method %s does not return an error last", name)
+	}
+	for i, res := range results[:len(results)-1] {
+		field := snake(res.name)
+		switch {
+		case !isType(res.typ, "", "string"):
+			return r, fmt.Errorf("the method %s returns a type outside the toys' set, a string", name)
+		case slices.Contains(reserved, res.name):
+			return r, fmt.Errorf("the method %s names a result %s, a name that the adapter writes", name, res.name)
+		case res.name == "" && len(results) == 2:
+			field = "result"
+		case res.name == "":
+			field = fmt.Sprintf("result_%d", i+1)
+		}
+		r.results = append(r.results, field)
+	}
+	if err := fields(in, r.fields); err != nil {
+		return r, fmt.Errorf("%sRequest: %w", name, err)
+	}
+	if err := fields(out, r.results); err != nil {
+		return r, fmt.Errorf("%sReply: %w", name, err)
+	}
+	return r, nil
+}
+
+// fields checks that m holds the string fields names, in that order, and no other.
+func fields(m *descriptorpb.DescriptorProto, names []string) error {
+	if m == nil {
+		return fmt.Errorf("no such message in the proto")
+	}
+	var got []string
+	for _, fd := range m.Field {
+		if fd.GetType() != descriptorpb.FieldDescriptorProto_TYPE_STRING || fd.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
+			return fmt.Errorf("the field %s is not a string, the one field type of the toys' set", fd.GetName())
+		}
+		got = append(got, fd.GetName())
+	}
+	if !slices.Equal(got, names) {
+		return fmt.Errorf("the fields are %q, and the Go method gives %q", got, names)
+	}
+	return nil
+}
+
+// isType reports whether e is the type pkg.name, or name for a predeclared one.
+func isType(e ast.Expr, pkg, name string) bool {
+	if pkg == "" {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == name
+	}
+	s, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	x, ok := s.X.(*ast.Ident)
+	return ok && x.Name == pkg && s.Sel.Name == name
+}
+
+// dispatch checks the registry and returns the methods that the plugin half answers with
+// remote.ErrNotOffered (answer 11): every method but Register, which takes the caller's
+// kernel context, a name and the contribution, and Inventory.
+func dispatch(registry *ast.InterfaceType, contribution string) ([]string, error) {
+	var stubs, seen []string
+	for _, m := range registry.Methods.List {
+		ft, ok := m.Type.(*ast.FuncType)
+		if !ok {
+			return nil, fmt.Errorf("the interface Registry embeds another")
+		}
+		var params []ast.Expr
+		for _, p := range ft.Params.List {
+			for range max(1, len(p.Names)) {
+				params = append(params, p.Type)
+			}
+		}
+		var results []ast.Expr
+		if ft.Results != nil {
+			for _, r := range ft.Results.List {
+				for range max(1, len(r.Names)) {
+					results = append(results, r.Type)
+				}
+			}
+		}
+		name := m.Names[0].Name
+		seen = append(seen, name)
+		switch name {
+		case "Register":
+			var star *ast.StarExpr
+			if len(params) == 3 {
+				star, _ = params[0].(*ast.StarExpr)
+			}
+			if star == nil || !isType(star.X, "kernel", "Context") || !isType(params[1], "", "string") ||
+				!isType(params[2], "", contribution) || len(results) != 1 || !isType(results[0], "", "error") {
+				return nil, fmt.Errorf("Registry.Register is not Register(*kernel.Context, string, %s) error: a Register takes a name and the contribution and nothing more (08-profiles-roadmap-adrs.md:680)", contribution)
+			}
+		case "Inventory":
+			var a *ast.ArrayType
+			if len(results) == 1 {
+				a, _ = results[0].(*ast.ArrayType)
+			}
+			if len(params) != 0 || a == nil || a.Len != nil || !isType(a.Elt, "", "string") {
+				return nil, fmt.Errorf("Registry.Inventory is not Inventory() []string")
+			}
+		default:
+			var ps, rs, zs []string
+			for _, p := range params {
+				t, err := toy(p)
+				if err != nil {
+					return nil, fmt.Errorf("Registry.%s: %w", name, err)
+				}
+				ps = append(ps, t)
+			}
+			for _, r := range results {
+				t, err := toy(r)
+				if err != nil {
+					return nil, fmt.Errorf("Registry.%s: %w", name, err)
+				}
+				rs = append(rs, t)
+				zs = append(zs, map[string]string{"string": `""`, "error": "remote.ErrNotOffered"}[t])
+			}
+			if len(rs) == 0 || rs[len(rs)-1] != "error" {
+				return nil, fmt.Errorf("Registry.%s does not return an error last", name)
+			}
+			stubs = append(stubs, fmt.Sprintf("func (registry) %s(%s) (%s) { return %s }",
+				name, strings.Join(ps, ", "), strings.Join(rs, ", "), strings.Join(zs, ", ")))
+		}
+	}
+	if !slices.Contains(seen, "Register") || !slices.Contains(seen, "Inventory") {
+		return nil, fmt.Errorf("the interface Registry has no Register or no Inventory")
+	}
+	return stubs, nil
+}
+
+// toy writes a type of the toys' set: context.Context, string or error.
+func toy(e ast.Expr) (string, error) {
+	switch {
+	case isType(e, "context", "Context"):
+		return "context.Context", nil
+	case isType(e, "", "string"), isType(e, "", "error"):
+		return e.(*ast.Ident).Name, nil
+	}
+	return "", fmt.Errorf("a type outside the toys' set, context.Context, string and error")
+}
+
+// snake is the proto name of a Go name: runID is run_id.
+func snake(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if 'A' <= r && r <= 'Z' {
+			if i > 0 && s[i-1] >= 'a' && s[i-1] <= 'z' {
+				b.WriteByte('_')
+			}
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// camel is the Go name that protoc-gen-go gives the field of a snake-case name: run_id
+// is RunId, and result_1 is Result_1.
+func camel(s string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(s, "_") {
+		if i > 0 && (part == "" || part[0] < 'a' || part[0] > 'z') {
+			b.WriteByte('_')
+		}
+		if part != "" && part[0] >= 'a' && part[0] <= 'z' {
+			part = string(part[0]-'a'+'A') + part[1:]
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+// write is the source of the adapter, before gofmt.
+func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc string, rpcs []rpc, stubs []string) []byte {
+	var b bytes.Buffer
+	p := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
+	def := d.Name + "@" + d.Version
+	lower := strings.ToLower(svc[:1]) + svc[1:]
+	p("// Code generated by adaptergen from %s. DO NOT EDIT.\n", f.GetName())
+	p("package %s\n", d.Name)
+	p("import (\n\"context\"\n\n\"google.golang.org/grpc\"\n")
+	p("def %q\n%q\n%q\n)\n", d.Path, mp+"/sdk/kernel", mp+"/sdk/remote")
+	p("// Definition is the definition of the adapter, as Identify names it.")
+	p("const Definition = %q\n", def)
+	p("// Adapter is the adapter of %s that the main of a remote Go plugin passes to", def)
+	p("// sdk/remotehost. In the plugin process it provides def.Key: Register crosses as a")
+	p("// Register of the session, a dispatch method makes no call and returns")
+	p("// remote.ErrNotOffered, and Inventory lists the names that the activation holds. It")
+	p("// serves the service %s, each call on the registration that it names.", svc)
+	p("var Adapter remote.Adapter = adapter{}\n")
+	p("type adapter struct{}\n")
+	p("func (adapter) Definition() string { return Definition }\n")
+	p("func (adapter) Key() kernel.AnyKey { return def.Key }\n")
+	p("func (adapter) Provide(c *kernel.Context, s remote.Session) error { return def.Key.Provide(c, registry{s}) }\n")
+	p("func (adapter) Serve(r grpc.ServiceRegistrar, target func(context.Context, string) (any, error)) {")
+	p("Register%sServer(r, server{target})\n}\n", svc)
+	p("// registry is def.Registry in a plugin process.")
+	p("type registry struct{ s remote.Session }\n")
+	p("func (r registry) Register(c *kernel.Context, name string, x def.%s) error {", svc)
+	p("return r.s.Register(c, remote.Registration{Definition: Definition, Label: def.Label(name), Name: name}, x)\n}\n")
+	for _, s := range stubs {
+		p("%s\n", s)
+	}
+	p("func (r registry) Inventory() []string { return r.s.Names(Definition) }\n")
+	p("// server serves the calls of the kernel, each on the registration that it names.")
+	p("type server struct {\ntarget func(context.Context, string) (any, error)\n}")
+	for _, r := range rpcs {
+		var getters, sets []string
+		for _, f := range r.fields {
+			getters = append(getters, "in.Get"+camel(f)+"()")
+		}
+		for _, f := range r.results {
+			sets = append(sets, camel(f)+": "+f)
+		}
+		p("\nfunc (s server) %s(ctx context.Context, in *%sRequest) (*%sReply, error) {", r.name, r.name, r.name)
+		p("t, err := s.target(ctx, Definition)\nif err != nil {\nreturn nil, err\n}")
+		p("%s := t.(def.%s).%s(%s)", strings.Join(append(slices.Clone(r.results), "err"), ", "), svc, r.name, strings.Join(append([]string{"ctx"}, getters...), ", "))
+		p("if err != nil {\nreturn nil, err\n}")
+		p("return &%sReply{%s}, nil\n}", r.name, strings.Join(sets, ", "))
+	}
+	p("\n// New%s returns the def.%s of the registration effect, the kernel half of the", svc, svc)
+	p("// adapter: each method is a call of the service %s through call, the call path of", svc)
+	p("// the kernel side.")
+	p("func New%s(call remote.Invoker, effect uint64) def.%s { return %s{call, effect} }\n", svc, svc, lower)
+	p("type %s struct {\ncall remote.Invoker\neffect uint64\n}", lower)
+	for _, r := range rpcs {
+		var params, sets, gets, zeros []string
+		for i, n := range r.params {
+			params = append(params, n+" string")
+			sets = append(sets, camel(r.fields[i])+": "+n)
+		}
+		for _, f := range r.results {
+			gets = append(gets, "reply.Get"+camel(f)+"()")
+			zeros = append(zeros, `""`)
+		}
+		results := strings.Repeat("string, ", len(r.results)) + "error"
+		p("\nfunc (x %s) %s(%s) (%s) {", lower, r.name, strings.Join(append([]string{"ctx context.Context"}, params...), ", "), results)
+		p("reply := new(%sReply)", r.name)
+		p("if err := x.call.Invoke(ctx, x.effect, %s_%s_FullMethodName, &%sRequest{%s}, reply); err != nil {", svc, r.name, r.name, strings.Join(sets, ", "))
+		p("return %s\n}", strings.Join(append(zeros, "err"), ", "))
+		p("return %s\n}", strings.Join(append(gets, "nil"), ", "))
+	}
+	return b.Bytes()
 }

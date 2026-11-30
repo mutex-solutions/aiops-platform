@@ -13,7 +13,12 @@
 // With no flag it is the parity check: it fails on a committed file that differs from
 // what it writes now, on one that is missing and on a stray, a file that carries the
 // header of protoc-gen-go or of this generator and that it does not write. With -write it
-// writes the files and removes the strays. Only the release archive for linux/amd64 was
+// writes the files and removes the strays.
+//
+// For the proto of a definition marked contrib, sdk/def/<name>/v<N>/<name>.proto, it
+// also writes the adapter of the definition, zz_adapter.go, from the proto, the
+// definition.yaml beside it and the Go interfaces of the definition package, into the
+// package of its Go, sdk/remote/def/<name>/v<N> (ADR-063 decisions 13 and 44). Only the release archive for linux/amd64 was
 // read, so it refuses every other platform (ADR-063 decision 37, note of 2026-11-30). It
 // writes Go only; the Python output is group 4's (ADR-063 decision 30, note of
 // 2026-11-30).
@@ -137,7 +142,25 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 	for p, b := range glued {
 		gen[p] = b
 	}
-	return gen, err
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range fds.File {
+		if !strings.HasPrefix(f.GetName(), "sdk/def/") {
+			continue
+		}
+		d, files, err := definitionOf(root, f)
+		if err != nil {
+			return nil, err
+		}
+		b, err := adapter(f, d, files)
+		if err != nil {
+			return nil, err
+		}
+		imp, _, _ := goPackage(f.GetName())
+		gen[strings.TrimPrefix(imp, mp+"/")+"/zz_adapter.go"] = b
+	}
+	return gen, nil
 }
 
 // protoFiles lists the .proto files of root outside a testdata directory, by slash path.
@@ -205,13 +228,17 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 
 // goPackage is the Go import path and package name of the generated Go of the .proto
 // file f: the package of its directory under sdk/remote, named after the directory, or,
-// for a directory that names a major (v0), after its parent and the major, as remotev0
-// (ADR-041 decision 35, addition of 2026-11-30). The proto of a contrib definition gets
-// its rule with the first one.
+// for a directory that names a major (v0), after its parent and the major, as remotev0;
+// and for the proto of a definition, sdk/def/<name>/v<N>/<name>.proto, the package
+// sdk/remote/def/<name>/v<N>, named <name> (ADR-063 decision 44; ADR-041 decision 35,
+// addition of 2026-11-30).
 func goPackage(f string) (string, string, error) {
 	dir := filepath.ToSlash(filepath.Dir(f))
+	if seg := strings.Split(dir, "/"); len(seg) == 4 && seg[0] == "sdk" && seg[1] == "def" && major(seg[3]) && filepath.Base(f) == seg[2]+".proto" {
+		return mp + "/sdk/remote/def/" + seg[2] + "/" + seg[3], seg[2], nil
+	}
 	if !strings.HasPrefix(dir, "sdk/remote/") {
-		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote (ADR-063 decision 44)", f)
+		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote and the proto of a definition, sdk/def/<name>/v<N>/<name>.proto (ADR-063 decision 44)", f)
 	}
 	name := filepath.Base(dir)
 	if major(name) {

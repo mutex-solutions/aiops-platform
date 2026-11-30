@@ -19,25 +19,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// adapterMarks are the cases of TestAdapter that fail until the adapter writer is written.
-var adapterMarks = expectfail.Set{
-	"the adapter of a contrib definition":                            "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"the Go of a definition is in sdk/remote/def":                    "the generator gives the proto of a definition no Go package yet (ADR-063 decision 44)",
-	"several results":                                                "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"an rpc with no Go method":                                       "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a Go method with no rpc":                                        "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a field type outside the toys' set":                             "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a field that names no parameter":                                "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a parameter outside the toys' set":                              "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a stream":                                                       "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a definition proto that imports anything":                       "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a Register that takes more than a name and the contribution":    "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a definition that is not marked contrib":                        "the adapter writer of the generator is not written (ADR-063 decision 13)",
-	"a definition package with no Registry, Key or Label of its own": "the adapter writer of the generator is not written (ADR-063 decision 13)",
-}
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
 var greeters = filepath.Join("testdata", "def")
@@ -120,76 +102,72 @@ func TestAdapter(t *testing.T) {
 		}, want: "the definition package declares no interface Registry, no key Key or no func Label"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			adapterMarks.Run(t, tc.name, func(t testing.TB) {
-				set, src := adapterInput(t)
-				f := set.File[0]
-				yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
-				if err != nil {
-					t.Fatal(err)
+			set, src := adapterInput(t)
+			f := set.File[0]
+			yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.edit != nil {
+				tc.edit(f, &d, &src)
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := adapter(f, d, []*ast.File{file})
+			switch {
+			case tc.want != "":
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "sdk/def/greeters/v0/greeters.proto: ") {
+					t.Errorf("err %v, want %q", err, tc.want)
 				}
-				d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if tc.edit != nil {
-					tc.edit(f, &d, &src)
-				}
-				file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got, err := adapter(f, d, []*ast.File{file})
-				switch {
-				case tc.want != "":
-					if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "sdk/def/greeters/v0/greeters.proto: ") {
-						t.Errorf("err %v, want %q", err, tc.want)
-					}
-					return
-				case err != nil:
-					t.Fatal(err)
-				case tc.has != nil:
-					for _, s := range tc.has {
-						if !bytes.Contains(got, []byte(s)) {
-							t.Errorf("the adapter holds no %q:\n%s", s, got)
-						}
-					}
-					return
-				}
-				// The generator reads the definition beside the proto, from the root it is given.
-				if read, files, err := definitionOf(greeters, f); err != nil || !reflect.DeepEqual(read, d) || len(files) != 1 {
-					t.Errorf("the definition beside %s: %+v, %d files, %v; want %+v and one file", f.GetName(), read, len(files), err, d)
-				}
-				if *update {
-					if err := os.WriteFile(golden, got, 0o644); err != nil {
-						t.Fatal(err)
+				return
+			case err != nil:
+				t.Fatal(err)
+			case tc.has != nil:
+				for _, s := range tc.has {
+					if !bytes.Contains(got, []byte(s)) {
+						t.Errorf("the adapter holds no %q:\n%s", s, got)
 					}
 				}
-				want, err := os.ReadFile(golden)
-				if err != nil || !bytes.Equal(got, want) {
-					t.Fatalf("the adapter (%v) reads\n%s\nwant\n%s", err, got, want)
+				return
+			}
+			// The generator reads the definition beside the proto, from the root it is given.
+			if read, files, err := definitionOf(greeters, f); err != nil || !reflect.DeepEqual(read, d) || len(files) != 1 {
+				t.Errorf("the definition beside %s: %+v, %d files, %v; want %+v and one file", f.GetName(), read, len(files), err, d)
+			}
+			if *update {
+				if err := os.WriteFile(golden, got, 0o644); err != nil {
+					t.Fatal(err)
 				}
-				gen, err := parser.ParseFile(token.NewFileSet(), golden, want, parser.ParseComments)
-				if formatted, ferr := format.Source(want); err != nil || ferr != nil || !bytes.Equal(formatted, want) || !ast.IsGenerated(gen) || gen.Name.Name != "greeters" {
-					t.Errorf("the golden does not parse, is not formatted, does not say it is generated or is not the package greeters: %v, %v", err, ferr)
-				}
-			})
+			}
+			want, err := os.ReadFile(golden)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the adapter (%v) reads\n%s\nwant\n%s", err, got, want)
+			}
+			gen, err := parser.ParseFile(token.NewFileSet(), golden, want, parser.ParseComments)
+			if formatted, ferr := format.Source(want); err != nil || ferr != nil || !bytes.Equal(formatted, want) || !ast.IsGenerated(gen) || gen.Name.Name != "greeters" {
+				t.Errorf("the golden does not parse, is not formatted, does not say it is generated or is not the package greeters: %v, %v", err, ferr)
+			}
 		})
 	}
 	// The wire types, the glue and the adapter of a definition are the package
 	// sdk/remote/def/<name>/v<N>, named <name>, and the proto stays beside the definition.
 	t.Run("the Go of a definition is in sdk/remote/def", func(t *testing.T) {
-		adapterMarks.Run(t, "the Go of a definition is in sdk/remote/def", func(t testing.TB) {
-			const proto = "sdk/def/greeters/v0/greeters.proto"
-			args, err := protocArgs([]string{"."}, []string{proto}, "p", "o", "s")
-			if err != nil || !slices.Contains(args, "--go_opt=M"+proto+"="+mp+"/sdk/remote/def/greeters/v0;greeters") {
-				t.Errorf("protocArgs: %v, %q", err, args)
-			}
-			set, _ := adapterInput(t)
-			gen, err := glue(set)
-			if _, ok := gen["sdk/remote/def/greeters/v0/zz_greeters.go"]; err != nil || !ok || len(gen) != 1 {
-				t.Errorf("the glue of a definition: %v, %v", err, slices.Sorted(maps.Keys(gen)))
-			}
-		})
+		const proto = "sdk/def/greeters/v0/greeters.proto"
+		args, err := protocArgs([]string{"."}, []string{proto}, "p", "o", "s")
+		if err != nil || !slices.Contains(args, "--go_opt=M"+proto+"="+mp+"/sdk/remote/def/greeters/v0;greeters") {
+			t.Errorf("protocArgs: %v, %q", err, args)
+		}
+		set, _ := adapterInput(t)
+		gen, err := glue(set)
+		if _, ok := gen["sdk/remote/def/greeters/v0/zz_greeters.go"]; err != nil || !ok || len(gen) != 1 {
+			t.Errorf("the glue of a definition: %v, %v", err, slices.Sorted(maps.Keys(gen)))
+		}
 	})
 }
 
