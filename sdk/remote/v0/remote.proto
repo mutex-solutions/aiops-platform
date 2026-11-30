@@ -1,0 +1,161 @@
+// The remote protocol at major 0 (ADR-041; ADR-063 decision 5). The major is the proto
+// package: after the Hello exchange of the handshake, the kernel opens the one session
+// of a connection on the service Remote of the major it picked, so the plugin learns the
+// major from the call (ADR-041 decisions 3 and 4). The session carries the first
+// messages, the activation, the registrations, the callbacks and the liveness check;
+// a contribution call and a listener call are calls of the service of their definition
+// on the same connection.
+//
+// The messages, fields and numbers are those of ADR-041 decision 8, with decisions 59 and
+// 63. Every frame carries id, a number from 1 that its sender never repeats on the
+// stream, and re, the id of the frame it answers, or 0. Both sides ignore unknown fields,
+// frames and feature names, and no field names a row or a tenant, which come from the
+// connection (decisions 6 and 22). Before the first community release that ships major
+// 0 the file changes only by an addition to ADR-041, with the generated code and every
+// plugin of the repository in the same change (ADR-063 decision 62).
+syntax = "proto3";
+
+package aiops.remote.v0;
+
+service Remote {
+  // The session of a connection: frames of the kernel in, frames of the plugin out.
+  rpc Session(stream KernelFrame) returns (stream PluginFrame);
+}
+
+// A status of the closed list of ADR-041 decision 10.
+message Status {
+  uint32 code = 1;    // the number of the transport's status code
+  string reason = 2;  // a reason of the list, or empty
+  string message = 3; // the text, logged as data
+}
+
+// The activation id of ADR-041 decision 12.
+message ActivationId {
+  bytes replica = 1; // 16 bytes that the kernel process draws when it boots
+  uint64 epoch = 2;  // the proxy's count of its activations in that process, from 1
+}
+
+message KernelFrame {
+  uint64 id = 1;
+  uint64 re = 2;
+  oneof message {
+    Open open = 10;
+    Activate activate = 11;
+    UpdateConfig update_config = 12;
+    Deactivate deactivate = 13;
+    Ping ping = 14;
+    Result result = 15;
+    Bye bye = 16;
+  }
+}
+
+message PluginFrame {
+  uint64 id = 1;
+  uint64 re = 2;
+  oneof message {
+    Identify identify = 10;
+    Register register = 11;
+    Unregister unregister = 12;
+    Activated activated = 13;
+    ConfigUpdated config_updated = 14;
+    Callback callback = 15;
+    Deactivated deactivated = 16;
+    Pong pong = 17;
+    Result result = 18;
+  }
+}
+
+// The kernel's first message (ADR-041 decision 6).
+message Open {
+  ActivationId activation = 1;
+  repeated string features = 2;
+  optional bytes record = 3; // reserved: the community kernel never sets it
+}
+
+// The plugin's first message (ADR-041 decisions 6 and 11).
+message Identify {
+  string plugin = 1;            // the id of its plugin.yaml
+  string version = 2;           // the version of its plugin.yaml
+  string manifest_digest = 3;   // sha256: and 64 lower-case hexadecimal digits
+  repeated string definitions = 4; // name@major.minor
+  repeated string features = 5;
+}
+
+message Activate {
+  ActivationId activation = 1;
+  string generation = 2; // a label for logs
+  bytes config = 3;      // the row's config, one JSON value in UTF-8
+}
+
+message Register {
+  ActivationId activation = 1;
+  uint64 effect_id = 2; // chosen by the plugin, never repeated in the activation
+  string definition = 3; // name@major.minor
+
+  message Contribution {
+    string name = 1;
+    bytes spec = 2;
+  }
+
+  message Listener {
+    string hook = 1;
+    string stage = 2;
+  }
+
+  oneof kind {
+    Contribution contribution = 4;
+    Listener listener = 5;
+  }
+}
+
+message Unregister {
+  ActivationId activation = 1;
+  uint64 effect_id = 2;
+}
+
+message Activated {
+  ActivationId activation = 1;
+  Status status = 2;
+}
+
+// The committed config whole, in the form of Activate (ADR-041 decisions 59 and 63).
+message UpdateConfig {
+  ActivationId activation = 1;
+  bytes config = 2;
+}
+
+message ConfigUpdated {
+  ActivationId activation = 1;
+  Status status = 2;
+}
+
+message Callback {
+  ActivationId activation = 1;
+  string definition = 2; // name@major.minor
+  string method = 3;
+  bytes payload = 4;
+  uint64 timeout_ms = 5;     // what is left of the deadline of the plugin's own call
+  optional bytes handle = 6; // ADR-041 decision 13
+}
+
+message Deactivate {
+  ActivationId activation = 1;
+}
+
+message Deactivated {
+  ActivationId activation = 1;
+}
+
+message Ping {}
+
+message Pong {}
+
+message Result {
+  Status status = 1;
+  bytes payload = 2;
+}
+
+// Why the kernel ends the session; the last frame.
+message Bye {
+  Status status = 1;
+}
