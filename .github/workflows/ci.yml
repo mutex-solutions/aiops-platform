@@ -228,7 +228,9 @@ jobs:
         # breaks the schema or a clause of decision 12. Reads the module cache only.
         # ADR-054 decisions 14, 15 and 22: no name of an entry in sdk/, boot/, loader/,
         # the ids of the plugins and the documentation places of 00-decisions.md outside
-        # the places the register gives it.
+        # the places the register gives it. From S2b the entries grpc-go and protobuf-go
+        # hold the wire of the remote protocol, whose tokens the item of ADR-054 decision
+        # 26 places (decisions 27 and 35).
         run: go run ./tools/register .
       - name: Boot and loader statement coverage profiles
         run: |

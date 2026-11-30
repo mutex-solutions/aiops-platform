@@ -199,9 +199,9 @@ entries:
     modes: [link]
     conditions:
       - {condition: "Linked without its pkg/sign, which adds eleven modules, two of them MPL-2.0 (ADR-020 decision 20)", row: L7}
-      - {condition: "Every artifact that links it carries in THIRD_PARTY_LICENSES/ the NOTICE files of go-openapi/jsonpointer, go-openapi/jsonreference, go-openapi/runtime, go-tuf/v2 and grpc (NOTICE.txt), the PATENTS files of x/crypto, x/mod, x/net, x/sync, x/sys, x/term, x/text and protobuf, the full Apache-2.0 text beside the notices of json-canonicalization, in-toto/attestation and in-toto-golang, the licence files of the three OpenTelemetry modules whole, GO-LICENSE of go-pathspec beside its LICENSE, and the MIT file of go-openapi/runtime/middleware/denco (ADR-020 decision 16)", row: L7}
+      - {condition: "Every artifact that links it carries in THIRD_PARTY_LICENSES/ the NOTICE files of go-openapi/jsonpointer, go-openapi/jsonreference, go-openapi/runtime and go-tuf/v2, that of grpc as a condition of the entry grpc-go at v1.82.1, the PATENTS files of x/crypto, x/mod, x/net, x/sync, x/sys, x/term, x/text and protobuf, the full Apache-2.0 text beside the notices of json-canonicalization, in-toto/attestation and in-toto-golang, the licence files of the three OpenTelemetry modules whole, GO-LICENSE of go-pathspec beside its LICENSE, and the MIT file of go-openapi/runtime/middleware/denco (ADR-020 decision 16)", row: L7}
       - {condition: "LICENSE.docs of github.com/opencontainers/go-digest@v1.0.0 is CC-BY-SA-4.0 for its README.md and CONTRIBUTING.md only, which no binary links; the per-directory scan honours that record by module, version and file (ADR-020 decision 30, reading 4; ADR-047 decision 21)", row: L16}
-      - {condition: "The builder builds every binary with the tag grpcnotrace, which drops golang.org/x/net/trace and its two default-mux handlers, and its init deny-list exempts the codec of package google.golang.org/grpc/encoding/proto (RegisterCodecV2) at google.golang.org/grpc v1.82.1, read again at every version bump (ADR-020 decision 27; ADR-044 decision 21)", row: L16}
+      - {condition: "sigstore-go links google.golang.org/grpc at v1.82.1: the tag grpcnotrace and the codec exemption of google.golang.org/grpc/encoding/proto that every binary needs are a condition of the entry grpc-go at that version, read again at every version bump (ADR-020 decision 27; ADR-044 decisions 21 and 36)", row: L16}
       - {condition: "The deny-list scan finds three gob registrations that sigstore-go brings in through go-openapi: gob's own basic types (encoding/gob at the toolchain pin), and map[string]any and []any from the init of github.com/go-openapi/loads v0.25.0 and github.com/go-openapi/spec v0.22.9; the exceptions table of the builder names each by package and version, which the owner approved on 2026-11-25, and a version change of the toolchain or of either module needs a new review (ADR-044 decisions 21 and 24; ADR-020 decision 27)", row: L16}
     evidence:
       - {source: "github.com/sigstore/sigstore-go@v1.3.0 LICENSE and COPYRIGHT.txt", read: "2026-11-24", version: v1.3.0}
@@ -498,6 +498,58 @@ entries:
       - {dir: sdk/testkit, decision: "ADR-060 decision 12; ADR-054 decision 17"}
     default: false
 
+  # The wire of the remote protocol, gRPC and Protocol Buffers (ADR-063 decisions 35, 42
+  # and 43; ADR-054 decisions 26, 27, 33 and 35), entered with the first import of either
+  # module. The two remote modules link both; the adapter generator imports the
+  # descriptors of protobuf-go and builds its command protoc-gen-go, which it runs as a
+  # tool, and writes code on the public API of grpc-go. Read on 2026-11-27 at these pins
+  # (licence record 10.2). sigstore-go links both into both binaries already, so both stay
+  # in its contains at the same versions (decision 28), and its two gRPC conditions point
+  # here.
+  - id: grpc-go
+    names: [grpc, grpc-go]
+    form: library
+    behind: none
+    modules: [google.golang.org/grpc]
+    pin: v1.82.1
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "Every artifact that links it carries the Apache-2.0 text and its NOTICE.txt, \"Copyright 2014 gRPC authors.\", in THIRD_PARTY_LICENSES/ (ADR-020 decision 16)", row: L7}
+      - {condition: "The builder builds every binary with the tag grpcnotrace, which drops golang.org/x/net/trace and its two default-mux handlers, and its init deny-list exempts the codec of package google.golang.org/grpc/encoding/proto (RegisterCodecV2) at google.golang.org/grpc v1.82.1, read again at every version bump (ADR-020 decision 27; ADR-044 decisions 21 and 36)", row: L16}
+    evidence:
+      - {source: "google.golang.org/grpc@v1.82.1 LICENSE, NOTICE.txt and AUTHORS, and the modules that its packages grpc and credentials reach in the build list of the root module (licence record 10.2)", read: "2026-11-27", version: v1.82.1}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
+      - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
+      - {dir: tools/adaptergen, decision: "ADR-063 decision 42: the adapter generator, which writes code on its public API (decision 13)"}
+    contains:
+      - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
+      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260523011958-0a33c5d7ca68, licence: Apache-2.0}
+    default: false
+
+  - id: protobuf-go
+    names: [protobuf, protocol-buffers, protobuf-go, protoc-gen-go]
+    form: library
+    behind: none
+    modules: [google.golang.org/protobuf]
+    pin: v1.36.11
+    licence: BSD-3-Clause
+    verdict: ok
+    modes: [link, tool]
+    evidence:
+      - {source: "google.golang.org/protobuf@v1.36.11 LICENSE and PATENTS, and the package graph of its command cmd/protoc-gen-go, which links this module and the standard library only (licence record 10.2)", read: "2026-11-27", version: v1.36.11}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
+      - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
+      - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
+    default: false
+
   - id: spdx-license-list
     names: [spdx]
     form: content
@@ -747,6 +799,10 @@ exceptions:
     tokens: [s3, openai, oidc, smtp, oci, otlp, kubernetes, k8s, mcp]
     places: [the definitions, fakes and suites that declare the protocol, ids]
     source: 00-decisions.md:267; ADR-054 decision 19
+  - item: gRPC and Protocol Buffers, the wire of the remote protocol, among the protocols with several implementations
+    tokens: [grpc, protobuf, protocol-buffers]
+    places: [sdk/remote/, sdk/remotehost/, plugins/remote/, tools/adaptergen/, internal/remotesuite/, python/, 00 §2.1 row 1]
+    source: 00-decisions.md:268; ADR-063 decisions 18, 42 and 43; ADR-054 decisions 22 and 26
   - item: The Cordis semantics of the kernel port
     tokens: [cordis, deepseek, dsh]
     places: [sdk/kernel/, loader/, test/differential/, test/spike/s0/, their notices included, 00 §2.1 row 1]

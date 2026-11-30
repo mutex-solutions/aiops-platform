@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func imp(paths ...string) string {
@@ -240,10 +238,6 @@ func TestRunNewCommands(t *testing.T) {
 // Buffers, which the entries grpc-go and protobuf-go list them for, and a plugin that
 // imports gRPC is refused with the entry named.
 func TestRemoteWireImports(t *testing.T) {
-	marks := expectfail.Set{
-		"the remote modules and the generator import both": "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 27)",
-		"a plugin that imports gRPC":                       "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 27)",
-	}
 	reg := filepath.Join("..", "upstream-components.yaml")
 	for _, tc := range []struct {
 		name, file, src, want string
@@ -255,14 +249,12 @@ func TestRemoteWireImports(t *testing.T) {
 			"plugins/x/plugin.go:4: imports google.golang.org/grpc: U2: imported outside the plugins and importers of its register entry grpc-go"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				d := t.TempDir()
-				write(t, d, tc.file, tc.src)
-				err := run([]string{"imports", d, reg})
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			d := t.TempDir()
+			write(t, d, tc.file, tc.src)
+			err := run([]string{"imports", d, reg})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 		})
 	}
 }

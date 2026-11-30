@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire of the remote protocol in the register (ADR-054 decisions 26, 27, 35, 36 and
@@ -21,13 +19,6 @@ import (
 // any module of the repository to each pin, which the contains of sigstore-go already
 // does, so that case stands as a guard.
 func TestRemoteWire(t *testing.T) {
-	marks := expectfail.Set{
-		"the token of the item in a definition package": "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 26)",
-		"the token of the item in a fake":               "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 26)",
-		"the token of the item in sdk/kernel":           "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 26)",
-		"a name of one entry outside its importers":     "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 26)",
-		"the two entries and their importers":           "the register holds no entry of gRPC or Protocol Buffers before the first import of either (ADR-054 decision 26)",
-	}
 	data, err := os.ReadFile(filepath.Join("..", "..", registerFile))
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +107,6 @@ func TestRemoteWire(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.body) })
+		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
 	}
 }
