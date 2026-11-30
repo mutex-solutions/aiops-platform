@@ -1732,6 +1732,17 @@ otherwise, the decision here holds.
   form of the reason that decision 78 proposes are question Q30 of that section, which
   the owner has not answered. `Verify` of remote code waits for the answers to
   questions Q26 to Q30. The status line of the part is not edited (decision 69).
+  Note of 2026-11-30, the owner answers of 2026-11-30: the owner answered Q26 to Q30,
+  each with (a), and the section "Owner answers of 2026-11-30" records the answers as
+  decisions 80 to 84. One question of this part is open, Q31 of that section: how
+  `Suite` reports a binary that does not fit the image and a run that did not happen,
+  and in which words. `Verify` of remote code waits for its answer. The owner answered
+  questions Q32 to Q34 of the S2b part of ADR-047 in the same set, and that ADR records
+  the answers and says where the part stands; the code of each point that decision 59
+  takes from that part waits for its acceptance (decision 69). Still left in this part:
+  the dated notes at decisions 45, 47, 48 and 76 that the answers of 2026-11-29 and of
+  this set on the S2b part of ADR-047 ask for, each before the code that it governs
+  merges. The status line of the part is not edited (decision 69).
 - Citations: `00`, `02`, `07` and `08` are the files of `docs/architecture/` with those
   numbers, and `07:1556` is line 1556 of `07` at commit `bbfd839`, the commit this part
   is written against. The sections above cite `a3c85ae`, so a line number here differs
@@ -2671,6 +2682,16 @@ such runs can be made; none was made for this text.
       runtime and a home that names an image. The last sentence of the note of
       2026-11-28 above is answered, and `Verify` of remote code waits for the run of
       decision 79.
+    - Note of 2026-11-30, the owner answers of 2026-11-30 (decision 81, the owner's
+      answer (a) to question Q27). Under "Outcomes and exit", the step `suites` is
+      `not-run` unless `image.yaml` of the home names a reference of a registry that the
+      runtime holds, and `plugin verify` pulls no image of the kernel container:
+      "neither holds that image nor pulls it" in the note of 2026-11-29 above is read as
+      "does not hold it under that reference". The step is also `not-run` where the
+      binary does not fit the image and where the run did not happen (decision 81), and
+      the command exits 1 in each case. `plugin verify` of remote code then needs a
+      container runtime and a home that names a reference of a registry that the runtime
+      holds.
 
 55. **`plugin smoke <dir> --against <release>` of remote code attaches the plugin's
     image to the released image** (`07:1583`). The points that `07:1583` leaves open for
@@ -4496,6 +4517,17 @@ the S2b part changes (decision 69).
       stand-ins. Three points of this decision are questions Q26, Q28 and Q29 of that
       section: the user on rootless Podman, the paths of the two binds and their label.
       The decision stands until the answers.
+    - Note of 2026-11-30, the owner answers of 2026-11-30 (decisions 80, 82 and 83, the
+      owner's answers (a) to questions Q26, Q28 and Q29). Under "What the runner
+      container gets": the user who runs `aiopsctl`, by number, stands, and on the
+      rootless Podman of the site user the runner container also gets
+      `--userns=keep-id`, so that its user is the one that the host sees (decision 80).
+      The run directory, the one writable bind, is bound at `/run/aiops`, and the
+      directory of the binary read-only at a second fixed path outside `/aiops`
+      (decision 82). Where the host has SELinux, `Suite` writes the type
+      `container_file_t`, at the level `s0`, on both directories when it makes them and
+      before it writes into them (decision 83). The three questions that the note above
+      names are answered, and the decision stands with these readings.
 
 77. **Decisions 16, 19 and 30 are read with the text below.** "Edits on acceptance of
     the additions" names an edit in each of the three. They lie above lines of this ADR
@@ -4648,6 +4680,10 @@ Left to later commits, each named:
 Note of 2026-11-29, the owner answers of 2026-11-29: the second item of the list above
 is made by the section "Owner answers of 2026-11-29", with the image in ADR-044
 decision 38 and in the row of ADR-041 decision 27, each by a dated note.
+
+Note of 2026-11-30, the owner answers of 2026-11-30: the fourth item of the list above,
+the label of the bind of the run directory, is made by decision 83 of the section "Owner
+answers of 2026-11-30", for both binds of the runner container.
 
 #### Question for the owner after the second set
 
@@ -4834,6 +4870,21 @@ line of the S2b part changes (decision 69).
       gives. This decision proposes them, and the owner has not accepted them: they
       are question Q30 of the section "Question for the owner on the names of decision
       78, 2026-11-29". The rest of this decision stands.
+    - Note of 2026-11-30, the owner answers of 2026-11-30 (decisions 81, 82 and 84, the
+      owner's answers (a) to questions Q27, Q28 and Q30). Under "The binary", the
+      directory of the binary is bound read-only at a fixed path outside `/aiops`, and
+      the run directory at `/run/aiops` (decision 82). Under "The pull", `Suite` pulls
+      nothing: it starts the runner container by the reference with `--pull=never`
+      (decision 81). Under "Where the step cannot run", the step `suites` is `not-run`
+      unless `image.yaml` names a reference of a registry and the runtime holds the
+      image under it, in the place of "where the runtime holds no image of that digest
+      and the pull fails"; `ErrNoImage` matches a reference that is a path or that the
+      runtime does not hold, in the place of a failed pull. The step is also `not-run`
+      where the binary does not fit the image and where the run did not happen (decision
+      81), and how `Suite` reports those two cases is question Q31 of the section "Owner
+      answers of 2026-11-30". The field `RunnerImage`, the error `ErrNoImage` and the
+      form of the reason are accepted (decision 84), and the note of 2026-11-29 above is
+      answered.
 
 79. **The point of option (d) that was not run is run before `Verify` is written** (Q25
     (d)). That a runtime runs a bound binary in the place of the entry point of an
@@ -4859,6 +4910,10 @@ line of the S2b part changes (decision 69).
       recorded 2026-11-29". The point holds on rootful Docker and on the rootless
       Podman of the site user. Four points come back to the owner as questions Q26 to
       Q29 of that section, and `Verify` of remote code also waits for their answers.
+    - Note of 2026-11-30, the owner answers of 2026-11-30: questions Q26 to Q29 of that
+      section are answered, each with (a), as decisions 80 to 83. `Verify` of remote
+      code waits for the answer to question Q31 of the section "Owner answers of
+      2026-11-30".
 
 **What the answers of the same set on the other parts ask of this part.** None is a
 question. Each word that an answer changes here changes by a dated note before the code
@@ -4925,6 +4980,11 @@ also waits for the answer to Q27, which words the condition of the reason of dec
 Note of 2026-11-29: the second item also waits for the answer to question Q30 of the
 section "Question for the owner on the names of decision 78, 2026-11-29", whether the
 field, the error and the form of the reason are accepted as decision 78 proposes them.
+
+Note of 2026-11-30, the owner answers of 2026-11-30: the second item no longer waits for
+the answers to Q27 and Q30, which decisions 81 and 84 record. It is still left, with the
+error and the words that question Q31 of the section "Owner answers of 2026-11-30" asks
+for. The third is still left.
 
 ### Run of decision 79, recorded 2026-11-29
 
@@ -5196,6 +5256,7 @@ mapping that ADR-047 decision 14 names for the kernel container.
   kernel container already has there. (b) adds a write and widens who can read the
   kernel key of the run; (c) opens it to every user. Blocks: `Verify` of remote code and
   its cases (`ADR-063:756-758`).
+- **Answered 2026-11-30: (a)**, decision 80.
 
 **Q27. When is the step `suites` of `plugin verify` not-run for want of what the runner
 needs?** Decision 78 has the step not-run "where the home holds no `image.yaml`, where
@@ -5242,6 +5303,8 @@ obligation.
   machine needs a home that names the reference of the registry. (b) adds a lookup that
   holds on one image store of one runtime. (c) writes the image store. Blocks: `Verify`
   of remote code and its cases (`ADR-063:756-758`).
+- **Answered 2026-11-30: (a)**, with `--pull=never` and the additions that the text
+  names under every option, decision 81.
 
 **Q28. At which paths are the two binds of the runner container?** Decision 78 binds the
 directory of the binary "read-only at a fixed path", decision 76 binds the run
@@ -5262,6 +5325,7 @@ of an instance lies in the image of the plugin and is not touched.
 - Recommended: (a). Both paths ran on both runtimes, the binary stays read-only, and the
   run directory stays the one writable bind. Blocks: `Verify` of remote code and its
   cases.
+- **Answered 2026-11-30: (a)**, decision 82.
 
 **Q29. Which SELinux label do the two binds of the runner container carry?** Decision 76
 names no label, and the item of the list "Left to later commits" of the second set of
@@ -5289,6 +5353,7 @@ be opened, exit 1 (PV-R1-LABEL).
   way that the owner chose for the home; (b) and (c) passed on Podman alone, and the
   answer to question Q20 of the S2b part of ADR-047 found that the bind forms of its
   decision 39 carry no label on Docker. Blocks: `Verify` of remote code and its cases.
+- **Answered 2026-11-30: (a)**, decision 83.
 
 #### Edits made with this record, and left
 
@@ -5305,6 +5370,11 @@ Left, each named:
   code is written;
 - the items of the list "Left to later commits" of the section "Owner answers of
   2026-11-29" but the first, which this section makes.
+
+Note of 2026-11-30, the owner answers of 2026-11-30: the first item is made by the
+section "Owner answers of 2026-11-30", with dated notes at decisions 76 and 78 and at
+ADR-044 decision 33. The second is as the note of 2026-11-30 after the list "Left to
+later commits" of the section "Owner answers of 2026-11-29" says.
 
 ### Question for the owner on the names of decision 78, 2026-11-29
 
@@ -5340,6 +5410,7 @@ that is `not-run` for want of the image reads `no kernel image: <what>: <error>`
   more text to accept before the code of group 3 of ADR-063 decision 30 merges. Blocks:
   the minor of `launch` that carries the fields of ADR-044 decision 33, and `Verify` of
   remote code and its cases (`ADR-063:756-758`).
+- **Answered 2026-11-30: (a)**, decision 84.
 
 #### Edits made with this record, and left
 
@@ -5353,3 +5424,262 @@ Left, each named:
 - the owner's answer to Q30, by a dated note at decision 78 where the chosen option
   changes a word, before the minor of `launch` that carries the fields of ADR-044
   decision 33 and `Verify` of remote code are written.
+
+Note of 2026-11-30, the owner answers of 2026-11-30: the item is made by decision 84,
+with a dated note at decision 78.
+
+### Owner answers of 2026-11-30
+
+The project owner answered questions Q26 to Q29 of the section "Run of decision 79,
+recorded 2026-11-29" and question Q30 of the section "Question for the owner on the
+names of decision 78, 2026-11-29" on 2026-11-30, each with (a), which is the recommended
+option of each. Q27 is answered with the additions that its text names under every
+option. The answers of that date are named "the owner answers of 2026-11-30". Decisions
+80 to 84 record them, one decision for each question, and one point that the answer to
+Q27 leaves without words is question Q31 below. In the same set the owner answered
+questions Q32 to Q34 of the S2b part of ADR-047, each with its recommended option, and
+that ADR records them. The owner also accepted the proto compiler's own release as a
+build tool, point 10.5 (d) of the licence record, which a dated note of this set records
+at ADR-063 decision 45. No status line of the S2b part changes (decision 69).
+
+80. **The runner container runs as the user who runs `aiopsctl`, by number, and on the
+    rootless Podman of the site user with the mapping that keeps that user** (Q26 (a)).
+    Decision 76 stands: "What the runner container gets" names the user who runs
+    `aiopsctl`, by number, and the run directory stays of mode 0700 with its copies of
+    mode 0600.
+    - **On the rootless Podman of the site user** (ADR-047 decision 68) the runner
+      container also gets `--userns=keep-id`, beside `--user <uid>:<gid>` of that user.
+      Without it the uid inside the container is a subordinate id of the host, which
+      cannot run the bound binary of mode 0500 or open the run directory (row
+      PV-R1-USER); with it the runner runs as the site user as the host sees it (row
+      PV-R1-RUNNER). It is the mapping that ADR-047 decision 14 names for the kernel
+      container, and the user is judged as the host sees it, as decision 30 of the S2b
+      part of ADR-047 judges a unit.
+    - **On rootful Docker** no mapping is given: the user by number held there as
+      decision 76 words it (rows RD-TLS and RD-RESULT).
+    - **Not chosen:** (b), the user 65532 with ACL entries on the run directory, so
+      `Suite` writes no ACL entry and the uid of the instances cannot read the throwaway
+      kernel key; and (c), a user that is not the invoking user, so the run directory
+      and its files are not opened to every user of the host.
+    - **Words that change,** each by a dated note of this set: "What the runner
+      container gets" in decision 76, and the user of the runner container in ADR-044
+      decision 33.
+
+81. **The step `suites` is `not-run` unless the home names a reference of a registry
+    that the runtime holds, and the runner starts with `--pull=never`** (Q27 (a), with
+    the additions that its text names under every option).
+    - **The image.** The step is `not-run`, and nothing starts, unless `image.yaml` of
+      the home names a reference of a registry, `<name>@<digest>`, and the runtime holds
+      the image under that reference. A name that is a path, the form that `dist use`
+      writes for an OCI layout, is no reference of a registry, and the step is `not-run`
+      for it: the path is handed to no runtime and no registry (row RD-PRE-IMAGE (c)).
+      An image that the runtime holds under another name or by its id alone is not taken
+      (row RD-PRE-IMAGE (b) and (b')), nor the name that a load of the layout gives it,
+      `latest` on Docker and `localhost/latest:latest` on Podman (rows RD-IMAGE and
+      PV-IMAGE).
+    - **No pull.** `Suite` starts the runner container by that reference with
+      `--pull=never` and pulls nothing, so the words "or can pull it" of option (d) of
+      Q25 are not kept. A reference that the runtime does not hold never reaches a
+      registry.
+    - **The binary against the image.** Before the runner container starts, `Suite`
+      reads the header of the binary with `debug/elf`: its machine against the platform
+      of the image, as the runtime reports it for that reference, and no `PT_INTERP`.
+      Where either does not fit, the step is `not-run`, its reason names both, and
+      nothing starts (rows RD-PRE-ARCH and RD-CGO).
+    - **A run that did not happen.** A runner container that exits with a status of 125
+      or above, or that leaves no report in the run directory, is a run that did not
+      happen and not a failed obligation (rows RD-RESULT, RD-USER-65532, RD-CGO,
+      RD-PRE-ARCH and PV-R1-LABEL). The step is not `fail` for it: it is `not-run`, the
+      outcome of decision 54 for a step that did not run, and the command exits 1, since
+      a step that did not run did not pass.
+    - **The reasons.** Where the home holds no `image.yaml`, where its field `image` is
+      empty, where the field names a path, and where the runtime does not hold the image
+      under the reference, the reason is the one of decision 78, `no kernel image:
+      <what>: <error>` (decision 84). How `Suite` reports a binary that does not fit the
+      image and a run that did not happen, and in which words, no line gives: question
+      Q31 below.
+    - **The case of `ADR-063:756-758`.** A home whose `image.yaml` names a layout path,
+      as the home of the S2a exit does, gets the step `not-run`. So that case needs a
+      home whose `image.yaml` names a reference of a registry, as the S2a exit runs the
+      image by `<registry>/site/aiops@<digest>` from the registry of the exit (row
+      RD-IMAGE).
+    - **Not chosen:** (b), a held image whose id equals the digest, so no lookup is
+      taken that holds on one image store of one runtime alone; and (c), a load of the
+      layout by `plugin verify`, so the command writes no image store.
+    - **Words that change,** each by a dated note of this set: the bullets "The pull"
+      and "Where the step cannot run" of decision 78, and decision 54, where the note of
+      2026-11-29 has the step read `image.yaml` and be `not-run` where the runtime
+      "neither holds that image nor pulls it".
+
+82. **The run directory is bound at `/run/aiops`, and the directory of the binary at a
+    second fixed path outside `/aiops`** (Q28 (a)).
+    - **The run directory** stays the one writable bind, at `/run/aiops`, as in row VC-C
+      and in both runs of decision 79, and `AIOPS_REMOTE_RUN` names that path inside the
+      runner container.
+    - **The binary.** The directory of the binary of decision 78 is bound read-only at
+      another fixed path outside `/aiops`, and the binary is run from it as the first
+      process, in the place of the entry point of the image. That path and the name of
+      the binary in it are fixed with the code; `/suite` ran on Docker and
+      `/aiops-suite` on Podman.
+    - **Why outside `/aiops`.** In the image of the kernel container `/aiops` is the
+      kernel binary, a file, so no bind can lie under it: the runtime refused a run
+      directory at `/aiops/run` with exit 125 (row RD-ENTRYPOINT). The runtime makes
+      both mount points in a root that has no `/run` (row PV-R1-RUNNER). The bind
+      `/aiops/identity` of an instance lies in the image of the plugin and is not
+      touched.
+    - **Not chosen:** (b), the binary inside the run directory, so the binary stays
+      read-only and needs no nested bind.
+    - **Words that change,** each by a dated note of this set: "The binary" in decision
+      78, and ADR-044 decision 33, where `AIOPS_REMOTE_RUN` names the run directory.
+
+83. **`Suite` labels the run directory and the directory of the binary
+    `container_file_t`** (Q29 (a)). Where the host has SELinux, `Suite` writes the type
+    `container_file_t`, at the level `s0`, on the run directory and on the directory of
+    the binary of a run with `RunnerImage` set, when it makes them and before it writes
+    into them, as decision 56 of the S2b part of ADR-047 has the directory of an
+    instance labelled.
+    - **What it holds.** No root is needed, and the files that `Suite` and the runner
+      container write into the two directories take the type (row PV-R1-LABEL). It is
+      one write on an empty directory, so the point of a write that is cut off part-way,
+      which the note due at ADR-047 decision 56 settles for the home, does not arise.
+    - **Without it** the binary dies with exit 139 from a denied `map`, which the
+      shipped policy does not log, or the run directory cannot be opened (row
+      PV-R1-LABEL). Decision 81 reads either as a run that did not happen.
+    - **Where the host has no SELinux** the write is not made, by the detection that
+      ADR-047 decision 56 leaves to its dated note, due before install of remote code
+      and `plugin start` merge. `Verify` of remote code waits for that note too.
+    - **Not chosen:** (b), `relabel=private`, and (c), `relabel=shared`, so no bind of
+      the runner container carries a label option, as no bind of a unit does (ADR-047
+      decision 56).
+    - **Words that change,** each by a dated note of this set: "What the runner
+      container gets" in decision 76, and ADR-044 decision 33. The bind of the binary is
+      the second, read-only path of the host beside the one writable bind, as the note
+      of 2026-11-29 at decision 76 reads "no other path of the host". The item of the
+      list "Left to later commits" of the second set of 2026-11-28 on the label of the
+      bind of the run directory is made by this decision.
+
+84. **The field, the error and the form of the reason of decision 78 are accepted as
+    proposed** (Q30 (a)). `SuiteRequest` gains the field `RunnerImage`, empty for
+    `plugin check`, in the minor of `launch` that carries the fields of ADR-044 decision
+    33. The same minor adds the error `ErrNoImage` to `launch` beside `ErrNoRuntime`,
+    matched as that one is. The reason of a step `suites` that is `not-run` for want of
+    the image reads `no kernel image: <what>: <error>`.
+    - **The cases** in which the reason is given are those of decision 81 for the image.
+      Where the home holds no `image.yaml` or its field `image` is empty, `<what>` is
+      the path of `image.yaml` and `<error>` the error of the read. Where the field
+      names a path, or the runtime does not hold the image under the reference, `<what>`
+      is the reference and `<error>` the error of the check that `Suite` makes, and
+      `Suite` returns an error that matches `ErrNoImage`. With no pull (decision 81), "a
+      failed pull of that image" in decision 78 is read as an image that the runtime
+      does not hold under the reference.
+    - The words are fixed with the code, in a case of `fixtures/commands/`, as decision
+      78 has them.
+    - **Not chosen:** (b), other names or another form, and (c), names proposed with the
+      minor of `launch` and accepted later.
+    - **Words that change:** the bullet "Where the step cannot run" of decision 78, by
+      the dated note of this set that decision 81 names, and the note of 2026-11-29 at
+      the end of decision 78, which says that the owner has not accepted the three.
+
+**What the answers of the same set on the other parts ask of this part.** None is a
+question. Each word that an answer changes here changes by a dated note before the code
+that it governs merges.
+
+- ADR-047, question Q32 (a): install writes the systemd unit for Podman at
+  `remote/units/<plugin id>/podman/<unit name>.service`, and root copies it into the
+  service manager as `<unit name>.service`, the unit name of the unit for Docker. No
+  line of this ADR changes for it: decision 48 finds the target of an id by a unit of
+  the unit name in the service manager, and the commands that it prints name the unit,
+  which has the same name on both runtimes.
+- ADR-047, question Q33 (a): on Podman `plugin start` returns after the connect with no
+  wait, and the wait of 5 s stays for the attach that leaves the no-network mode, which
+  only Docker has. The line of the wait at decision 45 is worded on each runtime by the
+  dated note at decision 45 that the list "Left to later commits" of the section "Owner
+  answers of 2026-11-29" names.
+- ADR-047, question Q34 (a): on Podman the image check of `plugin start` reads the
+  manifest digest, `ImageDigest` with `RepoDigests`, and the repository, and an image
+  held under two manifests may be refused while good. The sentence of decision 45 "The
+  image reference is the one that the running container has" is read with it on Podman
+  by the same dated note at decision 45, since for a container that Compose made
+  `ImageName` and `Config.Image` can hold a tag there (the S2b part of ADR-047, row
+  PV-R3-IMAGEREF).
+- The answer on the compiler release names no line of this ADR.
+
+**Edits made with this record.**
+
+- This ADR, below the lines that other records cite by number: this section; the line
+  "Answered 2026-11-30" under Q26 to Q30; and dated notes of this set at the acceptance
+  order of the part, at decisions 54, 76, 78 and 79, after the lists "Left to later
+  commits" of the second set of 2026-11-28 and of the section "Owner answers of
+  2026-11-29", and after the lists "Left" of the sections "Run of decision 79, recorded
+  2026-11-29" and "Question for the owner on the names of decision 78, 2026-11-29". The
+  two status lines at the head of this ADR are not edited (decision 69).
+- ADR-044: a dated note after the note of 2026-11-29 at decision 33.
+- ADR-063: a dated note at the end of decision 45, for the answer on the compiler
+  release.
+
+Not edited: the ADR table of `08` §3, where the row of this ADR states the acceptance of
+the part, which does not change (decision 69). ADR-020 and ADR-041: no chosen option
+names a line of either. ADR-047: the answers to Q26 to Q30 name no line of it, and its
+record holds the answers to its questions Q32 to Q34. `00`, `07` and the plugin record:
+no chosen option names a line. The upstream register: no item is first used with this
+record. The licence record: its section 10, which holds point 10.5 (d) and the row of
+the compiler in 10.2, stands on the branch `s2b/integration` and not in the tree of
+`6fb13bf` on which this record is written, so the answer is not written there with this
+record. An option that the owner did not choose edits nothing.
+
+Left to later commits, each named:
+
+- the owner's answer to Q31, by a dated note at decisions 81 and 84 where the chosen
+  option changes a word, before the minor of `launch` that carries `RunnerImage` and
+  `Verify` of remote code are written;
+- the field `RunnerImage`, the error `ErrNoImage`, the check of the binary against the
+  image and the words of the reasons, with the minor of `launch` and the code of group 3
+  of ADR-063 decision 30;
+- the detection of SELinux that decision 83 uses, with the dated note due at ADR-047
+  decision 56;
+- in the licence record, on the branch `s2b/integration`: the owner's answer to point
+  10.5 (d), as a dated answer under that point and as a dated note in the cells of the
+  verdict and the conditions of the row of the compiler in 10.2;
+- the dated notes at decisions 45, 47, 48 and 76 that the answers of 2026-11-29 on the
+  S2b part of ADR-047 ask for, with what the answers of this set on that part ask above,
+  each before the code that it governs merges.
+
+#### Question for the owner after the answers of 2026-11-30
+
+The question gives its options, the recommended one, why, and what the answer blocks. An
+option that changes a written line names the lines. Nothing was run for it.
+
+**Q31. How does `Suite` report a binary that does not fit the image and a run that did
+not happen, and in which words?** Decision 81 has the step `suites` `not-run` in both
+cases, and the reason of the first names the machine of the binary and the platform of
+the image, or the interpreter that the binary names. No line gives the error by which
+`Suite` reports either case to `Verify`, or the words of either reason. `Verify` tells a
+step that did not run from a failed one by the error of the part: decisions 47 and 84
+give `ErrNoRuntime` and `ErrNoImage` for the cases that they name, and for in-process
+code at `6fb13bf` an error of the part that matches no error of `launch` makes the step
+`fail` with that error (`plugins/operations/internal/operations/artifact.go:706-713`).
+The reasons of decisions 47 and 84 have the form `no <what the host lacks>: <what>:
+<error>`.
+- (a) Both under `ErrNoImage`, in the form of decision 84, with the reference of
+  `image.yaml` as `<what>`: `<error>` names the machine of the binary and the platform
+  of the image, or the interpreter, in the first case, and the exit status of the runner
+  container, or that it left no report, in the second. No name is added. The reason then
+  says `no kernel image` where the image is held and the runtime could not create the
+  container, or the binary could not write its report (rows RD-ENTRYPOINT and
+  RD-USER-65532), which is not what the host lacks.
+- (b) The binary that does not fit under `ErrNoImage`, in the form of decision 84 as (a)
+  has it, since the image that the home names cannot run the binary that this `aiopsctl`
+  embeds. The run that did not happen under a new error, `ErrNoRun`, which the same
+  minor adds to `launch` beside `ErrNoImage`, with the reason `no suite run: exit
+  <status>: <error>`, where `<status>` is the exit status of the runner container and
+  `<error>` the error that the runtime reported, or `no report`.
+- (c) Other names or forms, which the owner gives.
+- Words that change, by dated notes: the bullet "The reasons" of decision 81 and the
+  bullet "The cases" of decision 84; under (b), also the bullet "Where the step cannot
+  run" of decision 78, for the error that the minor of `launch` gains.
+- Recommended: (b). Each reason then names what the host lacks, as the reasons of
+  decisions 47 and 84 do: an image that runs the binary, or a run of the suites. It adds
+  one error to the minor that already adds `ErrNoImage`. (a) adds no name, and it words
+  a run that the runtime could not make as a missing image. Blocks: the minor of
+  `launch` that carries `RunnerImage`, and `Verify` of remote code and its cases
+  (`ADR-063:756-758`).

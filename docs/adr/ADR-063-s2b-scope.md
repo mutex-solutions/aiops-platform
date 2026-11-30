@@ -1877,6 +1877,23 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     compiler release is read at its pin before its first use (decision 35). If that
     reading finds a text that the tool rule does not admit, the owner is asked again
     with it, and Q8 (a) is the other way, on the same condition for its wheel.
+    Note of 2026-11-30 (the owner answers of 2026-11-30): the compiler release was read
+    at its pin on 2026-11-27, in section 10 of the licence record, which stands on the
+    branch `s2b/integration`: the release `v36.2`, by the archive
+    `protoc-36.2-linux-x86_64.zip` at the SHA-256 that the release lists,
+    `121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278` (the row of the
+    compiler in section 10.2 of the licence record). The reading found no text that the
+    tool rule refuses, and it put the texts that the binary holds before the owner,
+    since the condition is the owner's (point 10.5 (d) of the licence record). On
+    2026-11-30 the owner accepted the release as a build tool on the condition under
+    which section 2.1 of the licence record holds the test registry: nothing of it
+    ships, the files that it generates are the project's own, and it is recorded by name
+    with the texts that it holds, BSD-3-Clause for its own code and, statically linked,
+    the GNU C Library 2.17 under LGPL-2.1-or-later and libstdc++ and libgcc under
+    GPL-3.0-or-later WITH GCC-exception-3.1. The owner's condition of this decision is
+    met for the compiler, and Q8 (a) is not taken. Points 10.5 (a) to (c) and (e) to
+    (g), on the Python packages, stay open until before the first Python dependency
+    merges (decision 52).
 
 46. **`serves` gains the protocol majors and the `remote` mark, and check 3 has a clause
     that needs no connection** (Q9 (a)). `serves` gains `remoteProtocol`, the majors the
