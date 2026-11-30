@@ -53,6 +53,9 @@ const (
 // getuid is the user of the process, which a test changes.
 var getuid = os.Getuid
 
+// errNoDeadline refuses a callback whose context has no deadline.
+var errNoDeadline = errors.New("a callback needs a deadline")
+
 // listen opens the listener of one of the two forms of ADR-041 decision 23. With TLS,
 // AIOPS_REMOTE_LISTEN is a TCP address and AIOPS_REMOTE_CREDENTIALS names the
 // instance's directory, whose three files it reads now. Without TLS, for a check runner,

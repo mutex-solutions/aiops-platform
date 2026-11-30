@@ -1,0 +1,320 @@
+package remotehost
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+// testKey is the key of the definition of the tests in a plugin process, which the
+// plugin half of its adapter provides.
+var testKey = kernel.NewKey[*testRegistry]("remotehost.test", 0)
+
+// testRegistry is what the adapter of the tests provides for one activation: a
+// contribution and a listener, each a function of a string, registered through the
+// session, and the callback Echo of the definition.
+type testRegistry struct{ s remote.Session }
+
+func (r *testRegistry) Register(c *kernel.Context, name string, fn func(string) string) error {
+	return r.s.Register(c, remote.Registration{Definition: "test@0.1", Label: "test:" + name, Name: name}, fn)
+}
+
+func (r *testRegistry) Listen(c *kernel.Context, hook, stage string, fn func(string) string) error {
+	return r.s.Register(c, remote.Registration{Definition: "test@0.1", Label: "test:" + hook + "/" + stage, Hook: hook, Stage: stage}, fn)
+}
+
+func (r *testRegistry) Echo(ctx context.Context, payload []byte) ([]byte, error) {
+	return r.s.Callback(ctx, "test@0.1", "Echo", payload, nil)
+}
+
+// testAdapter is the adapter of the definition of the tests: it provides testKey and
+// serves the unary call Call of the service aiops.test.v0.Test, a string in and out,
+// on the registration that the call's metadata names.
+type testAdapter struct{}
+
+func (testAdapter) Definition() string { return "test@0.1" }
+func (testAdapter) Key() kernel.AnyKey { return testKey }
+func (testAdapter) Provide(c *kernel.Context, s remote.Session) error {
+	return testKey.Provide(c, &testRegistry{s})
+}
+
+func (testAdapter) Serve(r grpc.ServiceRegistrar, target func(context.Context) (any, error)) {
+	r.RegisterService(&grpc.ServiceDesc{ServiceName: "aiops.test.v0.Test", HandlerType: (*any)(nil), Metadata: "test.proto",
+		Methods: []grpc.MethodDesc{{MethodName: "Call", Handler: func(_ any, ctx context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+			in := new(wrapperspb.StringValue)
+			if err := dec(in); err != nil {
+				return nil, err
+			}
+			t, err := target(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return wrapperspb.String(t.(func(string) string)(in.GetValue())), nil
+		}}}}, struct{}{})
+}
+
+// user is a plugin that registers through the definition of the tests what its config
+// names: the contributions of "register", the listeners on the hook test/hook at the
+// stages of "listen", and the contribution of "child" from a child fiber of its own.
+type user struct {
+	mu    sync.Mutex
+	errs  []error
+	reg   *testRegistry
+	child *kernel.Fiber
+}
+
+func (u *user) plugin() kernel.Plugin {
+	return kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(testKey)},
+		Apply: func(c *kernel.Context, cfg any) error {
+			m, _ := cfg.(map[string]any)
+			reg := testKey.Of(c)
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			u.reg = reg
+			for _, n := range m["register"].([]any) {
+				name := n.(string)
+				u.errs = append(u.errs, reg.Register(c, name, func(s string) string { return name + ":" + s }))
+			}
+			for _, s := range m["listen"].([]any) {
+				stage := s.(string)
+				u.errs = append(u.errs, reg.Listen(c, "test/hook", stage, func(s string) string { return stage + ":" + s }))
+			}
+			if name, ok := m["child"].(string); ok {
+				u.child = c.Plugin(kernel.Plugin{ID: "acme/echo/child", Inject: []kernel.Dep{kernel.Need(testKey)},
+					Apply: func(c *kernel.Context, _ any) error {
+						return testKey.Of(c).Register(c, name, func(s string) string { return name + ":" + s })
+					}}, nil)
+			}
+			return nil
+		}})
+}
+
+func (u *user) errors() []error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.errs)
+}
+
+// frames reads the plugin's frames until one that want accepts, answers each Register
+// and Unregister on the way with a Result of the status that answer gives, and returns
+// the frame with the Register and Unregister frames it read.
+func (k *scripted) frames(answer func(*remotev0.PluginFrame) *remotev0.Status, want func(*remotev0.PluginFrame) bool) (*remotev0.PluginFrame, []*remotev0.PluginFrame) {
+	k.t.Helper()
+	var seen []*remotev0.PluginFrame
+	for {
+		f := k.recv()
+		if f.GetRegister() == nil && f.GetUnregister() == nil {
+			if !want(f) {
+				k.t.Fatalf("an unexpected frame: %v", f)
+			}
+			return f, seen
+		}
+		seen = append(seen, f)
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: answer(f)}}})
+	}
+}
+
+// ok answers every Register and Unregister with a Result ok.
+func ok(*remotev0.PluginFrame) *remotev0.Status { return &remotev0.Status{} }
+
+// isActivated accepts Activated.
+func isActivated(f *remotev0.PluginFrame) bool { return f.GetActivated() != nil }
+
+// activateUser opens the session and activates u with config, answering each Register
+// with answer, and returns the Register frames that the activation sent.
+func (k *scripted) activateUser(config string, answer func(*remotev0.PluginFrame) *remotev0.Status) []*remotev0.PluginFrame {
+	k.t.Helper()
+	k.open()
+	id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Config: []byte(config)}}})
+	f, regs := k.frames(answer, isActivated)
+	if f.GetRe() != id || f.GetActivated().GetStatus().GetCode() != 0 {
+		k.t.Fatalf("the answer to Activate: %v", f)
+	}
+	return regs
+}
+
+// call calls Call of the service of the tests as the kernel does, for the registration
+// effect of the activation id, and returns the answer, the trailer and the status.
+func (k *scripted) call(id *remotev0.ActivationId, effect uint64, in string) (string, metadata.MD, error) {
+	k.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	act, _ := idOf(id)
+	ctx = metadata.AppendToOutgoingContext(ctx, remote.MetadataActivation, act.String(), remote.MetadataEffect, fmt.Sprint(effect))
+	out := new(wrapperspb.StringValue)
+	var md metadata.MD
+	err := k.cc.Invoke(ctx, "/aiops.test.v0.Test/Call", wrapperspb.String(in), out, grpc.Trailer(&md))
+	return out.GetValue(), md, err
+}
+
+// register is the Register that a frame of the plugin carries.
+func register(def string, effect uint64, name, hook, stage string) *remotev0.Register {
+	r := &remotev0.Register{Activation: actID, EffectId: effect, Definition: def}
+	if hook != "" {
+		r.Kind = &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: hook, Stage: stage}}
+	} else {
+		r.Kind = &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: name}}
+	}
+	return r
+}
+
+// Registrations through an adapter, and the calls of a definition's service (ADR-041
+// decisions 8, 9 and 14; ADR-063 decision 8). A registration through the adapter of a
+// definition sends Register with the activation, an effect id from 1 that the plugin
+// never repeats in it, the definition and the contribution or the listener; a Result ok
+// serves it, and a refusing Result returns the error it reads as. Disposal sends
+// Unregister. Calls are routed by aiops-activation and aiops-effect, so two
+// contributions of one definition and two listeners on one hook at two stages are each
+// reached, and a call for an effect that is not registered, that was unregistered, or of
+// an activation that is not ACTIVE on the wire is answered inactive (ADR-041 decision 37, the
+// case on two contributions and two listeners).
+func TestRegistrations(t *testing.T) {
+	mark := expectfail.Set{
+		"a registration crosses":                     "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
+		"a refused registration":                     "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
+		"two contributions of one definition":        "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
+		"two listeners on one hook at two stages":    "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
+		"disposal sends Unregister":                  "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
+		"a call of no activation ACTIVE on the wire": "sdk/remotehost registers nothing through an adapter yet (ADR-063 decision 30, group 1)",
+	}
+	newHost := func(u *user) *host {
+		return &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}}
+	}
+	inactive := func(err error, md metadata.MD) bool {
+		return refusedWith(err, md, codes.FailedPrecondition, remote.ReasonInactive)
+	}
+	t.Run("a registration crosses", func(t *testing.T) {
+		t.Parallel()
+		mark.Run(t, "a registration crosses", func(t testing.TB) {
+			k := openSession(t, newHost(&user{}))
+			regs := k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+			if len(regs) != 1 || regs[0].GetId() == 0 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "a", "", "")) {
+				t.Errorf("the Register frames: %v", regs)
+			}
+			if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+				t.Errorf("a call of the registration: %q, %v", out, err)
+			}
+		})
+	})
+	t.Run("a refused registration", func(t *testing.T) {
+		t.Parallel()
+		mark.Run(t, "a refused registration", func(t testing.TB) {
+			u := &user{}
+			k := openSession(t, newHost(u))
+			refuse := func(*remotev0.PluginFrame) *remotev0.Status {
+				return &remotev0.Status{Code: uint32(codes.ResourceExhausted), Reason: remote.ReasonBound, Message: "the 257th registration"}
+			}
+			k.activateUser(`{"register":["a"],"listen":[]}`, refuse)
+			var e *remote.Error
+			if errs := u.errors(); len(errs) != 1 || !errors.As(errs[0], &e) || e.Code != codes.ResourceExhausted || e.Reason != remote.ReasonBound ||
+				e.Message != "the 257th registration" {
+				t.Errorf("a refused Register returns %v, want the error of its Result", errs)
+			}
+			if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
+				t.Errorf("a call of a refused registration: %v, %v, want inactive", err, md)
+			}
+			k.ping()
+		})
+	})
+	t.Run("two contributions of one definition", func(t *testing.T) {
+		t.Parallel()
+		mark.Run(t, "two contributions of one definition", func(t testing.TB) {
+			k := openSession(t, newHost(&user{}))
+			regs := k.activateUser(`{"register":["a","b"],"listen":[]}`, ok)
+			if len(regs) != 2 || !proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "b", "", "")) {
+				t.Errorf("the Register frames: %v", regs)
+			}
+			for effect, want := range map[uint64]string{1: "a:x", 2: "b:x"} {
+				if out, _, err := k.call(actID, effect, "x"); err != nil || out != want {
+					t.Errorf("a call for effect %d: %q, %v, want %q", effect, out, err, want)
+				}
+			}
+			if _, md, err := k.call(actID, 3, "x"); !inactive(err, md) {
+				t.Errorf("a call for an effect that is not registered: %v, %v, want inactive", err, md)
+			}
+		})
+	})
+	t.Run("two listeners on one hook at two stages", func(t *testing.T) {
+		t.Parallel()
+		mark.Run(t, "two listeners on one hook at two stages", func(t testing.TB) {
+			k := openSession(t, newHost(&user{}))
+			regs := k.activateUser(`{"register":[],"listen":["pre","post"]}`, ok)
+			if len(regs) != 2 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "", "test/hook", "pre")) ||
+				!proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "", "test/hook", "post")) {
+				t.Errorf("the Register frames: %v", regs)
+			}
+			for effect, want := range map[uint64]string{1: "pre:x", 2: "post:x"} {
+				if out, _, err := k.call(actID, effect, "x"); err != nil || out != want {
+					t.Errorf("a call for effect %d: %q, %v, want %q", effect, out, err, want)
+				}
+			}
+		})
+	})
+	t.Run("disposal sends Unregister", func(t *testing.T) {
+		t.Parallel()
+		mark.Run(t, "disposal sends Unregister", func(t testing.TB) {
+			u := &user{}
+			k := openSession(t, newHost(u))
+			regs := k.activateUser(`{"register":["a"],"listen":[],"child":"c"}`, ok)
+			if len(regs) < 2 { // the child may register after Activated
+				f := k.recv()
+				k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+				regs = append(regs, f)
+			}
+			if len(regs) != 2 || !proto.Equal(regs[1].GetRegister(), register("test@0.1", 2, "c", "", "")) {
+				t.Fatalf("the Register frames: %v", regs)
+			}
+			eventually(t, "the child's activation", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.child != nil })
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := u.child.Dispose(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f := k.recv()
+			if !proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 2}) {
+				t.Fatalf("the frame after the disposal of the registration: %v, want Unregister", f)
+			}
+			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+			if _, md, err := k.call(actID, 2, "x"); !inactive(err, md) {
+				t.Errorf("a call for an effect that was unregistered: %v, %v, want inactive", err, md)
+			}
+			if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+				t.Errorf("a call of the registration that stays: %q, %v", out, err)
+			}
+			k.ping()
+		})
+	})
+	t.Run("a call of no activation ACTIVE on the wire", func(t *testing.T) {
+		t.Parallel()
+		mark.Run(t, "a call of no activation ACTIVE on the wire", func(t testing.TB) {
+			k := openSession(t, newHost(&user{}))
+			k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+			other := &remotev0.ActivationId{Replica: actID.GetReplica(), Epoch: 2}
+			if _, md, err := k.call(other, 1, "x"); !inactive(err, md) {
+				t.Errorf("a call of another activation: %v, %v, want inactive", err, md)
+			}
+			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+			if f, regs := k.frames(ok, func(f *remotev0.PluginFrame) bool { return f.GetDeactivated() != nil }); f.GetRe() != id || len(regs) != 0 {
+				t.Errorf("the answer to Deactivate: %v, after %v, want Deactivated and no Unregister", f, regs)
+			}
+			if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
+				t.Errorf("a call after Deactivate: %v, %v, want inactive", err, md)
+			}
+		})
+	})
+}

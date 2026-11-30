@@ -15,6 +15,7 @@ import (
 	"errors"
 	"strconv"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -166,11 +167,47 @@ const (
 	CallbacksInFlight = 64      // the callbacks in flight on one activation
 )
 
-// Adapter is the contract of a generated adapter of a contrib definition, which the main
-// of a remote Go plugin passes to sdk/remotehost (ADR-041 decision 35, addition of
-// 2026-11-30). The adapter writer of the generator gives it the rest of its contract.
+// Adapter is the contract of a generated adapter of a definition, which the main of a
+// remote Go plugin passes to sdk/remotehost (ADR-041 decision 35, addition of
+// 2026-11-30). In the plugin process its plugin half provides the key of its definition,
+// whose registrations and callbacks cross the session of the activation, and serves the
+// service of the definition, whose calls name a registration (ADR-063 decision 8;
+// ADR-041 decisions 4, 8, 9 and 13).
 type Adapter interface {
 	// Definition returns the name@major.minor of the definition, which
 	// Identify.definitions carries (ADR-041 decision 6).
 	Definition() string
+	// Key returns the key that the adapter provides in the plugin process.
+	Key() kernel.AnyKey
+	// Provide provides Key on c, the context of a fiber that sdk/remotehost mounts for
+	// one activation, with a value whose registrations and callbacks go through s.
+	Provide(c *kernel.Context, s Session) error
+	// Serve registers the service of the definition on r. A handler finds the target of
+	// the registration that the metadata of its call names with target, whose error it
+	// returns as it is.
+	Serve(r grpc.ServiceRegistrar, target func(context.Context) (any, error))
+}
+
+// Session is what sdk/remotehost gives an adapter for one activation.
+type Session interface {
+	// Register sends a Register of the activation and, on a Result ok, holds target as that
+	// registration, as an effect of c's fiber labelled r.Label whose disposal sends
+	// Unregister. It returns the error that a refusing Result reads as, and one that
+	// matches kernel.ErrInactiveEffect once the activation is not ACTIVE on the wire or
+	// c's fiber is unloading.
+	Register(c *kernel.Context, r Registration, target any) error
+	// Callback sends a Callback of the activation whose timeout is what is left of the
+	// deadline of ctx, and returns the payload of the Result that answers it, or the error
+	// that its status reads as.
+	Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error)
+}
+
+// Registration is what a Register carries besides the activation and the effect id (ADR-041
+// decision 8), and the label of its effect.
+type Registration struct {
+	Definition  string // name@major.minor
+	Label       string // the ledger label of the effect on the registering fiber
+	Name        string // a contribution: its name
+	Spec        []byte // and its spec, as the definition's proto has it
+	Hook, Stage string // a listener, where Hook is set: its hook and its stage
 }

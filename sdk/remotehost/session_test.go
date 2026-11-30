@@ -61,10 +61,18 @@ func (p *probe) configs() []any {
 	return slices.Clone(p.applied)
 }
 
-// definition is an adapter that names its definition and nothing more.
+// definition is an adapter that names its definition and serves nothing: Identify
+// reads it, and no activation mounts it.
 type definition string
 
-func (d definition) Definition() string { return string(d) }
+// definitionKeys is a key of its own for each definition adapter.
+var definitionKeys = map[definition]kernel.AnyKey{
+	"echoers@0.2": kernel.NewKey[int]("remotehost.echoers", 0), "stampers@0.2": kernel.NewKey[int]("remotehost.stampers", 0)}
+
+func (d definition) Definition() string                                            { return string(d) }
+func (d definition) Key() kernel.AnyKey                                            { return definitionKeys[d] }
+func (definition) Provide(*kernel.Context, remote.Session) error                   { return errors.New("not mounted") }
+func (definition) Serve(grpc.ServiceRegistrar, func(context.Context) (any, error)) {}
 
 // actID is the activation id that the scripted kernel opens its session with.
 var actID = &remotev0.ActivationId{Replica: bytes.Repeat([]byte{7}, 16), Epoch: 1}
