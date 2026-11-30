@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
@@ -14,8 +16,14 @@ import (
 // importing directory, matched on whole path segments. Imports resolve against the
 // roots of tools/proto-roots.txt, which the adapter generator gives the compiler: a root
 // outside the repository fails, and so does an import that resolves under no root and
-// has no prefix of an entry. A file under testdata and a commented import are not read.
+// has no prefix of an entry. A file under testdata and a commented import are not read;
+// an import in single quotes, and one with no blank after its keyword, are read.
 func TestProtoImports(t *testing.T) {
+	forms := expectfail.Set{
+		"a single-quoted import":                          "the clause reads a double-quoted import after a blank only (ADR-054 decision 39)",
+		"an import with no blank after the keyword":       "the clause reads a double-quoted import after a blank only (ADR-054 decision 39)",
+		"a public import with no blank after its keyword": "the clause reads a double-quoted import after a blank only (ADR-054 decision 39)",
+	}
 	const reg = "entries:\n  - id: up\n    names: [up]\n    form: library\n    modules: [example.org/up]\n" +
 		"    imports: {proto: [up/api]}\n    importers:\n      - {dir: sdk/remote, decision: a decision}\nexceptions: []\n"
 	base := map[string]string{
@@ -46,6 +54,14 @@ func TestProtoImports(t *testing.T) {
 		{"a prefix matched on part of a segment", map[string]string{"sdk/remote/x/x.proto": imp("up/apix/a.proto")}, "resolves under no root"},
 		{"a repository file that the table refuses", map[string]string{"plugins/x/x.proto": imp("sdk/remote/v0/remote.proto")},
 			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
+		// The compiler reads an import in single quotes, and one with no blank after the
+		// keyword, as it reads the double-quoted form.
+		{"a single-quoted import", map[string]string{"sdk/def/x/v0/x.proto": "syntax = \"proto3\";\n\nimport 'sdk/def/y/v0/y.proto';\n"},
+			`sdk/def/x/v0/x.proto:3: imports "sdk/def/y/v0/y.proto": a .proto file under sdk/def imports nothing`},
+		{"an import with no blank after the keyword", map[string]string{"sdk/def/x/v0/x.proto": "syntax = \"proto3\";\n\nimport\"sdk/def/y/v0/y.proto\";\n"},
+			`sdk/def/x/v0/x.proto:3: imports "sdk/def/y/v0/y.proto": a .proto file under sdk/def imports nothing`},
+		{"a public import with no blank after its keyword", map[string]string{"sdk/def/x/v0/x.proto": "syntax = \"proto3\";\n\nimport public\"sdk/def/y/v0/y.proto\";\n"},
+			`sdk/def/x/v0/x.proto:3: imports "sdk/def/y/v0/y.proto": a .proto file under sdk/def imports nothing`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, r := t.TempDir(), t.TempDir()
@@ -56,10 +72,12 @@ func TestProtoImports(t *testing.T) {
 				write(t, d, name, content)
 			}
 			write(t, r, "register.yaml", reg)
-			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-				t.Errorf("err %v, want %q", err, tc.want)
-			}
+			forms.Run(t, tc.name, func(t testing.TB) {
+				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+					t.Errorf("err %v, want %q", err, tc.want)
+				}
+			})
 		})
 	}
 }
