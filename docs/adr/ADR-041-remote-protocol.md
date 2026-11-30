@@ -74,6 +74,9 @@
   `remove`), `serve()` and the fixture of the Python SDK, the stubs of the failure
   matrix and `test/remote/`; each of them still merges only once every other text that
   governs it is accepted. The proposal was revised on 2026-11-27 after its review.
+  The owner answers of 2026-11-30 on group 1 of ADR-063 decision 30 are recorded by a
+  dated addition under decision 35, which names the seam, the files and the entry of
+  `sdk/remotehost` and puts one point of answer 4 back to the owner.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -1212,6 +1215,115 @@ list against the code and the texts at `bbfd839` shows these facts:
     callbacks, `audit` and `credentials`, with the listener deadlines of decision 15 and
     the scrubbed payloads; S4b ratifies one tenant per connection, activations across
     replicas and the issued certificate (`08:1175`; `07:67`, R9).
+
+    Addition of 2026-11-30, the owner answers of 2026-11-30 on group 1. On 2026-11-30
+    the owner answered 18 points that the work of group 1 of ADR-063 decision 30 (the
+    protocol, the modules, the adapter generator and the `contrib` minor of the toy
+    registries) put to the owner. The set is named "the owner answers of 2026-11-30 on
+    group 1", and its answers are numbered 1 to 18. This addition records answers 1, 4,
+    11, 12 and 15, which fix names and values that no accepted line fixed: ADR-044
+    decision 32 has this ADR name the seam of the kernel side and its dial, and ADR-054
+    decision 39 has the roots of the compiler follow from where this ADR puts the files
+    of `aiops.remote.v0`. It adds names and values and changes none that decisions 1 to
+    34 write. The other answers are recorded where each is named: answers 2, 3, 5, 6,
+    7, 10, 13 and 16 by notes at ADR-063 decisions 30, 36, 37 and 43; answer 7 also by
+    a note under "How the work is run" in the S2b part of ADR-034; answer 8 by notes at
+    `08:470`, `07:1198` and plugin record §11; answer 9, which settles the row of the
+    S2b part of ADR-054 in decision 39, by an addition to that part; answer 14 by a note
+    at ADR-044 decision 37; and answer 17, on question Q31 of the S2b part of ADR-061,
+    in that part. Answer 18, on point 10.5 (d) of the licence record, is written on the
+    branch `s2b/integration`, where section 10 of that record stands.
+    - **The kernel side and its seam** (answer 1). The kernel side of the protocol
+      (ADR-063 decision 9) is the package `sdk/remote/kernelside` of the module
+      `sdk/remote`. Its seam (ADR-044 decision 32) is one function,
+      `Over(cc, t Timings) *Conn`, and the handshake, the session and the one call path
+      of the generated stubs are methods of `*Conn`. `cc` is a connection of the
+      transport that the kernel side can close: the kernel side closes it on a `Hello`
+      of the wrong kind, with no common major and when the session ends (decisions 2, 3
+      and 5), so its type is not `grpc.ClientConnInterface` alone, which has no `Close`.
+      The TLS dial of decision 28, built in group 2 of ADR-063 decision 30, is
+      `Dial(ctx, endpoint, files, t Timings) (*Conn, error)` and returns the same
+      `*Conn`. The proxy calls `Dial` and never references the seam, so the fence of
+      ADR-044 decision 32 holds as written. `Timings` is the one value of the last
+      bullet of decision 16: it holds the values of decisions 16 and 18, and its zero
+      value is those values. The set names no function of the proxy package, the
+      second seam of ADR-044 decision 32; this ADR names it before the code of the
+      proxy, in group 2.
+    - **The files and packages of the protocol** (answer 1). `aiops.remote.v0` is the
+      file `sdk/remote/v0/remote.proto`, in the Go package `remotev0`. The two kinds of
+      a `Register` (decision 8) are the nested messages `Register.Contribution` and
+      `Register.Listener`. The adapter generator (ADR-063 decision 13) is
+      `tools/adaptergen`, one main package of the root module. The roots file of
+      ADR-054 decision 39 is `tools/proto-roots.txt`, and it holds one root, `.`, the
+      root of the repository, so a `.proto` file imports another by its path from that
+      root.
+    - **The proto of a definition** (answer 1). It is
+      `sdk/def/<name>/v<N>/<name>.proto`, in the package `aiops.def.<name>.v<N>`: a
+      namespace of the definition's own and not of the protocol major, so a new major
+      of the protocol renames no service of a definition. It imports nothing (ADR-063
+      decision 44). It declares one service, named as the Go contribution interface of
+      the definition (`Echoer`, `Stamper`), with one rpc per method of that interface,
+      named as the method. The messages of a method are `<Method>Request` and
+      `<Method>Reply`. The request holds one field per Go parameter after the context,
+      and the reply one field per Go result before the error, numbered from 1 in the
+      order of the Go signature, each named as its Go name in snake case. A result that
+      the Go signature leaves unnamed is the field `result` where it is the one result
+      before the error, and `result_1`, `result_2` and so on, in order, where there are
+      several. So `EchoRequest` holds `msg` 1, `StampRequest` holds `body` 1, and
+      `EchoReply` and `StampReply` each hold `result` 1, all of type `string`. No
+      message is declared for the spec of a `Register` while a `Register` takes only a
+      name and the contribution (`08:680`).
+    - **The generated files and the diagnostics** (answer 1). The generated Go of a
+      definition, under `sdk/remote/def/<name>/v<N>` (ADR-063 decision 44), is the Go
+      package `<name>`. A generated file is named `*.pb.go` where `protoc-gen-go` writes
+      it and `zz_*.go` where the adapter generator writes it. The entries of
+      `Hello.diagnostics` (decision 2) are `sdk`, the module path of the sender's SDK;
+      `sdkVersion`, the version of that module as the build information of the binary
+      records it; and `release`, the release of the kernel, which a plugin sends empty.
+    - **The entry of `sdk/remotehost`** (answer 4). The `main` of a remote Go plugin,
+      which the remote Go form of the template writes in group 3, calls
+      `remotehost.Serve(ctx, plugin, manifest []byte, adapters ...remote.Adapter) error`.
+      `plugin` is the plugin's value, `manifest` the bytes of the `plugin.yaml` that the
+      program was built with, whose digest `Identify` carries (decision 11), and
+      `adapters` the generated adapter of each registry that the plugin contributes to.
+      `remote.Adapter` is the adapter contract of the root package of the module
+      `sdk/remote`. `Serve` reads `AIOPS_REMOTE_LISTEN` and `AIOPS_REMOTE_CREDENTIALS`
+      and listens in one of the two forms of decision 23.
+      - Each generated adapter carries its `name@major.minor`, and `Serve` sends those
+        of the adapters it is given in `Identify.definitions` (decision 6).
+      - The `main` passes the version that `Identify.version` carries. The signature
+        names no parameter for it beside `plugin`, whose type the answer does not give,
+        and the `kernel.Plugin` that the question proposed holds no version. How the
+        version reaches `Serve` goes back to the owner before the commit that fixes the
+        signature of `Serve` (ADR-063 decision 33).
+      - Whether the plugin has a hand-off (decision 31) is read from the volatile marks
+        of `configSchema` in the manifest bytes, by a small reader in `sdk/remotehost`
+        that uses no YAML module. Manifest bytes that the reader cannot read make
+        `Serve` refuse at start.
+    - **The registry of a `contrib` definition inside a plugin process** (answer 11).
+      There the plugin half of the generated adapter provides the registry key of its
+      definition (ADR-063 decision 8). `Register` crosses as a session `Register` of
+      the activation (decision 8), and `sdk/remotehost` sends `Unregister` when the
+      effect is disposed. A dispatch method, `Echo` of `echoers` and `Stamp` of
+      `stampers`, makes no call and returns a fixed error with the text `not offered to
+      a remote plugin`. `Inventory` lists the names that this activation registered. So
+      one `Plugin` value registers in the same way in both runtimes (`07:1198`), reads
+      its own registrations, and never meets an inactive state that did not happen.
+    - **The kernel of a plugin process** (answer 12). `sdk/remotehost` builds one
+      kernel root per process with `kernel.New` and runs one fiber per activation on it
+      (decision 9; ADR-063 decision 8). It passes fixed values equal to the release's
+      limits for the kernel process: a load, a drain and a dispose deadline of 10 s each
+      (`dist/limits.yaml`), and the numbers that the file leaves to the launcher's
+      defaults (`boot/limits.go:54`), `ArchiveLimit` 256, `EventWindow` 1,024,
+      `ObserverQueue` 65,536, `OwnerInbox` 256 and `TerminalLimit` 256. The plugin's
+      `Apply` then has in its own process the load deadline that it has in the kernel
+      process (decision 16). Its log handler writes to the standard error stream.
+    - **The grammar of the plugin id** (answer 15). The bound of decision 19 on
+      `Identify.plugin`, the grammar of the manifest reader (ADR-048 decisions 4 and
+      29), is checked with a validator that the caller of the kernel side passes it: the
+      proxy, or the check runner, builds it on the manifest reader of `boot`. The
+      module `sdk/remote` holds no copy of the grammar. An id that the validator refuses
+      gets `Bye` with `bound`, and the proxy fails, as decision 19 has it.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
