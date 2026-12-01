@@ -196,18 +196,18 @@ func start(t testing.TB, h *host, getenv func(string) string) *started {
 }
 
 // dial connects to the host as the kernel does, with creds, or in plaintext when creds
-// is nil.
-func (s *started) dial(t testing.TB, creds credentials.TransportCredentials) *grpc.ClientConn {
+// is nil, and with opts.
+func (s *started) dial(t testing.TB, creds credentials.TransportCredentials, opts ...grpc.DialOption) *grpc.ClientConn {
 	t.Helper()
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
 	network, addr := s.addr.Network(), s.addr.String()
-	cc, err := grpc.NewClient("passthrough:///host", grpc.WithTransportCredentials(creds),
+	cc, err := grpc.NewClient("passthrough:///host", append([]grpc.DialOption{grpc.WithTransportCredentials(creds),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		}),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64<<20), grpc.MaxCallSendMsgSize(64<<20)))
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64<<20), grpc.MaxCallSendMsgSize(64<<20))}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
