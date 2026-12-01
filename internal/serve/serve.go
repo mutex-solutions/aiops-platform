@@ -53,8 +53,9 @@ type Distribution struct {
 	Limits   boot.Limits
 	Shipped  fs.FS
 	// Kernel is boot.RunOptions.Kernel with the runtime directory of the home: a seam
-	// of the test binary. Nil in a release binary.
-	Kernel func(root *kernel.Root, runDir string)
+	// of the test binary, which returns the stop of what it starts. Nil in a release
+	// binary.
+	Kernel func(root *kernel.Root, runDir string) (stop func())
 }
 
 // Env is everything Run takes from the process.

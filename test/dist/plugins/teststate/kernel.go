@@ -30,8 +30,9 @@ type Fiber struct {
 
 // RecordKernel is the test binary's boot.RunOptions.Kernel: it starts a goroutine of
 // the process, outside the tree, that reads root.Inspect every 10ms and writes the
-// fibers to runDir/KernelFile when they change, until the kernel refuses the read.
-func RecordKernel(root *kernel.Root, runDir string) {
+// fibers to runDir/KernelFile when they change, until the kernel refuses the read. The
+// stop that it returns does nothing yet.
+func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 	go func() {
 		var last []byte
 		tick := time.NewTicker(10 * time.Millisecond)
@@ -53,6 +54,7 @@ func RecordKernel(root *kernel.Root, runDir string) {
 			}
 		}
 	}()
+	return func() {}
 }
 
 // TreeProblems compares the rows the loader says are mounted with the kernel's fibers:

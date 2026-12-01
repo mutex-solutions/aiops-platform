@@ -22,6 +22,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/dist"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -416,7 +417,7 @@ func TestRunPassesTheKernelSeamWithTheRunDir(t *testing.T) {
 		t.Fatalf("exit %d, seam set %v: %s", code, seam != nil, stderr.String())
 	}
 	d, gotDir := distribution(t), ""
-	d.Kernel = func(_ *kernel.Root, dir string) { gotDir = dir }
+	d.Kernel = func(_ *kernel.Root, dir string) func() { gotDir = dir; return func() {} }
 	if code := Run(context.Background(), "aiops", e, d); code != boot.ExitOK || seam == nil {
 		t.Fatalf("exit %d, seam set %v: %s", code, seam != nil, stderr.String())
 	}
@@ -424,6 +425,23 @@ func TestRunPassesTheKernelSeamWithTheRunDir(t *testing.T) {
 	if gotDir != filepath.Join(h, "run") {
 		t.Errorf("run dir = %q", gotDir)
 	}
+}
+
+// The stop that the distribution's Kernel seam returns runs once boot has returned and
+// before Run returns, so that what the seam started writes nothing under the home after
+// Run: a test that runs the launcher in its own process removes the home then.
+func TestRunStopsTheKernelSeamBeforeItReturns(t *testing.T) {
+	h := home(t, "[]")
+	var returned, stopped bool
+	stubBoot(t, func(_ context.Context, o boot.RunOptions) int { o.Kernel(nil); returned = true; return boot.ExitOK })
+	d := distribution(t)
+	d.Kernel = func(*kernel.Root, string) func() { return func() { stopped = returned } }
+	expectfail.Run(t, "Run drops the stop that the Kernel seam returns", func(t testing.TB) {
+		e, stderr, _ := env("--profile", "p", "--home", h)
+		if code := Run(context.Background(), "aiops", e, d); code != boot.ExitOK || !stopped {
+			t.Fatalf("exit %d, the seam stopped after boot returned: %v: %s", code, stopped, stderr.String())
+		}
+	})
 }
 
 // staleStatus leaves what a process killed while ready leaves in the home.
