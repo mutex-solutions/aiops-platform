@@ -61,8 +61,9 @@ type session struct {
 	pending map[uint64]chan *remotev0.Result // the frames that wait for a Result, by id
 	done    chan struct{}                    // closed when the reader has ended
 
-	open *remotev0.ActivationId // the activation of Open, nil before it
-	act  *activation            // the activation of Activate, nil before it
+	open      *remotev0.ActivationId // the activation of Open, nil before it
+	act       *activation            // the activation of Activate, nil before it and after its dispose
+	activated bool                   // set by the Activate that mounts act; its dispose leaves it set
 }
 
 // serve runs the session until the kernel ends it, says Bye or the connection is lost.
@@ -142,9 +143,11 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 // adapter lives in a realm of the activation's own, where the adapter's fiber provides
 // it for this activation and the plugin's fiber resolves it, so that two activations of
 // one process, as a reconnect that overlaps the session it replaces, never share one.
+// A session has one activation (ADR-041 decision 5), so an Activate after the Deactivate
+// of the first is a second Activate.
 func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	id, ok := idOf(m.GetActivation())
-	if ss.open == nil || ss.act != nil || !ok || !sameID(m.GetActivation(), ss.open) {
+	if ss.open == nil || ss.activated || !ok || !sameID(m.GetActivation(), ss.open) {
 		return protocol("an Activate before Open, after an Activate, or of another activation than Open's")
 	}
 	var raw any
@@ -156,7 +159,7 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	h.mu.Lock()
 	h.acts[id] = a
 	h.mu.Unlock()
-	ss.act = a
+	ss.act, ss.activated = a, true
 	realm := h.root.Context()
 	for _, ad := range h.adapters {
 		realm = realm.Isolate(ad.Key(), kernel.NewLabel(ad.Definition()))
