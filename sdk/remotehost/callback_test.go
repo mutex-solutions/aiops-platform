@@ -13,6 +13,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -121,4 +122,76 @@ func TestCallbacks(t *testing.T) {
 		}
 		k.ping()
 	})
+}
+
+// boundMarks are the cases of TestFramesAtTheBound that fail until the size of a frame is
+// measured with the id that it is sent with.
+var boundMarks = expectfail.Set{
+	"a callback":     "the frame of a callback is measured before its id is set, and sent over the bound",
+	"a registration": "the frame of a registration is measured before its id is set, and sent over the bound",
+}
+
+// A Register and a Callback whose frame is at the bound of 4 MiB before its id is set
+// are over it with the id that they are sent with: each is refused with bound and not
+// sent, and the session stays (ADR-041 decision 19, its note of 2026-12-01: sdk/remotehost
+// sends no Register and no Callback over the bound).
+func TestFramesAtTheBound(t *testing.T) {
+	// fill is the length n for which the frame that frame(n) returns, with no id, is at
+	// the bound as encoded.
+	fill := func(t testing.TB, frame func(n int) *remotev0.PluginFrame) int {
+		n := remote.MessageBytes
+		for range 4 {
+			n += remote.MessageBytes - proto.Size(frame(n))
+		}
+		if proto.Size(frame(n)) != remote.MessageBytes {
+			t.Fatalf("no frame of %d bytes", remote.MessageBytes)
+		}
+		return n
+	}
+	bound := func(err error) bool {
+		var e *remote.Error
+		return errors.As(err, &e) && e.Code == codes.ResourceExhausted && e.Reason == remote.ReasonBound
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(t testing.TB)
+	}{
+		{"a callback", func(t testing.TB) {
+			n := fill(t, func(n int) *remotev0.PluginFrame {
+				return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Activation: actID, Definition: "test@0.1", Method: "Echo",
+					Payload: make([]byte, n), TimeoutMs: 3000}}}
+			})
+			u := &user{}
+			k := openSession(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+			k.activateUser(`{"register":[],"listen":[]}`, ok)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := <-u.echo(ctx, make([]byte, n)); !bound(err) {
+				t.Errorf("a callback whose frame is 4 MiB before its id returns %v, want bound", err)
+			}
+			k.ping()
+		}},
+		{"a registration", func(t testing.TB) {
+			n := fill(t, func(n int) *remotev0.PluginFrame {
+				return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Register{Register: &remotev0.Register{Activation: actID, EffectId: 1, Definition: "test@0.1",
+					Kind: &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: "big", Spec: make([]byte, n)}}}}}
+			})
+			registered := make(chan error, 1)
+			p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(testKey)},
+				Apply: func(c *kernel.Context, _ any) error {
+					registered <- testKey.Of(c).s.Register(c, remote.Registration{Definition: "test@0.1", Name: "big", Spec: make([]byte, n)}, func(s string) string { return s })
+					return nil
+				}})
+			k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+			if regs := k.activateUser(`{}`, ok); len(regs) != 0 {
+				t.Errorf("a registration whose frame is 4 MiB before its id sent %d frames", len(regs))
+			}
+			if err := <-registered; !bound(err) {
+				t.Errorf("a registration whose frame is 4 MiB before its id returns %v, want bound", err)
+			}
+			k.ping()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { boundMarks.Run(t, tc.name, tc.run) })
+	}
 }
