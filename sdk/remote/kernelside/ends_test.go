@@ -22,6 +22,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -144,6 +145,25 @@ func silent(activated bool) *plugin {
 
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
+
+// endsMarks are the cases of TestEnds that fail until a step that waits returns the broken
+// rule that ended its session, within its own deadline.
+var endsMarks = expectfail.Set{
+	"a broken rule during the handshake": "the handshake reports success, or its bound, for a session that a broken rule ended, and waits Timings.Pong for the plugin",
+	"a broken rule during Activate":      "Activate returns nil, or the load deadline, for a session that a broken rule ended, and waits Timings.Pong for the plugin",
+	"a broken rule during UpdateConfig":  "UpdateConfig returns nil, or a lost session, for a session that a broken rule ended, and waits Timings.Pong for the plugin",
+}
+
+// unasked is an Activated that answers no request of the kernel.
+func unasked(o *remotev0.Open) *remotev0.PluginFrame {
+	return &remotev0.PluginFrame{Id: 2, Re: 99, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
+}
+
+// hold keeps the plugin's side of the session open until the kernel cancels it.
+func hold(s session) error {
+	<-s.Context().Done()
+	return nil
+}
 
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
 // 19, 52, 61 and 65, and the readings of the addition of 2026-12-01 under decision 35):
@@ -513,7 +533,115 @@ func TestEnds(t *testing.T) {
 				mu.Unlock()
 			}
 		}},
+		// A broken rule that the reader finds while a step waits ends the session with
+		// protocol, and that is what the step returns, whatever the plugin sends after it:
+		// the proxy fails (decision 18). The step waits for the plugin to end its side no
+		// longer than its own deadline: the handshake bound, the load deadline, and 2 s
+		// more for UpdateConfig, not Timings.Pong (readings 2 to 4 of the addition of
+		// 2026-12-01 under decision 35).
+		{"a broken rule during the handshake", func(t testing.TB) {
+			for _, tc := range []struct {
+				what    string
+				session func(session) error
+			}{
+				{"an Activated after Identify while the verdict runs", script(identify(), func(s session, o *remotev0.Open) error {
+					if err := s.Send(unasked(o)); err != nil {
+						return err
+					}
+					return drain(s, nil)
+				})},
+				{"an Activated in place of Identify", func(s session) error {
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					if err := s.Send(unasked(f.GetOpen())); err != nil {
+						return err
+					}
+					return hold(s)
+				}},
+			} {
+				c := over(t, &plugin{session: tc.session}, Timings{Handshake: 300 * time.Millisecond})
+				p := row(nil)
+				p.Verdict = func(context.Context, Identity) error { time.Sleep(100 * time.Millisecond); return nil }
+				start := time.Now()
+				err := c.Handshake(timeout(t, 5*time.Second), p)
+				if took := time.Since(start); !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || took > 1500*time.Millisecond {
+					t.Errorf("%s: %v after %v; want protocol within the bound of 300ms", tc.what, err, took)
+				}
+			}
+		}},
+		{"a broken rule during Activate", func(t testing.TB) {
+			for _, tc := range []struct {
+				what      string
+				activated bool
+			}{{"a repeated effect id, then Activated", true}, {"a repeated effect id, and no Activated", false}} {
+				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					for range 2 {
+						if err := s.Send(register(o.Activation, 1)); err != nil {
+							return err
+						}
+					}
+					if !tc.activated {
+						return hold(s)
+					}
+					if err := s.Send(&remotev0.PluginFrame{Id: 2, Re: f.Id, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}); err != nil {
+						return err
+					}
+					return drain(s, nil)
+				})}, Timings{})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				err := c.Activate(timeout(t, 500*time.Millisecond), "g1", []byte(`{}`))
+				if took := time.Since(start); !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || took > 1500*time.Millisecond {
+					t.Errorf("%s: %v after %v; want protocol within the load deadline of 500ms", tc.what, err, took)
+				}
+			}
+		}},
+		{"a broken rule during UpdateConfig", func(t testing.TB) {
+			for _, tc := range []struct {
+				what    string
+				answers bool
+			}{{"a Deactivated whose re is 999, then ConfigUpdated", true}, {"a Deactivated whose re is 999, and no ConfigUpdated", false}} {
+				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					if err := s.Send(&remotev0.PluginFrame{Id: 3, Re: 999, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: o.Activation}}}); err != nil {
+						return err
+					}
+					if !tc.answers {
+						return hold(s)
+					}
+					if err := s.Send(&remotev0.PluginFrame{Id: 4, Re: f.Id, Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{Activation: o.Activation, Status: ok0}}}); err != nil {
+						return err
+					}
+					return drain(s, nil)
+				})}, Timings{UpdateConfig: 300 * time.Millisecond})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				err := c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
+				if took := time.Since(start); !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || errors.Is(err, ErrLost) || took > 1500*time.Millisecond {
+					t.Errorf("%s: %v after %v; want protocol, not a lost session, within 300ms more", tc.what, err, took)
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
