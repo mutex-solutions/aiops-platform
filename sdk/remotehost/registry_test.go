@@ -18,6 +18,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // testKey is the key of the definition of the tests in a plugin process, which the
@@ -294,6 +295,67 @@ func TestRegistrations(t *testing.T) {
 		}
 		if _, md, err := k.call(actID, 1, "x"); !inactive(err, md) {
 			t.Errorf("a call after Deactivate: %v, %v, want inactive", err, md)
+		}
+	})
+}
+
+// The effect ids of an activation reach the wire in order (ADR-041 decision 8, its note
+// of 2026-12-01, and the addition of that date under decision 35): registrations that
+// tracked work makes at the same time each send a Register whose effect_id is greater
+// than that of every Register before it on the wire. The plugin holds the activation
+// while its workers start, so that their registrations queue behind it and take their
+// turns one after another once it lets go, which is when a Register that has taken its
+// id can be overtaken before it is sent.
+func TestRegistrationsInTheOrderOfTheirIDs(t *testing.T) {
+	expectfail.Run(t, "sdk/remotehost takes the effect id of a Register under the lock of the activation and sends the Register later, under the lock of the stream", func(t testing.TB) {
+		const workers, rounds = 16, 16
+		h := &host{version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}}
+		h.plugin = kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(testKey)},
+			Apply: func(c *kernel.Context, _ any) error {
+				reg := testKey.Of(c)
+				a := reg.s.(*activation)
+				for r := range rounds {
+					var started sync.WaitGroup
+					a.mu.Lock()
+					for w := range workers {
+						started.Add(1)
+						name := fmt.Sprintf("r%dw%d", r, w)
+						c.Go(name, func(context.Context) error {
+							started.Done()
+							return reg.Register(c, name, func(s string) string { return s })
+						})
+					}
+					started.Wait()
+					time.Sleep(5 * time.Millisecond)
+					// Let go and take the activation once more at once, so that the workers,
+					// which have waited for more than a millisecond, are then handed it in
+					// turn.
+					a.mu.Unlock()
+					a.mu.Lock()
+					time.Sleep(2 * time.Millisecond)
+					a.mu.Unlock()
+				}
+				return nil
+			}})
+		k := openSession(t, h)
+		k.open()
+		id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Config: []byte(`{}`)}}})
+		var effects []uint64
+		for activated := false; !activated || len(effects) < workers*rounds; {
+			switch f := k.recv(); {
+			case f.GetRegister() != nil:
+				effects = append(effects, f.GetRegister().GetEffectId())
+				k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+			case f.GetActivated() != nil && f.GetRe() == id && f.GetActivated().GetStatus().GetCode() == 0:
+				activated = true
+			default:
+				t.Fatalf("an unexpected frame: %v", f)
+			}
+		}
+		for i := 1; i < len(effects); i++ {
+			if effects[i] <= effects[i-1] {
+				t.Fatalf("the effect ids in the order of the wire: %v, want each greater than the one before it", effects)
+			}
 		}
 	})
 }
