@@ -61,7 +61,9 @@ type Peer struct {
 	// Verdict is the handshake entry of the gate (decision 7), run before any Activate.
 	// A denial gets Bye with gate-check-3. It is inside the handshake bound, which its
 	// ctx carries: a verdict that has not returned when the bound passes fails the
-	// handshake (reading 8 of the addition of 2026-12-01 under decision 35).
+	// handshake (reading 8 of the addition of 2026-12-01 under decision 35). Its panic
+	// is raised again on the goroutine that called Handshake, once the connection is
+	// closed, and logged when it comes after the bound.
 	Verdict func(ctx context.Context, id Identity) error
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
@@ -210,14 +212,37 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	if st, ok := c.checkIdentify(id); !ok {
 		return &st, st.Err()
 	}
-	verdict := make(chan error, 1)
+	// The verdict runs on a goroutine of its own, so that the bound cuts it. Its panic is
+	// raised again on the caller's goroutine, once the connection is closed, so that the
+	// tracked work that runs the proxy recovers it; after the bound it is logged.
+	type outcome struct {
+		err   error
+		panic any
+	}
+	verdict := make(chan outcome)
 	go func() {
-		verdict <- c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions})
+		var v outcome
+		defer func() {
+			v.panic = recover()
+			select {
+			case verdict <- v:
+			case <-ctx.Done():
+				if v.panic != nil {
+					c.p.Log.Error("kernelside: the verdict of the gate panicked after the handshake bound", "plugin", c.p.Plugin,
+						"panic", fmt.Sprint(v.panic), "stack", string(debug.Stack()))
+				}
+			}
+		}()
+		v.err = c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions})
 	}()
 	select {
-	case err := <-verdict:
-		if err != nil {
-			st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: err.Error()}
+	case v := <-verdict:
+		if v.panic != nil {
+			c.Close()
+			panic(v.panic)
+		}
+		if v.err != nil {
+			st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: v.err.Error()}
 			return &st, st.Err()
 		}
 	case <-ctx.Done():

@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -674,14 +673,12 @@ func TestVerdictPanic(t *testing.T) {
 		fmt.Printf("after the bound: %v; logged: %v\n", errors.Is(err, context.DeadlineExceeded), logged)
 		return
 	}
-	expectfail.Run(t, "the verdict runs on a goroutine of the kernel side, whose panic ends the process", func(t testing.TB) {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestVerdictPanic$", "-test.count=1")
-		cmd.Env = append(os.Environ(), child+"=1")
-		out, err := cmd.CombinedOutput()
-		for _, want := range []string{"within the bound: runtime error: index out of range [3] with length 1; closed: true", "after the bound: true; logged: true"} {
-			if err != nil || !strings.Contains(string(out), want) {
-				t.Errorf("a verdict that panics: %v, want %q in\n%s", err, want, out)
-			}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestVerdictPanic$", "-test.count=1")
+	cmd.Env = append(os.Environ(), child+"=1")
+	out, err := cmd.CombinedOutput()
+	for _, want := range []string{"within the bound: runtime error: index out of range [3] with length 1; closed: true", "after the bound: true; logged: true"} {
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("a verdict that panics: %v, want %q in\n%s", err, want, out)
 		}
-	})
+	}
 }
