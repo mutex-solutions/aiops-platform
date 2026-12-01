@@ -23,6 +23,7 @@ import (
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // rows are the rows of the table of ADR-041 decision 10, each as the error that its
@@ -152,10 +153,11 @@ func (k *scripted) stampVia(effect uint64, body string) (string, metadata.MD, er
 // one whose registration was disposed. A call of the service of a definition reaches the
 // registration of that definition that it names and answers as the contribution does
 // in process. Each row of the table of decision 10 crosses through sdk/remotehost both
-// ways: returned by a contribution, with its code and its reason, its own error as
-// UNKNOWN with its text and a panic as INTERNAL with the panic in the log, and the
-// session stays; and answered by the kernel to a Register, read by the plugin as the Go
-// value of its row.
+// ways: returned by a contribution on a call whose context is live, as UNKNOWN with its
+// text, the contribution's own error, so that none crosses as a refusal of the proxy or
+// of the host (ADR-063 decision 30, note of 2026-12-01), and a panic as INTERNAL with the
+// panic in the log, and the session stays; and answered by the kernel to a Register,
+// read by the plugin as the Go value of its row.
 func TestGeneratedAdapters(t *testing.T) {
 	newHost := func(u *contributor) *host {
 		return &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{remoteechoers.Adapter, remotestampers.Adapter}}
@@ -276,7 +278,7 @@ func TestGeneratedAdapters(t *testing.T) {
 		t.Parallel()
 		k := openSession(t, newHost(&contributor{}))
 		k.activateUser(config, ok)
-		check := func(in string, code codes.Code, reason, text string) {
+		check := func(t testing.TB, in string, code codes.Code, reason, text string) {
 			t.Helper()
 			for effect, call := range map[uint64]func(uint64, string) (string, metadata.MD, error){1: k.echoVia, 3: k.stampVia} {
 				_, md, err := call(effect, in)
@@ -285,10 +287,12 @@ func TestGeneratedAdapters(t *testing.T) {
 				}
 			}
 		}
-		for _, r := range rows {
-			check(r.name, r.code, r.reason, remote.StatusOf(r.err).Message)
-		}
-		check("panic", codes.Internal, "", "the contribution panicked")
+		expectfail.Run(t, "the generated handler returns the error of a contribution as it is, so it crosses with the code of its row (ADR-041 decision 10)", func(t testing.TB) {
+			for _, r := range rows {
+				check(t, r.name, codes.Unknown, "", r.err.Error())
+			}
+		})
+		check(t, "panic", codes.Internal, "", "the contribution panicked")
 		if n := count(k.s.log.String(), "a call panicked", "the contribution panics", "adapters_test.go"); n != 2 {
 			t.Errorf("%d log lines of a panic with its stack, want 2:\n%s", n, k.s.log.String())
 		}
