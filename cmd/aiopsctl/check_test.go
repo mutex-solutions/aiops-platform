@@ -16,7 +16,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -154,12 +153,18 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	})
 }
 
-// checkEach runs check on each plugin directory of dirs, each as a subtest of its own,
-// in parallel.
+// checkEach runs check on each plugin directory of dirs, each as a subtest of its own:
+// in parallel, but the check of plugins/reload-socket, which runs alone. Its step 4
+// runs the tests of the row, whose TestMain creates and removes testdata/run in the
+// tree (ADR-062 decision 18), while step 7 of every other check zips the module of the
+// repository. A subtest that is not parallel runs while the function of its parent
+// test runs, before any parallel subtest begins, and that function waits for its end.
 func checkEach(t *testing.T, dirs []string, check func(t *testing.T, dir string)) {
 	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
-			t.Parallel()
+			if dir != "plugins/reload-socket" {
+				t.Parallel()
+			}
 			check(t, dir)
 		})
 	}
@@ -184,11 +189,9 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 		})
 		inParent.Store(false)
 	})
-	expectfail.Run(t, "every check runs in parallel, the check of plugins/reload-socket among them", func(t testing.TB) {
-		if !alone {
-			t.Error("the check of plugins/reload-socket runs beside the others, whose step 7 zips the tree that its tests write")
-		}
-	})
+	if !alone {
+		t.Error("the check of plugins/reload-socket runs beside the others, whose step 7 zips the tree that its tests write")
+	}
 }
 
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
