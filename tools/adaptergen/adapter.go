@@ -237,8 +237,8 @@ func method(name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto
 		switch {
 		case !isType(res.typ, "", "string"):
 			return r, fmt.Errorf("the method %s returns a type outside the toys' set, a string", name)
-		case slices.Contains(reserved, res.name):
-			return r, fmt.Errorf("the method %s names a result %s, a name that the adapter writes", name, res.name)
+		case slices.Contains(reserved, field):
+			return r, fmt.Errorf("the method %s names a result %s, whose field %s is a name that the adapter writes", name, res.name, field)
 		case res.name == "" && len(results) == 2:
 			field = "result"
 		case res.name == "":
@@ -469,7 +469,13 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 		}
 		p("\nfunc (s server) %s(ctx context.Context, in *%sRequest) (*%sReply, error) {", r.name, r.name, r.name)
 		p("t, err := s.target(ctx, Definition)\nif err != nil {\nreturn nil, err\n}")
-		p("%s := t.(def.%s).%s(%s)", strings.Join(append(slices.Clone(r.results), "err"), ", "), svc, r.name, strings.Join(append([]string{"ctx"}, getters...), ", "))
+		// The results are declared under the names of their fields, which method holds apart
+		// from the names of the handler; a method that returns an error alone assigns err.
+		assign := ":="
+		if len(r.results) == 0 {
+			assign = "="
+		}
+		p("%s %s t.(def.%s).%s(%s)", strings.Join(append(slices.Clone(r.results), "err"), ", "), assign, svc, r.name, strings.Join(append([]string{"ctx"}, getters...), ", "))
 		p("if err != nil {\nreturn nil, remote.ContributionStatus(ctx, err).Err()\n}")
 		p("return &%sReply{%s}, nil\n}", r.name, strings.Join(sets, ", "))
 	}
