@@ -14,6 +14,7 @@ require (
 	github.com/mutex-solutions/aiops-platform/sdk v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/remote v0.0.0
+	github.com/mutex-solutions/aiops-platform/sdk/testkit v0.0.0
 	google.golang.org/grpc v1.82.1
 	google.golang.org/protobuf v1.36.11
 )
@@ -32,4 +33,5 @@ replace (
 	github.com/mutex-solutions/aiops-platform/sdk => ../
 	github.com/mutex-solutions/aiops-platform/sdk/kernel => ../kernel
 	github.com/mutex-solutions/aiops-platform/sdk/remote => ../remote
+	github.com/mutex-solutions/aiops-platform/sdk/testkit => ../testkit
 )
