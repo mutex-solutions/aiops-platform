@@ -15,6 +15,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo is the full name of a call of a definition's service.
@@ -31,6 +32,14 @@ func serving(calls *atomic.Int32, answer func(md metadata.MD, in *remotev0.Resul
 		md, _ := metadata.FromIncomingContext(s.Context())
 		return answer(md, in, s)
 	}}
+}
+
+// callMarks are the cases of TestCall that fail until a call that the end of the session
+// cuts is UNAVAILABLE.
+var callMarks = expectfail.Set{
+	"a call in flight when the session is lost":   "the kernel side closes its connection, which cancels the call, and Invoke returns CANCELLED",
+	"a call in flight when the session is closed": "the kernel side closes its connection, which cancels the call, and Invoke returns CANCELLED",
+	"a call once the session has ended":           "Invoke makes the call until the connection of a session that has ended is closed",
 }
 
 // A call of a definition's service on the kernel side: the one call path of every
@@ -146,6 +155,71 @@ func TestCall(t *testing.T) {
 				t.Errorf("a reply over 4 MiB: %#v, %d calls made, the session %v; want bound and the session kept", err, calls.Load(), c.Err())
 			}
 		}},
+		// A call in flight when the session ends, lost, closed or ended by a broken rule, is
+		// UNAVAILABLE, the error that a dispatcher's breaker counts, and not CANCELLED,
+		// which is the caller's context alone; so is a call made once the session has ended,
+		// with no RPC, while the kernel side waits for the plugin to end its side
+		// (decision 10).
+		{"a call in flight when the session is lost", func(t testing.TB) {
+			var calls atomic.Int32
+			c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+				<-s.Context().Done()
+				return s.Context().Err()
+			}), Timings{Ping: 100 * time.Millisecond, Pong: 200 * time.Millisecond})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+			if !isStatus(err, codes.Unavailable, "") || errors.Is(err, context.Canceled) || !errors.Is(c.Err(), ErrLost) {
+				t.Errorf("a call in flight across a missing Pong: %#v, the session %v; want UNAVAILABLE and the session lost", err, c.Err())
+			}
+		}},
+		{"a call in flight when the session is closed", func(t testing.TB) {
+			var calls atomic.Int32
+			read := make(chan struct{}, 1)
+			c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+				read <- struct{}{}
+				<-s.Context().Done()
+				return s.Context().Err()
+			}), Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result)) }()
+			next(t, read)
+			c.Close()
+			if err := next(t, done); !isStatus(err, codes.Unavailable, "") || errors.Is(err, context.Canceled) {
+				t.Errorf("a call in flight when the session is closed: %#v, want UNAVAILABLE", err)
+			}
+		}},
+		{"a call once the session has ended", func(t testing.TB) {
+			var calls atomic.Int32
+			p := serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+				return s.SendMsg(&remotev0.Result{})
+			})
+			breaks := make(chan struct{})
+			p.session = script(identify(), func(s session, o *remotev0.Open) error {
+				<-breaks
+				if err := s.Send(unasked(o)); err != nil {
+					return err
+				}
+				return hold(s)
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			close(breaks)
+			for end := time.Now().Add(2 * time.Second); c.Err() == nil && time.Now().Before(end); time.Sleep(time.Millisecond) {
+			}
+			if !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) || ended(c, 0) {
+				t.Fatalf("the session %v, ended: %v; want it ended with protocol, its connection not yet closed", c.Err(), ended(c, 0))
+			}
+			if err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result)); !isStatus(err, codes.Unavailable, "") || calls.Load() != 0 {
+				t.Errorf("a call once the session has ended: %#v, %d calls made; want UNAVAILABLE and none", err, calls.Load())
+			}
+		}},
 		// After the session has ended a call is UNAVAILABLE, with no RPC (decision 10).
 		{"a call after the session", func(t testing.TB) {
 			var calls atomic.Int32
@@ -161,6 +235,6 @@ func TestCall(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { callMarks.Run(t, tc.name, tc.run) })
 	}
 }
