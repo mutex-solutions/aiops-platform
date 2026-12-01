@@ -284,6 +284,7 @@ func (r *run) main(ctx context.Context) (code int) {
 
 func newRun(o RunOptions) *run {
 	r := &run{o: o, exits: make(chan launch.ExitRequest, 1), leakPing: make(chan struct{}, 1), moved: make(chan struct{}, 1)}
+	r.failed.Store(&sync.Map{})
 	r.out, r.errw = &syncWriter{w: o.Stdout}, &syncWriter{w: o.Stderr}
 	r.pub = &publisher{fn: o.Publish, st: ProcessStatus{Phase: PhaseStarting, Profile: o.Profile}}
 	return r
@@ -305,6 +306,7 @@ type run struct {
 	leakWhy  atomic.Pointer[string] // the first leak the observer saw, as a line for the log
 	moved    chan struct{}          // pinged at each change of state, for waitUnloads
 	reader   atomic.Pointer[reader]
+	failed   atomic.Pointer[sync.Map] // the fibers boot's observer saw FAILED, by id, while boot runs; nil after
 	onEvent  func(kernel.LedgerEvent) // a seam of the tests: runs first in boot's observer
 }
 
@@ -469,6 +471,7 @@ func (r *run) run(ctx context.Context) int {
 	// The audit reads the tree whatever happens to ctx meanwhile: the run loop sees its end.
 	// The status carries what it read, whatever the audit finds.
 	v := r.publishRows(context.WithoutCancel(ctx), a.Graph)
+	r.failed.Store(nil)
 	errs, wls := AuditRequired(a.Graph, a.Required, v)
 	for _, w := range wls {
 		fmt.Fprintf(r.errw, "warning: %s\n", w)
@@ -639,6 +642,9 @@ func (r *run) watch() error {
 		}
 		switch {
 		case e.Kind == "state":
+			if m := r.failed.Load(); m != nil && e.State == kernel.Failed {
+				m.Store(e.Fiber, true)
+			}
 			ping(r.moved)
 		case e.Kind == "deadline" && (e.Label == "dispose" || e.Label == "drain"):
 			r.leak(fmt.Sprintf("fiber %d %s passed its %s deadline", e.Fiber, e.Plugin, e.Label))
@@ -718,8 +724,24 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 	}
 	if rd := r.reader.Load(); rd != nil {
 		g, _ := rd.rd.Committed(composition.ScopeProcess)
+		// While boot runs a row that failed reads FAILED until it is ACTIVE, whatever
+		// retry restart-policy has begun since, so the audit does not depend on when it
+		// reads (failure matrix, "Required at boot"). The FAILED of a row read here came
+		// before the read, so boot's observer has it once every observer was handed the
+		// events accepted so far.
+		failed := r.failed.Load()
+		if failed != nil {
+			actx, cancel := r.bound(ctx, r.o.Limits.DrainDeadline+r.o.Limits.DisposeDeadline)
+			_ = r.root.AwaitObservers(actx) // an overflow or the bound leaves what boot's observer saw
+			cancel()
+		}
 		for _, row := range g.Rows {
 			v.Rows[row.ID] = State(row.State)
+			if failed != nil && row.State != kernel.Active {
+				if _, ok := failed.Load(row.Fiber); ok {
+					v.Rows[row.ID] = StateFailed
+				}
+			}
 		}
 	}
 	return v

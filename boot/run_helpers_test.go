@@ -94,6 +94,7 @@ type toyReader struct {
 func (r toyReader) Committed(s composition.Scope) (composition.Generation, bool) {
 	g := composition.Generation{Scope: s}
 	for _, row := range r.rows {
+		row.Fiber = r.fibers[row.ID].ID()
 		row.State, _ = r.fibers[row.ID].State(context.Background())
 		g.Rows = append(g.Rows, row)
 	}
