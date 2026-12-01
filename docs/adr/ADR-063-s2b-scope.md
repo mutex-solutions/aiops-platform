@@ -893,6 +893,17 @@ gaps:
       set reports a required row that failed its load as FAILED even when
       `restart-policy` has started a retry, as the row "Required at boot" of the
       failure matrix already expects.
+    - Edits of the records on the branch `s2b/integration` land before group 1 merges
+      as well. In the working record `docs/design/s2b-report.md`, point (k) of §4, the
+      case `slow-apply.required` of `TestFaultRows`, is withdrawn, since the fix of
+      boot above settles it and no answer of the owner is due; §5 keeps the failures
+      of that case among its runs. §5 also records the one failure of
+      `TestGraphLockScopeQueuedCancellationAndHeldCleanupAreReal` of
+      `test/spike/s0/concurrency`, a test older than group 1 and outside its code; if
+      it fails again, a finding opens with a reproduction, as the rule above has it.
+      Item 1 of section 10.1 of the licence record, which still says that the fact is
+      put before the owner in 10.5 (d), gains a dated note that 10.5 (d) was answered
+      on 2026-11-30 (answer 18 of the owner answers of 2026-11-30 on group 1).
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3

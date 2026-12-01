@@ -389,6 +389,15 @@ list against the code and the texts at `bbfd839` shows these facts:
    and it is open. Note of 2026-11-28, with the owner's second answers of that date
    (decision 63): the owner answered Q24 with (a). The field leaves, by the owner's
    word, and the question is closed.
+
+   Note of 2026-12-01, the owner answers of 2026-12-01 on group 1 (the addition of that
+   date under decision 35, its bullet on the effect ids of an activation): the
+   `effect_id` of the rows `Register` of both tables increases within an activation, so
+   each `Register` carries an id greater than that of every `Register` before it in the
+   same activation. The kernel side keeps only the highest id that the activation has
+   sent. A `Register` with an id at or below it, a repeated id included, is a broken
+   rule of the protocol: the kernel sends `Bye` with `protocol` and the proxy fails
+   (decision 18).
 9. **Activation on the wire.** An activation is ACTIVE on the wire from the kernel's
    `Activate` to its `Deactivate` or to the end of the session, whichever is first.
    - The plugin-side host runs one fiber per activation with that activation's config
@@ -1363,16 +1372,21 @@ list against the code and the texts at `bbfd839` shows these facts:
     answers that this ADR holds: Q28, Q29, the listener of a Go plugin, the effect ids
     of an activation, the eleven readings of the protocol, the frame over 4 MiB, which
     also has a note of this date at decision 19, and the names of the oneof groups. It
-    adds to decision 8 the rule that `effect_id` increases within an activation, and
-    otherwise adds names, values and readings where decisions 1 to 34 are silent; it
-    changes no line that they write. The other answers are recorded where each is named:
-    the test definition by a note at ADR-063 decision 30; the listener also by notes at
-    ADR-063 decision 8 and at `07:1202`; the importers of the remote modules by a note
-    at ADR-054 decision 57, with notes at `07:32` and `07:36`; and the case of ADR-054
-    decision 44 that passes on its base by a note at that decision. Code of group 1
-    that an answer changes is changed on the group 1 line, each change with a case that
-    fails on its base, before group 1 merges (ADR-063 decisions 1, 29 and 30); the note
-    of this date at ADR-063 decision 30 lists it.
+    adds to decision 8 the rule that `effect_id` increases within an activation, which
+    a note of this date at decision 8 also states. It qualifies one line that decision
+    19 writes, the second row of its table, by which the receiver ends the session with
+    `bound`: by the owner's answer, the note of this date at decision 19, a receiver
+    whose transport refuses the frame ends with `RESOURCE_EXHAUSTED` and no reason, and
+    the peer gets no `Bye`. Otherwise it adds names, values and readings where decisions 1 to 34 are silent or
+    leave a choice (reading 3), and it changes no other line that they write. The other
+    answers are recorded where each is named: the test definition by a note at ADR-063
+    decision 30; the listener also by notes at ADR-063 decision 8 and at `07:1198`; the
+    importers of the remote modules by a note at ADR-054 decision 57, with notes at
+    `07:32` and `07:36`; and the case of ADR-054 decision 44 that passes on its base by
+    a note at that decision. Code of group 1 that an answer changes is changed on the
+    group 1 line, each change with a case that fails on its base, before group 1 merges
+    (ADR-063 decisions 1, 29 and 30); the note of this date at ADR-063 decision 30
+    lists it, with the edits of the records that group 1 owes.
     - **The version that `Serve` sends** (Q28 (a)). The entry of `sdk/remotehost` is
       `remotehost.Serve(ctx, plugin kernel.Plugin, version string, manifest []byte,
       adapters ...remote.Adapter) error`. `plugin` is the value that `plugin.Define`
@@ -1425,12 +1439,14 @@ list against the code and the texts at `bbfd839` shows these facts:
         after a failing case of concurrent registrations.
       - `serve()` of the Python SDK, in group 4, follows the same rule, and so does any
         other SDK.
-    - **The readings of the protocol** (decisions 8 to 10, 16 to 19 and 23). Where
-      decisions 1 to 34 are silent, the kernel side and `sdk/remotehost` read them as
-      below, and `serve()` of the Python SDK, the check runner and any other SDK follow
-      the same readings. Readings 1, 2, 5, 6, 9, 10 and 11 hold as built. Reading 7
-      holds as built, by the note of this date at decision 19. Readings 3, 4 and 8 hold
-      as the owner decided them, and each changes code of group 1.
+    - **The readings of the protocol** (decisions 8 to 10, 16 to 19 and 23). The kernel
+      side and `sdk/remotehost` read decisions 1 to 34 as below where they are silent or
+      leave a choice, and `serve()` of the Python SDK, the check runner and any other
+      SDK follow the same readings. Readings 1, 2, 5, 6, 9, 10 and 11 hold as built.
+      Reading 7 is not a reading of silent text: it holds as built by the owner's answer
+      that qualifies the second row of the table of decision 19, the note of this date
+      at that decision. Readings 3, 4 and 8 hold as the owner decided them, and each
+      changes code of group 1.
       1. *The status of a `Bye`.* The kernel ends a session with a `Bye` whose status
          is `DEADLINE_EXCEEDED` when the handshake bound passes; the plugin's own
          status when `Activated` or `ConfigUpdated` carries an error;
@@ -1450,12 +1466,14 @@ list against the code and the texts at `bbfd839` shows these facts:
          `Activate` before `Open`, a second `Activate`, or one with another activation
          id gets an `Activated`; an `UpdateConfig` for an activation that it does not
          hold gets a `ConfigUpdated`; and a `Deactivate` for an activation that it does
-         not hold gets a `Result`, each with `protocol`. The kernel side checks the
-         `re` of each `Activated`, `ConfigUpdated` and `Deactivated`: one whose `re` is
-         not the `id` of the `Activate`, `UpdateConfig` or `Deactivate` that waits for
-         it, or that arrives when none waits, is a broken rule of the protocol, so the
-         kernel sends `Bye` with `protocol` and the proxy fails (decision 18). No
-         answer is held for a later request.
+         not hold gets a `Result`, each with `protocol`. For those last two the row
+         `inactive` of decision 10, a message on an activation that is not ACTIVE on the
+         wire, could also be read; the owner kept `protocol`, as built. The kernel side
+         checks the `re` of each `Activated`, `ConfigUpdated` and `Deactivated`: one
+         whose `re` is not the `id` of the `Activate`, `UpdateConfig` or `Deactivate`
+         that waits for it, or that arrives when none waits, is a broken rule of the
+         protocol, so the kernel sends `Bye` with `protocol` and the proxy fails
+         (decision 18). No answer is held for a later request.
       4. *An `effect_id` used twice.* A `Register` whose `effect_id` the activation
          has already used ends the session: the kernel sends `Bye` with `protocol` and
          the proxy fails (decision 18), as for any id at or below the highest (the
@@ -1499,13 +1517,14 @@ list against the code and the texts at `bbfd839` shows these facts:
       the descriptors and in the generated code of every SDK built from the proto, so
       they are fixed as built and change only by a dated addition, as a field does.
 
-    Made with this addition: the status of this ADR; notes of this date at decision
-    19, at the bullets "The proto of a definition" and "The entry of `sdk/remotehost`"
-    of the addition of 2026-11-30, and under Q28 and Q29; notes of this date at
-    ADR-063 decisions 8 and 30, at ADR-054 decisions 44 and 57, and at `07:32`,
-    `07:36` and `07:1202`. No line of `00` changes. Left: the code that the note at
-    ADR-063 decision 30 lists, on the group 1 line, and the record of these answers in
-    the working record `docs/design/s2b-report.md` and in the package documentation of
+    Made with this addition: the status of this ADR; notes of this date at decisions 8
+    and 19, at the bullets "The proto of a definition" and "The entry of
+    `sdk/remotehost`" of the addition of 2026-11-30, and under Q28 and Q29; notes of
+    this date at ADR-063 decisions 8 and 30, at ADR-054 decisions 44 and 57, and at
+    `07:32`, `07:36` and `07:1198`. No line of `00` changes. Left: the code and the
+    edits of the records that the note at ADR-063 decision 30 lists, on the group 1
+    line, and the record of these answers in the working record
+    `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`, on the branch `s2b/integration`.
 36. **Not fixed by this ADR.**
 
