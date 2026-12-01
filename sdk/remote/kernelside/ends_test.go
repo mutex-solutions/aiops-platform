@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -635,4 +639,49 @@ func TestEnds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
+}
+
+// A panic of the gate's verdict is raised again on the goroutine that called Handshake,
+// once the connection is closed, as it was when the verdict ran on that goroutine, so
+// that the tracked work of the kernel, which runs the proxy and recovers a panic,
+// recovers it; the panic of a verdict that comes back after the handshake bound is
+// logged. Neither ends the kernel process. The cases run in a process of their own,
+// which a panic on another goroutine would end (reading 8 of the addition of 2026-12-01
+// under ADR-041 decision 35).
+func TestVerdictPanic(t *testing.T) {
+	const child = "AIOPS_KERNELSIDE_VERDICT_PANIC"
+	if os.Getenv(child) != "" {
+		panics := func(_ context.Context, id Identity) error { return errors.New(id.Definitions[3]) }
+		c := over(t, &plugin{}, Timings{})
+		p := row(nil)
+		p.Verdict = panics
+		func() {
+			defer func() { fmt.Printf("within the bound: %v; closed: %v\n", recover(), closed(c)) }()
+			c.Handshake(timeout(t, 5*time.Second), p)
+		}()
+		log, l := newLog()
+		c = over(t, &plugin{}, Timings{Handshake: 200 * time.Millisecond})
+		p = row(log)
+		p.Verdict = func(ctx context.Context, id Identity) error {
+			time.Sleep(400 * time.Millisecond)
+			return panics(ctx, id)
+		}
+		err := c.Handshake(timeout(t, 5*time.Second), p)
+		logged := false
+		for end := time.Now().Add(3 * time.Second); !logged && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			logged = strings.Contains(l.String(), "index out of range [3] with length 1")
+		}
+		fmt.Printf("after the bound: %v; logged: %v\n", errors.Is(err, context.DeadlineExceeded), logged)
+		return
+	}
+	expectfail.Run(t, "the verdict runs on a goroutine of the kernel side, whose panic ends the process", func(t testing.TB) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestVerdictPanic$", "-test.count=1")
+		cmd.Env = append(os.Environ(), child+"=1")
+		out, err := cmd.CombinedOutput()
+		for _, want := range []string{"within the bound: runtime error: index out of range [3] with length 1; closed: true", "after the bound: true; logged: true"} {
+			if err != nil || !strings.Contains(string(out), want) {
+				t.Errorf("a verdict that panics: %v, want %q in\n%s", err, want, out)
+			}
+		}
+	})
 }
