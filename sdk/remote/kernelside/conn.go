@@ -95,8 +95,10 @@ type Conn struct {
 	start time.Time
 	p     Peer
 
+	// The stream of the session, its context, which the hooks get, and its cancel, which
+	// open publishes under mu once, and which the methods that Close runs read under it.
 	stream grpc.BidiStreamingClient[remotev0.KernelFrame, remotev0.PluginFrame]
-	ctx    context.Context // the session's, which the hooks get
+	ctx    context.Context
 	cancel context.CancelFunc
 
 	sendMu sync.Mutex
@@ -422,7 +424,8 @@ func (c *Conn) Err() error {
 	return c.err
 }
 
-// Close ends the session with no Bye and closes the connection.
+// Close ends the session with no Bye and closes the connection. It may be called from any
+// goroutine, while Handshake runs too.
 func (c *Conn) Close() error {
 	c.stop(ErrClosed, nil, time.Time{})
 	return nil
@@ -442,8 +445,11 @@ func (c *Conn) stop(why error, bye *remote.Status, by time.Time) {
 // cuts at by the wait for the plugin to end its side, so that no step waits past its own
 // deadline (reading 2 of the addition of 2026-12-01 under decision 35).
 func (c *Conn) wait(by time.Time) {
-	if c.cancel != nil {
-		defer time.AfterFunc(time.Until(by), c.cancel).Stop()
+	c.mu.Lock()
+	cancel := c.cancel
+	c.mu.Unlock()
+	if cancel != nil {
+		defer time.AfterFunc(time.Until(by), cancel).Stop()
 	}
 	<-c.done
 }
@@ -484,21 +490,24 @@ func (c *Conn) claim(why error) (uint64, bool) {
 
 // finish is the rest of end, once claim has marked the session.
 func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
-	if c.stream != nil {
+	c.mu.Lock()
+	stream, ctx, cancel := c.stream, c.ctx, c.cancel
+	c.mu.Unlock()
+	if stream != nil {
 		if bye != nil {
 			c.send(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: wire(*bye)}}}, by)
 		}
 		c.sendMu.Lock()
 		c.last = true
-		c.stream.CloseSend()
+		stream.CloseSend()
 		c.sendMu.Unlock()
-		cut := time.AfterFunc(time.Until(by), c.cancel)
+		cut := time.AfterFunc(time.Until(by), cancel)
 		select {
 		case <-c.recvDone:
-		case <-c.ctx.Done():
+		case <-ctx.Done():
 		}
 		cut.Stop()
-		c.cancel()
+		cancel()
 	}
 	c.cc.Close()
 	close(c.done)
@@ -518,7 +527,10 @@ func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
 func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time) (<-chan *remotev0.PluginFrame, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	if c.last || c.stream == nil {
+	c.mu.Lock()
+	stream, cancel := c.stream, c.cancel
+	c.mu.Unlock()
+	if c.last || stream == nil {
 		return nil, ErrClosed
 	}
 	c.next++
@@ -539,9 +551,9 @@ func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time) (<-ch
 		wait, own = left, true
 	}
 	var cut atomic.Bool
-	t := time.AfterFunc(wait, func() { cut.Store(true); c.cancel() })
+	t := time.AfterFunc(wait, func() { cut.Store(true); cancel() })
 	defer t.Stop()
-	err := c.stream.Send(f)
+	err := stream.Send(f)
 	if err != nil && own && cut.Load() {
 		return answer, fmt.Errorf("kernelside: a frame not sent by its deadline: %w", context.DeadlineExceeded)
 	}

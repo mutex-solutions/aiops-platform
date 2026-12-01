@@ -30,25 +30,34 @@ func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) error {
 	if major != 0 {
 		return fmt.Errorf("kernelside: no session of major %d", major)
 	}
-	c.ctx, c.cancel = context.WithCancel(context.Background())
-	stop := context.AfterFunc(ctx, c.cancel)
-	stream, err := remotev0.NewRemoteClient(c.cc).Session(c.ctx,
+	sctx, cancel := context.WithCancel(context.Background())
+	stop := context.AfterFunc(ctx, cancel)
+	stream, err := remotev0.NewRemoteClient(c.cc).Session(sctx,
 		grpc.MaxCallRecvMsgSize(remote.MessageBytes), grpc.MaxCallSendMsgSize(remote.MessageBytes))
 	if !stop() {
 		return ctx.Err()
 	}
 	if err != nil {
-		c.cancel()
+		cancel()
 		return statusErr(err, nil)
 	}
 	// The channel dials again on its own, so a session can open on another connection
 	// than its Hello: that dial got no session (decisions 2 and 5). A known ceiling: a
 	// connection is told by its two addresses, so a new one on the same pair passes.
 	if at, ok := peer.FromContext(stream.Context()); ok && !sameConn(hello, at) {
-		c.cancel()
+		cancel()
 		return fmt.Errorf("%w: the session opened on another connection than its Hello", ErrNoSession)
 	}
-	c.stream = stream
+	// Close may end the session from another goroutine as it opens, so the stream is
+	// published under the lock of claim, and a session that has ended gets none.
+	c.mu.Lock()
+	if c.ending {
+		c.mu.Unlock()
+		cancel()
+		return c.Err()
+	}
+	c.ctx, c.cancel, c.stream = sctx, cancel, stream
+	c.mu.Unlock()
 	go c.recv()
 	by, _ := ctx.Deadline()
 	err = c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}}, by)

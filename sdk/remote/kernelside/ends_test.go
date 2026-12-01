@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -780,16 +779,14 @@ func TestCloseDuringHandshake(t *testing.T) {
 		}
 		return
 	}
-	expectfail.Run(t, "open publishes the stream of the session with no lock that Close takes", func(t testing.TB) {
-		if bi, ok := debug.ReadBuildInfo(); !ok || !slices.Contains(bi.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
-			t.Skip("the test binary is built without the race detector")
-		}
-		cmd := exec.Command(os.Args[0], "-test.run=^TestCloseDuringHandshake$", "-test.count=1")
-		cmd.Env = append(os.Environ(), child+"=1")
-		if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "DATA RACE") {
-			t.Errorf("Close as the session opens: %v, want no race in\n%s", err, out)
-		}
-	})
+	if bi, ok := debug.ReadBuildInfo(); !ok || !slices.Contains(bi.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
+		t.Skip("the test binary is built without the race detector")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCloseDuringHandshake$", "-test.count=1")
+	cmd.Env = append(os.Environ(), child+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "DATA RACE") {
+		t.Errorf("Close as the session opens: %v, want no race in\n%s", err, out)
+	}
 }
 
 // A panic of a hook of the caller, Peer.Register or Peer.Unregister on the reader of the
