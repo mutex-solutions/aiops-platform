@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -148,6 +149,12 @@ func silent(activated bool) *plugin {
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
 
+// endsMarks are the cases of TestEnds that fail until an Identify that no Open waits for
+// ends the session with protocol.
+var endsMarks = expectfail.Set{
+	"an answer that no request waits for": "the kernel side takes the first Identify of a session and does not act on another",
+}
+
 // unasked is an Activated that answers no request of the kernel.
 func unasked(o *remotev0.Open) *remotev0.PluginFrame {
 	return &remotev0.PluginFrame{Id: 2, Re: 99, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
@@ -166,8 +173,8 @@ func hold(s session) error {
 // bound; it opens the session within the bound of the handshake, on the connection of its
 // Hello; it answers Identify with its id; it sends each frame within the deadline of the
 // step that sends it; it ends the handshake at its bound, the gate's verdict included; and
-// it ends a session with protocol on an answer that no request waits for and on an
-// effect_id that does not increase.
+// it ends a session with protocol on an answer that no request waits for, a second
+// Identify among them, and on an effect_id that does not increase.
 func TestEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -415,10 +422,15 @@ func TestEnds(t *testing.T) {
 		// The kernel side checks the re of each Activated, ConfigUpdated and Deactivated:
 		// one that answers no request that waits for it is a broken rule, Bye with
 		// protocol and the proxy fails, and no answer is held for a later request
-		// (decisions 8 and 18; reading 3).
+		// (decisions 8 and 18; reading 3). So is an Identify that no Open waits for, a
+		// second Identify of the session (reading 3 of the second owner answers of
+		// 2026-12-01 on group 1, under decision 35).
 		{"an answer that no request waits for", func(t testing.TB) {
 			activated := func(re uint64, o *remotev0.Open) *remotev0.PluginFrame {
 				return &remotev0.PluginFrame{Id: 2, Re: re, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
+			}
+			again := func(id uint64) *remotev0.PluginFrame {
+				return &remotev0.PluginFrame{Id: id, Message: &remotev0.PluginFrame_Identify{Identify: identify()}}
 			}
 			activates := func(c *Conn) error { return c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)) }
 			for _, tc := range []struct {
@@ -456,6 +468,13 @@ func TestEnds(t *testing.T) {
 					}
 					return c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
 				}, true},
+				{"a second Identify while the verdict runs", func(s session, _ *remotev0.Open) error { return s.Send(again(2)) }, nil, false},
+				{"an Identify after Activated", func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					return s.Send(again(3))
+				}, activates, false},
 			} {
 				frames := make(chan *remotev0.KernelFrame, 8)
 				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
@@ -697,7 +716,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
