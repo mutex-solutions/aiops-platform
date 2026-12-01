@@ -533,10 +533,32 @@ func TestRunRequiredRowFails(t *testing.T) {
 
 // A required row that failed its load is FAILED to the audit, whatever retry has begun
 // since (failure matrix, column "Required at boot"): restart-policy may retry the row
-// between the settle and the audit. The test retries it when boot arms the bound of the
-// unloads, which it does once the settle has returned, and holds the retry LOADING while
-// the audit reads the tree.
+// between the settle and the audit.
 func TestRunRequiredRowFailedThenRetried(t *testing.T) {
+	f := retriedRow(t, true)
+	if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is FAILED, not ACTIVE`) {
+		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
+}
+
+// An optional row that failed its load is FAILED to the audit too, whatever retry has
+// begun since (failure matrix, column "Optional row at boot"): the warning of the
+// required set names it FAILED, and the process runs. TestFaultRows of test/dist reads
+// that warning for each optional row whose Apply fails, panics or passes the load
+// deadline while restart-policy retries it.
+func TestRunOptionalRowFailedThenRetried(t *testing.T) {
+	f := retriedRow(t, false)
+	done := f.start(t.Context())
+	f.waitReady(t, done)
+	if code := stopAndWait(t, f, done); code != ExitOK || !strings.Contains(f.errb.String(), `"bad" is FAILED`) {
+		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
+}
+
+// retriedRow is a fixture whose row "bad", required or not, fails its first load. The
+// test retries it when boot arms the bound of the unloads, which it does once the
+// settle has returned, and holds the retry LOADING while the audit reads the tree.
+func retriedRow(t *testing.T, required bool) *fixture {
 	var calls atomic.Int32
 	entered := make(chan struct{})
 	flaky := toy(toySpec{id: "t/flaky", apply: func(c *kernel.Context, _ any) error {
@@ -554,7 +576,11 @@ func TestRunRequiredRowFailedThenRetried(t *testing.T) {
 		regs <- kernel.RegistryKey.Of(c)
 		return nil
 	}})
-	f := newFixture(t, "- insert:\n    - {id: bad, plugin: t/flaky, roles: [api], required: true}\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
+	bad := "{id: bad, plugin: t/flaky, roles: [api]}"
+	if required {
+		bad = "{id: bad, plugin: t/flaky, roles: [api], required: true}"
+	}
+	f := newFixture(t, "- insert:\n    - "+bad+"\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
 	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "registry", Plugins: []string{"t/registry"}})
 	roots := make(chan *kernel.Root, 1)
 	f.opt.Kernel = func(root *kernel.Root) { roots <- root }
@@ -572,9 +598,7 @@ func TestRunRequiredRowFailedThenRetried(t *testing.T) {
 		}
 		<-entered
 	}}
-	if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is FAILED, not ACTIVE`) {
-		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
-	}
+	return f
 }
 
 // hookClock is the system clock, which calls at once, before it arms the first timer of
