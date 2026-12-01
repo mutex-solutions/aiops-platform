@@ -1567,6 +1567,15 @@ compiler release, Compose and the container runtime, each read before its entry 
     for a Python package as for a Go module: the commit that adds a package to a pin
     file adds its entry, its reading and its row.
 
+    Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; the addition of
+    that date under ADR-041 decision 35 lists the set): the third case of the first
+    row, a remote module that selects another version than the pin, passes on its
+    base. The `contains` of the entry `sigstore-go` already pins grpc-go at v1.82.1 and
+    protobuf-go at v1.36.11, and decision 28 keeps it so. The case lands unmarked, as a
+    guard of the register part, as the note at ADR-044 decision 37 has it for the case
+    of `encoding/gzip`. The token case and the import case of the row fail on their
+    base and stand as written.
+
 ### Consequences of the S2b part
 
 - The first import of grpc-go or protobuf-go may merge once this part is accepted, with
@@ -2109,6 +2118,25 @@ stand.
       too.
     - **Not chosen:** to admit both modules and leave the listener to the call rules of
       plugin vet.
+
+    Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; the addition of
+    that date under ADR-041 decision 35 lists the set): answer 4 of the owner answers
+    of 2026-11-30 on group 1 has the `main` of a remote Go plugin pass the generated
+    adapters to `Serve`, and they live in the module `sdk/remote` (ADR-063 decision
+    44); the two stubs of the matrix and a scripted kernel are programs under `test/`
+    (decision 56; ADR-063 decision 64). The first two bullets therefore read with
+    three admissions, and each lands in U2 with the code that needs it.
+    - The `main` package of any remote Go plugin in the repository may import
+      `sdk/remotehost` and the generated adapter packages `sdk/remote/def/<name>/v<N>`:
+      the `main` of a remote example, the `main` that the remote Go form of the
+      template writes, the two stubs of the matrix and a test plugin under `test/`.
+    - The directory of `test/` of decision 56 may also import the root package of
+      `sdk/remote`, `sdk/remote/v0`, `sdk/remote/handshake` and
+      `sdk/remote/kernelside`, for the stubs and for a scripted kernel.
+    - Otherwise the root package, `v0`, `handshake` and `kernelside` stay limited to
+      the packages of their own module, `sdk/remotehost`, the proxy plugin, the check
+      runner of `aiopsctl` and the tests of the kernel side. Every other package is
+      still refused, tests included.
 
 **Edits made with this record.** In this file: this section and the same sentence in the
 status of the S2b part at the head of the file and in the status of the section
