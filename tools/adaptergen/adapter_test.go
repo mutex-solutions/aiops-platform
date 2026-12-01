@@ -19,10 +19,21 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
 var greeters = filepath.Join("testdata", "def")
+
+// adapterMarks are the cases of TestAdapter that fail until the generator refuses, beside
+// the messages of the rpcs, what the toys' set does not hold.
+var adapterMarks = expectfail.Set{
+	"a message that is no request or reply of an rpc": "the generator reads the messages of the rpcs alone and accepts any other",
+	"a nested message":   "the generator does not read the nested types of a message",
+	"an enum":            "the generator does not read the enums of a proto",
+	"a field in a oneof": "the generator does not read the oneof of a field, and writes Go that does not compile",
+	"an optional field":  "the generator does not read a proto3 optional field, and writes Go that does not compile",
+}
 
 // adapterInput reads the descriptor set of the proto of the definition greeters and the
 // Go source of its package.
@@ -100,59 +111,78 @@ func TestAdapter(t *testing.T) {
 		{name: "a definition package with no Registry, Key or Label of its own", edit: func(_ *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
 			*src = strings.Replace(*src, "func Label(", "func label(", 1)
 		}, want: "the definition package declares no interface Registry, no key Key or no func Label"},
+		{name: "a message that is no request or reply of an rpc", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, _ *string) {
+			f.MessageType = append(f.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("Spare"), Field: []*descriptorpb.FieldDescriptorProto{stringField("x", 7)}})
+		}, want: "declares the message Spare, which is no <Method>Request or <Method>Reply of an rpc, outside the toys' set"},
+		{name: "a nested message", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, _ *string) {
+			f.MessageType[0].NestedType = []*descriptorpb.DescriptorProto{{Name: proto.String("Inner"), Field: []*descriptorpb.FieldDescriptorProto{stringField("y", 9)}}}
+		}, want: "the message GreetRequest declares a nested message or enum, outside the toys' set"},
+		{name: "an enum", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, _ *string) {
+			f.EnumType = []*descriptorpb.EnumDescriptorProto{{Name: proto.String("Mood"), Value: []*descriptorpb.EnumValueDescriptorProto{{Name: proto.String("MOOD_UNSPECIFIED"), Number: proto.Int32(0)}}}}
+		}, want: "declares the enum Mood, outside the toys' set"},
+		{name: "a field in a oneof", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, _ *string) {
+			f.MessageType[0].OneofDecl = []*descriptorpb.OneofDescriptorProto{{Name: proto.String("pick")}}
+			f.MessageType[0].Field[0].OneofIndex = proto.Int32(0)
+		}, want: "GreetRequest: the field who is in a oneof or optional, outside the toys' set"},
+		{name: "an optional field", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, _ *string) {
+			f.MessageType[0].OneofDecl = []*descriptorpb.OneofDescriptorProto{{Name: proto.String("_who")}}
+			f.MessageType[0].Field[0].OneofIndex, f.MessageType[0].Field[0].Proto3Optional = proto.Int32(0), proto.Bool(true)
+		}, want: "GreetRequest: the field who is in a oneof or optional, outside the toys' set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set, src := adapterInput(t)
-			f := set.File[0]
-			yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.edit != nil {
-				tc.edit(f, &d, &src)
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := adapter(f, d, []*ast.File{file})
-			switch {
-			case tc.want != "":
-				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "sdk/def/greeters/v0/greeters.proto: ") {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-				return
-			case err != nil:
-				t.Fatal(err)
-			case tc.has != nil:
-				for _, s := range tc.has {
-					if !bytes.Contains(got, []byte(s)) {
-						t.Errorf("the adapter holds no %q:\n%s", s, got)
-					}
-				}
-				return
-			}
-			// The generator reads the definition beside the proto, from the root it is given.
-			if read, files, err := definitionOf(greeters, f); err != nil || !reflect.DeepEqual(read, d) || len(files) != 1 {
-				t.Errorf("the definition beside %s: %+v, %d files, %v; want %+v and one file", f.GetName(), read, len(files), err, d)
-			}
-			if *update {
-				if err := os.WriteFile(golden, got, 0o644); err != nil {
+			adapterMarks.Run(t, tc.name, func(t testing.TB) {
+				set, src := adapterInput(t)
+				f := set.File[0]
+				yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			want, err := os.ReadFile(golden)
-			if err != nil || !bytes.Equal(got, want) {
-				t.Fatalf("the adapter (%v) reads\n%s\nwant\n%s", err, got, want)
-			}
-			gen, err := parser.ParseFile(token.NewFileSet(), golden, want, parser.ParseComments)
-			if formatted, ferr := format.Source(want); err != nil || ferr != nil || !bytes.Equal(formatted, want) || !ast.IsGenerated(gen) || gen.Name.Name != "greeters" {
-				t.Errorf("the golden does not parse, is not formatted, does not say it is generated or is not the package greeters: %v, %v", err, ferr)
-			}
+				d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.edit != nil {
+					tc.edit(f, &d, &src)
+				}
+				file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := adapter(f, d, []*ast.File{file})
+				switch {
+				case tc.want != "":
+					if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "sdk/def/greeters/v0/greeters.proto: ") {
+						t.Errorf("err %v, want %q", err, tc.want)
+					}
+					return
+				case err != nil:
+					t.Fatal(err)
+				case tc.has != nil:
+					for _, s := range tc.has {
+						if !bytes.Contains(got, []byte(s)) {
+							t.Errorf("the adapter holds no %q:\n%s", s, got)
+						}
+					}
+					return
+				}
+				// The generator reads the definition beside the proto, from the root it is given.
+				if read, files, err := definitionOf(greeters, f); err != nil || !reflect.DeepEqual(read, d) || len(files) != 1 {
+					t.Errorf("the definition beside %s: %+v, %d files, %v; want %+v and one file", f.GetName(), read, len(files), err, d)
+				}
+				if *update {
+					if err := os.WriteFile(golden, got, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				want, err := os.ReadFile(golden)
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("the adapter (%v) reads\n%s\nwant\n%s", err, got, want)
+				}
+				gen, err := parser.ParseFile(token.NewFileSet(), golden, want, parser.ParseComments)
+				if formatted, ferr := format.Source(want); err != nil || ferr != nil || !bytes.Equal(formatted, want) || !ast.IsGenerated(gen) || gen.Name.Name != "greeters" {
+					t.Errorf("the golden does not parse, is not formatted, does not say it is generated or is not the package greeters: %v, %v", err, ferr)
+				}
+			})
 		})
 	}
 	// The wire types, the glue and the adapter of a definition are the package
