@@ -98,15 +98,15 @@ func identify() *remotev0.Identify {
 	return &remotev0.Identify{Plugin: "acme/echo", Version: "1.2.3", ManifestDigest: "sha256:" + strings.Repeat("ab", 32), Definitions: []string{"echoers@0.2"}}
 }
 
-// script is a session of the plugin that reads Open, sends id and goes on with rest, or
-// drains the stream when rest is nil.
+// script is a session of the plugin that reads Open, answers it with id and goes on with
+// rest, or drains the stream when rest is nil.
 func script(id *remotev0.Identify, rest func(s session, open *remotev0.Open) error) func(session) error {
 	return func(s session) error {
 		f, err := s.Recv()
 		if err != nil {
 			return err
 		}
-		if err := s.Send(&remotev0.PluginFrame{Id: 1, Message: &remotev0.PluginFrame_Identify{Identify: id}}); err != nil {
+		if err := s.Send(&remotev0.PluginFrame{Id: 1, Re: f.Id, Message: &remotev0.PluginFrame_Identify{Identify: id}}); err != nil {
 			return err
 		}
 		if rest == nil {
