@@ -4,19 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// protoMarks are the cases of TestProtoImports that fail until the clause reads the path
-// of an import as the compiler does.
-var protoMarks = expectfail.Set{
-	"adjacent literals in a proto under sdk/def":    "the clause reads an import of one literal followed by a semicolon only",
-	"adjacent literals in a plugin":                 "the clause reads an import of one literal followed by a semicolon only",
-	"a comment between the literals":                "the clause reads an import of one literal followed by a semicolon only",
-	"escapes in the path":                           "the clause does not decode the escapes of a literal",
-	"the marks of a comment inside string literals": "the clause blanks a comment before it reads the string literals, so a mark inside a string hides an import",
-}
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
 // sdk/def and the frozen handshake file import nothing; a file of the repository is
@@ -84,20 +72,18 @@ func TestProtoImports(t *testing.T) {
 			`plugins/x/x.proto:4: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			protoMarks.Run(t, tc.name, func(t testing.TB) {
-				d, r := t.TempDir(), t.TempDir()
-				for name, content := range base {
-					write(t, d, name, content)
-				}
-				for name, content := range tc.files {
-					write(t, d, name, content)
-				}
-				write(t, r, "register.yaml", reg)
-				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			d, r := t.TempDir(), t.TempDir()
+			for name, content := range base {
+				write(t, d, name, content)
+			}
+			for name, content := range tc.files {
+				write(t, d, name, content)
+			}
+			write(t, r, "register.yaml", reg)
+			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 		})
 	}
 }
