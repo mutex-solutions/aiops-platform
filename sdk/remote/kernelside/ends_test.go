@@ -26,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -149,6 +150,12 @@ func silent(activated bool) *plugin {
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
 
+// endsMarks are the cases of TestEnds that fail until the kernel side reads a reason
+// that it does not know as none.
+var endsMarks = expectfail.Set{
+	"a reason that the kernel side does not know": "the kernel side acts on any reason of a trailer or a status, one that it does not know included",
+}
+
 // unasked is an Activated that answers no request of the kernel.
 func unasked(o *remotev0.Open) *remotev0.PluginFrame {
 	return &remotev0.PluginFrame{Id: 2, Re: 99, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
@@ -162,9 +169,9 @@ func hold(s session) error {
 
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
 // 19, 52, 61 and 65, and the readings of the addition of 2026-12-01 under decision 35):
-// it reads the reason of a refusal from the trailer aiops-reason and tells a refusal of
-// the transport with RESOURCE_EXHAUSTED and no reason, a dial that got no session, from a
-// bound; it opens the session within the bound of the handshake, on the connection of its
+// it reads the reason of a refusal from the trailer aiops-reason, and one that it does not
+// know as none, and tells a refusal of the transport with RESOURCE_EXHAUSTED and no
+// reason, a dial that got no session, from a bound; it opens the session within the bound of the handshake, on the connection of its
 // Hello; it answers Identify with its id; it sends each frame within the deadline of the
 // step that sends it; it ends the handshake at its bound, the gate's verdict included; and
 // it ends a session with protocol on an answer that no request waits for, an Identify
@@ -195,6 +202,47 @@ func TestEnds(t *testing.T) {
 			c := over(t, helloRefused(codes.InvalidArgument, remote.ReasonProtocol), Timings{})
 			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) {
 				t.Errorf("a Hello refused with protocol: %v, want protocol", err)
+			}
+		}},
+		// A reason that the kernel side does not know, as one that a later SDK adds to the
+		// list, is read as none: the kernel side acts on the code alone (decision 10). A
+		// session that the plugin ends with it is lost, a Hello or a session refused with
+		// RESOURCE_EXHAUSTED and it is a dial that got no session, and an Activated that
+		// refuses with it is no refusal that Deactivate returns after it.
+		{"a reason that the kernel side does not know", func(t testing.TB) {
+			const later = "a-later-reason"
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				return refuse(func(md metadata.MD) error { s.SetTrailer(md); return nil }, codes.Unavailable, later)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`))
+			if !ended(c, 5*time.Second) || !errors.Is(c.Err(), ErrLost) {
+				t.Errorf("a session ended UNAVAILABLE with the reason %q: %v; want a lost session", later, c.Err())
+			}
+			for what, p := range map[string]*plugin{"a Hello": helloRefused(codes.ResourceExhausted, later), "a session": sessionRefused(codes.ResourceExhausted, later)} {
+				if err := over(t, p, Timings{}).Handshake(timeout(t, 5*time.Second), row(nil)); !errors.Is(err, ErrNoSession) {
+					t.Errorf("%s refused RESOURCE_EXHAUSTED with the reason %q: %v; want ErrNoSession", what, later, err)
+				}
+			}
+			c = over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				if _, err := activate(s, &remotev0.Status{Code: uint32(codes.FailedPrecondition), Reason: later, Message: "not now"}); err != nil {
+					return err
+				}
+				return drain(s, nil)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); !isStatus(err, codes.FailedPrecondition, later) {
+				t.Fatalf("an Activated with the reason %q: %v, want it returned", later, err)
+			}
+			if err := c.Deactivate(timeout(t, 5*time.Second)); err != nil {
+				t.Errorf("Deactivate after an Activated refused with the reason %q: %v; want nil, as with no reason", later, err)
 			}
 		}},
 		// A frame of the kernel over the bound of decision 19 is refused by its own send
@@ -732,7 +780,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
