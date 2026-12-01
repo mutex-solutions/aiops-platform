@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -26,6 +28,16 @@ func write(t testing.TB, dir, name, content string) {
 	}
 }
 
+// modfileMarks are the cases of TestModfile that fail until modfile refuses a module of the
+// repository that the module requires and does not import.
+var modfileMarks = expectfail.Set{
+	"a module of the repository that nothing imports": "modfile reads the go.mod alone and admits a require that no package or test needs",
+}
+
+// The go.mod of m beside the modules of the repository that it may require, each in a
+// directory of its own: a, which a package of m imports, b, which a test of m imports, and
+// c, which nothing imports, required only while a package or a test of the module
+// imports it (ADR-063 decisions 7 and 43).
 func TestModfile(t *testing.T) {
 	ab := []string{"a", "b"}
 	for _, tc := range []struct {
@@ -43,13 +55,24 @@ func TestModfile(t *testing.T) {
 		{"other replace", "module m\nrequire a v0.0.0\nreplace x => ../x\n", ab, true},
 		{"allowed exclude", "module m\nexclude a v1.0.0\n", ab, true},
 		{"unparsable", "module m\nrequire\n", ab, true},
+		{"a module of the repository that nothing imports", "module m\n\nrequire (\n\ta v0.0.0\n\tb v0.0.0\n\tc v0.0.0\n)\n\nreplace (\n\ta => ../a\n\tb => ../b\n\tc => ../c\n)\n",
+			[]string{"a", "b", "c"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := t.TempDir()
-			write(t, d, "go.mod", tc.mod)
-			if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
-				t.Fatalf("fail=%v, err=%v", tc.fail, err)
-			}
+			modfileMarks.Run(t, tc.name, func(t testing.TB) {
+				root := t.TempDir()
+				for _, m := range []string{"a", "b", "c"} {
+					write(t, root, m+"/go.mod", "module "+m+"\n")
+					write(t, root, m+"/"+m+".go", "package "+m+"\n")
+				}
+				write(t, root, "m/m.go", "package m\n\nimport _ \"a\"\n")
+				write(t, root, "m/m_test.go", "package m\n\nimport _ \"b\"\n")
+				d := filepath.Join(root, "m")
+				write(t, d, "go.mod", tc.mod)
+				if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
+					t.Fatalf("fail=%v, err=%v", tc.fail, err)
+				}
+			})
 		})
 	}
 	if run([]string{"modfile", t.TempDir()}) == nil {
