@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -742,4 +743,86 @@ func TestVerdictPanic(t *testing.T) {
 			t.Errorf("a verdict that panics: %v, want %q in\n%s", err, want, out)
 		}
 	}
+}
+
+// A panic of a hook of the caller, Peer.Register or Peer.Unregister on the reader of the
+// session and Peer.Callback on the goroutine of its callback, is recovered there, logged
+// with its value and its stack, and ends the session as a refusal that fails the proxy,
+// INTERNAL, which the step that waits returns, and Deactivate after it; the kernel process
+// goes on. The cases run in a process of their own, which a panic on another goroutine
+// would end (the second owner answers of 2026-12-01 on group 1, under ADR-041 decision 35).
+func TestHookPanic(t *testing.T) {
+	const child = "AIOPS_KERNELSIDE_HOOK_PANIC"
+	hooks := []string{"Register", "Unregister", "Callback"}
+	if os.Getenv(child) != "" {
+		plugins := map[string]func(s session, o *remotev0.Open) error{
+			// While Activate waits for Activated.
+			"Register": func(s session, o *remotev0.Open) error {
+				if _, err := s.Recv(); err != nil {
+					return err
+				}
+				if err := s.Send(register(o.Activation, 1)); err != nil {
+					return err
+				}
+				return hold(s)
+			},
+			"Unregister": func(s session, o *remotev0.Open) error {
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				if _, err := result(s, register(o.Activation, 1)); err != nil {
+					return err
+				}
+				if err := s.Send(unregister(o.Activation, 1)); err != nil {
+					return err
+				}
+				return hold(s)
+			},
+			"Callback": func(s session, o *remotev0.Open) error {
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				if err := s.Send(callback(o.Activation, 1)); err != nil {
+					return err
+				}
+				return hold(s)
+			},
+		}
+		for _, hook := range hooks {
+			boom := func() { panic("the hook " + hook + " panicked") }
+			log, l := newLog()
+			p := row(log)
+			switch hook {
+			case "Register":
+				p.Register = func(context.Context, *remotev0.Register) error { boom(); return nil }
+			case "Unregister":
+				p.Unregister = func(context.Context, uint64) error { boom(); return nil }
+			case "Callback":
+				p.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { boom(); return nil, nil }
+			}
+			c := over(t, &plugin{session: script(identify(), plugins[hook])}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), p); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`))
+			if err == nil && ended(c, 2*time.Second) {
+				err = c.Deactivate(timeout(t, 5*time.Second))
+			}
+			logged := strings.Contains(l.String(), "the hook "+hook+" panicked") && strings.Contains(l.String(), "TestHookPanic")
+			fmt.Printf("%s: %v; the session: %v; closed: %v; logged: %v\n", hook,
+				isStatus(err, codes.Internal, "") && !errors.Is(err, ErrLost), isStatus(c.Err(), codes.Internal, ""), closed(c), logged)
+		}
+		return
+	}
+	expectfail.Run(t, "a panic of a hook of the caller on a goroutine of the kernel side ends the process", func(t testing.TB) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHookPanic$", "-test.count=1")
+		cmd.Env = append(os.Environ(), child+"=1")
+		out, err := cmd.CombinedOutput()
+		for _, hook := range hooks {
+			want := hook + ": true; the session: true; closed: true; logged: true"
+			if err != nil || !strings.Contains(string(out), want) {
+				t.Errorf("a hook that panics: %v, want %q in\n%s", err, want, out)
+			}
+		}
+	})
 }
