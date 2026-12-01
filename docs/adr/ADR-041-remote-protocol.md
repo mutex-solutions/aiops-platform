@@ -83,7 +83,10 @@
   how the version that `Identify.version` carries reaches `Serve`, and the numbers of
   the fields of the messages of a definition. The owner answers of 2026-12-01 on
   group 1 answer both, with the other points that the work of group 1 left, and a
-  second dated addition under decision 35 records them.
+  second dated addition under decision 35 records them. The second owner answers of
+  2026-12-01 on group 1, on a panic of a hook of the caller of the kernel side and on
+  three readings of the protocol, are recorded by a third dated addition under
+  decision 35.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -1526,6 +1529,64 @@ list against the code and the texts at `bbfd839` shows these facts:
     line, and the record of these answers in the working record
     `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`, on the branch `s2b/integration`.
+
+    Addition of 2026-12-01, the second owner answers of 2026-12-01 on group 1. Once the
+    owner answers of 2026-12-01 on group 1 were built on the group 1 line, four points
+    were left where this ADR is silent and the code had to choose: a panic of a hook
+    that the caller of the kernel side passes it, and three readings of the protocol.
+    Later on 2026-12-01 the owner answered each of them with the option recommended to
+    the owner. The set is named "the second owner answers of 2026-12-01 on group 1".
+    This addition records those four answers: the panic of a hook, which changes code of
+    group 1; readings 1 and 2 below, as built; and reading 3, which changes code of
+    group 1. The other answer of the set, that `s2b/integration` merges into `main` once
+    a final review round leaves no open finding and CI passes on its head, applies
+    ADR-063 decision 30 and is no rule of the protocol. It adds a rule and readings where
+    decisions 1 to 34 and the addition of the owner answers of 2026-12-01 on group 1
+    above are silent, and it changes no line that they write. A reference elsewhere to
+    "the addition of 2026-12-01 under decision 35" names that addition above. Each
+    change of code lands on the group 1 line after a case that fails on its base, before
+    group 1 merges (ADR-063 decisions 1, 29 and 30).
+    - **A panic of a hook of the caller.** `Peer.Register`, `Peer.Unregister` and
+      `Peer.Callback`, the hooks through which the proxy judges and serves the messages
+      that the kernel side accepts (decisions 9 and 13), run on goroutines of the kernel
+      side: the reader of the session runs the first two, and a goroutine of each
+      callback runs the third. The kernel side recovers a panic of each of them there,
+      logs the value and the stack, and ends the session as a refusal that fails the
+      proxy (decision 18), as it already does for a panic of the verdict of the gate
+      (decision 7). The panic does not end the kernel process, and the session is not a
+      lost one and has no budget. The change lands after a failing case that runs in a
+      child process of the test binary, since on its base the panic ends the process
+      that runs the case.
+    - **Reading 1: the wait after a `Bye` that no step waits on** (at reading 2 of the
+      addition above). When the reader of the session finds a broken rule and sends
+      `Bye` with `protocol` while no step waits, that is while none of `Handshake`,
+      `Activate`, `UpdateConfig` and `Deactivate` waits, the kernel side waits for the
+      plugin to close its side of the stream for at most `Timings.Pong`, 5 s, the bound
+      of a frame write of reading 9 of that addition, and then closes the connection.
+      While a step waits, the wait is cut at that step's deadline, as reading 2 has it.
+      Both hold as built.
+    - **Reading 2: the highest id after a refused `Register`** (at decision 8 and the
+      bullet on the effect ids of the addition above). A `Register` of the activation
+      that the caller's `Peer.Register` refuses, or that the bound of 256 registrations
+      held refuses (decision 19), still raises the highest id of the activation, since
+      the activation has sent that id. A later `Register` with that id is at or below
+      the highest, so it ends the session with `protocol`. The first `effect_id` of an
+      activation may be 0, since the activation has sent no id before it. Both hold as
+      built.
+    - **Reading 3, changed: a second or unasked `Identify`** (at decision 8, its row
+      `Identify`, and reading 3 of the addition above). The plugin sends one `Identify`
+      in a session, the answer to `Open`. An `Identify` that no `Open` waits for, a
+      second `Identify` of the session included, is a broken rule of the protocol, as an
+      `Activated`, `ConfigUpdated` or `Deactivated` that is not asked for is by reading
+      3: the kernel sends `Bye` with `protocol` and the proxy fails (decision 18). Until
+      the change, the kernel side takes the first `Identify` and does not act on
+      another. The change lands after its failing case.
+
+    Made with this addition: the status of this ADR. No line of `00` changes. Left, on
+    the group 1 line on the branch `s2b/integration`: the code of the panic of a hook
+    and of reading 3, each after its failing case, and the record of the set, its answer
+    on the merge included, in the working record `docs/design/s2b-report.md` and in the
+    package documentation of `sdk/remote/kernelside`.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
