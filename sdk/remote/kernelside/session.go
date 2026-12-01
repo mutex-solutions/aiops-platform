@@ -77,8 +77,8 @@ func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) (<-chan
 
 // recv reads the frames of the plugin until the stream ends, and ends the session for
 // the reason that refused reads from the end of the stream: a stream that the plugin ends
-// with OK, or that no reason, no bound and no refusal of the transport ends, is a lost
-// session (decisions 10, 18, 19 and 61).
+// with OK, or that no reason that the kernel side knows, no bound and no refusal of the
+// transport ends, is a lost session (decisions 10, 18, 19 and 61).
 func (c *Conn) recv() {
 	defer close(c.recvDone)
 	framed := false

@@ -40,9 +40,10 @@ var (
 	// ErrClosed is a session that Deactivate or Close ended.
 	ErrClosed = errors.New("kernelside: the session is closed")
 	// ErrNoSession is a dial that got no session: a Hello or a Session that the transport
-	// refused with RESOURCE_EXHAUSTED and no reason, or a session that the channel opened
-	// on another connection than its Hello. The proxy dials again, and it counts no loss
-	// (ADR-041 decisions 2, 5, 61 and 65).
+	// refused with RESOURCE_EXHAUSTED and no reason, or with a reason that the kernel side
+	// does not know (decision 10), or a session that the channel opened on another
+	// connection than its Hello. The proxy dials again, and it counts no loss (ADR-041
+	// decisions 2, 5, 61 and 65).
 	ErrNoSession = errors.New("kernelside: the dial got no session")
 )
 
@@ -360,13 +361,14 @@ func sdkVersion() string {
 }
 
 // statusErr reads the end of a call as the status of ADR-041 decision 10: a status with
-// the reason of its trailer is that refusal of the plugin, and a message over the bound
-// that a size limit of the transport of the kernel side refused is bound (decision 19 and
-// its note of 2026-12-01); any other end is the status that the call ended with.
+// a reason of its trailer that the kernel side knows is that refusal of the plugin, and
+// a message over the bound that a size limit of the transport of the kernel side refused
+// is bound (decision 19 and its note of 2026-12-01); any other end is the status that the
+// call ended with, and a reason that the kernel side does not know is read as none.
 func statusErr(err error, trailer metadata.MD) error {
 	s := status.Convert(err)
 	st := remote.Status{Code: s.Code(), Message: s.Message()}
-	if r := trailer.Get(remote.MetadataReason); len(r) > 0 {
+	if r := trailer.Get(remote.MetadataReason); len(r) > 0 && known(r[0]) {
 		st.Reason = r[0]
 	} else if overrun(s) {
 		st.Reason = remote.ReasonBound
@@ -374,15 +376,28 @@ func statusErr(err error, trailer metadata.MD) error {
 	return st.Err()
 }
 
+// known says whether reason is one of the closed list of decision 10 that the kernel side
+// knows. The list grows by addition, and a receiver that does not know a reason, or gets
+// none, acts on the code alone, so the kernel side reads any other reason as none.
+func known(reason string) bool {
+	switch reason {
+	case remote.ReasonInactiveEffect, remote.ReasonInactive, remote.ReasonGateCheck9, remote.ReasonGateCheck3,
+		remote.ReasonBound, remote.ReasonUnknown, remote.ReasonProtocol, remote.ReasonRevoked:
+		return true
+	}
+	return false
+}
+
 // refused reads the end of the Hello call, or of a session that framed says carried a
-// frame of the plugin, as statusErr does, but RESOURCE_EXHAUSTED with no reason before any
-// frame, and no frame over the bound, is a refusal of the transport, a dial that got no
-// session (decisions 61 and 65).
+// frame of the plugin, as statusErr does, but RESOURCE_EXHAUSTED with no reason that the
+// kernel side knows before any frame, and no frame over the bound, is a refusal of the
+// transport, a dial that got no session (decisions 61 and 65).
 func refused(s *status.Status, trailer metadata.MD, framed bool) error {
-	if s.Code() == codes.ResourceExhausted && !framed && len(trailer.Get(remote.MetadataReason)) == 0 && !overrun(s) {
+	err := statusErr(s.Err(), trailer)
+	if e := (*remote.Error)(nil); s.Code() == codes.ResourceExhausted && !framed && errors.As(err, &e) && e.Reason == "" {
 		return fmt.Errorf("%w: %s", ErrNoSession, s.Message())
 	}
-	return statusErr(s.Err(), trailer)
+	return err
 }
 
 // overrun says whether s is the refusal of a frame over remote.MessageBytes by a size
@@ -455,10 +470,11 @@ func (c *Conn) wait(by time.Time) {
 
 // broke is why the session ended where a refusal, a bound, a broken rule or a panic of
 // a hook of the caller ended it, which fails the proxy whatever the step that waited saw
-// after (decision 18), and err otherwise.
+// after (decision 18), and err otherwise. A refusal names a reason that the kernel side
+// knows: one with another reason, as an Activated may carry, is read on its code alone.
 func (c *Conn) broke(err error) error {
 	var e *remote.Error
-	if why := c.Err(); errors.As(why, &e) && (e.Reason != "" || e.Code == codes.Internal) {
+	if why := c.Err(); errors.As(why, &e) && (known(e.Reason) || e.Code == codes.Internal) {
 		return why
 	}
 	return err
