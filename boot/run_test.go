@@ -15,6 +15,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const happyBundle = `
@@ -529,6 +530,69 @@ func TestRunRequiredRowFails(t *testing.T) {
 	if s := f.lastStatus(); s.Ready || s.Phase != PhaseStopped || s.Exit != ExitRequired || !strings.Contains(s.Detail, "required set is not met") {
 		t.Fatalf("status %+v", s)
 	}
+}
+
+// A required row that failed its load is FAILED to the audit, whatever retry has begun
+// since (failure matrix, column "Required at boot"): restart-policy may retry the row
+// between the settle and the audit. The test retries it when boot arms the bound of the
+// unloads, which it does once the settle has returned, and holds the retry LOADING while
+// the audit reads the tree.
+func TestRunRequiredRowFailedThenRetried(t *testing.T) {
+	expectfail.Test(t, "the audit reads a retry of a failed required row as LOADING", func(t *testing.T) {
+		var calls atomic.Int32
+		entered := make(chan struct{})
+		flaky := toy(toySpec{id: "t/flaky", apply: func(c *kernel.Context, _ any) error {
+			if calls.Add(1) == 1 {
+				return errors.New("boom")
+			}
+			close(entered)
+			<-c.Std().Done()
+			return c.Std().Err()
+		}})
+		regs := make(chan interface {
+			Fiber(uint64) (*kernel.Fiber, bool)
+		}, 1)
+		reg := toy(toySpec{id: "t/registry", needs: []kernel.AnyKey{kernel.RegistryKey}, apply: func(c *kernel.Context, _ any) error {
+			regs <- kernel.RegistryKey.Of(c)
+			return nil
+		}})
+		f := newFixture(t, "- insert:\n    - {id: bad, plugin: t/flaky, roles: [api], required: true}\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
+		f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "registry", Plugins: []string{"t/registry"}})
+		roots := make(chan *kernel.Root, 1)
+		f.opt.Kernel = func(root *kernel.Root) { roots <- root }
+		f.opt.Clock = hookClock{d: f.opt.Limits.DrainDeadline + f.opt.Limits.DisposeDeadline, once: &sync.Once{}, at: func() {
+			ins, err := (<-roots).Inspect(t.Context())
+			i := slices.IndexFunc(ins.Fibers, func(s kernel.FiberSnapshot) bool { return s.Plugin == "t/flaky" })
+			if err != nil || i < 0 || ins.Fibers[i].State != kernel.Failed {
+				t.Errorf("precondition: the row is not FAILED once the settle returned: %v %+v", err, ins.Fibers)
+				return
+			}
+			fib, _ := (<-regs).Fiber(ins.Fibers[i].ID)
+			if err := fib.Update(t.Context(), nil); err != nil {
+				t.Errorf("retry: %v", err)
+				return
+			}
+			<-entered
+		}}
+		if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is FAILED, not ACTIVE`) {
+			t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+		}
+	})
+}
+
+// hookClock is the system clock, which calls at once, before it arms the first timer of
+// duration d.
+type hookClock struct {
+	d    time.Duration
+	once *sync.Once
+	at   func()
+}
+
+func (c hookClock) AfterFunc(d time.Duration, f func()) func() bool {
+	if d == c.d {
+		c.once.Do(c.at)
+	}
+	return SystemClock().AfterFunc(d, f)
 }
 
 func TestRunRequiredKeyMissingAtRunTime(t *testing.T) {
