@@ -4,7 +4,12 @@
 // the directory that the addition of 2026-11-30 under ADR-041 decision 35 names. Its seam,
 // Over, and the TLS dial of group 2, Dial, take its construction data, Timings. Where
 // decisions 1 to 34 are silent or leave a choice, it follows the readings of the protocol
-// and the rule on effect ids of the addition of 2026-12-01 under decision 35.
+// and the rule on effect ids of the addition of 2026-12-01 under decision 35, and the
+// second owner answers of 2026-12-01 on group 1, a later addition under that decision: a
+// panic of a hook of its caller, Peer.Register, Peer.Unregister or Peer.Callback, is
+// recovered on the goroutine of the kernel side that runs it, logged with its value and
+// its stack, and ends the session as a refusal that fails the proxy, with INTERNAL and
+// no Bye, as a panic of the gate's verdict does.
 package kernelside
 
 import "time"

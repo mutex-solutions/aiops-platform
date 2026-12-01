@@ -68,7 +68,11 @@ type Peer struct {
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
 	// (remote.StatusOf), so the proxy names its own checks; a nil Register or Unregister
-	// accepts, and with no Callback a callback is answered unknown.
+	// accepts, and with no Callback a callback is answered unknown. They run on
+	// goroutines of the kernel side, the reader of the session and one goroutine for each
+	// callback, which recover a panic of each, log its value and its stack, and end the
+	// session with INTERNAL and no Bye, a refusal that fails the proxy (the second owner
+	// answers of 2026-12-01 on group 1, under decision 35).
 	Register   func(ctx context.Context, r *remotev0.Register) error
 	Unregister func(ctx context.Context, effect uint64) error
 	Callback   func(ctx context.Context, cb *remotev0.Callback) ([]byte, error)
@@ -408,7 +412,8 @@ func (c *Conn) Done() <-chan struct{} { return c.done }
 
 // Err is nil while the session runs. Then it matches ErrLost for a lost session and
 // ErrNoSession for a dial that got no session, is a *remote.Error for a session that a
-// refusal or a bound ended, and matches ErrClosed after Deactivate or Close.
+// refusal or a bound ended, or a panic of a hook of the caller, with INTERNAL, and
+// matches ErrClosed after Deactivate or Close.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -441,12 +446,12 @@ func (c *Conn) wait(by time.Time) {
 	<-c.done
 }
 
-// broke is why the session ended where a refusal, a bound or a broken rule ended it,
-// which fails the proxy whatever the step that waited saw after (decision 18), and err
-// otherwise.
+// broke is why the session ended where a refusal, a bound, a broken rule or a panic of
+// a hook of the caller ended it, which fails the proxy whatever the step that waited saw
+// after (decision 18), and err otherwise.
 func (c *Conn) broke(err error) error {
 	var e *remote.Error
-	if why := c.Err(); errors.As(why, &e) && e.Reason != "" {
+	if why := c.Err(); errors.As(why, &e) && (e.Reason != "" || e.Code == codes.Internal) {
 		return why
 	}
 	return err

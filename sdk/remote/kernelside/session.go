@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime/debug"
 	"time"
 
 	"google.golang.org/grpc"
@@ -118,7 +119,9 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 			c.answer(f, nil, st)
 		}
 	case *remotev0.PluginFrame_Unregister:
-		c.answer(f, nil, c.unregister(m.Unregister))
+		if st, ok := c.unregister(m.Unregister); ok {
+			c.answer(f, nil, st)
+		}
 	case *remotev0.PluginFrame_Callback:
 		c.callback(f, m.Callback)
 	case *remotev0.PluginFrame_Result:
@@ -138,10 +141,11 @@ func (c *Conn) mine(id *remotev0.ActivationId) bool {
 	return c.active && id != nil && bytes.Equal(id.Replica, c.p.Activation.Replica[:]) && id.Epoch == c.p.Activation.Epoch
 }
 
-// register is the status of the Result of r, or false where r broke a rule and ended
-// the session. effect_id increases within an activation, so the kernel side keeps the
-// highest id of the activation, which any Register of it raises, and the ids that it
-// holds (the bullet on effect ids of the addition of 2026-12-01 under decision 35).
+// register is the status of the Result of r, or false where r broke a rule, or the
+// caller's hook panicked, and ended the session. effect_id increases within an
+// activation, so the kernel side keeps the highest id of the activation, which any
+// Register of it raises, and the ids that it holds (the bullet on effect ids of the
+// addition of 2026-12-01 under decision 35).
 func (c *Conn) register(r *remotev0.Register) (remote.Status, bool) {
 	c.mu.Lock()
 	mine := c.mine(r.Activation)
@@ -161,7 +165,11 @@ func (c *Conn) register(r *remotev0.Register) (remote.Status, bool) {
 		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("an activation holds %d registrations", remote.Registrations)}, true
 	}
 	if c.p.Register != nil {
-		if err := c.p.Register(c.ctx, r); err != nil {
+		var err error
+		if !c.hook("Register", func() { err = c.p.Register(c.ctx, r) }) {
+			return remote.Status{}, false
+		}
+		if err != nil {
 			return remote.StatusOf(err), true
 		}
 	}
@@ -171,23 +179,46 @@ func (c *Conn) register(r *remotev0.Register) (remote.Status, bool) {
 	return remote.Status{Code: codes.OK}, true
 }
 
-func (c *Conn) unregister(u *remotev0.Unregister) remote.Status {
+// unregister is the status of the Result of u, or false where the caller's hook panicked
+// and ended the session.
+func (c *Conn) unregister(u *remotev0.Unregister) (remote.Status, bool) {
 	c.mu.Lock()
 	_, held := c.held[u.EffectId]
 	ok := c.mine(u.Activation) && held
 	c.mu.Unlock()
 	if !ok {
-		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive, Message: "an Unregister of an activation that is not ACTIVE on the wire, or of an effect that it does not hold"}
+		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive, Message: "an Unregister of an activation that is not ACTIVE on the wire, or of an effect that it does not hold"}, true
 	}
 	if c.p.Unregister != nil {
-		if err := c.p.Unregister(c.ctx, u.EffectId); err != nil {
-			return remote.StatusOf(err)
+		var err error
+		if !c.hook("Unregister", func() { err = c.p.Unregister(c.ctx, u.EffectId) }) {
+			return remote.Status{}, false
+		}
+		if err != nil {
+			return remote.StatusOf(err), true
 		}
 	}
 	c.mu.Lock()
 	delete(c.held, u.EffectId)
 	c.mu.Unlock()
-	return remote.Status{Code: codes.OK}
+	return remote.Status{Code: codes.OK}, true
+}
+
+// hook runs run, which calls the caller's hook name on a goroutine of the kernel side,
+// and says whether it returned. A panic of the hook is recovered there, logged with its
+// value and its stack, and ends the session with INTERNAL and no Bye, a refusal that
+// fails the proxy, as a panic of the verdict does (the second owner answers of 2026-12-01
+// on group 1, under ADR-041 decision 35). The kernel process goes on.
+func (c *Conn) hook(name string, run func()) (returned bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			c.p.Log.Error("kernelside: a hook of the caller panicked", "plugin", c.p.Plugin, "hook", name,
+				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			c.end(&remote.Error{Status: remote.Status{Code: codes.Internal, Message: fmt.Sprintf("Peer.%s panicked: %v", name, v)}}, nil, time.Time{})
+		}
+	}()
+	run()
+	return true
 }
 
 // answered hands f, an answer of the kind that kind names, to the request whose id is
@@ -224,8 +255,9 @@ func (c *Conn) broken(msg string) {
 }
 
 // callback hands cb to the caller on a goroutine of its own, under what is left of the
-// deadline of the plugin's call, and answers with the caller's payload (decision 13).
-// timeout_ms 0 is a deadline that has passed, and the caller is not asked (decision 16).
+// deadline of the plugin's call, and answers with the caller's payload (decision 13), or
+// not at all where the hook panicked and ended the session. timeout_ms 0 is a deadline
+// that has passed, and the caller is not asked (decision 16).
 func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 	c.mu.Lock()
 	mine, full, late := c.mine(cb.Activation), c.inflight >= remote.CallbacksInFlight, cb.TimeoutMs == 0
@@ -255,7 +287,9 @@ func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 		payload, st := []byte(nil), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "no callback is served"}
 		if c.p.Callback != nil {
 			var err error
-			payload, err = c.p.Callback(ctx, cb)
+			if !c.hook("Callback", func() { payload, err = c.p.Callback(ctx, cb) }) {
+				return
+			}
 			st = remote.StatusOf(err)
 		}
 		c.mu.Lock()
