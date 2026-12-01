@@ -21,6 +21,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -303,6 +304,29 @@ func TestSession(t *testing.T) {
 		if n := len(p.configs()); n != 1 {
 			t.Errorf("%d activations, want one", n)
 		}
+	})
+	// A session has at most one activation (decision 5): an Activate after the
+	// Deactivate of the first is a second Activate, refused protocol, and Apply does not
+	// run again (reading 3 of the addition of 2026-12-01 under decision 35).
+	t.Run("an Activate after Deactivate", func(t *testing.T) {
+		t.Parallel()
+		expectfail.Run(t, "sdk/remotehost forgets the activation of the session at its Deactivate and accepts another", func(t testing.TB) {
+			p := &probe{}
+			k := openSession(t, newHost(p))
+			k.open()
+			k.activate(`{"note":"first"}`)
+			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+			if f := k.recv(); f.GetRe() != id || f.GetDeactivated() == nil {
+				t.Fatalf("the answer to Deactivate: %v", f)
+			}
+			if a := k.activate(`{"note":"second"}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+				t.Errorf("an Activate after Deactivate: %v, want protocol", a)
+			}
+			if got := p.configs(); len(got) != 1 {
+				t.Errorf("Apply ran with %v, want the first activation alone", got)
+			}
+			k.ping()
+		})
 	})
 	t.Run("the status of Bye is logged", func(t *testing.T) {
 		t.Parallel()
