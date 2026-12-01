@@ -15,7 +15,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo is the full name of a call of a definition's service.
@@ -32,14 +31,6 @@ func serving(calls *atomic.Int32, answer func(md metadata.MD, in *remotev0.Resul
 		md, _ := metadata.FromIncomingContext(s.Context())
 		return answer(md, in, s)
 	}}
-}
-
-// callMarks are the cases of TestCall that fail until a call that the end of the session
-// cuts is UNAVAILABLE.
-var callMarks = expectfail.Set{
-	"a call in flight when the session is lost":   "the kernel side closes its connection, which cancels the call, and Invoke returns CANCELLED",
-	"a call in flight when the session is closed": "the kernel side closes its connection, which cancels the call, and Invoke returns CANCELLED",
-	"a call once the session has ended":           "Invoke makes the call until the connection of a session that has ended is closed",
 }
 
 // A call of a definition's service on the kernel side: the one call path of every
@@ -235,6 +226,6 @@ func TestCall(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { callMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
