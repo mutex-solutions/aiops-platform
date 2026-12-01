@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -26,12 +24,6 @@ func write(t testing.TB, dir, name, content string) {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// modfileMarks are the cases of TestModfile that fail until modfile refuses a module of the
-// repository that the module requires and does not import.
-var modfileMarks = expectfail.Set{
-	"a module of the repository that nothing imports": "modfile reads the go.mod alone and admits a require that no package or test needs",
 }
 
 // The go.mod of m beside the modules of the repository that it may require, each in a
@@ -59,20 +51,18 @@ func TestModfile(t *testing.T) {
 			[]string{"a", "b", "c"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			modfileMarks.Run(t, tc.name, func(t testing.TB) {
-				root := t.TempDir()
-				for _, m := range []string{"a", "b", "c"} {
-					write(t, root, m+"/go.mod", "module "+m+"\n")
-					write(t, root, m+"/"+m+".go", "package "+m+"\n")
-				}
-				write(t, root, "m/m.go", "package m\n\nimport _ \"a\"\n")
-				write(t, root, "m/m_test.go", "package m\n\nimport _ \"b\"\n")
-				d := filepath.Join(root, "m")
-				write(t, d, "go.mod", tc.mod)
-				if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
-					t.Fatalf("fail=%v, err=%v", tc.fail, err)
-				}
-			})
+			root := t.TempDir()
+			for _, m := range []string{"a", "b", "c"} {
+				write(t, root, m+"/go.mod", "module "+m+"\n")
+				write(t, root, m+"/"+m+".go", "package "+m+"\n")
+			}
+			write(t, root, "m/m.go", "package m\n\nimport _ \"a\"\n")
+			write(t, root, "m/m_test.go", "package m\n\nimport _ \"b\"\n")
+			d := filepath.Join(root, "m")
+			write(t, d, "go.mod", tc.mod)
+			if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
+				t.Fatalf("fail=%v, err=%v", tc.fail, err)
+			}
 		})
 	}
 	if run([]string{"modfile", t.TempDir()}) == nil {

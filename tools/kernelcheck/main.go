@@ -370,7 +370,10 @@ func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) 
 // checkModfile fails on any exclude directive of dir/go.mod, and on a require or
 // replace directive for a module not in allowed. With no allowed module, as for
 // sdk/kernel, every require and replace line fails. The go command parses the
-// file, so the block and single-line forms read alike.
+// file, so the block and single-line forms read alike. A required module of the
+// repository, which a replace points at a directory, fails too when no package or
+// test of the module imports it, as go mod why reads it: the list gains a line only
+// with the code that needs it (ADR-063 decisions 7 and 43).
 func checkModfile(dir string, allowed ...string) error {
 	out, err := exec.Command("go", "mod", "edit", "-json", filepath.Join(dir, "go.mod")).Output()
 	if err != nil {
@@ -382,12 +385,14 @@ func checkModfile(dir string, allowed ...string) error {
 	}
 	var m struct {
 		Require, Exclude []struct{ Path string }
-		Replace          []struct{ Old struct{ Path string } }
+		Replace          []struct {
+			Old, New struct{ Path, Version string }
+		}
 	}
 	if err := json.Unmarshal(out, &m); err != nil {
 		return err
 	}
-	var bad []string
+	var bad, local []string
 	for _, r := range m.Require {
 		if !slices.Contains(allowed, r.Path) {
 			bad = append(bad, "require "+r.Path)
@@ -397,9 +402,29 @@ func checkModfile(dir string, allowed ...string) error {
 		if !slices.Contains(allowed, r.Old.Path) {
 			bad = append(bad, "replace "+r.Old.Path)
 		}
+		if r.New.Version == "" && slices.ContainsFunc(m.Require, func(q struct{ Path string }) bool { return q.Path == r.Old.Path }) {
+			local = append(local, r.Old.Path)
+		}
 	}
 	for _, r := range m.Exclude {
 		bad = append(bad, "exclude "+r.Path)
+	}
+	if len(bad) == 0 && len(local) > 0 {
+		why := exec.Command("go", append([]string{"mod", "why", "-m"}, local...)...)
+		why.Dir = dir
+		out, err := why.Output()
+		if err != nil {
+			msg := err.Error()
+			if ee, ok := err.(*exec.ExitError); ok {
+				msg = strings.TrimSpace(string(ee.Stderr))
+			}
+			return fmt.Errorf("%s: go mod why: %s", dir, msg)
+		}
+		for _, p := range local {
+			if strings.Contains(string(out), "(main module does not need module "+p+")") {
+				bad = append(bad, "require "+p+", which no package or test of the module imports")
+			}
+		}
 	}
 	if len(bad) > 0 {
 		return fmt.Errorf("%s/go.mod: forbidden directives (allowed modules: %q):\n%s", dir, allowed, strings.Join(bad, "\n"))
