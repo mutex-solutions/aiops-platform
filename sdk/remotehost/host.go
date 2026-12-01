@@ -33,6 +33,24 @@ import (
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 )
 
+// Serve is the entry that the main of a remote Go plugin calls (ADR-041 decision 35, the
+// addition of 2026-11-30, answer 4, and that of 2026-12-01, Q28 (a)). plugin is the
+// value that plugin.Define returns; version is the version of the plugin.yaml whose
+// bytes are manifest, which Identify carries with the digest of those bytes; adapters
+// are the generated adapter of each registry that the plugin contributes to. Serve
+// listens in the form that AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give (decision
+// 23), logs to the standard error stream and serves the protocol until ctx ends. Manifest
+// bytes that it cannot read, and an adapter with no key or with the key of another,
+// refuse the start.
+func Serve(ctx context.Context, plugin kernel.Plugin, version string, manifest []byte, adapters ...remote.Adapter) error {
+	h := &host{plugin: plugin, version: version, manifest: manifest, adapters: adapters, log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+	lis, creds, err := h.listen(os.Getenv)
+	if err != nil {
+		return err
+	}
+	return h.run(ctx, lis, creds)
+}
+
 // host is the plugin side of the protocol for one plugin process: the plugin's value,
 // the version and the bytes of the plugin.yaml it was built with, and the adapter of
 // each definition it registers with.

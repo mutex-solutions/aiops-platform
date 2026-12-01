@@ -9,11 +9,22 @@
 // It is the module github.com/mutex-solutions/aiops-platform/sdk/remotehost, nested at
 // sdk/remotehost beside the module sdk/remote, with a closed require list of its own,
 // and a release serves it at the release version with the other five release modules
-// (ADR-063 decision 43; ADR-044 decision 28). Its importer is the main package of a
-// remote Go plugin, and no binary of a release links it (ADR-044 decision 30).
+// (ADR-063 decision 43; ADR-044 decision 28). Its importers are the main package of a
+// remote Go plugin and the tests of the kernel side, and no binary of a release links it
+// (ADR-054 decision 57; ADR-044 decision 30).
 //
-// The host listens in one of the two forms of ADR-041 decision 23, which
-// AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give. The entry that a main calls,
-// Serve of the addition of 2026-11-30 under ADR-041 decision 35, is written once the
-// owner answers question Q28 of that ADR, how the version reaches it.
+// A main calls Serve with the plugin's value, the version of its plugin.yaml, the bytes
+// of that file and the generated adapter of each registry that the plugin contributes
+// to (ADR-041 decision 35, the additions of 2026-11-30 and 2026-12-01). The main keeps
+// the version in step with the file: plugin check, and the kernel at Identify, refuse a
+// drift. Serve listens in one of the two forms of ADR-041 decision 23, which
+// AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give.
+//
+// The effect ids of an activation increase on the wire: a Register takes its id and is
+// sent under the lock of the stream's sends, whichever goroutines register at once
+// (ADR-041 decision 8, its note of 2026-12-01). A plugin listens on a remote hook through
+// the key of the definition that owns the hook, whose value in this process sends a
+// Register of kind listener; the process never calls the kernel's On for a remote hook,
+// so the host sets no kernel.Config.Listeners (the addition of 2026-12-01 under decision
+// 35).
 package remotehost
