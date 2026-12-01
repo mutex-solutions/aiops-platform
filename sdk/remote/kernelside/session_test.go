@@ -16,6 +16,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -58,6 +59,12 @@ func codesOf(sts []*remotev0.Status) []string {
 		out = append(out, codes.Code(st.GetCode()).String()+"/"+st.GetReason())
 	}
 	return out
+}
+
+// sessionMarks are the cases of TestSession that the owner answers of 2026-12-01 on group
+// 1 change, until the kernel side follows them.
+var sessionMarks = expectfail.Set{
+	"the effect ids that the kernel side keeps": "the kernel side keeps every effect id that the activation registered, unregistered ones included",
 }
 
 // The session of one activation on the kernel side: Open and Identify, the gate's
@@ -261,7 +268,7 @@ func TestSession(t *testing.T) {
 						return err
 					}
 				}
-				s.Send(&remotev0.PluginFrame{Id: 3, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: id}}})
+				s.Send(&remotev0.PluginFrame{Id: 3, Re: f.Id, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: id}}})
 				return drain(s, nil)
 			})}, Timings{})
 			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
@@ -314,6 +321,40 @@ func TestSession(t *testing.T) {
 			want := append(slices.Repeat([]string{"OK/"}, 256), "ResourceExhausted/bound", "OK/", "OK/")
 			if !slices.Equal(got, want) || c.Err() != nil {
 				t.Errorf("257 registrations, an Unregister and one more: %d Results, the last four %v, the session %v; want 256 OK, bound, OK, OK and the session kept", len(got), got[max(0, len(got)-4):], c.Err())
+			}
+		}},
+		// The kernel side keeps the highest effect id of the activation and the ids that it
+		// holds, and no record of an id once unregistered: registrations, each followed by
+		// its Unregister, without end keep the session and leave no id kept. The first id
+		// of an activation has no id before it, so 0 is one (decisions 8 and 19; the bullet
+		// on effect ids of the addition of 2026-12-01 under decision 35).
+		{"the effect ids that the kernel side keeps", func(t testing.TB) {
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				var got []*remotev0.Status
+				for e := uint64(0); e < 300; e++ {
+					for _, f := range []*remotev0.PluginFrame{register(id, e), unregister(id, e)} {
+						st, err := result(s, f)
+						if err != nil {
+							return got, err
+						}
+						got = append(got, st)
+					}
+				}
+				return got, nil
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			got := codesOf(next(t, out))
+			c.mu.Lock()
+			n := len(c.held)
+			c.mu.Unlock()
+			if !slices.Equal(got, slices.Repeat([]string{"OK/"}, 600)) || c.Err() != nil || n != 0 {
+				t.Errorf("300 registrations, each unregistered: %d Results, the session %v, %d ids kept; want 600 OK, the session kept and no id kept", len(got), c.Err(), n)
 			}
 		}},
 		// The 65th callback in flight is refused with bound and the session stays; each
@@ -553,8 +594,7 @@ func TestSession(t *testing.T) {
 		}},
 		// Each Register, Unregister and Callback that the kernel side accepts is handed
 		// to the caller, whose refusal crosses with its own status, so the proxy names its
-		// checks; an effect id used twice in the activation is refused with protocol
-		// (decisions 8, 9 and 13).
+		// checks (decisions 9 and 13).
 		{"the messages handed to the caller", func(t testing.TB) {
 			var mu sync.Mutex
 			var registered, unregistered []uint64
@@ -583,7 +623,7 @@ func TestSession(t *testing.T) {
 			payloads := make(chan string, 1)
 			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
 				var got []*remotev0.Status
-				for _, f := range []*remotev0.PluginFrame{register(id, 1), register(id, 2), unregister(id, 1), register(id, 1)} {
+				for _, f := range []*remotev0.PluginFrame{register(id, 1), register(id, 2), unregister(id, 1)} {
 					st, err := result(s, f)
 					if err != nil {
 						return got, err
@@ -610,7 +650,7 @@ func TestSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := codesOf(next(t, out))
-			if want := []string{"OK/", "PermissionDenied/gate-check-9", "OK/", "InvalidArgument/protocol", "OK/"}; !slices.Equal(got, want) {
+			if want := []string{"OK/", "PermissionDenied/gate-check-9", "OK/", "OK/"}; !slices.Equal(got, want) {
 				t.Errorf("the Results: %v, want %v", got, want)
 			}
 			left, _ := asked.Load().(time.Duration)
@@ -621,6 +661,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }

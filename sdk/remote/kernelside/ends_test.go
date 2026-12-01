@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -125,13 +128,15 @@ func handshakeWithin(t testing.TB, c *Conn, ctx context.Context, d time.Duration
 	}
 }
 
-// silent answers Identify and, with activated, Activated at once, and then reads no
-// frame of the kernel until the session ends, so the kernel's frames fill the window of
-// the transport.
+// silent answers Identify and, with activated, the Activate, and then reads no frame of
+// the kernel until the session ends, so the kernel's frames fill the window of the
+// transport.
 func silent(activated bool) *plugin {
-	return &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+	return &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
 		if activated {
-			s.Send(&remotev0.PluginFrame{Id: 2, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}})
+			if _, err := activate(s, ok0); err != nil {
+				return err
+			}
 		}
 		<-s.Context().Done()
 		return nil
@@ -141,12 +146,23 @@ func silent(activated bool) *plugin {
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
 
+// endsMarks are the cases of TestEnds that the owner answers of 2026-12-01 on group 1
+// change, until the kernel side follows them.
+var endsMarks = expectfail.Set{
+	"a verdict that has not come back at the bound": "the kernel side waits for a verdict past the handshake bound and reports success",
+	"an answer that no request waits for":           "the kernel side does not check the re of an answer and holds an unasked one for a later request",
+	"an effect id at or below the highest":          "the kernel side answers a repeated effect_id with a Result and keeps the session, and accepts a lower id that it never saw",
+}
+
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
-// 19, 52, 61 and 65): it reads the reason of a refusal from the trailer aiops-reason and
-// tells a refusal of the transport with RESOURCE_EXHAUSTED and no reason, a dial that got
-// no session, from a bound; it opens the session within the bound of the handshake, on
-// the connection of its Hello; it answers Identify with its id; and it sends each frame
-// within the deadline of the step that sends it.
+// 19, 52, 61 and 65, and the readings of the addition of 2026-12-01 under decision 35):
+// it reads the reason of a refusal from the trailer aiops-reason and tells a refusal of
+// the transport with RESOURCE_EXHAUSTED and no reason, a dial that got no session, from a
+// bound; it opens the session within the bound of the handshake, on the connection of its
+// Hello; it answers Identify with its id; it sends each frame within the deadline of the
+// step that sends it; it ends the handshake at its bound, the gate's verdict included; and
+// it ends a session with protocol on an answer that no request waits for and on an
+// effect_id that does not increase.
 func TestEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -290,7 +306,10 @@ func TestEnds(t *testing.T) {
 			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
 				t.Fatal(err)
 			}
-			go c.Activate(timeout(t, 5*time.Second), "g1", big)
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			go c.UpdateConfig(timeout(t, 5*time.Second), big)
 			time.Sleep(200 * time.Millisecond)
 			start := time.Now()
 			err := c.Deactivate(timeout(t, 600*time.Millisecond))
@@ -350,7 +369,160 @@ func TestEnds(t *testing.T) {
 				t.Errorf("a callback of timeout_ms 2^64-1: %v, with %v left; want OK and the longest deadline", got, l)
 			}
 		}},
+		// The gate's verdict is inside the handshake bound: one that has not come back
+		// when the bound passes fails the handshake, as the bound does (decision 16;
+		// reading 8).
+		{"a verdict that has not come back at the bound", func(t testing.TB) {
+			c := over(t, &plugin{}, Timings{Handshake: 300 * time.Millisecond})
+			p := row(nil)
+			p.Verdict = func(context.Context, Identity) error { time.Sleep(1500 * time.Millisecond); return nil }
+			start := time.Now()
+			err := c.Handshake(timeout(t, 5*time.Second), p)
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > time.Second || !closed(c) {
+				t.Errorf("a verdict that ignores the bound of 300ms: %v after %v, the connection closed: %v; want the bound passed and closed", err, took, closed(c))
+			}
+		}},
+		// The kernel side checks the re of each Activated, ConfigUpdated and Deactivated:
+		// one that answers no request that waits for it is a broken rule, Bye with
+		// protocol and the proxy fails, and no answer is held for a later request
+		// (decisions 8 and 18; reading 3).
+		{"an answer that no request waits for", func(t testing.TB) {
+			activated := func(re uint64, o *remotev0.Open) *remotev0.PluginFrame {
+				return &remotev0.PluginFrame{Id: 2, Re: re, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
+			}
+			activates := func(c *Conn) error { return c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)) }
+			for _, tc := range []struct {
+				what   string
+				plugin func(s session, o *remotev0.Open) error
+				kernel func(c *Conn) error
+				asks   bool // the error of kernel is that of the request that the answer does not answer
+			}{
+				{"an Activated before Activate", func(s session, o *remotev0.Open) error { return s.Send(activated(0, o)) }, nil, false},
+				{"an Activated whose re is not the id of Activate", func(s session, o *remotev0.Open) error {
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					return s.Send(activated(f.Id+7, o))
+				}, activates, true},
+				{"a ConfigUpdated that no UpdateConfig waits for", func(s session, o *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					return s.Send(&remotev0.PluginFrame{Id: 3, Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{Activation: o.Activation, Status: ok0}}})
+				}, activates, false},
+				{"a Deactivated whose re is the id of UpdateConfig", func(s session, o *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					return s.Send(&remotev0.PluginFrame{Id: 3, Re: f.Id, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: o.Activation}}})
+				}, func(c *Conn) error {
+					if err := activates(c); err != nil {
+						return err
+					}
+					return c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
+				}, true},
+			} {
+				frames := make(chan *remotev0.KernelFrame, 8)
+				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+					if err := tc.plugin(s, o); err != nil {
+						return err
+					}
+					return drain(s, frames)
+				})}, Timings{})
+				// An answer before any request may end the session before Handshake returns.
+				c.Handshake(timeout(t, 5*time.Second), row(nil))
+				var err error
+				if tc.kernel != nil {
+					err = tc.kernel(c)
+				}
+				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) {
+					t.Errorf("%s: the session %v; want it ended with protocol", tc.what, c.Err())
+					continue
+				}
+				if tc.asks && !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) {
+					t.Errorf("%s: the request returned %v, want protocol", tc.what, err)
+				}
+				if got := all(frames); len(got) == 0 || got[len(got)-1].GetBye().GetStatus().GetReason() != remote.ReasonProtocol {
+					t.Errorf("%s: the frames of the kernel %v, want Bye with protocol last", tc.what, got)
+				}
+			}
+		}},
+		// effect_id increases within an activation: a Register whose id is at or below the
+		// highest that the activation has sent, a repeated one among them, is a broken
+		// rule, Bye with protocol and the proxy fails, and the caller is not handed it
+		// (decisions 8 and 18; the bullet on effect ids and reading 4).
+		{"an effect id at or below the highest", func(t testing.TB) {
+			for _, tc := range []struct {
+				what    string
+				effects []uint64 // sent in turn: each a Register of that id, and 0 an Unregister of the id before it
+				handed  []uint64
+			}{
+				{"an id that the activation holds", []uint64{1, 1}, []uint64{1}},
+				{"an id after its Unregister", []uint64{1, 0, 1}, []uint64{1}},
+				{"an id that the caller refused", []uint64{2, 2}, []uint64{2}},
+				{"a lower id that was never used", []uint64{5, 3}, []uint64{5}},
+			} {
+				var mu sync.Mutex
+				var handed []uint64
+				r := row(nil)
+				r.Register = func(_ context.Context, reg *remotev0.Register) error {
+					mu.Lock()
+					defer mu.Unlock()
+					handed = append(handed, reg.EffectId)
+					if reg.EffectId == 2 {
+						return remote.Status{Code: codes.PermissionDenied, Reason: remote.ReasonGateCheck9, Message: "the manifest lists no such registry"}.Err()
+					}
+					return nil
+				}
+				frames := make(chan *remotev0.KernelFrame, 8)
+				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					var fs []*remotev0.PluginFrame
+					for i, e := range tc.effects {
+						if e == 0 {
+							fs = append(fs, unregister(o.Activation, tc.effects[i-1]))
+						} else {
+							fs = append(fs, register(o.Activation, e))
+						}
+					}
+					for _, f := range fs[:len(fs)-1] {
+						if _, err := result(s, f); err != nil {
+							return err
+						}
+					}
+					if err := s.Send(fs[len(fs)-1]); err != nil {
+						return err
+					}
+					return drain(s, frames)
+				})}, Timings{})
+				if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) {
+					t.Errorf("%s: the session %v; want it ended with protocol", tc.what, c.Err())
+					continue
+				}
+				if got := all(frames); len(got) != 1 || got[0].GetBye().GetStatus().GetReason() != remote.ReasonProtocol {
+					t.Errorf("%s: the frames of the kernel after the last Register %v, want Bye with protocol alone", tc.what, got)
+				}
+				mu.Lock()
+				if !slices.Equal(handed, tc.handed) {
+					t.Errorf("%s: the caller was handed %v, want %v", tc.what, handed, tc.handed)
+				}
+				mu.Unlock()
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
