@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -148,14 +147,6 @@ func silent(activated bool) *plugin {
 
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
-
-// endsMarks are the cases of TestEnds that fail until Activate, UpdateConfig and
-// Deactivate return why the session ended where it ended while they sent or waited.
-var endsMarks = expectfail.Set{
-	"an Activate over the bound":      "Activate returns the error of its transport's send, not the bound that ends the session",
-	"an UpdateConfig over the bound":  "UpdateConfig returns the error of its transport's send, not the bound that ends the session",
-	"a broken rule during Deactivate": "Deactivate returns nil, or its own bound, for a session that a broken rule ended",
-}
 
 // unasked is an Activated that answers no request of the kernel.
 func unasked(o *remotev0.Open) *remotev0.PluginFrame {
@@ -706,7 +697,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 

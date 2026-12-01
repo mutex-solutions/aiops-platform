@@ -301,7 +301,8 @@ func (c *Conn) id() *remotev0.ActivationId {
 // the wire, and waits for Activated within the deadline of ctx, the load deadline it is
 // given (decision 16); Activate answers Identify (decision 8). An Activated with an
 // error, or none, ends the session with Bye and is returned. A broken rule of the plugin
-// while it waits is returned, as a refusal (decision 18).
+// while it waits is returned, as a refusal (decision 18), and so is the end of a session
+// whose transport refused the frame, bound for one over 4 MiB (decision 19).
 func (c *Conn) Activate(ctx context.Context, generation string, config []byte) error {
 	c.mu.Lock()
 	c.active = !c.ending
@@ -314,7 +315,7 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 	answer, err := c.request(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}, "Activated", by)
 	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
-			return c.failed(err)
+			return c.failed(ctx, err, by)
 		}
 		st = missed
 	} else {
@@ -338,7 +339,9 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 // ConfigUpdated (decisions 16 and 59). An error, or no answer, ends the session with Bye,
 // which the plugin is given Timings.UpdateConfig more to read, as a lost session, so that
 // the proxy dials again. A broken rule of the plugin while it waits is returned, as a
-// refusal and not a lost session (decision 18), after the same wait at most.
+// refusal and not a lost session (decision 18), after the same wait at most, and so is
+// the end of a session whose transport refused the frame, bound for one over 4 MiB
+// (decision 19).
 func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, c.t.UpdateConfig)
 	defer cancel()
@@ -348,7 +351,7 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	answer, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}, "ConfigUpdated", by)
 	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
-			return c.failed(err)
+			return c.failed(ctx, err, by)
 		}
 		st = missed
 	} else {
@@ -373,7 +376,8 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 // than the smaller of Timings.Deactivate and half of what is left of the deadline of ctx,
 // the dispose deadline, sends Bye and closes the connection whether or not the answer
 // came (decisions 16 and 17). No answer, or a Deactivate not sent by that bound, is an
-// error that matches context.DeadlineExceeded.
+// error that matches context.DeadlineExceeded. A refusal, a bound or a broken rule that
+// ended the session, before it or while it waits, is returned in its place (decision 18).
 func (c *Conn) Deactivate(ctx context.Context) error {
 	wait := c.t.Deactivate
 	if d, ok := ctx.Deadline(); ok {
@@ -390,19 +394,29 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 		t := time.NewTimer(wait)
 		select {
 		case <-answer:
-		case <-c.done:
+		case <-c.claimed:
 		case <-t.C:
 			err = fmt.Errorf("kernelside: no Deactivated within %v: %w", wait, context.DeadlineExceeded)
 		}
 		t.Stop()
 	}
 	c.stop(ErrClosed, &remote.Status{Code: codes.OK, Message: "deactivated"}, by)
-	return err
+	return c.broke(err)
 }
 
-// failed is the error of a frame that could not be sent: why the session ended, once it
-// has.
-func (c *Conn) failed(err error) error {
+// failed is the error of a frame that could not be sent, err, by a step whose context is
+// ctx and whose deadline is by: why the session ended. A send that the transport refused
+// ends the stream, and the reader ends the session for the status of that end, which the
+// step waits for until ctx ends, so that a frame over 4 MiB returns bound. ErrClosed is a
+// session that has ended already, or none.
+func (c *Conn) failed(ctx context.Context, err error, by time.Time) error {
+	if !errors.Is(err, ErrClosed) {
+		select {
+		case <-c.claimed:
+			c.wait(by)
+		case <-ctx.Done():
+		}
+	}
 	if e := c.Err(); e != nil {
 		return e
 	}
