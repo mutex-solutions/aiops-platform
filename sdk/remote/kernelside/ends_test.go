@@ -22,7 +22,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -145,14 +144,6 @@ func silent(activated bool) *plugin {
 
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
-
-// endsMarks are the cases of TestEnds that the owner answers of 2026-12-01 on group 1
-// change, until the kernel side follows them.
-var endsMarks = expectfail.Set{
-	"a verdict that has not come back at the bound": "the kernel side waits for a verdict past the handshake bound and reports success",
-	"an answer that no request waits for":           "the kernel side does not check the re of an answer and holds an unasked one for a later request",
-	"an effect id at or below the highest":          "the kernel side answers a repeated effect_id with a Result and keeps the session, and accepts a lower id that it never saw",
-}
 
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
 // 19, 52, 61 and 65, and the readings of the addition of 2026-12-01 under decision 35):
@@ -523,6 +514,6 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

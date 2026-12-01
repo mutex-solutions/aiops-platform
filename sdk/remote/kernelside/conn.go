@@ -59,7 +59,9 @@ type Peer struct {
 	// that it refuses gets Bye with bound.
 	ValidID func(id string) error
 	// Verdict is the handshake entry of the gate (decision 7), run before any Activate.
-	// A denial gets Bye with gate-check-3.
+	// A denial gets Bye with gate-check-3. It is inside the handshake bound, which its
+	// ctx carries: a verdict that has not returned when the bound passes fails the
+	// handshake (reading 8 of the addition of 2026-12-01 under decision 35).
 	Verdict func(ctx context.Context, id Identity) error
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
@@ -96,16 +98,25 @@ type Conn struct {
 	last   bool   // Bye was sent, or the kernel's side closed: no frame follows
 
 	mu       sync.Mutex
-	re       uint64          // the id of Identify, until Activate answers it
-	active   bool            // the activation is ACTIVE on the wire
-	held     map[uint64]bool // the effect ids of the activation, true while registered
-	nheld    int
-	inflight int // callbacks
+	re       uint64              // the id of Identify, until Activate answers it
+	active   bool                // the activation is ACTIVE on the wire
+	top      uint64              // the highest effect id that the activation has sent,
+	topped   bool                // once it has sent one
+	held     map[uint64]struct{} // the effect ids that the activation holds
+	asked    map[uint64]asked    // the requests that wait for their answers, by id
+	inflight int                 // callbacks
 	ending   bool
 	err      error
 
-	identify, activated, updated, deactivated, pong chan *remotev0.PluginFrame
-	recvDone, done                                  chan struct{}
+	identify, pong chan *remotev0.PluginFrame
+	recvDone, done chan struct{}
+}
+
+// asked is a request of the kernel that waits for its answer: the kind of that answer,
+// and where it goes.
+type asked struct {
+	kind string
+	ch   chan *remotev0.PluginFrame
 }
 
 // Over is the seam of ADR-044 decision 32: the kernel side over cc, a connection that its
@@ -116,9 +127,8 @@ type Conn struct {
 // the proxy never references Over.
 func Over(cc *grpc.ClientConn, t Timings) *Conn {
 	ch := func() chan *remotev0.PluginFrame { return make(chan *remotev0.PluginFrame, 1) }
-	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), held: map[uint64]bool{},
-		identify: ch(), activated: ch(), updated: ch(), deactivated: ch(), pong: ch(),
-		recvDone: make(chan struct{}), done: make(chan struct{})}
+	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), held: map[uint64]struct{}{}, asked: map[uint64]asked{},
+		identify: ch(), pong: ch(), recvDone: make(chan struct{}), done: make(chan struct{})}
 }
 
 // Handshake exchanges Hello, opens the session of the highest common major, sends Open,
@@ -198,9 +208,18 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	if st, ok := c.checkIdentify(id); !ok {
 		return &st, st.Err()
 	}
-	if err := c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions}); err != nil {
-		st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: err.Error()}
-		return &st, st.Err()
+	verdict := make(chan error, 1)
+	go func() {
+		verdict <- c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions})
+	}()
+	select {
+	case err := <-verdict:
+		if err != nil {
+			st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: err.Error()}
+			return &st, st.Err()
+		}
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	return nil, nil
 }
@@ -393,14 +412,25 @@ func (c *Conn) stop(why error, bye *remote.Status, by time.Time) {
 // the connection. A second call returns at once, so that the reader, which the first
 // may wait for, ends.
 func (c *Conn) end(why error, bye *remote.Status, by time.Time) {
+	if re, ok := c.claim(why); ok {
+		c.finish(re, bye, by)
+	}
+}
+
+// claim marks the session as ending for why, unless it already ends, and returns the re
+// of its Bye.
+func (c *Conn) claim(why error) (uint64, bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.ending {
-		c.mu.Unlock()
-		return
+		return 0, false
 	}
 	c.ending, c.active, c.err = true, false, why
-	re := c.re
-	c.mu.Unlock()
+	return c.re, true
+}
+
+// finish is the rest of end, once claim has marked the session.
+func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 	if c.stream != nil {
 		if bye != nil {
 			c.send(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: wire(*bye)}}}, by)
@@ -425,14 +455,29 @@ func (c *Conn) end(why error, bye *remote.Status, by time.Time) {
 // is zero: a frame cut at by is an error that matches context.DeadlineExceeded. No frame
 // follows Bye.
 func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
+	_, err := c.request(f, "", by)
+	return err
+}
+
+// request is send for f, a request whose answer is a frame of the kind that kind names,
+// and returns the channel that gets that answer: the frame of that kind whose re is the
+// id of f (decision 8). The request waits from before f is sent.
+func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time) (<-chan *remotev0.PluginFrame, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.last || c.stream == nil {
-		return ErrClosed
+		return nil, ErrClosed
 	}
 	c.next++
 	f.Id = c.next
 	_, c.last = f.Message.(*remotev0.KernelFrame_Bye)
+	var answer chan *remotev0.PluginFrame
+	if kind != "" {
+		answer = make(chan *remotev0.PluginFrame, 1)
+		c.mu.Lock()
+		c.asked[f.Id] = asked{kind, answer}
+		c.mu.Unlock()
+	}
 	// A plugin that reads nothing for Timings.Pong is gone, as one whose Pong does not
 	// come is, and no frame is sent past the deadline of the step that sends it (decisions
 	// 16 and 17): either cancels the stream, which ends the session.
@@ -445,9 +490,9 @@ func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
 	defer t.Stop()
 	err := c.stream.Send(f)
 	if err != nil && own && cut.Load() {
-		return fmt.Errorf("kernelside: a frame not sent by its deadline: %w", context.DeadlineExceeded)
+		return answer, fmt.Errorf("kernelside: a frame not sent by its deadline: %w", context.DeadlineExceeded)
 	}
-	return err
+	return answer, err
 }
 
 // wire is st as the message Status.

@@ -92,7 +92,9 @@ func (c *Conn) recv() {
 
 // handle acts on one frame of the plugin. A frame that answers the kernel goes to the
 // method that waits for it; a frame of a kind that the kernel does not know is answered
-// unknown and changes nothing (decision 8).
+// unknown and changes nothing (decision 8). An answer that no request waits for, and an
+// effect id that does not increase, are broken rules (readings 3 and 4 of the addition of
+// 2026-12-01 under decision 35).
 func (c *Conn) handle(f *remotev0.PluginFrame) {
 	offer := func(ch chan *remotev0.PluginFrame) {
 		select {
@@ -104,15 +106,17 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 	case *remotev0.PluginFrame_Identify:
 		offer(c.identify)
 	case *remotev0.PluginFrame_Activated:
-		offer(c.activated)
+		c.answered(f, "Activated")
 	case *remotev0.PluginFrame_ConfigUpdated:
-		offer(c.updated)
+		c.answered(f, "ConfigUpdated")
 	case *remotev0.PluginFrame_Deactivated:
-		offer(c.deactivated)
+		c.answered(f, "Deactivated")
 	case *remotev0.PluginFrame_Pong:
 		offer(c.pong)
 	case *remotev0.PluginFrame_Register:
-		c.answer(f, nil, c.register(m.Register))
+		if st, ok := c.register(m.Register); ok {
+			c.answer(f, nil, st)
+		}
 	case *remotev0.PluginFrame_Unregister:
 		c.answer(f, nil, c.unregister(m.Unregister))
 	case *remotev0.PluginFrame_Callback:
@@ -134,39 +138,43 @@ func (c *Conn) mine(id *remotev0.ActivationId) bool {
 	return c.active && id != nil && bytes.Equal(id.Replica, c.p.Activation.Replica[:]) && id.Epoch == c.p.Activation.Epoch
 }
 
-func (c *Conn) register(r *remotev0.Register) remote.Status {
+// register is the status of the Result of r, or false where r broke a rule and ended
+// the session. effect_id increases within an activation, so the kernel side keeps the
+// highest id of the activation, which any Register of it raises, and the ids that it
+// holds (the bullet on effect ids of the addition of 2026-12-01 under decision 35).
+func (c *Conn) register(r *remotev0.Register) (remote.Status, bool) {
 	c.mu.Lock()
-	mine, used, full := c.mine(r.Activation), c.used(r.EffectId), c.nheld >= remote.Registrations
+	mine := c.mine(r.Activation)
+	low, top := mine && c.topped && r.EffectId <= c.top, c.top
+	if mine && !low {
+		c.top, c.topped = r.EffectId, true
+	}
+	full := len(c.held) >= remote.Registrations
 	c.mu.Unlock()
 	switch {
 	case !mine:
-		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactiveEffect, Message: "a registration of an activation that is not ACTIVE on the wire"}
-	case used:
-		return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: fmt.Sprintf("effect_id %d was used in this activation", r.EffectId)}
+		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactiveEffect, Message: "a registration of an activation that is not ACTIVE on the wire"}, true
+	case low:
+		c.broken(fmt.Sprintf("effect_id %d is not above %d, the highest of this activation", r.EffectId, top))
+		return remote.Status{}, false
 	case full:
-		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("an activation holds %d registrations", remote.Registrations)}
+		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("an activation holds %d registrations", remote.Registrations)}, true
 	}
 	if c.p.Register != nil {
 		if err := c.p.Register(c.ctx, r); err != nil {
-			return remote.StatusOf(err)
+			return remote.StatusOf(err), true
 		}
 	}
 	c.mu.Lock()
-	c.held[r.EffectId] = true
-	c.nheld++
+	c.held[r.EffectId] = struct{}{}
 	c.mu.Unlock()
-	return remote.Status{Code: codes.OK}
-}
-
-// used says whether effect was registered in this activation. The caller holds c.mu.
-func (c *Conn) used(effect uint64) bool {
-	_, ok := c.held[effect]
-	return ok
+	return remote.Status{Code: codes.OK}, true
 }
 
 func (c *Conn) unregister(u *remotev0.Unregister) remote.Status {
 	c.mu.Lock()
-	ok := c.mine(u.Activation) && c.held[u.EffectId]
+	_, held := c.held[u.EffectId]
+	ok := c.mine(u.Activation) && held
 	c.mu.Unlock()
 	if !ok {
 		return remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive, Message: "an Unregister of an activation that is not ACTIVE on the wire, or of an effect that it does not hold"}
@@ -177,10 +185,39 @@ func (c *Conn) unregister(u *remotev0.Unregister) remote.Status {
 		}
 	}
 	c.mu.Lock()
-	c.held[u.EffectId] = false
-	c.nheld--
+	delete(c.held, u.EffectId)
 	c.mu.Unlock()
 	return remote.Status{Code: codes.OK}
+}
+
+// answered hands f, an answer of the kind that kind names, to the request whose id is
+// the re of f. An answer that no such request waits for is a broken rule, and no answer
+// is held for a later request (reading 3 of the addition of 2026-12-01 under decision
+// 35).
+func (c *Conn) answered(f *remotev0.PluginFrame, kind string) {
+	c.mu.Lock()
+	w, ok := c.asked[f.Re]
+	ok = ok && w.kind == kind
+	if ok {
+		delete(c.asked, f.Re)
+	}
+	c.mu.Unlock()
+	if !ok {
+		c.broken(fmt.Sprintf("a %s whose re %d answers no request that waits for it", kind, f.Re))
+		return
+	}
+	w.ch <- f
+}
+
+// broken ends the session for a broken rule of the protocol that a frame of the plugin
+// showed: Bye with protocol, and the proxy fails (decision 18). The reader goes on
+// reading, so the wait for the plugin to end its side, Timings.Pong at most, runs on a
+// goroutine of its own.
+func (c *Conn) broken(msg string) {
+	st := remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: msg}
+	if re, ok := c.claim(st.Err()); ok {
+		go c.finish(re, &st, time.Now().Add(c.t.Pong))
+	}
 }
 
 // callback hands cb to the caller on a goroutine of its own, under what is left of the
@@ -270,14 +307,15 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 	by, _ := ctx.Deadline()
 	missed := remote.Status{Code: codes.DeadlineExceeded, Message: "no Activated within the load deadline"}
 	var st remote.Status
-	if err := c.send(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}, by); err != nil {
+	answer, err := c.request(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}, "Activated", by)
+	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return c.failed(err)
 		}
 		st = missed
 	} else {
 		select {
-		case f := <-c.activated:
+		case f := <-answer:
 			if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
 				return nil
 			}
@@ -301,14 +339,15 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	by, _ := ctx.Deadline()
 	missed := remote.Status{Code: codes.DeadlineExceeded, Message: fmt.Sprintf("no ConfigUpdated within %v", c.t.UpdateConfig)}
 	var st remote.Status
-	if err := c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}, by); err != nil {
+	answer, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}, "ConfigUpdated", by)
+	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return c.failed(err)
 		}
 		st = missed
 	} else {
 		select {
-		case f := <-c.updated:
+		case f := <-answer:
 			if st = unwire(f.GetConfigUpdated().GetStatus()); st.Code == codes.OK {
 				return nil
 			}
@@ -318,7 +357,7 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 			st = missed
 		}
 	}
-	err := fmt.Errorf("%w: %w", ErrLost, st.Err())
+	err = fmt.Errorf("%w: %w", ErrLost, st.Err())
 	c.stop(err, &st, time.Now().Add(c.t.UpdateConfig))
 	return err
 }
@@ -338,12 +377,12 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 	c.active = false
 	c.mu.Unlock()
 	var err error
-	if sent := c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, by); errors.Is(sent, context.DeadlineExceeded) {
+	if answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by); errors.Is(sent, context.DeadlineExceeded) {
 		err = fmt.Errorf("kernelside: Deactivate not sent within %v: %w", wait, sent)
 	} else if sent == nil {
 		t := time.NewTimer(wait)
 		select {
-		case <-c.deactivated:
+		case <-answer:
 		case <-c.done:
 		case <-t.C:
 			err = fmt.Errorf("kernelside: no Deactivated within %v: %w", wait, context.DeadlineExceeded)

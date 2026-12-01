@@ -2,7 +2,9 @@
 
 // Package kernelside is the kernel side of the remote protocol (ADR-063 decision 9), in
 // the directory that the addition of 2026-11-30 under ADR-041 decision 35 names. Its seam,
-// Over, and the TLS dial of group 2, Dial, take its construction data, Timings.
+// Over, and the TLS dial of group 2, Dial, take its construction data, Timings. Where
+// decisions 1 to 34 are silent or leave a choice, it follows the readings of the protocol
+// and the rule on effect ids of the addition of 2026-12-01 under decision 35.
 package kernelside
 
 import "time"

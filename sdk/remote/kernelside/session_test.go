@@ -16,7 +16,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -59,12 +58,6 @@ func codesOf(sts []*remotev0.Status) []string {
 		out = append(out, codes.Code(st.GetCode()).String()+"/"+st.GetReason())
 	}
 	return out
-}
-
-// sessionMarks are the cases of TestSession that the owner answers of 2026-12-01 on group
-// 1 change, until the kernel side follows them.
-var sessionMarks = expectfail.Set{
-	"the effect ids that the kernel side keeps": "the kernel side keeps every effect id that the activation registered, unregistered ones included",
 }
 
 // The session of one activation on the kernel side: Open and Identify, the gate's
@@ -661,6 +654,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
