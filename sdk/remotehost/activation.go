@@ -50,31 +50,37 @@ var errNoDeadline = errors.New("a callback needs a deadline: its timeout is what
 
 // Register sends the Register of r for the activation, as an effect of c's fiber, and
 // holds target as that registration until the effect is disposed, which sends
-// Unregister while the activation is ACTIVE on the wire (ADR-041 decisions 8 and 9).
+// Unregister while the activation is ACTIVE on the wire (ADR-041 decisions 8 and 9). It
+// takes the effect id and sends the Register under the lock of the stream's sends, so
+// the ids of the activation increase on the wire whichever goroutines register at once
+// (decision 8, its note of 2026-12-01).
 func (a *activation) Register(c *kernel.Context, r remote.Registration, target any) error {
 	label := r.Label
 	if label == "" {
 		label = "remote " + r.Definition + " " + r.Name + r.Hook + "/" + r.Stage
 	}
 	return c.Effect(label, func() (kernel.Disposer, error) {
-		a.mu.Lock()
-		live := a.active
-		a.next++
-		effect := a.next
-		a.mu.Unlock()
-		if !live {
-			return nil, inactive(remote.ReasonInactiveEffect)
-		}
-		reg := &remotev0.Register{Activation: wireID(a.id), EffectId: effect, Definition: r.Definition}
-		if r.Hook != "" {
-			reg.Kind = &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: r.Hook, Stage: r.Stage}}
-		} else {
-			reg.Kind = &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: r.Name, Spec: r.Spec}}
+		var effect uint64
+		frame := func() (*remotev0.PluginFrame, error) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if !a.active {
+				return nil, inactive(remote.ReasonInactiveEffect)
+			}
+			a.next++
+			effect = a.next
+			reg := &remotev0.Register{Activation: wireID(a.id), EffectId: effect, Definition: r.Definition}
+			if r.Hook != "" {
+				reg.Kind = &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: r.Hook, Stage: r.Stage}}
+			} else {
+				reg.Kind = &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: r.Name, Spec: r.Spec}}
+			}
+			return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Register{Register: reg}}, nil
 		}
 		// A Register that is sent waits for its Result or the end of the session, whatever
 		// the fiber does meanwhile, so that one the kernel accepts is always unregistered:
 		// on an unloading fiber the kernel runs the disposer at once.
-		res, err := a.s.call(context.Background(), &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Register{Register: reg}}, remote.ReasonInactiveEffect)
+		res, err := a.s.call(context.Background(), frame, remote.ReasonInactiveEffect)
 		if err == nil {
 			err = statusOf(res.GetStatus()).Err()
 		}
@@ -118,7 +124,9 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 	}
 	cb := &remotev0.Callback{Activation: wireID(a.id), Definition: definition, Method: method, Payload: payload,
 		TimeoutMs: uint64((left + time.Millisecond - 1) / time.Millisecond), Handle: handle}
-	res, err := a.s.call(ctx, &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: cb}}, remote.ReasonInactive)
+	res, err := a.s.call(ctx, func() (*remotev0.PluginFrame, error) {
+		return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: cb}}, nil
+	}, remote.ReasonInactive)
 	if err != nil {
 		return nil, err
 	}
@@ -150,19 +158,26 @@ func inactive(reason string) error {
 	return remote.Status{Code: codes.FailedPrecondition, Reason: reason, Message: "the activation is not ACTIVE on the wire"}.Err()
 }
 
-// call sends f, a Register or a Callback, and waits for the Result that answers it, for
-// ctx, or for the end of the session, which is the error of reason. A frame over the
-// bound of 4 MiB is refused with bound and not sent (decision 19).
-func (ss *session) call(ctx context.Context, f *remotev0.PluginFrame, reason string) (*remotev0.Result, error) {
-	if n := proto.Size(f); n > remote.MessageBytes {
-		return nil, bound("a frame of %d bytes over the bound of %d", n, remote.MessageBytes).Err()
-	}
+// call sends the frame that build returns, a Register or a Callback, and waits for the
+// Result that answers it, for ctx, or for the end of the session, which is the error of
+// reason. build runs under the lock of the stream's sends, and its error is returned
+// with nothing sent. A frame over the bound of 4 MiB is refused with bound and not sent
+// (decision 19).
+func (ss *session) call(ctx context.Context, build func() (*remotev0.PluginFrame, error), reason string) (*remotev0.Result, error) {
 	answer := make(chan *remotev0.Result, 1)
 	ss.mu.Lock()
+	f, err := build()
+	if err == nil && proto.Size(f) > remote.MessageBytes {
+		err = bound("a frame of %d bytes over the bound of %d", proto.Size(f), remote.MessageBytes).Err()
+	}
+	if err != nil {
+		ss.mu.Unlock()
+		return nil, err
+	}
 	ss.next++
 	f.Id = ss.next
 	ss.pending[f.Id] = answer
-	err := ss.s.Send(f)
+	err = ss.s.Send(f)
 	ss.mu.Unlock()
 	defer func() {
 		ss.mu.Lock()
