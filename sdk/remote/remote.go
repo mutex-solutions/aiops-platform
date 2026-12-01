@@ -87,6 +87,22 @@ func StatusOf(err error) Status {
 	return Status{codes.Unknown, "", err.Error()}
 }
 
+// ContributionStatus returns the status that err, not nil, crosses as when a
+// contribution returns it on a call of its definition's service whose context is ctx
+// (ADR-041 decision 10). It is the contribution's own error, UNKNOWN with the error's
+// text, whatever err is: a status that it read from a callback or a call of its own, an
+// *Error, kernel.ErrInactive and kernel.ErrInactiveEffect included, so that none crosses
+// as a refusal of the proxy or of the host. Only the rows of the caller's context keep
+// their code: an error that is the error of ctx, which has ended, is CANCELLED or
+// DEADLINE_EXCEEDED, with its text.
+func ContributionStatus(ctx context.Context, err error) Status {
+	s := Status{Code: codes.Unknown, Message: err.Error()}
+	if done := ctx.Err(); done != nil && errors.Is(err, done) {
+		s.Code = StatusOf(done).Code
+	}
+	return s
+}
+
 // Err returns the Go value that a receiver reads from s, or nil for OK. inactive-effect
 // matches kernel.ErrInactiveEffect and kernel.ErrInactive, as the kernel's own refusal of
 // an inactive context does; inactive matches kernel.ErrInactive; CANCELLED and
@@ -184,8 +200,10 @@ type Adapter interface {
 	Provide(c *kernel.Context, s Session) error
 	// Serve registers the service of the definition on r. A handler finds the target of
 	// the registration of its definition that the metadata of its call names with target,
-	// whose error it returns as it is, and returns the error of the target as it is too:
-	// sdk/remotehost turns it into its status (StatusOf) and a panic into INTERNAL.
+	// whose error it returns as it is, and returns an error of the target as the status
+	// that ContributionStatus gives it, through Status.Err: sdk/remotehost turns an error
+	// that is not a status of the transport into its status (StatusOf), and a panic into
+	// INTERNAL.
 	Serve(r grpc.ServiceRegistrar, target func(ctx context.Context, definition string) (any, error))
 }
 

@@ -23,7 +23,6 @@ import (
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // rows are the rows of the table of ADR-041 decision 10, each as the error that its
@@ -287,11 +286,9 @@ func TestGeneratedAdapters(t *testing.T) {
 				}
 			}
 		}
-		expectfail.Run(t, "the generated handler returns the error of a contribution as it is, so it crosses with the code of its row (ADR-041 decision 10)", func(t testing.TB) {
-			for _, r := range rows {
-				check(t, r.name, codes.Unknown, "", r.err.Error())
-			}
-		})
+		for _, r := range rows {
+			check(t, r.name, codes.Unknown, "", r.err.Error())
+		}
 		check(t, "panic", codes.Internal, "", "the contribution panicked")
 		if n := count(k.s.log.String(), "a call panicked", "the contribution panics", "adapters_test.go"); n != 2 {
 			t.Errorf("%d log lines of a panic with its stack, want 2:\n%s", n, k.s.log.String())

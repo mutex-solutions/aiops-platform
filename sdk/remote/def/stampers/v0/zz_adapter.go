@@ -49,7 +49,9 @@ func (registry) Stamp(context.Context, string, string) (string, error) {
 
 func (r registry) Inventory() []string { return r.s.Names(Definition) }
 
-// server serves the calls of the kernel, each on the registration that it names.
+// server serves the calls of the kernel, each on the registration that it names. A
+// refusal of target crosses as it is, and an error of the contribution as
+// remote.ContributionStatus has it (ADR-041 decision 10).
 type server struct {
 	target func(context.Context, string) (any, error)
 }
@@ -61,7 +63,7 @@ func (s server) Stamp(ctx context.Context, in *StampRequest) (*StampReply, error
 	}
 	result, err := t.(def.Stamper).Stamp(ctx, in.GetBody())
 	if err != nil {
-		return nil, err
+		return nil, remote.ContributionStatus(ctx, err).Err()
 	}
 	return &StampReply{Result: result}, nil
 }

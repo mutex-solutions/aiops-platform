@@ -432,7 +432,9 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 		p("%s\n", s)
 	}
 	p("func (r registry) Inventory() []string { return r.s.Names(Definition) }\n")
-	p("// server serves the calls of the kernel, each on the registration that it names.")
+	p("// server serves the calls of the kernel, each on the registration that it names. A")
+	p("// refusal of target crosses as it is, and an error of the contribution as")
+	p("// remote.ContributionStatus has it (ADR-041 decision 10).")
 	p("type server struct {\ntarget func(context.Context, string) (any, error)\n}")
 	for _, r := range rpcs {
 		var getters, sets []string
@@ -445,7 +447,7 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 		p("\nfunc (s server) %s(ctx context.Context, in *%sRequest) (*%sReply, error) {", r.name, r.name, r.name)
 		p("t, err := s.target(ctx, Definition)\nif err != nil {\nreturn nil, err\n}")
 		p("%s := t.(def.%s).%s(%s)", strings.Join(append(slices.Clone(r.results), "err"), ", "), svc, r.name, strings.Join(append([]string{"ctx"}, getters...), ", "))
-		p("if err != nil {\nreturn nil, err\n}")
+		p("if err != nil {\nreturn nil, remote.ContributionStatus(ctx, err).Err()\n}")
 		p("return &%sReply{%s}, nil\n}", r.name, strings.Join(sets, ", "))
 	}
 	p("\n// New%s returns the def.%s of the registration effect, the kernel half of the", svc, svc)
