@@ -21,19 +21,12 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // stalls is a Hello that never answers.
 func stalls(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
-}
-
-// helloMarks are the cases of TestHello that fail until the handshake bound is reckoned
-// from a deadline of any distance.
-var helloMarks = expectfail.Set{
-	"a load deadline far ahead": "four fifths of what is left of the deadline overflow a time.Duration once it is about 73 years away, so the bound lies in the past",
 }
 
 // The Hello exchange of ADR-041 decisions 2, 3, 16 and 19, which opens each connection,
@@ -260,6 +253,6 @@ func TestHello(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { helloMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

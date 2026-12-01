@@ -158,7 +158,8 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	c.p = p
 	limit := c.start.Add(c.t.Handshake)
 	if d, ok := ctx.Deadline(); ok {
-		if at := c.start.Add(d.Sub(c.start) * 4 / 5); at.Before(limit) {
+		left := d.Sub(c.start) // four fifths of it are left less a fifth, which never overflows
+		if at := c.start.Add(left - left/5); at.Before(limit) {
 			limit = at
 		}
 	}
