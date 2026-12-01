@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -61,7 +62,8 @@ var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remo
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
 // whose package is files (ADR-063 decisions 13 and 44; ADR-041 decision 35, addition of
 // 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing
-// more (08-profiles-roadmap-adrs.md:680): one service named as the contribution
+// more (08-profiles-roadmap-adrs.md:680): a proto3 file in the package
+// aiops.def.<name>.v<N> of its path (answer 1); one service named as the contribution
 // interface, a unary call per method, each message <Method>Request or <Method>Reply of
 // an rpc, with no nested message, enum or oneof and no enum beside them, and with a plain
 // string field per parameter after the context or result before the error, named in
@@ -71,9 +73,15 @@ var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remo
 // the key Key; and the ledger label Label.
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
+	dir := path.Dir(f.GetName())
+	pkg := "aiops.def." + path.Base(path.Dir(dir)) + "." + path.Base(dir)
 	switch {
 	case d.Remote != "contrib":
 		return nil, fmt.Errorf("%sthe definition is marked remote %q; the generator writes the adapter of a definition marked contrib (ADR-063 decision 13)", where, d.Remote)
+	case f.GetSyntax() != "proto3":
+		return nil, fmt.Errorf("%sis written in %s; the proto of a definition is proto3, the toys' set", where, cmp.Or(f.GetSyntax(), "proto2"))
+	case f.GetPackage() != pkg:
+		return nil, fmt.Errorf("%sdeclares the package %s, where its path gives %s, a namespace of the definition's own (ADR-041 decision 35, addition of 2026-11-30, answer 1)", where, f.GetPackage(), pkg)
 	case len(f.Dependency) > 0:
 		return nil, fmt.Errorf("%simports %s; the proto of a definition imports nothing (ADR-063 decision 44)", where, strings.Join(f.Dependency, ", "))
 	case len(f.Service) != 1:
