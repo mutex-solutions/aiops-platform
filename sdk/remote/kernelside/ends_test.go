@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -148,6 +149,14 @@ func silent(activated bool) *plugin {
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
 
+// endsMarks are the cases of TestEnds that fail until Activate, UpdateConfig and
+// Deactivate return why the session ended where it ended while they sent or waited.
+var endsMarks = expectfail.Set{
+	"an Activate over the bound":      "Activate returns the error of its transport's send, not the bound that ends the session",
+	"an UpdateConfig over the bound":  "UpdateConfig returns the error of its transport's send, not the bound that ends the session",
+	"a broken rule during Deactivate": "Deactivate returns nil, or its own bound, for a session that a broken rule ended",
+}
+
 // unasked is an Activated that answers no request of the kernel.
 func unasked(o *remotev0.Open) *remotev0.PluginFrame {
 	return &remotev0.PluginFrame{Id: 2, Re: 99, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
@@ -196,15 +205,40 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 		// A frame of the kernel over the bound of decision 19 is refused by its own send
-		// limit, and the session ends with bound, not as a lost session (decision 19).
+		// limit, and the session ends with bound, not as a lost session, which is what the
+		// step that sends it returns (decisions 18 and 19, and the note of 2026-12-01 at
+		// decision 19). Each runs ten times, since the step and the reader that ends the
+		// session race.
 		{"an Activate over the bound", func(t testing.TB) {
-			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, nil) })}, Timings{})
-			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
-				t.Fatal(err)
+			for range 10 {
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, nil) })}, Timings{})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				err := c.Activate(timeout(t, 5*time.Second), "g1", make([]byte, remote.MessageBytes))
+				if !ended(c, 5*time.Second) || !isStatus(c.Err(), codes.ResourceExhausted, remote.ReasonBound) || errors.Is(c.Err(), ErrLost) || !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) {
+					t.Fatalf("an Activate over 4 MiB: %#v, the session %v; want bound from both, not lost", err, c.Err())
+				}
 			}
-			c.Activate(timeout(t, 5*time.Second), "g1", make([]byte, remote.MessageBytes))
-			if !ended(c, 5*time.Second) || !isStatus(c.Err(), codes.ResourceExhausted, remote.ReasonBound) || errors.Is(c.Err(), ErrLost) {
-				t.Errorf("an Activate over 4 MiB: the session %v; want it ended with bound, not lost", c.Err())
+		}},
+		{"an UpdateConfig over the bound", func(t testing.TB) {
+			for range 10 {
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					return drain(s, nil)
+				})}, Timings{})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				err := c.UpdateConfig(timeout(t, 5*time.Second), make([]byte, remote.MessageBytes))
+				if !ended(c, 5*time.Second) || !isStatus(c.Err(), codes.ResourceExhausted, remote.ReasonBound) || errors.Is(err, ErrLost) || !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) {
+					t.Fatalf("an UpdateConfig over 4 MiB: %#v, the session %v; want bound from both, not lost", err, c.Err())
+				}
 			}
 		}},
 		// A session that the transport refuses is told apart in the same way, whether the
@@ -635,8 +669,44 @@ func TestEnds(t *testing.T) {
 				}
 			}
 		}},
+		{"a broken rule during Deactivate", func(t testing.TB) {
+			for _, tc := range []struct {
+				what   string
+				closes bool
+			}{{"a Deactivated whose re is 999, then Deactivated, and the plugin ends its side", true}, {"the same, and the plugin holds its side", false}} {
+				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					for _, re := range []uint64{999, f.Id} {
+						if err := s.Send(&remotev0.PluginFrame{Id: 3, Re: re, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: o.Activation}}}); err != nil {
+							return err
+						}
+					}
+					if !tc.closes {
+						return hold(s)
+					}
+					return drain(s, nil)
+				})}, Timings{Deactivate: 500 * time.Millisecond})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				err := c.Deactivate(timeout(t, 10*time.Second))
+				if took := time.Since(start); !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || took > 1500*time.Millisecond || !closed(c) {
+					t.Errorf("%s: %v after %v; want protocol within the bound of 500ms and the connection closed", tc.what, err, took)
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
