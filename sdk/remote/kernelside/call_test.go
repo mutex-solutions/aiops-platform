@@ -15,6 +15,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo is the full name of a call of a definition's service.
@@ -31,6 +32,13 @@ func serving(calls *atomic.Int32, answer func(md metadata.MD, in *remotev0.Resul
 		md, _ := metadata.FromIncomingContext(s.Context())
 		return answer(md, in, s)
 	}}
+}
+
+// callMarks are the cases of TestCall that fail until the kernel side reads its own
+// transport's refusal of a call over the bound as bound.
+var callMarks = expectfail.Set{
+	"a request over the bound": "Invoke reads the send limit of its transport as a status with no reason, not bound",
+	"a reply over the bound":   "Invoke reads the receive limit of its transport as a status with no reason, not bound",
 }
 
 // A call of a definition's service on the kernel side: the one call path of every
@@ -115,6 +123,37 @@ func TestCall(t *testing.T) {
 				}
 			}
 		}},
+		// A call whose request or reply passes 4 MiB ends with bound, and the session stays:
+		// the kernel side refuses its own request over the bound and does not send it, and
+		// reads its own transport's refusal of a reply over the bound as bound (decision
+		// 19 and its note of 2026-12-01).
+		{"a request over the bound", func(t testing.TB) {
+			var calls, read atomic.Int32
+			c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+				read.Add(1)
+				return s.SendMsg(&remotev0.Result{})
+			}), Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{Payload: make([]byte, remote.MessageBytes)}, new(remotev0.Result))
+			if !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || read.Load() != 0 || c.Err() != nil {
+				t.Errorf("a request over 4 MiB: %#v, %d requests read by the plugin, the session %v; want bound, none read and the session kept", err, read.Load(), c.Err())
+			}
+		}},
+		{"a reply over the bound", func(t testing.TB) {
+			var calls atomic.Int32
+			c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+				return s.SendMsg(&remotev0.Result{Payload: make([]byte, remote.MessageBytes)})
+			}), Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+			if !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || calls.Load() != 1 || c.Err() != nil {
+				t.Errorf("a reply over 4 MiB: %#v, %d calls made, the session %v; want bound and the session kept", err, calls.Load(), c.Err())
+			}
+		}},
 		// After the session has ended a call is UNAVAILABLE, with no RPC (decision 10).
 		{"a call after the session", func(t testing.TB) {
 			var calls atomic.Int32
@@ -130,6 +169,6 @@ func TestCall(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { callMarks.Run(t, tc.name, tc.run) })
 	}
 }

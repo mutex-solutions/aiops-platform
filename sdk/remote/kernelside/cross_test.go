@@ -22,6 +22,7 @@ import (
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // crossManifest is the plugin.yaml of the plugin of the cross tests.
@@ -106,10 +107,14 @@ func readAs(err error, code codes.Code, reason, text string, is error) bool {
 }
 
 // crossReply is what a contribution of the cross tests answers for in: the error of the
-// row that in names, a panic for "panic", and otherwise a reply that names it.
+// row that in names, a panic for "panic", a reply of 4 MiB for "big", and otherwise a
+// reply that names it.
 func crossReply(name, in string) (string, error) {
-	if in == "panic" {
+	switch in {
+	case "panic":
 		panic("the contribution panics")
+	case "big":
+		return strings.Repeat("x", remote.MessageBytes), nil
 	}
 	for _, r := range rows {
 		if r.name == in {
@@ -178,6 +183,12 @@ func accepting(regs chan<- registration) Peer {
 	return p
 }
 
+// crossMarks are the cases of TestCross that fail until sdk/remotehost refuses a reply
+// over the bound with bound.
+var crossMarks = expectfail.Set{
+	"a reply over the bound": "sdk/remotehost hands a reply over 4 MiB to its transport, which refuses it with no reason",
+}
+
 // The cross tests of ADR-041 decision 37 and ADR-063 decisions 30 and 43 (the owner
 // answers of 2026-11-30 on group 1, answers 5 and 6): the kernel side, sdk/remotehost
 // and the generated adapters of echoers and stampers, over one connection. The plugin
@@ -189,7 +200,8 @@ func accepting(regs chan<- registration) Peer {
 // contribution on a call whose context is live, as UNKNOWN with its text, the
 // contribution's own error (ADR-063 decision 30, note of 2026-12-01), and read by the
 // kernel, with a panic as INTERNAL; and answered by the kernel to a Register and read by
-// the plugin.
+// the plugin. A reply over 4 MiB is refused by the plugin, which does not send it, with
+// bound (decision 19 and its note of 2026-12-01), and the session stays.
 func TestCross(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -267,7 +279,22 @@ func TestCross(t *testing.T) {
 				t.Errorf("%d registrations, want %d", len(u.errs), len(rows))
 			}
 		}},
+		{"a reply over the bound", func(t testing.TB) {
+			regs := make(chan registration, 8)
+			c := served(t, (&crossPlugin{}).plugin(), accepting(regs))
+			ctx := timeout(t, 10*time.Second)
+			if err := c.Activate(ctx, "g1", []byte(`{"echoers":["a"],"stampers":[]}`)); err != nil {
+				t.Fatal(err)
+			}
+			e := remoteechoers.NewEchoer(c, next(t, regs).effect)
+			if _, err := e.Echo(ctx, "big"); !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || c.Err() != nil {
+				t.Errorf("a reply of 4 MiB: %#v, the session %v; want bound and the session kept", err, c.Err())
+			}
+			if out, err := e.Echo(ctx, "x"); err != nil || out != "a: x" {
+				t.Errorf("a call after it: %q, %v", out, err)
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { crossMarks.Run(t, tc.name, tc.run) })
 	}
 }
