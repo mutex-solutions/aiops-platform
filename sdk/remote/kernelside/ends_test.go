@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -754,6 +756,40 @@ func TestVerdictPanic(t *testing.T) {
 			t.Errorf("a verdict that panics: %v, want %q in\n%s", err, want, out)
 		}
 	}
+}
+
+// Close ends the session from any goroutine, while Handshake runs too, as a proxy's
+// disposer may for a reconnect that is still in its handshake: the session that Close
+// ends and the stream that Handshake opens are published under the lock of the Conn, so
+// a Close that the plugin's side calls as the session opens is no data race. The cases
+// run in a process of their own under the race detector, whose report would fail the test
+// that runs them; a test binary built without it skips them.
+func TestCloseDuringHandshake(t *testing.T) {
+	const child = "AIOPS_KERNELSIDE_CLOSE_RACE"
+	if os.Getenv(child) != "" {
+		for range 20 {
+			conns := make(chan *Conn, 1)
+			c := over(t, &plugin{session: func(s session) error {
+				(<-conns).Close()
+				return drain(s, nil)
+			}}, Timings{})
+			conns <- c
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err == nil {
+				t.Error("a handshake whose session Close ended returned nil")
+			}
+		}
+		return
+	}
+	expectfail.Run(t, "open publishes the stream of the session with no lock that Close takes", func(t testing.TB) {
+		if bi, ok := debug.ReadBuildInfo(); !ok || !slices.Contains(bi.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
+			t.Skip("the test binary is built without the race detector")
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCloseDuringHandshake$", "-test.count=1")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "DATA RACE") {
+			t.Errorf("Close as the session opens: %v, want no race in\n%s", err, out)
+		}
+	})
 }
 
 // A panic of a hook of the caller, Peer.Register or Peer.Unregister on the reader of the
