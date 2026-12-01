@@ -24,29 +24,29 @@ import (
 // open opens the session of major, the one major that remote.Majors holds, on the
 // connection of the Hello, hello, sends Open and starts reading the frames of the plugin
 // (ADR-041 decisions 2, 4, 5 and 6), all within ctx, the bound of the handshake
-// (decisions 16 and 52). A frame over remote.MessageBytes either way ends the session
-// (decision 19).
-func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) error {
+// (decisions 16 and 52), and returns the channel that gets the Identify that answers
+// Open. A frame over remote.MessageBytes either way ends the session (decision 19).
+func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) (<-chan *remotev0.PluginFrame, error) {
 	if major != 0 {
-		return fmt.Errorf("kernelside: no session of major %d", major)
+		return nil, fmt.Errorf("kernelside: no session of major %d", major)
 	}
 	sctx, cancel := context.WithCancel(context.Background())
 	stop := context.AfterFunc(ctx, cancel)
 	stream, err := remotev0.NewRemoteClient(c.cc).Session(sctx,
 		grpc.MaxCallRecvMsgSize(remote.MessageBytes), grpc.MaxCallSendMsgSize(remote.MessageBytes))
 	if !stop() {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err != nil {
 		cancel()
-		return statusErr(err, nil)
+		return nil, statusErr(err, nil)
 	}
 	// The channel dials again on its own, so a session can open on another connection
 	// than its Hello: that dial got no session (decisions 2 and 5). A known ceiling: a
 	// connection is told by its two addresses, so a new one on the same pair passes.
 	if at, ok := peer.FromContext(stream.Context()); ok && !sameConn(hello, at) {
 		cancel()
-		return fmt.Errorf("%w: the session opened on another connection than its Hello", ErrNoSession)
+		return nil, fmt.Errorf("%w: the session opened on another connection than its Hello", ErrNoSession)
 	}
 	// Close may end the session from another goroutine as it opens, so the stream is
 	// published under the lock of claim, and a session that has ended gets none.
@@ -54,25 +54,25 @@ func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) error {
 	if c.ending {
 		c.mu.Unlock()
 		cancel()
-		return c.Err()
+		return nil, c.Err()
 	}
 	c.ctx, c.cancel, c.stream = sctx, cancel, stream
 	c.mu.Unlock()
 	go c.recv()
 	by, _ := ctx.Deadline()
-	err = c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}}, by)
+	identify, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}}, "Identify", by)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		// The plugin ended the stream, which Send reads as io.EOF, or the reader has
 		// already ended the session for the status that Recv read: either way that
 		// status is why.
 		select {
 		case <-c.done:
-			return c.Err()
+			return nil, c.Err()
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 	}
-	return err
+	return identify, err
 }
 
 // recv reads the frames of the plugin until the stream ends, and ends the session for
@@ -104,26 +104,13 @@ func (c *Conn) recv() {
 // method that waits for it; a frame of a kind that the kernel does not know is answered
 // unknown and changes nothing (decision 8). An answer that no request waits for, and an
 // effect id that does not increase, are broken rules (readings 3 and 4 of the addition of
-// 2026-12-01 under decision 35). The first Identify answers Open, and any other is such
-// an answer (reading 3 of the second owner answers of 2026-12-01 on group 1).
+// 2026-12-01 under decision 35). Identify is the answer to Open, by its re as any answer,
+// so one whose re is not the id of Open, or a second one, is such an answer (reading 3
+// of the second owner answers of 2026-12-01 on group 1).
 func (c *Conn) handle(f *remotev0.PluginFrame) {
-	offer := func(ch chan *remotev0.PluginFrame) {
-		select {
-		case ch <- f:
-		default:
-		}
-	}
 	switch m := f.Message.(type) {
 	case *remotev0.PluginFrame_Identify:
-		c.mu.Lock()
-		again := c.identified
-		c.identified = true
-		c.mu.Unlock()
-		if again {
-			c.broken("an Identify that no Open waits for")
-			return
-		}
-		offer(c.identify)
+		c.answered(f, "Identify")
 	case *remotev0.PluginFrame_Activated:
 		c.answered(f, "Activated")
 	case *remotev0.PluginFrame_ConfigUpdated:
@@ -131,7 +118,10 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 	case *remotev0.PluginFrame_Deactivated:
 		c.answered(f, "Deactivated")
 	case *remotev0.PluginFrame_Pong:
-		offer(c.pong)
+		select {
+		case c.pong <- f:
+		default:
+		}
 	case *remotev0.PluginFrame_Register:
 		if st, ok := c.register(m.Register); ok {
 			c.answer(f, nil, st)
@@ -255,7 +245,7 @@ func (c *Conn) answered(f *remotev0.PluginFrame, kind string) {
 	c.mu.Unlock()
 	switch {
 	case !ok:
-		c.broken(fmt.Sprintf("a %s whose re %d answers no request that waits for it", kind, f.Re))
+		c.broken(fmt.Sprintf("an answer %s whose re %d is the id of no request that waits for it", kind, f.Re))
 	case !ending:
 		w.ch <- f
 	}

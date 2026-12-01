@@ -105,19 +105,18 @@ type Conn struct {
 	next   uint64 // the id of the last frame sent
 	last   bool   // Bye was sent, or the kernel's side closed: no frame follows
 
-	mu         sync.Mutex
-	re         uint64              // the id of Identify, until Activate answers it
-	identified bool                // the plugin has sent Identify
-	active     bool                // the activation is ACTIVE on the wire
-	top        uint64              // the highest effect id that the activation has sent,
-	topped     bool                // once it has sent one
-	held       map[uint64]struct{} // the effect ids that the activation holds
-	asked      map[uint64]asked    // the requests that wait for their answers, by id
-	inflight   int                 // callbacks
-	ending     bool
-	err        error
+	mu       sync.Mutex
+	re       uint64              // the id of Identify, until Activate answers it
+	active   bool                // the activation is ACTIVE on the wire
+	top      uint64              // the highest effect id that the activation has sent,
+	topped   bool                // once it has sent one
+	held     map[uint64]struct{} // the effect ids that the activation holds
+	asked    map[uint64]asked    // the requests that wait for their answers, by id
+	inflight int                 // callbacks
+	ending   bool
+	err      error
 
-	identify, pong chan *remotev0.PluginFrame
+	pong           chan *remotev0.PluginFrame
 	recvDone, done chan struct{}
 	claimed        chan struct{} // closed once the session ends, before its connection closes
 }
@@ -136,9 +135,8 @@ type asked struct {
 // kernelcheck seam holds; the TLS dial of decision 28, Dial, returns the same *Conn, so
 // the proxy never references Over.
 func Over(cc *grpc.ClientConn, t Timings) *Conn {
-	ch := func() chan *remotev0.PluginFrame { return make(chan *remotev0.PluginFrame, 1) }
 	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), held: map[uint64]struct{}{}, asked: map[uint64]asked{},
-		identify: ch(), pong: ch(), recvDone: make(chan struct{}), done: make(chan struct{}), claimed: make(chan struct{})}
+		pong: make(chan *remotev0.PluginFrame, 1), recvDone: make(chan struct{}), done: make(chan struct{}), claimed: make(chan struct{})}
 }
 
 // Handshake exchanges Hello, opens the session of the highest common major, sends Open,
@@ -202,12 +200,13 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 		return nil, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3,
 			Message: fmt.Sprintf("no common major: the kernel speaks %v, the plugin %v", mine.Majors, theirs.Majors)}.Err()
 	}
-	if err := c.open(ctx, major, &at); err != nil {
+	identify, err := c.open(ctx, major, &at)
+	if err != nil {
 		return nil, err
 	}
 	var id *remotev0.Identify
 	select {
-	case f := <-c.identify:
+	case f := <-identify:
 		id = f.GetIdentify()
 		c.mu.Lock()
 		c.re = f.Id

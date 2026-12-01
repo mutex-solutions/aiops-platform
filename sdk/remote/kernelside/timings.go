@@ -10,8 +10,8 @@
 // recovered on the goroutine of the kernel side that runs it, logged with its value and
 // its stack, and ends the session as a refusal that fails the proxy, with INTERNAL and
 // no Bye, as a panic of the gate's verdict does; and an Identify that no Open waits for,
-// a second Identify of the session, is a broken rule that ends the session with Bye with
-// protocol (reading 3 of that set).
+// one whose re is not the id of Open or a second Identify of the session, is a broken
+// rule that ends the session with Bye with protocol (reading 3 of that set).
 package kernelside
 
 import "time"
