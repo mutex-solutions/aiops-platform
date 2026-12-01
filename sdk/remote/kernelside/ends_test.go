@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -858,19 +857,17 @@ func TestCloseDuringHandshake(t *testing.T) {
 // a panic of the verdict does, so that a proxy whose tracked work recovers it and dials
 // again leaves no connection and no reader behind.
 func TestValidIDPanic(t *testing.T) {
-	expectfail.Run(t, "a panic of ValidID leaves Handshake with the connection, its reader and the session open", func(t testing.TB) {
-		c := over(t, &plugin{}, Timings{})
-		p := row(nil)
-		p.ValidID = func(string) error { panic("the validator panicked") }
-		var v any
-		func() {
-			defer func() { v = recover() }()
-			c.Handshake(timeout(t, 5*time.Second), p)
-		}()
-		if v != "the validator panicked" || !ended(c, time.Second) || !closed(c) {
-			t.Errorf("a validator that panics: %v, the session ended: %v, the connection closed: %v; want the panic raised once both are", v, ended(c, 0), closed(c))
-		}
-	})
+	c := over(t, &plugin{}, Timings{})
+	p := row(nil)
+	p.ValidID = func(string) error { panic("the validator panicked") }
+	var v any
+	func() {
+		defer func() { v = recover() }()
+		c.Handshake(timeout(t, 5*time.Second), p)
+	}()
+	if v != "the validator panicked" || !ended(c, time.Second) || !closed(c) {
+		t.Errorf("a validator that panics: %v, the session ended: %v, the connection closed: %v; want the panic raised once both are", v, ended(c, 0), closed(c))
+	}
 }
 
 // A panic of a hook of the caller, Peer.Register or Peer.Unregister on the reader of the

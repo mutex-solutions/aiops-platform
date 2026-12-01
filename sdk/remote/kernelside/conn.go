@@ -57,7 +57,8 @@ type Peer struct {
 	Release    string    // the kernel's release, which Hello.diagnostics carries
 	// ValidID checks Identify.plugin against the grammar of the manifest reader, which
 	// the caller builds on boot (addition of 2026-11-30 under ADR-041 decision 35): an id
-	// that it refuses gets Bye with bound.
+	// that it refuses gets Bye with bound. It runs on the goroutine that called Handshake,
+	// and its panic leaves Handshake once the connection is closed, as the verdict's does.
 	ValidID func(id string) error
 	// Verdict is the handshake entry of the gate (decision 7), run before any Activate.
 	// A denial gets Bye with gate-check-3. It is inside the handshake bound, which its
@@ -166,6 +167,15 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	}
 	hctx, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
+	// A panic of a function of the caller, ValidID on this goroutine or the verdict, which
+	// handshake raises again here, leaves once the connection is closed, so that the
+	// tracked work that runs the proxy recovers it and no connection stays behind.
+	defer func() {
+		if v := recover(); v != nil {
+			c.Close()
+			panic(v)
+		}
+	}()
 	bye, err := c.handshake(hctx)
 	switch {
 	case err == nil:
@@ -221,8 +231,9 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 		return &st, st.Err()
 	}
 	// The verdict runs on a goroutine of its own, so that the bound cuts it. Its panic is
-	// raised again on the caller's goroutine, once the connection is closed, so that the
-	// tracked work that runs the proxy recovers it; after the bound it is logged.
+	// raised again on the caller's goroutine, where Handshake closes the connection before
+	// it leaves, so that the tracked work that runs the proxy recovers it; after the bound
+	// it is logged.
 	type outcome struct {
 		err   error
 		panic any
@@ -246,7 +257,6 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	select {
 	case v := <-verdict:
 		if v.panic != nil {
-			c.Close()
 			panic(v.panic)
 		}
 		if v.err != nil {
