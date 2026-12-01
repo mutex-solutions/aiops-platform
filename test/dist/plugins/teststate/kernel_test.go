@@ -17,7 +17,6 @@ import (
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // With no dir in the config and no --home, as in the generated cycle test, the row
@@ -48,42 +47,40 @@ func TestNoDirLeavesNoFile(t *testing.T) {
 // and nothing after it, while the kernel still answers: serve.Run stops it once boot has
 // returned, so that it writes nothing in a home that a test removes then.
 func TestRecordKernelWritesNothingAfterItsStop(t *testing.T) {
-	expectfail.Run(t, "the stop that RecordKernel returns does nothing, so its goroutine writes on while the kernel answers", func(t testing.TB) {
-		root, err := kernel.New(kernel.Config{LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
-			ArchiveLimit: 64, EventWindow: 64, ObserverQueue: 64, OwnerInbox: 64, TerminalLimit: 64})
-		if err != nil {
-			t.Fatal(err)
+	root, err := kernel.New(kernel.Config{LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
+		ArchiveLimit: 64, EventWindow: 64, ObserverQueue: 64, OwnerInbox: 64, TerminalLimit: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, KernelFile)
+	stop := RecordKernel(root, dir)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			break
 		}
-		dir := t.TempDir()
-		file := filepath.Join(dir, KernelFile)
-		stop := RecordKernel(root, dir)
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			if _, err := os.Stat(file); err == nil {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("no %s before the stop", KernelFile)
-			}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s before the stop", KernelFile)
 		}
-		stop()
-		if err := os.Remove(file); err != nil {
-			t.Fatal(err)
+	}
+	stop()
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	p := kernel.Define(kernel.Plugin{ID: "t/p", Apply: func(*kernel.Context, any) error { return nil }})
+	if err := root.Plugin(p, nil).Await(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A record that runs writes the new fiber within a tick. On a failure the kernel
+	// stays open, so that the view does not change and the record writes no more.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			t.Fatalf("the record wrote %s after its stop returned", KernelFile)
 		}
-		p := kernel.Define(kernel.Plugin{ID: "t/p", Apply: func(*kernel.Context, any) error { return nil }})
-		if err := root.Plugin(p, nil).Await(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		// A record that runs writes the new fiber within a tick. On a failure the kernel
-		// stays open, so that the view does not change and the record writes no more.
-		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if _, err := os.Stat(file); err == nil {
-				t.Fatalf("the record wrote %s after its stop returned", KernelFile)
-			}
-		}
-		if err := root.Close(context.Background()); err != nil {
-			t.Error(err)
-		}
-	})
+	}
+	if err := root.Close(context.Background()); err != nil {
+		t.Error(err)
+	}
 }
 
 // TreeProblems holds the loader's mounted rows to the kernel's fibers, plugin by

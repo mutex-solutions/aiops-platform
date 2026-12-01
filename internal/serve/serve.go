@@ -53,8 +53,10 @@ type Distribution struct {
 	Limits   boot.Limits
 	Shipped  fs.FS
 	// Kernel is boot.RunOptions.Kernel with the runtime directory of the home: a seam
-	// of the test binary, which returns the stop of what it starts. Nil in a release
-	// binary.
+	// of the test binary, which returns the stop of what it starts, or nil. Run calls
+	// stop once boot has returned and before it returns itself, so that what the seam
+	// started writes nothing under a home that the caller removes then. Nil in a
+	// release binary.
 	Kernel func(root *kernel.Root, runDir string) (stop func())
 }
 
@@ -201,7 +203,13 @@ func Run(ctx context.Context, name string, e Env, d Distribution) int {
 		_ = w.Close()
 	}
 	if d.Kernel != nil {
-		opts.Kernel = func(root *kernel.Root) { d.Kernel(root, runDir) }
+		var stop func()
+		opts.Kernel = func(root *kernel.Root) { stop = d.Kernel(root, runDir) }
+		defer func() {
+			if stop != nil {
+				stop()
+			}
+		}()
 	}
 	for _, p := range patches {
 		opts.Patches = append(opts.Patches, patchFile(p))
