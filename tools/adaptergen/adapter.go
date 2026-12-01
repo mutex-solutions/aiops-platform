@@ -64,10 +64,10 @@ var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remo
 // more (08-profiles-roadmap-adrs.md:680): one service named as the contribution
 // interface, a unary call per method, each message <Method>Request or <Method>Reply with
 // a string field per parameter after the context or result before the error, named in
-// snake case, the one unnamed result `result`; a registry Registry whose Register takes
-// a name and the contribution, an Inventory and dispatch methods; the key Key; and the
-// ledger label Label. The numbers of the fields are read from the proto and not checked
-// (ADR-041 question Q29).
+// snake case, the one unnamed result `result`, and numbered from 1 in the order of the Go
+// signature (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)); a registry Registry
+// whose Register takes a name and the contribution, an Inventory and dispatch methods;
+// the key Key; and the ledger label Label.
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	switch {
@@ -235,7 +235,8 @@ func method(name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto
 	return r, nil
 }
 
-// fields checks that m holds the string fields names, in that order, and no other.
+// fields checks that m holds the string fields names, in that order and numbered from 1
+// in that order, and no other (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)).
 func fields(m *descriptorpb.DescriptorProto, names []string) error {
 	if m == nil {
 		return fmt.Errorf("no such message in the proto")
@@ -249,6 +250,11 @@ func fields(m *descriptorpb.DescriptorProto, names []string) error {
 	}
 	if !slices.Equal(got, names) {
 		return fmt.Errorf("the fields are %q, and the Go method gives %q", got, names)
+	}
+	for i, fd := range m.Field {
+		if fd.GetNumber() != int32(i+1) {
+			return fmt.Errorf("the field %s is number %d, and the order of the Go signature gives it %d", fd.GetName(), fd.GetNumber(), i+1)
+		}
 	}
 	return nil
 }
