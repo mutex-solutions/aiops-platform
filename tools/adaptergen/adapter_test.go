@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
@@ -167,6 +168,51 @@ func TestAdapter(t *testing.T) {
 		gen, err := glue(set)
 		if _, ok := gen["sdk/remote/def/greeters/v0/zz_greeters.go"]; err != nil || !ok || len(gen) != 1 {
 			t.Errorf("the glue of a definition: %v, %v", err, slices.Sorted(maps.Keys(gen)))
+		}
+	})
+}
+
+// Each message of a definition's proto numbers its fields from 1 in the order of the Go
+// signature, <Method>Request in the order of the parameters after the context and
+// <Method>Reply in the order of the results before the error, and the generator refuses
+// a proto whose numbers differ (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)).
+// The numbers that follow that order are the cases of TestAdapter.
+func TestFieldNumbers(t *testing.T) {
+	expectfail.Run(t, "the generator reads the numbers of the fields from the proto and does not check them (ADR-041 Q29)", func(t testing.TB) {
+		twoResults := func(f *descriptorpb.FileDescriptorProto, src *string, first, second int32) {
+			*src = strings.Replace(*src, "Greet(ctx context.Context, who string) (string, error)", "Greet(ctx context.Context, who string) (string, string, error)", 1)
+			f.MessageType[1].Field = []*descriptorpb.FieldDescriptorProto{stringField("result_1", first), stringField("result_2", second)}
+		}
+		for _, tc := range []struct {
+			name string
+			edit func(f *descriptorpb.FileDescriptorProto, src *string)
+			want string
+		}{
+			{"a parameter's field that is not number 1", func(f *descriptorpb.FileDescriptorProto, _ *string) {
+				f.MessageType[0].Field[0].Number = proto.Int32(2)
+			}, "GreetRequest: the field who is number 2, and the order of the Go signature gives it 1"},
+			{"results numbered against their order", func(f *descriptorpb.FileDescriptorProto, src *string) { twoResults(f, src, 2, 1) },
+				"GreetReply: the field result_1 is number 2, and the order of the Go signature gives it 1"},
+			{"results numbered with a gap", func(f *descriptorpb.FileDescriptorProto, src *string) { twoResults(f, src, 1, 3) },
+				"GreetReply: the field result_2 is number 3, and the order of the Go signature gives it 2"},
+		} {
+			set, src := adapterInput(t)
+			yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.edit(set.File[0], &src)
+			file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := adapter(set.File[0], d, []*ast.File{file}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: err %v, want %q", tc.name, err, tc.want)
+			}
 		}
 	})
 }
