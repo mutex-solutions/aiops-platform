@@ -193,7 +193,8 @@ func (c *Conn) unregister(u *remotev0.Unregister) remote.Status {
 // answered hands f, an answer of the kind that kind names, to the request whose id is
 // the re of f. An answer that no such request waits for is a broken rule, and no answer
 // is held for a later request (reading 3 of the addition of 2026-12-01 under decision
-// 35).
+// 35). Once the session ends an answer goes to no request: the step that waits returns
+// why the session ended.
 func (c *Conn) answered(f *remotev0.PluginFrame, kind string) {
 	c.mu.Lock()
 	w, ok := c.asked[f.Re]
@@ -201,18 +202,20 @@ func (c *Conn) answered(f *remotev0.PluginFrame, kind string) {
 	if ok {
 		delete(c.asked, f.Re)
 	}
+	ending := c.ending
 	c.mu.Unlock()
-	if !ok {
+	switch {
+	case !ok:
 		c.broken(fmt.Sprintf("a %s whose re %d answers no request that waits for it", kind, f.Re))
-		return
+	case !ending:
+		w.ch <- f
 	}
-	w.ch <- f
 }
 
 // broken ends the session for a broken rule of the protocol that a frame of the plugin
 // showed: Bye with protocol, and the proxy fails (decision 18). The reader goes on
-// reading, so the wait for the plugin to end its side, Timings.Pong at most, runs on a
-// goroutine of its own.
+// reading, so the wait for the plugin to end its side runs on a goroutine of its own:
+// Timings.Pong at most, and a step that waits cuts it at its own deadline (wait).
 func (c *Conn) broken(msg string) {
 	st := remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: msg}
 	if re, ok := c.claim(st.Err()); ok {
@@ -297,7 +300,8 @@ func (c *Conn) id() *remotev0.ActivationId {
 // Activate sends Activate with the row's config, from which the activation is ACTIVE on
 // the wire, and waits for Activated within the deadline of ctx, the load deadline it is
 // given (decision 16); Activate answers Identify (decision 8). An Activated with an
-// error, or none, ends the session with Bye and is returned.
+// error, or none, ends the session with Bye and is returned. A broken rule of the plugin
+// while it waits is returned, as a refusal (decision 18).
 func (c *Conn) Activate(ctx context.Context, generation string, config []byte) error {
 	c.mu.Lock()
 	c.active = !c.ending
@@ -319,20 +323,22 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 			if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
 				return nil
 			}
-		case <-c.done:
+		case <-c.claimed:
+			c.wait(by)
 			return c.Err()
 		case <-ctx.Done():
 			st = missed
 		}
 	}
 	c.stop(st.Err(), &st, by)
-	return st.Err()
+	return c.broke(st.Err())
 }
 
 // UpdateConfig sends the committed config whole and waits Timings.UpdateConfig for
 // ConfigUpdated (decisions 16 and 59). An error, or no answer, ends the session with Bye,
 // which the plugin is given Timings.UpdateConfig more to read, as a lost session, so that
-// the proxy dials again.
+// the proxy dials again. A broken rule of the plugin while it waits is returned, as a
+// refusal and not a lost session (decision 18), after the same wait at most.
 func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, c.t.UpdateConfig)
 	defer cancel()
@@ -351,7 +357,8 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 			if st = unwire(f.GetConfigUpdated().GetStatus()); st.Code == codes.OK {
 				return nil
 			}
-		case <-c.done:
+		case <-c.claimed:
+			c.wait(time.Now().Add(c.t.UpdateConfig))
 			return c.Err()
 		case <-ctx.Done():
 			st = missed
@@ -359,7 +366,7 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	}
 	err = fmt.Errorf("%w: %w", ErrLost, st.Err())
 	c.stop(err, &st, time.Now().Add(c.t.UpdateConfig))
-	return err
+	return c.broke(err)
 }
 
 // Deactivate ends the activation: it sends Deactivate, waits for Deactivated no longer

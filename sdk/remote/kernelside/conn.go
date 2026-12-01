@@ -110,6 +110,7 @@ type Conn struct {
 
 	identify, pong chan *remotev0.PluginFrame
 	recvDone, done chan struct{}
+	claimed        chan struct{} // closed once the session ends, before its connection closes
 }
 
 // asked is a request of the kernel that waits for its answer: the kind of that answer,
@@ -128,7 +129,7 @@ type asked struct {
 func Over(cc *grpc.ClientConn, t Timings) *Conn {
 	ch := func() chan *remotev0.PluginFrame { return make(chan *remotev0.PluginFrame, 1) }
 	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), held: map[uint64]struct{}{}, asked: map[uint64]asked{},
-		identify: ch(), pong: ch(), recvDone: make(chan struct{}), done: make(chan struct{})}
+		identify: ch(), pong: ch(), recvDone: make(chan struct{}), done: make(chan struct{}), claimed: make(chan struct{})}
 }
 
 // Handshake exchanges Hello, opens the session of the highest common major, sends Open,
@@ -136,8 +137,9 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // (ADR-041 decisions 2 to 7 and 19). It is bounded by Timings.Handshake from Over, and
 // by four fifths of what was left then of the deadline of ctx, the load deadline at
 // load (decision 16); passing it is an error that matches context.DeadlineExceeded. A
-// refusal is a *remote.Error that names its reason, and a dial that got no session
-// matches ErrNoSession; either way the connection is closed.
+// refusal, and a broken rule of the plugin while it runs, is a *remote.Error that names
+// its reason, and a dial that got no session matches ErrNoSession; either way the
+// connection is closed.
 func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	if p.ValidID == nil || p.Verdict == nil {
 		c.Close()
@@ -167,7 +169,7 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
 	}
 	c.stop(err, bye, limit)
-	return err
+	return c.broke(err)
 }
 
 // handshake runs the steps of Handshake. It returns the status of the Bye that ends the
@@ -200,7 +202,7 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 		c.mu.Lock()
 		c.re = f.Id
 		c.mu.Unlock()
-	case <-c.done:
+	case <-c.claimed:
 		return nil, c.Err()
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -221,7 +223,8 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	return nil, nil
+	// A session that ended while the verdict ran, as for a broken rule, is why.
+	return nil, c.Err()
 }
 
 // checkHello holds the Hello of the plugin to the bounds of ADR-041 decision 19 and to
@@ -401,10 +404,34 @@ func (c *Conn) Close() error {
 }
 
 // stop is end for a caller of the kernel side, which returns once the connection is
-// closed, also where the reader of the session ends it at the same time.
+// closed, also where the session already ends.
 func (c *Conn) stop(why error, bye *remote.Status, by time.Time) {
-	c.end(why, bye, by)
+	if re, ok := c.claim(why); ok {
+		c.finish(re, bye, by)
+		return
+	}
+	c.wait(by)
+}
+
+// wait returns once a session that another caller ends has closed its connection, and
+// cuts at by the wait for the plugin to end its side, so that no step waits past its own
+// deadline (reading 2 of the addition of 2026-12-01 under decision 35).
+func (c *Conn) wait(by time.Time) {
+	if c.cancel != nil {
+		defer time.AfterFunc(time.Until(by), c.cancel).Stop()
+	}
 	<-c.done
+}
+
+// broke is why the session ended where a refusal, a bound or a broken rule ended it,
+// which fails the proxy whatever the step that waited saw after (decision 18), and err
+// otherwise.
+func (c *Conn) broke(err error) error {
+	var e *remote.Error
+	if why := c.Err(); errors.As(why, &e) && e.Reason != "" {
+		return why
+	}
+	return err
 }
 
 // end ends the session once, for why: it sends Bye with bye unless bye is nil, waits
@@ -426,6 +453,7 @@ func (c *Conn) claim(why error) (uint64, bool) {
 		return 0, false
 	}
 	c.ending, c.active, c.err = true, false, why
+	close(c.claimed)
 	return c.re, true
 }
 
