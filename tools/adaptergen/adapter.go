@@ -57,23 +57,32 @@ type rpc struct {
 }
 
 // reserved are the names that the adapter writes beside the parameters of a method, the
-// builtins that it calls or returns among them.
+// builtins that it calls or returns among them. The kernel half also writes the request,
+// the reply and the full name of the method, which method refuses as a parameter too.
 var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remote", "kernel", "grpc", "context", "new", "nil"}
+
+// declared are the names of the package of the adapter that the service and its messages
+// do not give it: the types that the adapter declares, the packages that it and the glue
+// import, and those that the file of protoc-gen-go imports, at the pin of the root
+// module. The kernel half is a type named as the service with a lower-case first letter,
+// so that name may be none of them.
+var declared = []string{"adapter", "registry", "server", "context", "grpc", "def", "kernel", "remote", "protoreflect", "protoimpl", "reflect", "sync", "unsafe"}
 
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
 // whose package is files (ADR-063 decisions 13 and 44; ADR-041 decision 35, addition of
 // 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing
 // more (08-profiles-roadmap-adrs.md:680): a proto3 file in the package
 // aiops.def.<name>.v<N> of its path (answer 1); one service named as the contribution
-// interface, a unary call per method, each message <Method>Request or <Method>Reply of
-// an rpc, with no nested message, enum or oneof and no enum beside them, and with a plain
-// string field per parameter after the context or result before the error, named in
-// snake case, the one unnamed result `result`, and numbered from 1 in the order of the Go
-// signature (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)), none named as a name
-// that the adapter writes nor with the Go name ProtoReflect; a registry Registry whose
-// Register takes a name and the contribution, an Inventory and dispatch methods; the key
-// Key; and the ledger label Label. It names each field and its getter as protoc-gen-go
-// does (goNames).
+// interface, and not, with a lower-case first letter, as a name that the package of the
+// adapter declares or imports (declared); a unary call per method, each message
+// <Method>Request or <Method>Reply of an rpc, with no nested message, enum or oneof and
+// no enum beside them, and with a plain string field per parameter after the context or
+// result before the error, named in snake case, the one unnamed result `result`, and
+// numbered from 1 in the order of the Go signature (ADR-041 decision 35, addition of
+// 2026-12-01, Q29 (a)), none named as a name that the adapter writes nor with the Go name
+// ProtoReflect; a registry Registry whose Register takes a name and the contribution, an
+// Inventory and dispatch methods; the key Key; and the ledger label Label. It names each
+// field and its getter as protoc-gen-go does (goNames).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -94,7 +103,9 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	}
 	s := f.Service[0]
 	iface, registry := interfaceOf(files, s.GetName()), interfaceOf(files, "Registry")
-	switch {
+	switch lower := strings.ToLower(s.GetName()[:1]) + s.GetName()[1:]; {
+	case slices.Contains(declared, lower):
+		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, a name that the package of the adapter declares or imports", where, s.GetName(), lower)
 	case iface == nil:
 		return nil, fmt.Errorf("%sthe definition package declares no interface %s, the name of the service", where, s.GetName())
 	case registry == nil || !declares(files, "Key") || !declares(files, "Label"):
@@ -127,7 +138,7 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 		case m.GetInputType() != "."+f.GetPackage()+"."+n+"Request" || m.GetOutputType() != "."+f.GetPackage()+"."+n+"Reply":
 			err = fmt.Errorf("the rpc %s.%s takes %s and returns %s, not %sRequest and %sReply", s.GetName(), n, m.GetInputType(), m.GetOutputType(), n, n)
 		default:
-			r, err = method(n, gm, msgs[m.GetInputType()], msgs[m.GetOutputType()])
+			r, err = method(s.GetName(), n, gm, msgs[m.GetInputType()], msgs[m.GetOutputType()])
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s%w", where, err)
@@ -198,9 +209,9 @@ func declares(files []*ast.File, name string) bool {
 	return false
 }
 
-// method reads the Go method name of the contribution interface, of type ft, against the
-// messages of its call.
-func method(name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto) (rpc, error) {
+// method reads the Go method name of the contribution interface svc, of type ft, against
+// the messages of its call.
+func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto) (rpc, error) {
 	r := rpc{name: name}
 	params := ft.Params.List
 	if len(params) == 0 || !isType(params[0].Type, "context", "Context") {
@@ -211,7 +222,7 @@ func method(name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto
 			return r, fmt.Errorf("the method %s takes a parameter outside the toys' set, a named string", name)
 		}
 		for _, n := range p.Names {
-			if slices.Contains(reserved, n.Name) {
+			if slices.Contains(append(reserved, name+"Request", name+"Reply", svc+"_"+name+"_FullMethodName"), n.Name) {
 				return r, fmt.Errorf("the method %s names a parameter %s, a name that the adapter writes", name, n.Name)
 			}
 			r.params, r.fields = append(r.params, n.Name), append(r.fields, snake(n.Name))
