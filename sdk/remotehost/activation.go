@@ -36,10 +36,13 @@ type activation struct {
 	targets map[uint64]registered // by effect id
 }
 
-// registered is a registration that the activation holds, and the target of its calls.
+// registered is a registration of the activation, and the target of its calls, from
+// the send of its Register: the kernel may call a registration that it has accepted
+// before the plugin reads the Result. held is set by a Result ok.
 type registered struct {
 	remote.Registration
 	target any
+	held   bool
 }
 
 var _ remote.Session = (*activation)(nil)
@@ -53,7 +56,9 @@ var errNoDeadline = errors.New("a callback needs a deadline: its timeout is what
 // Unregister while the activation is ACTIVE on the wire (ADR-041 decisions 8 and 9). It
 // takes the effect id and sends the Register under the lock of the stream's sends, so
 // the ids of the activation increase on the wire whichever goroutines register at once
-// (decision 8, its note of 2026-12-01).
+// (decision 8, its note of 2026-12-01). The target is served from the send, since the
+// kernel calls a registration once it has accepted it, which may be before its Result
+// is read, and is dropped when the Result refuses or none comes.
 func (a *activation) Register(c *kernel.Context, r remote.Registration, target any) error {
 	label := r.Label
 	if label == "" {
@@ -69,6 +74,7 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 			}
 			a.next++
 			effect = a.next
+			a.targets[effect] = registered{Registration: r, target: target}
 			reg := &remotev0.Register{Activation: wireID(a.id), EffectId: effect, Definition: r.Definition}
 			if r.Hook != "" {
 				reg.Kind = &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: r.Hook, Stage: r.Stage}}
@@ -84,12 +90,16 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 		if err == nil {
 			err = statusOf(res.GetStatus()).Err()
 		}
+		a.mu.Lock()
+		if err != nil {
+			delete(a.targets, effect)
+		} else {
+			a.targets[effect] = registered{Registration: r, target: target, held: true}
+		}
+		a.mu.Unlock()
 		if err != nil {
 			return nil, err
 		}
-		a.mu.Lock()
-		a.targets[effect] = registered{r, target}
-		a.mu.Unlock()
 		return func(context.Context) error {
 			a.mu.Lock()
 			delete(a.targets, effect)
@@ -144,7 +154,7 @@ func (a *activation) Names(definition string) []string {
 	defer a.mu.Unlock()
 	var names []string
 	for _, r := range a.targets {
-		if r.Definition == definition && r.Hook == "" {
+		if r.held && r.Definition == definition && r.Hook == "" {
 			names = append(names, r.Name)
 		}
 	}
@@ -218,7 +228,8 @@ func (ss *session) deliver(f *remotev0.KernelFrame) {
 // definition that a call names: the activation id and the effect id of the call's
 // metadata (ADR-041 decision 9). A call before Hello, or whose metadata names no
 // activation and effect, is refused protocol; one of an activation that is not ACTIVE on
-// the wire, or for a registration of the definition that it does not hold, inactive.
+// the wire, or for a registration of the definition whose Register it has not sent or
+// whose Result refused, inactive.
 func (h *host) target(ctx context.Context, definition string) (any, error) {
 	c := connOf(ctx)
 	c.mu.Lock()

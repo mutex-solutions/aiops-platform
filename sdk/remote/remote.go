@@ -209,11 +209,13 @@ type Adapter interface {
 
 // Session is what sdk/remotehost gives an adapter for one activation.
 type Session interface {
-	// Register sends a Register of the activation and, on a Result ok, holds target as that
-	// registration, as an effect of c's fiber labelled r.Label whose disposal sends
-	// Unregister. It returns the error that a refusing Result reads as, and one that
-	// matches kernel.ErrInactiveEffect once the activation is not ACTIVE on the wire or
-	// c's fiber is unloading.
+	// Register sends a Register of the activation and holds target as that registration,
+	// as an effect of c's fiber labelled r.Label whose disposal sends Unregister. The target
+	// is served from the send, since the kernel may call a registration that it has
+	// accepted before its Result is read, and is dropped when the Result refuses. It
+	// returns the error that a refusing Result reads as, and one that matches
+	// kernel.ErrInactiveEffect once the activation is not ACTIVE on the wire or c's fiber
+	// is unloading.
 	Register(c *kernel.Context, r Registration, target any) error
 	// Callback sends a Callback of the activation whose timeout is what is left of the
 	// deadline of ctx, and returns the payload of the Result that answers it, or the error

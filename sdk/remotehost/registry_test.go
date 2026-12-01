@@ -18,7 +18,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // testKey is the key of the definition of the tests in a plugin process, which the
@@ -176,9 +175,9 @@ func register(def string, effect uint64, name, hook, stage string) *remotev0.Reg
 // Registrations through an adapter, and the calls of a definition's service (ADR-041
 // decisions 8, 9 and 14; ADR-063 decision 8). A registration through the adapter of a
 // definition sends Register with the activation, an effect id from 1 that the plugin
-// never repeats in it, the definition and the contribution or the listener; a Result ok
-// serves it, and a refusing Result returns the error it reads as. Disposal sends
-// Unregister. Calls are routed by aiops-activation and aiops-effect, so two
+// never repeats in it, the definition and the contribution or the listener; it is served
+// from the send, as the kernel may call it before its Result is read, and a refusing
+// Result returns the error it reads as and drops it. Disposal sends Unregister. Calls are routed by aiops-activation and aiops-effect, so two
 // contributions of one definition and two listeners on one hook at two stages are each
 // reached, and a call for an effect that is not registered, that was unregistered, or of
 // an activation that is not ACTIVE on the wire is answered inactive (ADR-041 decision 37, the
@@ -207,34 +206,32 @@ func TestRegistrations(t *testing.T) {
 	// served, and Inventory lists the registration once its Result is ok.
 	t.Run("a call before the Result of its Register", func(t *testing.T) {
 		t.Parallel()
-		expectfail.Run(t, "sdk/remotehost holds the target of a registration only once it has read the Result of its Register", func(t testing.TB) {
-			h := newHost(&user{})
-			k := openSession(t, h)
-			k.open()
-			id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID,
-				Config: []byte(`{"register":["a"],"listen":[]}`)}}})
-			f := k.recv()
-			if !proto.Equal(f.GetRegister(), register("test@0.1", 1, "a", "", "")) {
-				t.Fatalf("the frame after Activate: %v, want the Register of a", f)
-			}
-			act, _ := idOf(actID)
-			h.mu.Lock()
-			a := h.acts[act]
-			h.mu.Unlock()
-			if names := a.Names("test@0.1"); len(names) != 0 {
-				t.Errorf("Inventory before the Result of the Register: %v, want none", names)
-			}
-			if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
-				t.Errorf("a call before the Result of its Register: %q, %v, want it served", out, err)
-			}
-			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
-			if f := k.recv(); f.GetRe() != id || f.GetActivated().GetStatus().GetCode() != 0 {
-				t.Fatalf("the answer to Activate: %v", f)
-			}
-			if names := a.Names("test@0.1"); !slices.Equal(names, []string{"a"}) {
-				t.Errorf("Inventory after the Result ok: %v, want [a]", names)
-			}
-		})
+		h := newHost(&user{})
+		k := openSession(t, h)
+		k.open()
+		id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID,
+			Config: []byte(`{"register":["a"],"listen":[]}`)}}})
+		f := k.recv()
+		if !proto.Equal(f.GetRegister(), register("test@0.1", 1, "a", "", "")) {
+			t.Fatalf("the frame after Activate: %v, want the Register of a", f)
+		}
+		act, _ := idOf(actID)
+		h.mu.Lock()
+		a := h.acts[act]
+		h.mu.Unlock()
+		if names := a.Names("test@0.1"); len(names) != 0 {
+			t.Errorf("Inventory before the Result of the Register: %v, want none", names)
+		}
+		if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+			t.Errorf("a call before the Result of its Register: %q, %v, want it served", out, err)
+		}
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+		if f := k.recv(); f.GetRe() != id || f.GetActivated().GetStatus().GetCode() != 0 {
+			t.Fatalf("the answer to Activate: %v", f)
+		}
+		if names := a.Names("test@0.1"); !slices.Equal(names, []string{"a"}) {
+			t.Errorf("Inventory after the Result ok: %v, want [a]", names)
+		}
 	})
 	t.Run("a refused registration", func(t *testing.T) {
 		t.Parallel()
