@@ -256,6 +256,19 @@ gaps:
    ADR-048 with option (a). The `Inject` of such a plugin is within the callback set
    beyond the registries it registers with, and `07:1198` and plugin record §11 now say
    so (ADR-048 decision 46).
+   Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; the addition of that
+   date under ADR-041 decision 35): such a plugin listens on a remote-capable hook
+   through the key of the definition that owns the hook, which offers a listen method
+   on its key. In the plugin process the value that the adapter provides for that key
+   sends a session `Register` of kind listener; in the kernel process the same method
+   calls `On`. No kernel change is made (decision 3). The plugin needs (or wants) the
+   owner's key, and the `Inject` rule above and ADR-048 decision 46 admit that key in
+   its `Inject`. In process the need joins the owner's epoch, so a restart of the owner
+   restarts its listeners. The plugin process never calls `On` for a remote hook, so
+   `sdk/remotehost` needs no `kernel.Config.Listeners` map for a sealed hook. At S2b
+   the plugin half of the listen method is test code written by hand; for the hooks of
+   S5 it is written for each definition, or by a later output of the generator, which
+   needs its own addition (decision 13).
 9. **The kernel side of the protocol** (the dial, the handshake, the stream and the
    stubs) is one package of the module that holds `sdk/remote`. The proxy plugin and the
    check runner of `aiopsctl` both use it (`00:305`), so one implementation serves a
@@ -844,6 +857,53 @@ gaps:
       the proxy.
     - The output `requires.remoteProtocol` of `plugingen` (ADR-048 decision 37) is built
       in group 3, with `plugin check --write` and the remote Go form of the template.
+    Note of 2026-12-01 (the owner answers of 2026-12-01 on group 1; the addition of
+    that date under ADR-041 decision 35 lists where each answer of the set is
+    recorded): the fourth bullet of the note of 2026-11-30 changes, and the group 1
+    line owes the changes below before it merges.
+    - The proto of the test callback definition, its generated Go in the directory of
+      `test/` of ADR-054 decision 56, the importer lines of that directory in the
+      register entries of grpc-go, protobuf-go and `protoc`, and the cases against a
+      scripted kernel move to group 2, with the proxy, which needs the test definition
+      to check callbacks (ADR-041 decision 13). Group 1 keeps the callback client and
+      the remote-listener path of `sdk/remotehost`, tested with the test definition
+      written by hand in its own tests, and the plugin half of the listen method of
+      the test hooks is test code written by hand (decision 8, its note of this date).
+      U2 admits what that code of group 2 imports in the commit that adds it (ADR-054
+      decision 57, its note of this date).
+    - Before group 1 merges, its line carries these changes, each with a case that
+      fails on its base (decision 29): the exported `remotehost.Serve` with the
+      version as a parameter of its own, with the marks of the cross tests removed
+      (Q28 of ADR-041); the check of the field numbers in the adapter generator (Q29);
+      the effect ids that increase, of which the kernel side keeps the highest seen,
+      with `sdk/remotehost` taking an id and sending its `Register` under one lock;
+      and readings 3, 4 and 8 of that addition as the owner decided them: the kernel
+      side checks the `re` of an answer and ends the session with `protocol` on one
+      that was not asked for, a repeated `effect_id` ends the session with
+      `protocol`, and a verdict of the gate that has not come back when the handshake
+      bound passes fails the handshake.
+    - Two fixes need no answer, because a text already decides them, and they land on
+      the same terms before group 1 merges. The generated handler of a definition's
+      service turns every error of a contribution into `UNKNOWN` with its text, except
+      the refusals of the host itself when it looks up the target of the call and the
+      rows of the caller's context (ADR-041 decision 10), so that no error that a
+      contribution returns, a `*remote.Error`, `kernel.ErrInactive` or
+      `kernel.ErrInactiveEffect` included, crosses with a code that the kernel side
+      reads as a refusal of the proxy or of the host. And boot's check of the required
+      set reports a required row that failed its load as FAILED even when
+      `restart-policy` has started a retry, as the row "Required at boot" of the
+      failure matrix already expects.
+    - Edits of the records on the branch `s2b/integration` land before group 1 merges
+      as well. In the working record `docs/design/s2b-report.md`, point (k) of §4, the
+      case `slow-apply.required` of `TestFaultRows`, is withdrawn, since the fix of
+      boot above settles it and no answer of the owner is due; §5 keeps the failures
+      of that case among its runs. §5 also records the one failure of
+      `TestGraphLockScopeQueuedCancellationAndHeldCleanupAreReal` of
+      `test/spike/s0/concurrency`, a test older than group 1 and outside its code; if
+      it fails again, a finding opens with a reproduction, as the rule above has it.
+      Item 1 of section 10.1 of the licence record, which still says that the fact is
+      put before the owner in 10.5 (d), gains a dated note that 10.5 (d) was answered
+      on 2026-11-30 (answer 18 of the owner answers of 2026-11-30 on group 1).
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3

@@ -2,18 +2,18 @@
 
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
-  (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29 and 2026-11-30,
-  with the owner's second answers of 2026-11-28; the three runs of decision 38
-  recorded 2026-11-27, and the two rows of the third run that were left, with the run
-  of the count of decision 56 under load, recorded 2026-11-28. Questions Q15 to Q27
-  are answered, Q25 to Q27 by the owner answers of 2026-11-29. Questions Q28 and Q29
-  are open: the owner answers of 2026-11-30 on group 1 leave two points, which the
-  section "Questions for the owner after the addition of 2026-11-30" puts to the
-  owner. By the answer to Q27 the ADR is accepted once Q25 and Q26 are answered and
-  the three records still agree; the section "Reading of the records of the owner
-  answers of 2026-11-29, and acceptance" reads the records of those answers in this ADR
-  and in the S2b parts of ADR-047 and ADR-061 against each other, finds that they
-  agree, and sets the ADR accepted.** The project
+  (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30 and
+  2026-12-01, with the owner's second answers of 2026-11-28; the three runs of
+  decision 38 recorded 2026-11-27, and the two rows of the third run that were left,
+  with the run of the count of decision 56 under load, recorded 2026-11-28. Questions
+  Q15 to Q29 are answered, Q25 to Q27 by the owner answers of 2026-11-29, and Q28 and
+  Q29, the two points that the owner answers of 2026-11-30 on group 1 left, which the
+  section "Questions for the owner after the addition of 2026-11-30" put to the
+  owner, by the owner answers of 2026-12-01 on group 1. By the answer to Q27 the ADR is
+  accepted once Q25 and Q26 are answered and the three records still agree; the section
+  "Reading of the records of the owner answers of 2026-11-29, and acceptance" reads the
+  records of those answers in this ADR and in the S2b parts of ADR-047 and ADR-061
+  against each other, finds that they agree, and sets the ADR accepted.** The project
   owner answered all 14 questions on 2026-11-27, each with its recommended option, Q9
   while nothing is published; the section "Owner answers of 2026-11-27" records them as
   decisions 40 to 53. By the answer to Q14 (decision 53) the ADR is accepted only after
@@ -78,10 +78,12 @@
   governs it is accepted. The proposal was revised on 2026-11-27 after its review.
   The owner answers of 2026-11-30 on group 1 of ADR-063 decision 30 are recorded by a
   dated addition under decision 35, which names the seam, the files and the entry of
-  `sdk/remotehost`. Two points that those answers do not settle are open questions
-  Q28 and Q29 of the section "Questions for the owner after the addition of
-  2026-11-30": how the version that `Identify.version` carries reaches `Serve`, and
-  the numbers of the fields of the messages of a definition.
+  `sdk/remotehost`. Two points that those answers do not settle were questions Q28
+  and Q29 of the section "Questions for the owner after the addition of 2026-11-30":
+  how the version that `Identify.version` carries reaches `Serve`, and the numbers of
+  the fields of the messages of a definition. The owner answers of 2026-12-01 on
+  group 1 answer both, with the other points that the work of group 1 left, and a
+  second dated addition under decision 35 records them.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -387,6 +389,15 @@ list against the code and the texts at `bbfd839` shows these facts:
    and it is open. Note of 2026-11-28, with the owner's second answers of that date
    (decision 63): the owner answered Q24 with (a). The field leaves, by the owner's
    word, and the question is closed.
+
+   Note of 2026-12-01, the owner answers of 2026-12-01 on group 1 (the addition of that
+   date under decision 35, its bullet on the effect ids of an activation): the
+   `effect_id` of the rows `Register` of both tables increases within an activation, so
+   each `Register` carries an id greater than that of every `Register` before it in the
+   same activation. The kernel side keeps only the highest id that the activation has
+   sent. A `Register` with an id at or below it, a repeated id included, is a broken
+   rule of the protocol: the kernel sends `Bye` with `protocol` and the proxy fails
+   (decision 18).
 9. **Activation on the wire.** An activation is ACTIVE on the wire from the kernel's
    `Activate` to its `Deactivate` or to the end of the session, whichever is first.
    - The plugin-side host runs one fiber per activation with that activation's config
@@ -735,6 +746,19 @@ list against the code and the texts at `bbfd839` shows these facts:
     - A known ceiling: S2b sets no bound on the rate of messages inside a session. A
       peer that floods costs the one goroutine that reads its session, and a rate bound
       is added by an addition to this ADR when S4b measures remote rows (ADR-036).
+
+    Note of 2026-12-01, the owner answers of 2026-12-01 on group 1 (the addition of
+    that date under decision 35): the second row of the table holds as built where the
+    receiver's transport refuses the frame before any code of the SDK reads it, which
+    gRPC does for a message over its size limit. A receiver whose transport refuses a
+    frame over 4 MiB ends with `RESOURCE_EXHAUSTED` and no reason, and the peer gets no
+    `Bye`. The kernel side reads its own transport's refusal, by the text with which
+    gRPC refuses a message over its size limit, as `bound`, so the proxy fails. A
+    sender refuses its own frame over 4 MiB with `bound` and does not send it, so the
+    kernel never sends one, and `sdk/remotehost` sends no `Register` and no `Callback`
+    over the bound. The kernel's reading rests on a text of grpc-go that is not an API:
+    the cases of the kernel side on a frame over 4 MiB, run on the version that the
+    register pins (ADR-054 decision 28), show a change of that text at a bump.
 
 ### The identity of the kernel and of an instance
 
@@ -1279,7 +1303,9 @@ list against the code and the texts at `bbfd839` shows these facts:
       is on the wire, so the rule that numbers the fields is question Q29 of the
       section "Questions for the owner after the addition of 2026-11-30". No message
       is declared for the spec of a `Register` while a `Register` takes only a name
-      and the contribution (`08:680`).
+      and the contribution (`08:680`). Note of 2026-12-01: the owner answers of
+      2026-12-01 on group 1 answer Q29 with (a), and the addition of that date below
+      numbers the fields.
     - **The generated files and the diagnostics** (answer 1). The generated Go of a
       definition, under `sdk/remote/def/<name>/v<N>` (ADR-063 decision 44), is the Go
       package `<name>`. A generated file is named `*.pb.go` where `protoc-gen-go` writes
@@ -1303,7 +1329,10 @@ list against the code and the texts at `bbfd839` shows these facts:
         and the `kernel.Plugin` that the question proposed holds no version. How the
         version reaches `Serve` is question Q28 of the section "Questions for the owner
         after the addition of 2026-11-30", which the owner answers before the commit
-        that fixes the signature of `Serve` (ADR-063 decision 33).
+        that fixes the signature of `Serve` (ADR-063 decision 33). Note of 2026-12-01:
+        the owner answers of 2026-12-01 on group 1 answer Q28 with (a), and the
+        addition of that date below gives the signature of `Serve`, with the version
+        as a parameter of its own.
       - Whether the plugin has a hand-off (decision 31) is read from the volatile marks
         of `configSchema` in the manifest bytes, by a small reader in `sdk/remotehost`
         that uses no YAML module. Manifest bytes that the reader cannot read make
@@ -1332,6 +1361,171 @@ list against the code and the texts at `bbfd839` shows these facts:
       proxy, or the check runner, builds it on the manifest reader of `boot`. The
       module `sdk/remote` holds no copy of the grammar. An id that the validator refuses
       gets `Bye` with `bound`, and the proxy fails, as decision 19 has it.
+
+    Addition of 2026-12-01, the owner answers of 2026-12-01 on group 1. The addition of
+    2026-11-30 left questions Q28 and Q29 of the section "Questions for the owner after
+    the addition of 2026-11-30" open, and the work of group 1 of ADR-063 decision 30
+    left further points: lines that could not be built as written (ADR-063 decision 33)
+    and places where this ADR is silent and the code had to choose. On 2026-12-01 the
+    owner answered every one of them, each with the option recommended to the owner. The
+    set is named "the owner answers of 2026-12-01 on group 1". This addition records the
+    answers that this ADR holds: Q28, Q29, the listener of a Go plugin, the effect ids
+    of an activation, the eleven readings of the protocol, the frame over 4 MiB, which
+    also has a note of this date at decision 19, and the names of the oneof groups. It
+    adds to decision 8 the rule that `effect_id` increases within an activation, which
+    a note of this date at decision 8 also states. It qualifies one line that decision
+    19 writes, the second row of its table, by which the receiver ends the session with
+    `bound`: by the owner's answer, the note of this date at decision 19, a receiver
+    whose transport refuses the frame ends with `RESOURCE_EXHAUSTED` and no reason, and
+    the peer gets no `Bye`. Otherwise it adds names, values and readings where decisions 1 to 34 are silent or
+    leave a choice (reading 3), and it changes no other line that they write. The other
+    answers are recorded where each is named: the test definition by a note at ADR-063
+    decision 30; the listener also by notes at ADR-063 decision 8 and at `07:1198`; the
+    importers of the remote modules by a note at ADR-054 decision 57, with notes at
+    `07:32` and `07:36`; and the case of ADR-054 decision 44 that passes on its base by
+    a note at that decision. Code of group 1 that an answer changes is changed on the
+    group 1 line, each change with a case that fails on its base, before group 1 merges
+    (ADR-063 decisions 1, 29 and 30); the note of this date at ADR-063 decision 30
+    lists it, with the edits of the records that group 1 owes.
+    - **The version that `Serve` sends** (Q28 (a)). The entry of `sdk/remotehost` is
+      `remotehost.Serve(ctx, plugin kernel.Plugin, version string, manifest []byte,
+      adapters ...remote.Adapter) error`. `plugin` is the value that `plugin.Define`
+      returns, and `version` is the `version` of the `plugin.yaml` whose bytes are
+      `manifest`, which `Identify.version` carries (decision 6). The rest of the bullet
+      "The entry of `sdk/remotehost`" of the addition of 2026-11-30 stands. The `main`
+      keeps the version in step with its `plugin.yaml`. A drift is caught by
+      `plugin check`, and at the first session by `Identify`, which the kernel answers
+      with `Bye` and `protocol` (decision 6).
+    - **The numbers of the fields of a definition's proto** (Q29 (a)). Each message of
+      a definition's proto numbers its fields from 1 in the order of the Go signature:
+      `<Method>Request` in the order of the parameters after the context, and
+      `<Method>Reply` in the order of the results before the error. The adapter
+      generator refuses a definition proto whose numbers differ. `EchoRequest.msg`,
+      `StampRequest.body`, `EchoReply.result` and `StampReply.result` are each field 1.
+      A change of the parameters or results of a method needs a new major of the
+      definition, so the numbers hold within a major.
+    - **A Go plugin listens on a remote hook through the key of the definition that
+      owns the hook** (at decision 14). That definition offers a listen method on its
+      key. In the plugin process the value that the adapter provides for the key sends
+      a session `Register` of kind listener, with the hook and the stage, and a
+      listener call is routed by `aiops-effect` (decision 9); in the kernel process the
+      same method calls `On`. One `Plugin` value then listens in the same way in both
+      runtimes, and two listeners on one hook at two stages are two registrations
+      (decision 9). The kernel does not change (ADR-063 decision 3), and
+      `sdk/remotehost` keeps the listener path that group 1 built.
+      - At S2b the plugin half of the listen method is test code written by hand, as
+        the remote adapter stays that of a definition marked `contrib` (ADR-063
+        decision 13, its note of 2026-11-27). For the hooks of S5 it is written for
+        each definition, or by a later output of the generator, which needs its own
+        addition.
+      - A plugin that listens through an injected key needs (or wants) the owner's
+        key, so its `Inject` holds that key, and the `Inject` rule of ADR-063 decision
+        8 and ADR-048 decision 46 admits it (ADR-063 decision 8, its note of this
+        date). In process a need joins the owner's epoch, so a restart of the owner
+        restarts its listeners.
+      - The plugin process never calls `On` for a remote hook, so `sdk/remotehost`
+        needs no `kernel.Config.Listeners` map for a sealed hook, the signed test hook
+        of ADR-063 decision 51 included.
+    - **The effect ids of an activation** (at decision 8). `effect_id` increases
+      within an activation: the `effect_id` of each `Register` is greater than that of
+      every `Register` before it in the same activation. The kernel side keeps only the
+      highest id that the activation has sent and refuses an id at or below it with
+      `protocol`: the kernel sends `Bye` with `protocol` and the proxy fails (decision
+      18; reading 4 below). Its map of registrations then holds only the ids still
+      registered, at most 256 (decision 19).
+      - `sdk/remotehost` takes the id and sends its `Register` under one lock, so that
+        the registrations of one activation from `Apply` and from tracked work, made
+        at the same time, reach the wire in the order of their ids. The change lands
+        after a failing case of concurrent registrations.
+      - `serve()` of the Python SDK, in group 4, follows the same rule, and so does any
+        other SDK.
+    - **The readings of the protocol** (decisions 8 to 10, 16 to 19 and 23). The kernel
+      side and `sdk/remotehost` read decisions 1 to 34 as below where they are silent or
+      leave a choice, and `serve()` of the Python SDK, the check runner and any other
+      SDK follow the same readings. Readings 1, 2, 5, 6, 9, 10 and 11 hold as built.
+      Reading 7 is not a reading of silent text: it holds as built by the owner's answer
+      that qualifies the second row of the table of decision 19, the note of this date
+      at that decision. Readings 3, 4 and 8 hold as the owner decided them, and each
+      changes code of group 1.
+      1. *The status of a `Bye`.* The kernel ends a session with a `Bye` whose status
+         is `DEADLINE_EXCEEDED` when the handshake bound passes; the plugin's own
+         status when `Activated` or `ConfigUpdated` carries an error;
+         `DEADLINE_EXCEEDED` when no `Activated` arrives within the deadline of the
+         activation, or no `ConfigUpdated` within 2 s; `UNAVAILABLE` when a `Pong` is
+         missing; and `OK` with the message `deactivated` after a `Deactivate`, though
+         decision 17 does not ask for a `Bye` there. `Close` of the kernel side ends
+         the session with no `Bye`.
+      2. *The wait after a `Bye`.* The kernel waits for the plugin to close its side
+         of the stream, no longer than the deadline of the step that ended the
+         session: the handshake bound, the deadline of the activation, the wait of the
+         disposer (decision 17), or 2 s more after an `UpdateConfig` that failed. It
+         then closes the connection. After a timeout or a loss the `Bye` may never
+         arrive.
+      3. *Frames out of order.* `sdk/remotehost` answers a kernel frame out of order
+         with `protocol` and keeps the session: a second `Open` gets a `Result`; an
+         `Activate` before `Open`, a second `Activate`, or one with another activation
+         id gets an `Activated`; an `UpdateConfig` for an activation that it does not
+         hold gets a `ConfigUpdated`; and a `Deactivate` for an activation that it does
+         not hold gets a `Result`, each with `protocol`. For those last two the row
+         `inactive` of decision 10, a message on an activation that is not ACTIVE on the
+         wire, could also be read; the owner kept `protocol`, as built. The kernel side
+         checks the `re` of each `Activated`, `ConfigUpdated` and `Deactivated`: one
+         whose `re` is not the `id` of the `Activate`, `UpdateConfig` or `Deactivate`
+         that waits for it, or that arrives when none waits, is a broken rule of the
+         protocol, so the kernel sends `Bye` with `protocol` and the proxy fails
+         (decision 18). No answer is held for a later request.
+      4. *An `effect_id` used twice.* A `Register` whose `effect_id` the activation
+         has already used ends the session: the kernel sends `Bye` with `protocol` and
+         the proxy fails (decision 18), as for any id at or below the highest (the
+         bullet on effect ids above).
+      5. *An `Unregister` of an effect that the activation does not hold* gets a
+         `Result` with `inactive` (decision 10), and the session stays.
+      6. *Callbacks and deadlines.* `sdk/remotehost` refuses a callback whose context
+         has no deadline, or whose deadline has passed, locally and sends nothing
+         (decision 16). `timeout_ms` is the time left, rounded up to a millisecond.
+         The kernel side answers a `Callback` with `timeout_ms` 0 with
+         `DEADLINE_EXCEEDED` and does not call the handler, and it caps a value too
+         large for a Go duration.
+      7. *A frame over 4 MiB* is read as the note of this date at decision 19 has it:
+         a transport that refuses it ends with `RESOURCE_EXHAUSTED` and no reason, the
+         peer gets no `Bye`, the kernel side reads its own transport's refusal as
+         `bound`, and a sender does not send its own frame over the bound. A
+         `RESOURCE_EXHAUSTED` with no reason before any frame of the plugin is a dial
+         that got no session (decision 61); after a frame, with no reason and without
+         gRPC's text of the size limit, it is a lost session.
+      8. *Where the handshake bound starts.* It starts at `Over`, which takes the place
+         of the dial for a connection that the caller made, and four fifths of what is
+         left of the load deadline are reckoned from that moment (decision 16). The
+         verdict of the gate is inside the bound, as the table of decision 16 has it:
+         the handshake entry of the gate gets the bounded context, and a verdict that
+         has not come back when the bound passes is a failed handshake, ended as
+         reading 1 has it for the handshake bound.
+      9. *Frame writes.* Each frame that the kernel writes is cut at the first of the
+         deadline of its step and `Timings.Pong`, 5 s. A plugin that reads nothing for
+         5 s is gone: the kernel side cancels the stream and the session is lost, with
+         the reconnect budget (decision 18).
+      10. *One connection per session.* The kernel side ties the session to the
+          connection of its `Hello` by the two addresses of the transport. A known
+          ceiling: a new connection on the same pair of addresses passes, and two
+          connections on one Unix socket cannot be told apart.
+      11. *The Unix socket form* (decision 23). `AIOPS_REMOTE_LISTEN` names a Unix
+          socket as an absolute path. Any other value is read as a TCP address, which
+          is refused without a credential directory. A `unix:` target is not a form.
+    - **The oneof groups of `aiops.remote.v0`.** The oneof of `KernelFrame` and that of
+      `PluginFrame` are named `message`, and the oneof of `Register` is named `kind`
+      (`sdk/remote/v0/remote.proto`). The names are not on the wire, but they are in
+      the descriptors and in the generated code of every SDK built from the proto, so
+      they are fixed as built and change only by a dated addition, as a field does.
+
+    Made with this addition: the status of this ADR; notes of this date at decisions 8
+    and 19, at the bullets "The proto of a definition" and "The entry of
+    `sdk/remotehost`" of the addition of 2026-11-30, and under Q28 and Q29; notes of
+    this date at ADR-063 decisions 8 and 30, at ADR-054 decisions 44 and 57, and at
+    `07:32`, `07:36` and `07:1198`. No line of `00` changes. Left: the code and the
+    edits of the records that the note at ADR-063 decision 30 lists, on the group 1
+    line, and the record of these answers in the working record
+    `docs/design/s2b-report.md` and in the package documentation of
+    `sdk/remote/kernelside` and `sdk/remotehost`, on the branch `s2b/integration`.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
@@ -3880,6 +4074,9 @@ compares it with the `version` of the kept manifest.
   one source for the version and the digest, at the cost of words of answer 4.
   Blocks: the commit of `sdk/remotehost` that fixes the signature of `Serve` (ADR-063
   decision 33), and the remote Go form of the template in group 3.
+- **Answered 2026-12-01, in the owner answers of 2026-12-01 on group 1: (a)**, the
+  addition of that date under decision 35. The `main` keeps the version in step with
+  its `plugin.yaml`, and `plugin check` and `Identify` catch a drift.
 
 **Q29. Which numbers do the fields of the messages of a definition's proto carry?**
 Answer 1 gives the messages of a method, `<Method>Request` and `<Method>Reply`, with
@@ -3906,6 +4103,8 @@ reads the proto and the Go interface of a definition, and its cases and the prot
   the cases of the adapter generator that write the adapter of a `contrib` definition,
   and the protos and generated Go of `echoers` and `stampers` at their `contrib` minor
   (ADR-063 decisions 14 and 44).
+- **Answered 2026-12-01, in the owner answers of 2026-12-01 on group 1: (a)**, the
+  addition of that date under decision 35.
 
 **Edits made with this section.** In this ADR: this section; the status, at its list
 of answers, its count of open questions and its sentence on the addition of
