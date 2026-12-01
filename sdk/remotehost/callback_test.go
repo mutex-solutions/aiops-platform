@@ -13,7 +13,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -124,13 +123,6 @@ func TestCallbacks(t *testing.T) {
 	})
 }
 
-// boundMarks are the cases of TestFramesAtTheBound that fail until the size of a frame is
-// measured with the id that it is sent with.
-var boundMarks = expectfail.Set{
-	"a callback":     "the frame of a callback is measured before its id is set, and sent over the bound",
-	"a registration": "the frame of a registration is measured before its id is set, and sent over the bound",
-}
-
 // A Register and a Callback whose frame is at the bound of 4 MiB before its id is set
 // are over it with the id that they are sent with: each is refused with bound and not
 // sent, and the session stays (ADR-041 decision 19, its note of 2026-12-01: sdk/remotehost
@@ -192,6 +184,6 @@ func TestFramesAtTheBound(t *testing.T) {
 			k.ping()
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { boundMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
