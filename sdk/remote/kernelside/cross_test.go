@@ -22,7 +22,6 @@ import (
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // crossManifest is the plugin.yaml of the plugin of the cross tests.
@@ -183,12 +182,6 @@ func accepting(regs chan<- registration) Peer {
 	return p
 }
 
-// crossMarks are the cases of TestCross that fail until sdk/remotehost refuses a reply
-// over the bound with bound.
-var crossMarks = expectfail.Set{
-	"a reply over the bound": "sdk/remotehost hands a reply over 4 MiB to its transport, which refuses it with no reason",
-}
-
 // The cross tests of ADR-041 decision 37 and ADR-063 decisions 30 and 43 (the owner
 // answers of 2026-11-30 on group 1, answers 5 and 6): the kernel side, sdk/remotehost
 // and the generated adapters of echoers and stampers, over one connection. The plugin
@@ -295,6 +288,6 @@ func TestCross(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { crossMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -251,8 +252,9 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 // definition's service among them, which turns what a contribution returns into a
 // status of ADR-041 decision 10: an error that is a status already, as a refusal of the
 // host is, crosses as it is; any other crosses as remote.StatusOf has it, its reason in
-// the trailer aiops-reason, so a contribution's own error is UNKNOWN with its text; and a
-// panic is INTERNAL, its value and its stack in the log of the process.
+// the trailer aiops-reason, so a contribution's own error is UNKNOWN with its text; a
+// reply over 4 MiB is not sent, and the call ends with bound (decision 19 and its note of
+// 2026-12-01); and a panic is INTERNAL, its value and its stack in the log of the process.
 func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -261,6 +263,9 @@ func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, 
 		}
 	}()
 	resp, err = handler(ctx, req)
+	if m, ok := resp.(proto.Message); ok && err == nil && proto.Size(m) > remote.MessageBytes {
+		return nil, refusal(ctx, bound("a reply of %d bytes, over the bound of %d", proto.Size(m), remote.MessageBytes))
+	}
 	if _, ok := status.FromError(err); ok {
 		return resp, err
 	}

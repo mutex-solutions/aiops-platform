@@ -202,8 +202,8 @@ type Adapter interface {
 	// the registration of its definition that the metadata of its call names with target,
 	// whose error it returns as it is, and returns an error of the target as the status
 	// that ContributionStatus gives it, through Status.Err: sdk/remotehost turns an error
-	// that is not a status of the transport into its status (StatusOf), and a panic into
-	// INTERNAL.
+	// that is not a status of the transport into its status (StatusOf), a reply over
+	// MessageBytes into bound, and a panic into INTERNAL.
 	Serve(r grpc.ServiceRegistrar, target func(ctx context.Context, definition string) (any, error))
 }
 

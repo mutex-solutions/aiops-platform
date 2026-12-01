@@ -352,37 +352,30 @@ func sdkVersion() string {
 	return ""
 }
 
-// statusErr reads the error of a call as the status of ADR-041 decision 10, the reason
-// from the trailer.
+// statusErr reads the end of a call as the status of ADR-041 decision 10: a status with
+// the reason of its trailer is that refusal of the plugin, and a message over the bound
+// that a size limit of the transport of the kernel side refused is bound (decision 19 and
+// its note of 2026-12-01); any other end is the status that the call ended with.
 func statusErr(err error, trailer metadata.MD) error {
 	s := status.Convert(err)
 	st := remote.Status{Code: s.Code(), Message: s.Message()}
 	if r := trailer.Get(remote.MetadataReason); len(r) > 0 {
 		st.Reason = r[0]
+	} else if overrun(s) {
+		st.Reason = remote.ReasonBound
 	}
 	return st.Err()
 }
 
 // refused reads the end of the Hello call, or of a session that framed says carried a
-// frame of the plugin: a status with the reason of its trailer is the refusal of the
-// plugin (decision 10); a frame over the receive bound of the kernel side is bound
-// (decision 19); RESOURCE_EXHAUSTED with no reason before any frame is a refusal of the
-// transport, a dial that got no session (decisions 61 and 65); any other end is the
-// status that the call ended with.
+// frame of the plugin, as statusErr does, but RESOURCE_EXHAUSTED with no reason before any
+// frame, and no frame over the bound, is a refusal of the transport, a dial that got no
+// session (decisions 61 and 65).
 func refused(s *status.Status, trailer metadata.MD, framed bool) error {
-	reason := ""
-	if r := trailer.Get(remote.MetadataReason); len(r) > 0 {
-		reason = r[0]
-	}
-	switch {
-	case reason != "":
-		return remote.Status{Code: s.Code(), Reason: reason, Message: s.Message()}.Err()
-	case overrun(s):
-		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: s.Message()}.Err()
-	case s.Code() == codes.ResourceExhausted && !framed:
+	if s.Code() == codes.ResourceExhausted && !framed && len(trailer.Get(remote.MetadataReason)) == 0 && !overrun(s) {
 		return fmt.Errorf("%w: %s", ErrNoSession, s.Message())
 	}
-	return remote.Status{Code: s.Code(), Message: s.Message()}.Err()
+	return statusErr(s.Err(), trailer)
 }
 
 // overrun says whether s is the refusal of a frame over remote.MessageBytes by a size

@@ -23,8 +23,9 @@ var ErrNoDeadline = errors.New("kernelside: a call whose context has no deadline
 // effect of the activation (ADR-041 decision 9). It carries the metadata
 // aiops-activation and aiops-effect, refuses a context with no deadline with
 // ErrNoDeadline and no RPC (decision 16), and reads the status of the answer as its Go
-// value (decision 10, remote.Status.Err). After the session has ended it answers
-// UNAVAILABLE with no RPC.
+// value (decision 10, remote.Status.Err): a request or a reply over 4 MiB that a size
+// limit of its transport refuses is bound, and the session stays (decision 19 and its
+// note of 2026-12-01). After the session has ended it answers UNAVAILABLE with no RPC.
 func (c *Conn) Invoke(ctx context.Context, effect uint64, method string, in, out any) error {
 	if _, ok := ctx.Deadline(); !ok {
 		return ErrNoDeadline
