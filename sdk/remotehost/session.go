@@ -56,8 +56,18 @@ type session struct {
 	// reader of its own session.
 	work chan *remotev0.KernelFrame
 
-	mu      sync.Mutex                       // guards next, pending and the stream's sends
+	// sending is the lock of the stream's sends and of next, a channel of one, so that a
+	// call gives up its wait for it when its context ends. A Send holds it while it waits
+	// for the window of the transport, which the kernel opens only as it reads, so the
+	// reader never waits for it: the reader's own frames go out on goroutines of their own,
+	// replies, and a Result reaches its call under mu alone. A reader that waited for a
+	// send would stop reading, and the kernel's reader, whose sends wait for the plugin's
+	// window in turn, too (reading 9 of the addition of 2026-12-01 under ADR-041 decision
+	// 35).
+	sending chan struct{}
 	next    uint64                           // the id of the last frame the plugin sent
+	replies sync.WaitGroup                   // the reader's own frames, Pong and Result, in flight
+	mu      sync.Mutex                       // guards pending
 	pending map[uint64]chan *remotev0.Result // the frames that wait for a Result, by id
 	done    chan struct{}                    // closed when the reader has ended
 
@@ -83,6 +93,7 @@ func (ss *session) serve() error {
 	close(ss.done)
 	close(ss.work)
 	<-done
+	ss.replies.Wait()
 	return err
 }
 
@@ -95,7 +106,7 @@ func (ss *session) read() error {
 		}
 		switch m := f.GetMessage().(type) {
 		case *remotev0.KernelFrame_Ping:
-			ss.send(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+			ss.reply(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
 		case *remotev0.KernelFrame_Bye:
 			s := statusOf(m.Bye.GetStatus())
 			ss.h.log.Info("the kernel ended the session", "code", s.Code.String(), "reason", s.Reason, "message", s.Message)
@@ -105,7 +116,7 @@ func (ss *session) read() error {
 		case *remotev0.KernelFrame_Open, *remotev0.KernelFrame_Activate, *remotev0.KernelFrame_UpdateConfig, *remotev0.KernelFrame_Deactivate:
 			ss.work <- f
 		default:
-			ss.result(f.GetId(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that this plugin does not know"})
+			ss.reply(result(f.GetId(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that this plugin does not know"}))
 		}
 	}
 }
@@ -115,7 +126,7 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 	switch m := f.GetMessage().(type) {
 	case *remotev0.KernelFrame_Open:
 		if _, ok := idOf(m.Open.GetActivation()); !ok || ss.open != nil {
-			ss.result(f.GetId(), protocol("an Open that is not the first, or whose activation id is not 16 bytes and an epoch"))
+			ss.send(result(f.GetId(), protocol("an Open that is not the first, or whose activation id is not 16 bytes and an epoch")))
 			return
 		}
 		ss.open = m.Open.GetActivation()
@@ -128,7 +139,7 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 			Activation: m.UpdateConfig.GetActivation(), Status: wireStatus(ss.update(m.UpdateConfig))}}})
 	case *remotev0.KernelFrame_Deactivate:
 		if ss.act == nil || !sameID(m.Deactivate.GetActivation(), ss.open) {
-			ss.result(f.GetId(), protocol("a Deactivate of an activation that this session does not hold"))
+			ss.send(result(f.GetId(), protocol("a Deactivate of an activation that this session does not hold")))
 			return
 		}
 		ss.dispose()
@@ -255,16 +266,22 @@ func (h *host) identify() *remotev0.Identify {
 // send sends f, a frame of the plugin, with the next frame id. A send on a session that
 // ended is dropped: the reader sees the end.
 func (ss *session) send(f *remotev0.PluginFrame) {
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	ss.sending <- struct{}{}
+	defer func() { <-ss.sending }()
 	ss.next++
 	f.Id = ss.next
 	_ = ss.s.Send(f)
 }
 
-// result answers the kernel's frame re with a Result of status s.
-func (ss *session) result(re uint64, s remote.Status) {
-	ss.send(&remotev0.PluginFrame{Re: re, Message: &remotev0.PluginFrame_Result{Result: &remotev0.Result{Status: wireStatus(s)}}})
+// reply sends f, a frame with which the reader answers the kernel, on a goroutine of its
+// own, so that the reader goes on reading while a send waits; serve waits for it.
+func (ss *session) reply(f *remotev0.PluginFrame) {
+	ss.replies.Go(func() { ss.send(f) })
+}
+
+// result is the Result of status s that answers the kernel's frame re.
+func result(re uint64, s remote.Status) *remotev0.PluginFrame {
+	return &remotev0.PluginFrame{Re: re, Message: &remotev0.PluginFrame_Result{Result: &remotev0.Result{Status: wireStatus(s)}}}
 }
 
 // idOf reads an activation id of decision 12: 16 bytes of replica and an epoch.

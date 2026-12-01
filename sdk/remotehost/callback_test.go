@@ -17,7 +17,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -137,53 +136,51 @@ func TestCallbacks(t *testing.T) {
 // (ADR-041 decision 16 and reading 9 of the addition of 2026-12-01 under decision 35),
 // where decision 19 refuses the 65th callback with bound and keeps the session.
 func TestReaderReadsWhileASendWaits(t *testing.T) {
-	expectfail.Run(t, "the reader of a session waits for the lock that a call holds across its Send", func(t testing.TB) {
-		u := &user{}
-		s := start(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
-			env(filepath.Join(socketDir(t), "s.sock"), ""))
-		// Windows of 64 KiB, which the kernel's transport does not grow, hold the plugin's
-		// sends once the kernel reads nothing.
-		cc := s.dial(t, nil, grpc.WithInitialWindowSize(1<<16), grpc.WithInitialConnWindowSize(1<<16))
-		if _, err := hello(t, cc, kernelHello(0)); err != nil {
-			t.Fatal(err)
+	u := &user{}
+	s := start(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
+		env(filepath.Join(socketDir(t), "s.sock"), ""))
+	// Windows of 64 KiB, which the kernel's transport does not grow, hold the plugin's
+	// sends once the kernel reads nothing.
+	cc := s.dial(t, nil, grpc.WithInitialWindowSize(1<<16), grpc.WithInitialConnWindowSize(1<<16))
+	if _, err := hello(t, cc, kernelHello(0)); err != nil {
+		t.Fatal(err)
+	}
+	k := s.session(t, cc)
+	k.activateUser(`{"register":[],"listen":[]}`, ok)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	answered := u.echo(ctx, []byte("ping"))
+	f := k.recv()
+	if f.GetCallback() == nil {
+		t.Fatalf("the frame of a callback: %v", f)
+	}
+	// Two callbacks of 1 MiB that the kernel does not read: the first fills the windows
+	// and the second waits in its Send.
+	for range 2 {
+		u.echo(ctx, make([]byte, 1<<20))
+	}
+	eventually(t, "a callback that waits in a Send for the window", sending)
+	late, lateCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer lateCancel()
+	waits := u.echo(late, []byte("ping"))
+	k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}})
+	k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Errorf("a callback answered while another waits in a Send: %v", err)
 		}
-		k := s.session(t, cc)
-		k.activateUser(`{"register":[],"listen":[]}`, ok)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		answered := u.echo(ctx, []byte("ping"))
-		f := k.recv()
-		if f.GetCallback() == nil {
-			t.Fatalf("the frame of a callback: %v", f)
+	case <-time.After(3 * time.Second):
+		t.Error("the Result of a callback, after a Ping, was not handed to it while another callback waits in a Send")
+	}
+	select {
+	case err := <-waits:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a callback whose deadline passed while it waited for its turn to send: %v, want its deadline", err)
 		}
-		// Two callbacks of 1 MiB that the kernel does not read: the first fills the windows
-		// and the second waits in its Send.
-		for range 2 {
-			u.echo(ctx, make([]byte, 1<<20))
-		}
-		eventually(t, "a callback that waits in a Send for the window", sending)
-		late, lateCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		defer lateCancel()
-		waits := u.echo(late, []byte("ping"))
-		k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}})
-		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
-		select {
-		case err := <-answered:
-			if err != nil {
-				t.Errorf("a callback answered while another waits in a Send: %v", err)
-			}
-		case <-time.After(3 * time.Second):
-			t.Error("the Result of a callback, after a Ping, was not handed to it while another callback waits in a Send")
-		}
-		select {
-		case err := <-waits:
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("a callback whose deadline passed while it waited for its turn to send: %v, want its deadline", err)
-			}
-		case <-time.After(3 * time.Second):
-			t.Error("a callback whose deadline passed while it waited for its turn to send has not returned")
-		}
-	})
+	case <-time.After(3 * time.Second):
+		t.Error("a callback whose deadline passed while it waited for its turn to send has not returned")
+	}
 }
 
 // sending says whether a call of a session waits in a Send of its stream for the window

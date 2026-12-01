@@ -171,11 +171,16 @@ func inactive(reason string) error {
 // call sends the frame that build returns, a Register or a Callback, and waits for the
 // Result that answers it, for ctx, or for the end of the session, which is the error of
 // reason. build runs under the lock of the stream's sends, and its error is returned
-// with nothing sent. A frame over the bound of 4 MiB with the id it is sent with is
-// refused with bound and not sent (decision 19).
+// with nothing sent; a call whose ctx ends while it waits for that lock returns then. A
+// frame over the bound of 4 MiB with the id it is sent with is refused with bound and not
+// sent (decision 19).
 func (ss *session) call(ctx context.Context, build func() (*remotev0.PluginFrame, error), reason string) (*remotev0.Result, error) {
 	answer := make(chan *remotev0.Result, 1)
-	ss.mu.Lock()
+	select {
+	case ss.sending <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	f, err := build()
 	if err == nil {
 		f.Id = ss.next + 1
@@ -184,13 +189,15 @@ func (ss *session) call(ctx context.Context, build func() (*remotev0.PluginFrame
 		}
 	}
 	if err != nil {
-		ss.mu.Unlock()
+		<-ss.sending
 		return nil, err
 	}
 	ss.next = f.Id
+	ss.mu.Lock()
 	ss.pending[f.Id] = answer
-	err = ss.s.Send(f)
 	ss.mu.Unlock()
+	err = ss.s.Send(f)
+	<-ss.sending
 	defer func() {
 		ss.mu.Lock()
 		delete(ss.pending, f.Id)

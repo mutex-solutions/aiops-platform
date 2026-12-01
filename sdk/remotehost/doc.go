@@ -22,7 +22,12 @@
 //
 // The effect ids of an activation increase on the wire: a Register takes its id and is
 // sent under the lock of the stream's sends, whichever goroutines register at once
-// (ADR-041 decision 8, its note of 2026-12-01). A plugin listens on a remote hook through
+// (ADR-041 decision 8, its note of 2026-12-01). The reader of a session never waits for
+// that lock, which a Send holds while it waits for the window of the transport: its own
+// frames, Pong and Result, go out on goroutines of their own, so it reads on and the
+// kernel's sends never wait on a plugin that does not read (reading 9 of the addition of
+// 2026-12-01 under decision 35), and a callback whose context ends while it waits for the
+// lock returns then. A plugin listens on a remote hook through
 // the key of the definition that owns the hook, whose value in this process sends a
 // Register of kind listener; the process never calls the kernel's On for a remote hook,
 // so the host sets no kernel.Config.Listeners (the addition of 2026-12-01 under decision

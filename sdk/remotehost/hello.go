@@ -177,7 +177,7 @@ func (h *host) Session(s grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0
 	if !ok {
 		return refusal(s.Context(), protocol("a session that does not follow one Hello with a common major on its connection"))
 	}
-	return (&session{h: h, s: s, work: make(chan *remotev0.KernelFrame, 16),
+	return (&session{h: h, s: s, work: make(chan *remotev0.KernelFrame, 16), sending: make(chan struct{}, 1),
 		pending: map[uint64]chan *remotev0.Result{}, done: make(chan struct{})}).serve()
 }
 
