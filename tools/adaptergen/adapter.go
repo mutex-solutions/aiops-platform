@@ -62,8 +62,9 @@ var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remo
 // whose package is files (ADR-063 decisions 13 and 44; ADR-041 decision 35, addition of
 // 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing
 // more (08-profiles-roadmap-adrs.md:680): one service named as the contribution
-// interface, a unary call per method, each message <Method>Request or <Method>Reply with
-// a string field per parameter after the context or result before the error, named in
+// interface, a unary call per method, each message <Method>Request or <Method>Reply of
+// an rpc, with no nested message, enum or oneof and no enum beside them, and with a plain
+// string field per parameter after the context or result before the error, named in
 // snake case, the one unnamed result `result`, and numbered from 1 in the order of the Go
 // signature (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)); a registry Registry
 // whose Register takes a name and the contribution, an Inventory and dispatch methods;
@@ -77,6 +78,8 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 		return nil, fmt.Errorf("%simports %s; the proto of a definition imports nothing (ADR-063 decision 44)", where, strings.Join(f.Dependency, ", "))
 	case len(f.Service) != 1:
 		return nil, fmt.Errorf("%sdeclares %d services; the proto of a definition declares one, named as its contribution interface", where, len(f.Service))
+	case len(f.EnumType) > 0:
+		return nil, fmt.Errorf("%sdeclares the enum %s, outside the toys' set", where, f.EnumType[0].GetName())
 	}
 	s := f.Service[0]
 	iface, registry := interfaceOf(files, s.GetName()), interfaceOf(files, "Registry")
@@ -122,6 +125,15 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	}
 	if len(methods) > 0 {
 		return nil, fmt.Errorf("%sthe method %s of the interface %s has no rpc in the service", where, slices.Sorted(maps.Keys(methods))[0], s.GetName())
+	}
+	for _, m := range f.MessageType {
+		n := m.GetName()
+		switch {
+		case !slices.ContainsFunc(rpcs, func(r rpc) bool { return n == r.name+"Request" || n == r.name+"Reply" }):
+			return nil, fmt.Errorf("%sdeclares the message %s, which is no <Method>Request or <Method>Reply of an rpc, outside the toys' set", where, n)
+		case len(m.NestedType) > 0 || len(m.EnumType) > 0:
+			return nil, fmt.Errorf("%sthe message %s declares a nested message or enum, outside the toys' set", where, n)
+		}
 	}
 	stubs, err := dispatch(registry, s.GetName())
 	if err != nil {
@@ -243,6 +255,9 @@ func fields(m *descriptorpb.DescriptorProto, names []string) error {
 	}
 	var got []string
 	for _, fd := range m.Field {
+		if fd.OneofIndex != nil { // a proto3 optional field is in a oneof of its own
+			return fmt.Errorf("the field %s is in a oneof or optional, outside the toys' set", fd.GetName())
+		}
 		if fd.GetType() != descriptorpb.FieldDescriptorProto_TYPE_STRING || fd.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
 			return fmt.Errorf("the field %s is not a string, the one field type of the toys' set", fd.GetName())
 		}
