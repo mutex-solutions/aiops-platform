@@ -95,7 +95,8 @@ func (c *Conn) recv() {
 // method that waits for it; a frame of a kind that the kernel does not know is answered
 // unknown and changes nothing (decision 8). An answer that no request waits for, and an
 // effect id that does not increase, are broken rules (readings 3 and 4 of the addition of
-// 2026-12-01 under decision 35).
+// 2026-12-01 under decision 35). The first Identify answers Open, and any other is such
+// an answer (reading 3 of the second owner answers of 2026-12-01 on group 1).
 func (c *Conn) handle(f *remotev0.PluginFrame) {
 	offer := func(ch chan *remotev0.PluginFrame) {
 		select {
@@ -105,6 +106,14 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 	}
 	switch m := f.Message.(type) {
 	case *remotev0.PluginFrame_Identify:
+		c.mu.Lock()
+		again := c.identified
+		c.identified = true
+		c.mu.Unlock()
+		if again {
+			c.broken("an Identify that no Open waits for")
+			return
+		}
 		offer(c.identify)
 	case *remotev0.PluginFrame_Activated:
 		c.answered(f, "Activated")

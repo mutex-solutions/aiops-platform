@@ -103,16 +103,17 @@ type Conn struct {
 	next   uint64 // the id of the last frame sent
 	last   bool   // Bye was sent, or the kernel's side closed: no frame follows
 
-	mu       sync.Mutex
-	re       uint64              // the id of Identify, until Activate answers it
-	active   bool                // the activation is ACTIVE on the wire
-	top      uint64              // the highest effect id that the activation has sent,
-	topped   bool                // once it has sent one
-	held     map[uint64]struct{} // the effect ids that the activation holds
-	asked    map[uint64]asked    // the requests that wait for their answers, by id
-	inflight int                 // callbacks
-	ending   bool
-	err      error
+	mu         sync.Mutex
+	re         uint64              // the id of Identify, until Activate answers it
+	identified bool                // the plugin has sent Identify
+	active     bool                // the activation is ACTIVE on the wire
+	top        uint64              // the highest effect id that the activation has sent,
+	topped     bool                // once it has sent one
+	held       map[uint64]struct{} // the effect ids that the activation holds
+	asked      map[uint64]asked    // the requests that wait for their answers, by id
+	inflight   int                 // callbacks
+	ending     bool
+	err        error
 
 	identify, pong chan *remotev0.PluginFrame
 	recvDone, done chan struct{}
