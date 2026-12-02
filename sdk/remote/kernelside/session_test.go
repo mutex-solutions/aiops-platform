@@ -164,6 +164,27 @@ func TestSession(t *testing.T) {
 				t.Errorf("a denial: %v, then %v; want gate-check-3 and Bye with gate-check-3 alone", err, after)
 			}
 		}},
+		// A denial whose text is not valid UTF-8 ends the session as any denial does: Bye
+		// with the code and the reason gate-check-3 and the text with U+FFFD for each run
+		// of bytes that is not valid UTF-8, and the handshake fails with the refusal, not a
+		// lost session (decisions 7 and 10, the second owner answers of 2026-12-02 on
+		// group 1).
+		{"a denial whose text is not valid UTF-8", func(t testing.TB) {
+			frames := make(chan *remotev0.KernelFrame, 8)
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
+			p := row(nil)
+			p.Verdict = func(context.Context, Identity) error { return errors.New("denied: \xff") }
+			err := c.Handshake(timeout(t, 5*time.Second), p)
+			after := all(frames)
+			var bye *remotev0.Status
+			if len(after) == 1 {
+				bye = after[0].GetBye().GetStatus()
+			}
+			if !isStatus(err, codes.FailedPrecondition, remote.ReasonGateCheck3) || !isStatus(c.Err(), codes.FailedPrecondition, remote.ReasonGateCheck3) ||
+				codes.Code(bye.GetCode()) != codes.FailedPrecondition || bye.GetReason() != remote.ReasonGateCheck3 || bye.GetMessage() != "denied: �" || !closed(c) {
+				t.Errorf("a denial with a text that is not valid UTF-8: %v, the session %v, then %v; want gate-check-3, Bye with FailedPrecondition, gate-check-3 and %q alone, and closed", err, c.Err(), after, "denied: �")
+			}
+		}},
 		// An Identify that does not come within the handshake bound fails the handshake
 		// (decision 16).
 		{"an Identify that does not come", func(t testing.TB) {
@@ -548,6 +569,45 @@ func TestSession(t *testing.T) {
 			want := []string{"Unknown: refused: \uFFFD", "OK: ", "Unknown: refused: \uFFFD", "Unknown: refused: \uFFFD"}
 			if !slices.Equal(got, want) || c.Err() != nil {
 				t.Errorf("a Register, an Unregister and a Callback refused with a text that is not valid UTF-8: %q, the session %v; want %q and the session kept", got, c.Err(), want)
+			}
+		}},
+		// A refusal of a hook and a callback answer with an error whose text is not valid
+		// UTF-8 keep their code and their reason: only the text changes, with U+FFFD for
+		// each run of bytes that is not valid UTF-8, and the session stays (decisions 10
+		// and 13, the second owner answers of 2026-12-02 on group 1).
+		{"a refusal with a reason whose text is not valid UTF-8", func(t testing.TB) {
+			r := row(nil)
+			r.Register = func(context.Context, *remotev0.Register) error {
+				return remote.Status{Code: codes.PermissionDenied, Reason: remote.ReasonGateCheck9, Message: "hook: \xff\xfe."}.Err()
+			}
+			r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) {
+				return nil, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive, Message: "answer: \xc3"}.Err()
+			}
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				var got []*remotev0.Status
+				for _, f := range []*remotev0.PluginFrame{register(id, 1), callback(id, 1)} {
+					st, err := result(s, f)
+					if err != nil {
+						return got, err
+					}
+					got = append(got, st)
+				}
+				return got, nil
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, st := range next(t, out) {
+				got = append(got, codes.Code(st.GetCode()).String()+"/"+st.GetReason()+": "+st.GetMessage())
+			}
+			want := []string{"PermissionDenied/gate-check-9: hook: �.", "FailedPrecondition/inactive: answer: �"}
+			if !slices.Equal(got, want) || c.Err() != nil {
+				t.Errorf("a Register and a Callback refused with a code, a reason and a text that is not valid UTF-8: %q, the session %v; want %q and the session kept", got, c.Err(), want)
 			}
 		}},
 		// A frame over 4 MiB ends the session with bound, as a failure and not a loss
