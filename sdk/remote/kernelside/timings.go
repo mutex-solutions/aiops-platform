@@ -22,10 +22,12 @@
 // answers under the lock of the stream's sends, so a plugin that stops reading stalls it
 // until the cut of a frame write at Timings.Pong ends the session as lost (reading 9 of
 // the addition of 2026-12-01), while a step, Handshake, Activate, UpdateConfig or
-// Deactivate, waits for that lock no longer than its own deadline, by that reading. The
-// text of each status that it sends, a refusal of its caller among them, crosses as the
-// message of that status, with U+FFFD for each run of bytes that is not valid UTF-8,
-// which a string field of the message Status cannot hold (decision 10).
+// Deactivate, waits for that lock no longer than its own deadline, by that reading, and
+// the end of a session closes its side by its deadline, since a frame that takes that
+// lock once the stream's context has ended is not sent. The text of each status that it
+// sends, a refusal of its caller among them, crosses as the message of that status, with
+// U+FFFD for each run of bytes that is not valid UTF-8, which a string field of the
+// message Status cannot hold (decision 10).
 package kernelside
 
 import "time"

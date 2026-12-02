@@ -549,7 +549,8 @@ func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 // send sends f as the next frame of the kernel, within Timings.Pong, and by by unless by
 // is zero, its wait for the lock of the stream's sends included: a frame cut at by, or not
 // sent since it waited for that lock until by, is an error that matches
-// context.DeadlineExceeded. No frame follows Bye.
+// context.DeadlineExceeded. No frame follows Bye, and none is sent once the stream's
+// context has ended.
 func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
 	_, err := c.request(f, "", by, false)
 	return err
@@ -565,10 +566,17 @@ func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, fit b
 	}
 	defer func() { <-c.sending }()
 	c.mu.Lock()
-	stream, cancel := c.stream, c.cancel
+	stream, ctx, cancel := c.stream, c.ctx, c.cancel
 	c.mu.Unlock()
 	if c.last || stream == nil {
 		return nil, ErrClosed
+	}
+	// A stream whose context has ended, at a cut or at the end of the session, sends no
+	// frame, so f is neither measured nor handed to it: a frame that waited for the lock
+	// gives it up at once, and the end that waits behind it closes its side by its
+	// deadline (reading 9 of the addition of 2026-12-01 under decision 35).
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("kernelside: a frame not sent on a stream that has ended: %w", err)
 	}
 	c.next++
 	f.Id = c.next
