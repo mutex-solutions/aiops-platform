@@ -62,7 +62,7 @@ type Peer struct {
 	ValidID func(id string) error
 	// Verdict is the handshake entry of the gate (decision 7), run before any Activate.
 	// A denial gets Bye with gate-check-3 and the text of its error, with U+FFFD for each
-	// run of bytes that is not valid UTF-8. It is inside the handshake bound, which its
+	// byte that is not valid UTF-8. It is inside the handshake bound, which its
 	// ctx carries: a verdict that has not returned when the bound passes fails the
 	// handshake (reading 8 of the addition of 2026-12-01 under decision 35). Its panic
 	// is raised again on the goroutine that called Handshake, once the connection is
@@ -71,7 +71,7 @@ type Peer struct {
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
 	// (remote.StatusOf), so the proxy names its own checks, and its text crosses with
-	// U+FFFD for each run of bytes that is not valid UTF-8; a nil Register or Unregister
+	// U+FFFD for each byte that is not valid UTF-8; a nil Register or Unregister
 	// accepts, and with no Callback a callback is answered unknown. An answer of Callback,
 	// a payload or an error, that would make its Result pass 4 MiB is not sent: the
 	// callback is answered with bound, and the session stays (decision 19 and its note of
@@ -642,9 +642,14 @@ func (c *Conn) lock(by time.Time) bool {
 }
 
 // wire is st as the message Status, whose string fields hold valid UTF-8 alone, or the
-// frame that carries it fails its encoding and ends the session: each run of bytes of the
-// reason or the text that is not valid UTF-8 is written as U+FFFD, so that the text of an
-// error crosses as the message of its status (decision 10).
+// frame that carries it fails its encoding and ends the session: each byte of the reason
+// or the text that is not valid UTF-8 is written as U+FFFD, as grpc-go writes the message
+// of the status of a call, so that the text of an error crosses as the message of its
+// status (decision 10).
 func wire(st remote.Status) *remotev0.Status {
-	return &remotev0.Status{Code: uint32(st.Code), Reason: strings.ToValidUTF8(st.Reason, "\uFFFD"), Message: strings.ToValidUTF8(st.Message, "\uFFFD")}
+	return &remotev0.Status{Code: uint32(st.Code), Reason: valid(st.Reason), Message: valid(st.Message)}
 }
+
+// valid is s with each byte that is not valid UTF-8 written as U+FFFD: a range over a
+// string yields U+FFFD for each such byte, and strings.Map returns s when it changes none.
+func valid(s string) string { return strings.Map(func(r rune) rune { return r }, s) }

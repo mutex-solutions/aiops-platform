@@ -17,16 +17,9 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
-
-// sessionMarks are the cases of TestSession that fail until the kernel side writes each
-// byte of the text of a status that is not valid UTF-8 as U+FFFD, as grpc-go does.
-var sessionMarks = expectfail.Set{
-	"a refusal with a reason whose text is not valid UTF-8": "wire writes one U+FFFD for each run of bytes that is not valid UTF-8, where grpc-go writes one for each byte",
-}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -871,6 +864,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

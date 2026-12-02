@@ -28,11 +28,12 @@
 // answers of 2026-12-02 on group 1, a later addition under decision 35: the text of each
 // status that it writes into a frame of the session, the Result of a refusal of a hook of
 // its caller or of the caller's answer to a callback and the Bye of a denial of the gate
-// among them, crosses as the message of that status, with U+FFFD for each run of bytes of
-// the text or of the reason that is not valid UTF-8, which a string field of the message
-// Status cannot hold. The code is kept, and so is each reason of the closed list of
-// decision 10, all valid UTF-8, so the frame is answered, and the session stays or ends,
-// as for the same frame with a text that is valid UTF-8.
+// among them, crosses as the message of that status, with U+FFFD for each byte of the text
+// or of the reason that is not valid UTF-8, as grpc-go writes the message of the status of
+// a call, since a string field of the message Status cannot hold such a byte. The code is
+// kept, and so is each reason of the closed list of decision 10, all valid UTF-8, so the
+// frame is answered, and the session stays or ends, as for the same frame with a text that
+// is valid UTF-8.
 package kernelside
 
 import "time"
