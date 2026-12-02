@@ -27,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -226,6 +227,12 @@ func hold(s session) error {
 	return nil
 }
 
+// endsMarks are the cases of TestEnds that fail until the error of a failed UpdateConfig
+// keeps the plugin's status as text alone.
+var endsMarks = expectfail.Set{
+	"a ConfigUpdated with an error that names a reason": "UpdateConfig wraps the plugin's status with %w beside ErrLost, so a known reason reads as a refusal that fails the proxy",
+}
+
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
 // 19, 52, 61 and 65, and the readings of the addition of 2026-12-01 under decision 35):
 // it reads the reason of a refusal from the trailer aiops-reason, and one that it does not
@@ -302,6 +309,44 @@ func TestEnds(t *testing.T) {
 			}
 			if err := c.Deactivate(timeout(t, 5*time.Second)); err != nil {
 				t.Errorf("Deactivate after an Activated refused with the reason %q: %v; want nil, as with no reason", later, err)
+			}
+		}},
+		// A ConfigUpdated with an error ends the session as lost, so that the proxy dials
+		// again, whatever its code and reason (decision 16): the protocol of an SDK that does
+		// not expect the UpdateConfig has the same end (decision 31), and so does inactive.
+		// The plugin's status is text in the error of UpdateConfig and of the session, no
+		// refusal of decision 18, so Deactivate after it returns nil.
+		{"a ConfigUpdated with an error that names a reason", func(t testing.TB) {
+			for _, st := range []*remotev0.Status{
+				{Code: uint32(codes.InvalidArgument), Reason: remote.ReasonProtocol, Message: "an UpdateConfig for a plugin with no hand-off"},
+				{Code: uint32(codes.FailedPrecondition), Reason: remote.ReasonInactive, Message: "the fiber is not alive"},
+			} {
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					s.Send(&remotev0.PluginFrame{Id: 3, Re: f.Id, Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{Activation: f.GetUpdateConfig().Activation, Status: st}}})
+					return drain(s, nil)
+				})}, Timings{UpdateConfig: 200 * time.Millisecond})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				what := fmt.Sprintf("a ConfigUpdated %v (%s)", codes.Code(st.Code), st.Reason)
+				err := c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{"a":2}`))
+				var e *remote.Error
+				if !errors.Is(err, ErrLost) || errors.As(err, &e) || !strings.Contains(err.Error(), st.Message) || !errors.Is(c.Err(), ErrLost) || errors.As(c.Err(), &e) {
+					t.Errorf("%s: %v, the session %v; want both lost, with the status as text and no refusal", what, err, c.Err())
+				}
+				if err := c.Deactivate(timeout(t, 5*time.Second)); err != nil {
+					t.Errorf("%s: Deactivate after it returned %v; want nil, as after any lost session", what, err)
+				}
 			}
 		}},
 		// A frame of the kernel over the bound of decision 19 is refused by its own send
@@ -952,7 +997,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
