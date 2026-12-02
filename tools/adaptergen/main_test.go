@@ -22,6 +22,8 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -174,6 +176,13 @@ func TestParity(t *testing.T) {
 	}
 }
 
+// glueMarks are the cases of TestGlue that fail until the glue refuses a service with no
+// rpc.
+var glueMarks = expectfail.Set{
+	"a service with no rpc":                   "the glue writes a service with no rpc, whose import of context is unused",
+	"the service of a definition with no rpc": "the glue writes a service with no rpc, whose import of context is unused",
+}
+
 // glueSet reads the descriptor set of testdata/x.textproto.
 func glueSet(t testing.TB) *descriptorpb.FileDescriptorSet {
 	t.Helper()
@@ -193,8 +202,8 @@ func glueSet(t testing.TB) *descriptorpb.FileDescriptorSet {
 // file equals its golden, which says it is generated, is formatted, names each call by
 // its full method name and uses the public API of grpc-go. A client stream, a message of
 // another Go package, a message whose Go name in the glue is not the one that
-// protoc-gen-go gives it, a service with a lower-case first letter and a file that
-// carries go_package are refused.
+// protoc-gen-go gives it, a service with a lower-case first letter, a service with no rpc
+// and a file that carries go_package are refused.
 func TestGlue(t *testing.T) {
 	golden := filepath.Join("testdata", "zz_x.go.golden")
 	// request names the message Req of every call name.
@@ -244,27 +253,38 @@ func TestGlue(t *testing.T) {
 		{"a file that carries go_package", func(s *descriptorpb.FileDescriptorSet) {
 			s.File[0].Options = &descriptorpb.FileOptions{GoPackage: proto.String("example.test/x")}
 		}, "sdk/remote/x/x.proto carries go_package"},
+		// The glue of a service with no rpc imports context and uses it nowhere, which
+		// does not compile, both in the protocol module and for the proto of a definition.
+		{"a service with no rpc", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Service[0].Method = nil
+		}, "sdk/remote/x/x.proto: the service Store declares no rpc"},
+		{"the service of a definition with no rpc", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Name, s.File[0].Package = proto.String("sdk/def/x/v0/x.proto"), proto.String("aiops.def.x.v0")
+			s.File[0].Service[0].Method = nil
+		}, "sdk/def/x/v0/x.proto: the service Store declares no rpc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set := glueSet(t)
-			tc.edit(set)
-			gen, err := glue(set)
-			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("err %v, want %q", err, tc.want)
+			glueMarks.Run(t, tc.name, func(t testing.TB) {
+				set := glueSet(t)
+				tc.edit(set)
+				gen, err := glue(set)
+				if tc.want != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("err %v, want %q", err, tc.want)
+					}
+					return
 				}
-				return
-			}
-			got := gen["sdk/remote/x/zz_x.go"]
-			if *update && got != nil {
-				if err := os.WriteFile(golden, got, 0o644); err != nil {
-					t.Fatal(err)
+				got := gen["sdk/remote/x/zz_x.go"]
+				if *update && got != nil {
+					if err := os.WriteFile(golden, got, 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			want, rerr := os.ReadFile(golden)
-			if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
-				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
-			}
+				want, rerr := os.ReadFile(golden)
+				if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
+					t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
+				}
+			})
 		})
 	}
 	// The golden itself: generated, formatted, each call by its full method name.
