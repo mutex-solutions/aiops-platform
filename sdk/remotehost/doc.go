@@ -27,12 +27,21 @@
 // frames, Pong and Result, go out on goroutines of their own, so it reads on and the
 // kernel's sends never wait on a plugin that does not read (reading 9 of the addition of
 // 2026-12-01 under decision 35), and a callback whose context ends while it waits for the
-// lock returns then. A callback whose context has ended once it holds the lock, cancelled
-// or past its deadline, is not sent and returns the error of its context, CANCELLED or
-// DEADLINE_EXCEEDED (decision 10, its note of 2026-12-02). The text of each status that a
-// session sends, the error of Apply or Commit among them, crosses as the message of that
-// status, with U+FFFD for each run of bytes that is not valid UTF-8, which a string field
-// of the message Status cannot hold (decision 10). A plugin listens on a remote
+// lock returns then. The reader keeps at most one Pong and one Result unknown pending, from
+// the frame it answers until the send returns: a Ping, or a frame of an unknown kind, that
+// arrives while the answer of its kind is pending adds nothing and gets no answer of its
+// own (decision 19, its second note of 2026-12-02). A callback whose context has ended
+// once it holds the lock, cancelled or past its deadline, is not sent and returns the
+// error of its context, CANCELLED or DEADLINE_EXCEEDED (decision 10, its note of
+// 2026-12-02). The text of each status that a session sends, in a Result, an Activated or
+// a ConfigUpdated, the error of Apply or Commit among them, crosses as the message of that
+// status, with U+FFFD for each run of bytes of its reason or its message that is not
+// valid UTF-8, which a string field of the message Status cannot hold, and its code kept
+// (decision 10, its second note of 2026-12-02); the plugin sends no Bye, and Deactivated
+// carries no status. A name that the code of a plugin gives a Register, its definition,
+// name, hook or stage, or a Callback, its definition or method, and that is not valid
+// UTF-8 is refused with an error that names its field, before an effect id is taken, and
+// nothing is sent (the same note). A plugin listens on a remote
 // hook through the key of the definition that owns the hook, whose value in this process
 // sends a Register of kind listener; the process never calls the kernel's On for a
 // remote hook, so the host sets no kernel.Config.Listeners (the addition of 2026-12-01
