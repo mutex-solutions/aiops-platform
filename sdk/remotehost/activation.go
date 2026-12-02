@@ -114,17 +114,15 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 }
 
 // Callback sends a Callback of the activation, whose timeout_ms is what is left of the
-// deadline of ctx, rounded up, and returns the payload of the Result that answers it
-// (ADR-041 decisions 8, 13 and 16). A callback over the bound of 4 MiB is refused with
-// bound and not sent (decision 19).
+// deadline of ctx when it is sent, rounded up, and returns the payload of the Result
+// that answers it (ADR-041 decisions 8, 13 and 16): what is left is read under the lock
+// of the stream's sends, after any wait for it, and a callback with nothing left is not
+// sent. A callback over the bound of 4 MiB is refused with bound and not sent (decision
+// 19).
 func (a *activation) Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return nil, errNoDeadline
-	}
-	left := time.Until(deadline)
-	if left <= 0 {
-		return nil, context.DeadlineExceeded
 	}
 	a.mu.Lock()
 	live := a.active
@@ -132,10 +130,13 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 	if !live {
 		return nil, inactive(remote.ReasonInactive)
 	}
-	cb := &remotev0.Callback{Activation: wireID(a.id), Definition: definition, Method: method, Payload: payload,
-		TimeoutMs: uint64((left + time.Millisecond - 1) / time.Millisecond), Handle: handle}
 	res, err := a.s.call(ctx, func() (*remotev0.PluginFrame, error) {
-		return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: cb}}, nil
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+		return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Activation: wireID(a.id), Definition: definition,
+			Method: method, Payload: payload, TimeoutMs: uint64((left + time.Millisecond - 1) / time.Millisecond), Handle: handle}}}, nil
 	}, remote.ReasonInactive)
 	if err != nil {
 		return nil, err
