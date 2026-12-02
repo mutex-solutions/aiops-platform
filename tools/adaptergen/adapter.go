@@ -8,6 +8,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path"
@@ -74,7 +75,8 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // more (08-profiles-roadmap-adrs.md:680): a proto3 file in the package
 // aiops.def.<name>.v<N> of its path (answer 1); one service named as the contribution
 // interface, and not, with a lower-case first letter, as a name that the package of the
-// adapter declares or imports (declared); a unary call per method, each message
+// adapter declares or imports (declared), a predeclared name of Go or init; a unary call
+// per method, each message
 // <Method>Request or <Method>Reply of an rpc, with no nested message, enum or oneof and
 // no enum beside them, and with a plain string field per parameter after the context or
 // result before the error, named in snake case, the one unnamed result `result`, and
@@ -106,6 +108,8 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	switch lower := strings.ToLower(s.GetName()[:1]) + s.GetName()[1:]; {
 	case slices.Contains(declared, lower):
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, a name that the package of the adapter declares or imports", where, s.GetName(), lower)
+	case types.Universe.Lookup(lower) != nil || lower == "init":
+		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which is predeclared in Go or is init", where, s.GetName(), lower)
 	case iface == nil:
 		return nil, fmt.Errorf("%sthe definition package declares no interface %s, the name of the service", where, s.GetName())
 	case registry == nil || !declares(files, "Key") || !declares(files, "Label"):
