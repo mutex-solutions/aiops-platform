@@ -16,9 +16,16 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until the kernel side writes the
+// text of a status that it sends as valid UTF-8.
+var sessionMarks = expectfail.Set{
+	"a refusal whose text is not valid UTF-8": "the kernel side copies the text of an error into a string field of the message Status, whose encoding fails on bytes that are not valid UTF-8 and ends the session",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -445,6 +452,48 @@ func TestSession(t *testing.T) {
 				t.Errorf("a callback answered with 4 MiB, one answered with an error of 4 MiB, then one of 6 bytes: %v, the session %v; want bound with no payload twice, then OK, and the session kept", got, c.Err())
 			}
 		}},
+		// The text of a caller's refusal of a Register, an Unregister or a Callback crosses
+		// as the message of the status of its Result, and the session stays (decisions 10
+		// and 13). A string field of the message Status holds valid UTF-8 alone, so each run
+		// of bytes of the text that is not valid UTF-8 crosses as U+FFFD.
+		{"a refusal whose text is not valid UTF-8", func(t testing.TB) {
+			refused := errors.New("refused: \xff")
+			r := row(nil)
+			r.Register = func(_ context.Context, reg *remotev0.Register) error {
+				if reg.EffectId == 1 {
+					return refused
+				}
+				return nil
+			}
+			r.Unregister = func(context.Context, uint64) error { return refused }
+			r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return nil, refused }
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				var got []*remotev0.Status
+				for _, f := range []*remotev0.PluginFrame{register(id, 1), register(id, 2), unregister(id, 2), callback(id, 1)} {
+					st, err := result(s, f)
+					if err != nil {
+						return got, err
+					}
+					got = append(got, st)
+				}
+				return got, nil
+			})
+			c := over(t, p, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, st := range next(t, out) {
+				got = append(got, codes.Code(st.GetCode()).String()+": "+st.GetMessage())
+			}
+			want := []string{"Unknown: refused: \uFFFD", "OK: ", "Unknown: refused: \uFFFD", "Unknown: refused: \uFFFD"}
+			if !slices.Equal(got, want) || c.Err() != nil {
+				t.Errorf("a Register, an Unregister and a Callback refused with a text that is not valid UTF-8: %q, the session %v; want %q and the session kept", got, c.Err(), want)
+			}
+		}},
 		// A frame over 4 MiB ends the session with bound, as a failure and not a loss
 		// (decision 19).
 		{"a frame over the bound", func(t testing.TB) {
@@ -699,6 +748,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }
