@@ -21,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -241,16 +240,14 @@ func TestSession(t *testing.T) {
 	// UTF-8 alone, so each run of bytes of the text that is not crosses as U+FFFD.
 	t.Run("an Apply error that is not valid UTF-8", func(t *testing.T) {
 		t.Parallel()
-		expectfail.Run(t, "sdk/remotehost copies the text of an error into a string field of the message Status, whose encoding fails on bytes that are not valid UTF-8 and ends the session", func(t testing.TB) {
-			k := openSession(t, &host{plugin: kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error {
-				return errors.New("apply failed: \xff")
-			}}), version: "1.2.3", manifest: manifest})
-			k.open()
-			if s := k.activate(`{}`).GetStatus(); codes.Code(s.GetCode()) != codes.Unknown || !strings.HasSuffix(s.GetMessage(), "apply failed: \uFFFD") {
-				t.Errorf("Activated with an Apply that fails with a text that is not valid UTF-8: %v, want UNKNOWN with the text", s)
-			}
-			k.ping()
-		})
+		k := openSession(t, &host{plugin: kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error {
+			return errors.New("apply failed: \xff")
+		}}), version: "1.2.3", manifest: manifest})
+		k.open()
+		if s := k.activate(`{}`).GetStatus(); codes.Code(s.GetCode()) != codes.Unknown || !strings.HasSuffix(s.GetMessage(), "apply failed: \uFFFD") {
+			t.Errorf("Activated with an Apply that fails with a text that is not valid UTF-8: %v, want UNKNOWN with the text", s)
+		}
+		k.ping()
 	})
 	t.Run("deactivate", func(t *testing.T) {
 		t.Parallel()

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -303,8 +304,12 @@ func sameID(a, b *remotev0.ActivationId) bool {
 }
 
 // wireStatus and statusOf turn a status of decision 10 into the message Status and back.
+// The string fields of the message hold valid UTF-8 alone, or the frame that carries it
+// fails its encoding and ends the session, so wireStatus writes each run of bytes of the
+// reason or the text that is not valid UTF-8 as U+FFFD, and the text of an error crosses
+// as the message of its status.
 func wireStatus(s remote.Status) *remotev0.Status {
-	return &remotev0.Status{Code: uint32(s.Code), Reason: s.Reason, Message: s.Message}
+	return &remotev0.Status{Code: uint32(s.Code), Reason: strings.ToValidUTF8(s.Reason, "\uFFFD"), Message: strings.ToValidUTF8(s.Message, "\uFFFD")}
 }
 
 func statusOf(s *remotev0.Status) remote.Status {

@@ -29,7 +29,10 @@
 // 2026-12-01 under decision 35), and a callback whose context ends while it waits for the
 // lock returns then. A callback whose context has ended once it holds the lock, cancelled
 // or past its deadline, is not sent and returns the error of its context, CANCELLED or
-// DEADLINE_EXCEEDED (decision 10, its note of 2026-12-02). A plugin listens on a remote
+// DEADLINE_EXCEEDED (decision 10, its note of 2026-12-02). The text of each status that a
+// session sends, the error of Apply or Commit among them, crosses as the message of that
+// status, with U+FFFD for each run of bytes that is not valid UTF-8, which a string field
+// of the message Status cannot hold (decision 10). A plugin listens on a remote
 // hook through the key of the definition that owns the hook, whose value in this process
 // sends a Register of kind listener; the process never calls the kernel's On for a
 // remote hook, so the host sets no kernel.Config.Listeners (the addition of 2026-12-01
