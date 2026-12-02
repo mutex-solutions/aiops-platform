@@ -71,29 +71,29 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
 // whose package is files (ADR-063 decisions 13 and 44; ADR-041 decision 35, addition of
-// 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing
-// more (08-profiles-roadmap-adrs.md:680): a definition not named adapter, whose glue,
-// zz_<name>.go, would be this file; a proto3 file in the package
-// aiops.def.<name>.v<N> of its path (answer 1); one service named as the contribution
-// interface, and not, with a lower-case first letter, as a name that the package of the
-// adapter declares or imports (declared), a predeclared name of Go or init; a unary call
-// per method, each message
-// <Method>Request or <Method>Reply of an rpc, with no nested message, enum or oneof and
-// no enum beside them, and with a plain string field per parameter after the context or
-// result before the error, named in snake case, the one unnamed result `result`, and
-// numbered from 1 in the order of the Go signature (ADR-041 decision 35, addition of
-// 2026-12-01, Q29 (a)), none named _ or as a name that the adapter writes nor with the Go
-// name ProtoReflect; a registry Registry whose Register takes a name and the
-// contribution, an Inventory and dispatch methods; the key Key, a var of
-// kernel.NewKey[Registry]; and the ledger label, func Label(string) string. It names each
-// field and its getter as protoc-gen-go does (goNames), and names <Method>Request and
-// <Method>Reply as the glue does, which refuses, before the adapter is written, a message
-// that protoc-gen-go names otherwise, as Echo2xRequest or Get_echoRequest, and a service
-// with a lower-case first letter. Each half checks the strings of the message that it
-// sends with remote.ValidUTF8, since the encoder of the transport refuses one that is not
-// valid UTF-8 with INTERNAL: the kernel half returns the error with no call, and the
-// handler answers it as the contribution's own error (ADR-041 decision 10, its note of
-// 2026-12-02).
+// 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing more
+// (08-profiles-roadmap-adrs.md:680): a definition not named adapter, whose glue,
+// zz_<name>.go, would be this file; a proto3 file in the package aiops.def.<name>.v<N> of
+// its path (answer 1); one service named as the contribution interface, and not, with a
+// lower-case first letter, as a name that the package of the adapter declares or imports
+// (declared), a predeclared name of Go or init, nor such that New<Service>, the
+// constructor of the kernel half, is the name of one of its messages; a unary call per
+// method, each message <Method>Request or <Method>Reply of an rpc, with no nested
+// message, enum or oneof and no enum beside them, and with a plain string field per
+// parameter after the context or result before the error, named in snake case, the one
+// unnamed result `result`, and numbered from 1 in the order of the Go signature (ADR-041
+// decision 35, addition of 2026-12-01, Q29 (a)), none named _ or as a name that the
+// adapter writes nor with the Go name ProtoReflect; a registry Registry whose Register
+// takes a name and the contribution, an Inventory and dispatch methods; the key Key, a
+// var of kernel.NewKey[Registry]; and the ledger label, func Label(string) string. It
+// names each field and its getter as protoc-gen-go does (goNames), and names
+// <Method>Request and <Method>Reply as the glue does, which refuses, before the adapter
+// is written, a message that protoc-gen-go names otherwise, as Echo2xRequest or
+// Get_echoRequest, and a service with a lower-case first letter. Each half checks the
+// strings of the message that it sends with remote.ValidUTF8, since the encoder of the
+// transport refuses one that is not valid UTF-8 with INTERNAL: the kernel half returns
+// the error with no call, and the handler answers it as the contribution's own error
+// (ADR-041 decision 10, its note of 2026-12-02).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -175,6 +175,8 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 			return nil, fmt.Errorf("%sdeclares the message %s, which is no <Method>Request or <Method>Reply of an rpc, outside the toys' set", where, n)
 		case len(m.NestedType) > 0 || len(m.EnumType) > 0:
 			return nil, fmt.Errorf("%sthe message %s declares a nested message or enum, outside the toys' set", where, n)
+		case n == "New"+s.GetName():
+			return nil, fmt.Errorf("%sthe service %s names the constructor of the kernel half %s, which is the name of a message of its proto", where, s.GetName(), n)
 		}
 	}
 	stubs, err := dispatch(registry, s.GetName())
