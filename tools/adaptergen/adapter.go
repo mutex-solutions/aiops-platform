@@ -84,7 +84,11 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // 2026-12-01, Q29 (a)), none named _ or as a name that the adapter writes nor with the Go
 // name ProtoReflect; a registry Registry whose Register takes a name and the
 // contribution, an Inventory and dispatch methods; the key Key; and the ledger label
-// Label. It names each field and its getter as protoc-gen-go does (goNames).
+// Label. It names each field and its getter as protoc-gen-go does (goNames). Each half
+// checks the strings of the message that it sends with remote.ValidUTF8, since the
+// encoder of the transport refuses one that is not valid UTF-8 with INTERNAL: the kernel
+// half returns the error with no call, and the handler answers it as the contribution's
+// own error (ADR-041 decision 10, its note of 2026-12-02).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -504,8 +508,9 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 	}
 	p("func (r registry) Inventory() []string { return r.s.Names(Definition) }\n")
 	p("// server serves the calls of the kernel, each on the registration that it names. A")
-	p("// refusal of target crosses as it is, and an error of the contribution as")
-	p("// remote.ContributionStatus has it (ADR-041 decision 10).")
+	p("// refusal of target crosses as it is, and an error of the contribution, or a result")
+	p("// that remote.ValidUTF8 refuses, as remote.ContributionStatus has it (ADR-041")
+	p("// decision 10).")
 	p("type server struct {\ntarget func(context.Context, string) (any, error)\n}")
 	for _, r := range rpcs {
 		var getters, sets []string
@@ -524,12 +529,15 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 			assign = "="
 		}
 		p("%s %s t.(def.%s).%s(%s)", strings.Join(append(slices.Clone(r.results), "err"), ", "), assign, svc, r.name, strings.Join(append([]string{"ctx"}, getters...), ", "))
+		p("reply := &%sReply{%s}", r.name, strings.Join(sets, ", "))
+		p("if err == nil {\nerr = remote.ValidUTF8(reply)\n}")
 		p("if err != nil {\nreturn nil, remote.ContributionStatus(ctx, err).Err()\n}")
-		p("return &%sReply{%s}, nil\n}", r.name, strings.Join(sets, ", "))
+		p("return reply, nil\n}")
 	}
 	p("\n// New%s returns the def.%s of the registration effect, the kernel half of the", svc, svc)
 	p("// adapter: each method is a call of the service %s through call, the call path of", svc)
-	p("// the kernel side.")
+	p("// the kernel side, and returns the error of remote.ValidUTF8 with no call for a")
+	p("// parameter that is not valid UTF-8.")
 	p("func New%s(call remote.Invoker, effect uint64) def.%s { return %s{call, effect} }\n", svc, svc, lower)
 	p("type %s struct {\ncall remote.Invoker\neffect uint64\n}", lower)
 	for _, r := range rpcs {
@@ -543,11 +551,12 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 			gets = append(gets, "reply.Get"+n+"()")
 			zeros = append(zeros, `""`)
 		}
-		results := strings.Repeat("string, ", len(r.results)) + "error"
+		results, fail := strings.Repeat("string, ", len(r.results))+"error", strings.Join(append(zeros, "err"), ", ")
 		p("\nfunc (x %s) %s(%s) (%s) {", lower, r.name, strings.Join(append([]string{"ctx context.Context"}, params...), ", "), results)
-		p("reply := new(%sReply)", r.name)
-		p("if err := x.call.Invoke(ctx, x.effect, %s_%s_FullMethodName, &%sRequest{%s}, reply); err != nil {", svc, r.name, r.name, strings.Join(sets, ", "))
-		p("return %s\n}", strings.Join(append(zeros, "err"), ", "))
+		p("in, reply := &%sRequest{%s}, new(%sReply)", r.name, strings.Join(sets, ", "), r.name)
+		p("if err := remote.ValidUTF8(in); err != nil {\nreturn %s\n}", fail)
+		p("if err := x.call.Invoke(ctx, x.effect, %s_%s_FullMethodName, in, reply); err != nil {", svc, r.name)
+		p("return %s\n}", fail)
 		p("return %s\n}", strings.Join(append(gets, "nil"), ", "))
 	}
 	return b.Bytes()

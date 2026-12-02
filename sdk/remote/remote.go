@@ -14,9 +14,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"strconv"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -101,6 +103,23 @@ func ContributionStatus(ctx context.Context, err error) Status {
 		s.Code = StatusOf(done).Code
 	}
 	return s
+}
+
+// ValidUTF8 returns an error that names the first field of type string of m that does not
+// hold valid UTF-8, or nil. The code that the adapter generator writes checks each message
+// of a definition with it before it sends, since the encoder of the transport refuses such
+// a string with INTERNAL: the kernel half returns the error and makes no call, and the
+// handler returns it as the contribution's own error (ADR-041 decision 10, its note of
+// 2026-12-02). The fields of a definition's messages are plain strings.
+func ValidUTF8(m protoreflect.ProtoMessage) error {
+	r := m.ProtoReflect()
+	fields := r.Descriptor().Fields()
+	for i := range fields.Len() {
+		if f := fields.Get(i); f.Kind() == protoreflect.StringKind && !utf8.ValidString(r.Get(f).String()) {
+			return errors.New("the field " + string(f.FullName()) + " is not valid UTF-8")
+		}
+	}
+	return nil
 }
 
 // Err returns the Go value that a receiver reads from s, or nil for OK. inactive-effect
@@ -200,10 +219,11 @@ type Adapter interface {
 	Provide(c *kernel.Context, s Session) error
 	// Serve registers the service of the definition on r. A handler finds the target of
 	// the registration of its definition that the metadata of its call names with target,
-	// whose error it returns as it is, and returns an error of the target as the status
-	// that ContributionStatus gives it, through Status.Err: sdk/remotehost turns an error
-	// that is not a status of the transport into its status (StatusOf), a reply over
-	// MessageBytes into bound, and a panic into INTERNAL.
+	// whose error it returns as it is, and returns an error of the target, or a reply that
+	// ValidUTF8 refuses, as the status that ContributionStatus gives it, through
+	// Status.Err: sdk/remotehost turns an error that is not a status of the transport into
+	// its status (StatusOf), a reply over MessageBytes into bound, and a panic into
+	// INTERNAL.
 	Serve(r grpc.ServiceRegistrar, target func(ctx context.Context, definition string) (any, error))
 }
 

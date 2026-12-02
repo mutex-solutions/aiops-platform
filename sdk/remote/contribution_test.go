@@ -16,7 +16,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // registrar keeps the service that an adapter registers.
@@ -139,10 +138,6 @@ func (a answer) Stamp(context.Context, string) (string, error) { return string(a
 // contribution's own error, UNKNOWN with a text that names the field. A string that is
 // valid UTF-8 passes, whatever its letters.
 func TestContributionStrings(t *testing.T) {
-	marks := expectfail.Set{
-		"the kernel half": "the kernel half calls with a parameter that is not valid UTF-8",
-		"the handler":     "the handler answers with a result that is not valid UTF-8",
-	}
 	const good, bad = "café", "caf\xe9"
 	halves := []struct {
 		a             remote.Adapter
@@ -158,7 +153,7 @@ func TestContributionStrings(t *testing.T) {
 			return err
 		}, "aiops.def.stampers.v0.StampRequest.body", "aiops.def.stampers.v0.StampReply.result"},
 	}
-	marks.Run(t, "the kernel half", func(t testing.TB) {
+	t.Run("the kernel half", func(t *testing.T) {
 		for _, h := range halves {
 			var i invoker
 			if err := h.call(&i, good); err != nil || i.calls != 1 {
@@ -170,7 +165,7 @@ func TestContributionStrings(t *testing.T) {
 			}
 		}
 	})
-	marks.Run(t, "the handler", func(t testing.TB) {
+	t.Run("the handler", func(t *testing.T) {
 		for _, h := range halves {
 			call := func(result string) error {
 				var r registrar

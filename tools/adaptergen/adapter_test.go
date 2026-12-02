@@ -75,7 +75,7 @@ func TestAdapter(t *testing.T) {
 		{name: "a method that returns only an error", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
 			*src = strings.Replace(*src, "Greet(ctx context.Context, who string) (string, error)", "Greet(ctx context.Context, who string) error", 1)
 			f.MessageType[1].Field = nil
-		}, has: []string{"err = t.(def.Greeter).Greet(ctx, in.GetWho())", "return &GreetReply{}, nil", "return err\n\t}\n\treturn nil\n}"}},
+		}, has: []string{"err = t.(def.Greeter).Greet(ctx, in.GetWho())", "reply := &GreetReply{}", "return err\n\t}\n\treturn nil\n}"}},
 		{name: "a result whose field is a name that the adapter writes", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
 			*src = strings.Replace(*src, "Greet(ctx context.Context, who string) (string, error)", "Greet(ctx context.Context, who string) (In string, err error)", 1)
 			f.MessageType[1].Field = []*descriptorpb.FieldDescriptorProto{stringField("in", 1)}

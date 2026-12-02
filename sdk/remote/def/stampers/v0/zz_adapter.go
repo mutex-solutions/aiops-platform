@@ -50,8 +50,9 @@ func (registry) Stamp(context.Context, string, string) (string, error) {
 func (r registry) Inventory() []string { return r.s.Names(Definition) }
 
 // server serves the calls of the kernel, each on the registration that it names. A
-// refusal of target crosses as it is, and an error of the contribution as
-// remote.ContributionStatus has it (ADR-041 decision 10).
+// refusal of target crosses as it is, and an error of the contribution, or a result
+// that remote.ValidUTF8 refuses, as remote.ContributionStatus has it (ADR-041
+// decision 10).
 type server struct {
 	target func(context.Context, string) (any, error)
 }
@@ -62,15 +63,20 @@ func (s server) Stamp(ctx context.Context, in *StampRequest) (*StampReply, error
 		return nil, err
 	}
 	result, err := t.(def.Stamper).Stamp(ctx, in.GetBody())
+	reply := &StampReply{Result: result}
+	if err == nil {
+		err = remote.ValidUTF8(reply)
+	}
 	if err != nil {
 		return nil, remote.ContributionStatus(ctx, err).Err()
 	}
-	return &StampReply{Result: result}, nil
+	return reply, nil
 }
 
 // NewStamper returns the def.Stamper of the registration effect, the kernel half of the
 // adapter: each method is a call of the service Stamper through call, the call path of
-// the kernel side.
+// the kernel side, and returns the error of remote.ValidUTF8 with no call for a
+// parameter that is not valid UTF-8.
 func NewStamper(call remote.Invoker, effect uint64) def.Stamper { return stamper{call, effect} }
 
 type stamper struct {
@@ -79,8 +85,11 @@ type stamper struct {
 }
 
 func (x stamper) Stamp(ctx context.Context, body string) (string, error) {
-	reply := new(StampReply)
-	if err := x.call.Invoke(ctx, x.effect, Stamper_Stamp_FullMethodName, &StampRequest{Body: body}, reply); err != nil {
+	in, reply := &StampRequest{Body: body}, new(StampReply)
+	if err := remote.ValidUTF8(in); err != nil {
+		return "", err
+	}
+	if err := x.call.Invoke(ctx, x.effect, Stamper_Stamp_FullMethodName, in, reply); err != nil {
 		return "", err
 	}
 	return reply.GetResult(), nil

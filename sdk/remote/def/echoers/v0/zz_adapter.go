@@ -50,8 +50,9 @@ func (registry) Echo(context.Context, string, string) (string, error) {
 func (r registry) Inventory() []string { return r.s.Names(Definition) }
 
 // server serves the calls of the kernel, each on the registration that it names. A
-// refusal of target crosses as it is, and an error of the contribution as
-// remote.ContributionStatus has it (ADR-041 decision 10).
+// refusal of target crosses as it is, and an error of the contribution, or a result
+// that remote.ValidUTF8 refuses, as remote.ContributionStatus has it (ADR-041
+// decision 10).
 type server struct {
 	target func(context.Context, string) (any, error)
 }
@@ -62,15 +63,20 @@ func (s server) Echo(ctx context.Context, in *EchoRequest) (*EchoReply, error) {
 		return nil, err
 	}
 	result, err := t.(def.Echoer).Echo(ctx, in.GetMsg())
+	reply := &EchoReply{Result: result}
+	if err == nil {
+		err = remote.ValidUTF8(reply)
+	}
 	if err != nil {
 		return nil, remote.ContributionStatus(ctx, err).Err()
 	}
-	return &EchoReply{Result: result}, nil
+	return reply, nil
 }
 
 // NewEchoer returns the def.Echoer of the registration effect, the kernel half of the
 // adapter: each method is a call of the service Echoer through call, the call path of
-// the kernel side.
+// the kernel side, and returns the error of remote.ValidUTF8 with no call for a
+// parameter that is not valid UTF-8.
 func NewEchoer(call remote.Invoker, effect uint64) def.Echoer { return echoer{call, effect} }
 
 type echoer struct {
@@ -79,8 +85,11 @@ type echoer struct {
 }
 
 func (x echoer) Echo(ctx context.Context, msg string) (string, error) {
-	reply := new(EchoReply)
-	if err := x.call.Invoke(ctx, x.effect, Echoer_Echo_FullMethodName, &EchoRequest{Msg: msg}, reply); err != nil {
+	in, reply := &EchoRequest{Msg: msg}, new(EchoReply)
+	if err := remote.ValidUTF8(in); err != nil {
+		return "", err
+	}
+	if err := x.call.Invoke(ctx, x.effect, Echoer_Echo_FullMethodName, in, reply); err != nil {
 		return "", err
 	}
 	return reply.GetResult(), nil
