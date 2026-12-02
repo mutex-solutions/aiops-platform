@@ -89,7 +89,10 @@
   decision 35. The owner answers of 2026-12-02 on group 1, on a panic of
   `Peer.ValidID`, a callback answer over 4 MiB, a cancelled callback, the strings of a
   contribution and the sends of the reader of the kernel side, are recorded by a fourth
-  dated addition under decision 35, with notes of that date at decisions 10 and 19.
+  dated addition under decision 35, with notes of that date at decisions 10 and 19. The
+  second owner answers of 2026-12-02 on group 1, on UTF-8 in the frames of the session
+  and on what the reader of `sdk/remotehost` queues, are recorded by a fifth dated
+  addition under decision 35, with second notes of that date at decisions 10 and 19.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -484,6 +487,20 @@ list against the code and the texts at `bbfd839` shows these facts:
       with a text that names the field, and not as the row of a result outside its
       contract.
 
+    Second note of 2026-12-02, the second owner answers of 2026-12-02 on group 1 (the
+    addition under decision 35 that names that set). Two rules of UTF-8 in the frames
+    of the session, which both sides and `serve()` of the Python SDK follow:
+    - The text of a status that a side writes into a frame of the session, in a
+      `Result`, an `Activated`, a `ConfigUpdated` or a `Bye`, is made valid UTF-8
+      before the send: in its reason and its message the bytes that are not valid
+      UTF-8 are replaced with U+FFFD, as grpc-go does for the status of a call. The code
+      and the reason are kept, so the frame is answered as the table says, and the
+      session stays or ends as it does for the same frame with a valid text.
+    - A name that the code of a plugin gives a `Register`, its definition, name, hook or
+      stage, or a `Callback`, its definition or method, and that is not valid UTF-8 is
+      refused locally by `sdk/remotehost` with an error that names the field. Nothing is
+      sent, and the session stays.
+
 ### The digest and the activation id
 
 11. **The manifest digest is `sha256:` and 64 lower-case hexadecimal digits over the
@@ -790,6 +807,15 @@ list against the code and the texts at `bbfd839` shows these facts:
     pass 4 MiB, the kernel side checks the size before it sends, answers that `Callback`
     with a `Result` of status `bound` and no payload, and keeps the session, as
     `sdk/remotehost` does for the reply of a contribution over the bound.
+
+    Second note of 2026-12-02, the second owner answers of 2026-12-02 on group 1 (the
+    addition under decision 35 that names that set): `sdk/remotehost` bounds what the
+    reader of its session queues. At most one `Pong` is pending at a time, and a `Ping`
+    that arrives while one is pending adds nothing; the answers to frames of unknown
+    kinds share one pending answer in the same way. No new number enters this decision
+    and its table gains no row. With the bound, a kernel that floods costs the plugin
+    process the one goroutine that reads its session and at most two answers that wait
+    to be sent, as the known ceiling above has it.
 
 ### The identity of the kernel and of an instance
 
@@ -1701,6 +1727,85 @@ list against the code and the texts at `bbfd839` shows these facts:
     in `sdk/remotehost`, and of the strings of a contribution in the adapter generator
     and the code that it generates, each after its failing case; and the record of the
     set, its ceiling and its answer on the merge included, in the working record
+    `docs/design/s2b-report.md` and in the package documentation of
+    `sdk/remote/kernelside` and `sdk/remotehost`. The rules that the set gives `serve()`
+    of the Python SDK land with it in group 4.
+
+    Addition of 2026-12-02, the second owner answers of 2026-12-02 on group 1. The
+    latest review round of the group 1 line, which carries the owner answers of
+    2026-12-02 on group 1, left the owner three points: a text or a name that is not
+    valid UTF-8 in a frame of the session, what the reader of `sdk/remotehost` queues,
+    and the merge of group 1. Later on 2026-12-02 the owner answered each of them with
+    the option recommended to the owner. The set is named "the second owner answers of
+    2026-12-02 on group 1". This addition records the two answers that this ADR holds:
+    UTF-8 in the frames of the session, which changes code of group 1 for the names that
+    a plugin sends, and the bound on what the reader of `sdk/remotehost` queues, which
+    changes code of group 1. The third answer, that the merge rule stays as written, so
+    that group 1 merges into `main` only after a review round leaves no open finding and
+    CI passes on the head of `s2b/integration`, applies ADR-063 decision 30 and is no
+    rule of the protocol. The owner answers of 2026-12-01 on group 1, the second owner
+    answers of that date and the owner answers of 2026-12-02 on group 1 stand as the
+    three additions above record them. This addition qualifies one line that decision 8
+    writes, by which a frame of an unknown kind is answered with `unknown`, for the case
+    that the bullet on the reader below names; otherwise it adds rules where decisions 1
+    to 34 and the additions above are silent, and it changes no line that they write.
+    Second notes of this date at decisions 10 and 19 point here. A reference elsewhere
+    to "the addition of 2026-12-02 under decision 35" names the addition of the owner
+    answers of 2026-12-02 on group 1, the one just above, and a reference to "the note
+    of 2026-12-02" at decision 10 or 19 names the first note of that date there. Each
+    change of code lands on the group 1 line after a case that fails on its base, before
+    group 1 merges (ADR-063 decisions 1, 29 and 30).
+    - **UTF-8 in the frames of the session** (decisions 8 and 10). A field of type
+      `string` of a message of `aiops.remote.v0` holds valid UTF-8, and the encoder of
+      the transport refuses a frame in which one does not: the frame is not sent, and
+      the stream of the session ends with `INTERNAL`. Both sides follow two rules, and
+      `serve()` of the Python SDK, in group 4, follows them as well.
+      - *The text of a status.* A side that writes a status into a frame of the
+        session, the status of a `Result`, an `Activated`, a `ConfigUpdated` or a
+        `Bye`, makes its reason and its message valid UTF-8 before the send: the bytes
+        that are not valid UTF-8 are replaced with U+FFFD, as grpc-go does for the
+        status of a call. The code is kept, and so is the reason, each reason of the
+        closed list of decision 10 being valid UTF-8, so the frame is answered as
+        decision 10 says, and the session stays or ends as it does for the same frame
+        with a text that is valid UTF-8. The answer also names `Deactivated`, which
+        carries no status (decision 8), so the rule changes nothing in it. Both sides of
+        group 1 already replace such bytes before the send.
+      - *The names that a plugin sends.* `sdk/remotehost` checks the strings that the
+        code of a plugin gives a frame: the definition, the name, the hook and the stage
+        of a `Register`, and the definition and the method of a `Callback`. One that is
+        not valid UTF-8 is refused locally with an error that names the field, nothing
+        is sent, and the session stays. Until the change, the encoder of the transport
+        refuses such a frame and the session ends. The change lands after its failing
+        case.
+    - **What the reader of `sdk/remotehost` queues** (decisions 8, 16 and 19, and
+      reading 9 of the addition of 2026-12-01). The reader of the session sends its own
+      answers, a `Pong` and the `Result` that answers a frame of an unknown kind, apart
+      from itself, so that it reads on while a send waits (the bullet on the sends of
+      the reader of the kernel side of the addition just above). Such an answer is
+      pending from the moment the reader takes the frame that it answers until its send
+      returns. `sdk/remotehost` bounds what its reader queues:
+      - At most one `Pong` is pending at a time. A `Ping` that arrives while a `Pong` is
+        pending adds nothing, and gets no `Pong` of its own. A kernel that follows
+        decision 16 waits for the `Pong` of each `Ping` before it sends the next.
+      - The answers to frames of unknown kinds share one pending answer in the same
+        way. A frame of an unknown kind that arrives while such an answer is pending
+        adds nothing: it changes nothing, as decision 8 has it, and gets no `Result` of
+        its own, which qualifies, for that case alone, the line of decision 8 by which
+        such a frame is answered with `unknown`.
+      - No new number enters decision 19: the bound is one pending answer of each kind,
+        and no row of its table. With it, a kernel that floods costs the plugin process
+        the one goroutine that reads its session and at most two answers that wait to
+        be sent, as the known ceiling of decision 19 on the rate of messages has it.
+
+      Until the change, the reader sends each such answer on a goroutine of its own, so
+      a kernel that sends `Ping` or frames of unknown kinds and does not read holds one
+      goroutine of the plugin process for each. The change lands after its failing case.
+
+    Made with this addition: the status of this ADR, and second notes of this date at
+    decisions 10 and 19. No line of `00` changes. Left, on the group 1 line on the
+    branch `s2b/integration`: the code of the names that `sdk/remotehost` refuses and
+    of the bound on what its reader queues, each after its failing case; and the record
+    of the set, its answer on the merge included, in the working record
     `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`. The rules that the set gives `serve()`
     of the Python SDK land with it in group 4.
