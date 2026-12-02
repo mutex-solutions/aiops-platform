@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -68,6 +69,8 @@ type session struct {
 	sending chan struct{}
 	next    uint64                           // the id of the last frame the plugin sent
 	replies sync.WaitGroup                   // the reader's own frames, Pong and Result, in flight
+	pong    atomic.Bool                      // a Pong waits to be sent
+	unknown atomic.Bool                      // a Result unknown waits to be sent
 	mu      sync.Mutex                       // guards pending
 	pending map[uint64]chan *remotev0.Result // the frames that wait for a Result, by id
 	done    chan struct{}                    // closed when the reader has ended
@@ -107,7 +110,7 @@ func (ss *session) read() error {
 		}
 		switch m := f.GetMessage().(type) {
 		case *remotev0.KernelFrame_Ping:
-			ss.reply(&remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+			ss.reply(&ss.pong, &remotev0.PluginFrame{Re: f.GetId(), Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
 		case *remotev0.KernelFrame_Bye:
 			s := statusOf(m.Bye.GetStatus())
 			ss.h.log.Info("the kernel ended the session", "code", s.Code.String(), "reason", s.Reason, "message", s.Message)
@@ -117,7 +120,7 @@ func (ss *session) read() error {
 		case *remotev0.KernelFrame_Open, *remotev0.KernelFrame_Activate, *remotev0.KernelFrame_UpdateConfig, *remotev0.KernelFrame_Deactivate:
 			ss.work <- f
 		default:
-			ss.reply(result(f.GetId(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that this plugin does not know"}))
+			ss.reply(&ss.unknown, result(f.GetId(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that this plugin does not know"}))
 		}
 	}
 }
@@ -275,9 +278,18 @@ func (ss *session) send(f *remotev0.PluginFrame) {
 }
 
 // reply sends f, a frame with which the reader answers the kernel, on a goroutine of its
-// own, so that the reader goes on reading while a send waits; serve waits for it.
-func (ss *session) reply(f *remotev0.PluginFrame) {
-	ss.replies.Go(func() { ss.send(f) })
+// own, so that the reader goes on reading while a send waits; serve waits for it. waiting
+// is set from then until the send returns, and while it is set an answer of its kind adds
+// nothing: the reader keeps at most one Pong and one Result unknown pending (decision 19,
+// its second note of 2026-12-02).
+func (ss *session) reply(waiting *atomic.Bool, f *remotev0.PluginFrame) {
+	if !waiting.CompareAndSwap(false, true) {
+		return
+	}
+	ss.replies.Go(func() {
+		ss.send(f)
+		waiting.Store(false)
+	})
 }
 
 // result is the Result of status s that answers the kernel's frame re.
