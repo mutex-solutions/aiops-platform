@@ -388,12 +388,13 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 }
 
 // UpdateConfig sends the committed config whole and waits Timings.UpdateConfig for
-// ConfigUpdated (decisions 16 and 59). An error, or no answer, ends the session with Bye,
-// which the plugin is given Timings.UpdateConfig more to read, as a lost session, so that
-// the proxy dials again. A broken rule of the plugin while it waits is returned, as a
-// refusal and not a lost session (decision 18), after the same wait at most, and so is
-// the end of a session whose transport refused the frame, bound for one over 4 MiB
-// (decision 19).
+// ConfigUpdated (decisions 16 and 59). An error, whatever its code and reason, or no
+// answer, ends the session with Bye, which the plugin is given Timings.UpdateConfig more
+// to read, as a lost session, so that the proxy dials again: the error of the step and of
+// the session matches ErrLost and holds the status as text alone. A broken rule of the
+// plugin while it waits is returned, as a refusal and not a lost session (decision 18),
+// after the same wait at most, and so is the end of a session whose transport refused the
+// frame, bound for one over 4 MiB (decision 19).
 func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, c.t.UpdateConfig)
 	defer cancel()
@@ -419,7 +420,8 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 			st = missed
 		}
 	}
-	err = fmt.Errorf("%w: %w", ErrLost, st.Err())
+	// The status is text alone, so that no code or reason of the plugin reads as a refusal.
+	err = fmt.Errorf("%w: %v", ErrLost, st.Err())
 	c.stop(err, &st, time.Now().Add(c.t.UpdateConfig))
 	return c.broke(err)
 }
