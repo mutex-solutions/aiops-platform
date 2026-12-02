@@ -27,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -190,6 +191,31 @@ func (s lateSends) SendMsg(m any) error {
 	return s.ClientStream.SendMsg(m)
 }
 
+// stalled is the kernel's end of a connection that stalls at the socket level once stall
+// is closed, as the socket of a plugin process that has stopped does once its buffers are
+// full: each write from then on waits until the connection is closed.
+type stalled struct {
+	net.Conn
+	stall  <-chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (s *stalled) Write(b []byte) (int, error) {
+	select {
+	case <-s.stall:
+		<-s.closed
+		return 0, net.ErrClosed
+	default:
+		return s.Conn.Write(b)
+	}
+}
+
+func (s *stalled) Close() error {
+	s.once.Do(func() { close(s.closed) })
+	return s.Conn.Close()
+}
+
 // unasked is an Activated that answers no request of the kernel.
 func unasked(o *remotev0.Open) *remotev0.PluginFrame {
 	return &remotev0.PluginFrame{Id: 2, Re: 99, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: o.Activation, Status: ok0}}}
@@ -199,6 +225,12 @@ func unasked(o *remotev0.Open) *remotev0.PluginFrame {
 func hold(s session) error {
 	<-s.Context().Done()
 	return nil
+}
+
+// endsMarks are the cases of TestEnds that fail until no end of a session waits for the
+// close of the transport of its connection.
+var endsMarks = expectfail.Set{
+	"a step on a connection that stalls at the socket level": "finish waits in grpc.ClientConn.Close, which waits up to 5 s for a GOAWAY that a stalled socket does not take",
 }
 
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
@@ -486,6 +518,61 @@ func TestEnds(t *testing.T) {
 				err := step.run(c)
 				if took := time.Since(start); !errors.Is(err, step.want) || took > 1500*time.Millisecond || !closed(c) || late.Load() != 0 {
 					t.Errorf("%s, behind a callback answer that the plugin does not read: %v after %v, %d frames handed to the stream once its context had ended; want %v within it, none handed, and the connection closed", step.what, err, took, late.Load(), step.want)
+				}
+			}
+		}},
+		// A connection that stalls at the socket level, as that of a plugin process that has
+		// stopped once its socket buffers are full, holds every write of the kernel's
+		// transport, the GOAWAY that grpc-go writes as the connection closes among them,
+		// which it waits for up to 5 s before it closes the socket. The step that ends the
+		// session, and the end for a missing Pong, still return by their own deadlines with
+		// the connection closed: UpdateConfig by its bound and Timings.UpdateConfig more,
+		// Deactivate within the dispose deadline, and Close at once (decisions 16 and 17;
+		// reading 2 of the addition of 2026-12-01 under decision 35).
+		{"a step on a connection that stalls at the socket level", func(t testing.TB) {
+			for _, step := range []struct {
+				what   string
+				tm     Timings
+				run    func(c *Conn) error
+				want   error
+				within time.Duration
+			}{
+				{"an UpdateConfig with a bound of 300ms", Timings{UpdateConfig: 300 * time.Millisecond}, func(c *Conn) error {
+					return c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
+				}, ErrLost, 1500 * time.Millisecond},
+				{"a Deactivate under a dispose deadline of 1s", Timings{}, func(c *Conn) error { return c.Deactivate(timeout(t, time.Second)) }, context.DeadlineExceeded, time.Second},
+				{"Close", Timings{}, func(c *Conn) error { c.Close(); return c.Err() }, ErrClosed, 500 * time.Millisecond},
+				{"the end for a Pong that does not come within 300ms", Timings{Ping: 100 * time.Millisecond, Pong: 300 * time.Millisecond}, func(c *Conn) error {
+					ended(c, 10*time.Second)
+					return c.Err()
+				}, ErrLost, 1500 * time.Millisecond},
+			} {
+				stall := make(chan struct{})
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					for {
+						f, err := s.Recv()
+						if err != nil {
+							return nil
+						}
+						if f.GetPing() != nil {
+							s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+						}
+					}
+				}), kernel: func(conn net.Conn) net.Conn { return &stalled{Conn: conn, stall: stall, closed: make(chan struct{})} }}, step.tm)
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				close(stall)
+				start := time.Now()
+				err := step.run(c)
+				if took := time.Since(start); !errors.Is(err, step.want) || took > step.within || !closed(c) {
+					t.Errorf("%s, on a connection that stalls at the socket level: %v after %v, the connection closed: %v; want %v within %v and closed", step.what, err, took, closed(c), step.want, step.within)
 				}
 			}
 		}},
@@ -872,7 +959,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 

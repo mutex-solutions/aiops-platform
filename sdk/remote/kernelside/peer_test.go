@@ -31,12 +31,14 @@ type session = grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFra
 // definition, served over a connection of the transport in memory. A nil hello answers
 // the Hello of a plugin that speaks the majors of the module; a nil session answers Open
 // with the Identify of the kept manifest and reads to the end of the stream. server
-// holds options of its server, as a window of the transport of a fixed size.
+// holds options of its server, as a window of the transport of a fixed size, and kernel,
+// unless it is nil, wraps the kernel's end of the connection.
 type plugin struct {
 	hello   func(context.Context, *handshake.Hello) (*handshake.Hello, error)
 	session func(session) error
 	call    func(method string, s grpc.ServerStream) error
 	server  []grpc.ServerOption
+	kernel  func(net.Conn) net.Conn
 }
 
 func (p *plugin) Hello(ctx context.Context, h *handshake.Hello) (*handshake.Hello, error) {
@@ -75,7 +77,13 @@ func over(t testing.TB, p *plugin, tm Timings, opts ...grpc.DialOption) *Conn {
 	remotev0.RegisterRemoteServer(srv, p)
 	go srv.Serve(lis)
 	cc, err := grpc.NewClient("passthrough:///plugin", append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))...)
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			conn, err := lis.DialContext(ctx)
+			if err == nil && p.kernel != nil {
+				conn = p.kernel(conn)
+			}
+			return conn, err
+		}))...)
 	if err != nil {
 		t.Fatal(err)
 	}
