@@ -18,6 +18,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -44,8 +45,10 @@ func (u *user) echo(ctx context.Context, payload []byte) <-chan error {
 // plugin's call, and the payload of the Result that answers it is the answer; a
 // refusing Result is the error it reads as. A callback whose context has no deadline,
 // and one over the bound of 4 MiB, are refused with no frame sent, and the session stays
-// (decision 19: the SDKs apply the size bounds to what they send). After Deactivate a
-// callback is refused inactive.
+// (decision 19: the SDKs apply the size bounds to what they send). A callback whose
+// context is cancelled by the time it holds the lock of the stream's sends is refused
+// with CANCELLED, context.Canceled in Go, and not sent (decision 10, its note of
+// 2026-12-02). After Deactivate a callback is refused inactive.
 func TestCallbacks(t *testing.T) {
 	activated := func(t testing.TB) (*user, *scripted) {
 		u := &user{}
@@ -111,6 +114,23 @@ func TestCallbacks(t *testing.T) {
 			t.Errorf("a callback over 4 MiB returns %v, want bound", err)
 		}
 		k.ping()
+	})
+	t.Run("a cancelled callback", func(t *testing.T) {
+		t.Parallel()
+		expectfail.Run(t, "a callback whose context is cancelled before its deadline is sent once it holds the lock of the stream's sends", func(t testing.TB) {
+			u, k := activated(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			cancel()
+			// The lock of the stream's sends is free and the context has ended, and a select
+			// picks either at random, so about half of the callbacks hold the lock with their
+			// context cancelled.
+			for range 64 {
+				if err := <-u.echo(ctx, []byte("ping")); !errors.Is(err, context.Canceled) {
+					t.Errorf("a cancelled callback returns %v, want context.Canceled", err)
+				}
+			}
+			k.ping()
+		})
 	})
 	t.Run("a callback after Deactivate", func(t *testing.T) {
 		t.Parallel()
