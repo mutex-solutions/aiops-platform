@@ -58,8 +58,23 @@ var errNoDeadline = errors.New("a callback needs a deadline: its timeout is what
 // the ids of the activation increase on the wire whichever goroutines register at once
 // (decision 8, its note of 2026-12-01). The target is served from the send, since the
 // kernel calls a registration once it has accepted it, which may be before its Result
-// is read, and is dropped when the Result refuses or none comes.
+// is read, and is dropped when the Result refuses or none comes. A definition, a name, a
+// hook or a stage that is not valid UTF-8 is refused with an error that names its field,
+// before an effect id is taken, and nothing is sent (decision 10, its second note of
+// 2026-12-02).
 func (a *activation) Register(c *kernel.Context, r remote.Registration, target any) error {
+	reg := &remotev0.Register{Activation: wireID(a.id), Definition: r.Definition}
+	var kind proto.Message
+	if r.Hook != "" {
+		l := &remotev0.Register_Listener{Hook: r.Hook, Stage: r.Stage}
+		reg.Kind, kind = &remotev0.Register_Listener_{Listener: l}, l
+	} else {
+		n := &remotev0.Register_Contribution{Name: r.Name, Spec: r.Spec}
+		reg.Kind, kind = &remotev0.Register_Contribution_{Contribution: n}, n
+	}
+	if err := errors.Join(remote.ValidUTF8(reg), remote.ValidUTF8(kind)); err != nil {
+		return err
+	}
 	label := r.Label
 	if label == "" {
 		label = "remote " + r.Definition + " " + r.Name + r.Hook + "/" + r.Stage
@@ -75,12 +90,7 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 			a.next++
 			effect = a.next
 			a.targets[effect] = registered{Registration: r, target: target}
-			reg := &remotev0.Register{Activation: wireID(a.id), EffectId: effect, Definition: r.Definition}
-			if r.Hook != "" {
-				reg.Kind = &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: r.Hook, Stage: r.Stage}}
-			} else {
-				reg.Kind = &remotev0.Register_Contribution_{Contribution: &remotev0.Register_Contribution{Name: r.Name, Spec: r.Spec}}
-			}
+			reg.EffectId = effect
 			return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Register{Register: reg}}, nil
 		}
 		// A Register that is sent waits for its Result or the end of the session, whatever
@@ -119,8 +129,13 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 // of the stream's sends, after any wait for it, and a callback with nothing left, or
 // whose context has ended, cancelled included, is not sent and returns the error of its
 // context (decision 10, its note of 2026-12-02). A callback over the bound of 4 MiB is
-// refused with bound and not sent (decision 19).
+// refused with bound and not sent (decision 19). One whose definition or method is not
+// valid UTF-8 is refused with an error that names its field and not sent (decision 10,
+// its second note of 2026-12-02).
 func (a *activation) Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error) {
+	if err := remote.ValidUTF8(&remotev0.Callback{Definition: definition, Method: method}); err != nil {
+		return nil, err
+	}
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return nil, errNoDeadline
