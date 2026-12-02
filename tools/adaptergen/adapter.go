@@ -88,16 +88,16 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // unnamed result `result`, and numbered from 1 in the order of the Go signature (ADR-041
 // decision 35, addition of 2026-12-01, Q29 (a)), none named _ or as a name that the
 // adapter writes nor with the Go name ProtoReflect; a registry Registry whose Register
-// takes a name and the contribution, an Inventory and dispatch methods; the key Key, a
-// var of kernel.NewKey[Registry]; and the ledger label, func Label(string) string. It
-// names each field and its getter as protoc-gen-go does (goNames), and names
-// <Method>Request and <Method>Reply as the glue does, which refuses, before the adapter
-// is written, a message that protoc-gen-go names otherwise, as Echo2xRequest or
-// Get_echoRequest, and a service with a lower-case first letter. Each half checks the
-// strings of the message that it sends with remote.ValidUTF8, since the encoder of the
-// transport refuses one that is not valid UTF-8 with INTERNAL: the kernel half returns
-// the error with no call, and the handler answers it as the contribution's own error
-// (ADR-041 decision 10, its note of 2026-12-02).
+// takes a name and the contribution, an Inventory and dispatch methods, every method
+// exported; the key Key, a var of kernel.NewKey[Registry]; and the ledger label, func
+// Label(string) string. It names each field and its getter as protoc-gen-go does
+// (goNames), and names <Method>Request and <Method>Reply as the glue does, which
+// refuses, before the adapter is written, a message that protoc-gen-go names otherwise,
+// as Echo2xRequest or Get_echoRequest, and a service with a lower-case first letter.
+// Each half checks the strings of the message that it sends with remote.ValidUTF8, since
+// the encoder of the transport refuses one that is not valid UTF-8 with INTERNAL: the
+// kernel half returns the error with no call, and the handler answers it as the
+// contribution's own error (ADR-041 decision 10, its note of 2026-12-02).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -384,7 +384,9 @@ func isType(e ast.Expr, pkg, name string) bool {
 
 // dispatch checks the registry and returns the methods that the plugin half answers with
 // remote.ErrNotOffered (answer 11): every method but Register, which takes the caller's
-// kernel context, a name and the contribution, and Inventory.
+// kernel context, a name and the contribution, and Inventory. Every method is exported,
+// since the registry of the adapter, which implements the interface, is a type of another
+// package.
 func dispatch(registry *ast.InterfaceType, contribution string) ([]string, error) {
 	var stubs, seen []string
 	for _, m := range registry.Methods.List {
@@ -408,6 +410,9 @@ func dispatch(registry *ast.InterfaceType, contribution string) ([]string, error
 		}
 		name := m.Names[0].Name
 		seen = append(seen, name)
+		if !ast.IsExported(name) {
+			return nil, fmt.Errorf("the method %s of the interface Registry is not exported, so the registry of the adapter, in another package, cannot implement it", name)
+		}
 		switch name {
 		case "Register":
 			var star *ast.StarExpr
