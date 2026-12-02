@@ -65,8 +65,11 @@ var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remo
 // declared are the names of the package of the adapter that the service and its messages
 // do not give it: the types that the adapter declares, the packages that it and the glue
 // import, and those that the file of protoc-gen-go imports, at the pin of the root
-// module. The kernel half is a type named as the service with a lower-case first letter,
-// so that name may be none of them.
+// module. The file of protoc-gen-go also declares names of the proto's own, each
+// file_<path>_proto_ followed by rawDesc, rawDescOnce, rawDescData, rawDescGZIP,
+// msgTypes, goTypes, depIdxs or init, <path> the path of the proto with each '/' and '.'
+// as '_' (fileVarName). The kernel half is a type named as the service with a lower-case
+// first letter, so that name may be none of them, nor start as the names of the file.
 var declared = []string{"adapter", "registry", "server", "context", "grpc", "def", "kernel", "remote", "protoreflect", "protoimpl", "reflect", "sync", "unsafe"}
 
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
@@ -76,7 +79,8 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // zz_<name>.go, would be this file; a proto3 file in the package aiops.def.<name>.v<N> of
 // its path (answer 1); one service named as the contribution interface, and not, with a
 // lower-case first letter, as a name that the package of the adapter declares or imports
-// (declared), a predeclared name of Go or init, nor such that New<Service>, the
+// (declared), nor as one that starts as the file-level names of protoc-gen-go,
+// file_<path>_proto_, a predeclared name of Go or init, nor such that New<Service>, the
 // constructor of the kernel half, is the name of one of its messages; a unary call per
 // method, each message <Method>Request or <Method>Reply of an rpc, with no nested
 // message, enum or oneof and no enum beside them, and with a plain string field per
@@ -117,9 +121,12 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	s := f.Service[0]
 	iface, registry := interfaceOf(files, s.GetName()), interfaceOf(files, "Registry")
 	key, label := topLevel(files, "Key"), topLevel(files, "Label")
+	file := "file_" + strings.NewReplacer("/", "_", ".", "_").Replace(f.GetName()) + "_"
 	switch lower := strings.ToLower(s.GetName()[:1]) + s.GetName()[1:]; {
 	case slices.Contains(declared, lower):
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, a name that the package of the adapter declares or imports", where, s.GetName(), lower)
+	case strings.HasPrefix(lower, file):
+		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which starts as the file-level names %s that protoc-gen-go declares for its proto", where, s.GetName(), lower, file)
 	case types.Universe.Lookup(lower) != nil || lower == "init":
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which is predeclared in Go or is init", where, s.GetName(), lower)
 	case iface == nil:
