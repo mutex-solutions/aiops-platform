@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // registrar keeps the service that an adapter registers.
@@ -116,4 +118,72 @@ func TestContributionErrors(t *testing.T) {
 			}
 		}
 	}
+}
+
+// invoker is the call path of the kernel side for a kernel half, which counts its calls.
+type invoker struct{ calls int }
+
+func (i *invoker) Invoke(context.Context, uint64, string, any, any) error { i.calls++; return nil }
+
+// answer is an echoer and a stamper whose result is the string.
+type answer string
+
+func (a answer) Echo(context.Context, string) (string, error)  { return string(a), nil }
+func (a answer) Stamp(context.Context, string) (string, error) { return string(a), nil }
+
+// A string of a contribution, a field of type string of a definition's messages, holds
+// valid UTF-8, which the encoder of the transport refuses with INTERNAL, so the code that
+// the adapter generator writes checks each such field before it sends (ADR-041 decision
+// 10, its note of 2026-12-02): the kernel half returns an error that names the field and
+// makes no call, and the handler answers a result that is not valid UTF-8 as the
+// contribution's own error, UNKNOWN with a text that names the field. A string that is
+// valid UTF-8 passes, whatever its letters.
+func TestContributionStrings(t *testing.T) {
+	marks := expectfail.Set{
+		"the kernel half": "the kernel half calls with a parameter that is not valid UTF-8",
+		"the handler":     "the handler answers with a result that is not valid UTF-8",
+	}
+	const good, bad = "café", "caf\xe9"
+	halves := []struct {
+		a             remote.Adapter
+		call          func(i remote.Invoker, s string) error
+		param, result string // the full names of the field of the parameter and of the result
+	}{
+		{remoteechoers.Adapter, func(i remote.Invoker, s string) error {
+			_, err := remoteechoers.NewEchoer(i, 7).Echo(context.Background(), s)
+			return err
+		}, "aiops.def.echoers.v0.EchoRequest.msg", "aiops.def.echoers.v0.EchoReply.result"},
+		{remotestampers.Adapter, func(i remote.Invoker, s string) error {
+			_, err := remotestampers.NewStamper(i, 7).Stamp(context.Background(), s)
+			return err
+		}, "aiops.def.stampers.v0.StampRequest.body", "aiops.def.stampers.v0.StampReply.result"},
+	}
+	marks.Run(t, "the kernel half", func(t testing.TB) {
+		for _, h := range halves {
+			var i invoker
+			if err := h.call(&i, good); err != nil || i.calls != 1 {
+				t.Errorf("%s: a parameter %q: %v and %d calls, want one call", h.a.Definition(), good, err, i.calls)
+			}
+			i.calls = 0
+			if err := h.call(&i, bad); err == nil || !strings.Contains(err.Error(), h.param) || i.calls != 0 {
+				t.Errorf("%s: a parameter that is not valid UTF-8: %v and %d calls, want an error that names %s and no call", h.a.Definition(), err, i.calls, h.param)
+			}
+		}
+	})
+	marks.Run(t, "the handler", func(t testing.TB) {
+		for _, h := range halves {
+			call := func(result string) error {
+				var r registrar
+				h.a.Serve(&r, func(context.Context, string) (any, error) { return answer(result), nil })
+				_, err := r.desc.Methods[0].Handler(r.impl, context.Background(), func(any) error { return nil }, nil)
+				return err
+			}
+			if err := call(good); err != nil {
+				t.Errorf("%s: a result %q: %v", h.a.Definition(), good, err)
+			}
+			if s := crossed(call(bad)); s.Code != codes.Unknown || s.Reason != "" || !strings.Contains(s.Message, h.result) {
+				t.Errorf("%s: a result that is not valid UTF-8 crosses as %+v, want UNKNOWN with a text that names %s", h.a.Definition(), s, h.result)
+			}
+		}
+	})
 }
