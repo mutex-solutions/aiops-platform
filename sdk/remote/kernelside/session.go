@@ -174,11 +174,12 @@ func (c *Conn) register(r *remotev0.Register) (remote.Status, bool) {
 	}
 	if c.p.Register != nil {
 		var err error
-		if !c.hook("Register", func() { err = c.p.Register(c.ctx, r) }) {
+		var st remote.Status
+		if !c.hook("Register", func() { err = c.p.Register(c.ctx, r); st = remote.StatusOf(err) }) {
 			return remote.Status{}, false
 		}
 		if err != nil {
-			return remote.StatusOf(err), true
+			return st, true
 		}
 	}
 	c.mu.Lock()
@@ -199,11 +200,12 @@ func (c *Conn) unregister(u *remotev0.Unregister) (remote.Status, bool) {
 	}
 	if c.p.Unregister != nil {
 		var err error
-		if !c.hook("Unregister", func() { err = c.p.Unregister(c.ctx, u.EffectId) }) {
+		var st remote.Status
+		if !c.hook("Unregister", func() { err = c.p.Unregister(c.ctx, u.EffectId); st = remote.StatusOf(err) }) {
 			return remote.Status{}, false
 		}
 		if err != nil {
-			return remote.StatusOf(err), true
+			return st, true
 		}
 	}
 	c.mu.Lock()
@@ -212,11 +214,12 @@ func (c *Conn) unregister(u *remotev0.Unregister) (remote.Status, bool) {
 	return remote.Status{Code: codes.OK}, true
 }
 
-// hook runs run, which calls the caller's hook name on a goroutine of the kernel side,
-// and says whether it returned. A panic of the hook is recovered there, logged with its
-// value and its stack, and ends the session with INTERNAL and no Bye, a refusal that
-// fails the proxy, as a panic of the verdict does (the second owner answers of 2026-12-01
-// on group 1, under ADR-041 decision 35). The kernel process goes on.
+// hook runs run, which calls the caller's hook name on a goroutine of the kernel side and
+// reads its error with remote.StatusOf, and says whether it returned. A panic of the
+// hook, or of the Error, As, Is or Unwrap of the error that it returned, is recovered
+// there, logged with its value and its stack, and ends the session with INTERNAL and no
+// Bye, a refusal that fails the proxy, as a panic of the verdict does (the second owner
+// answers of 2026-12-01 on group 1, under ADR-041 decision 35). The kernel process goes on.
 func (c *Conn) hook(name string, run func()) (returned bool) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -296,11 +299,13 @@ func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 		defer cancel()
 		payload, st := []byte(nil), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "no callback is served"}
 		if c.p.Callback != nil {
-			var err error
-			if !c.hook("Callback", func() { payload, err = c.p.Callback(ctx, cb) }) {
+			if !c.hook("Callback", func() {
+				var err error
+				payload, err = c.p.Callback(ctx, cb)
+				st = remote.StatusOf(err)
+			}) {
 				return
 			}
-			st = remote.StatusOf(err)
 		}
 		c.mu.Lock()
 		c.inflight--

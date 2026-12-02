@@ -74,7 +74,8 @@ type Peer struct {
 	// a payload or an error, that would make its Result pass 4 MiB is not sent: the
 	// callback is answered with bound, and the session stays (decision 19 and its note of
 	// 2026-12-02). They run on goroutines of the kernel side, the reader of the session
-	// and one goroutine for each callback, which recover a panic of each, log its value
+	// and one goroutine for each callback, which recover a panic of each, or of the
+	// methods of the error that it returns, which remote.StatusOf calls, log its value
 	// and its stack, and end the session with INTERNAL and no Bye, a refusal that fails
 	// the proxy (the second owner answers of 2026-12-01 on group 1, under decision 35).
 	Register   func(ctx context.Context, r *remotev0.Register) error

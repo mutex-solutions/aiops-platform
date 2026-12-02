@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -969,9 +968,7 @@ func TestHookPanic(t *testing.T) {
 		}
 	}
 	run(t, "panic")
-	expectfail.Run(t, "remote.StatusOf reads the error of a hook outside the recover, so a panic of its Error ends the kernel process", func(t testing.TB) {
-		run(t, "error")
-	})
+	run(t, "error")
 }
 
 // hookError is an error whose Error reads its field, which panics on a typed nil of it.
