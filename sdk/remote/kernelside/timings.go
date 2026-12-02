@@ -24,10 +24,15 @@
 // the addition of 2026-12-01), while a step, Handshake, Activate, UpdateConfig or
 // Deactivate, waits for that lock no longer than its own deadline, by that reading, and
 // the end of a session closes its side by its deadline, since a frame that takes that
-// lock once the stream's context has ended is not sent. The text of each status that it
-// sends, a refusal of its caller among them, crosses as the message of that status, with
-// U+FFFD for each run of bytes that is not valid UTF-8, which a string field of the
-// message Status cannot hold (decision 10).
+// lock once the stream's context has ended is not sent. It follows also the second owner
+// answers of 2026-12-02 on group 1, a later addition under decision 35: the text of each
+// status that it writes into a frame of the session, the Result of a refusal of a hook of
+// its caller or of the caller's answer to a callback and the Bye of a denial of the gate
+// among them, crosses as the message of that status, with U+FFFD for each run of bytes of
+// the text or of the reason that is not valid UTF-8, which a string field of the message
+// Status cannot hold. The code is kept, and so is each reason of the closed list of
+// decision 10, all valid UTF-8, so the frame is answered, and the session stays or ends,
+// as for the same frame with a text that is valid UTF-8.
 package kernelside
 
 import "time"

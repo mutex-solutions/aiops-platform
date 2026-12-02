@@ -61,7 +61,8 @@ type Peer struct {
 	// and its panic leaves Handshake once the connection is closed, as the verdict's does.
 	ValidID func(id string) error
 	// Verdict is the handshake entry of the gate (decision 7), run before any Activate.
-	// A denial gets Bye with gate-check-3. It is inside the handshake bound, which its
+	// A denial gets Bye with gate-check-3 and the text of its error, with U+FFFD for each
+	// run of bytes that is not valid UTF-8. It is inside the handshake bound, which its
 	// ctx carries: a verdict that has not returned when the bound passes fails the
 	// handshake (reading 8 of the addition of 2026-12-01 under decision 35). Its panic
 	// is raised again on the goroutine that called Handshake, once the connection is
