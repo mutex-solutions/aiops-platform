@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // testKey is the key of the definition of the tests in a plugin process, which the
@@ -387,5 +389,69 @@ func TestRegistrationsInTheOrderOfTheirIDs(t *testing.T) {
 		if effects[i] <= effects[i-1] {
 			t.Fatalf("the effect ids in the order of the wire: %v, want each greater than the one before it", effects)
 		}
+	}
+}
+
+// namesMarks are the cases of TestNamesNotValidUTF8 that fail until sdk/remotehost
+// checks the names that the code of a plugin gives a frame.
+var namesMarks = expectfail.Set{
+	"the definition of a Register": "sdk/remotehost sends a Register whose definition is not valid UTF-8, whose encoding fails and ends the session",
+	"the name of a Register":       "sdk/remotehost sends a Register whose name is not valid UTF-8, whose encoding fails and ends the session",
+	"the hook of a Register":       "sdk/remotehost sends a Register whose hook is not valid UTF-8, whose encoding fails and ends the session",
+	"the stage of a Register":      "sdk/remotehost sends a Register whose stage is not valid UTF-8, whose encoding fails and ends the session",
+	"the definition of a Callback": "sdk/remotehost sends a Callback whose definition is not valid UTF-8, whose encoding fails and ends the session",
+	"the method of a Callback":     "sdk/remotehost sends a Callback whose method is not valid UTF-8, whose encoding fails and ends the session",
+}
+
+// A name that the code of a plugin gives a Register, its definition, name, hook or
+// stage, or a Callback, its definition or method, is a string field of the frame, which
+// holds valid UTF-8 alone. One that is not valid UTF-8 is refused locally with an error
+// that names the field: no effect id is taken, nothing is sent, and the session stays
+// (ADR-041 decision 10, its second note of 2026-12-02).
+func TestNamesNotValidUTF8(t *testing.T) {
+	registration := func(r remote.Registration) func(*kernel.Context, remote.Session) error {
+		return func(c *kernel.Context, s remote.Session) error {
+			return s.Register(c, r, func(s string) string { return s })
+		}
+	}
+	callback := func(definition, method string) func(*kernel.Context, remote.Session) error {
+		return func(_ *kernel.Context, s remote.Session) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, err := s.Callback(ctx, definition, method, nil, nil)
+			return err
+		}
+	}
+	for _, tc := range []struct {
+		name, field string
+		send        func(*kernel.Context, remote.Session) error
+	}{
+		{"the definition of a Register", "aiops.remote.v0.Register.definition", registration(remote.Registration{Definition: "test@0.1\xff", Name: "a"})},
+		{"the name of a Register", "aiops.remote.v0.Register.Contribution.name", registration(remote.Registration{Definition: "test@0.1", Name: "a\xff"})},
+		{"the hook of a Register", "aiops.remote.v0.Register.Listener.hook", registration(remote.Registration{Definition: "test@0.1", Hook: "test/hook\xff", Stage: "s"})},
+		{"the stage of a Register", "aiops.remote.v0.Register.Listener.stage", registration(remote.Registration{Definition: "test@0.1", Hook: "test/hook", Stage: "s\xff"})},
+		{"the definition of a Callback", "aiops.remote.v0.Callback.definition", callback("test@0.1\xff", "Echo")},
+		{"the method of a Callback", "aiops.remote.v0.Callback.method", callback("test@0.1", "Echo\xff")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			namesMarks.Run(t, tc.name, func(t testing.TB) {
+				refused := make(chan error, 1)
+				p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(testKey)},
+					Apply: func(c *kernel.Context, _ any) error {
+						s := testKey.Of(c).s
+						refused <- tc.send(c, s)
+						return s.Register(c, remote.Registration{Definition: "test@0.1", Name: "after"}, func(s string) string { return s })
+					}})
+				k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+				if regs := k.activateUser(`{}`, ok); len(regs) != 1 || !proto.Equal(regs[0].GetRegister(), register("test@0.1", 1, "after", "", "")) {
+					t.Errorf("the frames before Activated: %v, want the Register of after alone, with effect id 1", regs)
+				}
+				if err := <-refused; err == nil || !strings.Contains(err.Error(), tc.field) {
+					t.Errorf("%s that is not valid UTF-8: %v, want an error that names %s", tc.name, err, tc.field)
+				}
+				k.ping()
+			})
+		})
 	}
 }
