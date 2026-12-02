@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -186,6 +188,11 @@ func TestReaderReadsWhileASendWaits(t *testing.T) {
 // sending says whether a call of a session waits in a Send of its stream for the window
 // of the transport.
 func sending() bool {
+	return goroutines("remotehost.(*session).call(", "transport.(*writeQuota).get(") > 0
+}
+
+// goroutines counts the goroutines whose stack holds each of calls.
+func goroutines(calls ...string) int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
@@ -195,12 +202,56 @@ func sending() bool {
 		}
 		buf = make([]byte, 2*len(buf))
 	}
+	n := 0
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "remotehost.(*session).call(") && strings.Contains(g, "transport.(*writeQuota).get(") {
-			return true
+		if !slices.ContainsFunc(calls, func(c string) bool { return !strings.Contains(g, c) }) {
+			n++
 		}
 	}
-	return false
+	return n
+}
+
+// A callback that waits for its turn to send, while another waits in a Send for the
+// window of the transport, carries as timeout_ms what is left of the deadline of its
+// context when it is sent, rounded up (ADR-041 decision 16, reading 6 of the addition of
+// 2026-12-01 under decision 35): the kernel runs the callback for timeout_ms, so it must
+// not outlast the plugin's own call. The callback is sent only once the kernel reads the
+// frames before it, so what is left when the kernel begins to read bounds its timeout_ms,
+// whatever the time the frames take; the callback waits 50 ms before that.
+func TestCallbackTimeoutWhenSent(t *testing.T) {
+	expectfail.Run(t, "timeout_ms is what is left of the deadline when the callback is made, before it waits for its turn to send", func(t testing.TB) {
+		u := &user{}
+		s := start(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
+			env(filepath.Join(socketDir(t), "s.sock"), ""))
+		cc := s.dial(t, nil, grpc.WithInitialWindowSize(1<<16), grpc.WithInitialConnWindowSize(1<<16))
+		if _, err := hello(t, cc, kernelHello(0)); err != nil {
+			t.Fatal(err)
+		}
+		k := s.session(t, cc)
+		k.activateUser(`{"register":[],"listen":[]}`, ok)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		// Two callbacks of 1 MiB that the kernel does not read: the first waits for its
+		// Result and the second waits in its Send.
+		for range 2 {
+			u.echo(ctx, make([]byte, 1<<20))
+		}
+		eventually(t, "a callback that waits in a Send for the window", sending)
+		deadline, _ := ctx.Deadline()
+		u.echo(ctx, []byte("ping"))
+		eventually(t, "a callback that waits for its turn to send", func() bool { return goroutines("remotehost.(*session).call(") >= 3 })
+		time.Sleep(50 * time.Millisecond)
+		read := time.Now()
+		for range 2 {
+			if f := k.recv(); len(f.GetCallback().GetPayload()) != 1<<20 {
+				t.Fatalf("the frame of a callback of 1 MiB: %d bytes of payload", len(f.GetCallback().GetPayload()))
+			}
+		}
+		f := k.recv()
+		if left := deadline.Sub(read); f.GetCallback() == nil || time.Duration(f.GetCallback().GetTimeoutMs())*time.Millisecond >= left+time.Millisecond {
+			t.Errorf("the callback that waited for its turn to send: %v, want timeout_ms within %v, what was left when the kernel began to read", f, left)
+		}
+	})
 }
 
 // A Register and a Callback whose frame is at the bound of 4 MiB before its id is set
