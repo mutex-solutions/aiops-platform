@@ -27,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -150,6 +151,12 @@ func silent(activated bool) *plugin {
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
 
+// endsMarks are the cases of TestEnds that fail until a frame that takes the lock of the
+// stream's sends once the stream's context has ended is not handed to the stream.
+var endsMarks = expectfail.Set{
+	"a step behind a callback answer that the plugin does not read": "a frame that takes the lock of the stream's sends once the stream's context has ended is measured and handed to the stream, which encodes it and fails, so the end waits behind each",
+}
+
 // waitsForWindow says whether a callback answer of the kernel side waits in a Send of its
 // stream for the window of the transport, which holds the lock of the stream's sends.
 func waitsForWindow() bool {
@@ -174,6 +181,20 @@ func goroutines(calls ...string) int {
 		}
 	}
 	return n
+}
+
+// lateSends is the stream of a session of the kernel side, which counts in n the frames
+// handed to it once its context has ended, when it can send none.
+type lateSends struct {
+	grpc.ClientStream
+	n *atomic.Int32
+}
+
+func (s lateSends) SendMsg(m any) error {
+	if s.Context().Err() != nil {
+		s.n.Add(1)
+	}
+	return s.ClientStream.SendMsg(m)
 }
 
 // unasked is an Activated that answers no request of the kernel.
@@ -421,7 +442,9 @@ func TestEnds(t *testing.T) {
 		// callback answer of 3 MiB that waits for the window of a plugin that has stopped
 		// reading holds the lock of the stream's sends until its cut at Timings.Pong, and
 		// Deactivate and UpdateConfig still end the session by theirs (reading 9; decisions
-		// 16 and 17).
+		// 16 and 17). Once the stream's context has ended, at the cut of the end, the answers
+		// that wait for the lock behind it are not handed to the stream, which cannot send
+		// them, so the end closes its side by its deadline however many wait.
 		{"a step behind a callback answer that the plugin does not read", func(t testing.TB) {
 			for _, step := range []struct {
 				what string
@@ -436,6 +459,7 @@ func TestEnds(t *testing.T) {
 			} {
 				r := row(nil)
 				r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return make([]byte, 3<<20), nil }
+				var late atomic.Int32
 				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
 					a, err := activate(s, ok0)
 					if err != nil {
@@ -447,7 +471,13 @@ func TestEnds(t *testing.T) {
 						}
 					}
 					return hold(s)
-				})}, step.tm)
+				})}, step.tm, grpc.WithStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+					s, err := streamer(ctx, desc, cc, method, opts...)
+					if err != nil {
+						return nil, err
+					}
+					return lateSends{s, &late}, nil
+				}))
 				if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
 					t.Fatal(err)
 				}
@@ -461,8 +491,8 @@ func TestEnds(t *testing.T) {
 				}
 				start := time.Now()
 				err := step.run(c)
-				if took := time.Since(start); !errors.Is(err, step.want) || took > 1500*time.Millisecond || !closed(c) {
-					t.Errorf("%s, behind a callback answer that the plugin does not read: %v after %v; want %v within it and the connection closed", step.what, err, took, step.want)
+				if took := time.Since(start); !errors.Is(err, step.want) || took > 1500*time.Millisecond || !closed(c) || late.Load() != 0 {
+					t.Errorf("%s, behind a callback answer that the plugin does not read: %v after %v, %d frames handed to the stream once its context had ended; want %v within it, none handed, and the connection closed", step.what, err, took, late.Load(), step.want)
 				}
 			}
 		}},
@@ -849,7 +879,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 

@@ -58,23 +58,24 @@ func answer() *handshake.Hello {
 	return &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_PLUGIN, Diagnostics: map[string]string{"sdk": "github.com/mutex-solutions/aiops-platform/sdk/remotehost"}}
 }
 
-// over serves p and returns the kernel side, with tm, over a connection to it.
-func over(t testing.TB, p *plugin, tm Timings) *Conn {
+// over serves p and returns the kernel side, with tm, over a connection to it made with
+// opts.
+func over(t testing.TB, p *plugin, tm Timings, opts ...grpc.DialOption) *Conn {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	opts := slices.Clone(p.server)
+	server := slices.Clone(p.server)
 	if p.call != nil {
-		opts = append(opts, grpc.UnknownServiceHandler(func(_ any, s grpc.ServerStream) error {
+		server = append(server, grpc.UnknownServiceHandler(func(_ any, s grpc.ServerStream) error {
 			m, _ := grpc.MethodFromServerStream(s)
 			return p.call(m, s)
 		}))
 	}
-	srv := grpc.NewServer(opts...)
+	srv := grpc.NewServer(server...)
 	handshake.RegisterHandshakeServer(srv, p)
 	remotev0.RegisterRemoteServer(srv, p)
 	go srv.Serve(lis)
-	cc, err := grpc.NewClient("passthrough:///plugin", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	cc, err := grpc.NewClient("passthrough:///plugin", append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))...)
 	if err != nil {
 		t.Fatal(err)
 	}
