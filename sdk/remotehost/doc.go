@@ -35,15 +35,15 @@
 // error of its context, CANCELLED or DEADLINE_EXCEEDED (decision 10, its note of
 // 2026-12-02). The text of each status that a session sends, in a Result, an Activated or
 // a ConfigUpdated, the error of Apply or Commit among them, crosses as the message of that
-// status, with U+FFFD for each run of bytes of its reason or its message that is not
-// valid UTF-8, which a string field of the message Status cannot hold, and its code kept
-// (decision 10, its second note of 2026-12-02); the plugin sends no Bye, and Deactivated
-// carries no status. A name that the code of a plugin gives a Register, its definition,
-// name, hook or stage, or a Callback, its definition or method, and that is not valid
-// UTF-8 is refused with an error that names its field, before an effect id is taken, and
-// nothing is sent (the same note). A plugin listens on a remote
-// hook through the key of the definition that owns the hook, whose value in this process
-// sends a Register of kind listener; the process never calls the kernel's On for a
-// remote hook, so the host sets no kernel.Config.Listeners (the addition of 2026-12-01
-// under decision 35).
+// status, with U+FFFD for each byte of its reason or its message that is not valid UTF-8,
+// as grpc-go writes the message of the status of a call, since a string field of the
+// message Status cannot hold such a byte, and its code kept (decision 10, its second note
+// of 2026-12-02); the plugin sends no Bye, and Deactivated carries no status. A name that
+// the code of a plugin gives a Register, its definition, name, hook or stage, or a
+// Callback, its definition or method, and that is not valid UTF-8 is refused with an error
+// that names its field, before an effect id is taken, and nothing is sent (the same note).
+// A plugin listens on a remote hook through the key of the definition that owns the hook,
+// whose value in this process sends a Register of kind listener; the process never calls
+// the kernel's On for a remote hook, so the host sets no kernel.Config.Listeners (the
+// addition of 2026-12-01 under decision 35).
 package remotehost
