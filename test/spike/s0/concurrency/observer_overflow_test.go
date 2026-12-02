@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var overflowCandidates = []struct {
@@ -163,6 +165,25 @@ func receiveWithin[T any](t *testing.T, ctx context.Context, ch <-chan T, what s
 }
 
 func TestObserverOverflowDetachesOnlyTheStalledObserver(t *testing.T) {
+	detachesOnlyTheStalled(t, false)
+}
+
+// TestObserverOverflowCloseBlamesNoObserver is the case above with one more check: no
+// observer listens to more events of Close than the bound. Close emits its events with no
+// wait that the case can make, and the bound blames whichever observer the worker is
+// inside, or about to run, when it is crossed, one whose owner quiesces too (ADR-034, the
+// rule of 2026-11-19). An observer that hears more of them than the bound may so be
+// detached at random, and the check that Close leaves one overflow fails.
+func TestObserverOverflowCloseBlamesNoObserver(t *testing.T) {
+	expectfail.Test(t, "the observer that keeps up hears the events of Close, more of them than the bound on graph-lock", func(t *testing.T) {
+		detachesOnlyTheStalled(t, true)
+	})
+}
+
+// detachesOnlyTheStalled runs the case of TestObserverOverflowDetachesOnlyTheStalledObserver
+// on each candidate, with the check of TestObserverOverflowCloseBlamesNoObserver when
+// blamesNone is set.
+func detachesOnlyTheStalled(t *testing.T, blamesNone bool) {
 	const backlog = 8
 	for _, candidate := range overflowCandidates {
 		t.Run(candidate.name, func(t *testing.T) {
@@ -222,6 +243,7 @@ func TestObserverOverflowDetachesOnlyTheStalledObserver(t *testing.T) {
 			}
 			keepsUp.checkTail(rig) // Every event, including the one after the overflow.
 			calls := stalled.calls.Load()
+			before := rig.obs.ObserverStatus()
 			err = rig.r.Close(rig.ctx)
 			if !errors.Is(err, ErrObserverOverflow) {
 				t.Fatalf("Close did not report the overflow: %v", err)
@@ -232,6 +254,9 @@ func TestObserverOverflowDetachesOnlyTheStalledObserver(t *testing.T) {
 			}
 			if stalled.calls.Load() != calls || stalled.terminals.Load() != 1 {
 				t.Fatalf("detached observer saw further events (%d -> %d) or %d terminals", calls, stalled.calls.Load(), stalled.terminals.Load())
+			}
+			if n := final.Accepted - before.Accepted; blamesNone && before.Observers != 0 && n > backlog {
+				t.Fatalf("Close emitted %d events, over the bound of %d, to %d observers, which the bound may detach", n, backlog, before.Observers)
 			}
 		})
 	}
