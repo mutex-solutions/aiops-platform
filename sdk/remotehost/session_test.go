@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +24,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -355,6 +359,70 @@ func TestSession(t *testing.T) {
 			t.Errorf("the status of Bye is not logged once:\n%s", k.s.log)
 		}
 	})
+}
+
+// An error whose Error, As, Is or Unwrap panics, as the Error of a typed nil pointer that
+// reads a field does, panics where remote.StatusOf reads it on the goroutine of the
+// session's changes: the error of the plugin's Apply, of its Decode under UpdateConfig and
+// of an adapter's Provide. The panic is recovered there and logged with its value and its
+// stack, and Activated or ConfigUpdated carries the row of decision 10 for a panic,
+// INTERNAL with no reason, which fails the proxy as any error does; the process goes on,
+// and the session answers Ping, as the plugin's kernel goes on in the kernel process. Each
+// case runs in a process of its own, which such a panic would end.
+func TestErrorPanic(t *testing.T) {
+	const child = "AIOPS_REMOTEHOST_ERROR_PANIC"
+	if name := os.Getenv(child); name != "" {
+		var none *fieldError
+		h := &host{plugin: kernel.Define(kernel.Plugin{ID: "acme/echo"}), version: "1.2.3", manifest: manifest}
+		switch name {
+		case "Apply":
+			h.plugin = kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error { return none }})
+		case "Decode":
+			decode := func(raw any) (any, error) {
+				if raw.(map[string]any)["note"] == "x" {
+					return nil, none
+				}
+				return raw, nil
+			}
+			h.plugin = kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode}), func(_, _ any) {})
+			h.manifest = volatileManifest
+		case "Provide":
+			h.adapters = []remote.Adapter{nilProvider{"echoers@0.2"}}
+		}
+		k := openSession(t, h)
+		k.open()
+		st := k.activate(`{"note":"a"}`).GetStatus()
+		if name == "Decode" {
+			st = k.update(actID, `{"note":"x"}`, nil).GetStatus()
+		}
+		fmt.Printf("%s: %v; logged: %v\n", name, statusIs(st, codes.Internal, "") && st.GetMessage() != "",
+			count(k.s.log.String(), "nil pointer dereference", "(*fieldError).Error") == 1)
+		k.ping()
+		return
+	}
+	expectfail.Run(t, "sdk/remotehost reads the status of the error of Apply, Commit and Provide with remote.StatusOf outside a recover, so a panic of its Error ends the plugin process", func(t testing.TB) {
+		for _, name := range []string{"Apply", "Decode", "Provide"} {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestErrorPanic$", "-test.count=1")
+			cmd.Env = append(os.Environ(), child+"="+name)
+			out, err := cmd.CombinedOutput()
+			if want := name + ": true; logged: true"; err != nil || !strings.Contains(string(out), want) {
+				t.Errorf("an error of %s whose Error panics: %v, want %q in\n%s", name, err, want, out)
+			}
+		}
+	})
+}
+
+// fieldError is an error whose Error reads its field, which panics on a typed nil of it.
+type fieldError struct{ msg string }
+
+func (e *fieldError) Error() string { return e.msg }
+
+// nilProvider is a definition adapter whose Provide returns a typed nil *fieldError.
+type nilProvider struct{ definition }
+
+func (nilProvider) Provide(*kernel.Context, remote.Session) error {
+	var none *fieldError
+	return none
 }
 
 // The kernel of a plugin process (the addition of 2026-11-30 under ADR-041 decision 35,
