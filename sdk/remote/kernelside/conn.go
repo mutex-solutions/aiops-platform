@@ -69,7 +69,8 @@ type Peer struct {
 	Verdict func(ctx context.Context, id Identity) error
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
-	// (remote.StatusOf), so the proxy names its own checks; a nil Register or Unregister
+	// (remote.StatusOf), so the proxy names its own checks, and its text crosses with
+	// U+FFFD for each run of bytes that is not valid UTF-8; a nil Register or Unregister
 	// accepts, and with no Callback a callback is answered unknown. An answer of Callback,
 	// a payload or an error, that would make its Result pass 4 MiB is not sent: the
 	// callback is answered with bound, and the session stays (decision 19 and its note of
@@ -631,7 +632,10 @@ func (c *Conn) lock(by time.Time) bool {
 	}
 }
 
-// wire is st as the message Status.
+// wire is st as the message Status, whose string fields hold valid UTF-8 alone, or the
+// frame that carries it fails its encoding and ends the session: each run of bytes of the
+// reason or the text that is not valid UTF-8 is written as U+FFFD, so that the text of an
+// error crosses as the message of its status (decision 10).
 func wire(st remote.Status) *remotev0.Status {
-	return &remotev0.Status{Code: uint32(st.Code), Reason: st.Reason, Message: st.Message}
+	return &remotev0.Status{Code: uint32(st.Code), Reason: strings.ToValidUTF8(st.Reason, "\uFFFD"), Message: strings.ToValidUTF8(st.Message, "\uFFFD")}
 }
