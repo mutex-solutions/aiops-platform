@@ -84,15 +84,16 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // numbered from 1 in the order of the Go signature (ADR-041 decision 35, addition of
 // 2026-12-01, Q29 (a)), none named _ or as a name that the adapter writes nor with the Go
 // name ProtoReflect; a registry Registry whose Register takes a name and the
-// contribution, an Inventory and dispatch methods; the key Key; and the ledger label
-// Label. It names each field and its getter as protoc-gen-go does (goNames), and names
-// <Method>Request and <Method>Reply as the glue does, which refuses, before the adapter
-// is written, a message that protoc-gen-go names otherwise, as Echo2xRequest or
-// Get_echoRequest, and a service with a lower-case first letter. Each half checks the
-// strings of the message that it sends with remote.ValidUTF8, since the encoder of the
-// transport refuses one that is not valid UTF-8 with INTERNAL: the kernel half returns
-// the error with no call, and the handler answers it as the contribution's own error
-// (ADR-041 decision 10, its note of 2026-12-02).
+// contribution, an Inventory and dispatch methods; the key Key, a var of
+// kernel.NewKey[Registry]; and the ledger label, func Label(string) string. It names each
+// field and its getter as protoc-gen-go does (goNames), and names <Method>Request and
+// <Method>Reply as the glue does, which refuses, before the adapter is written, a message
+// that protoc-gen-go names otherwise, as Echo2xRequest or Get_echoRequest, and a service
+// with a lower-case first letter. Each half checks the strings of the message that it
+// sends with remote.ValidUTF8, since the encoder of the transport refuses one that is not
+// valid UTF-8 with INTERNAL: the kernel half returns the error with no call, and the
+// handler answers it as the contribution's own error (ADR-041 decision 10, its note of
+// 2026-12-02).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -115,6 +116,7 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	}
 	s := f.Service[0]
 	iface, registry := interfaceOf(files, s.GetName()), interfaceOf(files, "Registry")
+	key, label := topLevel(files, "Key"), topLevel(files, "Label")
 	switch lower := strings.ToLower(s.GetName()[:1]) + s.GetName()[1:]; {
 	case slices.Contains(declared, lower):
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, a name that the package of the adapter declares or imports", where, s.GetName(), lower)
@@ -122,8 +124,12 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which is predeclared in Go or is init", where, s.GetName(), lower)
 	case iface == nil:
 		return nil, fmt.Errorf("%sthe definition package declares no interface %s, the name of the service", where, s.GetName())
-	case registry == nil || !declares(files, "Key") || !declares(files, "Label"):
+	case registry == nil || key == nil || label == nil:
 		return nil, fmt.Errorf("%sthe definition package declares no interface Registry, no key Key or no func Label", where)
+	case !isKey(key):
+		return nil, fmt.Errorf("%sthe key Key is not a var of kernel.NewKey[Registry], which the adapter provides with the registry", where)
+	case !isLabel(label):
+		return nil, fmt.Errorf("%sthe func Label is not func Label(string) string, which the adapter calls with the name of a registration", where)
 	}
 	msgs := map[string]*descriptorpb.DescriptorProto{}
 	for _, m := range f.MessageType {
@@ -202,25 +208,54 @@ func interfaceOf(files []*ast.File, name string) *ast.InterfaceType {
 	return nil
 }
 
-// declares reports whether files declare name at the top level, as a var or a func.
-func declares(files []*ast.File, name string) bool {
+// topLevel is the declaration of name at the top level of files, a *ast.FuncDecl or the
+// *ast.ValueSpec of a var or a const, or nil.
+func topLevel(files []*ast.File, name string) ast.Node {
 	for _, f := range files {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
 				if d.Recv == nil && d.Name.Name == name {
-					return true
+					return d
 				}
 			case *ast.GenDecl:
 				for _, sp := range d.Specs {
 					if v, ok := sp.(*ast.ValueSpec); ok && slices.ContainsFunc(v.Names, func(i *ast.Ident) bool { return i.Name == name }) {
-						return true
+						return v
 					}
 				}
 			}
 		}
 	}
-	return false
+	return nil
+}
+
+// isKey reports whether n is var Key = kernel.NewKey[Registry](...), with no type of its
+// own, whose Provide takes the registry.
+func isKey(n ast.Node) bool {
+	v, ok := n.(*ast.ValueSpec)
+	if !ok || len(v.Names) != 1 || v.Type != nil || len(v.Values) != 1 {
+		return false
+	}
+	call, ok := v.Values[0].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	ix, ok := call.Fun.(*ast.IndexExpr)
+	return ok && isType(ix.X, "kernel", "NewKey") && isType(ix.Index, "", "Registry")
+}
+
+// isLabel reports whether n is func Label(string) string, of one parameter and one
+// result, with no type parameter.
+func isLabel(n ast.Node) bool {
+	d, ok := n.(*ast.FuncDecl)
+	if !ok || d.Type.TypeParams != nil {
+		return false
+	}
+	one := func(l *ast.FieldList) bool {
+		return l != nil && len(l.List) == 1 && len(l.List[0].Names) <= 1 && isType(l.List[0].Type, "", "string")
+	}
+	return one(d.Type.Params) && one(d.Type.Results)
 }
 
 // method reads the Go method name of the contribution interface svc, of type ft, against
