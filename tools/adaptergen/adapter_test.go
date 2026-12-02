@@ -19,7 +19,14 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// adapterMarks are the cases of TestAdapter that fail until the generator refuses them.
+var adapterMarks = expectfail.Set{
+	"a constructor named as the request of an rpc": "the generator does not hold New<Service>, the constructor of the kernel half, apart from the names of the messages of the proto",
+	"a constructor named as the reply of an rpc":   "the generator does not hold New<Service>, the constructor of the kernel half, apart from the names of the messages of the proto",
+}
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
 var greeters = filepath.Join("testdata", "def")
@@ -125,6 +132,15 @@ func TestAdapter(t *testing.T) {
 		{name: "a service named init", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
 			rename(f, src, "Init")
 		}, want: "the service Init names the kernel half init, which is predeclared in Go or is init"},
+		// The kernel half has a constructor, New<Service>, beside the messages <Method>Request
+		// and <Method>Reply that protoc-gen-go declares, so a service and an rpc whose names
+		// give one of them would declare that name twice.
+		{name: "a constructor named as the request of an rpc", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
+			renameRPC(f, src, "ThingRequest", "NewThing")
+		}, want: "the service ThingRequest names the constructor of the kernel half NewThingRequest, which is the name of a message of its proto"},
+		{name: "a constructor named as the reply of an rpc", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
+			renameRPC(f, src, "ThingReply", "NewThing")
+		}, want: "the service ThingReply names the constructor of the kernel half NewThingReply, which is the name of a message of its proto"},
 		{name: "a parameter named as the request of its method", edit: func(f *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
 			*src = strings.Replace(*src, "Greet(ctx context.Context, who string) (string, error)", "Greet(ctx context.Context, GreetRequest string) (string, error)", 1)
 			f.MessageType[0].Field = []*descriptorpb.FieldDescriptorProto{stringField("greet_request", 1)}
@@ -243,57 +259,59 @@ func TestAdapter(t *testing.T) {
 		}, want: "is written in editions; the proto of a definition is proto3, the toys' set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set, src := adapterInput(t)
-			f := set.File[0]
-			yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.edit != nil {
-				tc.edit(f, &d, &src)
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := adapter(f, d, []*ast.File{file})
-			switch {
-			case tc.want != "":
-				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "sdk/def/greeters/v0/greeters.proto: ") {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-				return
-			case err != nil:
-				t.Fatal(err)
-			case tc.has != nil:
-				for _, s := range tc.has {
-					if !bytes.Contains(got, []byte(s)) {
-						t.Errorf("the adapter holds no %q:\n%s", s, got)
-					}
-				}
-				return
-			}
-			// The generator reads the definition beside the proto, from the root it is given.
-			if read, files, err := definitionOf(greeters, f); err != nil || !reflect.DeepEqual(read, d) || len(files) != 1 {
-				t.Errorf("the definition beside %s: %+v, %d files, %v; want %+v and one file", f.GetName(), read, len(files), err, d)
-			}
-			if *update {
-				if err := os.WriteFile(golden, got, 0o644); err != nil {
+			adapterMarks.Run(t, tc.name, func(t testing.TB) {
+				set, src := adapterInput(t)
+				f := set.File[0]
+				yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			want, err := os.ReadFile(golden)
-			if err != nil || !bytes.Equal(got, want) {
-				t.Fatalf("the adapter (%v) reads\n%s\nwant\n%s", err, got, want)
-			}
-			gen, err := parser.ParseFile(token.NewFileSet(), golden, want, parser.ParseComments)
-			if formatted, ferr := format.Source(want); err != nil || ferr != nil || !bytes.Equal(formatted, want) || !ast.IsGenerated(gen) || gen.Name.Name != "greeters" {
-				t.Errorf("the golden does not parse, is not formatted, does not say it is generated or is not the package greeters: %v, %v", err, ferr)
-			}
+				d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.edit != nil {
+					tc.edit(f, &d, &src)
+				}
+				file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := adapter(f, d, []*ast.File{file})
+				switch {
+				case tc.want != "":
+					if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "sdk/def/greeters/v0/greeters.proto: ") {
+						t.Errorf("err %v, want %q", err, tc.want)
+					}
+					return
+				case err != nil:
+					t.Fatal(err)
+				case tc.has != nil:
+					for _, s := range tc.has {
+						if !bytes.Contains(got, []byte(s)) {
+							t.Errorf("the adapter holds no %q:\n%s", s, got)
+						}
+					}
+					return
+				}
+				// The generator reads the definition beside the proto, from the root it is given.
+				if read, files, err := definitionOf(greeters, f); err != nil || !reflect.DeepEqual(read, d) || len(files) != 1 {
+					t.Errorf("the definition beside %s: %+v, %d files, %v; want %+v and one file", f.GetName(), read, len(files), err, d)
+				}
+				if *update {
+					if err := os.WriteFile(golden, got, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				want, err := os.ReadFile(golden)
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("the adapter (%v) reads\n%s\nwant\n%s", err, got, want)
+				}
+				gen, err := parser.ParseFile(token.NewFileSet(), golden, want, parser.ParseComments)
+				if formatted, ferr := format.Source(want); err != nil || ferr != nil || !bytes.Equal(formatted, want) || !ast.IsGenerated(gen) || gen.Name.Name != "greeters" {
+					t.Errorf("the golden does not parse, is not formatted, does not say it is generated or is not the package greeters: %v, %v", err, ferr)
+				}
+			})
 		})
 	}
 	// The wire types, the glue and the adapter of a definition are the package
@@ -359,6 +377,16 @@ func TestFieldNumbers(t *testing.T) {
 func rename(f *descriptorpb.FileDescriptorProto, src *string, svc string) {
 	f.Service[0].Name = proto.String(svc)
 	*src = strings.ReplaceAll(*src, "Greeter", svc)
+}
+
+// renameRPC names the service of f and the contribution interface of src svc, and the rpc
+// Greet, its messages and its method rpc.
+func renameRPC(f *descriptorpb.FileDescriptorProto, src *string, svc, rpc string) {
+	rename(f, src, svc)
+	*src = strings.Replace(*src, "Greet(ctx context.Context, who string)", rpc+"(ctx context.Context, who string)", 1)
+	f.MessageType[0].Name, f.MessageType[1].Name = proto.String(rpc+"Request"), proto.String(rpc+"Reply")
+	m := f.Service[0].Method[0]
+	m.Name, m.InputType, m.OutputType = proto.String(rpc), proto.String(".aiops.def.greeters.v0."+rpc+"Request"), proto.String(".aiops.def.greeters.v0."+rpc+"Reply")
 }
 
 func stringField(name string, n int32) *descriptorpb.FieldDescriptorProto {
