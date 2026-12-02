@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,11 +30,13 @@ type session = grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFra
 // handshake call and of the session, and for any other method the service of a
 // definition, served over a connection of the transport in memory. A nil hello answers
 // the Hello of a plugin that speaks the majors of the module; a nil session answers Open
-// with the Identify of the kept manifest and reads to the end of the stream.
+// with the Identify of the kept manifest and reads to the end of the stream. server
+// holds options of its server, as a window of the transport of a fixed size.
 type plugin struct {
 	hello   func(context.Context, *handshake.Hello) (*handshake.Hello, error)
 	session func(session) error
 	call    func(method string, s grpc.ServerStream) error
+	server  []grpc.ServerOption
 }
 
 func (p *plugin) Hello(ctx context.Context, h *handshake.Hello) (*handshake.Hello, error) {
@@ -59,7 +62,7 @@ func answer() *handshake.Hello {
 func over(t testing.TB, p *plugin, tm Timings) *Conn {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
-	var opts []grpc.ServerOption
+	opts := slices.Clone(p.server)
 	if p.call != nil {
 		opts = append(opts, grpc.UnknownServiceHandler(func(_ any, s grpc.ServerStream) error {
 			m, _ := grpc.MethodFromServerStream(s)

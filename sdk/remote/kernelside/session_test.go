@@ -10,15 +10,23 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until the kernel side counts a
+// callback as in flight until its Result is sent.
+var sessionMarks = expectfail.Set{
+	"the bound on callbacks whose answers wait to be sent": "the kernel side counts a callback as in flight only while the caller's hook runs, so an answer that waits for the window holds a goroutine and its frame past the bound of 64",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -400,6 +408,68 @@ func TestSession(t *testing.T) {
 				t.Errorf("65 callbacks in flight: %v, the session %v; want bound first, then 64 OK, and the session kept", got, c.Err())
 			}
 		}},
+		// A callback is in flight until its Result is sent, so one whose answer waits for
+		// the window of a plugin that reads no Result still counts: once the caller has
+		// answered 64 such callbacks, the reader refuses the next with bound, the kernel side
+		// holds no more than 64, each a goroutine and its answer, however many the plugin
+		// sends, and the session stays (decision 19).
+		{"the bound on callbacks whose answers wait to be sent", func(t testing.TB) {
+			const sent = 100
+			answered, read := make(chan struct{}), make(chan struct{})
+			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
+				for n := uint64(1); n <= sent; n++ {
+					if n == remote.CallbacksInFlight+1 {
+						<-answered
+					}
+					if err := s.Send(callback(id, n)); err != nil {
+						return nil, err
+					}
+				}
+				<-read
+				var got []*remotev0.Status
+				for len(got) < sent {
+					f, err := s.Recv()
+					if err != nil {
+						return got, err
+					}
+					if r := f.GetResult(); r != nil {
+						got = append(got, r.GetStatus())
+					}
+				}
+				return got, nil
+			})
+			// A window of 64 KiB that does not grow, which one answer fills.
+			p.server = []grpc.ServerOption{grpc.StaticStreamWindowSize(1 << 16)}
+			c := over(t, p, Timings{Pong: 30 * time.Second})
+			var calls atomic.Int32
+			r := row(nil)
+			r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) {
+				if calls.Add(1) == remote.CallbacksInFlight {
+					close(answered)
+				}
+				return make([]byte, 1<<16), nil
+			}
+			before := goroutines("kernelside.(*Conn).callback.func")
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			// Once it refuses a callback the reader waits to send that refusal and takes no
+			// more; 3 s is more than the reader takes to hand all 100 to the caller.
+			for end := time.Now().Add(3 * time.Second); goroutines("kernelside.(*Conn).callback(", "kernelside.(*Conn).lock(") == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			}
+			held := goroutines("kernelside.(*Conn).callback.func") - before
+			close(read)
+			got := codesOf(next(t, out))
+			bound := len(slices.DeleteFunc(slices.Clone(got), func(s string) bool { return s != "ResourceExhausted/bound" }))
+			ok := len(slices.DeleteFunc(slices.Clone(got), func(s string) bool { return s != "OK/" }))
+			if held > remote.CallbacksInFlight || bound == 0 || bound+ok != sent || c.Err() != nil {
+				t.Errorf("%d callbacks whose answers wait for the window of a plugin that reads no Result: %d held at once, %d answered bound and %d OK of %d Results, the session %v; want at most 64 held, at least one bound, the others OK, and the session kept",
+					sent, held, bound, ok, len(got), c.Err())
+			}
+		}},
 		// A caller's answer to a callback that would make its Result pass 4 MiB, a payload
 		// or the text of an error, is not sent: the kernel side answers that callback with
 		// bound and no payload, and the session stays (decision 19 and its note of
@@ -741,6 +811,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }

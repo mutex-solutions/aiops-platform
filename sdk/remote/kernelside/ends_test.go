@@ -153,13 +153,27 @@ var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
 // waitsForWindow says whether a callback answer of the kernel side waits in a Send of its
 // stream for the window of the transport, which holds the lock of the stream's sends.
 func waitsForWindow() bool {
-	buf := make([]byte, 1<<22)
-	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-		if strings.Contains(g, "kernelside.(*Conn).callback.func") && strings.Contains(g, "transport.(*writeQuota).get(") {
-			return true
+	return goroutines("kernelside.(*Conn).callback.func", "transport.(*writeQuota).get(") > 0
+}
+
+// goroutines counts the goroutines whose stack holds each of calls.
+func goroutines(calls ...string) int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	n := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if !slices.ContainsFunc(calls, func(c string) bool { return !strings.Contains(g, c) }) {
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // unasked is an Activated that answers no request of the kernel.
