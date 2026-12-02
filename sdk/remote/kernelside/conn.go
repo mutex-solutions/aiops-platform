@@ -106,9 +106,11 @@ type Conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	sendMu sync.Mutex
-	next   uint64 // the id of the last frame sent
-	last   bool   // Bye was sent, or the kernel's side closed: no frame follows
+	// sending is the lock of the stream's sends, of next and of last, a channel of one, so
+	// that a step gives up its wait for it at its own deadline (lock).
+	sending chan struct{}
+	next    uint64 // the id of the last frame sent
+	last    bool   // Bye was sent, or the kernel's side closed: no frame follows
 
 	mu       sync.Mutex
 	re       uint64              // the id of Identify, until Activate answers it
@@ -140,7 +142,7 @@ type asked struct {
 // kernelcheck seam holds; the TLS dial of decision 28, Dial, returns the same *Conn, so
 // the proxy never references Over.
 func Over(cc *grpc.ClientConn, t Timings) *Conn {
-	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), held: map[uint64]struct{}{}, asked: map[uint64]asked{},
+	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), sending: make(chan struct{}, 1), held: map[uint64]struct{}{}, asked: map[uint64]asked{},
 		pong: make(chan *remotev0.PluginFrame, 1), recvDone: make(chan struct{}), done: make(chan struct{}), claimed: make(chan struct{})}
 }
 
@@ -525,11 +527,13 @@ func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 		if bye != nil {
 			c.send(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: wire(*bye)}}}, by)
 		}
-		c.sendMu.Lock()
+		// The cut at by runs from before the lock of the stream's sends, so that a send that
+		// holds it past by is cut there too and the end waits for no frame past it.
+		cut := time.AfterFunc(time.Until(by), cancel)
+		c.sending <- struct{}{}
 		c.last = true
 		stream.CloseSend()
-		c.sendMu.Unlock()
-		cut := time.AfterFunc(time.Until(by), cancel)
+		<-c.sending
 		select {
 		case <-c.recvDone:
 		case <-ctx.Done():
@@ -542,8 +546,9 @@ func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 }
 
 // send sends f as the next frame of the kernel, within Timings.Pong, and by by unless by
-// is zero: a frame cut at by is an error that matches context.DeadlineExceeded. No frame
-// follows Bye.
+// is zero, its wait for the lock of the stream's sends included: a frame cut at by, or not
+// sent since it waited for that lock until by, is an error that matches
+// context.DeadlineExceeded. No frame follows Bye.
 func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
 	_, err := c.request(f, "", by, false)
 	return err
@@ -554,8 +559,10 @@ func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
 // id of f (decision 8). The request waits from before f is sent. fit marks f as the
 // Result that answers a Callback, which request measures.
 func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, fit bool) (<-chan *remotev0.PluginFrame, error) {
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
+	if !c.lock(by) {
+		return nil, fmt.Errorf("kernelside: a frame not sent by its deadline, which the send of another frame held: %w", context.DeadlineExceeded)
+	}
+	defer func() { <-c.sending }()
 	c.mu.Lock()
 	stream, cancel := c.stream, c.cancel
 	c.mu.Unlock()
@@ -598,6 +605,30 @@ func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, fit b
 		return answer, fmt.Errorf("kernelside: a frame not sent by its deadline: %w", context.DeadlineExceeded)
 	}
 	return answer, err
+}
+
+// lock takes the lock of the stream's sends, at once where it is free, and gives up at by
+// unless by is zero: each frame that the kernel writes is cut at the first of the deadline
+// of its step and Timings.Pong, so a step waits for the send of another frame no longer
+// than its own deadline (reading 9 of the addition of 2026-12-01 under decision 35).
+func (c *Conn) lock(by time.Time) bool {
+	select {
+	case c.sending <- struct{}{}:
+		return true
+	default:
+	}
+	var expired <-chan time.Time
+	if !by.IsZero() {
+		t := time.NewTimer(time.Until(by))
+		defer t.Stop()
+		expired = t.C
+	}
+	select {
+	case c.sending <- struct{}{}:
+		return true
+	case <-expired:
+		return false
+	}
 }
 
 // wire is st as the message Status.

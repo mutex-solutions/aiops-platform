@@ -21,7 +21,8 @@
 // stays; and, a known ceiling kept as built, the reader of the session sends its own
 // answers under the lock of the stream's sends, so a plugin that stops reading stalls it
 // until the cut of a frame write at Timings.Pong ends the session as lost (reading 9 of
-// the addition of 2026-12-01).
+// the addition of 2026-12-01), while a step, Handshake, Activate, UpdateConfig or
+// Deactivate, waits for that lock no longer than its own deadline, by that reading.
 package kernelside
 
 import "time"
