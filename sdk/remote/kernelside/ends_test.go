@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -148,6 +150,24 @@ func silent(activated bool) *plugin {
 
 // big is a config larger than the windows of the transport.
 var big = []byte(`"` + string(make([]byte, 3<<20)) + `"`)
+
+// endsMarks are the cases of TestEnds that fail until a step gives up its wait for the
+// lock of the stream's sends at its own deadline.
+var endsMarks = expectfail.Set{
+	"a step behind a callback answer that the plugin does not read": "a step waits for the lock of the stream's sends with no bound, past its deadline to the cut of the frame that holds it",
+}
+
+// waitsForWindow says whether a callback answer of the kernel side waits in a Send of its
+// stream for the window of the transport, which holds the lock of the stream's sends.
+func waitsForWindow() bool {
+	buf := make([]byte, 1<<22)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "kernelside.(*Conn).callback.func") && strings.Contains(g, "transport.(*writeQuota).get(") {
+			return true
+		}
+	}
+	return false
+}
 
 // unasked is an Activated that answers no request of the kernel.
 func unasked(o *remotev0.Open) *remotev0.PluginFrame {
@@ -388,6 +408,55 @@ func TestEnds(t *testing.T) {
 			err := c.Deactivate(timeout(t, 600*time.Millisecond))
 			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1500*time.Millisecond || !closed(c) {
 				t.Errorf("a Deactivate under a dispose deadline of 600ms: %v after %v, want the bound of 300ms passed and reported", err, took)
+			}
+		}},
+		// A step waits for the send of another frame no longer than its own deadline: a
+		// callback answer of 3 MiB that waits for the window of a plugin that has stopped
+		// reading holds the lock of the stream's sends until its cut at Timings.Pong, and
+		// Deactivate and UpdateConfig still end the session by theirs (reading 9; decisions
+		// 16 and 17).
+		{"a step behind a callback answer that the plugin does not read", func(t testing.TB) {
+			for _, step := range []struct {
+				what string
+				tm   Timings
+				run  func(c *Conn) error
+				want error
+			}{
+				{"a Deactivate under a dispose deadline of 1s", Timings{}, func(c *Conn) error { return c.Deactivate(timeout(t, time.Second)) }, context.DeadlineExceeded},
+				{"an UpdateConfig with a bound of 300ms", Timings{UpdateConfig: 300 * time.Millisecond}, func(c *Conn) error {
+					return c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
+				}, ErrLost},
+			} {
+				r := row(nil)
+				r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return make([]byte, 3<<20), nil }
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					a, err := activate(s, ok0)
+					if err != nil {
+						return err
+					}
+					for n := uint64(1); n <= 20; n++ {
+						if err := s.Send(callback(a.Activation, n)); err != nil {
+							return err
+						}
+					}
+					return hold(s)
+				})}, step.tm)
+				if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				for end := time.Now().Add(5 * time.Second); !waitsForWindow(); time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("no callback answer waits in a Send for the window")
+					}
+				}
+				start := time.Now()
+				err := step.run(c)
+				if took := time.Since(start); !errors.Is(err, step.want) || took > 1500*time.Millisecond || !closed(c) {
+					t.Errorf("%s, behind a callback answer that the plugin does not read: %v after %v; want %v within it and the connection closed", step.what, err, took, step.want)
+				}
 			}
 		}},
 		// timeout_ms is what is left of the deadline of the plugin's call: 0 has passed,
@@ -773,7 +842,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
