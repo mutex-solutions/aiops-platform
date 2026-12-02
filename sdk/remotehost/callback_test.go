@@ -13,11 +13,13 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -199,6 +201,79 @@ func TestReaderReadsWhileASendWaits(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Error("a callback whose deadline passed while it waited for its turn to send has not returned")
 	}
+}
+
+// The reader of a session keeps at most one answer of its own of each kind pending
+// (ADR-041 decision 19, its second note of 2026-12-02): while a Pong waits to be sent, a
+// Ping adds nothing and gets no Pong of its own, and while the Result of a frame of an
+// unknown kind waits, another such frame adds nothing either. A kernel that sends Ping
+// and frames of unknown kinds and reads nothing holds at most two answers of the plugin
+// process, and the session stays.
+func TestReaderKeepsOneAnswerOfEachKind(t *testing.T) {
+	expectfail.Run(t, "the reader of sdk/remotehost sends each Pong and each Result unknown on a goroutine of its own, however many wait to be sent", func(t testing.TB) {
+		u := &user{}
+		s := start(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
+			env(filepath.Join(socketDir(t), "s.sock"), ""))
+		cc := s.dial(t, nil, grpc.WithInitialWindowSize(1<<16), grpc.WithInitialConnWindowSize(1<<16))
+		if _, err := hello(t, cc, kernelHello(0)); err != nil {
+			t.Fatal(err)
+		}
+		k := s.session(t, cc)
+		k.activateUser(`{"register":[],"listen":[]}`, ok)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		answered := u.echo(ctx, []byte("ping"))
+		f := k.recv()
+		if f.GetCallback() == nil {
+			t.Fatalf("the frame of a callback: %v", f)
+		}
+		// Two callbacks of 1 MiB that the kernel does not read: the first fills the
+		// windows and the second waits in its Send, so each answer of the reader waits.
+		for range 2 {
+			u.echo(ctx, make([]byte, 1<<20))
+		}
+		eventually(t, "a callback that waits in a Send for the window", sending)
+		var ping, other uint64
+		for i := range 100 {
+			p := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}})
+			unknown := &remotev0.KernelFrame{}
+			unknown.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 30, protowire.BytesType), []byte("a later kind")))
+			o := k.send(unknown)
+			if i == 0 {
+				ping, other = p, o
+			}
+		}
+		// The reader hands the Result of the first callback to it once it has read every
+		// frame before.
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
+		select {
+		case err := <-answered:
+			if err != nil {
+				t.Fatalf("a callback answered while another waits in a Send: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("the Result of a callback was not handed to it while another callback waits in a Send")
+		}
+		// The goroutines of the answers of the reader. The compiler may inline reply into
+		// read, which names its function literal read.(*session).reply.func1.
+		answers := func() int { return goroutines("(*session).reply.func") }
+		if n := answers(); n > 2 {
+			t.Errorf("%d answers of the reader wait to be sent, want a Pong and a Result unknown at most", n)
+		}
+		for range 2 {
+			if n := len(k.recv().GetCallback().GetPayload()); n != 1<<20 {
+				t.Fatalf("the frame of a callback of 1 MiB: %d bytes of payload", n)
+			}
+		}
+		for range 2 {
+			if f := k.recv(); !(f.GetPong() != nil && f.GetRe() == ping) &&
+				!(statusIs(f.GetResult().GetStatus(), codes.Unimplemented, remote.ReasonUnknown) && f.GetRe() == other) {
+				t.Errorf("an answer of the reader: %v, want the Pong of the first Ping and the Result unknown of the first frame of an unknown kind", f)
+			}
+		}
+		eventually(t, "the send of the answers of the reader", func() bool { return answers() == 0 })
+		k.ping()
+	})
 }
 
 // sending says whether a call of a session waits in a Send of its stream for the window
