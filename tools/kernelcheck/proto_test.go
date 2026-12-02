@@ -4,16 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// protoMarks are the cases of TestProtoImports that fail until the clause reads a vertical
-// tab as a blank.
-var protoMarks = expectfail.Set{
-	"a vertical tab after the keyword":                            "the clause reads a blank as \\s of RE2, which leaves out the vertical tab that the compiler reads as a blank",
-	"vertical tabs between the literals and before the semicolon": "the clause reads a blank as \\s of RE2, which leaves out the vertical tab that the compiler reads as a blank",
-}
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
 // sdk/def and the frozen handshake file import nothing; a file of the repository is
@@ -92,20 +83,18 @@ func TestProtoImports(t *testing.T) {
 			`plugins/x/x.proto:4: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			protoMarks.Run(t, tc.name, func(t testing.TB) {
-				d, r := t.TempDir(), t.TempDir()
-				for name, content := range base {
-					write(t, d, name, content)
-				}
-				for name, content := range tc.files {
-					write(t, d, name, content)
-				}
-				write(t, r, "register.yaml", reg)
-				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			d, r := t.TempDir(), t.TempDir()
+			for name, content := range base {
+				write(t, d, name, content)
+			}
+			for name, content := range tc.files {
+				write(t, d, name, content)
+			}
+			write(t, r, "register.yaml", reg)
+			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 		})
 	}
 }

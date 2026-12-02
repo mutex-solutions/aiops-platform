@@ -27,15 +27,16 @@ const rootsFile = "tools/proto-roots.txt"
 
 // The tokens of a .proto file that the clause reads as the compiler does: a comment; a
 // string literal, in either quote; what may stand between two tokens, blanks and
-// comments; and an import statement, plain, public, weak or, in edition 2024, option,
-// whose path is one or more adjacent literals, which the compiler joins. protoToken
-// matches, from the left, a comment, an import statement or a literal, so that neither a
-// comment nor a literal hides an import or holds one; protoPart, a comment or a literal
-// of the path of an import.
+// comments, a blank being any of the six that the tokenizer of the compiler reads as one,
+// the vertical tab among them, which \s of RE2 leaves out; and an import statement, plain,
+// public, weak or, in edition 2024, option, whose path is one or more adjacent literals,
+// which the compiler joins. protoToken matches, from the left, a comment, an import
+// statement or a literal, so that neither a comment nor a literal hides an import or
+// holds one; protoPart, a comment or a literal of the path of an import.
 const (
 	protoComment = `//[^\n]*|/\*(?s:.*?)\*/`
 	protoLiteral = `"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`
-	protoGap     = `(?:\s|` + protoComment + `)*`
+	protoGap     = `(?:[\t\n\v\f\r ]|` + protoComment + `)*`
 )
 
 var (
