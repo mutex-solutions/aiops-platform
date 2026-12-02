@@ -26,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -885,12 +886,14 @@ func TestValidIDPanic(t *testing.T) {
 // session and Peer.Callback on the goroutine of its callback, is recovered there, logged
 // with its value and its stack, and ends the session as a refusal that fails the proxy,
 // INTERNAL, which the step that waits returns, and Deactivate after it; the kernel process
-// goes on. The cases run in a process of their own, which a panic on another goroutine
-// would end (the second owner answers of 2026-12-01 on group 1, under ADR-041 decision 35).
+// goes on. So is a panic of the error that a hook returns, whose Error, As, Is or Unwrap
+// remote.StatusOf calls, as the Error of a typed nil pointer may. The cases run in a
+// process of their own, which a panic on another goroutine would end (the second owner
+// answers of 2026-12-01 on group 1, under ADR-041 decision 35).
 func TestHookPanic(t *testing.T) {
 	const child = "AIOPS_KERNELSIDE_HOOK_PANIC"
 	hooks := []string{"Register", "Unregister", "Callback"}
-	if os.Getenv(child) != "" {
+	if how := os.Getenv(child); how != "" {
 		plugins := map[string]func(s session, o *remotev0.Open) error{
 			// While Activate waits for Activated.
 			"Register": func(s session, o *remotev0.Open) error {
@@ -925,16 +928,20 @@ func TestHookPanic(t *testing.T) {
 			},
 		}
 		for _, hook := range hooks {
-			boom := func() { panic("the hook " + hook + " panicked") }
+			boom, want := func() error { panic("the hook " + hook + " panicked") }, []string{"the hook " + hook + " panicked", "TestHookPanic"}
+			if how == "error" {
+				var none *hookError
+				boom, want = func() error { return none }, []string{"nil pointer dereference", "(*hookError).Error"}
+			}
 			log, l := newLog()
 			p := row(log)
 			switch hook {
 			case "Register":
-				p.Register = func(context.Context, *remotev0.Register) error { boom(); return nil }
+				p.Register = func(context.Context, *remotev0.Register) error { return boom() }
 			case "Unregister":
-				p.Unregister = func(context.Context, uint64) error { boom(); return nil }
+				p.Unregister = func(context.Context, uint64) error { return boom() }
 			case "Callback":
-				p.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { boom(); return nil, nil }
+				p.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return nil, boom() }
 			}
 			c := over(t, &plugin{session: script(identify(), plugins[hook])}, Timings{})
 			if err := c.Handshake(timeout(t, 5*time.Second), p); err != nil {
@@ -944,19 +951,30 @@ func TestHookPanic(t *testing.T) {
 			if err == nil && ended(c, 2*time.Second) {
 				err = c.Deactivate(timeout(t, 5*time.Second))
 			}
-			logged := strings.Contains(l.String(), "the hook "+hook+" panicked") && strings.Contains(l.String(), "TestHookPanic")
+			logged := strings.Contains(l.String(), want[0]) && strings.Contains(l.String(), want[1])
 			fmt.Printf("%s: %v; the session: %v; closed: %v; logged: %v\n", hook,
 				isStatus(err, codes.Internal, "") && !errors.Is(err, ErrLost), isStatus(c.Err(), codes.Internal, ""), closed(c), logged)
 		}
 		return
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHookPanic$", "-test.count=1")
-	cmd.Env = append(os.Environ(), child+"=1")
-	out, err := cmd.CombinedOutput()
-	for _, hook := range hooks {
-		want := hook + ": true; the session: true; closed: true; logged: true"
-		if err != nil || !strings.Contains(string(out), want) {
-			t.Errorf("a hook that panics: %v, want %q in\n%s", err, want, out)
+	run := func(t testing.TB, how string) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHookPanic$", "-test.count=1")
+		cmd.Env = append(os.Environ(), child+"="+how)
+		out, err := cmd.CombinedOutput()
+		for _, hook := range hooks {
+			want := hook + ": true; the session: true; closed: true; logged: true"
+			if err != nil || !strings.Contains(string(out), want) {
+				t.Errorf("a hook that panics (%s): %v, want %q in\n%s", how, err, want, out)
+			}
 		}
 	}
+	run(t, "panic")
+	expectfail.Run(t, "remote.StatusOf reads the error of a hook outside the recover, so a panic of its Error ends the kernel process", func(t testing.TB) {
+		run(t, "error")
+	})
 }
+
+// hookError is an error whose Error reads its field, which panics on a typed nil of it.
+type hookError struct{ msg string }
+
+func (e *hookError) Error() string { return e.msg }
