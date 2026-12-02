@@ -264,8 +264,10 @@ func (c *Conn) broken(msg string) {
 
 // callback hands cb to the caller on a goroutine of its own, under what is left of the
 // deadline of the plugin's call, and answers with the caller's payload (decision 13), or
-// not at all where the hook panicked and ended the session. timeout_ms 0 is a deadline
-// that has passed, and the caller is not asked (decision 16).
+// with bound and no payload where that payload would make the Result pass 4 MiB, and the
+// session stays (decision 19 and its note of 2026-12-02; request), or not at all where
+// the hook panicked and ended the session. timeout_ms 0 is a deadline that has passed,
+// and the caller is not asked (decision 16).
 func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 	c.mu.Lock()
 	mine, full, late := c.mine(cb.Activation), c.inflight >= remote.CallbacksInFlight, cb.TimeoutMs == 0

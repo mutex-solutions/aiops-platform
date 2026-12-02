@@ -70,7 +70,9 @@ type Peer struct {
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
 	// (remote.StatusOf), so the proxy names its own checks; a nil Register or Unregister
-	// accepts, and with no Callback a callback is answered unknown. They run on
+	// accepts, and with no Callback a callback is answered unknown. A payload of Callback
+	// that would make its Result pass 4 MiB is not sent: the callback is answered with
+	// bound, and the session stays (decision 19 and its note of 2026-12-02). They run on
 	// goroutines of the kernel side, the reader of the session and one goroutine for each
 	// callback, which recover a panic of each, log its value and its stack, and end the
 	// session with INTERNAL and no Bye, a refusal that fails the proxy (the second owner
@@ -560,6 +562,16 @@ func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time) (<-ch
 	}
 	c.next++
 	f.Id = c.next
+	// A Result whose payload, the caller's answer to a callback, would make it pass 4 MiB
+	// with the id it is sent with is sent with bound and no payload, and the session stays
+	// (decision 19 and its note of 2026-12-02). Any other frame over the bound meets the
+	// send limit of the stream, which ends the session with bound (its note of 2026-12-01).
+	if r := f.GetResult(); len(r.GetPayload()) > 0 {
+		if n := proto.Size(f); n > remote.MessageBytes {
+			r.Payload, r.Status = nil, wire(remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound,
+				Message: fmt.Sprintf("a Result of %d bytes, over the bound of %d", n, remote.MessageBytes)})
+		}
+	}
 	_, c.last = f.Message.(*remotev0.KernelFrame_Bye)
 	var answer chan *remotev0.PluginFrame
 	if kind != "" {

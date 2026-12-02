@@ -11,7 +11,16 @@
 // its stack, and ends the session as a refusal that fails the proxy, with INTERNAL and
 // no Bye, as a panic of the gate's verdict does; and an Identify that no Open waits for,
 // one whose re is not the id of Open or a second Identify of the session, is a broken
-// rule that ends the session with Bye with protocol (reading 3 of that set).
+// rule that ends the session with Bye with protocol (reading 3 of that set). It follows
+// also the owner answers of 2026-12-02 on group 1, the addition of that date under
+// decision 35: a panic of Peer.ValidID, which runs on the goroutine that called
+// Handshake, follows the rule of a panic of the verdict, so the session ends and the
+// connection closes before the same panic is raised again to the caller of Handshake; a
+// Result that the caller's answer to a callback would make pass 4 MiB is sent with bound
+// and no payload, and the session stays; and, a known ceiling kept as built, the reader
+// of the session sends its own answers under the lock of the stream's sends, so a plugin
+// that stops reading stalls it until the cut of a frame write at Timings.Pong ends the
+// session as lost (reading 9 of the addition of 2026-12-01).
 package kernelside
 
 import "time"
