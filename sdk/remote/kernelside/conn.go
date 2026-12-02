@@ -70,13 +70,13 @@ type Peer struct {
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
 	// (remote.StatusOf), so the proxy names its own checks; a nil Register or Unregister
-	// accepts, and with no Callback a callback is answered unknown. A payload of Callback
-	// that would make its Result pass 4 MiB is not sent: the callback is answered with
-	// bound, and the session stays (decision 19 and its note of 2026-12-02). They run on
-	// goroutines of the kernel side, the reader of the session and one goroutine for each
-	// callback, which recover a panic of each, log its value and its stack, and end the
-	// session with INTERNAL and no Bye, a refusal that fails the proxy (the second owner
-	// answers of 2026-12-01 on group 1, under decision 35).
+	// accepts, and with no Callback a callback is answered unknown. An answer of Callback,
+	// a payload or an error, that would make its Result pass 4 MiB is not sent: the
+	// callback is answered with bound, and the session stays (decision 19 and its note of
+	// 2026-12-02). They run on goroutines of the kernel side, the reader of the session
+	// and one goroutine for each callback, which recover a panic of each, log its value
+	// and its stack, and end the session with INTERNAL and no Bye, a refusal that fails
+	// the proxy (the second owner answers of 2026-12-01 on group 1, under decision 35).
 	Register   func(ctx context.Context, r *remotev0.Register) error
 	Unregister func(ctx context.Context, effect uint64) error
 	Callback   func(ctx context.Context, cb *remotev0.Callback) ([]byte, error)
@@ -544,14 +544,15 @@ func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 // is zero: a frame cut at by is an error that matches context.DeadlineExceeded. No frame
 // follows Bye.
 func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
-	_, err := c.request(f, "", by)
+	_, err := c.request(f, "", by, false)
 	return err
 }
 
 // request is send for f, a request whose answer is a frame of the kind that kind names,
 // and returns the channel that gets that answer: the frame of that kind whose re is the
-// id of f (decision 8). The request waits from before f is sent.
-func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time) (<-chan *remotev0.PluginFrame, error) {
+// id of f (decision 8). The request waits from before f is sent. fit marks f as the
+// Result that answers a Callback, which request measures.
+func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, fit bool) (<-chan *remotev0.PluginFrame, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	c.mu.Lock()
@@ -562,11 +563,12 @@ func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time) (<-ch
 	}
 	c.next++
 	f.Id = c.next
-	// A Result whose payload, the caller's answer to a callback, would make it pass 4 MiB
-	// with the id it is sent with is sent with bound and no payload, and the session stays
-	// (decision 19 and its note of 2026-12-02). Any other frame over the bound meets the
-	// send limit of the stream, which ends the session with bound (its note of 2026-12-01).
-	if r := f.GetResult(); len(r.GetPayload()) > 0 {
+	// A Result that answers a Callback, which the caller's answer, a payload or the text of
+	// an error, would make pass 4 MiB with the id it is sent with, is sent with bound and
+	// no payload, and the session stays (decision 19 and its note of 2026-12-02). Any other
+	// frame over the bound meets the send limit of the stream, which ends the session with
+	// bound (its note of 2026-12-01).
+	if r := f.GetResult(); fit && r != nil {
 		if n := proto.Size(f); n > remote.MessageBytes {
 			r.Payload, r.Status = nil, wire(remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound,
 				Message: fmt.Sprintf("a Result of %d bytes, over the bound of %d", n, remote.MessageBytes)})
