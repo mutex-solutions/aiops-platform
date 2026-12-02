@@ -72,7 +72,8 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
 // whose package is files (ADR-063 decisions 13 and 44; ADR-041 decision 35, addition of
 // 2026-11-30, answers 1 and 11). It supports what the toy registries use and nothing
-// more (08-profiles-roadmap-adrs.md:680): a proto3 file in the package
+// more (08-profiles-roadmap-adrs.md:680): a definition not named adapter, whose glue,
+// zz_<name>.go, would be this file; a proto3 file in the package
 // aiops.def.<name>.v<N> of its path (answer 1); one service named as the contribution
 // interface, and not, with a lower-case first letter, as a name that the package of the
 // adapter declares or imports (declared), a predeclared name of Go or init; a unary call
@@ -99,6 +100,8 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 	switch {
 	case d.Remote != "contrib":
 		return nil, fmt.Errorf("%sthe definition is marked remote %q; the generator writes the adapter of a definition marked contrib (ADR-063 decision 13)", where, d.Remote)
+	case d.Name == "adapter":
+		return nil, fmt.Errorf("%sthe definition is named adapter, so the glue of its proto, zz_<name>.go, would be zz_adapter.go, the file of its adapter", where)
 	case f.GetSyntax() != "proto3":
 		return nil, fmt.Errorf("%sis written in %s; the proto of a definition is proto3, the toys' set", where, cmp.Or(f.GetSyntax(), "proto2"))
 	case f.GetPackage() != pkg:
