@@ -10,8 +10,10 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// goType is the Go type of a message: the import path of its package and its name there.
-type goType struct{ imp, name string }
+// goType is the Go type of a message: the import path of its package; its name there as
+// the glue writes it, the proto name relative to the package with each dot an
+// underscore; and the name that protoc-gen-go gives it, camel of that proto name.
+type goType struct{ imp, name, protoc string }
 
 // glue writes the service glue of every service of set on the public API of grpc-go, one
 // file zz_<file>.go beside the wire types of each .proto file that declares a service, in
@@ -20,8 +22,12 @@ type goType struct{ imp, name string }
 // server interface, its registration and the grpc.ServiceDesc, and the full method name
 // of each call, /<package>.<service>/<call>. A call is unary, a server stream or a
 // bidirectional stream, the kinds that the protocol and a definition use (ADR-041
-// decision 4); a client stream, a message of another Go package and a file that carries
-// go_package are refused.
+// decision 4); a client stream, a message of another Go package, a file that carries
+// go_package and a service with a lower-case first letter, which the client interface
+// and the client type would both be named after, are refused. The glue, and the adapter
+// of a definition after it, name a message as the proto does, nested names joined by an
+// underscore, so a call whose request or reply protoc-gen-go names otherwise (camel) is
+// refused too.
 func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 	types := map[string]goType{}
 	for _, f := range set.File {
@@ -32,11 +38,12 @@ func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		var walk func(full, goName string, ms []*descriptorpb.DescriptorProto)
-		walk = func(full, goName string, ms []*descriptorpb.DescriptorProto) {
+		var walk func(full, rel string, ms []*descriptorpb.DescriptorProto)
+		walk = func(full, rel string, ms []*descriptorpb.DescriptorProto) {
 			for _, m := range ms {
-				types[full+"."+m.GetName()] = goType{imp, goName + m.GetName()}
-				walk(full+"."+m.GetName(), goName+m.GetName()+"_", m.NestedType)
+				r := rel + m.GetName()
+				types[full+"."+m.GetName()] = goType{imp, strings.ReplaceAll(r, ".", "_"), camel(r)}
+				walk(full+"."+m.GetName(), r+".", m.NestedType)
 			}
 		}
 		walk("."+f.GetPackage(), "", f.MessageType)
@@ -70,6 +77,9 @@ func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 // file source of the Go package imp, with p.
 func service(p func(string, ...any), imp, pkg, source string, s *descriptorpb.ServiceDescriptorProto, types map[string]goType) error {
 	n := s.GetName()
+	if n[0] < 'A' || n[0] > 'Z' {
+		return fmt.Errorf("the service %s does not start with an upper-case letter, which tells its client interface and its client type apart", n)
+	}
 	type call struct {
 		name, in, out  string
 		server, client bool // the server streams, the client streams
@@ -85,6 +95,11 @@ func service(p func(string, ...any), imp, pkg, source string, s *descriptorpb.Se
 			return fmt.Errorf("%s.%s: a message of another Go package; the glue supports the messages of its own file's package", n, m.GetName())
 		case m.GetClientStreaming() && !m.GetServerStreaming():
 			return fmt.Errorf("%s.%s: a client stream; the glue supports unary calls, server streams and bidirectional streams (ADR-041 decision 4)", n, m.GetName())
+		}
+		for _, t := range []goType{in, out} {
+			if t.name != t.protoc {
+				return fmt.Errorf("%s.%s: the glue names a message %s, and protoc-gen-go names it %s", n, m.GetName(), t.name, t.protoc)
+			}
 		}
 		c := call{name: m.GetName(), in: in.name, out: out.name, server: m.GetServerStreaming(), client: m.GetClientStreaming(), stream: -1}
 		if c.server {

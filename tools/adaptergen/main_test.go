@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -190,16 +188,6 @@ func glueSet(t testing.TB) *descriptorpb.FileDescriptorSet {
 	return &set
 }
 
-// glueMarks are the cases of TestGlue that fail until the glue refuses a message whose Go
-// name protoc-gen-go gives otherwise and a service with a lower-case first letter.
-var glueMarks = expectfail.Set{
-	"a message whose Go name has a letter after a digit":    "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
-	"a message whose Go name has an underscore":             "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
-	"a nested message with a lower-case first letter":       "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
-	"a nested message whose name starts with an underscore": "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
-	"a service with a lower-case first letter":              "the glue does not check the first letter of the service, which tells its client interface and its client type apart",
-}
-
 // The glue of a service (ADR-063 decision 13; ADR-041 decision 4): for a unary call, a
 // bidirectional stream and a server stream, the file beside the wire types of the .proto
 // file equals its golden, which says it is generated, is formatted, names each call by
@@ -258,27 +246,25 @@ func TestGlue(t *testing.T) {
 		}, "sdk/remote/x/x.proto carries go_package"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			glueMarks.Run(t, tc.name, func(t testing.TB) {
-				set := glueSet(t)
-				tc.edit(set)
-				gen, err := glue(set)
-				if tc.want != "" {
-					if err == nil || !strings.Contains(err.Error(), tc.want) {
-						t.Errorf("err %v, want %q", err, tc.want)
-					}
-					return
+			set := glueSet(t)
+			tc.edit(set)
+			gen, err := glue(set)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("err %v, want %q", err, tc.want)
 				}
-				got := gen["sdk/remote/x/zz_x.go"]
-				if *update && got != nil {
-					if err := os.WriteFile(golden, got, 0o644); err != nil {
-						t.Fatal(err)
-					}
+				return
+			}
+			got := gen["sdk/remote/x/zz_x.go"]
+			if *update && got != nil {
+				if err := os.WriteFile(golden, got, 0o644); err != nil {
+					t.Fatal(err)
 				}
-				want, rerr := os.ReadFile(golden)
-				if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
-					t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
-				}
-			})
+			}
+			want, rerr := os.ReadFile(golden)
+			if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
+				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
+			}
 		})
 	}
 	// The golden itself: generated, formatted, each call by its full method name.

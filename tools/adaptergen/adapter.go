@@ -84,11 +84,14 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // 2026-12-01, Q29 (a)), none named _ or as a name that the adapter writes nor with the Go
 // name ProtoReflect; a registry Registry whose Register takes a name and the
 // contribution, an Inventory and dispatch methods; the key Key; and the ledger label
-// Label. It names each field and its getter as protoc-gen-go does (goNames). Each half
-// checks the strings of the message that it sends with remote.ValidUTF8, since the
-// encoder of the transport refuses one that is not valid UTF-8 with INTERNAL: the kernel
-// half returns the error with no call, and the handler answers it as the contribution's
-// own error (ADR-041 decision 10, its note of 2026-12-02).
+// Label. It names each field and its getter as protoc-gen-go does (goNames), and names
+// <Method>Request and <Method>Reply as the glue does, which refuses, before the adapter
+// is written, a message that protoc-gen-go names otherwise, as Echo2xRequest or
+// Get_echoRequest, and a service with a lower-case first letter. Each half checks the
+// strings of the message that it sends with remote.ValidUTF8, since the encoder of the
+// transport refuses one that is not valid UTF-8 with INTERNAL: the kernel half returns
+// the error with no call, and the handler answers it as the contribution's own error
+// (ADR-041 decision 10, its note of 2026-12-02).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -428,17 +431,23 @@ func snake(s string) string {
 	return b.String()
 }
 
-// camel is the Go name that protoc-gen-go gives the field of a snake-case name, by its
-// rule for a name with no dot, before goNames tells it apart from the methods of the
-// message and the fields before it: an underscore before a lower-case letter is dropped,
-// and that letter, a first letter and a letter after a digit start a word in upper case.
-// So run_id is RunId, result_1 is Result_1 and ipv4addr is Ipv4Addr.
+// camel is the Go name that protoc-gen-go gives the field of a snake-case name, before
+// goNames tells it apart from the methods of the message and the fields before it, or a
+// message of a name relative to its package, nested names joined by a dot, by its rule
+// (GoCamelCase): an underscore or a dot before a lower-case letter is dropped, another
+// dot is an underscore, an underscore that starts the name or follows a dot is an X, and
+// a lower-case letter after a dropped character, a first letter and a letter after a
+// digit start a word in upper case. So run_id is RunId, result_1 is Result_1, ipv4addr is
+// Ipv4Addr, Res.part is ResPart and Res._Part is Res_XPart.
 func camel(s string) string {
 	lower := func(i int) bool { return i < len(s) && 'a' <= s[i] && s[i] <= 'z' }
 	var b []byte
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
-		case c == '_' && i == 0:
+		case c == '.' && lower(i+1):
+		case c == '.':
+			b = append(b, '_')
+		case c == '_' && (i == 0 || s[i-1] == '.'):
 			b = append(b, 'X')
 		case c == '_' && lower(i+1):
 		case '0' <= c && c <= '9':
