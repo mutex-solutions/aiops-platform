@@ -16,9 +16,17 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until the kernel side answers a
+// callback whose Result the caller's error would make pass 4 MiB with bound and keeps
+// the session.
+var sessionMarks = expectfail.Set{
+	"a callback answer over the bound": "the kernel side measures a Result that carries a payload only, so an error over 4 MiB meets the send limit, which ends the session with bound",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -400,18 +408,17 @@ func TestSession(t *testing.T) {
 				t.Errorf("65 callbacks in flight: %v, the session %v; want bound first, then 64 OK, and the session kept", got, c.Err())
 			}
 		}},
-		// A caller's answer to a callback that would make its Result pass 4 MiB is not
-		// sent: the kernel side answers that callback with bound and no payload, and the
-		// session stays (decision 19 and its note of 2026-12-02).
+		// A caller's answer to a callback that would make its Result pass 4 MiB, a payload
+		// or the text of an error, is not sent: the kernel side answers that callback with
+		// bound and no payload, and the session stays (decision 19 and its note of
+		// 2026-12-02).
 		{"a callback answer over the bound", func(t testing.TB) {
 			var payloads []string
 			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
 				var got []*remotev0.Status
-				for n := uint64(1); n <= 2; n++ {
-					f := callback(id, n)
-					if n == 1 {
-						f.GetCallback().Method = "Big"
-					}
+				for n, method := range []string{"Big", "BigError", "Ask"} {
+					f := callback(id, uint64(n+1))
+					f.GetCallback().Method = method
 					if err := s.Send(f); err != nil {
 						return got, err
 					}
@@ -427,8 +434,11 @@ func TestSession(t *testing.T) {
 			c := over(t, p, Timings{})
 			r := row(nil)
 			r.Callback = func(_ context.Context, cb *remotev0.Callback) ([]byte, error) {
-				if cb.Method == "Big" {
+				switch cb.Method {
+				case "Big":
 					return make([]byte, remote.MessageBytes), nil
+				case "BigError":
+					return nil, errors.New(strings.Repeat("x", remote.MessageBytes))
 				}
 				return []byte("answer"), nil
 			}
@@ -439,8 +449,8 @@ func TestSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := codesOf(next(t, out))
-			if want := []string{"ResourceExhausted/bound", "OK/"}; !slices.Equal(got, want) || !slices.Equal(payloads, []string{"", "answer"}) || c.Err() != nil {
-				t.Errorf("a callback answer over 4 MiB, then one of 6 bytes: %v, the session %v; want bound with no payload, then OK, and the session kept", got, c.Err())
+			if want := []string{"ResourceExhausted/bound", "ResourceExhausted/bound", "OK/"}; !slices.Equal(got, want) || !slices.Equal(payloads, []string{"", "", "answer"}) || c.Err() != nil {
+				t.Errorf("a callback answered with 4 MiB, one answered with an error of 4 MiB, then one of 6 bytes: %v, the session %v; want bound with no payload twice, then OK, and the session kept", got, c.Err())
 			}
 		}},
 		// A frame over 4 MiB ends the session with bound, as a failure and not a loss
@@ -697,6 +707,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }
