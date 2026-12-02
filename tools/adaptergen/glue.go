@@ -23,8 +23,9 @@ type goType struct{ imp, name, protoc string }
 // of each call, /<package>.<service>/<call>. A call is unary, a server stream or a
 // bidirectional stream, the kinds that the protocol and a definition use (ADR-041
 // decision 4); a client stream, a message of another Go package, a file that carries
-// go_package and a service with a lower-case first letter, which the client interface
-// and the client type would both be named after, are refused. The glue, and the adapter
+// go_package, a service with a lower-case first letter, which the client interface and
+// the client type would both be named after, and a service with no rpc, whose glue would
+// import context and use it nowhere, are refused. The glue, and the adapter
 // of a definition after it, name a message as the proto does, nested names joined by an
 // underscore, so a call whose request or reply protoc-gen-go names otherwise (camel) is
 // refused too.
@@ -79,6 +80,9 @@ func service(p func(string, ...any), imp, pkg, source string, s *descriptorpb.Se
 	n := s.GetName()
 	if n[0] < 'A' || n[0] > 'Z' {
 		return fmt.Errorf("the service %s does not start with an upper-case letter, which tells its client interface and its client type apart", n)
+	}
+	if len(s.Method) == 0 {
+		return fmt.Errorf("the service %s declares no rpc; the glue supports a service with one at least, as the protocol and the toy registries declare (ADR-063 decision 13)", n)
 	}
 	type call struct {
 		name, in, out  string
