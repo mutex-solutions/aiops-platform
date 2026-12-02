@@ -852,21 +852,32 @@ func TestCloseDuringHandshake(t *testing.T) {
 	}
 }
 
-// A panic of Peer.ValidID, which runs on the goroutine that called Handshake, leaves
-// Handshake as it was raised once the connection is closed and the session has ended, as
-// a panic of the verdict does, so that a proxy whose tracked work recovers it and dials
-// again leaves no connection and no reader behind.
+// A panic of Peer.ValidID, which runs on the goroutine that called Handshake, follows the
+// rule of a panic of the verdict: the kernel side ends the session and closes the
+// connection before the panic leaves Handshake, and then raises the same panic again to
+// the caller of Handshake, so that a proxy whose tracked work recovers it and dials again
+// leaves no connection and no reader behind. The case runs in a process of its own, as the
+// case of the verdict does, which a panic on another goroutine would end (the owner
+// answers of 2026-12-02 on group 1, under ADR-041 decision 35).
 func TestValidIDPanic(t *testing.T) {
-	c := over(t, &plugin{}, Timings{})
-	p := row(nil)
-	p.ValidID = func(string) error { panic("the validator panicked") }
-	var v any
-	func() {
-		defer func() { v = recover() }()
-		c.Handshake(timeout(t, 5*time.Second), p)
-	}()
-	if v != "the validator panicked" || !ended(c, time.Second) || !closed(c) {
-		t.Errorf("a validator that panics: %v, the session ended: %v, the connection closed: %v; want the panic raised once both are", v, ended(c, 0), closed(c))
+	const child = "AIOPS_KERNELSIDE_VALIDID_PANIC"
+	if os.Getenv(child) != "" {
+		c := over(t, &plugin{}, Timings{})
+		p := row(nil)
+		p.ValidID = func(string) error { panic("the validator panicked") }
+		func() {
+			defer func() {
+				fmt.Printf("raised: %v; ended: %v; closed: %v\n", recover(), errors.Is(c.Err(), ErrClosed), closed(c))
+			}()
+			c.Handshake(timeout(t, 5*time.Second), p)
+		}()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestValidIDPanic$", "-test.count=1")
+	cmd.Env = append(os.Environ(), child+"=1")
+	out, err := cmd.CombinedOutput()
+	if want := "raised: the validator panicked; ended: true; closed: true"; err != nil || !strings.Contains(string(out), want) {
+		t.Errorf("a validator that panics: %v, want %q in\n%s", err, want, out)
 	}
 }
 
