@@ -28,6 +28,7 @@ const repoRoot = "../../../.."
 var closureClasses = []string{
 	"sdk/kernel", "test/spike/s0/concurrency", "test/spike/s0/composition", "test/spike/s0/contextmodel",
 	"test/spike/s0/internal/eventqueue", "test/spike/s0/scale",
+	"sdk/testkit/expectfail", // while a test of the package is marked expected to fail
 }
 
 const callpathClass = "test/spike/s0/callpath"
