@@ -4,7 +4,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// protoMarks are the cases of TestProtoImports that fail until the clause reads a vertical
+// tab as a blank.
+var protoMarks = expectfail.Set{
+	"a vertical tab after the keyword":                            "the clause reads a blank as \\s of RE2, which leaves out the vertical tab that the compiler reads as a blank",
+	"vertical tabs between the literals and before the semicolon": "the clause reads a blank as \\s of RE2, which leaves out the vertical tab that the compiler reads as a blank",
+}
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
 // sdk/def and the frozen handshake file import nothing; a file of the repository is
@@ -17,8 +26,8 @@ import (
 // has no prefix of an entry. A file under testdata and a commented import are not read;
 // an import in single quotes, one with no blank after its keyword, one whose path is
 // adjacent string literals, with comments between them or escapes in them, one after a
-// string that holds the marks of a comment, and an option import of edition 2024, are
-// read as the compiler reads them.
+// string that holds the marks of a comment, an option import of edition 2024, and one
+// whose tokens a vertical tab separates, are read as the compiler reads them.
 func TestProtoImports(t *testing.T) {
 	const reg = "entries:\n  - id: up\n    names: [up]\n    form: library\n    modules: [example.org/up]\n" +
 		"    imports: {proto: [up/api]}\n    importers:\n      - {dir: sdk/remote, decision: a decision}\nexceptions: []\n"
@@ -73,22 +82,30 @@ func TestProtoImports(t *testing.T) {
 		// other import.
 		{"an option import", map[string]string{"plugins/x/x.proto": "edition = \"2024\";\n\nimport option \"sdk/remote/v0/remote.proto\";\n"},
 			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
+		// The compiler reads a vertical tab as a blank, as it reads a space, a tab, a form
+		// feed, a carriage return and a newline.
+		{"a vertical tab after the keyword", map[string]string{"plugins/x/x.proto": "syntax = \"proto3\";\n\nimport\v\"sdk/remote/v0/remote.proto\";\n"},
+			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
+		{"vertical tabs between the literals and before the semicolon", map[string]string{"plugins/x/x.proto": "syntax = \"proto3\";\n\nimport \"sdk/remote/v0/\"\v\"remote.proto\"\v;\n"},
+			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 		{"the marks of a comment inside string literals", map[string]string{"plugins/x/x.proto": "syntax = \"proto3\";\n\noption java_package = \"a/*\";\nimport \"sdk/remote/v0/remote.proto\";\noption java_outer_classname = \"*/\";\n"},
 			`plugins/x/x.proto:4: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, r := t.TempDir(), t.TempDir()
-			for name, content := range base {
-				write(t, d, name, content)
-			}
-			for name, content := range tc.files {
-				write(t, d, name, content)
-			}
-			write(t, r, "register.yaml", reg)
-			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-				t.Errorf("err %v, want %q", err, tc.want)
-			}
+			protoMarks.Run(t, tc.name, func(t testing.TB) {
+				d, r := t.TempDir(), t.TempDir()
+				for name, content := range base {
+					write(t, d, name, content)
+				}
+				for name, content := range tc.files {
+					write(t, d, name, content)
+				}
+				write(t, r, "register.yaml", reg)
+				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+					t.Errorf("err %v, want %q", err, tc.want)
+				}
+			})
 		})
 	}
 }
