@@ -17,9 +17,16 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until the kernel side writes each
+// byte of the text of a status that is not valid UTF-8 as U+FFFD, as grpc-go does.
+var sessionMarks = expectfail.Set{
+	"a refusal with a reason whose text is not valid UTF-8": "wire writes one U+FFFD for each run of bytes that is not valid UTF-8, where grpc-go writes one for each byte",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -165,10 +172,9 @@ func TestSession(t *testing.T) {
 			}
 		}},
 		// A denial whose text is not valid UTF-8 ends the session as any denial does: Bye
-		// with the code and the reason gate-check-3 and the text with U+FFFD for each run
-		// of bytes that is not valid UTF-8, and the handshake fails with the refusal, not a
-		// lost session (decisions 7 and 10, the second owner answers of 2026-12-02 on
-		// group 1).
+		// with the code and the reason gate-check-3 and the text with U+FFFD for each byte
+		// that is not valid UTF-8, and the handshake fails with the refusal, not a lost
+		// session (decisions 7 and 10, the second owner answers of 2026-12-02 on group 1).
 		{"a denial whose text is not valid UTF-8", func(t testing.TB) {
 			frames := make(chan *remotev0.KernelFrame, 8)
 			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
@@ -531,8 +537,8 @@ func TestSession(t *testing.T) {
 		}},
 		// The text of a caller's refusal of a Register, an Unregister or a Callback crosses
 		// as the message of the status of its Result, and the session stays (decisions 10
-		// and 13). A string field of the message Status holds valid UTF-8 alone, so each run
-		// of bytes of the text that is not valid UTF-8 crosses as U+FFFD.
+		// and 13). A string field of the message Status holds valid UTF-8 alone, so each byte
+		// of the text that is not valid UTF-8 crosses as U+FFFD.
 		{"a refusal whose text is not valid UTF-8", func(t testing.TB) {
 			refused := errors.New("refused: \xff")
 			r := row(nil)
@@ -573,15 +579,16 @@ func TestSession(t *testing.T) {
 		}},
 		// A refusal of a hook and a callback answer with an error whose text is not valid
 		// UTF-8 keep their code and their reason: only the text changes, with U+FFFD for
-		// each run of bytes that is not valid UTF-8, and the session stays (decisions 10
-		// and 13, the second owner answers of 2026-12-02 on group 1).
+		// each byte that is not valid UTF-8, as grpc-go writes the message of the status of
+		// a call, and the session stays (decisions 10 and 13, the second owner answers of
+		// 2026-12-02 on group 1).
 		{"a refusal with a reason whose text is not valid UTF-8", func(t testing.TB) {
 			r := row(nil)
 			r.Register = func(context.Context, *remotev0.Register) error {
 				return remote.Status{Code: codes.PermissionDenied, Reason: remote.ReasonGateCheck9, Message: "hook: \xff\xfe."}.Err()
 			}
 			r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) {
-				return nil, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive, Message: "answer: \xc3"}.Err()
+				return nil, remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonInactive, Message: "answer: \xe2\x82"}.Err()
 			}
 			p, out := statuses(func(s session, id *remotev0.ActivationId) ([]*remotev0.Status, error) {
 				var got []*remotev0.Status
@@ -605,7 +612,7 @@ func TestSession(t *testing.T) {
 			for _, st := range next(t, out) {
 				got = append(got, codes.Code(st.GetCode()).String()+"/"+st.GetReason()+": "+st.GetMessage())
 			}
-			want := []string{"PermissionDenied/gate-check-9: hook: �.", "FailedPrecondition/inactive: answer: �"}
+			want := []string{"PermissionDenied/gate-check-9: hook: \uFFFD\uFFFD.", "FailedPrecondition/inactive: answer: \uFFFD\uFFFD"}
 			if !slices.Equal(got, want) || c.Err() != nil {
 				t.Errorf("a Register and a Callback refused with a code, a reason and a text that is not valid UTF-8: %q, the session %v; want %q and the session kept", got, c.Err(), want)
 			}
@@ -864,6 +871,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }
