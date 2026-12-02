@@ -3,10 +3,12 @@ package kernelside
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // crossManifest is the plugin.yaml of the plugin of the cross tests.
@@ -49,14 +52,7 @@ func served(t testing.TB, p kernel.Plugin, peer Peer) *Conn {
 		done <- remotehost.Serve(ctx, p, "1.2.3", crossManifest, remoteechoers.Adapter, remotestampers.Adapter)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(sock); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the plugin process does not listen")
-		}
-	}
+	waitListen(t, sock)
 	cc, err := grpc.NewClient("unix://"+sock, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +63,19 @@ func served(t testing.TB, p kernel.Plugin, peer Peer) *Conn {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// waitListen waits until the plugin process listens on the Unix socket sock.
+func waitListen(t testing.TB, sock string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the plugin process does not listen")
+		}
+	}
 }
 
 // rows are the rows of the table of ADR-041 decision 10, each as the error that its
@@ -290,4 +299,41 @@ func TestCross(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
+}
+
+// The cross tests dial the socket of the plugin process once it accepts a connection.
+// net.Listen of a Unix socket creates the file at bind, before listen, and a connect
+// between the two is refused, which the first call of the handshake, not wait-for-ready,
+// fails on: a socket file that no listener accepts on is not listening.
+func TestWaitListen(t *testing.T) {
+	expectfail.Run(t, "waitListen takes the socket file for a listener, which bind creates before listen", func(t testing.TB) {
+		dir, err := os.MkdirTemp("", "ks")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		sock := filepath.Join(dir, "plugin.sock")
+		stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale.SetUnlinkOnClose(false)
+		stale.Close()
+		var listening atomic.Bool
+		listener := make(chan net.Listener, 1)
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			os.Remove(sock)
+			listening.Store(true)
+			l, _ := net.Listen("unix", sock)
+			listener <- l
+		}()
+		waitListen(t, sock)
+		if !listening.Load() {
+			t.Error("waitListen returned on a socket file that no listener accepts on")
+		}
+		if l := <-listener; l != nil {
+			l.Close()
+		}
+	})
 }
