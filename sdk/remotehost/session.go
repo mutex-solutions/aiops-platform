@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -186,13 +187,14 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 		p.Apply = func(c *kernel.Context, _ any) error { return ad.Provide(c, a) }
 		f := realm.Plugin(p, nil)
 		a.fibers = append(a.fibers, f)
-		if err := active(ctx, f, "the adapter of "+ad.Definition()); err != nil {
-			return remote.StatusOf(err)
+		what := "the adapter of " + ad.Definition()
+		if err := active(ctx, f, what); err != nil {
+			return h.status(what, err)
 		}
 	}
 	a.plugin = realm.Plugin(h.plugin, raw)
 	a.fibers = append(a.fibers, a.plugin)
-	return remote.StatusOf(active(ctx, a.plugin, "the plugin"))
+	return h.status("the plugin", active(ctx, a.plugin, "the plugin"))
 }
 
 // update commits the config of m, the committed config whole, on the fiber of the
@@ -216,7 +218,24 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	}
 	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*ss.h.kernelConfig().LoadDeadline)
 	defer cancel()
-	return remote.StatusOf(a.plugin.Commit(ctx, raw))
+	return ss.h.status("the plugin", a.plugin.Commit(ctx, raw))
+}
+
+// status is the status that err, the error of the activation of the fiber of what or of
+// its commit, crosses as, read with remote.StatusOf on the goroutine of the session's
+// changes. A panic of the Error, As, Is or Unwrap of err, as of a typed nil pointer whose
+// Error reads a field, is recovered there and logged with its value and its stack, and the
+// status is the row of decision 10 for a panic, INTERNAL with no reason, which Activated or
+// ConfigUpdated carries as it carries any error. The process goes on, as the kernel side
+// goes on after such a panic of the error of a hook of its caller.
+func (h *host) status(what string, err error) (st remote.Status) {
+	defer func() {
+		if v := recover(); v != nil {
+			h.log.Error("an error panicked as its status was read", "of", what, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			st = remote.Status{Code: codes.Internal, Message: "the error of " + what + " panicked"}
+		}
+	}()
+	return remote.StatusOf(err)
 }
 
 // active waits for the activation of f, the fiber of what, and returns its error, or

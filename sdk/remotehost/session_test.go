@@ -24,7 +24,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -400,16 +399,14 @@ func TestErrorPanic(t *testing.T) {
 		k.ping()
 		return
 	}
-	expectfail.Run(t, "sdk/remotehost reads the status of the error of Apply, Commit and Provide with remote.StatusOf outside a recover, so a panic of its Error ends the plugin process", func(t testing.TB) {
-		for _, name := range []string{"Apply", "Decode", "Provide"} {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestErrorPanic$", "-test.count=1")
-			cmd.Env = append(os.Environ(), child+"="+name)
-			out, err := cmd.CombinedOutput()
-			if want := name + ": true; logged: true"; err != nil || !strings.Contains(string(out), want) {
-				t.Errorf("an error of %s whose Error panics: %v, want %q in\n%s", name, err, want, out)
-			}
+	for _, name := range []string{"Apply", "Decode", "Provide"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestErrorPanic$", "-test.count=1")
+		cmd.Env = append(os.Environ(), child+"="+name)
+		out, err := cmd.CombinedOutput()
+		if want := name + ": true; logged: true"; err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("an error of %s whose Error panics: %v, want %q in\n%s", name, err, want, out)
 		}
-	})
+	}
 }
 
 // fieldError is an error whose Error reads its field, which panics on a typed nil of it.

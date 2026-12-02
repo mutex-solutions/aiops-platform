@@ -38,12 +38,16 @@
 // status, with U+FFFD for each byte of its reason or its message that is not valid UTF-8,
 // as grpc-go writes the message of the status of a call, since a string field of the
 // message Status cannot hold such a byte, and its code kept (decision 10, its second note
-// of 2026-12-02); the plugin sends no Bye, and Deactivated carries no status. A name that
-// the code of a plugin gives a Register, its definition, name, hook or stage, or a
-// Callback, its definition or method, and that is not valid UTF-8 is refused with an error
-// that names its field, before an effect id is taken, and nothing is sent (the same note).
-// A plugin listens on a remote hook through the key of the definition that owns the hook,
-// whose value in this process sends a Register of kind listener; the process never calls
-// the kernel's On for a remote hook, so the host sets no kernel.Config.Listeners (the
-// addition of 2026-12-01 under decision 35).
+// of 2026-12-02); the plugin sends no Bye, and Deactivated carries no status. An error of
+// Apply, of Commit or of the Provide of an adapter whose Error, As, Is or Unwrap panics, as
+// the Error of a typed nil pointer may, is read inside a recover: its value and its stack
+// go to the log, Activated or ConfigUpdated carries INTERNAL with no reason, the row of
+// decision 10 for a panic, and the process goes on. A name that the code of a plugin gives
+// a Register, its definition, name, hook or stage, or a Callback, its definition or
+// method, and that is not valid UTF-8 is refused with an error that names its field,
+// before an effect id is taken, and nothing is sent (decision 10, its second note of
+// 2026-12-02). A plugin listens on a remote hook through the key of the definition that
+// owns the hook, whose value in this process sends a Register of kind listener; the
+// process never calls the kernel's On for a remote hook, so the host sets no
+// kernel.Config.Listeners (the addition of 2026-12-01 under decision 35).
 package remotehost
