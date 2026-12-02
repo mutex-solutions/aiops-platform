@@ -2,10 +2,10 @@
 
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
-  (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30 and
-  2026-12-01, with the owner's second answers of 2026-11-28; the three runs of
-  decision 38 recorded 2026-11-27, and the two rows of the third run that were left,
-  with the run of the count of decision 56 under load, recorded 2026-11-28. Questions
+  (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30,
+  2026-12-01 and 2026-12-02, with the owner's second answers of 2026-11-28; the three
+  runs of decision 38 recorded 2026-11-27, and the two rows of the third run that were
+  left, with the run of the count of decision 56 under load, recorded 2026-11-28. Questions
   Q15 to Q29 are answered, Q25 to Q27 by the owner answers of 2026-11-29, and Q28 and
   Q29, the two points that the owner answers of 2026-11-30 on group 1 left, which the
   section "Questions for the owner after the addition of 2026-11-30" put to the
@@ -86,7 +86,10 @@
   second dated addition under decision 35 records them. The second owner answers of
   2026-12-01 on group 1, on a panic of a hook of the caller of the kernel side and on
   three readings of the protocol, are recorded by a third dated addition under
-  decision 35.
+  decision 35. The owner answers of 2026-12-02 on group 1, on a panic of
+  `Peer.ValidID`, a callback answer over 4 MiB, a cancelled callback, the strings of a
+  contribution and the sends of the reader of the kernel side, are recorded by a fourth
+  dated addition under decision 35, with notes of that date at decisions 10 and 19.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -464,6 +467,23 @@ list against the code and the texts at `bbfd839` shows these facts:
       `contrib` definition that does (`08:680`), and at S2b every error of a
       contribution crosses as `UNKNOWN` with its text.
 
+    Note of 2026-12-02, the owner answers of 2026-12-02 on group 1 (the addition of
+    that date under decision 35). Two readings of the table:
+    - The row of a cancelled context holds for a callback that `sdk/remotehost` sends:
+      one whose context is cancelled by the time it holds the lock of the stream's
+      sends is refused locally with `CANCELLED`, and nothing is sent, as one whose
+      deadline has passed is (reading 6 of the addition of 2026-12-01 under decision
+      35). `serve()` of the Python SDK follows the same rule.
+    - A string of a contribution, a field of type `string` of a definition's proto,
+      holds valid UTF-8, and the protos keep their `string` fields. The code that the
+      adapter generator writes checks each such field before it sends, so that the
+      transport, whose encoder refuses a string that is not valid UTF-8, does not end
+      the call with `INTERNAL`: the kernel half returns an error that names the field
+      and makes no call, and the plugin half answers a result of the contribution that
+      is not valid UTF-8 as the row of the contribution's own error has it, `UNKNOWN`
+      with a text that names the field, and not as the row of a result outside its
+      contract.
+
 ### The digest and the activation id
 
 11. **The manifest digest is `sha256:` and 64 lower-case hexadecimal digits over the
@@ -762,6 +782,14 @@ list against the code and the texts at `bbfd839` shows these facts:
     over the bound. The kernel's reading rests on a text of grpc-go that is not an API:
     the cases of the kernel side on a frame over 4 MiB, run on the version that the
     register pins (ADR-054 decision 28), show a change of that text at a bump.
+
+    Note of 2026-12-02, the owner answers of 2026-12-02 on group 1 (the addition of
+    that date under decision 35): the kernel side's refusal of its own frame over 4 MiB,
+    by the note above, takes this form for the `Result` that answers a `Callback`.
+    Where the payload that the caller's `Peer.Callback` returns would make that `Result`
+    pass 4 MiB, the kernel side checks the size before it sends, answers that `Callback`
+    with a `Result` of status `bound` and no payload, and keeps the session, as
+    `sdk/remotehost` does for the reply of a contribution over the bound.
 
 ### The identity of the kernel and of an instance
 
@@ -1587,6 +1615,95 @@ list against the code and the texts at `bbfd839` shows these facts:
     and of reading 3, each after its failing case, and the record of the set, its answer
     on the merge included, in the working record `docs/design/s2b-report.md` and in the
     package documentation of `sdk/remote/kernelside`.
+
+    Addition of 2026-12-02, the owner answers of 2026-12-02 on group 1. The last review
+    round of the group 1 line, which carries the owner answers of 2026-12-01 on group 1
+    and the second owner answers of that date, left five points where this ADR is
+    silent or leaves a choice and the code had to choose: a panic of `Peer.ValidID`, a
+    caller's answer to a callback whose `Result` would pass 4 MiB, a callback whose
+    context is cancelled, strings of a contribution that are not valid UTF-8, and the
+    sends of the reader of the kernel side. On 2026-12-02 the owner answered each of
+    them with the option recommended to the owner. The set is named "the owner answers
+    of 2026-12-02 on group 1". This addition records those five answers: the panic of
+    `Peer.ValidID`, as built; the callback answer over 4 MiB, the cancelled callback and
+    the strings of a contribution, each of which changes code of group 1; and the sends
+    of the reader, kept as a known ceiling. The set leaves the second owner answers of
+    2026-12-01 on group 1 as their addition, the one just above, records them. Its
+    other answer, that `s2b/integration` merges into `main` once a final review round
+    leaves no open finding and CI passes on its head, applies ADR-063 decision 30 and is
+    no rule of the protocol. It adds rules, readings of decision 10 and a known ceiling
+    where decisions 1 to 34 and the additions above are silent or leave a choice, and it
+    changes no line that they write. Notes of this date at decisions 10 and 19 point
+    here. Each change of code lands on the group 1 line after a case that fails on its
+    base, before group 1 merges (ADR-063 decisions 1, 29 and 30).
+    - **A panic of `Peer.ValidID`.** The validator of the plugin id that the caller
+      passes the kernel side (the bullet "The grammar of the plugin id" of the addition
+      of 2026-11-30) runs on the goroutine that called `Handshake`, not on a goroutine
+      of the kernel side as the hooks of the caller do. Its panic follows the rule of a
+      panic of the verdict of the gate, not that of a hook: the kernel side closes the
+      connection before the panic leaves `Handshake`, and then raises the same panic
+      again to the caller of `Handshake`, so the panic reaches the caller and no
+      connection stays behind it. This holds as built. Its case runs in a child process
+      of the test binary, as the case of a panic of the verdict does, and is committed
+      first.
+    - **A caller's answer to a callback over 4 MiB** (decision 19 and its note of this
+      date). The `Result` with which the kernel side answers a `Callback` carries the
+      payload that the caller's `Peer.Callback` returns (decision 13). Where that
+      payload would make the `Result` pass 4 MiB as encoded, the kernel side checks the
+      size before it sends, answers that `Callback` with a `Result` whose status is
+      `RESOURCE_EXHAUSTED` with the reason `bound` and that carries no payload, and
+      keeps the session, as `sdk/remotehost` does for the reply of a contribution over
+      the bound, which it does not send. The callback of the plugin then ends with
+      `bound`. The change lands after its failing case.
+    - **A cancelled callback** (decision 10, its row of a cancelled context, and reading
+      6 of the addition of 2026-12-01). A callback whose context is cancelled by the
+      time `sdk/remotehost` holds the lock of the stream's sends, where it reads what is
+      left of the deadline, is refused locally with `CANCELLED`, and nothing is sent, as
+      a callback whose deadline has passed is refused there by reading 6. Until the
+      change, a context cancelled while its deadline is still ahead may send the
+      `Callback`. `serve()` of the Python SDK, in group 4, follows the same rule. The
+      change lands after its failing case.
+    - **The strings of a contribution** (decision 10). A field of type `string` of a
+      message of a definition's proto, a parameter or a result of a method (the bullet
+      "The proto of a definition" of the addition of 2026-11-30), holds valid UTF-8, and
+      the protos keep their `string` fields. The encoder of the transport refuses a
+      string that is not valid UTF-8 and ends the call with `INTERNAL`, so the code that
+      the adapter generator writes checks each such field before it sends and refuses a
+      string that is not valid UTF-8 with an error that names the field. The kernel
+      half returns that error and makes no call. The plugin half answers a result of the
+      contribution that is not valid UTF-8 as the contribution's own error of decision
+      10, `UNKNOWN` with a text that names the field, and not as a result outside its
+      contract, which is `INTERNAL`. The generated code of `echoers` and `stampers`
+      changes with the generator. The changes land after their failing cases.
+    - **The sends of the reader of the kernel side, a known ceiling** (reading 9 of the
+      addition of 2026-12-01). The reader of the session sends its own answers to the
+      plugin under the lock of the stream's sends, and reads nothing while such a send
+      waits. A plugin that stops reading stalls it until the cut of reading 9,
+      `Timings.Pong`, 5 s, cancels the stream, and the session is lost, with the
+      reconnect budget (decision 18). The kernel side keeps this as built. `serve()` of
+      the Python SDK, in group 4, keeps its reader off its sends, as `sdk/remotehost`
+      does by sending the answers of its reader apart from it, so that the reader goes
+      on reading while a send waits.
+    - **What stands as recorded.** The second owner answers of 2026-12-01 on group 1
+      stand as their addition, the one just above, records them, and this set names the
+      form of the first as built. A panic of `Peer.Register`, `Peer.Unregister` or
+      `Peer.Callback` is recovered and logged with its value and its stack, and ends the
+      session with `INTERNAL` and no `Bye`. Readings 1 and 2 of that addition hold as
+      built. Its reading 3 holds with the `re` of `Identify` checked: the kernel side
+      takes an `Identify` only as the answer to `Open`, whose `re` is the id of `Open`,
+      as it checks the `re` of each other answer (reading 3 of the addition of
+      2026-12-01), and any other `Identify` ends the session with `Bye` with `protocol`.
+
+    Made with this addition: the status of this ADR, and notes of this date at decisions
+    10 and 19. No line of `00` changes. Left, on the group 1 line on the branch
+    `s2b/integration`: the case of the panic of `Peer.ValidID` in a child process; the
+    code of the callback answer over 4 MiB in the kernel side, of the cancelled callback
+    in `sdk/remotehost`, and of the strings of a contribution in the adapter generator
+    and the code that it generates, each after its failing case; and the record of the
+    set, its ceiling and its answer on the merge included, in the working record
+    `docs/design/s2b-report.md` and in the package documentation of
+    `sdk/remote/kernelside` and `sdk/remotehost`. The rules that the set gives `serve()`
+    of the Python SDK land with it in group 4.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
