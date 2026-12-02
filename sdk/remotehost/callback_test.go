@@ -18,7 +18,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -117,20 +116,18 @@ func TestCallbacks(t *testing.T) {
 	})
 	t.Run("a cancelled callback", func(t *testing.T) {
 		t.Parallel()
-		expectfail.Run(t, "a callback whose context is cancelled before its deadline is sent once it holds the lock of the stream's sends", func(t testing.TB) {
-			u, k := activated(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			cancel()
-			// The lock of the stream's sends is free and the context has ended, and a select
-			// picks either at random, so about half of the callbacks hold the lock with their
-			// context cancelled.
-			for range 64 {
-				if err := <-u.echo(ctx, []byte("ping")); !errors.Is(err, context.Canceled) {
-					t.Errorf("a cancelled callback returns %v, want context.Canceled", err)
-				}
+		u, k := activated(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cancel()
+		// The lock of the stream's sends is free and the context has ended, and a select
+		// picks either at random, so about half of the callbacks hold the lock with their
+		// context cancelled.
+		for range 64 {
+			if err := <-u.echo(ctx, []byte("ping")); !errors.Is(err, context.Canceled) {
+				t.Errorf("a cancelled callback returns %v, want context.Canceled", err)
 			}
-			k.ping()
-		})
+		}
+		k.ping()
 	})
 	t.Run("a callback after Deactivate", func(t *testing.T) {
 		t.Parallel()

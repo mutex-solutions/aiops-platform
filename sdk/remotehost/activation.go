@@ -116,9 +116,10 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 // Callback sends a Callback of the activation, whose timeout_ms is what is left of the
 // deadline of ctx when it is sent, rounded up, and returns the payload of the Result
 // that answers it (ADR-041 decisions 8, 13 and 16): what is left is read under the lock
-// of the stream's sends, after any wait for it, and a callback with nothing left is not
-// sent. A callback over the bound of 4 MiB is refused with bound and not sent (decision
-// 19).
+// of the stream's sends, after any wait for it, and a callback with nothing left, or
+// whose context has ended, cancelled included, is not sent and returns the error of its
+// context (decision 10, its note of 2026-12-02). A callback over the bound of 4 MiB is
+// refused with bound and not sent (decision 19).
 func (a *activation) Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
@@ -132,6 +133,9 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 	}
 	res, err := a.s.call(ctx, func() (*remotev0.PluginFrame, error) {
 		left := time.Until(deadline)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if left <= 0 {
 			return nil, context.DeadlineExceeded
 		}

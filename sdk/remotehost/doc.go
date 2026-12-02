@@ -27,9 +27,11 @@
 // frames, Pong and Result, go out on goroutines of their own, so it reads on and the
 // kernel's sends never wait on a plugin that does not read (reading 9 of the addition of
 // 2026-12-01 under decision 35), and a callback whose context ends while it waits for the
-// lock returns then. A plugin listens on a remote hook through
-// the key of the definition that owns the hook, whose value in this process sends a
-// Register of kind listener; the process never calls the kernel's On for a remote hook,
-// so the host sets no kernel.Config.Listeners (the addition of 2026-12-01 under decision
-// 35).
+// lock returns then. A callback whose context has ended once it holds the lock, cancelled
+// or past its deadline, is not sent and returns the error of its context, CANCELLED or
+// DEADLINE_EXCEEDED (decision 10, its note of 2026-12-02). A plugin listens on a remote
+// hook through the key of the definition that owns the hook, whose value in this process
+// sends a Register of kind listener; the process never calls the kernel's On for a
+// remote hook, so the host sets no kernel.Config.Listeners (the addition of 2026-12-01
+// under decision 35).
 package remotehost
