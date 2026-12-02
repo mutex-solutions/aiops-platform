@@ -224,41 +224,45 @@ func declares(files []*ast.File, name string) bool {
 }
 
 // method reads the Go method name of the contribution interface svc, of type ft, against
-// the messages of its call.
+// the messages of its call. It reads the parameters and the results by name, a group of
+// several names as that many, so that one context comes first and each parameter after
+// it is a named string.
 func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.DescriptorProto) (rpc, error) {
 	r := rpc{name: name}
-	params := ft.Params.List
-	if len(params) == 0 || !isType(params[0].Type, "context", "Context") {
-		return r, fmt.Errorf("the method %s does not take the caller's context first", name)
-	}
-	for _, p := range params[1:] {
-		if !isType(p.Type, "", "string") || len(p.Names) == 0 {
-			return r, fmt.Errorf("the method %s takes a parameter outside the toys' set, a named string", name)
-		}
-		for _, n := range p.Names {
-			if n.Name == "_" {
-				return r, fmt.Errorf("the method %s names a parameter _, which the kernel half passes on as a value", name)
-			}
-			if slices.Contains(append(reserved, name+"Request", name+"Reply", svc+"_"+name+"_FullMethodName"), n.Name) {
-				return r, fmt.Errorf("the method %s names a parameter %s, a name that the adapter writes", name, n.Name)
-			}
-			r.params, r.fields = append(r.params, n.Name), append(r.fields, snake(n.Name))
-		}
-	}
-	type result struct {
+	type named struct {
 		name string // "" when the signature leaves it unnamed
 		typ  ast.Expr
 	}
-	var results []result
-	if ft.Results != nil {
-		for _, res := range ft.Results.List {
-			if len(res.Names) == 0 {
-				results = append(results, result{"", res.Type})
+	byName := func(l *ast.FieldList) []named {
+		var ns []named
+		for _, f := range l.List {
+			if len(f.Names) == 0 {
+				ns = append(ns, named{"", f.Type})
 			}
-			for _, n := range res.Names {
-				results = append(results, result{n.Name, res.Type})
+			for _, n := range f.Names {
+				ns = append(ns, named{n.Name, f.Type})
 			}
 		}
+		return ns
+	}
+	params := byName(ft.Params)
+	if len(params) == 0 || !isType(params[0].typ, "context", "Context") {
+		return r, fmt.Errorf("the method %s does not take the caller's context first", name)
+	}
+	for _, p := range params[1:] {
+		switch {
+		case !isType(p.typ, "", "string") || p.name == "":
+			return r, fmt.Errorf("the method %s takes a parameter outside the toys' set, a named string", name)
+		case p.name == "_":
+			return r, fmt.Errorf("the method %s names a parameter _, which the kernel half passes on as a value", name)
+		case slices.Contains(append(reserved, name+"Request", name+"Reply", svc+"_"+name+"_FullMethodName"), p.name):
+			return r, fmt.Errorf("the method %s names a parameter %s, a name that the adapter writes", name, p.name)
+		}
+		r.params, r.fields = append(r.params, p.name), append(r.fields, snake(p.name))
+	}
+	var results []named
+	if ft.Results != nil {
+		results = byName(ft.Results)
 	}
 	if len(results) == 0 || !isType(results[len(results)-1].typ, "", "error") {
 		return r, fmt.Errorf("the method %s does not return an error last", name)
