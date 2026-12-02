@@ -19,6 +19,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
@@ -543,7 +544,16 @@ func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 		cut.Stop()
 		cancel()
 	}
-	c.cc.Close()
+	// The state of the connection is Shutdown from the start of its Close, and no call is
+	// made on it after that. Close then has grpc-go write a GOAWAY and wait up to 5 s for
+	// its writer before it closes the socket, which a plugin process that has stopped
+	// holds that long once its socket buffers are full, so that wait runs on a goroutine
+	// of its own and no step waits for it past its deadline (decision 17; reading 2 of the
+	// addition of 2026-12-01 under decision 35).
+	go c.cc.Close()
+	for s := c.cc.GetState(); s != connectivity.Shutdown; s = c.cc.GetState() {
+		c.cc.WaitForStateChange(context.Background(), s)
+	}
 	close(c.done)
 }
 

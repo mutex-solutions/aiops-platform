@@ -27,7 +27,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -225,12 +224,6 @@ func unasked(o *remotev0.Open) *remotev0.PluginFrame {
 func hold(s session) error {
 	<-s.Context().Done()
 	return nil
-}
-
-// endsMarks are the cases of TestEnds that fail until no end of a session waits for the
-// close of the transport of its connection.
-var endsMarks = expectfail.Set{
-	"a step on a connection that stalls at the socket level": "finish waits in grpc.ClientConn.Close, which waits up to 5 s for a GOAWAY that a stalled socket does not take",
 }
 
 // How the kernel side ends a handshake and a session (ADR-041 decisions 2, 5, 8, 10, 16 to
@@ -959,7 +952,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
