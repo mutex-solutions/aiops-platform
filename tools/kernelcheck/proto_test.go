@@ -4,7 +4,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// protoMarks are the cases of TestProtoImports that fail until the clause reads an option
+// import as an import.
+var protoMarks = expectfail.Set{
+	"an option import": "the clause reads an import public or weak, and reads the literal of an import option as a literal outside an import",
+}
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
 // sdk/def and the frozen handshake file import nothing; a file of the repository is
@@ -16,8 +24,9 @@ import (
 // outside the repository fails, and so does an import that resolves under no root and
 // has no prefix of an entry. A file under testdata and a commented import are not read;
 // an import in single quotes, one with no blank after its keyword, one whose path is
-// adjacent string literals, with comments between them or escapes in them, and one after
-// a string that holds the marks of a comment, are read as the compiler reads them.
+// adjacent string literals, with comments between them or escapes in them, one after a
+// string that holds the marks of a comment, and an option import of edition 2024, are
+// read as the compiler reads them.
 func TestProtoImports(t *testing.T) {
 	const reg = "entries:\n  - id: up\n    names: [up]\n    form: library\n    modules: [example.org/up]\n" +
 		"    imports: {proto: [up/api]}\n    importers:\n      - {dir: sdk/remote, decision: a decision}\nexceptions: []\n"
@@ -68,22 +77,28 @@ func TestProtoImports(t *testing.T) {
 			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 		{"escapes in the path", map[string]string{"plugins/x/x.proto": "syntax = \"proto3\";\n\nimport \"sdk\\x2fremote/v0/remote\\056pr\\u006fto\";\n"},
 			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
+		// The compiler of edition 2024 resolves the file of an option import as it does any
+		// other import.
+		{"an option import", map[string]string{"plugins/x/x.proto": "edition = \"2024\";\n\nimport option \"sdk/remote/v0/remote.proto\";\n"},
+			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 		{"the marks of a comment inside string literals", map[string]string{"plugins/x/x.proto": "syntax = \"proto3\";\n\noption java_package = \"a/*\";\nimport \"sdk/remote/v0/remote.proto\";\noption java_outer_classname = \"*/\";\n"},
 			`plugins/x/x.proto:4: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, r := t.TempDir(), t.TempDir()
-			for name, content := range base {
-				write(t, d, name, content)
-			}
-			for name, content := range tc.files {
-				write(t, d, name, content)
-			}
-			write(t, r, "register.yaml", reg)
-			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-				t.Errorf("err %v, want %q", err, tc.want)
-			}
+			protoMarks.Run(t, tc.name, func(t testing.TB) {
+				d, r := t.TempDir(), t.TempDir()
+				for name, content := range base {
+					write(t, d, name, content)
+				}
+				for name, content := range tc.files {
+					write(t, d, name, content)
+				}
+				write(t, r, "register.yaml", reg)
+				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+					t.Errorf("err %v, want %q", err, tc.want)
+				}
+			})
 		})
 	}
 }
