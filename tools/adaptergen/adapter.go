@@ -81,10 +81,10 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // no enum beside them, and with a plain string field per parameter after the context or
 // result before the error, named in snake case, the one unnamed result `result`, and
 // numbered from 1 in the order of the Go signature (ADR-041 decision 35, addition of
-// 2026-12-01, Q29 (a)), none named as a name that the adapter writes nor with the Go name
-// ProtoReflect; a registry Registry whose Register takes a name and the contribution, an
-// Inventory and dispatch methods; the key Key; and the ledger label Label. It names each
-// field and its getter as protoc-gen-go does (goNames).
+// 2026-12-01, Q29 (a)), none named _ or as a name that the adapter writes nor with the Go
+// name ProtoReflect; a registry Registry whose Register takes a name and the
+// contribution, an Inventory and dispatch methods; the key Key; and the ledger label
+// Label. It names each field and its getter as protoc-gen-go does (goNames).
 func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files []*ast.File) ([]byte, error) {
 	where := f.GetName() + ": "
 	dir := path.Dir(f.GetName())
@@ -226,6 +226,9 @@ func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.Descriptor
 			return r, fmt.Errorf("the method %s takes a parameter outside the toys' set, a named string", name)
 		}
 		for _, n := range p.Names {
+			if n.Name == "_" {
+				return r, fmt.Errorf("the method %s names a parameter _, which the kernel half passes on as a value", name)
+			}
 			if slices.Contains(append(reserved, name+"Request", name+"Reply", svc+"_"+name+"_FullMethodName"), n.Name) {
 				return r, fmt.Errorf("the method %s names a parameter %s, a name that the adapter writes", name, n.Name)
 			}
@@ -255,6 +258,8 @@ func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.Descriptor
 		switch {
 		case !isType(res.typ, "", "string"):
 			return r, fmt.Errorf("the method %s returns a type outside the toys' set, a string", name)
+		case res.name == "_":
+			return r, fmt.Errorf("the method %s names a result _, which the handler declares and sets in the reply", name)
 		case slices.Contains(reserved, field):
 			return r, fmt.Errorf("the method %s names a result %s, whose field %s is a name that the adapter writes", name, res.name, field)
 		case res.name == "" && len(results) == 2:
