@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var overflowCandidates = []struct {
@@ -105,16 +103,19 @@ type eventCollector struct {
 	got []Event
 }
 
-func (c *eventCollector) observe(rig *overflowRig, label string) {
+// observe registers c on the root as label and returns its disposer.
+func (c *eventCollector) observe(rig *overflowRig, label string) Disposer {
 	rig.t.Helper()
-	if _, err := rig.obs.ObserveEvents(rig.root, label, func(_ context.Context, event Event) error {
+	dispose, err := rig.obs.ObserveEvents(rig.root, label, func(_ context.Context, event Event) error {
 		c.mu.Lock()
 		c.got = append(c.got, event)
 		c.mu.Unlock()
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		rig.t.Fatal(err)
 	}
+	return dispose
 }
 
 // checkTail verifies the collector holds every ledger event from its first on,
@@ -165,32 +166,13 @@ func receiveWithin[T any](t *testing.T, ctx context.Context, ch <-chan T, what s
 }
 
 func TestObserverOverflowDetachesOnlyTheStalledObserver(t *testing.T) {
-	detachesOnlyTheStalled(t, false)
-}
-
-// TestObserverOverflowCloseBlamesNoObserver is the case above with one more check: no
-// observer listens to more events of Close than the bound. Close emits its events with no
-// wait that the case can make, and the bound blames whichever observer the worker is
-// inside, or about to run, when it is crossed, one whose owner quiesces too (ADR-034, the
-// rule of 2026-11-19). An observer that hears more of them than the bound may so be
-// detached at random, and the check that Close leaves one overflow fails.
-func TestObserverOverflowCloseBlamesNoObserver(t *testing.T) {
-	expectfail.Test(t, "the observer that keeps up hears the events of Close, more of them than the bound on graph-lock", func(t *testing.T) {
-		detachesOnlyTheStalled(t, true)
-	})
-}
-
-// detachesOnlyTheStalled runs the case of TestObserverOverflowDetachesOnlyTheStalledObserver
-// on each candidate, with the check of TestObserverOverflowCloseBlamesNoObserver when
-// blamesNone is set.
-func detachesOnlyTheStalled(t *testing.T, blamesNone bool) {
 	const backlog = 8
 	for _, candidate := range overflowCandidates {
 		t.Run(candidate.name, func(t *testing.T) {
 			rig := newOverflowRig(t, candidate.make, backlog)
 			stalled := rig.mountStalled("stalled", false)
 			var keepsUp eventCollector
-			keepsUp.observe(rig, "keeps up")
+			leave := keepsUp.observe(rig, "keeps up")
 			if got := rig.r.(RetentionReporter).RetentionStatus().ObserverBacklog; got != backlog {
 				t.Fatalf("RetentionStatus.ObserverBacklog = %d", got)
 			}
@@ -243,6 +225,14 @@ func detachesOnlyTheStalled(t *testing.T, blamesNone bool) {
 			}
 			keepsUp.checkTail(rig) // Every event, including the one after the overflow.
 			calls := stalled.calls.Load()
+			// Close emits its events with no wait that the case can make, more of them than
+			// the bound on graph-lock, and the bound blames whichever observer the worker is
+			// inside, or about to run, when it is crossed, one whose owner quiesces too
+			// (ADR-034, the rule of 2026-11-19). The observer that keeps up leaves first, so
+			// that the bound has no observer to blame and Close leaves the one overflow.
+			if err := leave(rig.ctx); err != nil {
+				t.Fatal(err)
+			}
 			before := rig.obs.ObserverStatus()
 			err = rig.r.Close(rig.ctx)
 			if !errors.Is(err, ErrObserverOverflow) {
@@ -255,7 +245,7 @@ func detachesOnlyTheStalled(t *testing.T, blamesNone bool) {
 			if stalled.calls.Load() != calls || stalled.terminals.Load() != 1 {
 				t.Fatalf("detached observer saw further events (%d -> %d) or %d terminals", calls, stalled.calls.Load(), stalled.terminals.Load())
 			}
-			if n := final.Accepted - before.Accepted; blamesNone && before.Observers != 0 && n > backlog {
+			if n := final.Accepted - before.Accepted; before.Observers != 0 && n > backlog {
 				t.Fatalf("Close emitted %d events, over the bound of %d, to %d observers, which the bound may detach", n, backlog, before.Observers)
 			}
 		})
