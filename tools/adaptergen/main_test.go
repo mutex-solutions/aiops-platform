@@ -22,6 +22,8 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -188,19 +190,59 @@ func glueSet(t testing.TB) *descriptorpb.FileDescriptorSet {
 	return &set
 }
 
+// glueMarks are the cases of TestGlue that fail until the glue refuses a message whose Go
+// name protoc-gen-go gives otherwise and a service with a lower-case first letter.
+var glueMarks = expectfail.Set{
+	"a message whose Go name has a letter after a digit":    "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
+	"a message whose Go name has an underscore":             "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
+	"a nested message with a lower-case first letter":       "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
+	"a nested message whose name starts with an underscore": "the glue names a message as the proto does, and does not hold that name to the name that protoc-gen-go gives it",
+	"a service with a lower-case first letter":              "the glue does not check the first letter of the service, which tells its client interface and its client type apart",
+}
+
 // The glue of a service (ADR-063 decision 13; ADR-041 decision 4): for a unary call, a
 // bidirectional stream and a server stream, the file beside the wire types of the .proto
 // file equals its golden, which says it is generated, is formatted, names each call by
 // its full method name and uses the public API of grpc-go. A client stream, a message of
-// another Go package and a file that carries go_package are refused.
+// another Go package, a message whose Go name in the glue is not the one that
+// protoc-gen-go gives it, a service with a lower-case first letter and a file that
+// carries go_package are refused.
 func TestGlue(t *testing.T) {
 	golden := filepath.Join("testdata", "zz_x.go.golden")
+	// request names the message Req of every call name.
+	request := func(name string) func(*descriptorpb.FileDescriptorSet) {
+		return func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].MessageType[0].Name = proto.String(name)
+			for _, m := range s.File[0].Service[0].Method {
+				m.InputType = proto.String(".aiops.x." + name)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		edit func(*descriptorpb.FileDescriptorSet)
 		want string // a part of the error, or "" for the golden
 	}{
 		{"the golden", func(*descriptorpb.FileDescriptorSet) {}, ""},
+		// protoc-gen-go camel-cases the name of a message: a letter after a digit starts a
+		// word in upper case, and an underscore before a lower-case letter is dropped, so
+		// the glue, which names a message as the proto does, would name a type that it does
+		// not write.
+		{"a message whose Go name has a letter after a digit", request("Req2x"), "Store.Get: the glue names a message Req2x, and protoc-gen-go names it Req2X"},
+		{"a message whose Go name has an underscore", request("Get_req"), "Store.Get: the glue names a message Get_req, and protoc-gen-go names it GetReq"},
+		{"a nested message with a lower-case first letter", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].MessageType[1].NestedType[0].Name = proto.String("part")
+			s.File[0].Service[0].Method[2].OutputType = proto.String(".aiops.x.Res.part")
+		}, "Store.Watch: the glue names a message Res_part, and protoc-gen-go names it ResPart"},
+		{"a nested message whose name starts with an underscore", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].MessageType[1].NestedType[0].Name = proto.String("_Part")
+			s.File[0].Service[0].Method[2].OutputType = proto.String(".aiops.x.Res._Part")
+		}, "Store.Watch: the glue names a message Res__Part, and protoc-gen-go names it Res_XPart"},
+		// The glue declares the client interface under the name of the service and the
+		// client type under that name with a lower-case first letter.
+		{"a service with a lower-case first letter", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Service[0].Name = proto.String("store")
+		}, "sdk/remote/x/x.proto: the service store does not start with an upper-case letter"},
 		{"a client stream", func(s *descriptorpb.FileDescriptorSet) {
 			s.File[0].Service[0].Method[2].ClientStreaming = proto.Bool(true)
 			s.File[0].Service[0].Method[2].ServerStreaming = nil
@@ -216,25 +258,27 @@ func TestGlue(t *testing.T) {
 		}, "sdk/remote/x/x.proto carries go_package"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set := glueSet(t)
-			tc.edit(set)
-			gen, err := glue(set)
-			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("err %v, want %q", err, tc.want)
+			glueMarks.Run(t, tc.name, func(t testing.TB) {
+				set := glueSet(t)
+				tc.edit(set)
+				gen, err := glue(set)
+				if tc.want != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("err %v, want %q", err, tc.want)
+					}
+					return
 				}
-				return
-			}
-			got := gen["sdk/remote/x/zz_x.go"]
-			if *update && got != nil {
-				if err := os.WriteFile(golden, got, 0o644); err != nil {
-					t.Fatal(err)
+				got := gen["sdk/remote/x/zz_x.go"]
+				if *update && got != nil {
+					if err := os.WriteFile(golden, got, 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			want, rerr := os.ReadFile(golden)
-			if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
-				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
-			}
+				want, rerr := os.ReadFile(golden)
+				if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
+					t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
+				}
+			})
 		})
 	}
 	// The golden itself: generated, formatted, each call by its full method name.
