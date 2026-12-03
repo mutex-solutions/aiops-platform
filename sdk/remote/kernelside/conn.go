@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -156,11 +157,23 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // load (decision 16); passing it is an error that matches context.DeadlineExceeded. A
 // refusal, and a broken rule of the plugin while it runs, is a *remote.Error that names
 // its reason, and a dial that got no session matches ErrNoSession; either way the
-// connection is closed.
+// connection is closed. A field of its own that is not valid UTF-8, which the encoder of
+// the transport would refuse, the release or a feature name, is refused before any send
+// with an error that names the field, and the connection is closed (the owner answers of
+// 2026-12-03 on group 1, under decision 35).
 func (c *Conn) Handshake(ctx context.Context, p Peer) error {
-	if p.ValidID == nil || p.Verdict == nil {
+	var refused error
+	switch {
+	case p.ValidID == nil || p.Verdict == nil:
+		refused = errors.New("kernelside: a handshake needs the validator of the plugin id and the verdict of the gate")
+	case !utf8.ValidString(p.Release):
+		refused = errors.New("kernelside: the field aiops.remote.handshake.Hello.diagnostics, its value release, is not valid UTF-8")
+	case slices.ContainsFunc(p.Features, func(f string) bool { return !utf8.ValidString(f) }):
+		refused = errors.New("kernelside: the field aiops.remote.v0.Open.features is not valid UTF-8")
+	}
+	if refused != nil {
 		c.Close()
-		return errors.New("kernelside: a handshake needs the validator of the plugin id and the verdict of the gate")
+		return refused
 	}
 	if p.Log == nil {
 		p.Log = slog.Default()

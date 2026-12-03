@@ -17,17 +17,9 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
-
-// sessionMarks are the cases of TestSession that fail until the kernel side refuses a
-// field of its own that is not valid UTF-8 before it sends the message that carries it.
-var sessionMarks = expectfail.Set{
-	"a Hello or an Open whose fields are not valid UTF-8": "the kernel side sends a release and feature names that are not valid UTF-8, which the encoder of the transport refuses with INTERNAL",
-	"a generation that is not valid UTF-8":                "the kernel side sends a generation that is not valid UTF-8, which the encoder of the transport refuses with INTERNAL, and the session ends",
-}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -955,6 +947,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

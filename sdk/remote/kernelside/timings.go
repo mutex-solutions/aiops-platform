@@ -36,7 +36,12 @@
 // is valid UTF-8. It follows also the owner answers of 2026-12-03 on group 1, a later
 // addition under decision 35: Deactivate sends a Deactivate only on a session on which an
 // Activate was sent, and on any other ends the session at once with its Bye, OK with the
-// message deactivated, with no wait for a Deactivated that cannot come.
+// message deactivated, with no wait for a Deactivated that cannot come; and a field of type
+// string of its own that is not valid UTF-8 is refused before the send, with an error that
+// names the field, and the message that would carry it is not sent: Handshake refuses a
+// release or a feature name so and closes the connection, and Activate refuses a
+// generation so, with the activation not ACTIVE on the wire and the session kept. The text
+// of a status is not refused: it crosses with U+FFFD, as above.
 package kernelside
 
 import "time"
