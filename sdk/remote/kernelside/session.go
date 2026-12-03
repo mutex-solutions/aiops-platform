@@ -360,13 +360,15 @@ func (c *Conn) id() *remotev0.ActivationId {
 // Activate sends Activate with the row's config, from which the activation is ACTIVE on
 // the wire, and waits for Activated within the deadline of ctx, the load deadline it is
 // given (decision 16); Activate answers Identify (decision 8). An Activated with an
-// error, or none, ends the session with Bye and is returned. A broken rule of the plugin
-// while it waits is returned, as a refusal (decision 18), and so is the end of a session
-// whose transport refused the frame, bound for one over 4 MiB (decision 19). A generation
-// that is not valid UTF-8, which the encoder of the transport would refuse, is refused
-// with an error that names the field: no Activate is sent, the activation is not ACTIVE
-// on the wire, and the session stays (the owner answers of 2026-12-03 on group 1, under
-// decision 35).
+// error, or none, ends the session with Bye and is returned: none within the deadline of
+// ctx is DEADLINE_EXCEEDED, and a ctx that the caller cancels first is CANCELLED, which
+// matches context.Canceled, in the error and in the Bye alike (decision 10). A broken
+// rule of the plugin while it waits is returned, as a refusal (decision 18), and so is
+// the end of a session whose transport refused the frame, bound for one over 4 MiB
+// (decision 19). A generation that is not valid UTF-8, which the encoder of the transport
+// would refuse, is refused with an error that names the field: no Activate is sent, the
+// activation is not ACTIVE on the wire, and the session stays (the owner answers of
+// 2026-12-03 on group 1, under decision 35).
 func (c *Conn) Activate(ctx context.Context, generation string, config []byte) error {
 	if !utf8.ValidString(generation) {
 		return errors.New("kernelside: the field aiops.remote.v0.Activate.generation is not valid UTF-8")
@@ -395,7 +397,7 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 			c.wait(by)
 			return c.Err()
 		case <-ctx.Done():
-			st = missed
+			st = unanswered(ctx, missed)
 		}
 	}
 	c.stop(st.Err(), &st, by)
@@ -406,10 +408,12 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 // ConfigUpdated (decisions 16 and 59). An error, whatever its code and reason, or no
 // answer, ends the session with Bye, which the plugin is given Timings.UpdateConfig more
 // to read, as a lost session, so that the proxy dials again: the error of the step and of
-// the session matches ErrLost and holds the status as text alone. A broken rule of the
-// plugin while it waits is returned, as a refusal and not a lost session (decision 18),
-// after the same wait at most, and so is the end of a session whose transport refused the
-// frame, bound for one over 4 MiB (decision 19).
+// the session matches ErrLost and holds the status as text alone, which for no answer is
+// DEADLINE_EXCEEDED, or CANCELLED where the caller cancels ctx first, as is the status of
+// the Bye (decision 10). A broken rule of the plugin while it waits is returned, as a
+// refusal and not a lost session (decision 18), after the same wait at most, and so is the
+// end of a session whose transport refused the frame, bound for one over 4 MiB (decision
+// 19).
 func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, c.t.UpdateConfig)
 	defer cancel()
@@ -432,7 +436,7 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 			c.wait(time.Now().Add(c.t.UpdateConfig))
 			return c.Err()
 		case <-ctx.Done():
-			st = missed
+			st = unanswered(ctx, missed)
 		}
 	}
 	// The status is text alone, so that no code or reason of the plugin reads as a refusal.
@@ -509,6 +513,17 @@ func (c *Conn) failed(ctx context.Context, err error, by time.Time) error {
 		return e
 	}
 	return err
+}
+
+// unanswered is the status of a step whose context, ctx, ended before its answer came:
+// CANCELLED, which matches context.Canceled, where the caller cancelled it (decision 10,
+// its row of a cancelled context), and missed where its deadline passed (reading 1 of the
+// addition of 2026-12-01 under decision 35).
+func unanswered(ctx context.Context, missed remote.Status) remote.Status {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return remote.StatusOf(ctx.Err())
+	}
+	return missed
 }
 
 // unwire is the message Status as a remote.Status; a missing one is OK.

@@ -27,14 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// endsMarks are the cases of TestEnds that fail until a step whose caller cancels its
-// context ends with CANCELLED.
-var endsMarks = expectfail.Set{
-	"a step whose caller cancels its context": "Activate and UpdateConfig read a cancelled context as a deadline passed, and send a Bye with DEADLINE_EXCEEDED",
-}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -1172,7 +1165,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
