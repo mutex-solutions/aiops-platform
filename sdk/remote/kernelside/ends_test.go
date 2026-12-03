@@ -27,7 +27,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// endsMarks are the cases of TestEnds that fail until a step whose caller cancels its
+// context ends with CANCELLED.
+var endsMarks = expectfail.Set{
+	"a step whose caller cancels its context": "Activate and UpdateConfig read a cancelled context as a deadline passed, and send a Bye with DEADLINE_EXCEEDED",
+}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -1109,8 +1116,63 @@ func TestEnds(t *testing.T) {
 				t.Errorf("a Deactivate after a refusal with protocol that the reader has not read: %v, the session %v; want protocol for both and the connection closed", err, c.Err())
 			}
 		}},
+		// A step whose caller cancels its context before the answer comes ends with
+		// CANCELLED, and so does the Bye that ends the session: DEADLINE_EXCEEDED is for an
+		// answer that does not come within the step's deadline (decision 10, its row of a
+		// cancelled context; reading 1 of the addition of 2026-12-01 under decision 35).
+		// Activate returns that status, which matches context.Canceled; UpdateConfig ends
+		// the session as lost and holds the status as text.
+		{"a step whose caller cancels its context", func(t testing.TB) {
+			for _, step := range []struct {
+				what      string
+				activated bool
+				run       func(c *Conn, ctx context.Context) error
+				ok        func(err error) bool
+			}{
+				{"Activate", false, func(c *Conn, ctx context.Context) error { return c.Activate(ctx, "g1", []byte(`{}`)) },
+					func(err error) bool {
+						return errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+					}},
+				{"UpdateConfig", true, func(c *Conn, ctx context.Context) error { return c.UpdateConfig(ctx, []byte(`{}`)) },
+					func(err error) bool {
+						return errors.Is(err, ErrLost) && strings.Contains(err.Error(), codes.Canceled.String()) && !strings.Contains(err.Error(), codes.DeadlineExceeded.String())
+					}},
+			} {
+				frames := make(chan *remotev0.KernelFrame, 8)
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if step.activated {
+						if _, err := activate(s, ok0); err != nil {
+							return err
+						}
+					}
+					return drain(s, frames)
+				})}, Timings{UpdateConfig: 10 * time.Second})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if step.activated {
+					if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				time.AfterFunc(100*time.Millisecond, cancel)
+				start := time.Now()
+				err := step.run(c, ctx)
+				took := time.Since(start)
+				var bye *remotev0.Status
+				for _, f := range all(frames) {
+					if f.GetBye() != nil {
+						bye = f.GetBye().GetStatus()
+					}
+				}
+				if !step.ok(err) || codes.Code(bye.GetCode()) != codes.Canceled || took > 2*time.Second || !closed(c) {
+					t.Errorf("%s whose context is cancelled after 100ms of 10s: %v after %v, the Bye %v; want CANCELLED for both at the cancel and the connection closed", step.what, err, took, bye)
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
