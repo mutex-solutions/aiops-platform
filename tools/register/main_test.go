@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -95,7 +97,7 @@ func baseInputs() inputs {
 	}
 }
 
-func run(t *testing.T, src string, in inputs) []string {
+func run(t testing.TB, src string, in inputs) []string {
 	t.Helper()
 	r, err := parse([]byte(src))
 	if err != nil {
@@ -372,6 +374,34 @@ func TestEachClauseFails(t *testing.T) {
 			t.Errorf("%s: want a finding with %q, got:\n%s", c.name, c.want, strings.Join(got, "\n"))
 		}
 	}
+}
+
+// U7 holds each version that an entry records for a module, in its modules or in its
+// contains, to what the builds select, and not only that of the last entry in the file
+// that records it: the contains of sigstore-go records grpc-go, protobuf-go and
+// golang.org/x/net at the pins of their own entries (ADR-054 decisions 6 and 28). Two
+// entries that record one module at different versions fail even where no build
+// selects it.
+func TestEveryRecordedVersionIsHeld(t *testing.T) {
+	src := strings.Replace(base, "{module: example.org/dep, version: v0.2.0, licence: BSD-3-Clause}",
+		"{module: example.org/dep, version: v0.1.0, licence: BSD-3-Clause}\n      - {module: example.org/gone, version: v1.0.0, licence: MIT}", 1)
+	src = strings.Replace(src, "    mark: needs-approval\n    default: false\n  - id: tool",
+		"    mark: needs-approval\n    contains:\n      - {module: example.org/dep, version: v0.2.0, licence: BSD-3-Clause}\n"+
+			"      - {module: example.org/gone, version: v1.1.0, licence: MIT}\n    default: false\n  - id: tool", 1)
+	if src == base {
+		t.Fatal("the edit of base matched nothing")
+	}
+	expectfail.Run(t, "U7 holds to the builds the version of the last entry that records a module", func(t testing.TB) {
+		got := run(t, src, baseInputs())
+		for _, want := range []string{
+			"example.org/dep: the build selects v0.2.0, the pin is v0.1.0 in the entry lib",
+			"example.org/gone: lib records v1.0.0, river-like records v1.1.0",
+		} {
+			if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
+				t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
+			}
+		}
+	})
 }
 
 // The readers of 00 §3.2, of the AGPL boundary list and of the licence record find
