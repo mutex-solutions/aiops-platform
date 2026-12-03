@@ -23,14 +23,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// helloMarks are the cases of TestHello that fail until the kernel side reads the Hello
-// of the plugin as its transport receives it.
-var helloMarks = expectfail.Set{
-	"a Hello as the kernel receives it": "the bound of a Hello is measured on the message that it decodes to, and a Hello that does not decode fails with a plain error of the transport",
-}
 
 // helloBytes is a codec of the plugin's server that writes the answer to Hello as the
 // bytes that it holds, as a plugin not written in Go may encode it, and any other message
@@ -318,6 +311,6 @@ func TestHello(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { helloMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

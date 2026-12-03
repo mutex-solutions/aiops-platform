@@ -221,9 +221,23 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 		Diagnostics: map[string]string{"sdk": module, "sdkVersion": sdkVersion(), "release": c.p.Release}}
 	var trailer metadata.MD
 	var at peer.Peer
-	theirs, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine, grpc.Trailer(&trailer), grpc.Peer(&at))
+	theirs, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine, grpc.Trailer(&trailer), grpc.Peer(&at), grpc.MaxCallRecvMsgSize(remote.HelloBytes))
 	if err != nil {
-		return nil, refused(status.Convert(err), trailer, false)
+		// The transport of the kernel reads the answer before any code does: its receive
+		// limit refuses, unread, a Hello over 4,096 bytes as encoded (decision 19), and its
+		// decoder a Hello that it cannot read, as one with a string that is not valid UTF-8,
+		// which breaks the form of a Hello (decision 10). A plugin that sends either text
+		// in a status of its own only fails its own proxy, as overrun has it.
+		s := status.Convert(err)
+		var size, limit int
+		if n, _ := fmt.Sscanf(s.Message(), "grpc: received message larger than max (%d vs. %d)", &size, &limit); n == 2 && limit == remote.HelloBytes && s.Code() == codes.ResourceExhausted {
+			return nil, c.refuseHello("4096 bytes", size)
+		}
+		if undecodable(s) {
+			c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "rule", "a Hello that does not decode")
+			return nil, remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello that does not decode"}.Err()
+		}
+		return nil, refused(s, trailer, false)
 	}
 	if err := c.checkHello(theirs); err != nil {
 		return nil, err
@@ -293,18 +307,12 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	return nil, c.Err()
 }
 
-// checkHello holds the Hello of the plugin to the bounds of ADR-041 decision 19 and to
-// the kind PLUGIN. A refusal logs the peer, the bound and the size and nothing of the
-// content; an accepted Hello is logged with each key and value quoted.
+// checkHello holds the Hello of the plugin to the bounds of ADR-041 decision 19 on its
+// parts, the receive limit of the Hello call holding it to its bound as encoded, and to
+// the kind PLUGIN. An accepted Hello is logged with each key and value quoted.
 func (c *Conn) checkHello(h *handshake.Hello) error {
-	refuse := func(bound string, size int) error {
-		c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "bound", bound, "size", size)
-		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound,
-			Message: fmt.Sprintf("a Hello over the bound of %s: %d", bound, size)}.Err()
-	}
+	refuse := c.refuseHello
 	switch {
-	case proto.Size(h) > remote.HelloBytes:
-		return refuse("4096 bytes", proto.Size(h))
 	case len(h.Majors) > remote.HelloMajors:
 		return refuse("16 majors", len(h.Majors))
 	case len(h.Diagnostics) > remote.HelloDiagnostics:
@@ -328,6 +336,13 @@ func (c *Conn) checkHello(h *handshake.Hello) error {
 	}
 	c.p.Log.Info("kernelside: the Hello of a plugin", "plugin", c.p.Plugin, "majors", fmt.Sprint(h.Majors), "diagnostics", strings.Join(diag, " "))
 	return nil
+}
+
+// refuseHello refuses the Hello of the plugin, over bound with size, and logs the peer,
+// the bound and the size and nothing of the content (ADR-041 decision 19).
+func (c *Conn) refuseHello(bound string, size int) error {
+	c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "bound", bound, "size", size)
+	return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("a Hello over the bound of %s: %d", bound, size)}.Err()
 }
 
 // checkIdentify holds Identify to the bounds of ADR-041 decision 19 and to the kept
@@ -443,6 +458,12 @@ func overrun(s *status.Status) bool {
 	m := s.Message()
 	return s.Code() == codes.ResourceExhausted && strings.HasSuffix(m, fmt.Sprintf(" vs. %d)", remote.MessageBytes)) &&
 		(strings.HasPrefix(m, "grpc: received message larger than max (") || strings.HasPrefix(m, "trying to send message larger than max ("))
+}
+
+// undecodable says whether s is the end of a call whose answer the decoder of the kernel's
+// transport could not read, in the form in which gRPC writes it.
+func undecodable(s *status.Status) bool {
+	return s.Code() == codes.Internal && strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message")
 }
 
 // sameConn says whether the peer of the session is the connection of the Hello, by the
