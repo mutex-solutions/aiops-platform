@@ -13,6 +13,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -531,6 +532,40 @@ func TestALockedRemotePluginIsAdmittedAndBuiltWithNoRestart(t *testing.T) {
 	}
 	if slices.Contains(pl.Closure, "echo:e1") || len(pl.Entries) == 0 {
 		t.Errorf("a change of the volatile field alone restarts the row: closure %v", pl.Closure)
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
+	}
+}
+
+// The loader takes a change of a row's config for a commit in place by the volatile paths
+// of the catalog's entry of the row's plugin, and the plan of a generation by those of
+// the gate's entry, so the plan says what the loader does (effectOf). For a locked remote
+// plugin the catalog answers with the entry that the gate reads from the manifest that
+// install kept, read from the home as it is: a change of a volatile field of a remote row
+// alone is a commit in place to both (ADR-063 decision 49; ADR-034 decision 21). Entries
+// lists the module table, and an id that is neither in it nor locked has no entry.
+func TestTheCatalogAnswersForALockedRemotePlugin(t *testing.T) {
+	var l launched
+	r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
+	bindLaunch(r.fixture, "t/probe")
+	r.install()
+	r.trust()
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	l.mu.Lock()
+	cat := l.cat
+	l.mu.Unlock()
+	expectfail.Run(t, "the catalog holds the entries of the module table alone", func(t testing.TB) {
+		e, ok := cat.Lookup("acme/echo")
+		_, only := loaderdef.VolatileOnly(map[string]any{"reply": "hi"}, map[string]any{"reply": "again"}, e.Volatile)
+		if !ok || e.ID != "acme/echo" || !slices.Equal(e.Volatile, []string{"reply"}) || len(e.Provides) != 0 || !only {
+			t.Errorf("the catalog's entry of the locked remote plugin: %+v, %v; a change of reply alone is volatile: %v", e, ok, only)
+		}
+	})
+	if _, ok := cat.Lookup("x/none"); ok || slices.ContainsFunc(cat.Entries(), func(e launch.CatalogEntry) bool { return e.ID == "acme/echo" }) {
+		t.Errorf("the catalog has an entry of an id that is neither in the module table nor locked, or lists the remote plugin")
 	}
 	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
 		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
