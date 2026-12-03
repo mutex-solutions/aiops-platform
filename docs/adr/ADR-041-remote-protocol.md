@@ -3,9 +3,10 @@
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
   (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30,
-  2026-12-01 and 2026-12-02, with the owner's second answers of 2026-11-28; the three
-  runs of decision 38 recorded 2026-11-27, and the two rows of the third run that were
-  left, with the run of the count of decision 56 under load, recorded 2026-11-28. Questions
+  2026-12-01, 2026-12-02 and 2026-12-03, with the owner's second answers of 2026-11-28;
+  the three runs of decision 38 recorded 2026-11-27, and the two rows of the third run
+  that were left, with the run of the count of decision 56 under load, recorded
+  2026-11-28. Questions
   Q15 to Q29 are answered, Q25 to Q27 by the owner answers of 2026-11-29, and Q28 and
   Q29, the two points that the owner answers of 2026-11-30 on group 1 left, which the
   section "Questions for the owner after the addition of 2026-11-30" put to the
@@ -93,6 +94,10 @@
   second owner answers of 2026-12-02 on group 1, on UTF-8 in the frames of the session
   and on what the reader of `sdk/remotehost` queues, are recorded by a fifth dated
   addition under decision 35, with second notes of that date at decisions 10 and 19.
+  The owner answers of 2026-12-03 on group 1, on a `Deactivate` when no `Activate` was
+  sent and on UTF-8 in the other fields of type `string` that a side sends, are
+  recorded by a sixth dated addition under decision 35, with notes of that date at
+  decisions 8 and 10.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -407,6 +412,15 @@ list against the code and the texts at `bbfd839` shows these facts:
    sent. A `Register` with an id at or below it, a repeated id included, is a broken
    rule of the protocol: the kernel sends `Bye` with `protocol` and the proxy fails
    (decision 18).
+
+   Note of 2026-12-03, the owner answers of 2026-12-03 on group 1 (the addition of that
+   date under decision 35, its bullet on a `Deactivate` when no `Activate` was sent):
+   the kernel sends `Deactivate` only on a session on which it has sent an `Activate`.
+   When no `Activate` was ever sent on the session, the kernel side sends no
+   `Deactivate` and waits for no `Deactivated`: it ends the session at once with its
+   `Bye`, `OK` with the message `deactivated` (reading 1 of the addition of 2026-12-01
+   under decision 35). For that case alone this qualifies the line of decision 17 by
+   which the proxy disposer sends `Deactivate` and waits for `Deactivated`.
 9. **Activation on the wire.** An activation is ACTIVE on the wire from the kernel's
    `Activate` to its `Deactivate` or to the end of the session, whichever is first.
    - The plugin-side host runs one fiber per activation with that activation's config
@@ -500,6 +514,16 @@ list against the code and the texts at `bbfd839` shows these facts:
       stage, or a `Callback`, its definition or method, and that is not valid UTF-8 is
       refused locally by `sdk/remotehost` with an error that names the field. Nothing is
       sent, and the session stays.
+
+    Note of 2026-12-03, the owner answers of 2026-12-03 on group 1 (the addition of that
+    date under decision 35, its bullet on UTF-8). The local refusal of the second note
+    of 2026-12-02 extends to every other field of type `string` that a side sends: each
+    side refuses locally, before the send, a field of its own that is not valid UTF-8,
+    with an error that names the field, and the frame that would carry it is not sent.
+    So `Serve` of `sdk/remotehost` refuses at start a version that is not valid UTF-8,
+    and the kernel side refuses an `Activate` whose generation, and a `Handshake` whose
+    features, are not valid UTF-8. The text of a status is not refused: it keeps the
+    rule of that note, U+FFFD in place of each byte that is not valid UTF-8, as built.
 
 ### The digest and the activation id
 
@@ -1809,6 +1833,67 @@ list against the code and the texts at `bbfd839` shows these facts:
     `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`. The rules that the set gives `serve()`
     of the Python SDK land with it in group 4.
+
+    Addition of 2026-12-03, the owner answers of 2026-12-03 on group 1. The group 1
+    line, which carries the second owner answers of 2026-12-02 on group 1, left the
+    owner two points: a `Deactivate` on a session on which no `Activate` was ever sent,
+    and the fields of type `string` that a side sends other than the text of a status
+    and the names of a `Register` and a `Callback`, on which the addition just above
+    rules. On 2026-12-03 the owner answered each of them with the option recommended to
+    the owner. The set is named "the owner answers of 2026-12-03 on group 1". This
+    addition records both answers, each of which changes code of group 1. The owner
+    answers of 2026-12-01 on group 1, the second owner answers of that date, the owner
+    answers of 2026-12-02 on group 1 and the second owner answers of that date stand as
+    the four additions above record them. This addition qualifies, for the case that its
+    first bullet names, the line of decision 17 by which the proxy disposer sends
+    `Deactivate` and waits for `Deactivated`; otherwise it adds rules where decisions 1
+    to 34 and the additions above are silent, and it changes no line that they write.
+    Notes of this date at decisions 8 and 10 point here. Each change of code lands on
+    the group 1 line after a case that fails on its base, before group 1 merges (ADR-063
+    decisions 1, 29 and 30).
+    - **A `Deactivate` when no `Activate` was sent** (decisions 8, 9 and 17, and
+      readings 1 to 3 of the addition of 2026-12-01). An activation is ACTIVE on the
+      wire from the kernel's `Activate` (decision 9), so a session on which the kernel
+      side has sent no `Activate` holds no activation to deactivate. When the proxy
+      disposer ends such a session, the kernel side sends no `Deactivate` and waits for
+      no `Deactivated`: it ends the session at once with its `Bye`, `OK` with the
+      message `deactivated` (reading 1 of that addition), and then closes the
+      connection as after any `Bye` (reading 2 of that addition). The disposer spends
+      no part of its bound of decision 16 on an answer that cannot come. Until the
+      change, the kernel side sends the `Deactivate`, with the activation id of `Open`,
+      which `sdk/remotehost`, holding no activation, answers with a `Result` with
+      `protocol` (reading 3 of that addition), and it waits for a `Deactivated` until
+      the bound of the disposer passes. The change lands after its failing case.
+    - **UTF-8 in the other fields of type `string` that a side sends** (decisions 6, 8
+      and 10). The second owner answers of 2026-12-02 on group 1 have a side make the
+      text of a status valid UTF-8 before the send, and have `sdk/remotehost` refuse
+      the names of a `Register` or a `Callback` that are not valid UTF-8 (the addition
+      just above). This answer gives every other field of type `string` that a side
+      sends the rule of those names: each side refuses locally, before the send, a
+      field of its own that is not valid UTF-8, with an error that names the field, and
+      the frame that would carry it is not sent. The answer names these cases:
+      - `Serve` of `sdk/remotehost` refuses at start a version, the value that
+        `Identify.version` carries (decision 6), that is not valid UTF-8.
+      - The kernel side refuses an `Activate` whose generation is not valid UTF-8.
+      - The kernel side refuses a `Handshake` whose features, the feature names of the
+        kernel that `Open.features` carries (decision 6), are not valid UTF-8.
+
+      The text of a status is not refused: its reason and its message keep being made
+      valid UTF-8, with U+FFFD in place of each byte that is not, as the addition just
+      above has it and as built. The rule binds each side, so `serve()` of the Python
+      SDK, in group 4, follows it for the fields that it sends. Until the change, the
+      encoder of the transport refuses a frame that carries such a field, and the
+      stream of the session ends with `INTERNAL` (the addition just above). The changes
+      land after their failing cases.
+
+    Made with this addition: the status of this ADR, and notes of this date at decisions
+    8 and 10. No line of `00` changes. Left, on the group 1 line on the branch
+    `s2b/integration`: the code of the `Deactivate` with no `Activate` sent, in the
+    kernel side, and of the local refusals of UTF-8, in `Serve` and in the kernel side,
+    each after its failing case; and the record of the set in the working record
+    `docs/design/s2b-report.md` and in the package documentation of
+    `sdk/remote/kernelside` and `sdk/remotehost`. The rule that the set gives `serve()`
+    of the Python SDK lands with it in group 4.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
