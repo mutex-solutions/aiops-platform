@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -560,4 +561,21 @@ func TestPluginsOwnError(t *testing.T) {
 			k.ping()
 		})
 	}
+}
+
+// A plugin whose fiber is not ACTIVE once its activation has ended, as one whose Need no
+// fiber provides stays PENDING, answers Activated with an error that names the state of
+// the fiber, and with no error of the fiber when it has none.
+func TestActivatedNamesTheStateOfTheFiber(t *testing.T) {
+	expectfail.Run(t, "active writes the error of State into its text even when it is nil, so the text ends with <nil>", func(t testing.TB) {
+		p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(kernel.NewKey[int]("remotehost.missing", 0))},
+			Apply: func(*kernel.Context, any) error { return nil }})
+		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest})
+		k.open()
+		const want = "the fiber of the plugin is PENDING after its activation"
+		if s := k.activate(`{}`).GetStatus(); s.GetCode() == 0 || !strings.HasSuffix(s.GetMessage(), want) {
+			t.Errorf("Activated of a plugin whose Need no fiber provides: %v, want an error that ends with %q", s, want)
+		}
+		k.ping()
+	})
 }
