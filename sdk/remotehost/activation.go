@@ -257,10 +257,10 @@ func (ss *session) deliver(f *remotev0.KernelFrame) {
 
 // target is what the service of an adapter calls to find the registration of its
 // definition that a call names: the activation id and the effect id of the call's
-// metadata (ADR-041 decision 9). A call before Hello, or whose metadata names no
-// activation and effect, is refused protocol; one of an activation that is not ACTIVE on
-// the wire, or for a registration of the definition whose Register it has not sent or
-// whose Result refused, inactive.
+// metadata (ADR-041 decision 9). A call before Hello, or whose metadata does not name one
+// activation and one effect, each with one value, is refused protocol; one of an
+// activation that is not ACTIVE on the wire, or for a registration of the definition whose
+// Register it has not sent or whose Result refused, inactive.
 func (h *host) target(ctx context.Context, definition string) (any, error) {
 	c := connOf(ctx)
 	c.mu.Lock()
@@ -268,8 +268,9 @@ func (h *host) target(ctx context.Context, definition string) (any, error) {
 	c.mu.Unlock()
 	md, _ := metadata.FromIncomingContext(ctx)
 	id, ok := parseID(md.Get(remote.MetadataActivation))
-	effect, err := strconv.ParseUint(first(md.Get(remote.MetadataEffect)), 10, 64)
-	if !helloed || !ok || err != nil {
+	effects := md.Get(remote.MetadataEffect)
+	effect, err := strconv.ParseUint(first(effects), 10, 64)
+	if !helloed || !ok || err != nil || len(effects) != 1 {
 		return nil, refusal(ctx, protocol("a call before Hello, or whose metadata names no activation and effect"))
 	}
 	h.mu.Lock()
