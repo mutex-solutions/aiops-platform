@@ -12,6 +12,7 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The loader resolves a row whose plugin the module table does not hold through the
@@ -133,6 +134,46 @@ func TestLoaderFailsARowWhoseValueCannotBeBuilt(t *testing.T) {
 	}
 	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("bad", "acme/refused")); !errors.Is(err, refused) || errors.Is(err, def.ErrUnknownPlugin) {
 		t.Errorf("resolve of a value that cannot be built: %v", err)
+	}
+	if st, _ := x.fiber.State(t.Context()); st != kernel.Active {
+		t.Errorf("the loader is %s", st)
+	}
+}
+
+// A row whose plugin the module table does not hold, and whose value the function did
+// not build at its mount, runs a stand-in that returns the refusal (build). The refusals
+// of the launcher's function go away as the home and the generations change: an id that
+// plugins.lock does not lock yet, an artifact that no generation has admitted yet (boot
+// profileContext.remote). So a restart of such a row, and an update that changes its
+// config, mount it again, which asks the function again; an update that changes nothing
+// leaves the row as it is (def.Loader.Update), and a restart of a row whose value was
+// built reuses that value, which asks nothing.
+func TestLoaderAsksTheFunctionAgainForARowWithNoValue(t *testing.T) {
+	p := newProbe()
+	b := &builder{values: map[string]kernel.Plugin{}}
+	x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: b.remote,
+		rows: []def.EntrySpec{row("near", "t/near"), row("far", "acme/far"), row("late", "acme/late")}})
+	x.want("far", kernel.Failed)
+	x.want("late", kernel.Failed)
+	b.set(p.plugin("acme/far", nil))
+	b.set(p.plugin("acme/late", nil))
+	if res := x.apply(update(row("late", "acme/late"))); res[0].Outcome != def.Unchanged || x.state("late") != kernel.Failed {
+		t.Errorf("an update that changes nothing: %+v, the row is %s; want it left as it is", res, x.state("late"))
+	}
+	expectfail.Run(t, "a restart of a row with no value restarts the stand-in that returns the refusal of its mount", func(t testing.TB) {
+		if res := x.apply(restart("far")); res[0].Outcome != def.Restarted || x.state("far") != kernel.Active || p.count("acme/far") != 1 {
+			t.Errorf("a restart of the row: %+v, the row is %s and its value applied %d times; want it mounted again with the value", res, x.state("far"), p.count("acme/far"))
+		}
+		late := row("late", "acme/late")
+		late.Config = map[string]any{"reply": "again"}
+		if res := x.apply(update(late)); res[0].Outcome != def.Restarted || x.state("late") != kernel.Active || p.count("acme/late") != 1 {
+			t.Errorf("an update of the config: %+v, the row is %s and its value applied %d times; want it mounted again with the value", res, x.state("late"), p.count("acme/late"))
+		}
+	})
+	asked := len(b.calls())
+	x.apply(restart("far"))
+	if got := b.calls(); len(got) != asked {
+		t.Errorf("a restart of the row asked the function for %q", got[asked:])
 	}
 	if st, _ := x.fiber.State(t.Context()); st != kernel.Active {
 		t.Errorf("the loader is %s", st)
