@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -12,7 +14,7 @@ const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
 // make check reports and counts every test that is marked expected to fail (ADR-063
 // decision 29): each call of expectfail.Run with the test that holds it, and each case
 // of an expectfail.Set, in every module of the repository, under any import name, with
-// the reason. Nothing under testdata is a test of the repository.
+// the reason.
 func TestExpectFailMarks(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "boot/a_test.go", "package boot\n\nimport (\n\t\"testing\"\n\n\t"+xfImport+"\n)\n\n"+
@@ -23,7 +25,6 @@ func TestExpectFailMarks(t *testing.T) {
 	// Its own Run and Set, and another package of that name: none is the mark.
 	write(t, d, "loader/c_test.go", "package loader\n\nimport expectfail \"example.com/other\"\n\n"+
 		"var _ = expectfail.Set{\"a\": \"b\"}\n\nfunc f() { expectfail.Run(nil, \"x\", nil) }\n")
-	write(t, d, "loader/testdata/d_test.go", "package d\n\nimport "+xfImport+"\n\nvar _ = expectfail.Set{\"a\": \"b\"}\n")
 	got, err := expectFailMarks(d)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +111,29 @@ func TestExpectFailMarksThatTheReportCannotReadAreRefused(t *testing.T) {
 			t.Errorf("%s: marks %q, err %v", tc.name, got, err)
 		}
 	}
+}
+
+// A package under testdata is built once a test imports it, and a test of a package
+// under testdata runs when a test builds it, so a mark there would hide a failing body
+// that the report neither lists nor counts (ADR-063 decision 29). Nothing under testdata
+// is a test of the repository, so a mark there is refused, in a suite and in a test file
+// alike. A file there that does not parse is no Go that a build compiles.
+func TestExpectFailMarksUnderTestdataAreRefused(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "internal/xfprobe/testdata/suite/suite.go", xfHead+"func Run(t *testing.T) {\n\texpectfail.Run(t, \"hidden\", func(t testing.TB) { t.Error(\"this case fails\") })\n}\n")
+	write(t, d, "loader/testdata/d_test.go", "package d\n\nimport "+xfImport+"\n\nvar _ = expectfail.Set{\"a\": \"b\"}\n")
+	write(t, d, "loader/testdata/broken.go", "package broken\n\nfunc {\n")
+	expectfail.Run(t, "the report skips every directory named testdata", func(t testing.TB) {
+		_, err := expectFailMarks(d)
+		for _, want := range []string{"internal/xfprobe/testdata/suite/suite.go:", "loader/testdata/d_test.go:"} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("a mark at %s: %v", want, err)
+			}
+		}
+		if err != nil && strings.Contains(err.Error(), "broken.go") {
+			t.Errorf("a file under testdata that does not parse: %v", err)
+		}
+	})
 }
 
 // make check and the test job of CI both print the report.
