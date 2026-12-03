@@ -107,16 +107,34 @@ func ContributionStatus(ctx context.Context, err error) Status {
 }
 
 // ValidUTF8 returns an error that names the first field of type string of m that does not
-// hold valid UTF-8, or nil. The code that the adapter generator writes checks each message
-// of a definition with it before it sends, since the encoder of the transport refuses such
-// a string with INTERNAL: the kernel half returns the error and makes no call, and the
-// handler returns it as the contribution's own error (ADR-041 decision 10, its note of
-// 2026-12-02). The fields of a definition's messages are plain strings.
+// hold valid UTF-8, or nil: a plain field, a list whose element, or a map whose key or
+// value, is not; it does not read the messages that m holds. The code that the adapter
+// generator writes checks each message of a definition with it before it sends, since the
+// encoder of the transport refuses such a string with INTERNAL: the kernel half returns
+// the error and makes no call, and the handler returns it as the contribution's own error
+// (ADR-041 decision 10, its note of 2026-12-02). The fields of a definition's messages are
+// plain strings.
 func ValidUTF8(m protoreflect.ProtoMessage) error {
 	r := m.ProtoReflect()
 	fields := r.Descriptor().Fields()
 	for i := range fields.Len() {
-		if f := fields.Get(i); f.Kind() == protoreflect.StringKind && !utf8.ValidString(r.Get(f).String()) {
+		f, valid := fields.Get(i), true
+		switch v := r.Get(f); {
+		case f.IsMap():
+			v.Map().Range(func(k protoreflect.MapKey, v protoreflect.Value) bool {
+				valid = (f.MapKey().Kind() != protoreflect.StringKind || utf8.ValidString(k.String())) &&
+					(f.MapValue().Kind() != protoreflect.StringKind || utf8.ValidString(v.String()))
+				return valid
+			})
+		case f.Kind() != protoreflect.StringKind:
+		case f.IsList():
+			for j := range v.List().Len() {
+				valid = valid && utf8.ValidString(v.List().Get(j).String())
+			}
+		default:
+			valid = utf8.ValidString(v.String())
+		}
+		if !valid {
 			return errors.New("the field " + string(f.FullName()) + " is not valid UTF-8")
 		}
 	}

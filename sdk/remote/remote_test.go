@@ -17,15 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// utf8Marks are the cases of TestValidUTF8 that fail until ValidUTF8 reads lists and maps.
-var utf8Marks = expectfail.Set{
-	"an element of a list": "ValidUTF8 reads the value of a list field as the text of the list, which is valid UTF-8",
-	"a value of a map":     "ValidUTF8 reads no map field",
-	"a key of a map":       "ValidUTF8 reads no map field",
-}
 
 // ValidUTF8 names the first field of type string of a message that holds a string that is
 // not valid UTF-8, which the encoder of the transport refuses with INTERNAL (ADR-041
@@ -45,12 +37,10 @@ func TestValidUTF8(t *testing.T) {
 		{"valid UTF-8", &remotev0.Identify{Plugin: "p", Version: "1.0.0", Definitions: []string{"échos@0.2"}, Features: []string{"ä"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			utf8Marks.Run(t, tc.name, func(t testing.TB) {
-				err := ValidUTF8(tc.m)
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != "the field "+tc.want+" is not valid UTF-8") {
-					t.Errorf("ValidUTF8(%v) = %v, want the field %q named", tc.m, err, tc.want)
-				}
-			})
+			err := ValidUTF8(tc.m)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != "the field "+tc.want+" is not valid UTF-8") {
+				t.Errorf("ValidUTF8(%v) = %v, want the field %q named", tc.m, err, tc.want)
+			}
 		})
 	}
 }
