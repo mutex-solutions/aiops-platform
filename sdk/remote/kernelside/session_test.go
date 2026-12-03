@@ -17,9 +17,17 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until the kernel side refuses a
+// field of its own that is not valid UTF-8 before it sends the message that carries it.
+var sessionMarks = expectfail.Set{
+	"a Hello or an Open whose fields are not valid UTF-8": "the kernel side sends a release and feature names that are not valid UTF-8, which the encoder of the transport refuses with INTERNAL",
+	"a generation that is not valid UTF-8":                "the kernel side sends a generation that is not valid UTF-8, which the encoder of the transport refuses with INTERNAL, and the session ends",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -184,6 +192,33 @@ func TestSession(t *testing.T) {
 				t.Errorf("a denial with a text that is not valid UTF-8: %v, the session %v, then %v; want gate-check-3, Bye with FailedPrecondition, gate-check-3 and %q alone, and closed", err, c.Err(), after, "denied: �")
 			}
 		}},
+		// A field of the kernel's own in Hello or Open that is not valid UTF-8, the release
+		// that Hello.diagnostics carries or a feature name that Open.features carries, is
+		// refused before any send, with an error that names the field: Handshake sends no
+		// Hello and no Open and closes the connection (decisions 6 and 10; the owner answers
+		// of 2026-12-03 on group 1, under decision 35).
+		{"a Hello or an Open whose fields are not valid UTF-8", func(t testing.TB) {
+			for _, tc := range []struct {
+				field string
+				peer  func(p *Peer)
+			}{
+				{"aiops.remote.handshake.Hello.diagnostics", func(p *Peer) { p.Release = "v0.9.\xff" }},
+				{"aiops.remote.v0.Open.features", func(p *Peer) { p.Features = []string{"x-later", "x-\xc3"} }},
+			} {
+				var hellos, sessions atomic.Int32
+				c := over(t, &plugin{
+					hello:   func(context.Context, *handshake.Hello) (*handshake.Hello, error) { hellos.Add(1); return answer(), nil },
+					session: func(s session) error { sessions.Add(1); return drain(s, nil) },
+				}, Timings{})
+				p := row(nil)
+				tc.peer(&p)
+				err := c.Handshake(timeout(t, 5*time.Second), p)
+				if err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), "not valid UTF-8") || hellos.Load() != 0 || sessions.Load() != 0 || !closed(c) {
+					t.Errorf("a Handshake whose field %s is not valid UTF-8: %v, %d Hello and %d sessions served, closed: %v; want a refusal that names the field, nothing sent and the connection closed",
+						tc.field, err, hellos.Load(), sessions.Load(), closed(c))
+				}
+			}
+		}},
 		// An Identify that does not come within the handshake bound fails the handshake
 		// (decision 16).
 		{"an Identify that does not come", func(t testing.TB) {
@@ -241,6 +276,27 @@ func TestSession(t *testing.T) {
 			err = c.Activate(timeout(t, 300*time.Millisecond), "g1", []byte(`{}`))
 			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 2*time.Second || !ended(c, time.Second) {
 				t.Errorf("no Activated within the load deadline of 300ms: %v after %v; want the deadline passed and the end of the session", err, took)
+			}
+		}},
+		// A generation that is not valid UTF-8 is refused before the send, with an error
+		// that names the field: no Activate is sent, the activation is not ACTIVE on the
+		// wire, and the session stays, so a Deactivate after it sends the Bye alone
+		// (decisions 9 and 10; the owner answers of 2026-12-03 on group 1, under decision 35).
+		{"a generation that is not valid UTF-8", func(t testing.TB) {
+			frames := make(chan *remotev0.KernelFrame, 8)
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Activate(timeout(t, 5*time.Second), "g\xff1", []byte(`{}`))
+			if err == nil || !strings.Contains(err.Error(), "aiops.remote.v0.Activate.generation") || !strings.Contains(err.Error(), "not valid UTF-8") || ended(c, 200*time.Millisecond) {
+				t.Errorf("an Activate whose generation is not valid UTF-8: %v, the session %v; want a refusal that names the field and the session kept", err, c.Err())
+			}
+			if err := c.Deactivate(timeout(t, 5*time.Second)); err != nil || !closed(c) {
+				t.Errorf("a Deactivate after it: %v, closed: %v; want nil and closed", err, closed(c))
+			}
+			if got := all(frames); len(got) != 1 || got[0].GetBye().GetStatus().GetMessage() != "deactivated" {
+				t.Errorf("the frames of the kernel after Open: %v, want the Bye of the Deactivate alone", got)
 			}
 		}},
 		// A Register, an Unregister and a Callback count only for the activation of the
@@ -899,6 +955,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }
