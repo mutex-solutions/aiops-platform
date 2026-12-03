@@ -202,7 +202,8 @@ func check(r register, in inputs) []string {
 	var bad []string
 	fail := func(id, format string, a ...any) { bad = append(bad, id+": "+fmt.Sprintf(format, a...)) }
 	seen := map[string]bool{}
-	pins := map[string]string{} // module path to the version an entry records
+	type record struct{ id, version string }
+	pins := map[string][]record{} // module path to each version that an entry records for it
 	for _, e := range r.Entries {
 		id := e.ID
 		if !idPattern.MatchString(id) {
@@ -303,11 +304,11 @@ func check(r register, in inputs) []string {
 			}
 		}
 		for _, m := range e.Modules {
-			pins[m] = e.Pin
+			pins[m] = append(pins[m], record{id, e.Pin})
 		}
 		for _, c := range e.Contains {
 			if c.Module != "" {
-				pins[c.Module] = c.Version
+				pins[c.Module] = append(pins[c.Module], record{id, c.Version})
 			}
 		}
 	}
@@ -322,14 +323,26 @@ func check(r register, in inputs) []string {
 			bad = append(bad, fmt.Sprintf("%s %s: no entry has it in modules or contains (ADR-054 decisions 5 and 18)", m, in.graph[m]))
 		}
 	}
+	// Each version that an entry records is held, so one pin stands over every entry
+	// that records a module (ADR-054 decisions 6 and 28).
 	for _, m := range sortedKeys(pins) {
+		rs := pins[m]
+		if slices.ContainsFunc(rs, func(r record) bool { return r.version != rs[0].version }) {
+			var all []string
+			for _, r := range rs {
+				all = append(all, r.id+" records "+r.version)
+			}
+			bad = append(bad, fmt.Sprintf("%s: %s; the entries that record a module record one version (ADR-054 decision 28)", m, strings.Join(all, ", ")))
+		}
 		vs := in.builds[m]
 		if v, ok := in.graph[m]; ok {
 			vs = append(slices.Clone(vs), v)
 		}
 		for _, v := range vs {
-			if v != pins[m] {
-				bad = append(bad, fmt.Sprintf("%s: the build selects %s, the pin is %s; read the licence again at the new version (ADR-054 decision 6)", m, v, pins[m]))
+			for _, r := range rs {
+				if v != r.version {
+					bad = append(bad, fmt.Sprintf("%s: the build selects %s, the pin is %s in the entry %s; read the licence again at the new version (ADR-054 decision 6)", m, v, r.version, r.id))
+				}
 			}
 		}
 	}

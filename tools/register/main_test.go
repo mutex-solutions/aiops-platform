@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -391,17 +389,18 @@ func TestEveryRecordedVersionIsHeld(t *testing.T) {
 	if src == base {
 		t.Fatal("the edit of base matched nothing")
 	}
-	expectfail.Run(t, "U7 holds to the builds the version of the last entry that records a module", func(t testing.TB) {
-		got := run(t, src, baseInputs())
-		for _, want := range []string{
-			"example.org/dep: the build selects v0.2.0, the pin is v0.1.0 in the entry lib",
-			"example.org/gone: lib records v1.0.0, river-like records v1.1.0",
-		} {
-			if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
-				t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
-			}
+	got := run(t, src, baseInputs())
+	for _, want := range []string{
+		"example.org/dep: the build selects v0.2.0, the pin is v0.1.0 in the entry lib",
+		"example.org/gone: lib records v1.0.0, river-like records v1.1.0",
+	} {
+		if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
 		}
-	})
+	}
+	if slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "in the entry river-like") }) {
+		t.Errorf("a finding on the record that the build selects:\n%s", strings.Join(got, "\n"))
+	}
 }
 
 // The readers of 00 §3.2, of the AGPL boundary list and of the licence record find
