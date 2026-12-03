@@ -3,9 +3,12 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -143,6 +146,173 @@ func TestModulesOfTheRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// gatherMarks are the cases of TestGatherReadsTheBuild that fail until gather reads the
+// module that each build takes, from where it takes it, outside any workspace.
+var gatherMarks = expectfail.Set{
+	"a look-alike module path":               "gather skips every module whose path starts with the path of the repository",
+	"a replacement in a go.mod":              "gather reads the path and the version of a module and not its replacement",
+	"a module of the repository from a copy": "gather skips every module of the repository and does not read where a build takes it from",
+	"a workspace that replaces a dependency": "gather runs go list in the workspace that a go.work file opens",
+}
+
+// U7 reads the module that the build of each module of the repository takes, as the
+// build takes it (ADR-054 decisions 6 and 28): a module outside the repository at its
+// pin and from no replacement, which would build another module than the one whose
+// licence was read; a module of the repository from its own directory and no copy
+// (ADR-060 decision 54), so that no module's tests run against code that no check reads;
+// and a module whose path merely starts with the path of the repository as any other
+// module of another project, which needs an entry (ADR-054 decisions 5 and 18). It reads
+// no workspace: no step of make check or CI builds in one.
+func TestGatherReadsTheBuild(t *testing.T) {
+	const other = modPath + "-other"
+	reg, err := parse([]byte(`
+entries:
+  - id: mid
+    names: [mid]
+    form: library
+    behind: none
+    modules: [example.org/mid]
+    pin: v0.1.0
+    licence: MIT
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: example.org/mid@v0.1.0 LICENSE, read: 2026-12-03, version: v0.1.0}
+    mark: needs-approval
+    default: false
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tree writes the six modules of a repository whose root module imports
+	// example.org/mid, which imports the look-alike module, each a directory outside the
+	// tree that the root go.mod replaces in, as a dependency comes from the module cache.
+	tree := func(t testing.TB) (root, ext string) {
+		root, ext = t.TempDir(), t.TempDir()
+		files := map[string]string{
+			"ext/mid/go.mod":   "module example.org/mid\n\ngo 1.26.0\n\nrequire " + other + " v0.1.0\n",
+			"ext/mid/mid.go":   "package mid\n\nimport _ \"" + other + "\"\n",
+			"ext/other/go.mod": "module " + other + "\n\ngo 1.26.0\n",
+			"ext/other/o.go":   "package other\n",
+			"root/go.mod": "module " + modPath + "\n\ngo 1.26.0\n\nrequire (\n\texample.org/mid v0.1.0\n\t" + other + " v0.1.0 // indirect\n)\n\n" +
+				"replace (\n\texample.org/mid => " + filepath.Join(ext, "mid") + "\n\t" + other + " => " + filepath.Join(ext, "other") + "\n)\n",
+			"root/tools/x/x.go": "package x\n\nimport _ \"example.org/mid\"\n",
+		}
+		for _, m := range modules[1:] {
+			files["root/"+m+"/go.mod"] = "module " + modPath + "/" + m + "\n\ngo 1.26.0\n"
+			files["root/"+m+"/x.go"] = "package x\n"
+		}
+		for _, f := range []string{decisionsFile, "docs/design/licence-audit-2026-11.md"} {
+			b, err := os.ReadFile(filepath.Join("..", "..", f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files["root/"+f] = string(b)
+		}
+		for name, body := range files {
+			p := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(name, "root/")))
+			if dir, ok := strings.CutPrefix(name, "ext/"); ok {
+				p = filepath.Join(ext, filepath.FromSlash(dir))
+			}
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root, ext
+	}
+	findings := func(t testing.TB, root string) string {
+		in, err := gather(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(check(reg, in), "\n")
+	}
+	t.Setenv("GOWORK", "") // the go command finds a go.work above the directory it runs in
+	for _, tc := range []struct {
+		name string
+		body func(t testing.TB)
+	}{
+		{"a look-alike module path", func(t testing.TB) {
+			root, _ := tree(t)
+			if got := findings(t, root); !strings.Contains(got, other+" v0.1.0: no entry has it in modules or contains") {
+				t.Errorf("U7 finds\n%s\nwant %s with no entry", got, other)
+			}
+		}},
+		{"a replacement in a go.mod", func(t testing.TB) {
+			root, ext := tree(t)
+			if got, want := findings(t, root), "example.org/mid v0.1.0: the build of . takes it from "+filepath.Join(ext, "mid"); !strings.Contains(got, want) {
+				t.Errorf("U7 finds\n%s\nwant %q", got, want)
+			}
+		}},
+		{"a module of the repository from a copy", func(t testing.TB) {
+			root, _ := tree(t)
+			for name, body := range map[string]string{
+				"sdk/remote/go.mod":                 "module " + modPath + "/sdk/remote\n\ngo 1.26.0\n\nrequire " + modPath + "/sdk/kernel v0.0.0\n\nreplace " + modPath + "/sdk/kernel => ./testdata/kernel\n",
+				"sdk/remote/x.go":                   "package x\n\nimport _ \"" + modPath + "/sdk/kernel\"\n",
+				"sdk/remote/testdata/kernel/go.mod": "module " + modPath + "/sdk/kernel\n\ngo 1.26.0\n",
+				"sdk/remote/testdata/kernel/k.go":   "package kernel\n",
+			} {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, want := findings(t, root), modPath+"/sdk/kernel: the build of sdk/remote takes it from "+filepath.Join(root, "sdk", "remote", "testdata", "kernel"); !strings.Contains(got, want) {
+				t.Errorf("U7 finds\n%s\nwant %q", got, want)
+			}
+		}},
+		{"a workspace that replaces a dependency", func(t testing.TB) {
+			root, ext := tree(t)
+			for name, body := range map[string]string{
+				filepath.Join(ext, "fork", "go.mod"):  "module example.org/mid\n\ngo 1.26.0\n\nrequire example.org/extra v0.1.0\n",
+				filepath.Join(ext, "fork", "mid.go"):  "package mid\n\nimport _ \"example.org/extra\"\n",
+				filepath.Join(ext, "extra", "go.mod"): "module example.org/extra\n\ngo 1.26.0\n",
+				filepath.Join(ext, "extra", "e.go"):   "package extra\n",
+				filepath.Join(root, "go.work"): "go 1.26.0\n\nuse (\n\t.\n\t./sdk\n\t./sdk/kernel\n\t./sdk/testkit\n\t./sdk/remote\n\t./sdk/remotehost\n)\n\n" +
+					"replace (\n\texample.org/mid => " + filepath.Join(ext, "fork") + "\n\texample.org/extra => " + filepath.Join(ext, "extra") + "\n)\n",
+			} {
+				if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := findings(t, root); strings.Contains(got, "example.org/extra") || strings.Contains(got, filepath.Join(ext, "fork")) {
+				t.Errorf("U7 reads the workspace:\n%s", got)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { gatherMarks.Run(t, tc.name, tc.body) })
+	}
+}
+
+// make check and the test job of CI build every module outside any workspace, as the
+// builder does (ADR-044), so that a go.work file in or above the tree takes no module
+// of a build elsewhere than its go.mod says.
+func TestNoWorkspaceInStep(t *testing.T) {
+	expectfail.Run(t, "neither make check nor CI turns the workspace off", func(t testing.TB) {
+		for file, re := range map[string]*regexp.Regexp{
+			"Makefile":                 regexp.MustCompile(`(?m)^export GOWORK :?= off$`),
+			".github/workflows/ci.yml": regexp.MustCompile(`(?m)^  GOWORK: "off"$`),
+		} {
+			b, err := os.ReadFile(filepath.Join("..", "..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !re.Match(b) {
+				t.Errorf("%s does not set GOWORK=off for every step", file)
+			}
+		}
+	})
 }
 
 // gather reads what each image definition under dist/ bakes in: at S2a, the toolchain
