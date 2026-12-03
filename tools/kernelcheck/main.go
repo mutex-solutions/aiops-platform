@@ -111,7 +111,8 @@ func run(args []string) error {
 // mark that the source does not show: a reason or a case name that is not a string
 // literal, the package under the name "." or "_", Run or Test in any place but a direct
 // call, Set in any place but the type of a literal, and a case written into a variable
-// that holds a Set literal, in any file of its directory. It fails on any import of the
+// that holds a Set literal, in any file of its directory or, through the name of its
+// package, a dot import or an alias, of any directory. It fails on any import of the
 // mark under testdata, where nothing is a test of the repository and a package runs
 // when a test builds it.
 //
@@ -124,6 +125,7 @@ func expectFailMarks(root string) ([]string, error) {
 	var errs []error
 	type place struct{ dir, name string }
 	sets, written := map[place]bool{}, map[place][]string{} // the variables of a Set literal; the index writes, by position
+	clauses := map[string][]string{}                        // the names of the package clauses of a directory
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -158,14 +160,26 @@ func expectFailMarks(root string) ([]string, error) {
 			return fmt.Sprintf("%s:%d", filepath.ToSlash(rel), fset.Position(n.Pos()).Line)
 		}
 		// A write through an index is kept whatever the file imports: the literal of the
-		// variable may stand in another file of the directory.
+		// variable may stand in another file of the directory, or in a package of the
+		// repository that the file imports, by its name or by a dot import.
+		pkgs := repoImports(root, f, clauses)
 		ast.Inspect(f, func(n ast.Node) bool {
 			if as, ok := n.(*ast.AssignStmt); ok {
 				for _, l := range as.Lhs {
-					if ix, ok := l.(*ast.IndexExpr); ok {
-						if id, ok := ix.X.(*ast.Ident); ok {
-							k := place{filepath.Dir(p), id.Name}
-							written[k] = append(written[k], pos(as))
+					ix, ok := l.(*ast.IndexExpr)
+					if !ok {
+						continue
+					}
+					switch x := ix.X.(type) {
+					case *ast.Ident:
+						for _, dir := range append([]string{filepath.Dir(p)}, pkgs["."]...) {
+							written[place{dir, x.Name}] = append(written[place{dir, x.Name}], pos(as))
+						}
+					case *ast.SelectorExpr:
+						if id, ok := x.X.(*ast.Ident); ok && id.Name != "." {
+							for _, dir := range pkgs[id.Name] {
+								written[place{dir, x.Sel.Name}] = append(written[place{dir, x.Sel.Name}], pos(as))
+							}
 						}
 					}
 				}
@@ -278,6 +292,49 @@ func importNames(f *ast.File, suffix, std string) map[string]bool {
 		names[name] = true
 	}
 	return names
+}
+
+// repoImports returns, for each name under which f imports a package of the repository,
+// the directory under root of that package, and under "." those of its dot imports. An
+// import with no name binds the name of the package clause (clauseNames); cache keeps the
+// names of each directory read.
+func repoImports(root string, f *ast.File, cache map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for _, im := range f.Imports {
+		p, _ := strconv.Unquote(im.Path.Value)
+		if !hasPath(p, mp) {
+			continue
+		}
+		dir := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(p, mp)))
+		names := []string{"_"}
+		if im.Name != nil {
+			names = []string{im.Name.Name}
+		} else if names = cache[dir]; names == nil {
+			names = clauseNames(dir, path.Base(p))
+			cache[dir] = names
+		}
+		for _, n := range names {
+			out[n] = append(out[n], dir)
+		}
+	}
+	return out
+}
+
+// clauseNames returns the names that the package clauses of the non-test Go files of dir
+// give, the name that an import with no name binds, or def when dir holds none.
+func clauseNames(dir, def string) []string {
+	files, _ := sourceFiles(dir)
+	var out []string
+	for _, p := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.PackageClauseOnly)
+		if err == nil && !slices.Contains(out, f.Name.Name) {
+			out = append(out, f.Name.Name)
+		}
+	}
+	if len(out) == 0 {
+		return []string{def}
+	}
+	return out
 }
 
 // testCtorHomes are the only directories, relative to the repository root, that

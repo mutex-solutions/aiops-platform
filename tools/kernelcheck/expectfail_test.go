@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -180,27 +178,15 @@ func TestExpectFailMarksWrittenThroughThePackageAreRefused(t *testing.T) {
 			for name, src := range tc.files {
 				write(t, d, name, src)
 			}
-			writtenMarks.Run(t, tc.name, func(t testing.TB) {
-				_, err := expectFailMarks(d)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Errorf("refused: %v", err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Cases")):
-					t.Errorf("err %v, want the write at %s refused", err, tc.want)
-				}
-			})
+			_, err := expectFailMarks(d)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("refused: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Cases")):
+				t.Errorf("err %v, want the write at %s refused", err, tc.want)
+			}
 		})
 	}
-}
-
-// writtenMarks are the cases of TestExpectFailMarksWrittenThroughThePackageAreRefused that
-// fail until the report reads a write into a Set through the name of its package.
-var writtenMarks = expectfail.Set{
-	"another package":                    "the report reads a write into a Set by the plain name of its variable alone",
-	"the external test of its directory": "the report reads a write into a Set by the plain name of its variable alone",
-	"an alias":                           "the report reads a write into a Set by the plain name of its variable alone",
-	"a dot import":                       "the report keys a write by the plain name of a variable to the directory of the file that writes it",
-	"the name of the package clause":     "the report reads a write into a Set by the plain name of its variable alone",
 }
 
 // make check and the test job of CI both print the report.
