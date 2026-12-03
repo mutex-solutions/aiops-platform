@@ -28,7 +28,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// endsMarks are the cases of TestEnds that fail until the cut of a frame at the deadline
+// of its step leaves the end of the session to that step.
+var endsMarks = expectfail.Set{
+	"a deadline that passes as the frame of its step is sent": "the cut at the deadline of a step cancels the stream before the step ends the session, and the reader takes that end for a lost session",
+}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -189,6 +196,19 @@ func (s lateSends) SendMsg(m any) error {
 		s.n.Add(1)
 	}
 	return s.ClientStream.SendMsg(m)
+}
+
+// heldSends is the stream of a session of the kernel side that calls after with each frame
+// once its SendMsg has returned, before the step that sends the frame resumes.
+type heldSends struct {
+	grpc.ClientStream
+	after func(f *remotev0.KernelFrame)
+}
+
+func (s heldSends) SendMsg(m any) error {
+	err := s.ClientStream.SendMsg(m)
+	s.after(m.(*remotev0.KernelFrame))
+	return err
 }
 
 // stalled is the kernel's end of a connection that stalls at the socket level once stall
@@ -1250,8 +1270,87 @@ func TestEnds(t *testing.T) {
 				}
 			}
 		}},
+		// A step whose deadline passes before its frame is sent, or while it is sent, ends
+		// the session for that deadline, however late it resumes after the cut of its frame
+		// has cancelled the stream: the reader does not take that end for a lost session
+		// first (reading 1 of the addition of 2026-12-01 under decision 35; decisions 16 and
+		// 18). Activate and the handshake end with DEADLINE_EXCEEDED, and UpdateConfig as
+		// lost with DEADLINE_EXCEEDED as text. Here each send of the frame of the step
+		// returns only once the session has ended, or after 2 s, so that the reader has read
+		// the end of the stream before the step resumes.
+		{"a deadline that passes as the frame of its step is sent", func(t testing.TB) {
+			answers := &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				return drain(s, nil)
+			})}
+			handshake := func(c *Conn) {
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deadline := func(err error) bool { return errors.Is(err, context.DeadlineExceeded) }
+			for _, step := range []struct {
+				what string
+				p    *plugin
+				tm   Timings
+				held func(f *remotev0.KernelFrame) bool
+				run  func(c *Conn) error
+				ok   func(err error) bool
+			}{
+				{"a handshake whose bound passes as Open is sent", &plugin{}, Timings{Handshake: 300 * time.Millisecond},
+					func(f *remotev0.KernelFrame) bool { return f.GetOpen() != nil },
+					func(c *Conn) error { return c.Handshake(timeout(t, 5*time.Second), row(nil)) }, deadline},
+				{"an Activate whose deadline has passed", &plugin{}, Timings{},
+					func(f *remotev0.KernelFrame) bool { return f.GetActivate() != nil },
+					func(c *Conn) error {
+						handshake(c)
+						ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+						defer cancel()
+						return c.Activate(ctx, "g1", []byte(`{}`))
+					}, deadline},
+				{"an Activate whose deadline passes as it is sent", &plugin{}, Timings{},
+					func(f *remotev0.KernelFrame) bool { return f.GetActivate() != nil },
+					func(c *Conn) error {
+						handshake(c)
+						return c.Activate(timeout(t, 300*time.Millisecond), "g1", []byte(`{}`))
+					}, deadline},
+				{"an UpdateConfig whose deadline passes as it is sent", answers, Timings{UpdateConfig: 300 * time.Millisecond},
+					func(f *remotev0.KernelFrame) bool { return f.GetUpdateConfig() != nil },
+					func(c *Conn) error {
+						handshake(c)
+						if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+							t.Fatal(err)
+						}
+						return c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
+					}, func(err error) bool {
+						return errors.Is(err, ErrLost) && strings.Contains(fmt.Sprint(err), codes.DeadlineExceeded.String()) && !strings.Contains(fmt.Sprint(err), codes.Canceled.String())
+					}},
+			} {
+				var c *Conn
+				c = over(t, step.p, step.tm, grpc.WithStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+					s, err := streamer(ctx, desc, cc, method, opts...)
+					if err != nil {
+						return nil, err
+					}
+					return heldSends{s, func(f *remotev0.KernelFrame) {
+						if step.held(f) {
+							select {
+							case <-c.claimed:
+							case <-time.After(2 * time.Second):
+							}
+						}
+					}}, nil
+				}))
+				err := step.run(c)
+				if !step.ok(err) || !ended(c, 2*time.Second) || !step.ok(c.Err()) || !closed(c) {
+					t.Errorf("%s: %v, the session %v, the connection closed: %v; want the deadline of the step for both and closed", step.what, err, c.Err(), closed(c))
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
