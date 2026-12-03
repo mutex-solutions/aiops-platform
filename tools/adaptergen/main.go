@@ -260,7 +260,8 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 // for a directory that names a major (v0), after its parent and the major, as remotev0;
 // and for the proto of a definition, sdk/def/<name>/v<N>/<name>.proto, the package
 // sdk/remote/def/<name>/v<N>, named <name> (ADR-063 decision 44; ADR-041 decision 35,
-// addition of 2026-11-30). A name under which Go does not import the package is refused:
+// addition of 2026-11-30). A file in the root package of sdk/remote, which is written by
+// hand, is refused. A name under which Go does not import the package is refused:
 // main, a program, which does not build without a func main; documentation, whose files
 // go/build and the go command ignore; init, which an import must rename; and a keyword of
 // Go, the blank identifier or any other name that is no identifier, which no package
@@ -271,6 +272,8 @@ func goPackage(f string) (string, string, error) {
 	imp, name := mp+"/"+dir, filepath.Base(dir)
 	if seg := strings.Split(dir, "/"); len(seg) == 4 && seg[0] == "sdk" && seg[1] == "def" && major(seg[3]) && filepath.Base(f) == seg[2]+".proto" {
 		imp, name = mp+"/sdk/remote/def/"+seg[2]+"/"+seg[3], seg[2]
+	} else if dir == "sdk/remote" {
+		return "", "", fmt.Errorf("%s: no Go package for a .proto file in the root package of sdk/remote, which is written by hand and holds no generated Go: the Go of a .proto file lives in a directory under sdk/remote", f)
 	} else if !strings.HasPrefix(dir, "sdk/remote/") {
 		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote and the proto of a definition, sdk/def/<name>/v<N>/<name>.proto (ADR-063 decision 44)", f)
 	} else if major(name) {

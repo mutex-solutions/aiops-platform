@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // onceMarks are the cases of TestNamesDeclaredOnce that fail until the generator refuses
@@ -549,19 +547,17 @@ func TestProtocArgs(t *testing.T) {
 	// root package of sdk/remote is written by hand and holds no generated Go, so a .proto
 	// file in it is refused for what it is.
 	t.Run("a file in the root package of sdk/remote", func(t *testing.T) {
-		expectfail.Run(t, "a .proto file in sdk/remote is refused as a file outside sdk/remote", func(t testing.TB) {
-			f := "sdk/remote/x.proto"
-			want := f + ": no Go package for a .proto file in the root package of sdk/remote, which is written by hand and holds no generated Go"
-			_, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s")
-			set := glueSet(t)
-			set.File[0].Name = proto.String(f)
-			_, gerr := glue(set)
-			for what, err := range map[string]error{"protocArgs": err, "the glue": gerr} {
-				if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "outside sdk/remote") {
-					t.Errorf("%s for %s: %v; want %q", what, f, err, want)
-				}
+		f := "sdk/remote/x.proto"
+		want := f + ": no Go package for a .proto file in the root package of sdk/remote, which is written by hand and holds no generated Go"
+		_, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s")
+		set := glueSet(t)
+		set.File[0].Name = proto.String(f)
+		_, gerr := glue(set)
+		for what, err := range map[string]error{"protocArgs": err, "the glue": gerr} {
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "outside sdk/remote") {
+				t.Errorf("%s for %s: %v; want %q", what, f, err, want)
 			}
-		})
+		}
 	})
 	// A package named main is a program: it does not build without a func main, and no
 	// package imports it, the main of a remote plugin among them. The definition name
