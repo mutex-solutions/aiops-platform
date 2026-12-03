@@ -20,6 +20,7 @@ import (
 	stampconf "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -124,8 +125,10 @@ func (l *logs) String() string {
 }
 
 // world mounts the dispatcher with cfg and one row, test/flaky, that registers each name
-// with an echoer of its own. It returns the registry, the echoers and the log.
-func world(t *testing.T, cfg map[string]any, names ...string) (echoers.Registry, map[string]*flaky, *logs) {
+// with an echoer of its own: through its context c, or with extend each name after the
+// first through a node that c.Extend returns, which shares the activation of c. It
+// returns the registry, the echoers and the log.
+func world(t *testing.T, cfg map[string]any, extend bool, names ...string) (echoers.Registry, map[string]*flaky, *logs) {
 	t.Helper()
 	out := &logs{}
 	root := kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = slog.NewTextHandler(out, nil) }))
@@ -137,9 +140,13 @@ func world(t *testing.T, cfg map[string]any, names ...string) (echoers.Registry,
 	kerneltest.Mount(root, kernel.Define(kernel.Plugin{ID: "test/flaky", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			reg = echoers.Key.Of(c)
-			for _, n := range names {
+			for i, n := range names {
 				xs[n] = &flaky{}
-				if err := reg.Register(c, n, xs[n]); err != nil {
+				by := c
+				if extend && i > 0 {
+					by = c.Extend()
+				}
+				if err := reg.Register(by, n, xs[n]); err != nil {
 					return err
 				}
 			}
@@ -153,7 +160,7 @@ func world(t *testing.T, cfg map[string]any, names ...string) (echoers.Registry,
 // "the dispatcher falls back and the timeline says so"; the failure matrix reads the
 // word breaker in the output, test/failure-matrix/matrix.yaml).
 func TestBreakerIsLogged(t *testing.T) {
-	reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1ms"}, "flaky")
+	reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1ms"}, false, "flaky")
 	for range 2 {
 		if _, err := reg.Echo(t.Context(), "flaky", "hi"); err == nil || err.Error() != "down" {
 			t.Fatalf("Echo of a failing echoer = %v, want its error", err)
@@ -176,19 +183,38 @@ func TestBreakerIsLogged(t *testing.T) {
 }
 
 // The guard is per row (07-c4-plugin-sdk.md:520): the names one row registered share
-// its breaker and its cap, since the row is what fails. The row is the context that
-// registered them, the one identity of a fiber a registry holds.
+// its breaker and its cap, since the row is what fails. The row is the activation of the
+// context that registered them, which every node of it shares (ADR-063 decision 14):
+// one row here registers y through a node that c.Extend returns.
 func TestGuardIsPerRow(t *testing.T) {
-	reg, xs, _ := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h"}, "x", "y")
+	reg, xs, _ := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h"}, true, "x", "y")
 	xs["y"].ok.Store(true)
 	for range 2 {
 		if _, err := reg.Echo(t.Context(), "x", "hi"); err == nil {
 			t.Fatal("Echo of a failing echoer returned no error")
 		}
 	}
-	if r, err := reg.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil {
-		t.Errorf("with the breaker of its row open, Echo(y) = %q, %v; want the fallback hi", r, err)
-	}
+	held, hxs, _ := world(t, map[string]any{"inFlight": int64(1), "deadline": "1h"}, true, "x", "y")
+	x := hxs["x"]
+	x.ok.Store(true)
+	hxs["y"].ok.Store(true)
+	x.entered, x.hold = make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = held.Echo(t.Context(), "x", "hi")
+	}()
+	<-x.entered
+	expectfail.Run(t, "the dispatcher keys the guard of a row by the context node that registered a name", func(t testing.TB) {
+		if r, err := reg.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil {
+			t.Errorf("with the breaker of its row open, Echo(y) = %q, %v; want the fallback hi", r, err)
+		}
+		if r, err := held.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil || hxs["y"].heard.Load() != 0 {
+			t.Errorf("with a call of its row in flight at the cap of 1, Echo(y) = %q, %v and y heard %d calls; want the fallback hi and none: the cap is per row", r, err, hxs["y"].heard.Load())
+		}
+	})
+	close(x.hold)
+	<-done
 }
 
 // A contribution that panics fails its call and no more (07-c4-plugin-sdk.md:520, M2:
@@ -196,7 +222,7 @@ func TestGuardIsPerRow(t *testing.T) {
 // no panic, the place of the call is given back, and the panic counts as a failure of
 // the row, so its breaker opens and the next call is not made.
 func TestAPanicOfAContributionIsAFailureOfItsRow(t *testing.T) {
-	reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h", "inFlight": int64(1)}, "x")
+	reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h", "inFlight": int64(1)}, false, "x")
 	xs["x"].boom.Store(true)
 	for i := range 4 {
 		var r string
@@ -227,7 +253,7 @@ func TestAPanicOfAContributionIsAFailureOfItsRow(t *testing.T) {
 // breaker opened and that succeeds after says nothing of the row as it is now: the
 // breaker stays open for its rest, and the log does not say that it closed.
 func TestOnlyATrialClosesTheBreaker(t *testing.T) {
-	reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h", "deadline": "1h"}, "slow", "bad")
+	reg, xs, out := world(t, map[string]any{"breakAfter": int64(2), "rest": "1h", "deadline": "1h"}, false, "slow", "bad")
 	slow, bad := xs["slow"], xs["bad"]
 	slow.ok.Store(true)
 	slow.entered, slow.hold = make(chan struct{}), make(chan struct{})

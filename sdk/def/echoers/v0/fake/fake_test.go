@@ -4,6 +4,7 @@ package fake_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -55,29 +57,67 @@ type boomer struct{}
 func (boomer) Echo(context.Context, string) (string, error) { panic("boom") }
 
 // A contribution that panics fails its call and no more: the caller of the fake gets an
-// error and no panic, the panic counts towards the breaker of the row, and the place of
-// the call is given back, so more calls than the cap allows in flight still answer.
+// error and no panic, and the place of the call is given back, so a row that alternates
+// a call that panics and one that answers more often than the cap of 4 allows in flight
+// still answers. The panic counts towards the breaker of the row, which three in a row
+// open: an open breaker lets a trial through each rest, so the case opens it again until
+// a call of the row's other name is withheld.
 func TestAPanicOfAContributionIsAFailureOfItsRow(t *testing.T) {
 	root := kerneltest.New(t)
 	rec, p := fake.New()
 	kerneltest.Mount(root, p, kernel.Define(kernel.Plugin{ID: "test/boomer", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
-		Apply: func(c *kernel.Context, _ any) error { return echoers.Key.Of(c).Register(c, "boom", boomer{}) }}))
-	for i := range 12 {
-		var r string
-		var err error
-		panicked := func() (p any) {
-			defer func() { p = recover() }()
-			r, err = rec.Echo(t.Context(), "boom", "hi")
-			return nil
-		}()
-		// An open breaker lets a trial through each rest: a call after the third is the
-		// fallback or the error of a trial.
-		failed := err != nil && strings.Contains(err.Error(), "panicked") && strings.Contains(err.Error(), "boom")
-		switch {
-		case panicked != nil:
-			t.Fatalf("call %d: the panic of the echoer reached the caller: %v", i+1, panicked)
-		case i < 3 && !failed, i >= 3 && !failed && (r != "hi" || err != nil):
-			t.Errorf("call %d: Echo = %q, %v; want an error that says the contribution panicked, or from the fourth call the fallback hi", i+1, r, err)
+		Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(echoers.Key.Of(c).Register(c, "boom", boomer{}), echoers.Key.Of(c).Register(c, "up", upper{}))
+		}}))
+	call := func(name string) (r string, err error, panicked any) {
+		defer func() { panicked = recover() }()
+		r, err = rec.Echo(t.Context(), name, "hi")
+		return r, err, nil
+	}
+	for i := range 10 {
+		if r, err, p := call("boom"); p != nil || err == nil || !strings.Contains(err.Error(), "panicked") || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("call %d of boom: Echo = %q, %v, and the caller got the panic %v; want an error that says the contribution panicked", i+1, r, err, p)
+		}
+		if r, err, _ := call("up"); r != "up:hi" || err != nil {
+			t.Fatalf("call %d of up, after as many calls of its row that panicked: Echo = %q, %v; want up:hi: the place of a call that panicked is given back", i+1, r, err)
 		}
 	}
+	for try := 0; ; try++ {
+		for range 3 {
+			_, _, _ = call("boom")
+		}
+		if r, err, _ := call("up"); r == "hi" && err == nil {
+			break
+		} else if try == 20 {
+			t.Fatalf("after three calls of its row that panicked Echo(up) = %q, %v, each of %d times; want the fallback hi: a panic counts towards the breaker", r, err, try+1)
+		}
+	}
+}
+
+// The guard of a row is per row, which is the activation of the context that registered
+// a name, and every node of it shares the activation (ADR-063 decision 14): a name that
+// the row registered through a node that c.Extend returns is withheld while the breaker
+// of the row is open. An open breaker lets a trial through each rest, so the case opens
+// it again until the call is withheld.
+func TestTheGuardOfARowIsItsActivation(t *testing.T) {
+	root := kerneltest.New(t)
+	rec, p := fake.New()
+	kerneltest.Mount(root, p, kernel.Define(kernel.Plugin{ID: "test/row", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(echoers.Key.Of(c).Register(c, "boom", boomer{}), echoers.Key.Of(c).Register(c.Extend(), "up", upper{}))
+		}}))
+	expectfail.Run(t, "the fake keys the guard of a row by the context node that registered a name", func(t testing.TB) {
+		for range 20 {
+			for range 3 {
+				func() {
+					defer func() { _ = recover() }()
+					_, _ = rec.Echo(t.Context(), "boom", "hi")
+				}()
+			}
+			if r, err := rec.Echo(t.Context(), "up", "hi"); r == "hi" && err == nil {
+				return
+			}
+		}
+		t.Errorf("with the breaker of its row open, a name registered through c.Extend() answered each of 20 times; want the fallback hi")
+	})
 }
