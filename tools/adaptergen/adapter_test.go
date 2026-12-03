@@ -356,7 +356,8 @@ func TestAdapter(t *testing.T) {
 
 // The files that the generator writes for a definition, the glue and the adapter, are
 // built on every platform and outside the tests, and no two share a name, whatever the
-// name of the definition within the grammar [a-z][a-z0-9]* of plugingen. Go reads the
+// name of the definition within the grammar [a-z][a-z0-9]* of plugingen that is no
+// keyword of Go, which goPackage refuses (TestProtocArgs). Go reads the
 // last part of a file name after an underscore that is a GOOS or a GOARCH as a
 // constraint and a name that ends in _test.go as a test, and windows, linux, test and
 // adapter are names of that grammar.

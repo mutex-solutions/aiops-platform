@@ -20,8 +20,10 @@ type goType struct{ imp, name, protoc string }
 // service, in the directory of its Go package, keyed by its slash path in the repository.
 // Go reads the last part of a file name after an underscore that is a GOOS or a GOARCH as
 // a constraint, and a name that ends in _test.go as a test, so the name ends in _glue,
-// which is neither, whatever <file> is, the name of a definition among them; and it is
-// never zz_adapter.go, the adapter of a definition. Per
+// which is neither, the name of a definition among <file>; and it is never zz_adapter.go,
+// the adapter of a definition. go/build reads that part in the name before its first dot
+// alone, and ignores a name that starts with . or _, so goPackage refuses a <file> for
+// which this name, or <file>.pb.go, would be built on one platform alone or on none. Per
 // service a client interface and its constructor over a grpc.ClientConnInterface, a
 // server interface, its registration and the grpc.ServiceDesc, and the full method name
 // of each call, /<package>.<service>/<call>. A call is unary, a server stream or a

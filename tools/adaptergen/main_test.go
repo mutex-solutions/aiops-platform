@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -426,22 +424,20 @@ func TestProtocArgs(t *testing.T) {
 	// definition name grammar admits a keyword, as go, type and func, as a directory of
 	// sdk/remote may be named so, or with a character that no identifier holds.
 	t.Run("a Go package named as a keyword of Go or no identifier", func(t *testing.T) {
-		expectfail.Run(t, "the generator gives the Go package of a .proto file a keyword of Go or a name that is no identifier", func(t testing.TB) {
-			for f, want := range map[string]string{
-				"sdk/def/go/v0/go.proto": "go, a keyword of Go or no identifier", "sdk/remote/type/x.proto": "type, a keyword of Go or no identifier",
-				"sdk/remote/my-x/x.proto": "my-x, a keyword of Go or no identifier", "sdk/remote/_/x.proto": "_, the blank identifier",
-			} {
-				want = f + ": its Go package would be named " + want + ", which no package clause takes"
-				if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("protocArgs for %s: %v", f, err)
-				}
-				set := glueSet(t)
-				set.File[0].Name = proto.String(f)
-				if _, err := glue(set); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("the glue of %s: %v", f, err)
-				}
+		for f, want := range map[string]string{
+			"sdk/def/go/v0/go.proto": "go, a keyword of Go or no identifier", "sdk/remote/type/x.proto": "type, a keyword of Go or no identifier",
+			"sdk/remote/my-x/x.proto": "my-x, a keyword of Go or no identifier", "sdk/remote/_/x.proto": "_, the blank identifier",
+		} {
+			want = f + ": its Go package would be named " + want + ", which no package clause takes"
+			if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("protocArgs for %s: %v", f, err)
 			}
-		})
+			set := glueSet(t)
+			set.File[0].Name = proto.String(f)
+			if _, err := glue(set); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the glue of %s: %v", f, err)
+			}
+		}
 	})
 	// The generator writes <file>.pb.go and zz_<file>_glue.go for a .proto file <file>.proto.
 	// go/build ignores a file whose name starts with . or _, and reads a GOOS or a GOARCH
@@ -450,24 +446,22 @@ func TestProtocArgs(t *testing.T) {
 	// windows.v1.proto, zz_windows.v1_glue.go, for windows alone. A name whose part before
 	// its first dot reads no constraint, as x.v1.proto, is built everywhere.
 	t.Run("a file whose Go files Go does not build on every platform", func(t *testing.T) {
-		expectfail.Run(t, "the generator writes Go files that go/build ignores or builds for one platform", func(t testing.TB) {
-			for f, name := range map[string]string{
-				"sdk/remote/x/windows.v1.proto": "zz_windows.v1_glue.go", "sdk/remote/x/x_linux.proto": "x_linux.pb.go",
-				"sdk/remote/x/x_arm64.proto": "x_arm64.pb.go", "sdk/remote/x/.x.proto": ".x.pb.go", "sdk/remote/x/_x.proto": "_x.pb.go",
-			} {
-				want := f + ": Go would not build " + name + ", a file that the generator writes for it, on every platform"
-				if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("protocArgs for %s: %v", f, err)
-				}
-				set := glueSet(t)
-				set.File[0].Name = proto.String(f)
-				if _, err := glue(set); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("the glue of %s: %v", f, err)
-				}
+		for f, name := range map[string]string{
+			"sdk/remote/x/windows.v1.proto": "zz_windows.v1_glue.go", "sdk/remote/x/x_linux.proto": "x_linux.pb.go",
+			"sdk/remote/x/x_arm64.proto": "x_arm64.pb.go", "sdk/remote/x/.x.proto": ".x.pb.go", "sdk/remote/x/_x.proto": "_x.pb.go",
+		} {
+			want := f + ": Go would not build " + name + ", a file that the generator writes for it, on every platform"
+			if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("protocArgs for %s: %v", f, err)
 			}
-			if _, err := protocArgs([]string{"."}, []string{"sdk/remote/x/x.v1.proto"}, "p", "o", "s"); err != nil {
-				t.Errorf("protocArgs for sdk/remote/x/x.v1.proto: %v", err)
+			set := glueSet(t)
+			set.File[0].Name = proto.String(f)
+			if _, err := glue(set); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the glue of %s: %v", f, err)
 			}
-		})
+		}
+		if _, err := protocArgs([]string{"."}, []string{"sdk/remote/x/x.v1.proto"}, "p", "o", "s"); err != nil {
+			t.Errorf("protocArgs for sdk/remote/x/x.v1.proto: %v", err)
+		}
 	})
 }

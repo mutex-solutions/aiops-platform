@@ -25,9 +25,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
+	"go/build"
+	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -240,7 +244,10 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 // sdk/remote/def/<name>/v<N>, named <name> (ADR-063 decision 44; ADR-041 decision 35,
 // addition of 2026-11-30). A name under which Go does not import the package is refused:
 // main, a program, which does not build without a func main; documentation, whose files
-// go/build and the go command ignore; and init, which an import must rename.
+// go/build and the go command ignore; init, which an import must rename; and a keyword of
+// Go, the blank identifier or any other name that is no identifier, which no package
+// clause takes. So is a file for which the generator would write a Go file that Go does
+// not build on every platform, <file>.pb.go or zz_<file>_glue.go (everywhere).
 func goPackage(f string) (string, string, error) {
 	dir := filepath.ToSlash(filepath.Dir(f))
 	imp, name := mp+"/"+dir, filepath.Base(dir)
@@ -255,10 +262,32 @@ func goPackage(f string) (string, string, error) {
 		"main":          "a program, which does not build without a func main and which no package imports",
 		"documentation": "whose files go/build and the go command ignore, so that every import of it fails",
 		"init":          "which an import must give another name, since init must be a func",
-	}[name]; ok {
-		return "", "", fmt.Errorf("%s: its Go package would be named %s, %s", f, name, why)
+		"_":             "the blank identifier, which no package clause takes",
+	}[name]; ok || !token.IsIdentifier(name) {
+		return "", "", fmt.Errorf("%s: its Go package would be named %s, %s", f, name, cmp.Or(why, "a keyword of Go or no identifier, which no package clause takes"))
+	}
+	base := strings.TrimSuffix(filepath.Base(f), ".proto")
+	for _, n := range []string{base + ".pb.go", "zz_" + base + "_glue.go"} {
+		if !everywhere(n) {
+			return "", "", fmt.Errorf("%s: Go would not build %s, a file that the generator writes for it, on every platform: go/build ignores a name that starts with . or _, and reads a GOOS or a GOARCH after the last _ of the part before the first dot as a constraint", f, n)
+		}
 	}
 	return imp, name, nil
+}
+
+// everywhere reports whether go/build builds a Go file of the name on every platform: on
+// two that differ in their GOOS and their GOARCH, so that a name that reads either as a
+// constraint fails on one of them. Neither name that the generator writes for a .proto
+// file ends in _test.go, nor does zz_adapter.go.
+func everywhere(name string) bool {
+	for _, p := range [][2]string{{"linux", "amd64"}, {"windows", "arm64"}} {
+		ctx := build.Context{GOOS: p[0], GOARCH: p[1], Compiler: "gc",
+			OpenFile: func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("package p\n")), nil }}
+		if ok, err := ctx.MatchFile(".", name); !ok || err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // major reports whether s names a major, v and digits.
