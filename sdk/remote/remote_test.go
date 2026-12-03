@@ -12,9 +12,48 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// utf8Marks are the cases of TestValidUTF8 that fail until ValidUTF8 reads lists and maps.
+var utf8Marks = expectfail.Set{
+	"an element of a list": "ValidUTF8 reads the value of a list field as the text of the list, which is valid UTF-8",
+	"a value of a map":     "ValidUTF8 reads no map field",
+	"a key of a map":       "ValidUTF8 reads no map field",
+}
+
+// ValidUTF8 names the first field of type string of a message that holds a string that is
+// not valid UTF-8, which the encoder of the transport refuses with INTERNAL (ADR-041
+// decision 10, its notes of 2026-12-02 and 2026-12-03): a plain field, an element of a
+// list, and a key or a value of a map, as Identify.definitions, Open.features and
+// Hello.diagnostics are. A message whose strings are valid UTF-8 passes.
+func TestValidUTF8(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		m    protoreflect.ProtoMessage
+		want string // the field named, or "" for none
+	}{
+		{"a plain field", &remotev0.Identify{Plugin: "p", Version: "1.0.\xff"}, "aiops.remote.v0.Identify.version"},
+		{"an element of a list", &remotev0.Identify{Plugin: "p", Definitions: []string{"echoers@0.2", "stampers@0.\xff"}}, "aiops.remote.v0.Identify.definitions"},
+		{"a value of a map", &handshake.Hello{Diagnostics: map[string]string{"sdk": "x", "release": "\xc3"}}, "aiops.remote.handshake.Hello.diagnostics"},
+		{"a key of a map", &handshake.Hello{Diagnostics: map[string]string{"sdk\xff": "x"}}, "aiops.remote.handshake.Hello.diagnostics"},
+		{"valid UTF-8", &remotev0.Identify{Plugin: "p", Version: "1.0.0", Definitions: []string{"échos@0.2"}, Features: []string{"ä"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			utf8Marks.Run(t, tc.name, func(t testing.TB) {
+				err := ValidUTF8(tc.m)
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != "the field "+tc.want+" is not valid UTF-8") {
+					t.Errorf("ValidUTF8(%v) = %v, want the field %q named", tc.m, err, tc.want)
+				}
+			})
+		})
+	}
+}
 
 // Majors is the one list of the majors that the module speaks (ADR-048 decision 37): [0]
 // at S2b (ADR-063 decision 5), ascending, with no major twice, a new slice on each call,
