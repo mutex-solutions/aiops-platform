@@ -432,6 +432,10 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 // came (decisions 16 and 17). No answer, or a Deactivate not sent by that bound, is an
 // error that matches context.DeadlineExceeded. A refusal, a bound or a broken rule that
 // ended the session, before it or while it waits, is returned in its place (decision 18).
+// Deactivate is sent only while the activation is ACTIVE on the wire, from an Activate
+// that was sent (decision 9): on a session on which no Activate was sent it sends none,
+// waits for no Deactivated, and ends the session at once with its Bye (the owner answers
+// of 2026-12-03 on group 1, under decision 35).
 func (c *Conn) Deactivate(ctx context.Context) error {
 	wait := c.t.Deactivate
 	if d, ok := ctx.Deadline(); ok {
@@ -439,10 +443,13 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 	}
 	by := time.Now().Add(wait)
 	c.mu.Lock()
+	active := c.active
 	c.active = false
 	c.mu.Unlock()
 	var err error
-	if answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by, false); errors.Is(sent, context.DeadlineExceeded) {
+	if !active {
+		// No activation waits for a Deactivate, so no Deactivated can come.
+	} else if answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by, false); errors.Is(sent, context.DeadlineExceeded) {
 		err = fmt.Errorf("kernelside: Deactivate not sent within %v: %w", wait, sent)
 	} else if sent == nil {
 		t := time.NewTimer(wait)

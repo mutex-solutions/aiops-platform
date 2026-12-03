@@ -33,7 +33,10 @@
 // a call, since a string field of the message Status cannot hold such a byte. The code is
 // kept, and so is each reason of the closed list of decision 10, all valid UTF-8, so the
 // frame is answered, and the session stays or ends, as for the same frame with a text that
-// is valid UTF-8.
+// is valid UTF-8. It follows also the owner answers of 2026-12-03 on group 1, a later
+// addition under decision 35: Deactivate sends a Deactivate only on a session on which an
+// Activate was sent, and on any other ends the session at once with its Bye, OK with the
+// message deactivated, with no wait for a Deactivated that cannot come.
 package kernelside
 
 import "time"
