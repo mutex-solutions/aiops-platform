@@ -42,7 +42,8 @@ import (
 // bytes are manifest, which Identify carries with the digest of those bytes; adapters
 // are the generated adapter of each registry that the plugin contributes to. Serve
 // listens in the form that AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give (decision
-// 23), logs to the standard error stream and serves the protocol until ctx ends. Manifest
+// 23), logs to the standard error stream and serves the protocol until ctx ends, and then
+// returns nil; with a ctx that ends during its start it serves nothing. Manifest
 // bytes that it cannot read, an adapter with no key or with the key of another, and a
 // version, a plugin id or a definition of an adapter that is not valid UTF-8, a field of
 // Identify, refuse the start, the last with an error that names the field, and so do a
@@ -263,6 +264,10 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 			h.log.Error("the kernel of the plugin process", "error", err)
 		}
 	}()
+	if ctx.Err() != nil { // ctx ended during the start: nothing is served
+		lis.Close()
+		return nil
+	}
 	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
 		grpc.UnknownServiceHandler(unknown), grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
@@ -276,7 +281,12 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 	}
 	stop := context.AfterFunc(ctx, s.Stop)
 	defer stop()
-	return s.Serve(lis)
+	// A Stop that comes before Serve begins, when ctx ends between the check above and
+	// here, has Serve return ErrServerStopped, which only that Stop causes.
+	if err := s.Serve(lis); !errors.Is(err, grpc.ErrServerStopped) {
+		return err
+	}
+	return nil
 }
 
 // unknown answers a call of a method that the service of a definition does not have, or of
