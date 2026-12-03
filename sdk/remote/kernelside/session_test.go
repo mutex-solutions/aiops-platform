@@ -17,9 +17,16 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until Deactivate sends no Deactivate
+// on a session on which no Activate was sent.
+var sessionMarks = expectfail.Set{
+	"a Deactivate when no Activate was sent": "Deactivate sends a Deactivate on a session on which no Activate was sent and waits for a Deactivated until its bound",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -795,6 +802,41 @@ func TestSession(t *testing.T) {
 				}
 			}
 		}},
+		// A session on which no Activate was sent holds no activation to deactivate:
+		// Deactivate sends no Deactivate and waits for no Deactivated, and ends the session
+		// at once with its Bye, OK with the message deactivated, the one frame after Open
+		// (decisions 8, 9 and 17; the owner answers of 2026-12-03 on group 1, under decision
+		// 35). The plugin answers a Deactivate as sdk/remotehost does when it holds no
+		// activation, with a Result with protocol, which no Deactivated follows.
+		{"a Deactivate when no Activate was sent", func(t testing.TB) {
+			frames := make(chan *remotev0.KernelFrame, 8)
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				defer close(frames)
+				for {
+					f, err := s.Recv()
+					if err != nil {
+						return nil
+					}
+					frames <- f
+					if f.GetDeactivate() != nil {
+						s.Send(&remotev0.PluginFrame{Id: 2, Re: f.Id, Message: &remotev0.PluginFrame_Result{Result: &remotev0.Result{
+							Status: &remotev0.Status{Code: uint32(codes.InvalidArgument), Reason: remote.ReasonProtocol, Message: "a Deactivate of an activation that it does not hold"}}}})
+					}
+				}
+			})}, Timings{Deactivate: 2 * time.Second})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			err := c.Deactivate(timeout(t, 10*time.Second))
+			if took := time.Since(start); err != nil || took > time.Second || !closed(c) || !errors.Is(c.Err(), ErrClosed) {
+				t.Errorf("a Deactivate with no Activate sent: %v after %v, the session %v; want nil at once, with no wait of 2s for a Deactivated, and the session closed", err, took, c.Err())
+			}
+			got := all(frames)
+			if len(got) != 1 || got[0].GetBye() == nil || got[0].GetBye().GetStatus().GetCode() != uint32(codes.OK) || got[0].GetBye().GetStatus().GetMessage() != "deactivated" {
+				t.Errorf("the frames of the kernel after Open: %v, want the Bye OK with the message deactivated alone", got)
+			}
+		}},
 		// Each Register, Unregister and Callback that the kernel side accepts is handed
 		// to the caller, whose refusal crosses with its own status, so the proxy names its
 		// checks (decisions 9 and 13).
@@ -864,6 +906,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }
