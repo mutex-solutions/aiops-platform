@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -448,6 +449,49 @@ func TestSendsEndWithTheirContexts(t *testing.T) {
 		answer(k, quota, func(f *remotev0.PluginFrame) bool {
 			return proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 1})
 		})
+	})
+}
+
+// heldSend is a stream whose Send reads its frame only once release is closed: the Send
+// of the transport may read a frame until it returns, and grpc-go's SendMsg says that it
+// is not safe to modify the message after the call.
+type heldSend struct {
+	grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFrame]
+	release chan struct{}
+	sent    chan []byte
+}
+
+func (s *heldSend) Send(f *remotev0.PluginFrame) error {
+	<-s.release
+	b, err := proto.Marshal(f)
+	s.sent <- b
+	return err
+}
+
+// A callback whose context ends while its Send waits returns while that Send may still
+// read its frame, so the frame holds the payload and the handle as the callback had
+// them: what the caller writes into them once the callback has returned does not reach
+// the kernel.
+func TestCallbackFrameOwnsItsBytes(t *testing.T) {
+	expectfail.Run(t, "the frame of a callback holds the payload and the handle of its caller, which the caller may write into once the callback has returned", func(t testing.TB) {
+		st := &heldSend{release: make(chan struct{}), sent: make(chan []byte, 1)}
+		a := &activation{s: &session{s: st, sending: make(chan struct{}, 1), pending: map[uint64]chan *remotev0.Result{}, done: make(chan struct{})}, active: true}
+		payload, handle := []byte("payload"), []byte("handle")
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if _, err := a.Callback(ctx, "echoers", "Echo", payload, handle); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a callback whose deadline passed in its Send: %v, want its deadline", err)
+		}
+		copy(payload, "PAYLOAD")
+		copy(handle, "HANDLE")
+		close(st.release)
+		var f remotev0.PluginFrame
+		if err := proto.Unmarshal(<-st.sent, &f); err != nil {
+			t.Fatal(err)
+		}
+		if c := f.GetCallback(); string(c.GetPayload()) != "payload" || string(c.GetHandle()) != "handle" {
+			t.Errorf("the frame sent: payload %q and handle %q, want %q and %q as the callback had them", c.GetPayload(), c.GetHandle(), "payload", "handle")
+		}
 	})
 }
 
