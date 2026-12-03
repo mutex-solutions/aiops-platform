@@ -45,7 +45,8 @@ import (
 // 23), logs to the standard error stream and serves the protocol until ctx ends. Manifest
 // bytes that it cannot read, an adapter with no key or with the key of another, and a
 // version, a plugin id or a definition of an adapter that is not valid UTF-8, a field of
-// Identify, refuse the start, the last with an error that names the field.
+// Identify, refuse the start, the last with an error that names the field, and so do a
+// nil adapter and two adapters of one definition.
 func Serve(ctx context.Context, plugin kernel.Plugin, version string, manifest []byte, adapters ...remote.Adapter) error {
 	h := &host{plugin: plugin, version: version, manifest: manifest, adapters: adapters, log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	lis, creds, err := h.listen(os.Getenv)
@@ -196,11 +197,26 @@ func (l logged) Clone() credentials.TransportCredentials {
 
 // start reads the manifest bytes and the adapters and builds the one kernel root of the
 // process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12).
-// Manifest bytes that the reader cannot read, and an adapter with no key or with the key
-// of another, refuse the start. So does a field of Identify of type string that is not
-// valid UTF-8, which the encoder of the transport would refuse, with an error that names
-// the field (the owner answers of 2026-12-03 on group 1, under decision 35).
+// Manifest bytes that the reader cannot read, a nil adapter, named by its index, two
+// adapters of one definition, whose service run would register twice, and an adapter with
+// no key or with the key of another refuse the start, each before an adapter is read for
+// Identify. So does a field of Identify of type string that is not valid UTF-8, which the
+// encoder of the transport would refuse, with an error that names the field (the owner
+// answers of 2026-12-03 on group 1, under decision 35).
 func (h *host) start() error {
+	keys, defs := map[kernel.AnyKey]bool{}, map[string]bool{}
+	for i, a := range h.adapters {
+		if a == nil {
+			return fmt.Errorf("the adapter %d is nil", i)
+		}
+		if defs[a.Definition()] {
+			return fmt.Errorf("two adapters of the definition %s", a.Definition())
+		}
+		if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
+			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", a.Definition())
+		}
+		keys[a.Key()], defs[a.Definition()] = true, true
+	}
 	id := h.identify()
 	if err := remote.ValidUTF8(id); err != nil {
 		return err
@@ -216,12 +232,7 @@ func (h *host) start() error {
 	}
 	h.volatile = v
 	h.acts = map[remote.ID]*activation{}
-	keys := map[kernel.AnyKey]bool{}
 	for _, a := range h.adapters {
-		if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
-			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", a.Definition())
-		}
-		keys[a.Key()] = true
 		h.providers = append(h.providers, kernel.Define(kernel.Plugin{ID: "remotehost/" + a.Definition(), Provides: []kernel.AnyKey{a.Key()}}))
 	}
 	if h.root, err = kernel.New(h.kernelConfig()); err != nil {

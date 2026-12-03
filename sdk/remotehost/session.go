@@ -326,7 +326,7 @@ func (h *host) identify() *remotev0.Identify {
 		defs = append(defs, a.Definition())
 	}
 	slices.Sort(defs)
-	return &remotev0.Identify{Plugin: h.plugin.ID, Version: h.version, ManifestDigest: h.digest, Definitions: slices.Compact(defs)}
+	return &remotev0.Identify{Plugin: h.plugin.ID, Version: h.version, ManifestDigest: h.digest, Definitions: defs}
 }
 
 // send sends f, a frame of the plugin, with the next frame id. A send on a session that

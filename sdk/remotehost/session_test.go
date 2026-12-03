@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -486,19 +485,12 @@ type sameDefinition struct{ testAdapter }
 
 func (sameDefinition) Key() kernel.AnyKey { return otherKey }
 
-// adapterMarks are the cases of TestStartRefusesAdapters that fail until start reads
-// each adapter before it uses it.
-var adapterMarks = expectfail.Set{
-	"a nil adapter":                  "start reads the definition of a nil adapter, which panics with a nil pointer dereference",
-	"two adapters of one definition": "start refuses only a key that two adapters share, and the server then registers the service of the definition twice, which grpc-go ends the process for",
-}
-
 // Serve refuses at start, with an error that names what is wrong, the adapters that it
 // cannot serve, before it reads them for Identify or registers their services: a nil
 // adapter, which it names by its index, and two adapters of one definition, which would
 // register one service twice, where grpc-go ends the process (ADR-041 decision 35, the
-// addition of 2026-11-30, answer 4). start is called alone, since run with two such
-// adapters on this base ends the test binary.
+// addition of 2026-11-30, answer 4). start is called alone: run with two such adapters,
+// were start to pass them, would end the test binary.
 func TestStartRefusesAdapters(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
@@ -508,21 +500,19 @@ func TestStartRefusesAdapters(t *testing.T) {
 		{"two adapters of one definition", "two adapters of the definition test@0.1", []remote.Adapter{testAdapter{}, sameDefinition{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			adapterMarks.Run(t, tc.name, func(t testing.TB) {
-				defer func() {
-					if p := recover(); p != nil {
-						t.Errorf("start panicked: %v", p)
-					}
-				}()
-				h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: tc.adapters, log: (&logs{}).logger()}
-				err := h.start()
-				if err == nil {
-					_ = h.root.Close(context.Background())
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("start panicked: %v", p)
 				}
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("start with %s: %v, want a refusal that says %q", tc.name, err, tc.want)
-				}
-			})
+			}()
+			h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: tc.adapters, log: (&logs{}).logger()}
+			err := h.start()
+			if err == nil {
+				_ = h.root.Close(context.Background())
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("start with %s: %v, want a refusal that says %q", tc.name, err, tc.want)
+			}
 		})
 	}
 }
