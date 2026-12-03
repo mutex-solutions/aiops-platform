@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -148,15 +146,6 @@ func TestModulesOfTheRepository(t *testing.T) {
 	}
 }
 
-// gatherMarks are the cases of TestGatherReadsTheBuild that fail until gather reads the
-// module that each build takes, from where it takes it, outside any workspace.
-var gatherMarks = expectfail.Set{
-	"a look-alike module path":               "gather skips every module whose path starts with the path of the repository",
-	"a replacement in a go.mod":              "gather reads the path and the version of a module and not its replacement",
-	"a module of the repository from a copy": "gather skips every module of the repository and does not read where a build takes it from",
-	"a workspace that replaces a dependency": "gather runs go list in the workspace that a go.work file opens",
-}
-
 // U7 reads the module that the build of each module of the repository takes, as the
 // build takes it (ADR-054 decisions 6 and 28): a module outside the repository at its
 // pin and from no replacement, which would build another module than the one whose
@@ -291,7 +280,7 @@ entries:
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { gatherMarks.Run(t, tc.name, tc.body) })
+		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
 	}
 }
 
@@ -299,20 +288,18 @@ entries:
 // builder does (ADR-044), so that a go.work file in or above the tree takes no module
 // of a build elsewhere than its go.mod says.
 func TestNoWorkspaceInStep(t *testing.T) {
-	expectfail.Run(t, "neither make check nor CI turns the workspace off", func(t testing.TB) {
-		for file, re := range map[string]*regexp.Regexp{
-			"Makefile":                 regexp.MustCompile(`(?m)^export GOWORK :?= off$`),
-			".github/workflows/ci.yml": regexp.MustCompile(`(?m)^  GOWORK: "off"$`),
-		} {
-			b, err := os.ReadFile(filepath.Join("..", "..", file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !re.Match(b) {
-				t.Errorf("%s does not set GOWORK=off for every step", file)
-			}
+	for file, re := range map[string]*regexp.Regexp{
+		"Makefile":                 regexp.MustCompile(`(?m)^export GOWORK :?= off$`),
+		".github/workflows/ci.yml": regexp.MustCompile(`(?m)^  GOWORK: "off"$`),
+	} {
+		b, err := os.ReadFile(filepath.Join("..", "..", file))
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		if !re.Match(b) {
+			t.Errorf("%s does not set GOWORK=off for every step", file)
+		}
+	}
 }
 
 // gather reads what each image definition under dist/ bakes in: at S2a, the toolchain

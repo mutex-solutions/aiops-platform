@@ -6,11 +6,12 @@
 // U7 reads tools/upstream-components.yaml and fails when an
 // entry breaks the schema of ADR-054 decisions 3 and 4, when a module in the package
 // graph of a module of the repository, tests included, has no entry, when a build
-// of a module selects a version other than an entry's pin, and on the clauses of
-// decision 12 that have a case at S2a. The build of a module is read as the package
-// graph of its packages and their tests (go list -deps -test), which needs no go.mod
-// of a module outside that graph. It reads with -mod=readonly from the module cache
-// and looks up nothing on the network.
+// of a module selects a version other than an entry's pin, when it takes a module from a
+// replacement, or a module of the repository from elsewhere than its own directory, and
+// on the clauses of decision 12 that have a case at S2a. The build of a module is read as
+// the package graph of its packages and their tests (go list -deps -test), which needs no
+// go.mod of a module outside that graph. It reads with -mod=readonly from the module
+// cache, outside any workspace, and looks up nothing on the network.
 //
 // Two readings of decision 3: an entry whose modes are only tool or none fills no
 // container role, since a program CI runs and an item refused by name have none; and
@@ -176,6 +177,7 @@ type inputs struct {
 	agplBoundary []string            // the AGPL boundary list of 00:167
 	record       map[string]string   // a component id of the licence record to its "Licence as verified"
 	bakes        []baked             // what each image definition under dist/ bakes in
+	elsewhere    []string            // each module that a build takes from elsewhere than its pin or its own directory, as a finding
 }
 
 // baked is one item that an image definition bakes in: the register entry and the
@@ -309,6 +311,7 @@ func check(r register, in inputs) []string {
 			}
 		}
 	}
+	bad = append(bad, in.elsewhere...)
 	for _, b := range in.bakes {
 		if !slices.ContainsFunc(r.Entries, func(e entry) bool { return e.ID == b.Entry && e.Pin == b.Version && slices.Contains(e.Modes, "ship") }) {
 			bad = append(bad, fmt.Sprintf("%s bakes in %s %s: no entry of mode ship at that pin (ADR-054 decisions 5 and 12)", b.Definition, b.Entry, b.Version))
@@ -365,21 +368,39 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// gather reads the module graphs and the documents U7 reads.
+// gather reads the module graphs and the documents U7 reads. A module of the repository
+// is one whose path is the path of the root module or below it; every other module is
+// of another project, a look-alike path such as the root's with a suffix among them.
 func gather(root string) (inputs, error) {
 	in := inputs{graph: map[string]string{}, builds: map[string][]string{}, dist: map[string]string{}}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return in, err
+	}
 	for _, m := range modules {
 		dir := filepath.Join(root, m)
-		out, err := goCmd(dir, "list", "-deps", "-test", "-f", "{{with .Module}}{{.Path}} {{.Version}}{{end}}", "./...")
+		out, err := goCmd(dir, "list", "-deps", "-test", "-f", "{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{with .Replace}}{{.Path}} {{.Version}}{{end}}{{end}}", "./...")
 		if err != nil {
 			return in, err
 		}
 		for _, l := range strings.Split(out, "\n") {
-			if p, v, ok := strings.Cut(l, " "); ok && !strings.HasPrefix(p, modPath) {
-				in.graph[p] = v
-				if !slices.Contains(in.builds[p], v) {
-					in.builds[p] = append(in.builds[p], v)
+			f := strings.Split(l, "\t")
+			if len(f) != 4 {
+				continue
+			}
+			p, v, d, rep := f[0], f[1], f[2], strings.TrimSpace(f[3])
+			if p == modPath || strings.HasPrefix(p, modPath+"/") {
+				if own := filepath.Join(abs, filepath.FromSlash(strings.TrimPrefix(p, modPath))); !sameDir(d, own) {
+					in.elsewhere = append(in.elsewhere, fmt.Sprintf("%s: the build of %s takes it from %s, not from its own directory (ADR-060 decision 54)", p, m, d))
 				}
+				continue
+			}
+			if rep != "" {
+				in.elsewhere = append(in.elsewhere, fmt.Sprintf("%s %s: the build of %s takes it from %s, a replacement, and not the module of its pin (ADR-054 decisions 6 and 28)", p, v, m, rep))
+			}
+			in.graph[p] = v
+			if !slices.Contains(in.builds[p], v) {
+				in.builds[p] = append(in.builds[p], v)
 			}
 		}
 	}
@@ -414,10 +435,22 @@ func gather(root string) (inputs, error) {
 	return in, nil
 }
 
+// sameDir reports whether a and b name one directory.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, err := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err == nil && err2 == nil && ra == rb
+}
+
+// goCmd runs go in dir as every step of the repository builds: from the module cache,
+// read only, outside any workspace.
 func goCmd(dir string, args ...string) (string, error) {
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off")
+	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off", "GOWORK=off")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

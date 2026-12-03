@@ -7,6 +7,10 @@ KC  := go run ./tools/kernelcheck
 # handlers its init registers on http.DefaultServeMux (ADR-020 decision 27); plugingen
 # lists the graph of a signed manifest with the same flags (plugingen.BuildFlags).
 export GOFLAGS ?= -mod=readonly -tags=grpcnotrace
+# No step builds in a workspace: a go.work file in or above the tree would take a module
+# of every build from elsewhere than its go.mod says (ADR-054 decisions 6 and 28), and
+# the builder runs with none either. U7 reads the builds the same way.
+export GOWORK := off
 
 # `make s1-suites` is the s1-suites job: the failure matrix, the recomposition suite, the
 # loader smoke test, the install of a pack into a running process through aiopsctl and
