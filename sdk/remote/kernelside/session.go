@@ -360,16 +360,18 @@ func (c *Conn) id() *remotev0.ActivationId {
 // Activate sends Activate with the row's config, from which the activation is ACTIVE on
 // the wire, and waits for Activated within the deadline of ctx, the load deadline it is
 // given (decision 16); Activate answers Identify (decision 8). An Activated with an
-// error, or none, ends the session with Bye and is returned: none within the deadline of
-// ctx is DEADLINE_EXCEEDED, and a ctx that the caller cancels first is CANCELLED, which
-// matches context.Canceled, in the error and in the Bye alike (decision 10). A broken
-// rule of the plugin while it waits is returned, as a refusal (decision 18), and so is
-// the end of a session whose transport refused the frame, bound for one over 4 MiB
-// (decision 19). A generation that is not valid UTF-8, which the encoder of the transport
-// would refuse, is refused with an error that names the field, and a ctx with no
-// deadline, which carries no load deadline, with ErrNoDeadline: either way no Activate is
-// sent, the activation is not ACTIVE on the wire, and the session stays (the owner
-// answers of 2026-12-03 on group 1, under decision 35; decision 16).
+// error, or none, ends the session with Bye and is returned, and the session holds it
+// (Err): an error is the plugin's status as remote.Status.Err reads it, a plain error with
+// the text for UNKNOWN and INTERNAL; none within the deadline of ctx is
+// DEADLINE_EXCEEDED, and a ctx that the caller cancels first is CANCELLED, which matches
+// context.Canceled, in the error and in the Bye alike (decision 10). A broken rule of the
+// plugin while it waits is returned, as a refusal (decision 18), and so is the end of a
+// session whose transport refused the frame, bound for one over 4 MiB (decision 19). A
+// generation that is not valid UTF-8, which the encoder of the transport would refuse, is
+// refused with an error that names the field, and a ctx with no deadline, which carries
+// no load deadline, with ErrNoDeadline: either way no Activate is sent, the activation is
+// not ACTIVE on the wire, and the session stays (the owner answers of 2026-12-03 on group
+// 1, under decision 35; decision 16).
 func (c *Conn) Activate(ctx context.Context, generation string, config []byte) error {
 	if !utf8.ValidString(generation) {
 		return errors.New("kernelside: the field aiops.remote.v0.Activate.generation is not valid UTF-8")

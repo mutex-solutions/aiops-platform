@@ -156,13 +156,19 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // checks Identify against the bounds and the kept manifest and runs the gate's verdict
 // (ADR-041 decisions 2 to 7 and 19). It is bounded by Timings.Handshake from Over, and
 // by four fifths of what was left then of the deadline of ctx, the load deadline at
-// load (decision 16); passing it is an error that matches context.DeadlineExceeded. A
-// refusal, and a broken rule of the plugin while it runs, is a *remote.Error that names
-// its reason, and a dial that got no session matches ErrNoSession; either way the
-// connection is closed. A field of its own that is not valid UTF-8, which the encoder of
-// the transport would refuse, the release or a feature name, is refused before any send
-// with an error that names the field, and the connection is closed (the owner answers of
-// 2026-12-03 on group 1, under decision 35).
+// load (decision 16); passing it is an error that matches context.DeadlineExceeded, and
+// an end of ctx before it is an error that matches the error of ctx. A refusal, and a
+// broken rule of the plugin while it runs, is a *remote.Error that names its reason; a
+// dial that got no session matches ErrNoSession; a session that the plugin ends while it
+// runs, with no refusal, matches ErrLost; and a Hello call, or the opening of the
+// session, that the transport ends with any code but RESOURCE_EXHAUSTED and no reason
+// that the kernel side knows is that status as remote.Status.Err reads it, as Err has it,
+// UNAVAILABLE for an endpoint that cannot be reached, which is no refusal (decisions 10
+// and 18). Whatever the end, a failed handshake closes the connection. A field of its own
+// that is not valid UTF-8, which the encoder of the transport would refuse, the release
+// or a feature name, is refused before any send with an error that names the field, and
+// the connection is closed (the owner answers of 2026-12-03 on group 1, under decision
+// 35).
 func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	var refused error
 	switch {
@@ -482,10 +488,27 @@ func sameConn(hello, session *peer.Peer) bool {
 // Done is closed when the session has ended; Err then says why.
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
-// Err is nil while the session runs. Then it matches ErrLost for a lost session and
-// ErrNoSession for a dial that got no session, is a *remote.Error for a session that a
-// refusal or a bound ended, or a panic of a hook of the caller, with INTERNAL, and
-// matches ErrClosed after Deactivate or Close.
+// Err is nil while the session runs, and then says why it ended:
+//   - ErrLost for a lost session: its stream ended with no refusal before Deactivate
+//     began, during the handshake too, its Pong was missing, or its UpdateConfig was
+//     refused or not answered;
+//   - ErrNoSession for a dial that got no session;
+//   - a *remote.Error that names its reason for a refusal, a bound or a broken rule, and
+//     one with INTERNAL for a panic of a hook of the caller;
+//   - ErrClosed after Deactivate or Close;
+//   - for a handshake that passed its bound an error that matches
+//     context.DeadlineExceeded, and for one whose ctx ended an error that matches the
+//     error of ctx;
+//   - for a Hello call, or the opening of the session, that the transport ended with any
+//     code but RESOURCE_EXHAUSTED and no reason that the kernel side knows, that status
+//     as remote.Status.Err reads it: a *remote.Error with that code and no reason,
+//     UNAVAILABLE for an endpoint that cannot be reached, which is no refusal (ADR-041
+//     decisions 10 and 18), or a plain error with the text for UNKNOWN and INTERNAL;
+//   - for a session that Activate ended, the status of its Bye as remote.Status.Err reads
+//     it: the plugin's status for an Activated with an error, a plain error with the text
+//     for UNKNOWN and INTERNAL; DEADLINE_EXCEEDED, which matches context.DeadlineExceeded,
+//     for no Activated within the deadline; or CANCELLED, which matches context.Canceled,
+//     for a context that the caller cancelled.
 func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
