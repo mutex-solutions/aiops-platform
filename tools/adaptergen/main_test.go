@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // onceMarks are the cases of TestNamesDeclaredOnce that fail until the generator refuses
@@ -259,12 +257,6 @@ func TestRunLeavesNoTemporaryDirectory(t *testing.T) {
 	}
 }
 
-// parityMarks are the cases of TestParity that fail until the parity check reads a
-// directory named node_modules.
-var parityMarks = expectfail.Set{
-	"a stray under node_modules": "the parity check skips every directory named node_modules, which the go command builds",
-}
-
 // The parity check (ADR-063 decision 13): a committed file that differs from what the
 // generator writes, a missing one and a stray, a file below the header of protoc-gen-go
 // or of this generator that it does not write, each fail; -write writes the files and
@@ -296,28 +288,26 @@ func TestParity(t *testing.T) {
 		{"write", map[string]string{"sdk/remote/a/a.pb.go": "package a\n", "sdk/remote/c/c.pb.go": wire}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parityMarks.Run(t, tc.name, func(t testing.TB) {
-				root := t.TempDir()
-				for name, content := range tc.files {
-					p := filepath.Join(root, filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-						t.Fatal(err)
-					}
+			root := t.TempDir()
+			for name, content := range tc.files {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
 				}
-				err := parity(root, gen, tc.write)
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
+				if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
 				}
-				if tc.write {
-					_, gone := os.Stat(filepath.Join(root, "sdk", "remote", "c", "c.pb.go"))
-					if err := parity(root, gen, false); err != nil || !os.IsNotExist(gone) {
-						t.Errorf("after -write: %v; the stray: %v", err, gone)
-					}
+			}
+			err := parity(root, gen, tc.write)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
+			if tc.write {
+				_, gone := os.Stat(filepath.Join(root, "sdk", "remote", "c", "c.pb.go"))
+				if err := parity(root, gen, false); err != nil || !os.IsNotExist(gone) {
+					t.Errorf("after -write: %v; the stray: %v", err, gone)
 				}
-			})
+			}
 		})
 	}
 }
@@ -327,22 +317,20 @@ func TestParity(t *testing.T) {
 // command builds, is compiled as any other. A file under testdata, and one under a
 // directory whose name begins with a dot, which no import path names, is not.
 func TestProtoFiles(t *testing.T) {
-	expectfail.Run(t, "the generator skips every directory named node_modules, which U2 reads and the go command builds", func(t testing.TB) {
-		root := t.TempDir()
-		for _, name := range []string{"sdk/remote/a/a.proto", "sdk/remote/node_modules/nm/nm.proto", "sdk/remote/a/testdata/t.proto", ".git/x.proto", ".claude/x.proto"} {
-			p := filepath.Join(root, filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p, []byte("syntax = \"proto3\";\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+	root := t.TempDir()
+	for _, name := range []string{"sdk/remote/a/a.proto", "sdk/remote/node_modules/nm/nm.proto", "sdk/remote/a/testdata/t.proto", ".git/x.proto", ".claude/x.proto"} {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		want := []string{"sdk/remote/a/a.proto", "sdk/remote/node_modules/nm/nm.proto"}
-		if got, err := protoFiles(root); err != nil || !slices.Equal(got, want) {
-			t.Errorf("protoFiles: %q, %v; want %q", got, err, want)
+		if err := os.WriteFile(p, []byte("syntax = \"proto3\";\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
+	want := []string{"sdk/remote/a/a.proto", "sdk/remote/node_modules/nm/nm.proto"}
+	if got, err := protoFiles(root); err != nil || !slices.Equal(got, want) {
+		t.Errorf("protoFiles: %q, %v; want %q", got, err, want)
+	}
 }
 
 // glueSet reads the descriptor set of testdata/x.textproto.

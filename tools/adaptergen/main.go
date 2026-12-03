@@ -210,9 +210,11 @@ func protoFiles(root string) ([]string, error) {
 	return files, err
 }
 
-// skip are the directories that the generator reads nothing under, as the import
-// boundary does.
-var skip = map[string]bool{".git": true, ".claude": true, "node_modules": true, "testdata": true}
+// skip are the directories that the generator reads nothing under, those that no walk of
+// make check reads: no import path names a directory whose name begins with a dot, and U2
+// refuses an import of a package under testdata. A directory named node_modules, which
+// the go command builds, is read as any other.
+var skip = map[string]bool{".git": true, ".claude": true, "testdata": true}
 
 // protoRoots reads the roots of tools/proto-roots.txt, which the import boundary U2 reads
 // too (ADR-054 decision 39).
