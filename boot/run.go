@@ -643,8 +643,11 @@ func (r *run) watch() error {
 		}
 		switch {
 		case e.Kind == "state":
-			if m := r.failed.Load(); m != nil && e.State == kernel.Failed {
+			switch m := r.failed.Load(); {
+			case m != nil && e.State == kernel.Failed:
 				m.Store(e.Fiber, true)
+			case m != nil && e.State == kernel.Active:
+				m.Delete(e.Fiber) // a failure that an ACTIVE followed is not the row's state (view)
 			}
 			ping(r.moved)
 		case e.Kind == "deadline" && (e.Label == "dispose" || e.Label == "drain"):

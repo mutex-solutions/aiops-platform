@@ -15,7 +15,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const happyBundle = `
@@ -561,11 +560,9 @@ func TestRunOptionalRowFailedThenRetried(t *testing.T) {
 // first load, is ACTIVE after its retry, and is LOADING again when the audit reads it.
 func TestRunRequiredRowFailedThenActiveThenRestarted(t *testing.T) {
 	f := retriedRow(t, true, true)
-	expectfail.Run(t, "boot's record of the fibers it saw FAILED keeps a fiber that is ACTIVE since", func(t testing.TB) {
-		if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is LOADING, not ACTIVE`) {
-			t.Errorf("exit %d, stderr:\n%s", code, f.errb.String())
-		}
-	})
+	if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is LOADING, not ACTIVE`) {
+		t.Errorf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
 }
 
 // retriedRow is a fixture whose row "bad", required or not, fails its first load. The
