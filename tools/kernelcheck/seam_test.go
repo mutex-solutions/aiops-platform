@@ -1,7 +1,7 @@
 package main
 
 import (
-	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -67,11 +67,7 @@ func TestSeamReadsThePackageClause(t *testing.T) {
 // make check and the test job of CI both hold the fence.
 func TestSeamInStep(t *testing.T) {
 	for _, f := range [][2]string{{"../../Makefile", "$(KC)"}, {"../../.github/workflows/ci.yml", "go run ./tools/kernelcheck"}} {
-		b, err := os.ReadFile(f[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), f[1]+" seam .\n") {
+		if !slices.Contains(commands(t, f[0]), f[1]+" seam .") {
 			t.Errorf("%s does not run %s seam .", f[0], f[1])
 		}
 	}

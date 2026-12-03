@@ -7,90 +7,174 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
-// capsOf returns the arguments of each `kernelcheck lines` call of a file, with the
-// shell's line ends removed and make's $$ read as $.
-func capsOf(t testing.TB, file, call string) []string {
+// commands returns the lines of a file as commands, with make's $$ read as $ and the key
+// of a step that runs one removed.
+func commands(t testing.TB, file string) []string {
 	t.Helper()
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(regexp.QuoteMeta(call) + ` lines (.+)`)
 	var out []string
-	for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-		s := strings.ReplaceAll(m[1], "$$", "$")
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: ")
+		if l = strings.TrimSpace(strings.ReplaceAll(l, "$$", "$")); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// capsOf returns the arguments of each `kernelcheck lines` call of cmds, sorted, with the
+// shell's line ends removed. A call in the body of a loop `for <v> in <words>; do` gives
+// one entry for each word, with $<v> read as the word, so that each package of a loop
+// has its entry.
+func capsOf(cmds []string, call string) []string {
+	re := regexp.MustCompile(regexp.QuoteMeta(call) + ` lines (.+)`)
+	loop := regexp.MustCompile(`^for (\w+) in ([^;]*); do`)
+	var out []string
+	var v string
+	var words []string
+	for _, c := range cmds {
+		if m := loop.FindStringSubmatch(c); m != nil {
+			v, words = m[1], strings.Fields(m[2])
+			continue
+		}
+		if strings.HasPrefix(c, "done") {
+			v, words = "", nil
+			continue
+		}
+		m := re.FindStringSubmatch(c)
+		if m == nil {
+			continue
+		}
+		s := m[1]
 		for _, end := range []string{`\`, "|| exit 1;", "&&"} {
 			s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), end))
 		}
-		out = append(out, s)
+		if v == "" || !strings.Contains(s, "$"+v) {
+			out = append(out, s)
+			continue
+		}
+		for _, w := range words {
+			out = append(out, strings.ReplaceAll(s, "$"+v, w))
+		}
 	}
 	slices.Sort(out)
 	return out
 }
 
-// make check and the test job of CI run the same line caps (the Makefile: "Keep the two
-// in step"). During S2b the caps are those of ADR-063 decision 36: a package that S2b
-// grows or adds has the provisional cap of its row of the table, and every package that
-// the table does not name keeps the cap fixed at the S2a exit (ADR-060 decision 35).
-// The mark of a test that is expected to fail is a package that S2b adds, with a
-// provisional cap that the note of 2026-11-29 adds to the table. The kernel side of the
-// protocol and the adapter generator have 1,500 lines each, in the directories that the
-// addition of 2026-11-30 under ADR-041 decision 35 names; the proxy plugin with its
-// internal package has 1,500 too, and its line arrives with its first commit, since no
-// accepted decision names its directory yet. The module sdk/remote has the four rows of
-// the note of 2026-11-30, each generated file listed apart (ADR-063 decision 53).
+// caps are the line caps that make check and the test job of CI run, each the arguments
+// of its call. The caps fixed at the S2a exit are those of ADR-060 decision 35, and the
+// provisional caps of S2b those of ADR-063 decision 36: a package that S2b grows or adds
+// has the provisional cap of its row of the table, and every package that the table does
+// not name keeps the cap fixed at the S2a exit. The mark of a test that is expected to
+// fail is a package that S2b adds, with a provisional cap that the note of 2026-11-29
+// adds to the table. The kernel side of the protocol and the adapter generator have
+// 1,500 lines each, in the directories that the addition of 2026-11-30 under ADR-041
+// decision 35 names; the proxy plugin with its internal package has 1,500 too, and its
+// line arrives with its first commit, since no accepted decision names its directory
+// yet. The module sdk/remote has the four rows of the note of 2026-11-30: the root
+// package, with every package of its own skipped and any other refused; the handshake;
+// the messages of aiops.remote.v0; and each sdk/remote/def/<name>/v<N>, which a loop over
+// the tree caps, each generated file listed apart (ADR-063 decision 53). Each toy
+// definition has its package, its fake and its suite.
+var caps = []string{
+	// ADR-060 decision 35, fixed at the S2a exit.
+	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
+	"plugins/reload-socket 400 internal", "plugins/reload-socket/internal/socket 200", "sdk/testkit/cycle 200",
+	"sdk/testkit/ocitest 400", `. 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')`, "sdk/kernel 8200",
+	"loader 1300", "sdk/def/echoers/v0 100 fake conformance", "sdk/def/stampers/v0 100 fake conformance",
+	"sdk/def/clock/v0/conformance 200", "sdk/def/composition/v0/conformance 200", "sdk/def/configrefs/v0/conformance 300",
+	"sdk/def/reload/v0/conformance 200", "sdk/def/launch/v0/conformance 500", "sdk/def/commands/v0 700 fake conformance",
+	"sdk/def/commands/v0/fake 200", "sdk/def/commands/v0/conformance 800", "plugins/cli 200", "plugins/command-profile 300",
+	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
+	// ADR-063 decision 36, provisional during S2b.
+	"boot 11800 provisional", "sdk/plugin 1800 provisional", "internal/plugingen 1400 provisional",
+	"internal/builder 4400 provisional", "plugins/operations/internal/operations 6200 provisional",
+	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1500 provisional",
+	"sdk/def/operations/v0/conformance 1600 provisional", "plugins/command-plugin 800 provisional",
+	"internal/authoring 1500 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
+	"sdk/def/echoers/v0/fake 300 provisional", "sdk/def/echoers/v0/conformance 700 provisional",
+	"sdk/def/stampers/v0/fake 300 provisional", "sdk/def/stampers/v0/conformance 700 provisional",
+	"sdk/testkit/expectfail 150 provisional",
+	// The packages that S2b adds, each under its cap from its first commit.
+	"internal/remotesuite 800 provisional", "sdk/remotehost 2000 provisional",
+	"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
+	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
+	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
+	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
+	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1500 provisional",
+	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1500 provisional",
+}
+
+// added are the packages that S2b adds and that are not in the tree yet. A cap whose
+// directory is not in the tree holds nothing, so only these may have one, and each leaves
+// the list in the commit that lands it: a package that moves does not leave its cap
+// behind, and a package is under its cap from its first commit (ADR-063 decision 36).
+var added = []string{"internal/remotesuite", "sdk/def/sidecars/v0", "sdk/def/sidecars/v0/fake",
+	"sdk/def/sidecars/v0/conformance", "plugins/sidecars-static"}
+
+// make check and the test job of CI run the same line caps, those of caps (the Makefile:
+// "Keep the two in step"), and the directory of each is in the tree unless it is a
+// package of added.
 func TestLineCapsInStep(t *testing.T) {
-	mk := capsOf(t, "../../Makefile", "$(KC)")
-	ci := capsOf(t, "../../.github/workflows/ci.yml", "go run ./tools/kernelcheck")
-	if !slices.Equal(mk, ci) {
-		t.Errorf("the line caps differ:\nMakefile: %q\nci.yml:   %q", mk, ci)
-	}
-	for _, want := range []string{"sdk/kernel 8200", "loader 1300", "plugins/operations 200 internal",
-		"cmd/aiopsctl:internal/aiopsctl 300", "internal/vet 1300", "sdk/def/$d/v0 100 fake conformance"} {
-		if !slices.Contains(mk, want) {
-			t.Errorf("no cap %q in the Makefile and ci.yml", want)
+	expectfail.Run(t, "the Makefile and ci.yml skip the whole of sdk/remote/def in the root line of the module and cap the two toy adapters alone", func(t testing.TB) {
+		mk := capsOf(commands(t, "../../Makefile"), "$(KC)")
+		ci := capsOf(commands(t, "../../.github/workflows/ci.yml"), "go run ./tools/kernelcheck")
+		if !slices.Equal(mk, ci) {
+			t.Errorf("the line caps differ:\nMakefile: %q\nci.yml:   %q", mk, ci)
 		}
-	}
-	provisional := []string{
-		"boot 11800 provisional", "sdk/plugin 1800 provisional", "internal/plugingen 1400 provisional",
-		"internal/builder 4400 provisional", "plugins/operations/internal/operations 6200 provisional",
-		"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1500 provisional",
-		"sdk/def/operations/v0/conformance 1600 provisional", "plugins/command-plugin 800 provisional",
-		"internal/authoring 1500 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
-		"sdk/def/$d/v0/fake 300 provisional", "sdk/def/$d/v0/conformance 700 provisional",
-		// The packages that S2b adds, each under its cap from its first commit.
-		"internal/remotesuite 800 provisional", "sdk/remotehost 2000 provisional",
-		"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
-		"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
-		"sdk/testkit/expectfail 150 provisional",
-		"sdk/remote 400 provisional handshake v0 kernelside def",
-		"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
-		"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1500 provisional",
-		"sdk/remote/def/$d/v0 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1500 provisional",
-	}
-	slices.Sort(provisional)
-	if got := slices.DeleteFunc(slices.Clone(mk), func(c string) bool { return !strings.Contains(c, "provisional") }); !slices.Equal(got, provisional) {
-		t.Errorf("the provisional caps are\n%q, want\n%q", got, provisional)
-	}
-	// A cap whose directory is not in the tree holds nothing, so only the packages that
-	// S2b adds may have one: a package that moves does not leave its cap behind.
-	added := []string{"internal/remotesuite", "sdk/remotehost", "sdk/def/sidecars/v0", "sdk/def/sidecars/v0/fake",
-		"sdk/def/sidecars/v0/conformance", "plugins/sidecars-static", "sdk/remote/v0", "sdk/remote/kernelside", "tools/adaptergen"}
-	for _, c := range mk {
-		for _, dir := range filepath.SplitList(strings.Fields(c)[0]) {
-			if _, err := os.Stat(filepath.Join("../..", dir)); err != nil && !strings.Contains(dir, "$") && !slices.Contains(added, dir) {
-				t.Errorf("the cap %q names a directory that is not in the tree: %v", c, err)
+		want := slices.Sorted(slices.Values(caps))
+		if !slices.Equal(mk, want) {
+			t.Errorf("the line caps are\n%q, want\n%q", mk, want)
+		}
+		for _, c := range mk {
+			for _, dir := range filepath.SplitList(strings.Fields(c)[0]) {
+				p := filepath.Join("../..", dir)
+				if strings.Contains(dir, "*") {
+					if m, _ := filepath.Glob(p); len(m) == 0 {
+						t.Errorf("the cap %q names a pattern that matches nothing in the tree", c)
+					}
+					continue
+				}
+				_, err := os.Stat(p)
+				switch {
+				case err != nil && !slices.Contains(added, dir):
+					t.Errorf("the cap %q names a directory that is not in the tree: %v", c, err)
+				case err == nil && slices.Contains(added, dir):
+					t.Errorf("the cap %q names a package of added that is in the tree: it leaves the list", c)
+				}
 			}
 		}
-	}
-	// The launcher of internal/aiopsctl came out of cmd/aiopsctl, whose row of ADR-060
-	// decision 35 is the only one: the two share its budget, and neither has a cap of its
-	// own.
-	for _, c := range slices.Concat(mk, ci) {
-		if strings.HasPrefix(c, "cmd/aiopsctl ") || strings.HasPrefix(c, "internal/aiopsctl ") {
-			t.Errorf("a cap of its own: %q", c)
+	})
+}
+
+// The in-step tests read the commands that the check target of the Makefile and the test
+// job of CI run, and no line that is a comment: a cap or a fence that is commented out,
+// or that another target or job runs, runs in neither.
+func TestInStepReadsCommandsAlone(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2000 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n")
+	write(t, d, "ci.yml", "jobs:\n  test:\n    steps:\n      - run: true # go run ./tools/kernelcheck seam .\n      - run: |\n"+
+		"          # go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional\n          go run ./tools/kernelcheck lines loader 1300\n"+
+		"  other:\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
+	expectfail.Run(t, "the in-step tests read every line of the two files, comments and other targets among them", func(t testing.TB) {
+		mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
+		if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
+			t.Errorf("the caps of the Makefile are %q", got)
 		}
-	}
+		if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
+			t.Errorf("the caps of ci.yml are %q", got)
+		}
+		for _, c := range slices.Concat(mk, ci) {
+			if strings.HasSuffix(c, " seam .") {
+				t.Errorf("a fence that no step of the check runs: %q", c)
+			}
+		}
+	})
 }
