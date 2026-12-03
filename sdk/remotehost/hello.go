@@ -36,8 +36,8 @@ const module = "github.com/mutex-solutions/aiops-platform/sdk/remotehost"
 // exchange and one session (ADR-041 decisions 2 and 5).
 type conn struct {
 	mu      sync.Mutex
-	hello   bool // a Hello was answered
-	major   bool // and the two lists of majors hold one in common
+	hello   bool // a Hello came, accepted or refused
+	major   bool // it was accepted, and the two lists of majors hold one in common
 	session bool // the session was opened
 }
 
@@ -104,11 +104,22 @@ func (h *host) helloService() *grpc.ServiceDesc {
 	return &d
 }
 
-// hello is the handler of the call of the handshake. It decodes the request as
-// emptypb.Empty, whose unknown fields keep the bytes as the kernel sent them, so that
-// Hello measures the bounds of ADR-041 decision 19 on what was received, and calls Hello
-// through the interceptor of the host.
+// hello is the handler of the call of the handshake. One connection carries one Hello
+// exchange, so a Hello on a connection that had one, accepted or refused, is refused
+// protocol before it is read, with the peer in the log, and changes nothing of the first
+// (ADR-041 decisions 2, 5 and 10). It decodes the request as emptypb.Empty, whose unknown
+// fields keep the bytes as the kernel sent them, so that Hello measures the bounds of
+// decision 19 on what was received, and calls Hello through the interceptor of the host.
 func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
+	c := connOf(ctx)
+	c.mu.Lock()
+	again := c.hello
+	c.hello = true
+	c.mu.Unlock()
+	if again {
+		h.log.Warn("refused a second Hello on its connection", "peer", peerOf(ctx))
+		return nil, refusal(ctx, protocol("a second Hello on its connection"))
+	}
 	in := new(emptypb.Empty)
 	if err := dec(in); err != nil {
 		return nil, err
@@ -147,7 +158,7 @@ func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) 
 	}
 	c := connOf(ctx)
 	c.mu.Lock()
-	c.hello, c.major = true, common
+	c.major = common
 	c.mu.Unlock()
 	return &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_PLUGIN, Diagnostics: diagnostics()}, nil
 }

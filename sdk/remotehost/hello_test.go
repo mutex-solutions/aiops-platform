@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -187,14 +186,6 @@ func TestHello(t *testing.T) {
 	})
 }
 
-// secondHelloMarks are the cases of TestOneHelloOnAConnection that fail until a second
-// Hello on a connection is refused.
-var secondHelloMarks = expectfail.Set{
-	"before the session":    "a second Hello is answered as the first, and its majors replace those of the first",
-	"after the session":     "a second Hello is answered as the first, and its majors replace those of the first",
-	"after a refused Hello": "a Hello after a refused one is answered as the first",
-}
-
 // One connection carries one Hello exchange (ADR-041 decisions 2 and 5), so a second
 // Hello on a connection, before its session or after it, and one after a Hello that was
 // refused, breaks an order of the ADR and is refused protocol (decision 10), with the
@@ -251,7 +242,7 @@ func TestOneHelloOnAConnection(t *testing.T) {
 			refused(t, cc, kernelHello(0))
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { secondHelloMarks.Run(t, tc.name, tc.body) })
+		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
 	}
 }
 
