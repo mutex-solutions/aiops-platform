@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -338,6 +339,127 @@ func TestCallbackTimeoutWhenSent(t *testing.T) {
 	if left := deadline.Sub(read); f.GetCallback() == nil || time.Duration(f.GetCallback().GetTimeoutMs())*time.Millisecond >= left+time.Millisecond {
 		t.Errorf("the callback that waited for its turn to send: %v, want timeout_ms within %v, what was left when the kernel began to read", f, left)
 	}
+}
+
+// sendMarks are the cases of TestSendsEndWithTheirContexts that fail until a send waits
+// for the window of the transport no longer than its context.
+var sendMarks = expectfail.Set{
+	"a callback":    "a callback waits in its Send for the window with no limit but the end of the stream",
+	"an Unregister": "the disposer of a registration sends Unregister with no limit but the end of the stream",
+}
+
+// A frame of the plugin whose context ends while its own Send waits for the window of
+// the transport, which a kernel that reads nothing never opens, gives up then, and the
+// frame stays queued in the transport: a callback returns the error of its context, as
+// one that ends before its send does (ADR-041 decision 10, its note of 2026-12-02), and a
+// later Result for it is dropped; and the disposer of a registration returns by its
+// dispose deadline, 10 s in a plugin process, so the fiber that disposes it ends. The
+// session stays, and once the kernel reads, the frames arrive.
+func TestSendsEndWithTheirContexts(t *testing.T) {
+	// setup starts the host of u on a session whose stream lasts for, activates u with
+	// config, answering each Register ok, waits for the child of u, when config names one,
+	// to be ACTIVE, and has a callback of 1 MiB that the kernel does not read take the
+	// write quota of the stream, with its Send returned, so that the next Send waits for
+	// the window.
+	setup := func(t testing.TB, u *user, config string, regs int, lasts time.Duration) (*scripted, <-chan error) {
+		s := start(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
+			env(filepath.Join(socketDir(t), "s.sock"), ""))
+		cc := s.dial(t, nil, grpc.WithInitialWindowSize(1<<16), grpc.WithInitialConnWindowSize(1<<16))
+		if _, err := hello(t, cc, kernelHello(0)); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), lasts)
+		t.Cleanup(cancel)
+		st, err := remotev0.NewRemoteClient(cc).Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := &scripted{t: t, s: s, cc: cc, st: st, end: cancel}
+		for got := len(k.activateUser(config, ok)); got < regs; got++ { // a child may register after Activated
+			f := k.recv()
+			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+		}
+		if regs > 0 {
+			eventually(t, "the child's mount", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.child != nil })
+			if err := u.child.Await(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if st, err := u.child.State(ctx); st != kernel.Active || err != nil {
+				t.Fatalf("the child fiber is %v (%v), want ACTIVE", st, err)
+			}
+		}
+		quota := u.echo(ctx, make([]byte, 1<<20))
+		id, _ := idOf(actID)
+		eventually(t, "the Send of a callback of 1 MiB", func() bool {
+			s.h.mu.Lock()
+			a := s.h.acts[id]
+			s.h.mu.Unlock()
+			if a == nil {
+				return false
+			}
+			a.s.mu.Lock()
+			defer a.s.mu.Unlock()
+			return len(a.s.pending) == 1 && len(a.s.sending) == 0
+		})
+		return k, quota
+	}
+	// answer reads the callback of 1 MiB and the frame after it, which want checks, and
+	// answers both, the callback with pong.
+	answer := func(k *scripted, quota <-chan error, want func(*remotev0.PluginFrame) bool) {
+		big := k.recv()
+		if len(big.GetCallback().GetPayload()) != 1<<20 {
+			k.t.Fatalf("the frame of a callback of 1 MiB: %d bytes of payload", len(big.GetCallback().GetPayload()))
+		}
+		next := k.recv()
+		if !want(next) {
+			k.t.Errorf("the frame queued in the transport: %v", next)
+		}
+		k.send(&remotev0.KernelFrame{Re: next.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
+		k.send(&remotev0.KernelFrame{Re: big.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}, Payload: []byte("pong")}}})
+		if err := <-quota; err != nil {
+			k.t.Errorf("the callback of 1 MiB: %v", err)
+		}
+		k.ping()
+	}
+	t.Run("a callback", func(t *testing.T) {
+		sendMarks.Run(t, "a callback", func(t testing.TB) {
+			u := &user{}
+			k, quota := setup(t, u, `{"register":[],"listen":[]}`, 0, 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			select {
+			case err := <-u.echo(ctx, []byte("ping")):
+				if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1500*time.Millisecond {
+					t.Errorf("a callback whose deadline passed in its Send: %v after %v, want its deadline within 1.5s", err, took)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("a callback whose deadline of 300ms passed in its Send has not returned after 3s")
+			}
+			answer(k, quota, func(f *remotev0.PluginFrame) bool { return string(f.GetCallback().GetPayload()) == "ping" })
+		})
+	})
+	t.Run("an Unregister", func(t *testing.T) {
+		sendMarks.Run(t, "an Unregister", func(t testing.TB) {
+			u := &user{}
+			k, quota := setup(t, u, `{"register":[],"listen":[],"child":"c"}`, 1, time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if err := u.child.Dispose(ctx); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			for st, err := u.child.State(ctx); st == kernel.Active || st == kernel.Unloading; st, err = u.child.State(ctx) {
+				if err != nil || time.Since(start) > 12*time.Second {
+					t.Fatalf("the child fiber is %v (%v) %v after its disposal, past the dispose deadline of 10s", st, err, time.Since(start))
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			answer(k, quota, func(f *remotev0.PluginFrame) bool {
+				return proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 1})
+			})
+		})
+	})
 }
 
 // A Register and a Callback whose frame is at the bound of 4 MiB before its id is set
