@@ -15,10 +15,12 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -34,12 +36,22 @@ func refusedWith(err error, md metadata.MD, code codes.Code, reason string) bool
 	return status.Code(err) == code && slices.Equal(md.Get(remote.MetadataReason), []string{reason})
 }
 
+// undecodableMarks are the cases of TestHello that fail until a Hello that does not
+// decode is refused protocol.
+var undecodableMarks = expectfail.Set{
+	"a diagnostic that is not valid UTF-8": "a Hello whose bytes do not decode as a Hello is answered INTERNAL with no reason",
+	"bytes that parse as no message":       "a Hello whose bytes parse as no message is answered INTERNAL with no reason",
+}
+
 // The Hello exchange of ADR-041 decisions 2, 3 and 19 from the plugin's side: the answer
 // carries the majors of the module, kind PLUGIN and the diagnostics sdk, sdkVersion and
 // release, the last empty from a plugin. A Hello of the wrong kind is answered protocol,
 // and one over a bound bound, with the peer, the bound and the sizes in the log and
 // nothing of its content; each bound is measured on the Hello as received, where a field
-// that the decoder keeps once counts each time it was sent (the bounds as encoded). An
+// that the decoder keeps once counts each time it was sent (the bounds as encoded). Bytes
+// that do not decode as a Hello, as a string that is not valid UTF-8 or bytes that parse
+// as no message, break the form of a Hello and are answered protocol, with the peer in the
+// log and nothing of the content (decision 10), as the kernel side reads them. An
 // accepted Hello is logged with its majors and diagnostics,
 // each value quoted with its control characters escaped. With no common major the host
 // logs both lists. The kernel opens no session before the Hello answer, and one opened
@@ -148,6 +160,36 @@ func TestHello(t *testing.T) {
 			if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
 				t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
 			}
+		})
+	}
+	valid, err := proto.Marshal(kernelHello(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"a diagnostic that is not valid UTF-8", append(valid, diagnostic("release", content+"\xff")...)},
+		{"bytes that parse as no message", append(protowire.AppendVarint(protowire.AppendTag(nil, 3, protowire.BytesType), 200), content...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			undecodableMarks.Run(t, tc.name, func(t testing.TB) {
+				s, cc := unixHost(t, &host{})
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				in := new(emptypb.Empty)
+				in.ProtoReflect().SetUnknown(tc.raw)
+				var md metadata.MD
+				err := cc.Invoke(ctx, handshake.Handshake_Hello_FullMethodName, in, new(handshake.Hello), grpc.Trailer(&md))
+				if !refusedWith(err, md, codes.InvalidArgument, remote.ReasonProtocol) {
+					t.Errorf("a Hello with %s: %v, %v, want protocol", tc.name, err, md)
+				}
+				log := s.log.String()
+				if count(log, "refused a Hello that does not decode", "peer=") != 1 || strings.Contains(log, content) {
+					t.Errorf("the log of a Hello with %s does not name the peer, or holds its content:\n%s", tc.name, log)
+				}
+			})
 		})
 	}
 	t.Run("no common major", func(t *testing.T) {
