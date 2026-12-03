@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/format"
 	"go/parser"
 	"go/token"
@@ -22,24 +23,26 @@ import (
 )
 
 // definitionOf reads, for the proto f of a definition, sdk/def/<name>/v<N>/<name>.proto,
-// the definition.yaml beside it and the Go files of its package under root.
+// the definition.yaml beside it and the Go files of its package under root that the go
+// tool builds, as go/build lists them: no test file, no file whose name starts with _ or
+// ., and none that a constraint leaves out.
 func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.Definition, []*ast.File, error) {
-	dir := path.Dir(f.GetName())
-	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dir), "definition.yaml"))
+	dir := filepath.Join(root, filepath.FromSlash(path.Dir(f.GetName())))
+	src, err := os.ReadFile(filepath.Join(dir, "definition.yaml"))
 	if err != nil {
 		return plugingen.Definition{}, nil, err
 	}
-	d, err := plugingen.ParseDefinition(mp+"/"+dir, src)
+	d, err := plugingen.ParseDefinition(mp+"/"+path.Dir(f.GetName()), src)
 	if err != nil {
 		return d, nil, err
 	}
-	names, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*.go"))
+	p, err := build.Default.ImportDir(dir, 0)
+	if err != nil {
+		return d, nil, err
+	}
 	var files []*ast.File
-	for _, n := range names {
-		if strings.HasSuffix(n, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), n, nil, parser.SkipObjectResolution)
+	for _, n := range append(p.GoFiles, p.CgoFiles...) {
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, n), nil, parser.SkipObjectResolution)
 		if err != nil {
 			return d, nil, err
 		}
