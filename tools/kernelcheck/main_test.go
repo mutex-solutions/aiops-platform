@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -77,29 +75,14 @@ func TestModfile(t *testing.T) {
 			write(t, root, "m/m_test.go", "package m\n\nimport _ \""+b+"\"\n")
 			d := filepath.Join(root, "m")
 			write(t, d, "go.mod", tc.mod)
-			modfileMarks.Run(t, tc.name, func(t testing.TB) {
-				if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
-					t.Fatalf("fail=%v, err=%v", tc.fail, err)
-				}
-			})
+			if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
+				t.Fatalf("fail=%v, err=%v", tc.fail, err)
+			}
 		})
 	}
 	if run([]string{"modfile", t.TempDir()}) == nil {
 		t.Fatal("missing go.mod accepted")
 	}
-}
-
-// modfileMarks are the cases of TestModfile that fail until modfile reads every directive
-// of a go.mod and where a replace of a module of the repository points.
-var modfileMarks = expectfail.Set{
-	"an upstream module replaced":                         "modfile admits a replace of any module of the allowed list",
-	"an ignore directive":                                 "modfile reads require, replace and exclude alone",
-	"a tool directive":                                    "modfile reads require, replace and exclude alone, and go mod why counts a tool",
-	"a godebug directive":                                 "modfile reads require, replace and exclude alone",
-	"a retract directive":                                 "modfile reads require, replace and exclude alone",
-	"a module of the repository replaced by a copy":       "modfile does not read where a replace of a module of the repository points",
-	"a module of the repository replaced by a version":    "modfile does not read where a replace of a module of the repository points",
-	"a module of the repository required with no replace": "modfile does not hold a module of the repository to a replace",
 }
 
 // TestRepositoryModules holds the module layout of ADR-060 decision 54 on the

@@ -12,6 +12,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -380,13 +381,18 @@ func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) 
 	return bad, err
 }
 
-// checkModfile fails on any exclude directive of dir/go.mod, and on a require or
-// replace directive for a module not in allowed. With no allowed module, as for
-// sdk/kernel, every require and replace line fails. The go command parses the
-// file, so the block and single-line forms read alike. A required module of the
-// repository, which a replace points at a directory, fails too when no package or
-// test of the module imports it, as go mod why reads it: the list gains a line only
-// with the code that needs it (ADR-063 decisions 7 and 43).
+// checkModfile fails on a require or replace directive for a module not in allowed, and
+// on any directive but module, go, toolchain, require and replace: an exclude, a tool, an
+// ignore, a godebug or a retract would change what the module builds or which of its
+// packages its step tests, and no decision admits one. With no allowed module, as for
+// sdk/kernel, every require and replace line fails. The go command parses the file, so
+// the block and single-line forms read alike. A module of the repository, under the path
+// of the root module, is required with a replace to its own directory, as the layout of
+// the repository has it, and to no copy and no module version; a module outside the
+// repository is replaced by nothing, which the build would take in place of its pin
+// (ADR-054 decisions 6 and 28). A required module of the repository fails too when no
+// package or test of the module imports it, as go mod why reads it: the list gains a
+// line only with the code that needs it (ADR-063 decisions 7 and 43).
 func checkModfile(dir string, allowed ...string) error {
 	out, err := exec.Command("go", "mod", "edit", "-json", filepath.Join(dir, "go.mod")).Output()
 	if err != nil {
@@ -396,32 +402,56 @@ func checkModfile(dir string, allowed ...string) error {
 		}
 		return fmt.Errorf("%s/go.mod: %s", dir, msg)
 	}
-	var m struct {
-		Require, Exclude []struct{ Path string }
-		Replace          []struct {
-			Old, New struct{ Path, Version string }
-		}
+	type replace struct {
+		Old, New struct{ Path, Version string }
 	}
+	var m struct {
+		Module  struct{ Path string }
+		Require []struct{ Path string }
+		Replace []replace
+	}
+	var all map[string]json.RawMessage
 	if err := json.Unmarshal(out, &m); err != nil {
 		return err
 	}
+	if err := json.Unmarshal(out, &all); err != nil {
+		return err
+	}
+	if !hasPath(m.Module.Path, mp) {
+		return fmt.Errorf("%s/go.mod: module %s is not a module of the repository", dir, m.Module.Path)
+	}
+	// dirOf is the directory below the root of a module of the repository, by its path.
+	dirOf := func(p string) string { return filepath.FromSlash(path.Join(".", strings.TrimPrefix(p, mp))) }
 	var bad, local []string
-	for _, r := range m.Require {
-		if !slices.Contains(allowed, r.Path) {
-			bad = append(bad, "require "+r.Path)
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		if !slices.Contains([]string{"Module", "Go", "Toolchain", "Require", "Replace"}, k) && string(all[k]) != "null" {
+			bad = append(bad, fmt.Sprintf("%s %s, a directive that no decision admits", strings.ToLower(k), all[k]))
 		}
 	}
 	for _, r := range m.Replace {
-		if !slices.Contains(allowed, r.Old.Path) {
+		want, err := filepath.Rel(dirOf(m.Module.Path), dirOf(r.Old.Path))
+		switch {
+		case !slices.Contains(allowed, r.Old.Path):
 			bad = append(bad, "replace "+r.Old.Path)
-		}
-		if r.New.Version == "" && slices.ContainsFunc(m.Require, func(q struct{ Path string }) bool { return q.Path == r.Old.Path }) {
+		case !hasPath(r.Old.Path, mp):
+			bad = append(bad, "replace "+r.Old.Path+", a module outside the repository, which the build would take in place of its pin")
+		case err != nil || r.New.Version != "" || filepath.Clean(filepath.FromSlash(r.New.Path)) != want:
+			bad = append(bad, fmt.Sprintf("replace %s => %s %s, which is not the module's own directory %s", r.Old.Path, r.New.Path, r.New.Version, want))
+		default:
 			local = append(local, r.Old.Path)
 		}
 	}
-	for _, r := range m.Exclude {
-		bad = append(bad, "exclude "+r.Path)
+	var req []string
+	for _, r := range m.Require {
+		req = append(req, r.Path)
+		switch {
+		case !slices.Contains(allowed, r.Path):
+			bad = append(bad, "require "+r.Path)
+		case hasPath(r.Path, mp) && !slices.ContainsFunc(m.Replace, func(q replace) bool { return q.Old.Path == r.Path }):
+			bad = append(bad, "require "+r.Path+" with no replace to its own directory")
+		}
 	}
+	local = slices.DeleteFunc(local, func(p string) bool { return !slices.Contains(req, p) })
 	if len(bad) == 0 && len(local) > 0 {
 		why := exec.Command("go", append([]string{"mod", "why", "-m"}, local...)...)
 		why.Dir = dir
