@@ -203,14 +203,14 @@ func (l logged) Clone() credentials.TransportCredentials {
 	return logged{l.TransportCredentials.Clone(), l.log}
 }
 
-// start reads the manifest bytes and the adapters and builds the one kernel root of the
-// process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12).
-// Manifest bytes that the reader cannot read, a nil adapter, named by its index, two
-// adapters of one definition, whose service run would register twice, and an adapter with
-// no key or with the key of another refuse the start, each before an adapter is read for
-// Identify. So does a field of Identify of type string that is not valid UTF-8, which the
-// encoder of the transport would refuse, with an error that names the field (the owner
-// answers of 2026-12-03 on group 1, under decision 35).
+// start reads the adapters and the manifest bytes and builds the one kernel root of the
+// process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12). A nil
+// adapter, named by its index, two adapters of one definition, whose service run would
+// register twice, and an adapter with no key or with the key of another refuse the start,
+// each before an adapter is read for Identify. Then a field of Identify of type string
+// that is not valid UTF-8, which the encoder of the transport would refuse, refuses it
+// with an error that names the field (the owner answers of 2026-12-03 on group 1, under
+// decision 35), and after those checks manifest bytes that the reader cannot read.
 func (h *host) start() error {
 	keys, defs := map[kernel.AnyKey]bool{}, map[string]bool{}
 	for i, a := range h.adapters {
