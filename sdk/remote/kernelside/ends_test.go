@@ -803,9 +803,18 @@ func TestEnds(t *testing.T) {
 					return nil
 				}
 				frames := make(chan *remotev0.KernelFrame, 8)
+				// The Registers go once Activate has returned. Sent at once after Activated,
+				// the last could end the session before Activate reached its wait, which then
+				// had both the Activated and the end ready and returned either at random.
+				returned := make(chan struct{})
 				c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
 					if _, err := activate(s, ok0); err != nil {
 						return err
+					}
+					select {
+					case <-returned:
+					case <-s.Context().Done():
+						return nil
 					}
 					var fs []*remotev0.PluginFrame
 					for i, e := range tc.effects {
@@ -831,6 +840,7 @@ func TestEnds(t *testing.T) {
 				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
 					t.Fatal(err)
 				}
+				close(returned)
 				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) {
 					t.Errorf("%s: the session %v; want it ended with protocol", tc.what, c.Err())
 					continue
