@@ -27,7 +27,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -463,29 +462,27 @@ func TestKernelOfTheProcess(t *testing.T) {
 // as protocol, as it reads a frame of the plugin that does not decode. The host logs the
 // peer and the rule and nothing of the content, as for a Hello that does not decode.
 func TestFrameThatDoesNotDecode(t *testing.T) {
-	expectfail.Run(t, "the host logs nothing of a frame that does not decode", func(t testing.TB) {
-		k := openSession(t, &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest})
-		k.open()
-		b, err := proto.Marshal(&remotev0.KernelFrame{Id: 2, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Generation: "g~1", Config: []byte(`{}`)}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The bytes cross as the unknown fields of an empty frame, which the encoder of the
-		// kernel's transport does not read.
-		f := new(remotev0.KernelFrame)
-		f.ProtoReflect().SetUnknown(bytes.Replace(b, []byte("g~1"), []byte("g\xff1"), 1))
-		if err := k.st.Send(f); err != nil {
-			t.Fatal(err)
-		}
-		_, err = k.st.Recv()
-		if s := status.Convert(err); s.Code() != codes.Internal || !strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message") {
-			t.Errorf("an Activate whose generation does not decode: %v, want INTERNAL with the text of the decoder", err)
-		}
-		eventually(t, "the log of the frame", func() bool { return strings.Contains(k.s.log.String(), "does not decode") })
-		if log := k.s.log.String(); count(log, "refused a frame that does not decode", "peer=") != 1 || strings.Contains(log, "UTF-8") {
-			t.Errorf("the log of a frame that does not decode does not name the peer, or holds its content:\n%s", log)
-		}
-	})
+	k := openSession(t, &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest})
+	k.open()
+	b, err := proto.Marshal(&remotev0.KernelFrame{Id: 2, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Generation: "g~1", Config: []byte(`{}`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The bytes cross as the unknown fields of an empty frame, which the encoder of the
+	// kernel's transport does not read.
+	f := new(remotev0.KernelFrame)
+	f.ProtoReflect().SetUnknown(bytes.Replace(b, []byte("g~1"), []byte("g\xff1"), 1))
+	if err := k.st.Send(f); err != nil {
+		t.Fatal(err)
+	}
+	_, err = k.st.Recv()
+	if s := status.Convert(err); s.Code() != codes.Internal || !strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message") {
+		t.Errorf("an Activate whose generation does not decode: %v, want INTERNAL with the text of the decoder", err)
+	}
+	eventually(t, "the log of the frame", func() bool { return strings.Contains(k.s.log.String(), "does not decode") })
+	if log := k.s.log.String(); count(log, "refused a frame that does not decode", "peer=") != 1 || strings.Contains(log, "UTF-8") {
+		t.Errorf("the log of a frame that does not decode does not name the peer, or holds its content:\n%s", log)
+	}
 }
 
 // The fields of Identify are the plugin's own: a version that the main passes, a plugin

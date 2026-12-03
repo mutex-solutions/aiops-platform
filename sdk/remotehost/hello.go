@@ -207,13 +207,19 @@ func (h *host) Session(s grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0
 		pending: map[uint64]chan *remotev0.Result{}, done: make(chan struct{})}).serve()
 }
 
-// ended is what a session returns when its stream ends with err: nothing when the
+// ended is what a session on ctx returns when its stream ends with err: nothing when the
 // kernel closed it. A frame over the bound of 4 MiB ends it in the transport, which
 // answers RESOURCE_EXHAUSTED before any code of the SDK reads the frame (ADR-041
-// decision 19; the server's MaxRecvMsgSize).
-func ended(err error) error {
+// decision 19; the server's MaxRecvMsgSize). So does a frame that the decoder of the
+// transport cannot read, which breaks the form of its message (decision 10), with
+// INTERNAL and the text "failed to unmarshal the received message", which the kernel
+// side reads as protocol: the host logs the peer and the rule and nothing of the content.
+func (h *host) ended(ctx context.Context, err error) error {
 	if errors.Is(err, io.EOF) {
 		return nil
+	}
+	if s := status.Convert(err); s.Code() == codes.Internal && strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message") {
+		h.log.Warn("refused a frame that does not decode", "peer", peerOf(ctx))
 	}
 	return err
 }

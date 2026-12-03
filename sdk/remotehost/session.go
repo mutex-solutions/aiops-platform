@@ -110,7 +110,7 @@ func (ss *session) read() error {
 	for {
 		f, err := ss.s.Recv()
 		if err != nil {
-			return ended(err)
+			return ss.h.ended(ss.s.Context(), err)
 		}
 		switch m := f.GetMessage().(type) {
 		case *remotev0.KernelFrame_Ping:
