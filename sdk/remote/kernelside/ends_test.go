@@ -28,7 +28,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -215,12 +214,6 @@ func (s *stalled) Write(b []byte) (int, error) {
 func (s *stalled) Close() error {
 	s.once.Do(func() { close(s.closed) })
 	return s.Conn.Close()
-}
-
-// endsMarks are the cases of TestEnds that fail until a frame of the plugin that does not
-// decode ends the session with protocol.
-var endsMarks = expectfail.Set{
-	"a frame of the plugin that does not decode": "the reader reads the end of a stream whose frame the decoder of the transport cannot read as a lost session",
 }
 
 // rawFrames is a codec of the plugin's server that sends the bytes that a *[]byte holds
@@ -1258,7 +1251,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 

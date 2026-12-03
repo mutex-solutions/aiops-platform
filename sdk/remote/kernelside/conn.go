@@ -243,7 +243,7 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 			return nil, c.refuseHello("4096 bytes", size)
 		}
 		if undecodable(s) {
-			return nil, c.refuseUndecodable()
+			return nil, c.refuseUndecodable("a Hello")
 		}
 		return nil, refused(s, trailer, false)
 	}
@@ -328,7 +328,7 @@ func (c *Conn) checkHello(raw []byte) (*handshake.Hello, error) {
 	}
 	h := new(handshake.Hello)
 	if err := proto.Unmarshal(raw, h); err != nil {
-		return nil, c.refuseUndecodable()
+		return nil, c.refuseUndecodable("a Hello")
 	}
 	if h.Kind != handshake.Kind_PLUGIN {
 		return nil, remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello of the kind " + h.Kind.String()}.Err()
@@ -348,11 +348,13 @@ func (c *Conn) refuseHello(bound string, size int) error {
 	return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("a Hello over the bound of %s: %d", bound, size)}.Err()
 }
 
-// refuseUndecodable refuses a Hello of the plugin that does not decode with protocol, and
-// logs the peer and nothing of the content (ADR-041 decision 10).
-func (c *Conn) refuseUndecodable() error {
-	c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "rule", "a Hello that does not decode")
-	return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello that does not decode"}.Err()
+// refuseUndecodable refuses what, a Hello or a frame of the plugin, that does not decode
+// with protocol, and logs the peer and the rule and nothing of the content (ADR-041
+// decision 10).
+func (c *Conn) refuseUndecodable(what string) error {
+	rule := what + " that does not decode"
+	c.p.Log.Warn("kernelside: refused a message of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "rule", rule)
+	return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: rule}.Err()
 }
 
 // checkIdentify holds Identify to the bounds of ADR-041 decision 19 and to the kept

@@ -141,7 +141,7 @@ jobs:
         # ADR-063 decisions 7 and 43: each remote module has a closed require list of its
         # own, which gains a line only with the code that needs it.
         run: |
-          go run ./tools/kernelcheck modfile sdk/remote github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+          go run ./tools/kernelcheck modfile sdk/remote github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
           go run ./tools/kernelcheck modfile sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
       - name: Line caps of the production packages that S2a and S2b add
         # ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on

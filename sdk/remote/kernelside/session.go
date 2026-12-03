@@ -80,7 +80,10 @@ func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) (<-chan
 // the reason that refused reads from the end of the stream: a stream that the plugin ends
 // with OK, or that no reason that the kernel side knows, no bound and no refusal of the
 // transport ends, is a lost session, or a closed one once Deactivate has begun, since it
-// ends with a Deactivate (decisions 10, 18, 19 and 61).
+// ends with a Deactivate (decisions 10, 18, 19 and 61). A frame that the decoder of the
+// transport cannot read, as one with a string that is not valid UTF-8, breaks the form of
+// its message and ends the session with protocol, a refusal that fails the proxy; the
+// decoder has ended the stream, so no Bye follows (decisions 8, 10 and 18).
 func (c *Conn) recv() {
 	defer close(c.recvDone)
 	framed := false
@@ -88,8 +91,10 @@ func (c *Conn) recv() {
 		f, err := c.stream.Recv()
 		if err != nil {
 			var why error
-			if err != io.EOF {
-				why = refused(status.Convert(err), c.stream.Trailer(), framed)
+			if s := status.Convert(err); undecodable(s) {
+				why = c.refuseUndecodable("a frame")
+			} else if err != io.EOF {
+				why = refused(s, c.stream.Trailer(), framed)
 			}
 			if e := (*remote.Error)(nil); !errors.Is(why, ErrNoSession) && !(errors.As(why, &e) && e.Reason != "") {
 				c.mu.Lock()
