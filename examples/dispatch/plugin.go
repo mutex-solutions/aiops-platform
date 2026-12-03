@@ -17,7 +17,8 @@
 // panics fails its call, with an error and no panic for the caller. Only the trial call
 // of an open breaker closes it: a call that was admitted before the breaker opened says
 // nothing of the row since. The one tenant is default, so the key of a guard is the row:
-// the context that registered a name, the one identity of a fiber that a registry holds.
+// the activation of the context that registered a name, which every node of it shares
+// (kernel.Context.Std), the one identity of a fiber that a registry holds.
 package dispatch
 
 import (
@@ -93,7 +94,7 @@ type table[C any] struct {
 type registration[C any] struct {
 	c    *kernel.Context
 	impl C
-	g    *guard // of the row: the names that c registered share it
+	g    *guard // of the row: the names that the activation of c registered share it
 }
 
 func newTable[C any](act *kernel.Context, cfg *Config, log *slog.Logger, label func(string) string, errName, errUnknown error) *table[C] {
@@ -176,7 +177,7 @@ func (t *table[C]) register(c *kernel.Context, name string, impl C) error {
 			return nil, t.errName
 		}
 		for _, other := range t.regs {
-			if other.c == c {
+			if other.c.Std() == c.Std() { // one activation: c, Extend, Isolate and Intercept share it
 				r.g = other.g
 			}
 		}

@@ -13,7 +13,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -106,18 +105,16 @@ func TestTheGuardOfARowIsItsActivation(t *testing.T) {
 		Apply: func(c *kernel.Context, _ any) error {
 			return errors.Join(stampers.Key.Of(c).Register(c, "boom", boomer{}), stampers.Key.Of(c).Register(c.Extend(), "up", upper{}))
 		}}))
-	expectfail.Run(t, "the fake keys the guard of a row by the context node that registered a name", func(t testing.TB) {
-		for range 20 {
-			for range 3 {
-				func() {
-					defer func() { _ = recover() }()
-					_, _ = rec.Stamp(t.Context(), "boom", "hi")
-				}()
-			}
-			if r, err := rec.Stamp(t.Context(), "up", "hi"); r == "unstamped" && err == nil {
-				return
-			}
+	for range 20 {
+		for range 3 {
+			func() {
+				defer func() { _ = recover() }()
+				_, _ = rec.Stamp(t.Context(), "boom", "hi")
+			}()
 		}
-		t.Errorf("with the breaker of its row open, a name registered through c.Extend() answered each of 20 times; want the fallback unstamped")
-	})
+		if r, err := rec.Stamp(t.Context(), "up", "hi"); r == "unstamped" && err == nil {
+			return
+		}
+	}
+	t.Errorf("with the breaker of its row open, a name registered through c.Extend() answered each of 20 times; want the fallback unstamped")
 }

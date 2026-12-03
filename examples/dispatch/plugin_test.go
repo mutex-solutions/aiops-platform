@@ -20,7 +20,6 @@ import (
 	stampconf "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -205,14 +204,12 @@ func TestGuardIsPerRow(t *testing.T) {
 		_, _ = held.Echo(t.Context(), "x", "hi")
 	}()
 	<-x.entered
-	expectfail.Run(t, "the dispatcher keys the guard of a row by the context node that registered a name", func(t testing.TB) {
-		if r, err := reg.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil {
-			t.Errorf("with the breaker of its row open, Echo(y) = %q, %v; want the fallback hi", r, err)
-		}
-		if r, err := held.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil || hxs["y"].heard.Load() != 0 {
-			t.Errorf("with a call of its row in flight at the cap of 1, Echo(y) = %q, %v and y heard %d calls; want the fallback hi and none: the cap is per row", r, err, hxs["y"].heard.Load())
-		}
-	})
+	if r, err := reg.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil {
+		t.Errorf("with the breaker of its row open, Echo(y) = %q, %v; want the fallback hi", r, err)
+	}
+	if r, err := held.Echo(t.Context(), "y", "hi"); r != "hi" || err != nil || hxs["y"].heard.Load() != 0 {
+		t.Errorf("with a call of its row in flight at the cap of 1, Echo(y) = %q, %v and y heard %d calls; want the fallback hi and none: the cap is per row", r, err, hxs["y"].heard.Load())
+	}
 	close(x.hold)
 	<-done
 }

@@ -41,7 +41,7 @@ type activation struct {
 type registered struct {
 	c *kernel.Context
 	e stampers.Stamper
-	g *guard // of the row: the names that c registered share it
+	g *guard // of the row: the names that the activation of c registered share it
 }
 
 // The limits of the guard (07-c4-plugin-sdk.md:520, M2).
@@ -161,7 +161,7 @@ func (a *activation) Register(c *kernel.Context, name string, e stampers.Stamper
 			return nil, stampers.ErrName
 		}
 		for _, other := range a.table {
-			if other.c == c {
+			if other.c.Std() == c.Std() { // one activation: c, Extend, Isolate and Intercept share it
 				r.g = other.g
 			}
 		}

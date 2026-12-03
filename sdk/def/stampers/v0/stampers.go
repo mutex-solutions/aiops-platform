@@ -40,8 +40,9 @@ type Registry interface {
 	Register(c *kernel.Context, name string, s Stamper) error
 	// Stamp calls the stamper registered under name inside a lease on its fiber and
 	// returns its stamp and its error unchanged, or ErrUnknown. The call runs under
-	// the dispatcher's guard, per row, which is the context that registered the name
-	// (07-c4-plugin-sdk.md:520): a deadline on the stamper's context, a cap on the
+	// the dispatcher's guard, per row, which is the activation of the context that
+	// registered the name, shared by every node of it (kernel.Context.Std;
+	// 07-c4-plugin-sdk.md:520): a deadline on the stamper's context, a cap on the
 	// calls in flight, and a breaker that opens when calls in a row fail and lets a
 	// trial call through from time to time until one succeeds. A call that ends with
 	// the caller's own context is no failure. A call that the cap or the open breaker
