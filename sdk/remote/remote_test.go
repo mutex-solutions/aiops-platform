@@ -17,7 +17,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// statusMarks are the cases of TestStatuses that fail until StatusOf reads an *Error whose
+// code is OK as an error.
+var statusMarks = expectfail.Set{
+	"an *Error whose code is OK": "StatusOf returns OK for an *Error whose code is OK, so an error crosses as success",
+}
 
 // ValidUTF8 names the first field of type string of a message that holds a string that is
 // not valid UTF-8, which the encoder of the transport refuses with INTERNAL (ADR-041
@@ -110,45 +117,52 @@ func TestStatuses(t *testing.T) {
 		{"revoked", nil, Status{codes.Unauthenticated, "revoked", "the pin is absent"}, nil, nil, false},
 		{"unavailable", nil, Status{codes.Unavailable, "", "the session is lost"}, nil, nil, false},
 		{"a contribution's error", errors.New("echo: %s %d %!"), Status{codes.Unknown, "", "echo: %s %d %!"}, nil, nil, true},
+		// Error and its Status are exported, so the code of a plugin or a hook of the proxy
+		// can return an *Error whose code is OK, which no status that was read is. It is an
+		// error, so it crosses with a code that is not OK, as any other error does.
+		{"an *Error whose code is OK", fmt.Errorf("apply: %w", &Error{Status: Status{Message: "the plugin refused the config"}}),
+			Status{codes.Unknown, "", "apply: OK: the plugin refused the config"}, nil, nil, true},
 		{"a panic", nil, Status{codes.Internal, "", "panic: %v of a nil map"}, nil, nil, true},
 		{"a reason the reader lacks", nil, Status{codes.FailedPrecondition, "a-later-reason", "text"}, nil, []error{kernel.ErrInactive, kernel.ErrInactiveEffect}, false},
 		{"no reason", nil, Status{codes.FailedPrecondition, "", "text"}, nil, []error{kernel.ErrInactive, kernel.ErrInactiveEffect}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.err != nil {
-				if got := StatusOf(tc.err); got != tc.status {
-					t.Errorf("StatusOf(%v) = %+v, want %+v", tc.err, got, tc.status)
+			statusMarks.Run(t, tc.name, func(t testing.TB) {
+				if tc.err != nil {
+					if got := StatusOf(tc.err); got != tc.status {
+						t.Errorf("StatusOf(%v) = %+v, want %+v", tc.err, got, tc.status)
+					}
 				}
-			}
-			back := tc.status.Err()
-			if back == nil {
-				t.Fatalf("%+v reads back as no error", tc.status)
-			}
-			for _, e := range tc.is {
-				if !errors.Is(back, e) {
-					t.Errorf("%v does not match %v", back, e)
+				back := tc.status.Err()
+				if back == nil {
+					t.Fatalf("%+v reads back as no error", tc.status)
 				}
-			}
-			for _, e := range tc.isNot {
-				if errors.Is(back, e) {
-					t.Errorf("%v matches %v", back, e)
+				for _, e := range tc.is {
+					if !errors.Is(back, e) {
+						t.Errorf("%v does not match %v", back, e)
+					}
 				}
-			}
-			var re *Error
-			switch {
-			case tc.plain && (errors.As(back, &re) || back.Error() != tc.status.Message):
-				t.Errorf("%+v reads back as %#v, want a plain error with the text", tc.status, back)
-			case !tc.plain && tc.is == nil && (!errors.As(back, &re) || re.Status != tc.status):
-				t.Errorf("%+v reads back as %#v, want an *Error that keeps the status", tc.status, back)
-			}
-			if !tc.plain && !strings.Contains(back.Error(), tc.status.Message) {
-				t.Errorf("%+v reads back with the text %q", tc.status, back.Error())
-			}
-			// What a side reads it sends on unchanged, the code and the reason with it,
-			// but for a plain error, which is the reader's own.
-			if again := StatusOf(back); !tc.plain && (again.Code != tc.status.Code || again.Reason != tc.status.Reason) {
-				t.Errorf("%+v read back and sent again is %+v", tc.status, again)
-			}
+				for _, e := range tc.isNot {
+					if errors.Is(back, e) {
+						t.Errorf("%v matches %v", back, e)
+					}
+				}
+				var re *Error
+				switch {
+				case tc.plain && (errors.As(back, &re) || back.Error() != tc.status.Message):
+					t.Errorf("%+v reads back as %#v, want a plain error with the text", tc.status, back)
+				case !tc.plain && tc.is == nil && (!errors.As(back, &re) || re.Status != tc.status):
+					t.Errorf("%+v reads back as %#v, want an *Error that keeps the status", tc.status, back)
+				}
+				if !tc.plain && !strings.Contains(back.Error(), tc.status.Message) {
+					t.Errorf("%+v reads back with the text %q", tc.status, back.Error())
+				}
+				// What a side reads it sends on unchanged, the code and the reason with it,
+				// but for a plain error, which is the reader's own.
+				if again := StatusOf(back); !tc.plain && (again.Code != tc.status.Code || again.Reason != tc.status.Reason) {
+					t.Errorf("%+v read back and sent again is %+v", tc.status, again)
+				}
+			})
 		})
 	}
 	// OK is no error either way.
