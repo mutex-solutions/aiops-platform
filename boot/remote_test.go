@@ -13,7 +13,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -557,13 +556,11 @@ func TestTheCatalogAnswersForALockedRemotePlugin(t *testing.T) {
 	l.mu.Lock()
 	cat := l.cat
 	l.mu.Unlock()
-	expectfail.Run(t, "the catalog holds the entries of the module table alone", func(t testing.TB) {
-		e, ok := cat.Lookup("acme/echo")
-		_, only := loaderdef.VolatileOnly(map[string]any{"reply": "hi"}, map[string]any{"reply": "again"}, e.Volatile)
-		if !ok || e.ID != "acme/echo" || !slices.Equal(e.Volatile, []string{"reply"}) || len(e.Provides) != 0 || !only {
-			t.Errorf("the catalog's entry of the locked remote plugin: %+v, %v; a change of reply alone is volatile: %v", e, ok, only)
-		}
-	})
+	e, ok := cat.Lookup("acme/echo")
+	_, only := loaderdef.VolatileOnly(map[string]any{"reply": "hi"}, map[string]any{"reply": "again"}, e.Volatile)
+	if !ok || e.ID != "acme/echo" || !slices.Equal(e.Volatile, []string{"reply"}) || len(e.Provides) != 0 || !only {
+		t.Errorf("the catalog's entry of the locked remote plugin: %+v, %v; a change of reply alone is volatile: %v", e, ok, only)
+	}
 	if _, ok := cat.Lookup("x/none"); ok || slices.ContainsFunc(cat.Entries(), func(e launch.CatalogEntry) bool { return e.ID == "acme/echo" }) {
 		t.Errorf("the catalog has an entry of an id that is neither in the module table nor locked, or lists the remote plugin")
 	}

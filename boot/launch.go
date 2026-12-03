@@ -222,6 +222,20 @@ func (p *profileContext) value(id string, admitted bool) (kernel.Plugin, error) 
 	return p.build(a.Kept.Manifest)
 }
 
+// entry is the catalog's entry of the locked remote plugin id, where the module table
+// holds the proxy plugin: the entry that the gate reads (bootInput), from the home as it
+// is now. The loader takes a change of a row's config for a commit in place by its
+// volatile paths, as the plan of a generation does by the gate's (effectOf).
+func (p *profileContext) entry(id string) (launch.CatalogEntry, bool) {
+	lock, lerr := ReadLock(p.src.Home, p.profile)
+	man, err := remoteCode(id, installedArtifact(p.src.Home, p.profile, id, lock, lerr))
+	if _, proxy := p.mods[RemoteID]; !proxy || err != nil {
+		return launch.CatalogEntry{}, false
+	}
+	e := remoteEntry(man)
+	return launch.CatalogEntry{ID: id, Needs: e.Needs, Volatile: volatilePaths(e.Volatile)}, true
+}
+
 // pinned reports whether a generation whose rows the loader may mount pinned digest for
 // the locked plugin id and holds an enabled row of it: the committed generation, the one
 // it replaced, or the one that Admit admitted last. Each is an admitted copy, in which a
@@ -502,20 +516,26 @@ func (p *profileContext) Plan(ctx context.Context, from, to launch.Composition) 
 // catalog is the catalog service: the module table and the key table. It keeps the
 // Go values of the module table for boot, which builds the binding maps and the
 // loader's config from them; no method returns one. All of it is read-only after
-// construction.
+// construction but remote, which boot sets before it provides the services.
 type catalog struct {
 	entries []launch.CatalogEntry
 	byID    map[string]launch.CatalogEntry
 	plugins map[string]kernel.Plugin
 	keys    map[string]kernel.AnyKey
+	remote  func(id string) (launch.CatalogEntry, bool) // profileContext.entry
 }
 
 var _ launch.Catalog = (*catalog)(nil)
 
 func (c *catalog) Entries() []launch.CatalogEntry { return slices.Clone(c.entries) }
 
+// Lookup returns the entry of a plugin of the module table, or of a locked remote plugin
+// (profileContext.entry), which Entries does not list.
 func (c *catalog) Lookup(id string) (launch.CatalogEntry, bool) {
 	e, ok := c.byID[id]
+	if !ok && c.remote != nil {
+		return c.remote(id)
+	}
 	return e, ok
 }
 
