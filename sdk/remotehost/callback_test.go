@@ -451,16 +451,18 @@ func TestSendsEndWithTheirContexts(t *testing.T) {
 	})
 }
 
-// heldSend is a stream whose Send reads its frame only once release is closed: the Send
-// of the transport may read a frame until it returns, and grpc-go's SendMsg says that it
-// is not safe to modify the message after the call.
+// heldSend is a stream whose Send closes entered once it has its frame and reads the
+// frame only once release is closed: the Send of the transport may read a frame until it
+// returns, and grpc-go's SendMsg says that it is not safe to modify the message after
+// the call.
 type heldSend struct {
 	grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFrame]
-	release chan struct{}
-	sent    chan []byte
+	entered, release chan struct{}
+	sent             chan []byte
 }
 
 func (s *heldSend) Send(f *remotev0.PluginFrame) error {
+	close(s.entered)
 	<-s.release
 	b, err := proto.Marshal(f)
 	s.sent <- b
@@ -470,22 +472,43 @@ func (s *heldSend) Send(f *remotev0.PluginFrame) error {
 // A callback whose context ends while its Send waits returns while that Send may still
 // read its frame, so the frame holds the payload and the handle as the callback had
 // them: what the caller writes into them once the callback has returned does not reach
-// the kernel.
+// the kernel. The test cancels the context of the callback once its Send has the frame.
 func TestCallbackFrameOwnsItsBytes(t *testing.T) {
-	st := &heldSend{release: make(chan struct{}), sent: make(chan []byte, 1)}
+	st := &heldSend{entered: make(chan struct{}), release: make(chan struct{}), sent: make(chan []byte, 1)}
 	a := &activation{s: &session{s: st, sending: make(chan struct{}, 1), pending: map[uint64]chan *remotev0.Result{}, done: make(chan struct{})}, active: true}
 	payload, handle := []byte("payload"), []byte("handle")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if _, err := a.Callback(ctx, "echoers", "Echo", payload, handle); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("a callback whose deadline passed in its Send: %v, want its deadline", err)
+	returned := make(chan error, 1)
+	go func() {
+		_, err := a.Callback(ctx, "echoers", "Echo", payload, handle)
+		returned <- err
+	}()
+	select {
+	case <-st.entered:
+	case err := <-returned:
+		t.Fatalf("a callback returned %v before its Send", err)
+	}
+	cancel()
+	select {
+	case err := <-returned:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a callback whose context was cancelled in its Send: %v, want context.Canceled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a callback whose context was cancelled in its Send has not returned after 10s")
 	}
 	copy(payload, "PAYLOAD")
 	copy(handle, "HANDLE")
 	close(st.release)
 	var f remotev0.PluginFrame
-	if err := proto.Unmarshal(<-st.sent, &f); err != nil {
-		t.Fatal(err)
+	select {
+	case b := <-st.sent:
+		if err := proto.Unmarshal(b, &f); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Send of the callback has not read its frame after 10s")
 	}
 	if c := f.GetCallback(); string(c.GetPayload()) != "payload" || string(c.GetHandle()) != "handle" {
 		t.Errorf("the frame sent: payload %q and handle %q, want %q and %q as the callback had them", c.GetPayload(), c.GetHandle(), "payload", "handle")
