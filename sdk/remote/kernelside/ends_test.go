@@ -23,10 +23,12 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -213,6 +215,40 @@ func (s *stalled) Write(b []byte) (int, error) {
 func (s *stalled) Close() error {
 	s.once.Do(func() { close(s.closed) })
 	return s.Conn.Close()
+}
+
+// endsMarks are the cases of TestEnds that fail until a frame of the plugin that does not
+// decode ends the session with protocol.
+var endsMarks = expectfail.Set{
+	"a frame of the plugin that does not decode": "the reader reads the end of a stream whose frame the decoder of the transport cannot read as a lost session",
+}
+
+// rawFrames is a codec of the plugin's server that sends the bytes that a *[]byte holds
+// as they are, a frame as a plugin not written in Go may encode it, and any other message
+// as proto does.
+type rawFrames struct{}
+
+func (rawFrames) Marshal(v any) ([]byte, error) {
+	if b, ok := v.(*[]byte); ok {
+		return *b, nil
+	}
+	return proto.Marshal(v.(proto.Message))
+}
+
+func (rawFrames) Unmarshal(data []byte, v any) error {
+	return proto.Unmarshal(data, v.(proto.Message))
+}
+func (rawFrames) Name() string { return "proto" }
+
+// sendBroken sends f, encoded, with the bytes of old replaced by those of broken, of the
+// same length, as the plugin's frame.
+func sendBroken(s session, f *remotev0.PluginFrame, old, broken string) error {
+	b, err := proto.Marshal(f)
+	if err != nil {
+		return err
+	}
+	b = []byte(strings.Replace(string(b), old, broken, 1))
+	return s.SendMsg(&b)
 }
 
 // unasked is an Activated that answers no request of the kernel.
@@ -1164,8 +1200,65 @@ func TestEnds(t *testing.T) {
 				}
 			}
 		}},
+		// A frame of the plugin that does not decode, as one that holds a string that is not
+		// valid UTF-8, breaks the form of its message: the session ends with protocol and
+		// the proxy fails, during the handshake and after Activate alike, with the peer and
+		// the rule in the log and nothing of the content, as for a Hello that does not decode
+		// (decisions 8, 10 and 18, and the notes of 2026-12-02 at decision 8). The decoder of
+		// the transport ends the stream, so no Bye follows.
+		{"a frame of the plugin that does not decode", func(t testing.TB) {
+			for _, step := range []struct {
+				what     string
+				activate bool
+				rest     func(s session, f *remotev0.KernelFrame) error
+			}{
+				{"an Identify", false, func(s session, f *remotev0.KernelFrame) error {
+					return sendBroken(s, &remotev0.PluginFrame{Id: 1, Re: f.Id, Message: &remotev0.PluginFrame_Identify{Identify: identify()}}, "acme/echo", "acme/\xffcho")
+				}},
+				{"a Register after Activated", true, func(s session, f *remotev0.KernelFrame) error {
+					if err := s.Send(&remotev0.PluginFrame{Id: 1, Re: f.Id, Message: &remotev0.PluginFrame_Identify{Identify: identify()}}); err != nil {
+						return err
+					}
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					return sendBroken(s, register(f.GetOpen().Activation, 1), "echoers@0.2", "echoers@0.\xff")
+				}},
+			} {
+				log, l := newLog()
+				c := over(t, &plugin{server: []grpc.ServerOption{grpc.ForceServerCodec(rawFrames{})}, session: func(s session) error {
+					f, err := s.Recv()
+					if err != nil {
+						return err
+					}
+					if err := step.rest(s, f); err != nil {
+						return err
+					}
+					return hold(s)
+				}}, Timings{})
+				err := c.Handshake(timeout(t, 5*time.Second), row(log))
+				if step.activate {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+						t.Fatal(err)
+					}
+					if !ended(c, 5*time.Second) {
+						t.Fatalf("%s that does not decode: the session runs on", step.what)
+					}
+					err = c.Err()
+				}
+				if !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) || !closed(c) {
+					t.Errorf("%s that does not decode: %v, the session %v, the connection closed: %v; want protocol for both and closed", step.what, err, c.Err(), closed(c))
+				}
+				if s := l.String(); !strings.Contains(s, "acme/echo") || !strings.Contains(s, "does not decode") || strings.Contains(s, "UTF-8") || strings.Contains(s, "echoers") {
+					t.Errorf("the log of %s that does not decode, want the peer and the rule and nothing of the content:\n%s", step.what, s)
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
