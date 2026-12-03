@@ -13,9 +13,14 @@
 // fallback (07-c4-plugin-sdk.md:520; ADR-063 decision 14). From suite revision 3 it
 // holds the breaker to what it counts and to its row: a call that ends with its caller's
 // own context does not count, one that ends at the deadline does, a trial that succeeds
-// closes it, and the names of one row share it. No case reads a limit of the
-// dispatcher: each finds the limit by calling. The two-tenant cases arrive with the
-// tenants definition under a raised suite revision (ADR-060 decision 43).
+// closes it, and the names of one row share it. From suite revision 4 the row is the
+// activation that registered its names, through nodes of their own: a withheld call or
+// one cancelled in flight is no failure, a failed call gives back its place, a success
+// ends a run of failures, a trial that fails keeps the breaker open, and a caller's later
+// deadline does not lift the dispatcher's. No case reads a limit of the dispatcher: each
+// finds it by calling, and takes a breaker to open after more than one failure in a row.
+// The two-tenant cases arrive with the tenants definition under a raised suite revision
+// (ADR-060 decision 43).
 //
 // Every case has an id. A failed case prints one line, which starts with its id, so
 // plugin check and a fresh template print one line per failed obligation
@@ -281,40 +286,52 @@ var guards = []check{
 		if _, err := e.reg.Echo(ctx, "waiter", "hi"); !errors.Is(err, context.Canceled) {
 			e.fail("Echo with a cancelled context = %v, want the echoer's context.Canceled unchanged", err)
 		}
+		far, cancel := context.WithTimeout(e.t.Context(), time.Hour)
+		defer cancel()
+		if _, err := e.reg.Echo(far, "waiter", "hi"); !errors.Is(err, context.DeadlineExceeded) {
+			e.fail("Echo with a caller's context whose deadline is an hour away = %v, want context.DeadlineExceeded at the dispatcher's deadline, which a caller's later one does not lift", err)
+		}
 	}},
 	{"echoers/guard-cap", func(e *env) {
 		e.contribute("a", nil)
 		f := e.flood()
 		r, err := e.reg.Echo(e.t.Context(), "a", "hi")
+		for i := 0; i <= breakerBound; i++ {
+			if r, err := e.reg.Echo(e.t.Context(), "twin", "hi"); r != "hi" || err != nil {
+				f.drain()
+				e.fail("with the calls of its row at their cap, Echo(twin) = %q, %v; want the fallback hi: the cap is the row's, whose names have nodes of their own", r, err)
+			}
+		}
 		f.drain()
 		if r != "a:hi" || err != nil {
 			e.fail("with the calls of another row at their cap, Echo(a) = %q, %v; want a:hi: the cap is per row", r, err)
 		}
 		if r, err := e.reg.Echo(e.t.Context(), "slow", "hi"); r != "slow:hi" || err != nil {
-			e.fail("after the calls in flight returned, Echo(slow) = %q, %v; want slow:hi: a call that returns frees its place", r, err)
+			e.fail("after the calls in flight returned, Echo(slow) = %q, %v; want slow:hi: a call that returns frees its place, and a withheld call is no failure", r, err)
 		}
 	}},
 	{"echoers/guard-breaker", func(e *env) {
 		bad, _ := e.contribute("bad", errEcho)
 		e.contribute("a", nil)
-		failed := 0
-		for ; failed <= breakerBound; failed++ {
-			r, err := e.reg.Echo(e.t.Context(), "bad", "hi")
-			if r == "hi" && err == nil {
-				break
-			}
-			if !errors.Is(err, errEcho) {
-				e.fail("Echo of a failing echoer = %q, %v; want its error unchanged, or the fallback once the breaker is open", r, err)
-			}
-		}
-		if failed == 0 || failed > breakerBound {
-			e.fail("%d calls in a row failed before the dispatcher withheld one; want 1 to %d: a breaker opens on repeated failures", failed, breakerBound)
-		}
-		if heard := len(bad.calls()); heard != failed {
-			e.fail("the echoer heard %d calls and %d failed: an open breaker makes no call", heard, failed)
+		if failed, heard := e.open("bad"), len(bad.calls()); failed == 0 || heard != failed {
+			e.fail("%d calls in a row failed before the dispatcher withheld one, and the echoer heard %d; want 1 or more, and no call of an open breaker", failed, heard)
 		}
 		if r, err := e.reg.Echo(e.t.Context(), "a", "hi"); r != "a:hi" || err != nil {
 			e.fail("with the breaker of another row open, Echo(a) = %q, %v; want a:hi: the breaker is per row", r, err)
+		}
+		// A trial that fails keeps the breaker open: the call right after it is withheld, which
+		// one made long after it may not be, so the case tries again each rest.
+		for try := 0; ; try++ {
+			e.open("bad")
+			heard, end := len(bad.calls()), time.Now().Add(trialWait)
+			for ; len(bad.calls()) == heard && time.Now().Before(end); _, _ = e.reg.Echo(e.t.Context(), "bad", "hi") {
+				time.Sleep(trialWait / 1000)
+			}
+			if r, err := e.reg.Echo(e.t.Context(), "bad", "hi"); len(bad.calls()) > heard && r == "hi" && err == nil {
+				break
+			} else if try == rowTries || len(bad.calls()) == heard {
+				e.fail("with the echoer failing, %d trials, or none within %s, each with the call right after it made; want the fallback: a trial that fails keeps the breaker open", try+1, trialWait)
+			}
 		}
 		bad.heal()
 		for end := time.Now().Add(trialWait); ; <-time.After(trialWait / 1000) {
@@ -345,16 +362,22 @@ var guards = []check{
 		}
 	}},
 	{"echoers/guard-cancelled", func(e *env) {
-		e.contribute("a", nil)
-		ctx, cancel := context.WithCancel(e.t.Context())
+		held := &echoer{name: "held", entered: make(chan struct{})}
+		e.row("held", held, "a", &echoer{name: "a"})
+		done, cancel := context.WithCancel(e.t.Context())
 		cancel()
 		for i := 0; i <= breakerBound; i++ {
-			if r, err := e.reg.Echo(ctx, "a", "hi"); !errors.Is(err, context.Canceled) {
+			if r, err := e.reg.Echo(done, "a", "hi"); !errors.Is(err, context.Canceled) {
 				e.fail("call %d with a cancelled context: Echo(a) = %q, %v; want the echoer's context.Canceled: a call that ends with its caller's own context says nothing of the row and opens no breaker", i+1, r, err)
+			}
+			ctx, cancel := context.WithCancel(e.t.Context())
+			go func() { <-held.entered; cancel() }()
+			if r, err := e.reg.Echo(ctx, "held", "hi"); !errors.Is(err, context.Canceled) {
+				e.fail("call %d that its caller cancelled in flight: Echo(held) = %q, %v; want the echoer's context.Canceled, which opens no breaker either", i+1, r, err)
 			}
 		}
 		if r, err := e.reg.Echo(e.t.Context(), "a", "hi"); r != "a:hi" || err != nil {
-			e.fail("after %d calls that their callers cancelled Echo(a) = %q, %v; want a:hi", breakerBound+1, r, err)
+			e.fail("after %d calls that their callers cancelled Echo(a) = %q, %v; want a:hi", 2*breakerBound+2, r, err)
 		}
 	}},
 	{"echoers/guard-waiter", func(e *env) {
@@ -382,22 +405,18 @@ var guards = []check{
 		e.fail("more than %d calls of one row ended at the dispatcher's deadline and the next was still made: a call that ends at the deadline counts towards the breaker", breakerBound)
 	}},
 	{"echoers/guard-row", func(e *env) {
-		bad, twin := &echoer{name: "bad", err: errEcho}, &echoer{name: "twin"}
-		e.mount(kernel.Define(kernel.Plugin{ID: "conformance/echoer-pair", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
-			Apply: func(c *kernel.Context, _ any) error {
-				return errors.Join(echoers.Key.Of(c).Register(c, bad.name, bad), echoers.Key.Of(c).Register(c, twin.name, twin))
-			}}))
+		e.row("bad", &echoer{name: "bad", err: errEcho}, "twin", &echoer{name: "twin"})
+		for i := 0; i <= max(capBound, breakerBound); i++ {
+			_, errBad := e.reg.Echo(e.t.Context(), "bad", "hi")
+			if r, err := e.reg.Echo(e.t.Context(), "twin", "hi"); !errors.Is(errBad, errEcho) || r != "twin:hi" || err != nil {
+				e.fail("round %d of a row that fails every other call: Echo(bad) = %v, then Echo(twin) = %q, %v; want bad's error and twin:hi: a failed call gives back its place, and a success ends a run of failures", i+1, errBad, r, err)
+			}
+		}
 		// An open breaker lets a trial through each rest, and a trial of twin succeeds and
 		// closes it. So the case opens the breaker again, and fails when twin answers
 		// every time.
 		for range rowTries {
-			for i := 0; ; i++ {
-				if r, err := e.reg.Echo(e.t.Context(), "bad", "hi"); r == "hi" && err == nil {
-					break
-				} else if i > breakerBound {
-					e.fail("%d calls of a failing echoer in a row and none was withheld: a breaker opens on repeated failures", i)
-				}
-			}
+			e.open("bad")
 			if r, err := e.reg.Echo(e.t.Context(), "twin", "hi"); r == "hi" && err == nil {
 				return
 			}
@@ -482,6 +501,29 @@ func (e *env) contribute(name string, err error) (*echoer, *kernel.Fiber) {
 	return x, e.mount(x.plugin("conformance/echoer-" + name))
 }
 
+// row mounts one row that registers x under n and y under m, y through a node that
+// c.Extend returns: one activation, one row.
+func (e *env) row(n string, x echoers.Echoer, m string, y echoers.Echoer) {
+	e.t.Helper()
+	e.mount(kernel.Define(kernel.Plugin{ID: "conformance/echoer-" + n + "-" + m, Inject: []kernel.Dep{kernel.Need(echoers.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(echoers.Key.Of(c).Register(c, n, x), echoers.Key.Of(c).Register(c.Extend(), m, y))
+		}}))
+}
+
+// open calls name, an echoer that fails with errEcho, until the dispatcher withholds a
+// call, as the open breaker of its row does, and returns how many calls failed first.
+func (e *env) open(name string) int {
+	e.t.Helper()
+	for failed := 0; ; failed++ {
+		if r, err := e.reg.Echo(e.t.Context(), name, "hi"); r == "hi" && err == nil {
+			return failed
+		} else if !errors.Is(err, errEcho) || failed > breakerBound {
+			e.fail("call %d in a row of a failing echoer = %q, %v; want its error unchanged, or the fallback once the breaker opens on repeated failures", failed+1, r, err)
+		}
+	}
+}
+
 // hold mounts a fiber that needs nothing and returns it with its context.
 func (e *env) hold() (*kernel.Fiber, *kernel.Context) {
 	e.t.Helper()
@@ -520,14 +562,15 @@ const leaseWait = 500 * time.Millisecond
 
 // The bounds of the guard cases, each far above any limit a dispatcher sets: how many
 // calls of one row flood starts before it says there is no cap, how many calls in a row
-// guard-breaker lets fail before it says there is no breaker, and how long it then
-// waits for the trial call of an open breaker. rowTries is how often guard-row opens
-// the breaker of a row before it says that the names of the row do not share it.
+// open lets fail before it says there is no breaker, how long guard-breaker waits for
+// the trial call of an open breaker, how often it and guard-row try again before they
+// fail, and how far off a deadline is that a waiter takes for none.
 const (
-	capBound     = 64
-	breakerBound = 64
-	trialWait    = 10 * time.Second
-	rowTries     = 20
+	capBound      = 64
+	breakerBound  = 64
+	trialWait     = 10 * time.Second
+	rowTries      = 20
+	deadlineBound = time.Minute
 )
 
 // flood is a slow echoer with its row at the cap: held calls are in flight.
@@ -575,15 +618,15 @@ func (f *flood) drain() {
 	}
 }
 
-var errNoDeadline = errors.New("conformance: the context of the call has no deadline")
+var errNoDeadline = errors.New("conformance: the context of the call has no deadline within a minute")
 
 // waiter is the echoer of guard-deadline: it answers when its context ends, with
-// the context's error, and at once when the context has no deadline.
+// the context's error, and at once when the context has no deadline within a minute.
 var waiter = &echoer{name: "waiter", wait: true}
 
 // slow is the echoer of guard-lease and of flood: its Echo blocks, whatever its
 // context, until release is closed, and its fiber closes disposed when its effects are
-// disposed.
+// disposed. Its row registers twin too, which answers, through a node of its own.
 type slow struct{ entered, release, disposed chan struct{} }
 
 func newSlow() *slow {
@@ -594,7 +637,7 @@ func (x *slow) plugin() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{ID: "conformance/echoer-slow", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
 		Apply: func(c *kernel.Context, _ any) error {
 			c.Defer("conformance/disposed", func(context.Context) error { close(x.disposed); return nil })
-			return echoers.Key.Of(c).Register(c, "slow", x)
+			return errors.Join(echoers.Key.Of(c).Register(c, "slow", x), echoers.Key.Of(c).Register(c.Extend(), "twin", &echoer{name: "twin"}))
 		}})
 }
 
@@ -605,13 +648,15 @@ func (x *slow) Echo(_ context.Context, msg string) (string, error) {
 }
 
 // echoer is a contribution of the guard half. With wait it answers when its context
-// ends, and without, at once: the context's error when the context is done.
+// ends, and without, at once: the context's error when the context is done. With
+// entered it sends on entered, and answers when its context ends, deadline or not.
 type echoer struct {
-	name  string
-	wait  bool
-	mu    sync.Mutex
-	err   error
-	heard []string
+	name    string
+	wait    bool
+	entered chan struct{}
+	mu      sync.Mutex
+	err     error
+	heard   []string
 }
 
 func (x *echoer) plugin(id string) kernel.Plugin {
@@ -620,9 +665,12 @@ func (x *echoer) plugin(id string) kernel.Plugin {
 }
 
 func (x *echoer) Echo(ctx context.Context, msg string) (string, error) {
-	if _, ok := ctx.Deadline(); x.wait && !ok {
+	if dl, ok := ctx.Deadline(); x.wait && (!ok || time.Until(dl) > deadlineBound) {
 		return "", errNoDeadline
-	} else if x.wait {
+	} else if x.wait || x.entered != nil {
+		if x.entered != nil {
+			x.entered <- struct{}{}
+		}
 		<-ctx.Done()
 		return "", ctx.Err()
 	} else if err := ctx.Err(); err != nil {

@@ -20,7 +20,6 @@ import (
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -68,13 +67,11 @@ func TestSuiteRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "definition.yaml states suite revision 3", func(t testing.TB) {
-		f, err := deftest.Parse(string(src))
-		if err != nil || f.Suite != 4 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
-			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 4 is 5 and 16",
-				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
-		}
-	})
+	f, err := deftest.Parse(string(src))
+	if err != nil || f.Suite != 4 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
+		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 4 is 5 and 16",
+			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+	}
 }
 
 const stubEnv = "STAMPERS_CONFORMANCE_STUB"
@@ -242,27 +239,25 @@ func TestAFlawedGuardFailsItsCase(t *testing.T) {
 		countsInFlight: {"stampers/guard-cancelled"}, deadlineIfNone: {"stampers/guard-deadline"},
 		keepsPlace: {"stampers/guard-breaker", "stampers/guard-row"}, countsWithheld: {"stampers/guard-cap"}, restCloses: {"stampers/guard-breaker"},
 		notInARow: {"stampers/guard-row"}}
-	expectfail.Run(t, "the guard half passes a guard with any of the eight flaws of revision 4", func(t testing.TB) {
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		for f, want := range wants {
-			wg.Go(func() {
-				cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
-				cmd.Env = append(os.Environ(), flawEnv+"="+f)
-				out, err := cmd.CombinedOutput()
-				var got []string
-				for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-					got = append(got, m[1])
-				}
-				mu.Lock()
-				defer mu.Unlock()
-				if (err == nil) != (want == nil) || !slices.Equal(got, want) {
-					t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
-				}
-			})
-		}
-		wg.Wait()
-	})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for f, want := range wants {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
+			cmd.Env = append(os.Environ(), flawEnv+"="+f)
+			out, err := cmd.CombinedOutput()
+			var got []string
+			for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+				got = append(got, m[1])
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if (err == nil) != (want == nil) || !slices.Equal(got, want) {
+				t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // flawed provides stampers.Key with a registry per activation that keeps every rule of

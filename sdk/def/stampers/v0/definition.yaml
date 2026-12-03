@@ -7,10 +7,15 @@
 # guard cases of ADR-063 decision 14: the deadline, the cap, the breaker and the fallback.
 # Suite revision 3 holds the breaker to what it counts and to its row: a call that its
 # caller cancelled does not count, one that ends at the deadline does, a trial that
-# succeeds closes it, and the names of one row share it.
+# succeeds closes it, and the names of one row share it. Suite revision 4 holds the
+# guard to the row's activation, whose names may be registered through nodes of their
+# own, and to what it counts: a withheld call or one cancelled in flight does not count,
+# a failed call gives back its place, a success ends a run of failures, a trial that
+# fails keeps the breaker open, and a caller's later deadline does not lift the
+# dispatcher's.
 key: stampers
 version: "0.2"
 stability: experimental
 class: {provider: open, consumer: open}
 remote: contrib
-suite: 3
+suite: 4
