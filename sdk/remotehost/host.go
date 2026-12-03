@@ -115,13 +115,17 @@ func (h *host) listen(getenv func(string) string) (net.Listener, credentials.Tra
 	return lis, creds, err
 }
 
-// ownDir refuses a socket directory that is not of mode 0700 or that another user owns.
+// ownDir refuses a socket directory that is no directory, that is not of mode 0700 or
+// that another user owns.
 func ownDir(dir string) error {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return fmt.Errorf("the socket directory: %w", err)
 	}
-	if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+	if !fi.IsDir() {
+		return fmt.Errorf("the socket directory %s is not a directory", dir)
+	}
+	if fi.Mode().Perm() != 0o700 {
 		return fmt.Errorf("the socket directory %s is of mode %#o, not 0700", dir, fi.Mode().Perm())
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
@@ -153,6 +157,9 @@ func (h *host) tls(dir string) (credentials.TransportCredentials, error) {
 	b, _ := pem.Decode(files["kernel.pem"])
 	if b == nil || b.Type != "CERTIFICATE" {
 		return nil, fmt.Errorf("the credential directory %s: kernel.pem holds no certificate", dir)
+	}
+	if _, err := x509.ParseCertificate(b.Bytes); err != nil {
+		return nil, fmt.Errorf("the credential directory %s: kernel.pem holds no certificate: %w", dir, err)
 	}
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{own}, ClientAuth: tls.RequireAnyClientCert,

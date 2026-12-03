@@ -11,16 +11,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// listenMarks are the cases of TestListenRefusals that fail until listen names what is
-// wrong with a socket path under a file and with a kernel.pem that holds no certificate.
-var listenMarks = expectfail.Set{
-	"a socket path under a file":             "ownDir reports a socket directory that is a file as of mode 0700, not 0700, and not as no directory",
-	"a kernel.pem that holds no certificate": "tls checks the type of the PEM block of kernel.pem alone, so a block that holds no certificate passes the start",
-}
 
 // The listen forms of ADR-041 decision 23: sdk/remotehost listens in exactly two forms,
 // read from AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS, and every other
@@ -72,18 +63,16 @@ func TestListenRefusals(t *testing.T) {
 		}, []string{"the credential directory", "kernel.pem holds no certificate"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			listenMarks.Run(t, tc.name, func(t testing.TB) {
-				h := &host{log: (&logs{}).logger()}
-				lis, _, err := h.listen(tc.env(t))
-				if lis != nil {
-					lis.Close()
+			h := &host{log: (&logs{}).logger()}
+			lis, _, err := h.listen(tc.env(t))
+			if lis != nil {
+				lis.Close()
+			}
+			for _, w := range tc.want {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("listen: %v, want an error that says %q", err, w)
 				}
-				for _, w := range tc.want {
-					if err == nil || !strings.Contains(err.Error(), w) {
-						t.Errorf("listen: %v, want an error that says %q", err, w)
-					}
-				}
-			})
+			}
 		})
 	}
 }
