@@ -158,13 +158,17 @@ func (k *scripted) activate(config string) *remotev0.Activated {
 	return f.GetActivated()
 }
 
-// ping checks that the session stays: a Ping is answered with a Pong.
+// ping checks that the session stays: a Ping is answered with a Pong. A Pong is pending
+// until its send returns, which can be just after the kernel has read it, and a Ping
+// that comes while it is pending gets no Pong of its own (ADR-041 decision 19, its
+// second note of 2026-12-02), so ping returns once no answer of the reader is pending.
 func (k *scripted) ping() {
 	k.t.Helper()
 	id := k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}})
 	if f := k.recv(); f.GetPong() == nil || f.GetRe() != id {
 		k.t.Fatalf("the answer to Ping: %v", f)
 	}
+	eventually(k.t, "the send of the Pong", func() bool { return goroutines("(*session).reply.func") == 0 })
 }
 
 // eventually waits for cond, which a goroutine of the host makes true.
