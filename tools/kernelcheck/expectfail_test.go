@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -123,17 +121,15 @@ func TestExpectFailMarksUnderTestdataAreRefused(t *testing.T) {
 	write(t, d, "internal/xfprobe/testdata/suite/suite.go", xfHead+"func Run(t *testing.T) {\n\texpectfail.Run(t, \"hidden\", func(t testing.TB) { t.Error(\"this case fails\") })\n}\n")
 	write(t, d, "loader/testdata/d_test.go", "package d\n\nimport "+xfImport+"\n\nvar _ = expectfail.Set{\"a\": \"b\"}\n")
 	write(t, d, "loader/testdata/broken.go", "package broken\n\nfunc {\n")
-	expectfail.Run(t, "the report skips every directory named testdata", func(t testing.TB) {
-		_, err := expectFailMarks(d)
-		for _, want := range []string{"internal/xfprobe/testdata/suite/suite.go:", "loader/testdata/d_test.go:"} {
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("a mark at %s: %v", want, err)
-			}
+	_, err := expectFailMarks(d)
+	for _, want := range []string{"internal/xfprobe/testdata/suite/suite.go:", "loader/testdata/d_test.go:"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a mark at %s: %v", want, err)
 		}
-		if err != nil && strings.Contains(err.Error(), "broken.go") {
-			t.Errorf("a file under testdata that does not parse: %v", err)
-		}
-	})
+	}
+	if err != nil && strings.Contains(err.Error(), "broken.go") {
+		t.Errorf("a file under testdata that does not parse: %v", err)
+	}
 }
 
 // make check and the test job of CI both print the report.

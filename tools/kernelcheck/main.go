@@ -110,7 +110,9 @@ func run(args []string) error {
 // mark that the source does not show: a reason or a case name that is not a string
 // literal, the package under the name "." or "_", Run or Test in any place but a direct
 // call, Set in any place but the type of a literal, and a case written into a variable
-// that holds a Set literal, in any file of its directory.
+// that holds a Set literal, in any file of its directory. It fails on any import of the
+// mark under testdata, where nothing is a test of the repository and a package runs
+// when a test builds it.
 //
 // ponytail: it reads no types, so a Set that reaches a map under another name, as an
 // argument or through a conversion to map[string]string, can still gain a case unseen.
@@ -126,7 +128,7 @@ func expectFailMarks(root string) ([]string, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && skipDirs[d.Name()] {
+			if p != root && skipDirs[d.Name()] && d.Name() != "testdata" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -134,12 +136,20 @@ func expectFailMarks(root string) ([]string, error) {
 		if !strings.HasSuffix(p, ".go") {
 			return nil
 		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root, p)
+		fset := token.NewFileSet()
+		if slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "testdata") {
+			// A file there that does not parse is no Go that a build compiles.
+			f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly|parser.SkipObjectResolution)
+			if err == nil && len(importNames(f, "sdk/testkit/expectfail", "expectfail")) > 0 {
+				errs = append(errs, fmt.Errorf("%s:%d: the mark is imported under testdata, where nothing is a test of the repository, and the report reads no mark there", filepath.ToSlash(rel), fset.Position(f.Name.Pos()).Line))
+			}
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return err
 		}

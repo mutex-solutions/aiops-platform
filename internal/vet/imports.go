@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,20 +24,21 @@ const modPath = "github.com/mutex-solutions/aiops-platform"
 // Document references cited in every report line (file:line of docs/architecture
 // and docs/adr at the time of writing; the text of the rule is what counts).
 const (
-	docKernel  = "07-c4-plugin-sdk.md:27"
-	docDef     = "07-c4-plugin-sdk.md:28"
-	docSDKPkg  = "07-c4-plugin-sdk.md:29"
-	docPlugin  = "07-c4-plugin-sdk.md:34,46; 08-profiles-roadmap-adrs.md:1255"
-	docExample = "07-c4-plugin-sdk.md:36,42"
-	docBoot    = "07-c4-plugin-sdk.md:37-38; 08-profiles-roadmap-adrs.md:1254"
-	docU2      = "ADR-054 decision 13"
-	docFake    = "07-c4-plugin-sdk.md:33,47; 08-profiles-roadmap-adrs.md:1258"
-	docLink    = "ADR-060 decision 28; ADR-059 decision 9"
-	docMain    = "ADR-061 decision 28"
-	docTools   = "ADR-061 decision 21; ADR-044, Consequences"
-	docModZip  = "ADR-044, Consequences; the owner's decision of 2026-11-24"
-	docRemote  = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
-	docInProc  = "ADR-054 decision 57; ADR-041 decision 28"
+	docKernel   = "07-c4-plugin-sdk.md:27"
+	docDef      = "07-c4-plugin-sdk.md:28"
+	docSDKPkg   = "07-c4-plugin-sdk.md:29"
+	docPlugin   = "07-c4-plugin-sdk.md:34,46; 08-profiles-roadmap-adrs.md:1255"
+	docExample  = "07-c4-plugin-sdk.md:36,42"
+	docBoot     = "07-c4-plugin-sdk.md:37-38; 08-profiles-roadmap-adrs.md:1254"
+	docU2       = "ADR-054 decision 13"
+	docFake     = "07-c4-plugin-sdk.md:33,47; 08-profiles-roadmap-adrs.md:1258"
+	docLink     = "ADR-060 decision 28; ADR-059 decision 9"
+	docMain     = "ADR-061 decision 28"
+	docTools    = "ADR-061 decision 21; ADR-044, Consequences"
+	docModZip   = "ADR-044, Consequences; the owner's decision of 2026-11-24"
+	docRemote   = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
+	docInProc   = "ADR-054 decision 57; ADR-041 decision 28"
+	docTestdata = "ADR-054 decision 40; ADR-060 decision 22"
 )
 
 // toolbox are the packages that aiopsctl alone links and hands to boot (ADR-061
@@ -190,6 +192,11 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	tk := test && isTestkit(imp)
 	if test && imp == modPath+"/"+path.Dir(rel) {
 		return nil // an external test of the package in its own directory, as plugingen writes
+	}
+	// The go command builds a package under testdata once a file imports it, and no walk
+	// of make check reads one, so its code would pass every rule unread.
+	if slices.Contains(strings.Split(imp, "/"), "testdata") {
+		add("no import of a package under testdata, which go builds once imported and no check reads, tests included", docTestdata)
 	}
 	switch {
 	case hasPath(rel, "sdk/kernel"):

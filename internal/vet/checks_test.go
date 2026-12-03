@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -199,30 +197,18 @@ func TestImports(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			testdataImports.Run(t, tc.name, func(t testing.TB) {
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
-}
-
-// testdataImports marks the cases of TestImports that U2 passes until it refuses an import
-// of a package under testdata, as expected to fail until then (ADR-063 decision 29).
-var testdataImports = expectfail.Set{
-	"kernel side testdata": "U2 admits an import of a package under testdata as an import of its own module, and reads no file there",
-	"remotehost testdata":  "U2 admits an import of a package under testdata as an import of its own module, and reads no file there",
-	"test testdata":        "U2 admits an import of a package under testdata as an import of its own module, and reads no file there",
-	"plugin testdata":      "U2 admits an import of a package under testdata as an import of its own module, and reads no file there",
-	"upstream testdata":    "U2 admits an import of a package under testdata as an import of its own module, and reads no file there",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {
