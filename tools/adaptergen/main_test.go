@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -369,21 +367,19 @@ func TestProtocArgs(t *testing.T) {
 	// passes and every import of it fails; and an import of a package named init fails
 	// unless it gives the package another name, since init must be a func.
 	t.Run("a Go package that Go does not import", func(t *testing.T) {
-		expectfail.Run(t, "the generator gives the Go package of a .proto file the name documentation or init, which Go does not import under its name", func(t testing.TB) {
-			for f, name := range map[string]string{
-				"sdk/def/documentation/v0/documentation.proto": "documentation", "sdk/remote/documentation/x.proto": "documentation",
-				"sdk/def/init/v0/init.proto": "init", "sdk/remote/init/x.proto": "init",
-			} {
-				want := f + ": its Go package would be named " + name + ","
-				if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("protocArgs for %s: %v", f, err)
-				}
-				set := glueSet(t)
-				set.File[0].Name = proto.String(f)
-				if _, err := glue(set); err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("the glue of %s: %v", f, err)
-				}
+		for f, name := range map[string]string{
+			"sdk/def/documentation/v0/documentation.proto": "documentation", "sdk/remote/documentation/x.proto": "documentation",
+			"sdk/def/init/v0/init.proto": "init", "sdk/remote/init/x.proto": "init",
+		} {
+			want := f + ": its Go package would be named " + name + ","
+			if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("protocArgs for %s: %v", f, err)
 			}
-		})
+			set := glueSet(t)
+			set.File[0].Name = proto.String(f)
+			if _, err := glue(set); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the glue of %s: %v", f, err)
+			}
+		}
 	})
 }

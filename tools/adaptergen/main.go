@@ -238,8 +238,9 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 // for a directory that names a major (v0), after its parent and the major, as remotev0;
 // and for the proto of a definition, sdk/def/<name>/v<N>/<name>.proto, the package
 // sdk/remote/def/<name>/v<N>, named <name> (ADR-063 decision 44; ADR-041 decision 35,
-// addition of 2026-11-30). A package named main is refused: it is a program, which does
-// not build without a func main and which no package imports.
+// addition of 2026-11-30). A name under which Go does not import the package is refused:
+// main, a program, which does not build without a func main; documentation, whose files
+// go/build and the go command ignore; and init, which an import must rename.
 func goPackage(f string) (string, string, error) {
 	dir := filepath.ToSlash(filepath.Dir(f))
 	imp, name := mp+"/"+dir, filepath.Base(dir)
@@ -250,8 +251,12 @@ func goPackage(f string) (string, string, error) {
 	} else if major(name) {
 		name = filepath.Base(filepath.Dir(dir)) + name
 	}
-	if name == "main" {
-		return "", "", fmt.Errorf("%s: its Go package would be named main, a program, which does not build without a func main and which no package imports", f)
+	if why, ok := map[string]string{
+		"main":          "a program, which does not build without a func main and which no package imports",
+		"documentation": "whose files go/build and the go command ignore, so that every import of it fails",
+		"init":          "which an import must give another name, since init must be a func",
+	}[name]; ok {
+		return "", "", fmt.Errorf("%s: its Go package would be named %s, %s", f, name, why)
 	}
 	return imp, name, nil
 }
