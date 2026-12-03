@@ -3,9 +3,12 @@
 package remotehost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -166,8 +169,8 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	if ss.open == nil || ss.activated || !ok || !sameID(m.GetActivation(), ss.open) {
 		return protocol("an Activate before Open, after an Activate, or of another activation than Open's")
 	}
-	var raw any
-	if err := json.Unmarshal(m.GetConfig(), &raw); err != nil {
+	raw, err := config(m.GetConfig())
+	if err != nil {
 		return protocol("an Activate whose config is not one JSON value: %v", err)
 	}
 	h := ss.h
@@ -212,13 +215,53 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	if !ss.h.volatile {
 		return protocol("an UpdateConfig for a plugin with no hand-off: its manifest marks no path volatile")
 	}
-	var raw any
-	if err := json.Unmarshal(m.GetConfig(), &raw); err != nil {
+	raw, err := config(m.GetConfig())
+	if err != nil {
 		return protocol("an UpdateConfig whose config is not one JSON value: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*ss.h.kernelConfig().LoadDeadline)
 	defer cancel()
 	return ss.h.status("the plugin", a.plugin.Commit(ctx, raw))
+}
+
+// config reads b, the config of an Activate or an UpdateConfig, one JSON value, as the
+// parsed tree that a Decode reads in the kernel process (sdk/plugin, its package
+// documentation): a number is an int64 when it is an integer and a float64 otherwise, so
+// that an integer keeps every digit and the integer fields of a plugin made with
+// plugin.Define decode, as in the kernel process. Bytes after the value are refused.
+func config(b []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("bytes after the JSON value")
+	}
+	return exact(v), nil
+}
+
+// exact turns each json.Number in v, a tree decoded with json.Decoder.UseNumber, into an
+// int64 when it is one and a float64 otherwise, as sdk/plugin does for a configSchema.
+func exact(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i
+		}
+		f, _ := x.Float64()
+		return f
+	case map[string]any:
+		for k, e := range x {
+			x[k] = exact(e)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = exact(e)
+		}
+	}
+	return v
 }
 
 // status is the status that err, the error of the activation of the fiber of what or of

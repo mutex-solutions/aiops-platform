@@ -18,7 +18,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // volatileManifest is the plugin.yaml of a plugin whose config type has the Volatile
@@ -219,13 +218,6 @@ func TestVolatileMarks(t *testing.T) {
 	})
 }
 
-// numberMarks are the cases of TestConfigNumbers that fail until the host decodes the
-// config of Activate and UpdateConfig with its integers kept as integers.
-var numberMarks = expectfail.Set{
-	"an integer in Activate":     "the host decodes the config of Activate with every number a float64, where the Decode of plugin.Define takes an int64 alone for an integer field",
-	"an integer in UpdateConfig": "the host decodes the config of UpdateConfig with every number a float64, where the Decode of plugin.Define takes an int64 alone for an integer field",
-}
-
 // The config that a plugin process decodes is the parsed tree that the launcher gives a
 // Decode in the kernel process: an integer is an int64 with every digit, a number with a
 // fraction a float64 (sdk/plugin, its package documentation), so that the value of
@@ -248,7 +240,7 @@ func TestConfigNumbers(t *testing.T) {
 			return raw, nil
 		}
 	}
-	numberMarks.Run(t, "an integer in Activate", func(t testing.TB) {
+	t.Run("an integer in Activate", func(t *testing.T) {
 		applied := make(chan any, 1)
 		p := kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode("size", "big"), Apply: func(_ *kernel.Context, cfg any) error { applied <- cfg; return nil }})
 		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest})
@@ -266,7 +258,7 @@ func TestConfigNumbers(t *testing.T) {
 			t.Error("Activated came before Apply ran")
 		}
 	})
-	numberMarks.Run(t, "an integer in UpdateConfig", func(t testing.TB) {
+	t.Run("an integer in UpdateConfig", func(t *testing.T) {
 		committed := make(chan any, 1)
 		p := kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode("count"), Apply: func(*kernel.Context, any) error { return nil }}), func(_, c any) { committed <- c })
 		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: volatileManifest})
