@@ -4226,6 +4226,9 @@ func TestGraphLockScopeQueuedCancellationAndHeldCleanupAreReal(t *testing.T) {
 			if err := h.Await(ctx); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("native scope budget diagnostic: %v", err)
 			}
+			// The handle completes before the worker ends the stall of the cleanup, so Await
+			// does not order Settle after it.
+			synctest.Wait() // The released callback must return before Settle can see its fiber idle (Settle ignores blocked fibers).
 			graphSettle(t, ctx, g)
 		})
 	})
