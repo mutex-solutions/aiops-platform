@@ -6,10 +6,10 @@
 // cache at the pin of the root module, under no go.work and no GOFLAGS of the machine; and
 // it runs the compiler over every .proto file of the repository outside testdata, from
 // the roots of tools/proto-roots.txt with relative paths, so the files it writes name no
-// local path. protoc-gen-go writes the Go wire
-// types (*.pb.go), each import path given as an M option, and the generator writes the
-// service glue of every service from the descriptor set (zz_*.go) on the public API of
-// grpc-go, which it names in what it writes and does not import.
+// local path. protoc-gen-go writes the Go wire types (*.pb.go), each import path given as
+// an M option, and the generator writes the service glue of every service from the
+// descriptor set (zz_*.go) on the public API of grpc-go, which it names in what it writes
+// and does not import.
 //
 // With no flag it is the parity check: it fails on a committed file that differs from
 // what it writes now, on one that is missing and on a stray, a file that carries the
