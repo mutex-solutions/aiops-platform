@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -70,7 +72,8 @@ type definition string
 
 // definitionKeys is a key of its own for each definition adapter.
 var definitionKeys = map[definition]kernel.AnyKey{
-	"echoers@0.2": kernel.NewKey[int]("remotehost.echoers", 0), "stampers@0.2": kernel.NewKey[int]("remotehost.stampers", 0)}
+	"echoers@0.2": kernel.NewKey[int]("remotehost.echoers", 0), "stampers@0.2": kernel.NewKey[int]("remotehost.stampers", 0),
+	"echoers@0.\xff": kernel.NewKey[int]("remotehost.notutf8", 0)}
 
 func (d definition) Definition() string                                                    { return string(d) }
 func (d definition) Key() kernel.AnyKey                                                    { return definitionKeys[d] }
@@ -442,5 +445,45 @@ func TestKernelOfTheProcess(t *testing.T) {
 	}
 	if err := r.Close(context.Background()); err != nil {
 		t.Error(err)
+	}
+}
+
+// identifyMarks are the cases of TestServeRefusesIdentifyNotValidUTF8 that fail until
+// Serve refuses at start a field of Identify that is not valid UTF-8.
+var identifyMarks = expectfail.Set{
+	"a version that is not valid UTF-8":    "Serve starts with a version that is not valid UTF-8 and sends it in Identify, which the encoder of the transport refuses with INTERNAL",
+	"a plugin id that is not valid UTF-8":  "Serve starts with a plugin id that is not valid UTF-8 and sends it in Identify, which the encoder of the transport refuses with INTERNAL",
+	"a definition that is not valid UTF-8": "Serve starts with the definition of an adapter that is not valid UTF-8 and sends it in Identify, which the encoder of the transport refuses with INTERNAL",
+}
+
+// The fields of Identify are the plugin's own: a version that the main passes, a plugin
+// id or the definition of an adapter that is not valid UTF-8, which the encoder of the
+// transport refuses, refuses the start of Serve with an error that names the field, and
+// nothing is served (ADR-041 decisions 6 and 10, its note of 2026-12-03; the owner
+// answers of 2026-12-03 on group 1, under decision 35).
+func TestServeRefusesIdentifyNotValidUTF8(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		plugin      kernel.Plugin
+		version     string
+		adapters    []remote.Adapter
+	}{
+		{"a version that is not valid UTF-8", "aiops.remote.v0.Identify.version", (&probe{}).plugin(), "1.2.\xff", nil},
+		{"a plugin id that is not valid UTF-8", "aiops.remote.v0.Identify.plugin", kernel.Define(kernel.Plugin{ID: "acme/\xff"}), "1.2.3", nil},
+		{"a definition that is not valid UTF-8", "aiops.remote.v0.Identify.definitions", (&probe{}).plugin(), "1.2.3",
+			[]remote.Adapter{definition("echoers@0.2"), definition("echoers@0.\xff")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envListen, filepath.Join(socketDir(t), "s.sock"))
+			t.Setenv(envCredentials, "")
+			identifyMarks.Run(t, tc.name, func(t testing.TB) {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				err := Serve(ctx, tc.plugin, tc.version, manifest, tc.adapters...)
+				if err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), "not valid UTF-8") {
+					t.Errorf("Serve with %s: %v, want a refusal at start that names %s", tc.name, err, tc.field)
+				}
+			})
+		})
 	}
 }
