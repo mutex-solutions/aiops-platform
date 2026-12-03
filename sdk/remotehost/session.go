@@ -289,16 +289,17 @@ func (h *host) status(ctx context.Context, what string, err error) (st remote.St
 	return remote.ContributionStatus(ctx, err)
 }
 
-// active waits for the activation of f, the fiber of what, and returns its error, or
-// one that names its state when it is not ACTIVE.
+// active waits for the activation of f, the fiber of what, and returns its error, the
+// error of State, or one that names its state when it is not ACTIVE.
 func active(ctx context.Context, f *kernel.Fiber, what string) error {
 	if err := f.Await(ctx); err != nil {
 		return err
 	}
-	if st, err := f.State(ctx); err != nil || st != kernel.Active {
-		return fmt.Errorf("the fiber of %s is %v after its activation: %v", what, st, err)
+	st, err := f.State(ctx)
+	if err == nil && st != kernel.Active {
+		err = fmt.Errorf("the fiber of %s is %v after its activation", what, st)
 	}
-	return nil
+	return err
 }
 
 // dispose ends the activation: it is no longer ACTIVE on the wire, so the disposal of
