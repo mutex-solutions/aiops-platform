@@ -24,8 +24,6 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// onceMarks are the cases of TestNamesDeclaredOnce that fail until the generator refuses
-// machineMarks are the cases of TestGenerateReadsNothingOfTheMachine that fail until the
 var update = flag.Bool("update", false, "write the golden file of the glue")
 
 // archive returns a zip that holds files.

@@ -24,7 +24,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 )
 
-// definitionMarks are the cases of TestDefinitionOf that fail until the generator reads
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
 var greeters = filepath.Join("testdata", "def")
 

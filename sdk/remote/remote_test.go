@@ -19,7 +19,6 @@ import (
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 )
 
-// statusMarks are the cases of TestStatuses that fail until StatusOf reads an *Error whose
 // ValidUTF8 names the first field of type string of a message that holds a string that is
 // not valid UTF-8, which the encoder of the transport refuses with INTERNAL (ADR-041
 // decision 10, its notes of 2026-12-02 and 2026-12-03): a plain field, an element of a
