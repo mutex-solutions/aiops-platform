@@ -162,8 +162,11 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 // adapter lives in a realm of the activation's own, where the adapter's fiber provides
 // it for this activation and the plugin's fiber resolves it, so that two activations of
 // one process, as a reconnect that overlaps the session it replaces, never share one.
-// A session has one activation (ADR-041 decision 5), so an Activate after the Deactivate
-// of the first is a second Activate.
+// The kernel package keeps the address of a key in each realm for the life of the
+// process, so the labels of those realms are taken from the ones that ended activations
+// gave back, or made when none is free: the labels of the process are as many as the
+// activations that ran at once. A session has one activation (ADR-041 decision 5), so an
+// Activate after the Deactivate of the first is a second Activate.
 func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	id, ok := idOf(m.GetActivation())
 	if ss.open == nil || ss.activated || !ok || !sameID(m.GetActivation(), ss.open) {
@@ -177,11 +180,18 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	a := &activation{id: id, s: ss, active: true, targets: map[uint64]registered{}}
 	h.mu.Lock()
 	h.acts[id] = a
+	if n := len(h.realms); n > 0 {
+		a.realms, h.realms = h.realms[n-1], h.realms[:n-1]
+	} else {
+		for _, ad := range h.adapters {
+			a.realms = append(a.realms, kernel.NewLabel(ad.Definition()))
+		}
+	}
 	h.mu.Unlock()
 	ss.act, ss.activated = a, true
 	realm := h.root.Context()
-	for _, ad := range h.adapters {
-		realm = realm.Isolate(ad.Key(), kernel.NewLabel(ad.Definition()))
+	for i, ad := range h.adapters {
+		realm = realm.Isolate(ad.Key(), a.realms[i])
 	}
 	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*h.kernelConfig().LoadDeadline)
 	defer cancel()
@@ -307,7 +317,9 @@ func active(ctx context.Context, f *kernel.Fiber, what string) error {
 // it waits for their disposers no longer than twice the dispose deadline. The disposal
 // of each fiber is asked for whatever time the waits have left, since the kernel admits
 // the request at once, so the fiber of each adapter ends once the plugin's has, also
-// when the teardown of the plugin's outlives that bound.
+// when the teardown of the plugin's outlives that bound. The labels of its realms go back
+// to the host once each of its fibers is DISPOSED within that bound, and stay out of use
+// when one is not, so that no later activation shares a realm with a fiber that lives.
 func (ss *session) dispose() {
 	a := ss.act
 	if a == nil {
@@ -318,13 +330,19 @@ func (ss *session) dispose() {
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*ss.h.kernelConfig().DisposeDeadline)
 	defer cancel()
+	ended := true
 	for _, f := range slices.Backward(a.fibers) {
 		if f.Dispose(context.WithoutCancel(ctx)) == nil {
 			_ = f.Await(ctx)
 		}
+		st, err := f.State(ctx)
+		ended = ended && (st == kernel.Disposed || errors.Is(err, kernel.ErrExpired))
 	}
 	ss.h.mu.Lock()
 	delete(ss.h.acts, a.id)
+	if ended {
+		ss.h.realms = append(ss.h.realms, a.realms)
+	}
 	ss.h.mu.Unlock()
 	ss.act = nil
 }

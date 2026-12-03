@@ -71,8 +71,9 @@ type host struct {
 	providers []kernel.Plugin // the fiber of each adapter, by its index
 	root      *kernel.Root    // the one kernel root of the process
 
-	mu   sync.Mutex
-	acts map[remote.ID]*activation // the activations of the process, by id
+	mu     sync.Mutex
+	acts   map[remote.ID]*activation // the activations of the process, by id
+	realms [][]kernel.Label          // the labels that ended activations gave back, a set each
 }
 
 // The two variables that the unit template sets and no artifact can set (ADR-041

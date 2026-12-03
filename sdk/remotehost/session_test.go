@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -665,46 +664,44 @@ func TestDisposeEndsEveryFiber(t *testing.T) {
 // provides the key and its Apply runs. The count reads the heap profile: the labels in use
 // that kernel.NewLabel allocated.
 func TestActivationsReuseTheirRealms(t *testing.T) {
-	expectfail.Run(t, "each activation makes a realm label for the key of each adapter, whose address the kernel package keeps for the life of the process", func(t testing.TB) {
-		defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
-		runtime.MemProfileRate = 1
-		s := start(t, &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
-			env(filepath.Join(socketDir(t), "s.sock"), ""))
-		activate := func(id *remotev0.ActivationId, config string) *scripted {
-			t.Helper()
-			cc := s.dial(t, nil)
-			if _, err := hello(t, cc, kernelHello(0)); err != nil {
-				t.Fatal(err)
-			}
-			k := s.session(t, cc)
-			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: id}}})
-			k.recv()
-			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: id, Config: []byte(config)}}})
-			if f := k.recv(); f.GetActivated() == nil || (f.GetActivated().GetStatus().GetCode() == 0) != (config == "{}") {
-				t.Fatalf("the answer to an Activate with %s: %v", config, f)
-			}
-			return k
+	defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
+	runtime.MemProfileRate = 1
+	s := start(t, &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
+		env(filepath.Join(socketDir(t), "s.sock"), ""))
+	activate := func(id *remotev0.ActivationId, config string) *scripted {
+		t.Helper()
+		cc := s.dial(t, nil)
+		if _, err := hello(t, cc, kernelHello(0)); err != nil {
+			t.Fatal(err)
 		}
-		run := func(n int) {
-			t.Helper()
-			for i := range n {
-				k := activate(actID, []string{"{}", `{"fail":true}`}[i%2])
-				k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
-				if f := k.recv(); f.GetDeactivated() == nil {
-					t.Fatalf("the answer to Deactivate: %v", f)
-				}
-				k.end()
-				k.cc.Close()
+		k := s.session(t, cc)
+		k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: id}}})
+		k.recv()
+		k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: id, Config: []byte(config)}}})
+		if f := k.recv(); f.GetActivated() == nil || (f.GetActivated().GetStatus().GetCode() == 0) != (config == "{}") {
+			t.Fatalf("the answer to an Activate with %s: %v", config, f)
+		}
+		return k
+	}
+	run := func(n int) {
+		t.Helper()
+		for i := range n {
+			k := activate(actID, []string{"{}", `{"fail":true}`}[i%2])
+			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+			if f := k.recv(); f.GetDeactivated() == nil {
+				t.Fatalf("the answer to Deactivate: %v", f)
 			}
+			k.end()
+			k.cc.Close()
 		}
-		activate(&remotev0.ActivationId{Replica: bytes.Repeat([]byte{8}, 16), Epoch: 1}, "{}")
-		run(10)
-		before := labels(t)
-		run(1000)
-		if after := labels(t); after > before {
-			t.Errorf("%d labels in use after the activations in a row, %d before them", after, before)
-		}
-	})
+	}
+	activate(&remotev0.ActivationId{Replica: bytes.Repeat([]byte{8}, 16), Epoch: 1}, "{}")
+	run(10)
+	before := labels(t)
+	run(1000)
+	if after := labels(t); after > before {
+		t.Errorf("%d labels in use after the activations in a row, %d before them", after, before)
+	}
 }
 
 // labels is the number of labels in use that kernel.NewLabel allocated while the rate of

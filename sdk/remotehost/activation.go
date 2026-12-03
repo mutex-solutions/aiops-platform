@@ -31,6 +31,7 @@ type activation struct {
 	s       *session
 	fibers  []*kernel.Fiber // the adapters', then the plugin's last
 	plugin  *kernel.Fiber   // the plugin's, once it is mounted
+	realms  []kernel.Label  // the label of the realm of the key of each adapter, by its index
 	mu      sync.Mutex
 	active  bool                  // ACTIVE on the wire: from Activate to Deactivate or the end of the session
 	next    uint64                // the last effect id
