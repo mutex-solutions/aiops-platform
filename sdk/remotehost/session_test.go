@@ -26,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -73,7 +74,7 @@ type definition string
 // definitionKeys is a key of its own for each definition adapter.
 var definitionKeys = map[definition]kernel.AnyKey{
 	"echoers@0.2": kernel.NewKey[int]("remotehost.echoers", 0), "stampers@0.2": kernel.NewKey[int]("remotehost.stampers", 0),
-	"echoers@0.\xff": kernel.NewKey[int]("remotehost.notutf8", 0)}
+	"notutf8@0.\xff": kernel.NewKey[int]("remotehost.notutf8", 0)}
 
 func (d definition) Definition() string                                                    { return string(d) }
 func (d definition) Key() kernel.AnyKey                                                    { return definitionKeys[d] }
@@ -468,7 +469,7 @@ func TestServeRefusesIdentifyNotValidUTF8(t *testing.T) {
 		{"a version that is not valid UTF-8", "aiops.remote.v0.Identify.version", (&probe{}).plugin(), "1.2.\xff", nil},
 		{"a plugin id that is not valid UTF-8", "aiops.remote.v0.Identify.plugin", kernel.Define(kernel.Plugin{ID: "acme/\xff"}), "1.2.3", nil},
 		{"a definition that is not valid UTF-8", "aiops.remote.v0.Identify.definitions", (&probe{}).plugin(), "1.2.3",
-			[]remote.Adapter{definition("echoers@0.2"), definition("echoers@0.\xff")}},
+			[]remote.Adapter{definition("echoers@0.2"), definition("notutf8@0.\xff")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(envListen, filepath.Join(socketDir(t), "s.sock"))
@@ -491,34 +492,51 @@ type sameDefinition struct{ testAdapter }
 
 func (sameDefinition) Key() kernel.AnyKey { return otherKey }
 
+// otherMinor is an adapter of the definition of the tests at another minor, under a key
+// of its own: it serves the service of the definition, as each minor of a definition does.
+type otherMinor struct{ sameDefinition }
+
+func (otherMinor) Definition() string { return "test@0.2" }
+
+// startMarks are the cases of TestStartRefusesAdapters that fail until start refuses two
+// adapters of one definition at two minors.
+var startMarks = expectfail.Set{
+	"two adapters of one definition at two minors": "start compares the whole name@major.minor of each adapter, so two minors of one definition pass",
+}
+
 // Serve refuses at start, with an error that names what is wrong, the adapters that it
 // cannot serve, before it reads them for Identify or registers their services: a nil
-// adapter, which it names by its index, and two adapters of one definition, which would
-// register one service twice, where grpc-go ends the process (ADR-041 decision 35, the
-// addition of 2026-11-30, answer 4). start is called alone: run with two such adapters,
-// were start to pass them, would end the test binary.
+// adapter, which it names by its index, and two adapters of one definition, at one minor
+// or at two, which would register one service twice, where grpc-go ends the process
+// (ADR-041 decisions 6 and 35, the addition of 2026-11-30, answer 4). A definition is its
+// name and its major: each minor of it serves one service, and Identify.definitions holds
+// one entry for each definition. start is called alone: run with two such adapters, were
+// start to pass them, would end the test binary.
 func TestStartRefusesAdapters(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		adapters   []remote.Adapter
 	}{
 		{"a nil adapter", "the adapter 1 is nil", []remote.Adapter{testAdapter{}, nil}},
-		{"two adapters of one definition", "two adapters of the definition test@0.1", []remote.Adapter{testAdapter{}, sameDefinition{}}},
+		{"two adapters of one definition", "two adapters of the definition test@0", []remote.Adapter{testAdapter{}, sameDefinition{}}},
+		{"two adapters of one definition at two minors", "two adapters of the definition test@0: test@0.1 and test@0.2", []remote.Adapter{testAdapter{}, otherMinor{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer func() {
-				if p := recover(); p != nil {
-					t.Errorf("start panicked: %v", p)
+			startMarks.Run(t, tc.name, func(t testing.TB) {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Errorf("start panicked: %v", p)
+					}
+				}()
+				h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: tc.adapters, log: (&logs{}).logger()}
+				err := h.start()
+				if err == nil {
+					_ = h.root.Close(context.Background())
 				}
-			}()
-			h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: tc.adapters, log: (&logs{}).logger()}
-			err := h.start()
-			if err == nil {
-				_ = h.root.Close(context.Background())
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("start with %s: %v, want a refusal that says %q", tc.name, err, tc.want)
-			}
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("start with %s: %v, want a refusal that says %q", tc.name, err, tc.want)
+				}
+			})
 		})
 	}
 }
