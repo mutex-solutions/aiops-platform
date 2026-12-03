@@ -45,7 +45,11 @@
 // status, with U+FFFD for each byte of its reason or its message that is not valid UTF-8,
 // as grpc-go writes the message of the status of a call, since a string field of the
 // message Status cannot hold such a byte, and its code kept (decision 10, its second note
-// of 2026-12-02); the plugin sends no Bye, and Deactivated carries no status. An error of
+// of 2026-12-02); the plugin sends no Bye, and Deactivated carries no status. The error of
+// Apply, of Commit or of the Provide of an adapter crosses in Activated or ConfigUpdated as
+// the plugin's own error, UNKNOWN with its whole text, whatever it wraps, so that none
+// crosses as OK or as a refusal of the proxy, and only the error of the context of its
+// step, which has ended, keeps the row of that context (decisions 9 and 10). An error of
 // Apply, of Commit or of the Provide of an adapter whose Error, As, Is or Unwrap panics, as
 // the Error of a typed nil pointer may, is read inside a recover: its value and its stack
 // go to the log, Activated or ConfigUpdated carries INTERNAL with no reason, the row of

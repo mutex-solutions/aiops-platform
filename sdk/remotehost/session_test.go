@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -364,7 +363,7 @@ func TestSession(t *testing.T) {
 }
 
 // An error whose Error, As, Is or Unwrap panics, as the Error of a typed nil pointer that
-// reads a field does, panics where remote.StatusOf reads it on the goroutine of the
+// reads a field does, panics where its status is read on the goroutine of the
 // session's changes: the error of the plugin's Apply, of its Decode under UpdateConfig and
 // of an adapter's Provide. The panic is recovered there and logged with its value and its
 // stack, and Activated or ConfigUpdated carries the row of decision 10 for a panic,
@@ -518,14 +517,6 @@ func TestStartRefusesAdapters(t *testing.T) {
 	}
 }
 
-// ownErrorMarks are the cases of TestPluginsOwnError that fail until Activated and
-// ConfigUpdated carry an error of the plugin as its own error with its whole text.
-var ownErrorMarks = expectfail.Set{
-	"an Apply error that wraps a status": "Activated carries the status that the error wraps, its code, its reason and its own text, and not the text of the error of Apply",
-	"an Apply error whose code is OK":    "Activated carries the code OK of a *remote.Error that Apply returns, which the kernel side reads as an Apply that returned",
-	"a Commit error that wraps a status": "ConfigUpdated carries the status that the error of the Decode of the commit wraps, and not the text of that error",
-}
-
 // An error of the plugin's Apply, or of its Decode under UpdateConfig, crosses in
 // Activated or ConfigUpdated as the plugin's own error, UNKNOWN with the whole text of the
 // error, whatever it wraps: the text of an error crosses as the message of its status
@@ -546,29 +537,27 @@ func TestPluginsOwnError(t *testing.T) {
 		{"a Commit error that wraps a status", wrapped, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ownErrorMarks.Run(t, tc.name, func(t testing.TB) {
-				p := kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error { return tc.err }})
-				m := manifest
-				if tc.commit {
-					decode := func(raw any) (any, error) {
-						if raw.(map[string]any)["note"] == "x" {
-							return nil, tc.err
-						}
-						return raw, nil
+			p := kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error { return tc.err }})
+			m := manifest
+			if tc.commit {
+				decode := func(raw any) (any, error) {
+					if raw.(map[string]any)["note"] == "x" {
+						return nil, tc.err
 					}
-					p, m = kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode}), func(_, _ any) {}), volatileManifest
+					return raw, nil
 				}
-				k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: m})
-				k.open()
-				st := k.activate(`{"note":"a"}`).GetStatus()
-				if tc.commit {
-					st = k.update(actID, `{"note":"x"}`, nil).GetStatus()
-				}
-				if !statusIs(st, codes.Unknown, "") || !strings.HasSuffix(st.GetMessage(), tc.err.Error()) {
-					t.Errorf("the status of %s: %v, want UNKNOWN with no reason and a text that ends with %q", tc.name, st, tc.err.Error())
-				}
-				k.ping()
-			})
+				p, m = kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode}), func(_, _ any) {}), volatileManifest
+			}
+			k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: m})
+			k.open()
+			st := k.activate(`{"note":"a"}`).GetStatus()
+			if tc.commit {
+				st = k.update(actID, `{"note":"x"}`, nil).GetStatus()
+			}
+			if !statusIs(st, codes.Unknown, "") || !strings.HasSuffix(st.GetMessage(), tc.err.Error()) {
+				t.Errorf("the status of %s: %v, want UNKNOWN with no reason and a text that ends with %q", tc.name, st, tc.err.Error())
+			}
+			k.ping()
 		})
 	}
 }
