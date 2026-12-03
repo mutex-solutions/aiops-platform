@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
@@ -411,13 +410,6 @@ func TestDefinitionFiles(t *testing.T) {
 	}
 }
 
-// definitionMarks are the cases of TestDefinitionOf that fail until the generator reads
-// the files of the definition package with the build tags of every build.
-var definitionMarks = expectfail.Set{
-	"a file under the tag of every build":           "the generator lists the files of the definition package with no build tag",
-	"a file that the tag of every build leaves out": "the generator lists the files of the definition package with no build tag",
-}
-
 // The generator checks the adapter against the Go files of the definition package that
 // the go tool builds, and reads the repository root as a path. A file whose name starts
 // with _ or ., which the go tool ignores, or one that a constraint leaves out, as a draft,
@@ -438,37 +430,35 @@ func TestDefinitionOf(t *testing.T) {
 		{"a file that the tag of every build leaves out", "r", "", map[string]string{"a.go": "//go:build !grpcnotrace\n\n" + draft}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			definitionMarks.Run(t, tc.name, func(t testing.TB) {
-				root := filepath.Join(t.TempDir(), tc.root)
-				dir := filepath.Join(root, "sdk", "def", "greeters", "v0")
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					t.Fatal(err)
+			root := filepath.Join(t.TempDir(), tc.root)
+			dir := filepath.Join(root, "sdk", "def", "greeters", "v0")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for n, head := range map[string]string{"definition.yaml": "", "greeters.go": tc.head} {
+				b, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", n))
+				if err == nil {
+					err = os.WriteFile(filepath.Join(dir, n), append([]byte(head), b...), 0o644)
 				}
-				for n, head := range map[string]string{"definition.yaml": "", "greeters.go": tc.head} {
-					b, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", n))
-					if err == nil {
-						err = os.WriteFile(filepath.Join(dir, n), append([]byte(head), b...), 0o644)
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-				for n, src := range tc.extra {
-					if err := os.WriteFile(filepath.Join(dir, n), []byte(src), 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				set, _ := adapterInput(t)
-				d, files, err := definitionOf(root, set.File[0])
 				if err != nil {
 					t.Fatal(err)
 				}
-				got, err := adapter(set.File[0], d, files)
-				want, rerr := os.ReadFile(filepath.Join(greeters, "zz_adapter.go.golden"))
-				if err != nil || rerr != nil || !bytes.Equal(got, want) || len(files) != 1 {
-					t.Errorf("the adapter from %d files: %v, %v; it reads\n%s", len(files), err, rerr, got)
+			}
+			for n, src := range tc.extra {
+				if err := os.WriteFile(filepath.Join(dir, n), []byte(src), 0o644); err != nil {
+					t.Fatal(err)
 				}
-			})
+			}
+			set, _ := adapterInput(t)
+			d, files, err := definitionOf(root, set.File[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := adapter(set.File[0], d, files)
+			want, rerr := os.ReadFile(filepath.Join(greeters, "zz_adapter.go.golden"))
+			if err != nil || rerr != nil || !bytes.Equal(got, want) || len(files) != 1 {
+				t.Errorf("the adapter from %d files: %v, %v; it reads\n%s", len(files), err, rerr, got)
+			}
 		})
 	}
 }

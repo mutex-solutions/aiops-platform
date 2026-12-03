@@ -24,8 +24,9 @@ import (
 
 // definitionOf reads, for the proto f of a definition, sdk/def/<name>/v<N>/<name>.proto,
 // the definition.yaml beside it and the Go files of its package under root that the go
-// tool builds, as go/build lists them: no test file, no file whose name starts with _ or
-// ., and none that a constraint leaves out.
+// tool builds, as go/build lists them with the tags of every build of the repository,
+// those of plugingen.BuildFlags (ADR-020 decision 27): no test file, no file whose name
+// starts with _ or ., and none that a constraint leaves out under those tags.
 func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.Definition, []*ast.File, error) {
 	dir := filepath.Join(root, filepath.FromSlash(path.Dir(f.GetName())))
 	src, err := os.ReadFile(filepath.Join(dir, "definition.yaml"))
@@ -36,7 +37,13 @@ func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.D
 	if err != nil {
 		return d, nil, err
 	}
-	p, err := build.Default.ImportDir(dir, 0)
+	ctx := build.Default
+	for _, flag := range plugingen.BuildFlags {
+		if tags, ok := strings.CutPrefix(flag, "-tags="); ok {
+			ctx.BuildTags = append(slices.Clip(ctx.BuildTags), strings.Split(tags, ",")...)
+		}
+	}
+	p, err := ctx.ImportDir(dir, 0)
 	if err != nil {
 		return d, nil, err
 	}
