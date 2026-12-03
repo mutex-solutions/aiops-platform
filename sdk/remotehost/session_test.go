@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -498,12 +497,6 @@ type otherMinor struct{ sameDefinition }
 
 func (otherMinor) Definition() string { return "test@0.2" }
 
-// startMarks are the cases of TestStartRefusesAdapters that fail until start refuses two
-// adapters of one definition at two minors.
-var startMarks = expectfail.Set{
-	"two adapters of one definition at two minors": "start compares the whole name@major.minor of each adapter, so two minors of one definition pass",
-}
-
 // Serve refuses at start, with an error that names what is wrong, the adapters that it
 // cannot serve, before it reads them for Identify or registers their services: a nil
 // adapter, which it names by its index, and two adapters of one definition, at one minor
@@ -522,21 +515,19 @@ func TestStartRefusesAdapters(t *testing.T) {
 		{"two adapters of one definition at two minors", "two adapters of the definition test@0: test@0.1 and test@0.2", []remote.Adapter{testAdapter{}, otherMinor{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			startMarks.Run(t, tc.name, func(t testing.TB) {
-				defer func() {
-					if p := recover(); p != nil {
-						t.Errorf("start panicked: %v", p)
-					}
-				}()
-				h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: tc.adapters, log: (&logs{}).logger()}
-				err := h.start()
-				if err == nil {
-					_ = h.root.Close(context.Background())
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("start panicked: %v", p)
 				}
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("start with %s: %v, want a refusal that says %q", tc.name, err, tc.want)
-				}
-			})
+			}()
+			h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: tc.adapters, log: (&logs{}).logger()}
+			err := h.start()
+			if err == nil {
+				_ = h.root.Close(context.Background())
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("start with %s: %v, want a refusal that says %q", tc.name, err, tc.want)
+			}
 		})
 	}
 }

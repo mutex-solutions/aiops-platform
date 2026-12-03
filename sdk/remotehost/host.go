@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -46,7 +47,7 @@ import (
 // bytes that it cannot read, an adapter with no key or with the key of another, and a
 // version, a plugin id or a definition of an adapter that is not valid UTF-8, a field of
 // Identify, refuse the start, the last with an error that names the field, and so do a
-// nil adapter and two adapters of one definition.
+// nil adapter and two adapters of one definition, at one minor or at two.
 func Serve(ctx context.Context, plugin kernel.Plugin, version string, manifest []byte, adapters ...remote.Adapter) error {
 	h := &host{plugin: plugin, version: version, manifest: manifest, adapters: adapters, log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	lis, creds, err := h.listen(os.Getenv)
@@ -205,25 +206,31 @@ func (l logged) Clone() credentials.TransportCredentials {
 
 // start reads the adapters and the manifest bytes and builds the one kernel root of the
 // process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12). A nil
-// adapter, named by its index, two adapters of one definition, whose service run would
-// register twice, and an adapter with no key or with the key of another refuse the start,
-// each before an adapter is read for Identify. Then a field of Identify of type string
+// adapter, named by its index, two adapters of one definition, its name and its major, at
+// one minor or at two, whose service run would register twice (ADR-041 decision 6;
+// ADR-063 decision 14), and an adapter with no key or with the key of another refuse the
+// start, each before an adapter is read for Identify. Then a field of Identify of type string
 // that is not valid UTF-8, which the encoder of the transport would refuse, refuses it
 // with an error that names the field (the owner answers of 2026-12-03 on group 1, under
 // decision 35), and after those checks manifest bytes that the reader cannot read.
 func (h *host) start() error {
-	keys, defs := map[kernel.AnyKey]bool{}, map[string]bool{}
+	keys, defs := map[kernel.AnyKey]bool{}, map[string]string{} // defs: name@major to name@major.minor
 	for i, a := range h.adapters {
 		if a == nil {
 			return fmt.Errorf("the adapter %d is nil", i)
 		}
-		if defs[a.Definition()] {
-			return fmt.Errorf("two adapters of the definition %s", a.Definition())
+		d := a.Definition()
+		major := d
+		if dot := strings.LastIndexByte(d, '.'); dot > strings.LastIndexByte(d, '@') {
+			major = d[:dot]
+		}
+		if seen, ok := defs[major]; ok {
+			return fmt.Errorf("two adapters of the definition %s: %s and %s", major, seen, d)
 		}
 		if _, _, ok := kernel.KeyClasses(a.Key()); !ok || keys[a.Key()] {
-			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", a.Definition())
+			return fmt.Errorf("the adapter of %s provides no key, or the key of another adapter", d)
 		}
-		keys[a.Key()], defs[a.Definition()] = true, true
+		keys[a.Key()], defs[major] = true, d
 	}
 	id := h.identify()
 	if err := remote.ValidUTF8(id); err != nil {
