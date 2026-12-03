@@ -69,7 +69,8 @@ var reserved = []string{"ctx", "x", "t", "s", "in", "reply", "err", "def", "remo
 // file_<path>_proto_ followed by rawDesc, rawDescOnce, rawDescData, rawDescGZIP,
 // msgTypes, goTypes, depIdxs or init, <path> the path of the proto with each '/' and '.'
 // as '_' (fileVarName). The kernel half is a type named as the service with a lower-case
-// first letter, so that name may be none of them, nor start as the names of the file.
+// first letter, so that name may be none of them, nor start as the names of the file, nor
+// be call or effect, the parameters of its constructor, whose body names the type.
 var declared = []string{"adapter", "registry", "server", "context", "grpc", "def", "kernel", "remote", "protoreflect", "protoimpl", "reflect", "sync", "unsafe"}
 
 // adapter writes zz_adapter.go of the definition d, marked contrib, whose proto is f and
@@ -79,16 +80,18 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // its path (answer 1); one service named as the contribution interface, and not, with a
 // lower-case first letter, as a name that the package of the adapter declares or imports
 // (declared), nor as one that starts as the file-level names of protoc-gen-go,
-// file_<path>_proto_, a predeclared name of Go or init, nor such that New<Service>, the
-// constructor of the kernel half, is the name of one of its messages; a unary call per
-// method, each message <Method>Request or <Method>Reply of an rpc, with no nested
-// message, enum or oneof and no enum beside them, and with a plain string field per
-// parameter after the context or result before the error, named in snake case, the one
-// unnamed result `result`, and numbered from 1 in the order of the Go signature (ADR-041
-// decision 35, addition of 2026-12-01, Q29 (a)), none named _ or as a name that the
-// adapter writes nor with the Go name ProtoReflect; a registry Registry whose Register
-// takes a name and the contribution, an Inventory and dispatch methods, every method
-// exported; the key Key, a var of kernel.NewKey[Registry]; and the ledger label, func
+// file_<path>_proto_, a predeclared name of Go or init, nor call or effect, the parameters
+// of New<Service>, the constructor of the kernel half, nor such that New<Service> is the
+// name of one of its messages; a unary call per method, each message <Method>Request or
+// <Method>Reply of an rpc, with no nested message, enum or oneof and no enum beside them,
+// and with a plain string field per parameter after the context or result before the
+// error, named in snake case, the one unnamed result `result`, and numbered from 1 in the
+// order of the Go signature (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)), none
+// named _ or as a name that the adapter writes, none of a result a keyword of Go, which
+// the handler declares, and none with the Go name ProtoReflect; a registry Registry whose
+// Register takes a name and the contribution, an Inventory and dispatch methods, every
+// method exported, each dispatch method with strings and an error as its results; the key
+// Key, a var of kernel.NewKey[Registry]; and the ledger label, func
 // Label(string) string. It names each field and its getter as protoc-gen-go does
 // (goNames), and names <Method>Request and <Method>Reply as the glue does, which
 // refuses, before the adapter is written, a message that protoc-gen-go names otherwise,
@@ -126,6 +129,8 @@ func adapter(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, files 
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which starts as the file-level names %s that protoc-gen-go declares for its proto", where, s.GetName(), lower, file)
 	case types.Universe.Lookup(lower) != nil || lower == "init":
 		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which is predeclared in Go or is init", where, s.GetName(), lower)
+	case lower == "call" || lower == "effect":
+		return nil, fmt.Errorf("%sthe service %s names the kernel half %s, which is a parameter of New%s, its constructor, whose body names the type", where, s.GetName(), lower, s.GetName())
 	case iface == nil:
 		return nil, fmt.Errorf("%sthe definition package declares no interface %s, the name of the service", where, s.GetName())
 	case registry == nil || key == nil || label == nil:
@@ -315,6 +320,8 @@ func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.Descriptor
 			return r, fmt.Errorf("the method %s returns a type outside the toys' set, a string", name)
 		case res.name == "_":
 			return r, fmt.Errorf("the method %s names a result _, which the handler declares and sets in the reply", name)
+		case token.IsKeyword(field):
+			return r, fmt.Errorf("the method %s names a result %s, whose field %s is a keyword of Go, which the handler cannot declare", name, res.name, field)
 		case slices.Contains(reserved, field):
 			return r, fmt.Errorf("the method %s names a result %s, whose field %s is a name that the adapter writes", name, res.name, field)
 		case res.name == "" && len(results) == 2:
@@ -383,7 +390,8 @@ func isType(e ast.Expr, pkg, name string) bool {
 // remote.ErrNotOffered (answer 11): every method but Register, which takes the caller's
 // kernel context, a name and the contribution, and Inventory. Every method is exported,
 // since the registry of the adapter, which implements the interface, is a type of another
-// package.
+// package. A dispatch method returns strings and an error, whose zero values the plugin
+// half writes.
 func dispatch(registry *ast.InterfaceType, contribution string) ([]string, error) {
 	var stubs, seen []string
 	for _, m := range registry.Methods.List {
@@ -442,8 +450,11 @@ func dispatch(registry *ast.InterfaceType, contribution string) ([]string, error
 				if err != nil {
 					return nil, fmt.Errorf("Registry.%s: %w", name, err)
 				}
-				rs = append(rs, t)
-				zs = append(zs, map[string]string{"string": `""`, "error": "remote.ErrNotOffered"}[t])
+				z, ok := map[string]string{"string": `""`, "error": "remote.ErrNotOffered"}[t]
+				if !ok {
+					return nil, fmt.Errorf("Registry.%s returns a type outside the toys' set for a result of a dispatch method, string and error", name)
+				}
+				rs, zs = append(rs, t), append(zs, z)
 			}
 			if len(rs) == 0 || rs[len(rs)-1] != "error" {
 				return nil, fmt.Errorf("Registry.%s does not return an error last", name)
