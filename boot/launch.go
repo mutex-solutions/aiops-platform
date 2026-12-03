@@ -198,29 +198,30 @@ func (p *profileContext) input(c Composition) GateInput {
 // of a group among them, and the home may have changed since the gate read it: it
 // builds the value of an artifact that a generation admitted, and of no other
 // (pinned).
-func (p *profileContext) remote(id string) (kernel.Plugin, error) { return p.value(id, true) }
-
-// value builds the plugin value of the remote plugin id from the home as it is now.
-// The lock entry, the kept files and the record are read as the gate reads them
-// (installedArtifact), and an id with no remote code to run is the loader's
-// ErrUnknownPlugin. With admitted, the digest that plugins.lock names for id must be one
-// that a generation the loader may mount pinned; without, the caller is the admission
-// of a generation, which the gate judges on the same home.
-func (p *profileContext) value(id string, admitted bool) (kernel.Plugin, error) {
+//
+// The value is built from the home as it is now: the lock entry, the kept files and the
+// record are read as the gate reads them (installedArtifact), and an id with no remote
+// code to run is the loader's ErrUnknownPlugin, as is every id where the module table
+// carries no function. The digest that plugins.lock names for id must be one that a
+// generation the loader may mount pinned.
+func (p *profileContext) remote(id string) (kernel.Plugin, error) {
 	lock, lerr := ReadLock(p.src.Home, p.profile)
 	a := installedArtifact(p.src.Home, p.profile, id, lock, lerr)
 	_, err := remoteCode(id, a)
 	if p.build == nil {
-		err = errors.New("the module table carries no function that builds the value of remote code")
+		err = errNoBuild
 	}
 	if err != nil {
 		return kernel.Plugin{}, fmt.Errorf("%w %s: %w", loaderdef.ErrUnknownPlugin, id, err)
 	}
-	if admitted && !p.pinned(id, a.Digest) {
+	if !p.pinned(id, a.Digest) {
 		return kernel.Plugin{}, fmt.Errorf("remote code of %s: plugins.lock names %s, and no generation that the gate admitted holds an enabled row of the plugin at that digest: the home changed after the gate read it", id, a.Digest)
 	}
 	return p.build(a.Kept.Manifest)
 }
+
+// errNoBuild is why a module table with no Registry.Remote builds no value of remote code.
+var errNoBuild = errors.New("the module table carries no function that builds the value of remote code")
 
 // entry is the catalog's entry of the locked remote plugin id, where the module table
 // holds the proxy plugin: the entry that the gate reads (bootInput), from the home as it
@@ -337,12 +338,13 @@ func (p *profileContext) Admit(ctx context.Context, lc launch.Composition) (laun
 		return launch.Admission{}, err
 	}
 	w := WithLoader(c)
-	a := AdmitWith(w, p.input(w), p.roles)
+	in := p.input(w)
+	a := AdmitWith(w, in, p.roles)
 	// Every denied row is listed, a required one too: its denial is also an error that
 	// rejects the generation, and reload reports either as ErrDenied (ADR-059 decision 15).
 	// A disabled row is detached already, so only check 8 denies it here, as it did before
 	// the gate evaluated an artifact's disabled rows (launchAdmission).
-	errs := p.configErrors(ctx, c)
+	errs := p.configErrors(ctx, c, in)
 	if lines := errorLines(a); len(lines) > 0 {
 		errs = append([]error{errors.New(strings.Join(lines, "; "))}, errs...)
 	}
@@ -363,14 +365,17 @@ type dryRun interface {
 // configErrors checks the config of every row that the generation c creates, enables
 // or changes in any field, and of the rows held by a group it replaces (changedRows;
 // 03-c3-kernel.md:377, "every changed config"; ADR-059 decision 16). A config with no
-// reference is decoded with the plugin's own Decode. One that holds a reference is
+// reference is decoded with the plugin's own Decode; that of a locked remote plugin is
+// the Decode of the value of the artifact that the gate judges on in, which the loader
+// would mount, and a value that cannot be built leaves the config unchecked, which is the
+// row's error. One that holds a reference is
 // checked by the dry run of the config-refs row ACTIVE in the root realm, which resolves
 // it as it would for the mount, decodes the resolved tree with the plugin's Decode and
 // returns no value. With no such row, or when c disables, removes or mounts config-refs
 // again, so that the tree would resolve the reference with another instance or none, it
 // is refused with launch.ErrRefsUnchecked. The error of a dry run is wrapped, so it still
 // matches the definition's ErrUnresolved.
-func (p *profileContext) configErrors(ctx context.Context, c Composition) []error {
+func (p *profileContext) configErrors(ctx context.Context, c Composition, in GateInput) []error {
 	p.mu.Lock()
 	old := p.committed
 	p.mu.Unlock()
@@ -385,8 +390,15 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition) []erro
 		}
 		var decode func(any) error
 		pl, _ := p.mods[r.Plugin].Plugin.(kernel.Plugin)
-		if _, held := p.mods[r.Plugin]; !held && p.build != nil {
-			pl, _ = p.value(r.Plugin, false) // a locked remote plugin: the Decode of the value that the loader would mount
+		if in.Mods[r.Plugin].Runs == RemoteID {
+			err := errNoBuild
+			if p.build != nil {
+				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest)
+			}
+			if err != nil {
+				out = append(out, fmt.Errorf("row %q: plugin %s: %w", r.ID, r.Plugin, err))
+				continue
+			}
 		}
 		if pl.Decode != nil {
 			decode = func(v any) error {

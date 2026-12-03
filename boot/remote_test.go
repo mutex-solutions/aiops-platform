@@ -13,7 +13,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -484,11 +483,9 @@ func TestAdmitRejectsARemoteRowWhoseValueCannotBeBuilt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expectfail.Run(t, "Admit drops the error of building the value of a locked remote row", func(t testing.TB) {
-			if _, err := pc.Admit(t.Context(), next); err == nil || !strings.Contains(err.Error(), `row "echo:e1"`) || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("%s: Admit of a generation that enables a remote row whose value cannot be built: %v, want the row's error %q", name, err, c.want)
-			}
-		})
+		if _, err := pc.Admit(t.Context(), next); err == nil || !strings.Contains(err.Error(), `row "echo:e1"`) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: Admit of a generation that enables a remote row whose value cannot be built: %v, want the row's error %q", name, err, c.want)
+		}
 		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
 			t.Fatalf("%s: exit %d, stderr:\n%s", name, code, r.errb.String())
 		}
