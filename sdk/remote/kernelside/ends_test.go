@@ -27,7 +27,15 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// endsMarks are the cases of TestEnds that fail until Deactivate and the reader of the
+// session agree on why a session that Deactivate ends has ended.
+var endsMarks = expectfail.Set{
+	"a stream that the plugin ends after Deactivate":         "the reader ends a session whose stream ends after Deactivate as lost",
+	"a refusal that ends the stream before Deactivate sends": "Deactivate ends the session as closed after a send that found the stream ended, before the reader reads why",
+}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -1044,8 +1052,73 @@ func TestEnds(t *testing.T) {
 				}
 			}
 		}},
+		// A session is lost when its stream ends without a Deactivate (decision 18). A
+		// stream that the plugin ends once Deactivate has begun, after its Deactivated or
+		// with none, as a plugin that exits as it disposes does, ends the session as
+		// closed, so that the proxy does not dial again as it unloads.
+		{"a stream that the plugin ends after Deactivate", func(t testing.TB) {
+			for _, answers := range []bool{false, true, true, true, true} {
+				c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					if _, err := activate(s, ok0); err != nil {
+						return err
+					}
+					f, err := s.Recv()
+					if err != nil || !answers {
+						return err
+					}
+					return s.Send(&remotev0.PluginFrame{Id: 3, Re: f.Id, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: f.GetDeactivate().Activation}}})
+				})}, Timings{})
+				if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				err := c.Deactivate(timeout(t, 10*time.Second))
+				if err != nil || !closed(c) || !errors.Is(c.Err(), ErrClosed) || errors.Is(c.Err(), ErrLost) {
+					t.Errorf("a plugin that ends its side after a Deactivate, answered: %v: %v, the session %v; want nil and the session closed, not lost", answers, err, c.Err())
+				}
+			}
+		}},
+		// A refusal that ended the stream before Deactivate sends its frame, which the
+		// reader has not read yet, as while a hook of the caller runs, is why the session
+		// ended: Deactivate returns it in its place, and the session holds it (decision 18).
+		{"a refusal that ends the stream before Deactivate sends", func(t testing.TB) {
+			entered := make(chan struct{})
+			r := row(nil)
+			r.Register = func(context.Context, *remotev0.Register) error {
+				close(entered)
+				time.Sleep(300 * time.Millisecond)
+				return nil
+			}
+			c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error {
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				if err := s.Send(register(o.Activation, 1)); err != nil {
+					return err
+				}
+				select {
+				case <-entered:
+				case <-s.Context().Done():
+				}
+				return refuse(func(md metadata.MD) error { s.SetTrailer(md); return nil }, codes.InvalidArgument, remote.ReasonProtocol)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			next(t, entered)
+			time.Sleep(50 * time.Millisecond)
+			err := c.Deactivate(timeout(t, 5*time.Second))
+			if !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) || !closed(c) {
+				t.Errorf("a Deactivate after a refusal with protocol that the reader has not read: %v, the session %v; want protocol for both and the connection closed", err, c.Err())
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
