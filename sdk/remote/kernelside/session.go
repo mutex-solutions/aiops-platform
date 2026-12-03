@@ -366,12 +366,16 @@ func (c *Conn) id() *remotev0.ActivationId {
 // rule of the plugin while it waits is returned, as a refusal (decision 18), and so is
 // the end of a session whose transport refused the frame, bound for one over 4 MiB
 // (decision 19). A generation that is not valid UTF-8, which the encoder of the transport
-// would refuse, is refused with an error that names the field: no Activate is sent, the
-// activation is not ACTIVE on the wire, and the session stays (the owner answers of
-// 2026-12-03 on group 1, under decision 35).
+// would refuse, is refused with an error that names the field, and a ctx with no
+// deadline, which carries no load deadline, with ErrNoDeadline: either way no Activate is
+// sent, the activation is not ACTIVE on the wire, and the session stays (the owner
+// answers of 2026-12-03 on group 1, under decision 35; decision 16).
 func (c *Conn) Activate(ctx context.Context, generation string, config []byte) error {
 	if !utf8.ValidString(generation) {
 		return errors.New("kernelside: the field aiops.remote.v0.Activate.generation is not valid UTF-8")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return ErrNoDeadline
 	}
 	c.mu.Lock()
 	c.active = !c.ending

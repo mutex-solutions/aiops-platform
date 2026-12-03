@@ -15,8 +15,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 )
 
-// ErrNoDeadline is a call whose context has no deadline, refused with no RPC (ADR-041
-// decision 16).
+// ErrNoDeadline is a call, or an Activate, whose context has no deadline, refused with no
+// RPC and no frame (ADR-041 decision 16).
 var ErrNoDeadline = errors.New("kernelside: a call whose context has no deadline")
 
 // Invoke is the one call path of every generated stub (ADR-063 decision 9): a unary call
