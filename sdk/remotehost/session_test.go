@@ -126,7 +126,7 @@ func (k *scripted) send(f *remotev0.KernelFrame) uint64 {
 	return f.Id
 }
 
-// recv returns the next frame of the plugin that is not a Pong, which ping checks.
+// recv returns the next frame of the plugin, whatever its kind, a Pong included.
 func (k *scripted) recv() *remotev0.PluginFrame {
 	k.t.Helper()
 	f, err := k.st.Recv()
