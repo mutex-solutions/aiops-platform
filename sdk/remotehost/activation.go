@@ -3,6 +3,7 @@
 package remotehost
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -132,7 +133,8 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 // context (decision 10, its note of 2026-12-02). A callback over the bound of 4 MiB is
 // refused with bound and not sent (decision 19). One whose definition or method is not
 // valid UTF-8 is refused with an error that names its field and not sent (decision 10,
-// its second note of 2026-12-02).
+// its second note of 2026-12-02). The frame holds copies of payload and handle, since a
+// callback that gives up with its context returns while its Send may still read it.
 func (a *activation) Callback(ctx context.Context, definition, method string, payload, handle []byte) ([]byte, error) {
 	if err := remote.ValidUTF8(&remotev0.Callback{Definition: definition, Method: method}); err != nil {
 		return nil, err
@@ -156,7 +158,7 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 			return nil, context.DeadlineExceeded
 		}
 		return &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Activation: wireID(a.id), Definition: definition,
-			Method: method, Payload: payload, TimeoutMs: uint64((left + time.Millisecond - 1) / time.Millisecond), Handle: handle}}}, nil
+			Method: method, Payload: bytes.Clone(payload), TimeoutMs: uint64((left + time.Millisecond - 1) / time.Millisecond), Handle: bytes.Clone(handle)}}}, nil
 	}, remote.ReasonInactive)
 	if err != nil {
 		return nil, err

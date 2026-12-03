@@ -317,6 +317,7 @@ func (ss *session) lock(ctx context.Context) bool {
 // whose error it then returns. A Send waits for the window of the transport, which a
 // kernel that reads nothing never opens, so a frame whose wait ends with ctx stays
 // queued in the transport, and the frames after it wait for it, as the lock has them do.
+// The Send may read f after write has returned, so f holds no bytes of the caller's.
 func (ss *session) write(ctx context.Context, f *remotev0.PluginFrame) error {
 	sent := make(chan error, 1)
 	go func() {
