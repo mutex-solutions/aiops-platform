@@ -22,7 +22,17 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// machineMarks are the cases of TestGenerateReadsNothingOfTheMachine that fail until the
+// generator runs its commands on its pins alone.
+var machineMarks = expectfail.Set{
+	"protoc-gen-go under a go.work":                        "the generator builds protoc-gen-go under the go.work and the GOFLAGS of the machine",
+	"protoc-gen-go under GOFLAGS that name another go.mod": "the generator builds protoc-gen-go under the go.work and the GOFLAGS of the machine",
+	"the default roots of the compiler":                    "the generator writes the compiler directly in its temporary directory, whose parent's include the compiler reads",
+}
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
 
@@ -103,6 +113,89 @@ func TestFetch(t *testing.T) {
 			if err != nil || rerr != nil || serr != nil || string(b) != "the compiler" || st.Mode().Perm()&0o100 == 0 || len(entries) != 1 {
 				t.Errorf("fetch: %q, %v; it wrote %q (%v, %v) and %d files", p, err, b, rerr, serr, len(entries))
 			}
+		})
+	}
+}
+
+// fakeCompiler points the compiler at a server of the test that serves an archive whose
+// bin/protoc is script, a shell script, for the rest of the test.
+func fakeCompiler(t testing.TB, script string) {
+	t.Helper()
+	zipped := archive(t, map[string]string{"bin/protoc": script})
+	srv, _ := serve(t, zipped)
+	old := compiler
+	compiler = release{srv.URL + "/protoc-36.2-linux-x86_64.zip", sha(zipped), sha([]byte(script))}
+	t.Cleanup(func() { compiler = old })
+}
+
+// pluginRoot writes a root whose module requires the message library at the pin of the
+// repository, so that the generator builds protoc-gen-go in it from the module cache, with
+// the go.sum of the repository, the roots file, and files.
+func pluginRoot(t testing.TB, files map[string]string) string {
+	t.Helper()
+	sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	files["go.mod"] = "module example.test/r\n\ngo 1.26.0\n\nrequire google.golang.org/protobuf v1.36.11\n"
+	files["go.sum"], files["tools/proto-roots.txt"] = string(sum), ".\n"
+	for name, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// The generated files depend on the pins of the repository alone (ADR-063 decision 45;
+// ADR-054 decision 39). protoc-gen-go is built at the pin of the root module, under no
+// go.work and no GOFLAGS of the machine, which could select another version of the
+// message library. The compiler reads google/protobuf/descriptor.proto, and so any
+// import, from three default roots beside those it is given: the directory of its binary,
+// the include directory there and the include directory of its parent; so the binary sits
+// two directories down in the generator's own temporary directory, where nothing writes
+// an include, and not directly in it, whose parent is $TMPDIR. The compiler of each case
+// is a script that runs the protoc-gen-go it is given with --version, writes its own path
+// and fails.
+func TestGenerateReadsNothingOfTheMachine(t *testing.T) {
+	const workspace = "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"protoc-gen-go of the machine\") }\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		env   string // GOFLAGS, where the case sets it
+	}{
+		{"protoc-gen-go under a go.work", map[string]string{"go.work": "go 1.26.0\n\nuse .\n\nreplace google.golang.org/protobuf => ./fake\n",
+			"fake/go.mod": "module google.golang.org/protobuf\n\ngo 1.26.0\n", "fake/cmd/protoc-gen-go/main.go": workspace}, ""},
+		{"protoc-gen-go under GOFLAGS that name another go.mod", map[string]string{
+			"alt.mod":     "module example.test/r\n\ngo 1.26.0\n\nrequire google.golang.org/protobuf v1.36.11\n\nreplace google.golang.org/protobuf => ./fake\n",
+			"fake/go.mod": "module google.golang.org/protobuf\n\ngo 1.26.0\n", "fake/cmd/protoc-gen-go/main.go": workspace}, "-modfile=alt.mod"},
+		{"the default roots of the compiler", map[string]string{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := pluginRoot(t, tc.files)
+			if tc.env != "" {
+				t.Setenv("GOFLAGS", tc.env)
+			}
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("GOPROXY", "off")
+			fakeCompiler(t, "#!/bin/sh\nfor a; do case $a in --plugin=protoc-gen-go=*) \"${a#--plugin=protoc-gen-go=}\" --version;; esac; done\necho \"protoc at $0\"\nexit 1\n")
+			machineMarks.Run(t, tc.name, func(t testing.TB) {
+				err := run(context.Background(), root, false)
+				if err == nil || !strings.Contains(err.Error(), "protoc-gen-go v1.36.11\n") {
+					t.Fatalf("the run: %v; want the protoc-gen-go of the pin, v1.36.11", err)
+				}
+				_, at, _ := strings.Cut(err.Error(), "protoc at ")
+				rel, rerr := filepath.Rel(tmp, strings.TrimSpace(at))
+				if parts := strings.Split(filepath.ToSlash(rel), "/"); rerr != nil || len(parts) < 3 || !strings.HasPrefix(parts[0], "adaptergen-") {
+					t.Errorf("the compiler ran at %s, whose default roots are not all in the generator's own directory under %s", at, tmp)
+				}
+			})
 		})
 	}
 }
