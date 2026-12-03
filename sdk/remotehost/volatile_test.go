@@ -3,6 +3,8 @@ package remotehost
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,6 +18,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // volatileManifest is the plugin.yaml of a plugin whose config type has the Volatile
@@ -212,6 +215,75 @@ func TestVolatileMarks(t *testing.T) {
 		defer cancel()
 		if err := h.run(ctx, lis, creds); err == nil || !strings.Contains(err.Error(), "the manifest") {
 			t.Errorf("run with manifest bytes that the reader cannot read: %v, want a refusal", err)
+		}
+	})
+}
+
+// numberMarks are the cases of TestConfigNumbers that fail until the host decodes the
+// config of Activate and UpdateConfig with its integers kept as integers.
+var numberMarks = expectfail.Set{
+	"an integer in Activate":     "the host decodes the config of Activate with every number a float64, where the Decode of plugin.Define takes an int64 alone for an integer field",
+	"an integer in UpdateConfig": "the host decodes the config of UpdateConfig with every number a float64, where the Decode of plugin.Define takes an int64 alone for an integer field",
+}
+
+// The config that a plugin process decodes is the parsed tree that the launcher gives a
+// Decode in the kernel process: an integer is an int64 with every digit, a number with a
+// fraction a float64 (sdk/plugin, its package documentation), so that the value of
+// plugin.Define, the one value of a plugin in either process (ADR-063 decision 8),
+// decodes its integer fields from the config of Activate and of UpdateConfig (ADR-041
+// decisions 8 and 59). sdk/remotehost imports no sdk/plugin (ADR-054 decision 57), so the
+// plugin of the case decodes as that Decode does for an integer field, which takes an
+// int64 alone, never a float64, not even 1.0.
+func TestConfigNumbers(t *testing.T) {
+	decode := func(integers ...string) func(any) (any, error) {
+		return func(raw any) (any, error) {
+			m, _ := raw.(map[string]any)
+			for _, n := range integers {
+				if v, ok := m[n]; ok {
+					if _, ok := v.(int64); !ok {
+						return nil, fmt.Errorf("invalid config: config.%s: want an integer, got %v, a %T", n, v, v)
+					}
+				}
+			}
+			return raw, nil
+		}
+	}
+	numberMarks.Run(t, "an integer in Activate", func(t testing.TB) {
+		applied := make(chan any, 1)
+		p := kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode("size", "big"), Apply: func(_ *kernel.Context, cfg any) error { applied <- cfg; return nil }})
+		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest})
+		k.open()
+		if s := k.activate(`{"size":1,"big":9007199254740993,"ratio":0.5}`).GetStatus(); s.GetCode() != 0 {
+			t.Fatalf("Activated: %v", s)
+		}
+		want := map[string]any{"size": int64(1), "big": int64(9007199254740993), "ratio": 0.5}
+		select {
+		case cfg := <-applied:
+			if got, _ := cfg.(map[string]any); !maps.Equal(got, want) {
+				t.Errorf("Apply got %v, want the integers whole: %v", got, want)
+			}
+		default:
+			t.Error("Activated came before Apply ran")
+		}
+	})
+	numberMarks.Run(t, "an integer in UpdateConfig", func(t testing.TB) {
+		committed := make(chan any, 1)
+		p := kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo", Decode: decode("count"), Apply: func(*kernel.Context, any) error { return nil }}), func(_, c any) { committed <- c })
+		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: volatileManifest})
+		k.open()
+		if s := k.activate(`{}`).GetStatus(); s.GetCode() != 0 {
+			t.Fatalf("Activated: %v", s)
+		}
+		if s := k.update(actID, `{"count":2}`, nil).GetStatus(); s.GetCode() != 0 {
+			t.Fatalf("ConfigUpdated: %v", s)
+		}
+		select {
+		case cfg := <-committed:
+			if got, _ := cfg.(map[string]any); !maps.Equal(got, map[string]any{"count": int64(2)}) {
+				t.Errorf("the committed config: %v, want the count an int64", got)
+			}
+		default:
+			t.Error("ConfigUpdated came before the hand-off ran")
 		}
 	})
 }
