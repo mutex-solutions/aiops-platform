@@ -3,9 +3,10 @@
 // fetches the one compiler of ADR-063 decision 45, the release v36.2 of the proto
 // compiler, by version and by the SHA-256 of its archive and of its binary, into a
 // temporary directory that it removes; it builds protoc-gen-go there from the module
-// cache at the pin of the root module; and it runs the compiler over every .proto file of
-// the repository outside testdata, from the roots of tools/proto-roots.txt with relative
-// paths, so the files it writes name no local path. protoc-gen-go writes the Go wire
+// cache at the pin of the root module, under no go.work and no GOFLAGS of the machine; and
+// it runs the compiler over every .proto file of the repository outside testdata, from
+// the roots of tools/proto-roots.txt with relative paths, so the files it writes name no
+// local path. protoc-gen-go writes the Go wire
 // types (*.pb.go), each import path given as an M option, and the generator writes the
 // service glue of every service from the descriptor set (zz_*.go) on the public API of
 // grpc-go, which it names in what it writes and does not import.
@@ -69,7 +70,8 @@ func main() {
 		os.Exit(2)
 	}
 	// An interrupt or a SIGTERM cancels the run, which ends the fetch, the build and the
-	// compiler, so that run removes its temporary directory before the process exits.
+	// compiler, so that run removes its temporary directory, which holds the work
+	// directory of the build, before the process exits.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, flag.Arg(0), *write)
 	stop()
@@ -97,13 +99,24 @@ func run(ctx context.Context, root string, write bool) error {
 // generate returns each file that the compiler, protoc-gen-go and the glue writer write
 // for the .proto files of root, by its slash path in root, working in tmp.
 func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) {
-	protoc, err := fetchCompiler(ctx, nil, compiler, runtime.GOOS, runtime.GOARCH, tmp)
+	// The compiler reads google/protobuf/descriptor.proto, and so any import, from the
+	// directory of its binary, the include directory there and the include directory of
+	// its parent too, so the binary is in tmp/bin, where all three are in tmp, which holds
+	// no include (ADR-054 decision 39).
+	bin := filepath.Join(tmp, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		return nil, err
+	}
+	protoc, err := fetchCompiler(ctx, nil, compiler, runtime.GOOS, runtime.GOARCH, bin)
 	if err != nil {
 		return nil, err
 	}
+	// protoc-gen-go is built at the pin of the root module, under no go.work and no GOFLAGS
+	// of the machine, and the go command keeps its work directory in tmp, which run removes
+	// when a signal kills the command too.
 	plugin := filepath.Join(tmp, "protoc-gen-go")
 	build := exec.CommandContext(ctx, "go", "build", "-o", plugin, "google.golang.org/protobuf/cmd/protoc-gen-go")
-	build.Dir = root
+	build.Dir, build.Env = root, append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly", "GOTMPDIR="+tmp)
 	if out, err := build.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("build protoc-gen-go at the pin of the root module: %v\n%s", err, out)
 	}

@@ -22,18 +22,9 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // machineMarks are the cases of TestGenerateReadsNothingOfTheMachine that fail until the
-// generator runs its commands on its pins alone.
-var machineMarks = expectfail.Set{
-	"protoc-gen-go under a go.work":                        "the generator builds protoc-gen-go under the go.work and the GOFLAGS of the machine",
-	"protoc-gen-go under GOFLAGS that name another go.mod": "the generator builds protoc-gen-go under the go.work and the GOFLAGS of the machine",
-	"the default roots of the compiler":                    "the generator writes the compiler directly in its temporary directory, whose parent's include the compiler reads",
-}
-
 var update = flag.Bool("update", false, "write the golden file of the glue")
 
 // archive returns a zip that holds files.
@@ -185,17 +176,15 @@ func TestGenerateReadsNothingOfTheMachine(t *testing.T) {
 			t.Setenv("TMPDIR", tmp)
 			t.Setenv("GOPROXY", "off")
 			fakeCompiler(t, "#!/bin/sh\nfor a; do case $a in --plugin=protoc-gen-go=*) \"${a#--plugin=protoc-gen-go=}\" --version;; esac; done\necho \"protoc at $0\"\nexit 1\n")
-			machineMarks.Run(t, tc.name, func(t testing.TB) {
-				err := run(context.Background(), root, false)
-				if err == nil || !strings.Contains(err.Error(), "protoc-gen-go v1.36.11\n") {
-					t.Fatalf("the run: %v; want the protoc-gen-go of the pin, v1.36.11", err)
-				}
-				_, at, _ := strings.Cut(err.Error(), "protoc at ")
-				rel, rerr := filepath.Rel(tmp, strings.TrimSpace(at))
-				if parts := strings.Split(filepath.ToSlash(rel), "/"); rerr != nil || len(parts) < 3 || !strings.HasPrefix(parts[0], "adaptergen-") {
-					t.Errorf("the compiler ran at %s, whose default roots are not all in the generator's own directory under %s", at, tmp)
-				}
-			})
+			err := run(context.Background(), root, false)
+			if err == nil || !strings.Contains(err.Error(), "protoc-gen-go v1.36.11\n") {
+				t.Fatalf("the run: %v; want the protoc-gen-go of the pin, v1.36.11", err)
+			}
+			_, at, _ := strings.Cut(err.Error(), "protoc at ")
+			rel, rerr := filepath.Rel(tmp, strings.TrimSpace(at))
+			if parts := strings.Split(filepath.ToSlash(rel), "/"); rerr != nil || len(parts) < 3 || !strings.HasPrefix(parts[0], "adaptergen-") {
+				t.Errorf("the compiler ran at %s, whose default roots are not all in the generator's own directory under %s", at, tmp)
+			}
 		})
 	}
 }

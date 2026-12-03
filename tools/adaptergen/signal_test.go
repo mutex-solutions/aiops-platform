@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // TestMain runs main in a process of the test binary when
@@ -28,13 +26,6 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
-}
-
-// signalMarks are the cases of TestASignalLeavesNoTemporaryDirectory that fail until the
-// build of protoc-gen-go keeps its work directory in the generator's own.
-var signalMarks = expectfail.Set{
-	"interrupt during the build":  "the go command that builds protoc-gen-go keeps its work directory in $TMPDIR, which its kill leaves there",
-	"terminated during the build": "the go command that builds protoc-gen-go keeps its work directory in $TMPDIR, which its kill leaves there",
 }
 
 // An interrupt or a SIGTERM ends a run as an error does: the temporary directory, which
@@ -71,39 +62,37 @@ func TestASignalLeavesNoTemporaryDirectory(t *testing.T) {
 		})
 		name := map[os.Signal]string{os.Interrupt: "interrupt", syscall.SIGTERM: "terminated"}[sig] + " during the build"
 		t.Run(name, func(t *testing.T) {
-			signalMarks.Run(t, name, func(t testing.TB) {
-				script := "#!/bin/sh\nexit 1\n"
-				zipped := archive(t, map[string]string{"bin/protoc": script})
-				srv, _ := serve(t, zipped)
-				tmp := t.TempDir()
-				cmd := exec.Command(os.Args[0], "-test.run=^$")
-				cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "GOPROXY=off", "AIOPS_ADAPTERGEN_URL="+srv.URL+"/protoc.zip",
-					"AIOPS_ADAPTERGEN_SUMS="+sha(zipped)+" "+sha([]byte(script)), "AIOPS_ADAPTERGEN_ROOT="+pluginRoot(t, map[string]string{}))
-				if err := cmd.Start(); err != nil {
-					t.Fatal(err)
-				}
-				// The go command makes its work directory, go-build*, as it starts to build.
-				building := false
-				for deadline := time.Now().Add(60 * time.Second); !building && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-					a, _ := filepath.Glob(filepath.Join(tmp, "go-build*"))
-					b, _ := filepath.Glob(filepath.Join(tmp, "adaptergen-*", "go-build*"))
-					building = len(a)+len(b) > 0
-				}
-				if !building {
-					cmd.Process.Kill()
-					t.Fatalf("no build of protoc-gen-go was seen in 60 s: %v", cmd.Wait())
-				}
-				cmd.Process.Signal(sig)
-				err := cmd.Wait()
-				left, _ := os.ReadDir(tmp)
-				var names []string
-				for _, e := range left {
-					names = append(names, e.Name())
-				}
-				if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signaled() || len(left) > 0 {
-					t.Errorf("adaptergen after %v during the build: %v, %q left in the temporary directory; want an exit with nothing left", sig, err, names)
-				}
-			})
+			script := "#!/bin/sh\nexit 1\n"
+			zipped := archive(t, map[string]string{"bin/protoc": script})
+			srv, _ := serve(t, zipped)
+			tmp := t.TempDir()
+			cmd := exec.Command(os.Args[0], "-test.run=^$")
+			cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "GOPROXY=off", "AIOPS_ADAPTERGEN_URL="+srv.URL+"/protoc.zip",
+				"AIOPS_ADAPTERGEN_SUMS="+sha(zipped)+" "+sha([]byte(script)), "AIOPS_ADAPTERGEN_ROOT="+pluginRoot(t, map[string]string{}))
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			// The go command makes its work directory, go-build*, as it starts to build.
+			building := false
+			for deadline := time.Now().Add(60 * time.Second); !building && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				a, _ := filepath.Glob(filepath.Join(tmp, "go-build*"))
+				b, _ := filepath.Glob(filepath.Join(tmp, "adaptergen-*", "go-build*"))
+				building = len(a)+len(b) > 0
+			}
+			if !building {
+				cmd.Process.Kill()
+				t.Fatalf("no build of protoc-gen-go was seen in 60 s: %v", cmd.Wait())
+			}
+			cmd.Process.Signal(sig)
+			err := cmd.Wait()
+			left, _ := os.ReadDir(tmp)
+			var names []string
+			for _, e := range left {
+				names = append(names, e.Name())
+			}
+			if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || ws.Signaled() || len(left) > 0 {
+				t.Errorf("adaptergen after %v during the build: %v, %q left in the temporary directory; want an exit with nothing left", sig, err, names)
+			}
 		})
 	}
 }
