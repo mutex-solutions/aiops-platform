@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -203,27 +201,18 @@ func TestImports(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			nodeModules.Run(t, tc.name, func(t testing.TB) {
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
-}
-
-// nodeModules marks the cases of TestImports that U2 passes until it reads a directory
-// named node_modules, as expected to fail until then (ADR-063 decision 29).
-var nodeModules = expectfail.Set{
-	"node_modules":            "U2 skips every directory named node_modules, which the go command builds",
-	"node_modules in-process": "U2 skips every directory named node_modules, which the go command builds",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -186,18 +184,16 @@ func TestModuleReadsNodeModules(t *testing.T) {
 		"internal/node_modules/x/x.go": "package x\n\nimport (\n\t\"net\"\n\n\t_ \"" + sdk + "/sdk/remotehost\"\n)\n\n" +
 			"func Open() { net.Listen(\"tcp\", \":0\") }\n",
 	})
-	expectfail.Run(t, "step 3 skips every directory named node_modules", func(t testing.TB) {
-		got, err := Module(root, Std{})
-		var report []string
-		for _, f := range got {
-			report = append(report, f.String())
+	got, err := Module(root, Std{})
+	var report []string
+	for _, f := range got {
+		report = append(report, f.String())
+	}
+	for _, want := range []string{"internal/node_modules/x/x.go:6: imports " + sdk + "/sdk/remotehost", "internal/node_modules/x/x.go:9: net.Listen"} {
+		if err != nil || !strings.Contains(strings.Join(report, "\n"), want) {
+			t.Errorf("no finding %q: %q, %v", want, report, err)
 		}
-		for _, want := range []string{"internal/node_modules/x/x.go:6: imports " + sdk + "/sdk/remotehost", "internal/node_modules/x/x.go:9: net.Listen"} {
-			if err != nil || !strings.Contains(strings.Join(report, "\n"), want) {
-				t.Errorf("no finding %q: %q, %v", want, report, err)
-			}
-		}
-	})
+	}
 }
 
 // A directory with no go.mod at or above it, or a file that does not parse, is an

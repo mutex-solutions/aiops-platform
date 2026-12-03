@@ -283,7 +283,10 @@ func importNames(f *ast.File, suffix, std string) map[string]bool {
 // may reference kernel.NewForTest (ADR-034 owner decision 1).
 var testCtorHomes = []string{"sdk/kernel", "sdk/testkit/kerneltest"}
 
-var skipDirs = map[string]bool{".git": true, ".claude": true, "node_modules": true, "testdata": true}
+// skipDirs are the directories that the walks skip: no import path names a directory
+// whose name begins with a dot, and U2 refuses an import of a package under testdata,
+// where the report of the marks reads the imports alone.
+var skipDirs = map[string]bool{".git": true, ".claude": true, "testdata": true}
 
 // checkTestCtor fails when a .go file outside testCtorHomes references NewForTest
 // of a package imported from a path ending in sdk/kernel.

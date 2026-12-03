@@ -20,8 +20,9 @@ import (
 	"strings"
 )
 
-// skipDirs are the directories that no walk reads.
-var skipDirs = map[string]bool{".git": true, ".claude": true, "node_modules": true, "testdata": true}
+// skipDirs are the directories that no walk reads: no import path names a directory
+// whose name begins with a dot, and U2 refuses an import of a package under testdata.
+var skipDirs = map[string]bool{".git": true, ".claude": true, "testdata": true}
 
 // Finding is one finding of step 3: its file, relative to the plugin directory, its
 // line and its text.

@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -139,12 +137,10 @@ func TestExpectFailMarksUnderTestdataAreRefused(t *testing.T) {
 func TestExpectFailMarksUnderNodeModulesAreRead(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "test/node_modules/x/x_test.go", xfHead+"func TestHidden(t *testing.T) {\n\texpectfail.Run(t, \"hidden\", func(t testing.TB) { t.Fatal(\"this test fails\") })\n}\n")
-	expectfail.Run(t, "the report skips every directory named node_modules", func(t testing.TB) {
-		got, err := expectFailMarks(d)
-		if want := []string{"test/node_modules/x/x_test.go:10: TestHidden: hidden"}; err != nil || !slices.Equal(got, want) {
-			t.Errorf("marks %q, %v; want %q", got, err, want)
-		}
-	})
+	got, err := expectFailMarks(d)
+	if want := []string{"test/node_modules/x/x_test.go:10: TestHidden: hidden"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("marks %q, %v; want %q", got, err, want)
+	}
 }
 
 // make check and the test job of CI both print the report.

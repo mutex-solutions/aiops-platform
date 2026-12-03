@@ -4,8 +4,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -35,18 +33,10 @@ func TestSeam(t *testing.T) {
 	} {
 		d := t.TempDir()
 		write(t, d, tc.file, tc.src)
-		seamMarks.Run(t, tc.name, func(t testing.TB) {
-			if err := checkSeams(d); (err != nil) != tc.fail {
-				t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
-			}
-		})
+		if err := checkSeams(d); (err != nil) != tc.fail {
+			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
 	}
-}
-
-// seamMarks are the cases of TestSeam that fail until the fence reads a directory named
-// node_modules.
-var seamMarks = expectfail.Set{
-	"node_modules": "the fence skips every directory named node_modules, which the go command builds",
 }
 
 // make check and the test job of CI both hold the fence.
