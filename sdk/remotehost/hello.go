@@ -110,6 +110,8 @@ func (h *host) helloService() *grpc.ServiceDesc {
 // (ADR-041 decisions 2, 5 and 10). It decodes the request as emptypb.Empty, whose unknown
 // fields keep the bytes as the kernel sent them, so that Hello measures the bounds of
 // decision 19 on what was received, and calls Hello through the interceptor of the host.
+// Bytes that parse as no message are refused protocol, as Hello refuses bytes that do not
+// decode as a Hello.
 func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
 	c := connOf(ctx)
 	c.mu.Lock()
@@ -122,7 +124,7 @@ func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.Un
 	}
 	in := new(emptypb.Empty)
 	if err := dec(in); err != nil {
-		return nil, err
+		return nil, h.undecodable(ctx)
 	}
 	return ic(ctx, []byte(in.ProtoReflect().GetUnknown()), &grpc.UnaryServerInfo{Server: h, FullMethod: handshake.Handshake_Hello_FullMethodName},
 		func(ctx context.Context, raw any) (any, error) { return h.Hello(ctx, raw.([]byte)) })
@@ -132,8 +134,7 @@ func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.Un
 // received (ADR-041 decisions 2, 3 and 19). It checks the bounds on raw before it decodes
 // it, refuses a Hello of another kind than KERNEL, logs an accepted one with its values
 // quoted, and with no common major logs both lists. The answer carries the majors of this
-// module, kind PLUGIN and the diagnostics. Bytes that do not decode are INTERNAL, as the
-// transport answers a request that its codec cannot decode.
+// module, kind PLUGIN and the diagnostics. Bytes that do not decode are refused protocol.
 func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) {
 	if b, size := remote.HelloBound(raw); b != "" {
 		h.log.Warn("refused a Hello over a bound", "peer", peerOf(ctx), "bound", b, "size", size, "bytes", len(raw))
@@ -141,7 +142,7 @@ func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) 
 	}
 	in := new(handshake.Hello)
 	if err := proto.Unmarshal(raw, in); err != nil {
-		return nil, status.Error(codes.Internal, "a Hello that does not decode: "+err.Error())
+		return nil, h.undecodable(ctx)
 	}
 	if in.GetKind() != handshake.Kind_KERNEL {
 		h.log.Warn("refused a Hello of another kind than KERNEL", "peer", peerOf(ctx), "kind", in.GetKind().String())
@@ -161,6 +162,15 @@ func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) 
 	c.major = common
 	c.mu.Unlock()
 	return &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_PLUGIN, Diagnostics: diagnostics()}, nil
+}
+
+// undecodable refuses a Hello whose bytes do not decode as a Hello, as bytes that parse as
+// no message or a string that is not valid UTF-8: they break the form of a Hello, which
+// is protocol (ADR-041 decision 10), as the kernel side reads them in the Hello of a
+// plugin. The log names the peer and the rule and nothing of the content.
+func (h *host) undecodable(ctx context.Context) error {
+	h.log.Warn("refused a Hello that does not decode", "peer", peerOf(ctx))
+	return refusal(ctx, protocol("a Hello that does not decode"))
 }
 
 // diagnostics are the entries of a plugin's Hello.diagnostics: the module path of this
