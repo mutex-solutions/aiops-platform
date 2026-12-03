@@ -304,7 +304,10 @@ func active(ctx context.Context, f *kernel.Fiber, what string) error {
 
 // dispose ends the activation: it is no longer ACTIVE on the wire, so the disposal of
 // its registrations sends no Unregister, and its fibers end, the plugin's first, and
-// it waits for their disposers.
+// it waits for their disposers no longer than twice the dispose deadline. The disposal
+// of each fiber is asked for whatever time the waits have left, since the kernel admits
+// the request at once, so the fiber of each adapter ends once the plugin's has, also
+// when the teardown of the plugin's outlives that bound.
 func (ss *session) dispose() {
 	a := ss.act
 	if a == nil {
@@ -316,7 +319,7 @@ func (ss *session) dispose() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*ss.h.kernelConfig().DisposeDeadline)
 	defer cancel()
 	for _, f := range slices.Backward(a.fibers) {
-		if f.Dispose(ctx) == nil {
+		if f.Dispose(context.WithoutCancel(ctx)) == nil {
 			_ = f.Await(ctx)
 		}
 	}

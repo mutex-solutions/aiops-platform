@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -584,57 +583,55 @@ func TestActivatedNamesTheStateOfTheFiber(t *testing.T) {
 // when the teardown of the plugin's fiber outlives the budget of dispose, twice the
 // dispose deadline, 20 s, as a child's tracked work that ignores its context does.
 func TestDisposeEndsEveryFiber(t *testing.T) {
-	expectfail.Run(t, "dispose spends its one budget on the Await of the plugin's fiber, and the Dispose of each adapter's fiber after it returns the error of the spent context before it reaches the kernel", func(t testing.TB) {
-		release := make(chan struct{})
-		defer func() {
-			select {
-			case <-release:
-			default:
-				close(release)
-			}
-		}()
-		var child atomic.Pointer[kernel.Fiber]
-		p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(testKey)},
-			Apply: func(c *kernel.Context, _ any) error {
-				child.Store(c.Plugin(kernel.Plugin{ID: "acme/echo/child", Apply: func(c *kernel.Context, _ any) error {
-					c.Go("slow", func(context.Context) error { <-release; return nil })
-					return nil
-				}}, nil))
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	var child atomic.Pointer[kernel.Fiber]
+	p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(testKey)},
+		Apply: func(c *kernel.Context, _ any) error {
+			child.Store(c.Plugin(kernel.Plugin{ID: "acme/echo/child", Apply: func(c *kernel.Context, _ any) error {
+				c.Go("slow", func(context.Context) error { <-release; return nil })
 				return nil
-			}})
-		h := &host{plugin: p, version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}}
-		k := openSession(t, h)
-		k.open()
-		if s := k.activate(`{}`).GetStatus(); s.GetCode() != 0 {
-			t.Fatalf("Activated: %v", s)
+			}}, nil))
+			return nil
+		}})
+	h := &host{plugin: p, version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}}
+	k := openSession(t, h)
+	k.open()
+	if s := k.activate(`{}`).GetStatus(); s.GetCode() != 0 {
+		t.Fatalf("Activated: %v", s)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	eventually(t, "the mount of the child", func() bool { return child.Load() != nil })
+	if err := child.Load().Await(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := idOf(actID)
+	h.mu.Lock()
+	fibers := slices.Clone(h.acts[id].fibers)
+	h.mu.Unlock()
+	held := func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.acts[id] != nil }
+	k.end()
+	for held() {
+		if ctx.Err() != nil {
+			t.Fatal("dispose did not return")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		eventually(t, "the mount of the child", func() bool { return child.Load() != nil })
-		if err := child.Load().Await(ctx); err != nil {
-			t.Fatal(err)
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(release)
+	for i, f := range fibers {
+		var st kernel.State
+		for end := time.Now().Add(10 * time.Second); st != kernel.Disposed && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			st, _ = f.State(ctx)
 		}
-		id, _ := idOf(actID)
-		h.mu.Lock()
-		fibers := slices.Clone(h.acts[id].fibers)
-		h.mu.Unlock()
-		held := func() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.acts[id] != nil }
-		k.end()
-		for held() {
-			if ctx.Err() != nil {
-				t.Fatal("dispose did not return")
-			}
-			time.Sleep(10 * time.Millisecond)
+		if st != kernel.Disposed {
+			t.Errorf("the fiber %d is %v 10s after the plugin's tracked work has ended, want DISPOSED", i, st)
 		}
-		close(release)
-		for i, f := range fibers {
-			var st kernel.State
-			for end := time.Now().Add(10 * time.Second); st != kernel.Disposed && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-				st, _ = f.State(ctx)
-			}
-			if st != kernel.Disposed {
-				t.Errorf("the fiber %d is %v 10s after the plugin's tracked work has ended, want DISPOSED", i, st)
-			}
-		}
-	})
+	}
 }
