@@ -23,7 +23,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // helloBytes is a codec of the plugin's server that writes the answer to Hello as the
@@ -47,12 +46,6 @@ func (helloBytes) Name() string { return "proto" }
 func stalls(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
-}
-
-// helloMarks are the cases of TestHello that fail until the bounds of the Hello of the
-// plugin are measured on the bytes as received.
-var helloMarks = expectfail.Set{
-	"a Hello over a bound as received": "the bounds of the majors and of the diagnostics of the Hello of the plugin are measured on the decoded message, where an entry of one key sent again is one",
 }
 
 // The Hello exchange of ADR-041 decisions 2, 3, 16 and 19, which opens each connection,
@@ -365,6 +358,6 @@ func TestHello(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { helloMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

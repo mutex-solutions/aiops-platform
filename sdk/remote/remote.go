@@ -18,6 +18,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -201,6 +202,75 @@ const (
 	Registrations     = 256     // the registrations that one activation holds
 	CallbacksInFlight = 64      // the callbacks in flight on one activation
 )
+
+// HelloBound returns the bound of ADR-041 decision 19 that raw, the bytes of a Hello as
+// they were received, passes, with the size that passes it, or "" when it passes none.
+// The Hello is measured as encoded and not as decoded: a field that the decoder keeps
+// once, as a kind sent again or an entry of diagnostics whose key is sent again, counts
+// each time it was sent. It reads fields 1, majors, and 3, diagnostics, whose entries have
+// the key 1 and the value 2, the numbers of the frozen message (ADR-060 decision 42). A
+// record that does not parse ends the reading, and the decoder refuses the bytes.
+func HelloBound(raw []byte) (string, int) {
+	if len(raw) > HelloBytes {
+		return strconv.Itoa(HelloBytes) + " bytes", len(raw)
+	}
+	var majors, entries, key, value int
+	records(raw, func(num protowire.Number, typ protowire.Type, v []byte) {
+		switch {
+		case num == 1 && typ == protowire.VarintType:
+			majors++
+		case num == 1 && typ == protowire.BytesType: // packed
+			for n := 0; len(v) > 0 && n >= 0; v, majors = v[n:], majors+1 {
+				if _, n = protowire.ConsumeVarint(v); n < 0 {
+					return
+				}
+			}
+		case num == 3 && typ == protowire.BytesType:
+			entries++
+			records(v, func(num protowire.Number, typ protowire.Type, v []byte) {
+				switch {
+				case num == 1 && typ == protowire.BytesType:
+					key = max(key, len(v))
+				case num == 2 && typ == protowire.BytesType:
+					value = max(value, len(v))
+				}
+			})
+		}
+	})
+	switch {
+	case majors > HelloMajors:
+		return strconv.Itoa(HelloMajors) + " majors", majors
+	case entries > HelloDiagnostics:
+		return strconv.Itoa(HelloDiagnostics) + " diagnostics", entries
+	case key > DiagnosticKey:
+		return "a key of " + strconv.Itoa(DiagnosticKey) + " bytes", key
+	case value > DiagnosticValue:
+		return "a value of " + strconv.Itoa(DiagnosticValue) + " bytes", value
+	}
+	return "", 0
+}
+
+// records calls f with the number, the type and the value of each record of b, the bytes
+// of a message, the value of a record of type bytes without its length, until b ends or
+// a record does not parse.
+func records(b []byte, f func(protowire.Number, protowire.Type, []byte)) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return
+		}
+		m := protowire.ConsumeFieldValue(num, typ, b[n:])
+		if m < 0 {
+			return
+		}
+		v := b[n : n+m]
+		if typ == protowire.BytesType {
+			v, _ = protowire.ConsumeBytes(v)
+		}
+		f(num, typ, v)
+		b = b[n+m:]
+	}
+}
 
 // Adapter is the contract of a generated adapter of a definition, which the main of a
 // remote Go plugin passes to sdk/remotehost (ADR-041 decision 35, addition of

@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
@@ -227,25 +228,27 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 		Diagnostics: map[string]string{"sdk": module, "sdkVersion": sdkVersion(), "release": c.p.Release}}
 	var trailer metadata.MD
 	var at peer.Peer
-	theirs, err := handshake.NewHandshakeClient(c.cc).Hello(ctx, mine, grpc.Trailer(&trailer), grpc.Peer(&at), grpc.MaxCallRecvMsgSize(remote.HelloBytes))
-	if err != nil {
+	// The answer decodes as emptypb.Empty, whose unknown fields keep the bytes as the
+	// plugin sent them, which checkHello measures.
+	raw := new(emptypb.Empty)
+	if err := c.cc.Invoke(ctx, handshake.Handshake_Hello_FullMethodName, mine, raw, grpc.Trailer(&trailer), grpc.Peer(&at), grpc.MaxCallRecvMsgSize(remote.HelloBytes)); err != nil {
 		// The transport of the kernel reads the answer before any code does: its receive
 		// limit refuses, unread, a Hello over 4,096 bytes as encoded (decision 19), and its
-		// decoder a Hello that it cannot read, as one with a string that is not valid UTF-8,
-		// which breaks the form of a Hello (decision 10). A plugin that sends either text
-		// in a status of its own only fails its own proxy, as overrun has it.
+		// decoder a Hello that it cannot read as a message, which breaks the form of a Hello
+		// (decision 10). A plugin that sends either text in a status of its own only fails
+		// its own proxy, as overrun has it.
 		s := status.Convert(err)
 		var size, limit int
 		if n, _ := fmt.Sscanf(s.Message(), "grpc: received message larger than max (%d vs. %d)", &size, &limit); n == 2 && limit == remote.HelloBytes && s.Code() == codes.ResourceExhausted {
 			return nil, c.refuseHello("4096 bytes", size)
 		}
 		if undecodable(s) {
-			c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "rule", "a Hello that does not decode")
-			return nil, remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello that does not decode"}.Err()
+			return nil, c.refuseUndecodable()
 		}
 		return nil, refused(s, trailer, false)
 	}
-	if err := c.checkHello(theirs); err != nil {
+	theirs, err := c.checkHello(raw.ProtoReflect().GetUnknown())
+	if err != nil {
 		return nil, err
 	}
 	major, ok := pick(mine.Majors, theirs.Majors)
@@ -313,35 +316,29 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	return nil, c.Err()
 }
 
-// checkHello holds the Hello of the plugin to the bounds of ADR-041 decision 19 on its
-// parts, the receive limit of the Hello call holding it to its bound as encoded, and to
-// the kind PLUGIN. An accepted Hello is logged with each key and value quoted.
-func (c *Conn) checkHello(h *handshake.Hello) error {
-	refuse := c.refuseHello
-	switch {
-	case len(h.Majors) > remote.HelloMajors:
-		return refuse("16 majors", len(h.Majors))
-	case len(h.Diagnostics) > remote.HelloDiagnostics:
-		return refuse("8 diagnostics", len(h.Diagnostics))
+// checkHello holds raw, the Hello of the plugin as received, to the bounds of ADR-041
+// decision 19, measured on raw before it is decoded, and to the kind PLUGIN, and returns
+// it decoded. A refusal logs the peer, the bound and the size and nothing of the content;
+// an accepted Hello is logged with each key and value quoted. Bytes that do not decode, as
+// a string that is not valid UTF-8, break the form of a Hello and are refused with
+// protocol (decision 10).
+func (c *Conn) checkHello(raw []byte) (*handshake.Hello, error) {
+	if bound, size := remote.HelloBound(raw); bound != "" {
+		return nil, c.refuseHello(bound, size)
 	}
-	keys := slices.Sorted(maps.Keys(h.Diagnostics))
-	for _, k := range keys {
-		if len(k) > remote.DiagnosticKey {
-			return refuse("a key of 64 bytes", len(k))
-		}
-		if v := h.Diagnostics[k]; len(v) > remote.DiagnosticValue {
-			return refuse("a value of 256 bytes", len(v))
-		}
+	h := new(handshake.Hello)
+	if err := proto.Unmarshal(raw, h); err != nil {
+		return nil, c.refuseUndecodable()
 	}
 	if h.Kind != handshake.Kind_PLUGIN {
-		return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello of the kind " + h.Kind.String()}.Err()
+		return nil, remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello of the kind " + h.Kind.String()}.Err()
 	}
 	var diag []string
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(h.Diagnostics)) {
 		diag = append(diag, strconv.Quote(k)+"="+strconv.Quote(h.Diagnostics[k]))
 	}
 	c.p.Log.Info("kernelside: the Hello of a plugin", "plugin", c.p.Plugin, "majors", fmt.Sprint(h.Majors), "diagnostics", strings.Join(diag, " "))
-	return nil
+	return h, nil
 }
 
 // refuseHello refuses the Hello of the plugin, over bound with size, and logs the peer,
@@ -349,6 +346,13 @@ func (c *Conn) checkHello(h *handshake.Hello) error {
 func (c *Conn) refuseHello(bound string, size int) error {
 	c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "bound", bound, "size", size)
 	return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("a Hello over the bound of %s: %d", bound, size)}.Err()
+}
+
+// refuseUndecodable refuses a Hello of the plugin that does not decode with protocol, and
+// logs the peer and nothing of the content (ADR-041 decision 10).
+func (c *Conn) refuseUndecodable() error {
+	c.p.Log.Warn("kernelside: refused the Hello of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "rule", "a Hello that does not decode")
+	return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: "a Hello that does not decode"}.Err()
 }
 
 // checkIdentify holds Identify to the bounds of ADR-041 decision 19 and to the kept

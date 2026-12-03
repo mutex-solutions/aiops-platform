@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
@@ -94,38 +95,42 @@ func bound(format string, a ...any) remote.Status {
 	return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf(format, a...)}
 }
 
-// helloBound returns the bound of ADR-041 decision 19 that in passes, with the size that
-// passes it, or "".
-func helloBound(in *handshake.Hello) (string, int) {
-	if n := proto.Size(in); n > remote.HelloBytes {
-		return fmt.Sprintf("%d bytes", remote.HelloBytes), n
-	}
-	if n := len(in.GetMajors()); n > remote.HelloMajors {
-		return fmt.Sprintf("%d majors", remote.HelloMajors), n
-	}
-	if n := len(in.GetDiagnostics()); n > remote.HelloDiagnostics {
-		return fmt.Sprintf("%d diagnostics", remote.HelloDiagnostics), n
-	}
-	for k, v := range in.GetDiagnostics() {
-		if len(k) > remote.DiagnosticKey {
-			return fmt.Sprintf("a key of %d bytes", remote.DiagnosticKey), len(k)
-		}
-		if len(v) > remote.DiagnosticValue {
-			return fmt.Sprintf("a value of %d bytes", remote.DiagnosticValue), len(v)
-		}
-	}
-	return "", 0
+// helloService is the service of the handshake as handshake.RegisterHandshakeServer
+// registers it, but for the handler of its call, hello, which hands Hello the bytes of the
+// kernel's Hello as they were received.
+func (h *host) helloService() *grpc.ServiceDesc {
+	d := handshake.Handshake_ServiceDesc
+	d.HandlerType, d.Methods = (*any)(nil), []grpc.MethodDesc{{MethodName: "Hello", Handler: h.hello}}
+	return &d
 }
 
-// Hello answers the call of the handshake (ADR-041 decisions 2, 3 and 19). It checks the
-// bounds before it reads anything, refuses a Hello of another kind than KERNEL, logs an
-// accepted one with its values quoted, and with no common major logs both lists. The
-// answer carries the majors of this module, kind PLUGIN and the diagnostics.
-func (h *host) Hello(ctx context.Context, in *handshake.Hello) (*handshake.Hello, error) {
-	if b, size := helloBound(in); b != "" {
-		h.log.Warn("refused a Hello over a bound", "peer", peerOf(ctx), "bound", b, "size", size,
-			"bytes", proto.Size(in), "majors", len(in.GetMajors()), "diagnostics", len(in.GetDiagnostics()))
+// hello is the handler of the call of the handshake. It decodes the request as
+// emptypb.Empty, whose unknown fields keep the bytes as the kernel sent them, so that
+// Hello measures the bounds of ADR-041 decision 19 on what was received, and calls Hello
+// through the interceptor of the host.
+func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
+	in := new(emptypb.Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	return ic(ctx, []byte(in.ProtoReflect().GetUnknown()), &grpc.UnaryServerInfo{Server: h, FullMethod: handshake.Handshake_Hello_FullMethodName},
+		func(ctx context.Context, raw any) (any, error) { return h.Hello(ctx, raw.([]byte)) })
+}
+
+// Hello answers the call of the handshake, whose request is raw, the kernel's Hello as
+// received (ADR-041 decisions 2, 3 and 19). It checks the bounds on raw before it decodes
+// it, refuses a Hello of another kind than KERNEL, logs an accepted one with its values
+// quoted, and with no common major logs both lists. The answer carries the majors of this
+// module, kind PLUGIN and the diagnostics. Bytes that do not decode are INTERNAL, as the
+// transport answers a request that its codec cannot decode.
+func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) {
+	if b, size := remote.HelloBound(raw); b != "" {
+		h.log.Warn("refused a Hello over a bound", "peer", peerOf(ctx), "bound", b, "size", size, "bytes", len(raw))
 		return nil, refusal(ctx, bound("a Hello over the bound of %s", b))
+	}
+	in := new(handshake.Hello)
+	if err := proto.Unmarshal(raw, in); err != nil {
+		return nil, status.Error(codes.Internal, "a Hello that does not decode: "+err.Error())
 	}
 	if in.GetKind() != handshake.Kind_KERNEL {
 		h.log.Warn("refused a Hello of another kind than KERNEL", "peer", peerOf(ctx), "kind", in.GetKind().String())

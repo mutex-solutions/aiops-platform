@@ -32,7 +32,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
-	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 )
 
@@ -274,7 +273,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 		opts = append(opts, grpc.Creds(creds))
 	}
 	s := grpc.NewServer(opts...)
-	handshake.RegisterHandshakeServer(s, h)
+	s.RegisterService(h.helloService(), h)
 	remotev0.RegisterRemoteServer(s, h)
 	for _, a := range h.adapters {
 		a.Serve(s, h.target)

@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -33,14 +32,6 @@ func unixHost(t testing.TB, h *host) (*started, *grpc.ClientConn) {
 // trailer of the call.
 func refusedWith(err error, md metadata.MD, code codes.Code, reason string) bool {
 	return status.Code(err) == code && slices.Equal(md.Get(remote.MetadataReason), []string{reason})
-}
-
-// helloMarks are the cases of TestHello that fail until the bounds of a Hello are
-// measured on the bytes as received.
-var helloMarks = expectfail.Set{
-	"over 4096 bytes as received":        "the bound on the bytes of a Hello is measured on the decoded message encoded again, where a kind sent 2100 times is one",
-	"over 8 diagnostics as received":     "the entries of diagnostics are counted on the decoded map, where entries of one key are one",
-	"a value over 256 bytes as received": "the values of diagnostics are measured on the decoded map, which keeps the last entry of a key alone",
 }
 
 // The Hello exchange of ADR-041 decisions 2, 3 and 19 from the plugin's side: the answer
@@ -148,17 +139,15 @@ func TestHello(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			helloMarks.Run(t, tc.name, func(t testing.TB) {
-				s, cc := unixHost(t, &host{})
-				var md metadata.MD
-				if _, err := hello(t, cc, tc.hello(), grpc.Trailer(&md)); !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) {
-					t.Errorf("a Hello %s: %v, %v, want bound", tc.name, err, md)
-				}
-				log := s.log.String()
-				if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
-					t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
-				}
-			})
+			s, cc := unixHost(t, &host{})
+			var md metadata.MD
+			if _, err := hello(t, cc, tc.hello(), grpc.Trailer(&md)); !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) {
+				t.Errorf("a Hello %s: %v, %v, want bound", tc.name, err, md)
+			}
+			log := s.log.String()
+			if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
+				t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
+			}
 		})
 	}
 	t.Run("no common major", func(t *testing.T) {
