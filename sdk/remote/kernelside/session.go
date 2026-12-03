@@ -79,7 +79,8 @@ func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) (<-chan
 // recv reads the frames of the plugin until the stream ends, and ends the session for
 // the reason that refused reads from the end of the stream: a stream that the plugin ends
 // with OK, or that no reason that the kernel side knows, no bound and no refusal of the
-// transport ends, is a lost session (decisions 10, 18, 19 and 61).
+// transport ends, is a lost session, or a closed one once Deactivate has begun, since it
+// ends with a Deactivate (decisions 10, 18, 19 and 61).
 func (c *Conn) recv() {
 	defer close(c.recvDone)
 	framed := false
@@ -91,7 +92,13 @@ func (c *Conn) recv() {
 				why = refused(status.Convert(err), c.stream.Trailer(), framed)
 			}
 			if e := (*remote.Error)(nil); !errors.Is(why, ErrNoSession) && !(errors.As(why, &e) && e.Reason != "") {
-				why = fmt.Errorf("%w: %w", ErrLost, err)
+				c.mu.Lock()
+				end := ErrLost
+				if c.closing {
+					end = ErrClosed
+				}
+				c.mu.Unlock()
+				why = fmt.Errorf("%w: %w", end, err)
 			}
 			c.end(why, nil, time.Time{})
 			return
@@ -441,7 +448,10 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 // connection whether or not the answer came (decisions 16 and 17). No answer, or a
 // Deactivate not sent by that bound, is an error that matches context.DeadlineExceeded. A
 // refusal, a bound or a broken rule that ended the session, before it or while it waits,
-// is returned in its place (decision 18).
+// is returned in its place (decision 18): a send of Deactivate that finds the stream
+// ended waits within that bound, as for the answer, for the reader to read why it ended.
+// A stream that ends with no refusal once Deactivate has begun ends the session as
+// closed, not lost, since the session ends with a Deactivate.
 // Deactivate is sent only while the activation is ACTIVE on the wire, from an Activate
 // that was sent (decision 9): on a session on which no Activate was sent it sends none,
 // waits for no Deactivated, and ends the session at once with its Bye (the owner answers
@@ -454,22 +464,29 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 	by := time.Now().Add(wait)
 	c.mu.Lock()
 	active := c.active
-	c.active = false
+	c.active, c.closing = false, true
 	c.mu.Unlock()
 	var err error
-	if !active {
-		// No activation waits for a Deactivate, so no Deactivated can come.
-	} else if answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by, false); errors.Is(sent, context.DeadlineExceeded) {
-		err = fmt.Errorf("kernelside: Deactivate not sent within %v: %w", wait, sent)
-	} else if sent == nil {
+	// With no activation ACTIVE on the wire no Deactivate is sent: no Deactivated can come.
+	if active {
+		answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by, false)
 		t := time.NewTimer(time.Until(by))
-		select {
-		case <-answer:
-		case <-c.claimed:
-		case <-t.C:
-			err = fmt.Errorf("kernelside: no Deactivated within %v: %w", wait, context.DeadlineExceeded)
+		defer t.Stop()
+		switch {
+		case errors.Is(sent, context.DeadlineExceeded):
+			err = fmt.Errorf("kernelside: Deactivate not sent within %v: %w", wait, sent)
+		case errors.Is(sent, ErrClosed): // the session has ended already
+		default:
+			// The answer, or the end of the session, within the bound. A send that failed
+			// found the stream ended, so the step waits for the reader to end the session
+			// for the status of that end, as failed does.
+			select {
+			case <-answer:
+			case <-c.claimed:
+			case <-t.C:
+				err = fmt.Errorf("kernelside: no Deactivated within %v: %w", wait, context.DeadlineExceeded)
+			}
 		}
-		t.Stop()
 	}
 	c.stop(ErrClosed, &remote.Status{Code: codes.OK, Message: "deactivated"}, by)
 	return c.broke(err)

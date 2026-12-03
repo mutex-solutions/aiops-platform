@@ -39,7 +39,8 @@ var (
 	// or that the kernel ended after an UpdateConfig was refused or not answered: the
 	// proxy dials again (ADR-041 decisions 16 and 18).
 	ErrLost = errors.New("kernelside: the session was lost")
-	// ErrClosed is a session that Deactivate or Close ended.
+	// ErrClosed is a session that Deactivate or Close ended, or whose stream ended with no
+	// refusal once Deactivate had begun (decision 18).
 	ErrClosed = errors.New("kernelside: the session is closed")
 	// ErrNoSession is a dial that got no session: a Hello or a Session that the transport
 	// refused with RESOURCE_EXHAUSTED and no reason, or with a reason that the kernel side
@@ -124,6 +125,7 @@ type Conn struct {
 	held     map[uint64]struct{} // the effect ids that the activation holds
 	asked    map[uint64]asked    // the requests that wait for their answers, by id
 	inflight int                 // callbacks
+	closing  bool                // Deactivate has begun: a stream that ends from then on is closed, not lost
 	ending   bool
 	err      error
 

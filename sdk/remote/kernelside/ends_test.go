@@ -27,15 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// endsMarks are the cases of TestEnds that fail until Deactivate and the reader of the
-// session agree on why a session that Deactivate ends has ended.
-var endsMarks = expectfail.Set{
-	"a stream that the plugin ends after Deactivate":         "the reader ends a session whose stream ends after Deactivate as lost",
-	"a refusal that ends the stream before Deactivate sends": "Deactivate ends the session as closed after a send that found the stream ended, before the reader reads why",
-}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -1118,7 +1110,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
