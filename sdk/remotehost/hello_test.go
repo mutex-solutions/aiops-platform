@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -34,11 +35,21 @@ func refusedWith(err error, md metadata.MD, code codes.Code, reason string) bool
 	return status.Code(err) == code && slices.Equal(md.Get(remote.MetadataReason), []string{reason})
 }
 
+// helloMarks are the cases of TestHello that fail until the bounds of a Hello are
+// measured on the bytes as received.
+var helloMarks = expectfail.Set{
+	"over 4096 bytes as received":        "the bound on the bytes of a Hello is measured on the decoded message encoded again, where a kind sent 2100 times is one",
+	"over 8 diagnostics as received":     "the entries of diagnostics are counted on the decoded map, where entries of one key are one",
+	"a value over 256 bytes as received": "the values of diagnostics are measured on the decoded map, which keeps the last entry of a key alone",
+}
+
 // The Hello exchange of ADR-041 decisions 2, 3 and 19 from the plugin's side: the answer
 // carries the majors of the module, kind PLUGIN and the diagnostics sdk, sdkVersion and
 // release, the last empty from a plugin. A Hello of the wrong kind is answered protocol,
 // and one over a bound bound, with the peer, the bound and the sizes in the log and
-// nothing of its content. An accepted Hello is logged with its majors and diagnostics,
+// nothing of its content; each bound is measured on the Hello as received, where a field
+// that the decoder keeps once counts each time it was sent (the bounds as encoded). An
+// accepted Hello is logged with its majors and diagnostics,
 // each value quoted with its control characters escaped. With no common major the host
 // logs both lists. The kernel opens no session before the Hello answer, and one opened
 // before it is refused protocol (ADR-041 decision 37: Hello of the wrong kind, a call of a major
@@ -111,17 +122,43 @@ func TestHello(t *testing.T) {
 			in.Diagnostics["release"] = content + strings.Repeat("v", 257-len(content))
 			return in
 		}},
+		{"over 4096 bytes as received", "4096 bytes", "", func() *handshake.Hello {
+			// A field that the decoder keeps once counts each time it was sent.
+			in := kernelHello(0)
+			var b []byte
+			for range 2100 {
+				b = protowire.AppendVarint(protowire.AppendTag(b, 2, protowire.VarintType), uint64(handshake.Kind_KERNEL))
+			}
+			in.ProtoReflect().SetUnknown(b)
+			return in
+		}},
+		{"over 8 diagnostics as received", "8 diagnostics", "9", func() *handshake.Hello {
+			in := kernelHello(0)
+			var b []byte
+			for range 6 {
+				b = append(b, diagnostic("sdk", content)...)
+			}
+			in.ProtoReflect().SetUnknown(b)
+			return in
+		}},
+		{"a value over 256 bytes as received", "a value of 256 bytes", "257", func() *handshake.Hello {
+			in := kernelHello(0)
+			in.ProtoReflect().SetUnknown(append(diagnostic("release", content+strings.Repeat("v", 257-len(content))), diagnostic("release", "v0.3.0")...))
+			return in
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, cc := unixHost(t, &host{})
-			var md metadata.MD
-			if _, err := hello(t, cc, tc.hello(), grpc.Trailer(&md)); !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) {
-				t.Errorf("a Hello %s: %v, %v, want bound", tc.name, err, md)
-			}
-			log := s.log.String()
-			if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
-				t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
-			}
+			helloMarks.Run(t, tc.name, func(t testing.TB) {
+				s, cc := unixHost(t, &host{})
+				var md metadata.MD
+				if _, err := hello(t, cc, tc.hello(), grpc.Trailer(&md)); !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) {
+					t.Errorf("a Hello %s: %v, %v, want bound", tc.name, err, md)
+				}
+				log := s.log.String()
+				if count(log, "refused a Hello", "bound="+fmt.Sprintf("%q", tc.bound), "size="+tc.size) != 1 || strings.Contains(log, content) {
+					t.Errorf("the log of a Hello %s does not hold the bound and the sizes, or holds its content:\n%s", tc.name, log)
+				}
+			})
 		})
 	}
 	t.Run("no common major", func(t *testing.T) {
@@ -184,4 +221,11 @@ func TestFrameOverTheBound(t *testing.T) {
 	if _, err = st.Recv(); status.Code(err) != codes.ResourceExhausted {
 		t.Errorf("a frame over 4 MiB: %v, want RESOURCE_EXHAUSTED", err)
 	}
+}
+
+// diagnostic is an entry of Hello.diagnostics as encoded, field 3 of the message.
+func diagnostic(key, value string) []byte {
+	e := protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), key)
+	e = protowire.AppendString(protowire.AppendTag(e, 2, protowire.BytesType), value)
+	return protowire.AppendBytes(protowire.AppendTag(nil, 3, protowire.BytesType), e)
 }

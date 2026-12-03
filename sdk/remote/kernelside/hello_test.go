@@ -23,6 +23,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // helloBytes is a codec of the plugin's server that writes the answer to Hello as the
@@ -46,6 +47,12 @@ func (helloBytes) Name() string { return "proto" }
 func stalls(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
+}
+
+// helloMarks are the cases of TestHello that fail until the bounds of the Hello of the
+// plugin are measured on the bytes as received.
+var helloMarks = expectfail.Set{
+	"a Hello over a bound as received": "the bounds of the majors and of the diagnostics of the Hello of the plugin are measured on the decoded message, where an entry of one key sent again is one",
 }
 
 // The Hello exchange of ADR-041 decisions 2, 3, 16 and 19, which opens each connection,
@@ -249,6 +256,53 @@ func TestHello(t *testing.T) {
 				}
 			}
 		}},
+		// The bounds are measured on the Hello as received: a field that the decoder keeps
+		// once, as a repeated kind or a repeated key of diagnostics, counts each time it
+		// was sent (decision 19, "4,096 bytes as encoded").
+		{"a Hello over a bound as received", func(t testing.TB) {
+			entry := func(k, v string) []byte {
+				e := protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), k)
+				e = protowire.AppendString(protowire.AppendTag(e, 2, protowire.BytesType), v)
+				return protowire.AppendBytes(protowire.AppendTag(nil, 3, protowire.BytesType), e)
+			}
+			for _, tc := range []struct {
+				bound string
+				extra func() []byte
+			}{
+				{"4096 bytes", func() (b []byte) {
+					for range 2100 {
+						b = protowire.AppendVarint(protowire.AppendTag(b, 2, protowire.VarintType), uint64(handshake.Kind_PLUGIN))
+					}
+					return b
+				}},
+				{"8 diagnostics", func() (b []byte) {
+					for range 8 {
+						b = append(b, entry("sdk", "zebra")...)
+					}
+					return b
+				}},
+				{"a value of 256 bytes", func() []byte {
+					return append(entry("sdk", strings.Repeat("zebra", 52)), entry("sdk", answer().Diagnostics["sdk"])...)
+				}},
+			} {
+				log, l := newLog()
+				var sessions atomic.Int32
+				c := over(t, &plugin{
+					hello: func(context.Context, *handshake.Hello) (*handshake.Hello, error) {
+						h := answer()
+						h.ProtoReflect().SetUnknown(tc.extra())
+						return h, nil
+					},
+					session: func(session) error { sessions.Add(1); return nil }}, Timings{})
+				err := c.Handshake(timeout(t, 5*time.Second), row(log))
+				if !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || !closed(c) || sessions.Load() != 0 {
+					t.Errorf("a Hello over %s as received: %v, the connection closed: %v, sessions: %d; want bound, closed, none", tc.bound, err, closed(c), sessions.Load())
+				}
+				if s := l.String(); !strings.Contains(s, tc.bound) || !strings.Contains(s, "size=") || strings.Contains(s, "zebra") {
+					t.Errorf("the log of a Hello over %s as received, want the bound and the size and nothing of the content:\n%s", tc.bound, s)
+				}
+			}
+		}},
 		// An accepted Hello is logged with its majors and its diagnostics, each value
 		// quoted with its control characters escaped (decision 19).
 		{"an accepted Hello is logged escaped", func(t testing.TB) {
@@ -311,6 +365,6 @@ func TestHello(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { helloMarks.Run(t, tc.name, tc.run) })
 	}
 }
