@@ -61,7 +61,7 @@ func (c *Conn) open(ctx context.Context, major uint32, hello *peer.Peer) (<-chan
 	c.mu.Unlock()
 	go c.recv()
 	by, _ := ctx.Deadline()
-	identify, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}}, "Identify", by, false)
+	identify, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: c.id(), Features: c.p.Features}}}, "Identify", by, errBound, false)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		// The plugin ended the stream, which Send reads as io.EOF, or the reader has
 		// already ended the session for the status that Recv read: either way that
@@ -153,7 +153,7 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 
 // answer sends the Result of the frame f, measured where f is a Callback (request).
 func (c *Conn) answer(f *remotev0.PluginFrame, payload []byte, st remote.Status) {
-	c.request(&remotev0.KernelFrame{Re: f.Id, Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: wire(st), Payload: payload}}}, "", time.Time{}, f.GetCallback() != nil)
+	c.request(&remotev0.KernelFrame{Re: f.Id, Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: wire(st), Payload: payload}}}, "", time.Time{}, nil, f.GetCallback() != nil)
 }
 
 // mine says whether id is the activation of the session and that activation is ACTIVE on
@@ -392,7 +392,7 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 	by, _ := ctx.Deadline()
 	missed := remote.Status{Code: codes.DeadlineExceeded, Message: "no Activated within the load deadline"}
 	var st remote.Status
-	answer, err := c.request(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}, "Activated", by, false)
+	answer, err := c.request(&remotev0.KernelFrame{Re: re, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: c.id(), Generation: generation, Config: config}}}, "Activated", by, missed.Err(), false)
 	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return c.failed(ctx, err, by)
@@ -431,7 +431,7 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 	by, _ := ctx.Deadline()
 	missed := remote.Status{Code: codes.DeadlineExceeded, Message: fmt.Sprintf("no ConfigUpdated within %v", c.t.UpdateConfig)}
 	var st remote.Status
-	answer, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}, "ConfigUpdated", by, false)
+	answer, err := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: c.id(), Config: config}}}, "ConfigUpdated", by, fmt.Errorf("%w: %v", ErrLost, missed.Err()), false)
 	if err != nil {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return c.failed(ctx, err, by)
@@ -484,7 +484,7 @@ func (c *Conn) Deactivate(ctx context.Context) error {
 	var err error
 	// With no activation ACTIVE on the wire no Deactivate is sent: no Deactivated can come.
 	if active {
-		answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by, false)
+		answer, sent := c.request(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: c.id()}}}, "Deactivated", by, ErrClosed, false)
 		t := time.NewTimer(time.Until(by))
 		defer t.Stop()
 		switch {

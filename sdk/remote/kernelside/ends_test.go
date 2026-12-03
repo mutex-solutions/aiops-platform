@@ -28,14 +28,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// endsMarks are the cases of TestEnds that fail until the cut of a frame at the deadline
-// of its step leaves the end of the session to that step.
-var endsMarks = expectfail.Set{
-	"a deadline that passes as the frame of its step is sent": "the cut at the deadline of a step cancels the stream before the step ends the session, and the reader takes that end for a lost session",
-}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -1350,7 +1343,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 

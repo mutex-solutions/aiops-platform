@@ -49,6 +49,9 @@ var (
 	// connection than its Hello. The proxy dials again, and it counts no loss (ADR-041
 	// decisions 2, 5, 61 and 65).
 	ErrNoSession = errors.New("kernelside: the dial got no session")
+
+	// errBound is a handshake that passed its bound (decision 16).
+	errBound = fmt.Errorf("kernelside: the handshake passed its bound: %w", context.DeadlineExceeded)
 )
 
 // Peer is what the caller of the kernel side chose before the dial, from the row that the
@@ -214,7 +217,7 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	case ctx.Err() != nil:
 		err, bye = fmt.Errorf("kernelside: the handshake: %w", ctx.Err()), nil
 	case hctx.Err() != nil:
-		err = fmt.Errorf("kernelside: the handshake passed its bound: %w", context.DeadlineExceeded)
+		err = errBound
 		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
 	}
 	c.stop(err, bye, limit)
@@ -628,15 +631,19 @@ func (c *Conn) finish(re uint64, bye *remote.Status, by time.Time) {
 // context.DeadlineExceeded. No frame follows Bye, and none is sent once the stream's
 // context has ended.
 func (c *Conn) send(f *remotev0.KernelFrame, by time.Time) error {
-	_, err := c.request(f, "", by, false)
+	_, err := c.request(f, "", by, nil, false)
 	return err
 }
 
 // request is send for f, a request whose answer is a frame of the kind that kind names,
 // and returns the channel that gets that answer: the frame of that kind whose re is the
-// id of f (decision 8). The request waits from before f is sent. fit marks f as the
-// Result that answers a Callback, which request measures.
-func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, fit bool) (<-chan *remotev0.PluginFrame, error) {
+// id of f (decision 8). The request waits from before f is sent. missed, unless it is nil,
+// is why the session ends where by cuts f: the cut marks the session as ending for it
+// before it cancels the stream, so that the reader does not take that end for a lost
+// session before the step that sends f ends it (reading 1 of the addition of 2026-12-01
+// under decision 35; decisions 16 and 18). fit marks f as the Result that answers a
+// Callback, which request measures.
+func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, missed error, fit bool) (<-chan *remotev0.PluginFrame, error) {
 	if !c.lock(by) {
 		return nil, fmt.Errorf("kernelside: a frame not sent by its deadline, which the send of another frame held: %w", context.DeadlineExceeded)
 	}
@@ -677,13 +684,24 @@ func (c *Conn) request(f *remotev0.KernelFrame, kind string, by time.Time, fit b
 	}
 	// A plugin that reads nothing for Timings.Pong is gone, as one whose Pong does not
 	// come is, and no frame is sent past the deadline of the step that sends it (decisions
-	// 16 and 17): either cancels the stream, which ends the session.
+	// 16 and 17): either cancels the stream, which ends the session. The cut at the
+	// deadline of the step ends it for missed, and the cut at Timings.Pong as lost.
 	wait, own := c.t.Pong, false
 	if left := time.Until(by); !by.IsZero() && left < wait {
 		wait, own = left, true
 	}
 	var cut atomic.Bool
-	t := time.AfterFunc(wait, func() { cut.Store(true); cancel() })
+	t := time.AfterFunc(wait, func() {
+		cut.Store(true)
+		re, ending := uint64(0), false
+		if own && missed != nil {
+			re, ending = c.claim(missed)
+		}
+		cancel()
+		if ending { // no Bye: the stream has ended
+			c.finish(re, nil, by)
+		}
+	})
 	defer t.Stop()
 	err := stream.Send(f)
 	if err != nil && own && cut.Load() {
