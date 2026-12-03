@@ -17,9 +17,16 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
+
+// sessionMarks are the cases of TestSession that fail until Activate refuses a context
+// with no deadline.
+var sessionMarks = expectfail.Set{
+	"an Activate whose context has no deadline": "Activate with a context that has no deadline waits for Activated with no bound",
+}
 
 // register is a Register of a contribution of the activation id, with effect.
 func register(id *remotev0.ActivationId, effect uint64) *remotev0.PluginFrame {
@@ -283,6 +290,35 @@ func TestSession(t *testing.T) {
 			err := c.Activate(timeout(t, 5*time.Second), "g\xff1", []byte(`{}`))
 			if err == nil || !strings.Contains(err.Error(), "aiops.remote.v0.Activate.generation") || !strings.Contains(err.Error(), "not valid UTF-8") || ended(c, 200*time.Millisecond) {
 				t.Errorf("an Activate whose generation is not valid UTF-8: %v, the session %v; want a refusal that names the field and the session kept", err, c.Err())
+			}
+			if err := c.Deactivate(timeout(t, 5*time.Second)); err != nil || !closed(c) {
+				t.Errorf("a Deactivate after it: %v, closed: %v; want nil and closed", err, closed(c))
+			}
+			if got := all(frames); len(got) != 1 || got[0].GetBye().GetStatus().GetMessage() != "deactivated" {
+				t.Errorf("the frames of the kernel after Open: %v, want the Bye of the Deactivate alone", got)
+			}
+		}},
+		// The activation has the load deadline (decision 16), which a context with no
+		// deadline does not carry: such an Activate is refused before the send with
+		// ErrNoDeadline, as a call is. No Activate is sent, the activation is not ACTIVE on
+		// the wire, and the session stays, so a Deactivate after it sends the Bye alone.
+		{"an Activate whose context has no deadline", func(t testing.TB) {
+			frames := make(chan *remotev0.KernelFrame, 8)
+			c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, frames) })}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.Activate(context.Background(), "g1", []byte(`{}`)) }()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(2 * time.Second):
+				c.Close()
+				t.Fatalf("an Activate whose context has no deadline has not returned after 2s: %v", <-done)
+			}
+			if !errors.Is(err, ErrNoDeadline) || ended(c, 200*time.Millisecond) {
+				t.Errorf("an Activate whose context has no deadline: %v, the session %v; want ErrNoDeadline and the session kept", err, c.Err())
 			}
 			if err := c.Deactivate(timeout(t, 5*time.Second)); err != nil || !closed(c) {
 				t.Errorf("a Deactivate after it: %v, closed: %v; want nil and closed", err, closed(c))
@@ -947,6 +983,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { sessionMarks.Run(t, tc.name, tc.run) })
 	}
 }
