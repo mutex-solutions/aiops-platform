@@ -2,6 +2,7 @@ package remotehost
 
 import (
 	"crypto/x509"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,16 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// listenMarks are the cases of TestListenRefusals that fail until listen names what is
+// wrong with a socket path under a file and with a kernel.pem that holds no certificate.
+var listenMarks = expectfail.Set{
+	"a socket path under a file":             "ownDir reports a socket directory that is a file as of mode 0700, not 0700, and not as no directory",
+	"a kernel.pem that holds no certificate": "tls checks the type of the PEM block of kernel.pem alone, so a block that holds no certificate passes the start",
+}
 
 // The listen forms of ADR-041 decision 23: sdk/remotehost listens in exactly two forms,
 // read from AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS, and every other
@@ -46,18 +56,34 @@ func TestListenRefusals(t *testing.T) {
 		{"a credential directory that lacks a file", func(t testing.TB) func(string) string {
 			return env("127.0.0.1:0", ids.directory(t, "kernel.pem"))
 		}, []string{"the credential directory", "lacks kernel.pem"}},
+		{"a socket path under a file", func(t testing.TB) func(string) string {
+			file := filepath.Join(socketDir(t), "f")
+			if err := os.WriteFile(file, nil, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return env(filepath.Join(file, "s.sock"), "")
+		}, []string{"the socket directory", "is not a directory"}},
+		{"a kernel.pem that holds no certificate", func(t testing.TB) func(string) string {
+			dir := ids.directory(t, "")
+			if err := os.WriteFile(filepath.Join(dir, "kernel.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not a certificate")}), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return env("127.0.0.1:0", dir)
+		}, []string{"the credential directory", "kernel.pem holds no certificate"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := &host{log: (&logs{}).logger()}
-			lis, _, err := h.listen(tc.env(t))
-			if lis != nil {
-				lis.Close()
-			}
-			for _, w := range tc.want {
-				if err == nil || !strings.Contains(err.Error(), w) {
-					t.Errorf("listen: %v, want an error that says %q", err, w)
+			listenMarks.Run(t, tc.name, func(t testing.TB) {
+				h := &host{log: (&logs{}).logger()}
+				lis, _, err := h.listen(tc.env(t))
+				if lis != nil {
+					lis.Close()
 				}
-			}
+				for _, w := range tc.want {
+					if err == nil || !strings.Contains(err.Error(), w) {
+						t.Errorf("listen: %v, want an error that says %q", err, w)
+					}
+				}
+			})
 		})
 	}
 }
