@@ -13,7 +13,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -155,45 +154,39 @@ func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
 // lists the registry in registers alone. The row has the edge to the provider of the
 // registry and is among its dependants, so a restart of the provider restarts it; a want
 // of the registry in uses is no want; and a required row whose registry has no provider
-// is refused. The manifest that repeats the registry in uses as a need is a guard.
+// is refused. A Go manifest repeats the registry in uses as a need.
 func TestARemoteRowNeedsEachRegistryThatItRegisters(t *testing.T) {
-	marks := expectfail.Set{
-		"registers alone":      "boot's entry of a locked remote plugin takes its needs and wants from uses alone",
-		"registers and a want": "boot's entry of a locked remote plugin takes its needs and wants from uses alone",
-	}
 	for name, set := range map[string][]string{
 		"registers alone":           {"registers: [{key: toy.reg, major: 0}]"},
 		"registers and a want":      {"registers: [{key: toy.reg, major: 0}]", "uses: [{key: toy.reg, major: 0, as: want}]"},
 		"registers and uses repeat": {"registers: [{key: toy.reg, major: 0}]", "uses: [{key: toy.reg, major: 0, as: need}]"},
 	} {
-		marks.Run(t, name, func(t testing.TB) {
-			for _, provided := range []bool{true, false} {
-				fx := newRemoteFix(remoteText("acme/echo", append(set, `requires: {remoteProtocol: [0], definitions: {toy: ["0.1"]}}`)...))
-				fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
-					strings.TrimPrefix(fx.digest, "sha256:"), `{"toy": {"version": "0.1", "suite": 1, "halves": ["obligations"]}}`, ""))
-				fx.dist.definitions = strings.Replace(fx.dist.definitions, "toy.store: {", "toy.reg: {provider: open, consumer: open}, toy.store: {", 1)
-				fx.dist.add(manifestText("o/reg", "provides: [{key: toy.reg, major: 0}]", `requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1", "suite": 1}}`)
-				fx.patch += "- {id: echo:e1, required: true}\n"
-				if provided {
-					fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov", "id: reg, plugin: o/reg"))
-				}
-				a, in := fx.admit(t)
-				e := in.Mods["acme/echo"]
-				if n := len(slices.DeleteFunc(slices.Clone(e.Needs), func(k string) bool { return k != "toy.reg" })); n != 1 || slices.Contains(e.Wants, "toy.reg") {
-					t.Errorf("%s: the entry needs %v and wants %v; want toy.reg needed once and not wanted", name, e.Needs, e.Wants)
-				}
-				noProvider := slices.ContainsFunc(a.Errors, func(e StaticError) bool {
-					return strings.Contains(e.Msg, `row "echo:e1" needs key "toy.reg", which has no provider in the root realm`)
-				})
-				edge := Edge{From: "echo:e1", To: "reg", Key: "toy.reg"}
-				if provided && (!slices.Contains(a.Graph.Edges, edge) || !slices.Contains(a.Graph.Dependants("reg"), "echo:e1") || noProvider) {
-					t.Errorf("%s: the graph has no edge %+v, or the row is not among the dependants %v of the provider: %v", name, edge, a.Graph.Dependants("reg"), a.Errors)
-				}
-				if !provided && !noProvider {
-					t.Errorf("%s: a required row whose registry has no provider is not refused: %v", name, a.Errors)
-				}
+		for _, provided := range []bool{true, false} {
+			fx := newRemoteFix(remoteText("acme/echo", append(set, `requires: {remoteProtocol: [0], definitions: {toy: ["0.1"]}}`)...))
+			fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
+				strings.TrimPrefix(fx.digest, "sha256:"), `{"toy": {"version": "0.1", "suite": 1, "halves": ["obligations"]}}`, ""))
+			fx.dist.definitions = strings.Replace(fx.dist.definitions, "toy.store: {", "toy.reg: {provider: open, consumer: open}, toy.store: {", 1)
+			fx.dist.add(manifestText("o/reg", "provides: [{key: toy.reg, major: 0}]", `requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1", "suite": 1}}`)
+			fx.patch += "- {id: echo:e1, required: true}\n"
+			if provided {
+				fx.home["bundles/b/bundle.yaml"].Data = []byte(rows("id: plain, plugin: o/plain", "id: prov, plugin: o/prov", "id: reg, plugin: o/reg"))
 			}
-		})
+			a, in := fx.admit(t)
+			e := in.Mods["acme/echo"]
+			if n := len(slices.DeleteFunc(slices.Clone(e.Needs), func(k string) bool { return k != "toy.reg" })); n != 1 || slices.Contains(e.Wants, "toy.reg") {
+				t.Errorf("%s: the entry needs %v and wants %v; want toy.reg needed once and not wanted", name, e.Needs, e.Wants)
+			}
+			noProvider := slices.ContainsFunc(a.Errors, func(e StaticError) bool {
+				return strings.Contains(e.Msg, `row "echo:e1" needs key "toy.reg", which has no provider in the root realm`)
+			})
+			edge := Edge{From: "echo:e1", To: "reg", Key: "toy.reg"}
+			if provided && (!slices.Contains(a.Graph.Edges, edge) || !slices.Contains(a.Graph.Dependants("reg"), "echo:e1") || noProvider) {
+				t.Errorf("%s: the graph has no edge %+v, or the row is not among the dependants %v of the provider: %v", name, edge, a.Graph.Dependants("reg"), a.Errors)
+			}
+			if !provided && !noProvider {
+				t.Errorf("%s: a required row whose registry has no provider is not refused: %v", name, a.Errors)
+			}
+		}
 	}
 }
 

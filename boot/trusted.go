@@ -257,13 +257,28 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 		for id, a := range in.Artifacts {
 			man, err := remoteCode(id, a)
 			if _, held := mods[id]; err == nil && !held {
-				e := man.Entry()
-				e.Runs = RemoteID
-				in.Mods[id] = d.place(ModuleTable{id: e})[id]
+				in.Mods[id] = d.place(ModuleTable{id: remoteEntry(man)})[id]
 			}
 		}
 	}
 	return in, lines
+}
+
+// remoteEntry is the entry of the locked remote plugin that man declares: its own
+// (Manifest.Entry), with Runs set, and a need of each registry of registers, whether uses
+// repeats it or not, as the value of plugin.FromManifest needs it (ADR-048 decision 46).
+// So the static graph reads the needs of that value (ADR-063 decision 10), and a uses
+// entry that registers lists is no want, as that value ignores it.
+func remoteEntry(man Manifest) ModuleEntry {
+	e := man.Entry()
+	e.Runs = RemoteID
+	for _, r := range man.Registers {
+		e.Wants = slices.DeleteFunc(e.Wants, func(k string) bool { return k == r.Key })
+		if !slices.Contains(e.Needs, r.Key) {
+			e.Needs = append(e.Needs, r.Key)
+		}
+	}
+	return e
 }
 
 // remoteCode returns the manifest that install kept of the remote code that
