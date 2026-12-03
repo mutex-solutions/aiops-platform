@@ -238,20 +238,22 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 // for a directory that names a major (v0), after its parent and the major, as remotev0;
 // and for the proto of a definition, sdk/def/<name>/v<N>/<name>.proto, the package
 // sdk/remote/def/<name>/v<N>, named <name> (ADR-063 decision 44; ADR-041 decision 35,
-// addition of 2026-11-30).
+// addition of 2026-11-30). A package named main is refused: it is a program, which does
+// not build without a func main and which no package imports.
 func goPackage(f string) (string, string, error) {
 	dir := filepath.ToSlash(filepath.Dir(f))
+	imp, name := mp+"/"+dir, filepath.Base(dir)
 	if seg := strings.Split(dir, "/"); len(seg) == 4 && seg[0] == "sdk" && seg[1] == "def" && major(seg[3]) && filepath.Base(f) == seg[2]+".proto" {
-		return mp + "/sdk/remote/def/" + seg[2] + "/" + seg[3], seg[2], nil
-	}
-	if !strings.HasPrefix(dir, "sdk/remote/") {
+		imp, name = mp+"/sdk/remote/def/"+seg[2]+"/"+seg[3], seg[2]
+	} else if !strings.HasPrefix(dir, "sdk/remote/") {
 		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote and the proto of a definition, sdk/def/<name>/v<N>/<name>.proto (ADR-063 decision 44)", f)
-	}
-	name := filepath.Base(dir)
-	if major(name) {
+	} else if major(name) {
 		name = filepath.Base(filepath.Dir(dir)) + name
 	}
-	return mp + "/" + dir, name, nil
+	if name == "main" {
+		return "", "", fmt.Errorf("%s: its Go package would be named main, a program, which does not build without a func main and which no package imports", f)
+	}
+	return imp, name, nil
 }
 
 // major reports whether s names a major, v and digits.

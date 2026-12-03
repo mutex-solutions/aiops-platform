@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -352,17 +350,15 @@ func TestProtocArgs(t *testing.T) {
 	// package imports it, the main of a remote plugin among them. The definition name
 	// grammar admits main, and a directory of sdk/remote may be named so.
 	t.Run("a Go package named main", func(t *testing.T) {
-		expectfail.Run(t, "the generator gives the Go package of a .proto file the name main", func(t testing.TB) {
-			for _, f := range []string{"sdk/def/main/v0/main.proto", "sdk/remote/main/x.proto"} {
-				if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), f+": its Go package would be named main") {
-					t.Errorf("protocArgs for %s: %v", f, err)
-				}
-				set := glueSet(t)
-				set.File[0].Name = proto.String(f)
-				if _, err := glue(set); err == nil || !strings.Contains(err.Error(), f+": its Go package would be named main") {
-					t.Errorf("the glue of %s: %v", f, err)
-				}
+		for _, f := range []string{"sdk/def/main/v0/main.proto", "sdk/remote/main/x.proto"} {
+			if _, err := protocArgs([]string{"."}, []string{f}, "p", "o", "s"); err == nil || !strings.Contains(err.Error(), f+": its Go package would be named main") {
+				t.Errorf("protocArgs for %s: %v", f, err)
 			}
-		})
+			set := glueSet(t)
+			set.File[0].Name = proto.String(f)
+			if _, err := glue(set); err == nil || !strings.Contains(err.Error(), f+": its Go package would be named main") {
+				t.Errorf("the glue of %s: %v", f, err)
+			}
+		}
 	})
 }
