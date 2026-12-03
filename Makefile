@@ -224,12 +224,13 @@ check:
 	@# names, and to the proxy plugin with its internal package, whose directory no
 	@# accepted decision names yet: its line arrives with its first commit. The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
-	@# its subpackages skipped; the generated handshake; the messages of aiops.remote.v0;
-	@# and the generated Go of each contrib definition, in the loop of the toy definitions
-	@# below. Their generated files are listed apart.
+	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
+	@# a Go file anywhere else below it refused; the generated handshake; the messages of
+	@# aiops.remote.v0; and the generated Go of each contrib definition, in the loop over
+	@# sdk/remote/def/*/v* below. Their generated files are listed apart.
 	$(KC) lines internal/remotesuite 800 provisional
 	$(KC) lines sdk/remotehost 2000 provisional
-	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside def
+	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/kernelside 1500 provisional
@@ -284,13 +285,16 @@ check:
 	$(KC) coverage cover-loader.out $(MOD)/loader
 	@# ADR-060 decision 35 and ADR-063 decision 36: each toy definition package, at the cap
 	@# fixed at the S2a exit, and its fake and its suite, at their provisional caps of S2b;
-	@# and the generated Go of the definition in the module sdk/remote, at the provisional
-	@# cap of the note of 2026-11-30 (decision 44).
+	@# and the generated Go of each contrib definition in the module sdk/remote, every
+	@# sdk/remote/def/<name>/v<N> in the tree, at the provisional cap of the note of
+	@# 2026-11-30 (decision 44).
 	for d in echoers stampers; do \
 		$(KC) lines sdk/def/$$d/v0 100 fake conformance && \
 		$(KC) lines sdk/def/$$d/v0/fake 300 provisional && \
-		$(KC) lines sdk/def/$$d/v0/conformance 700 provisional && \
-		$(KC) lines sdk/remote/def/$$d/v0 100 provisional generated=*.pb.go generated=zz_*.go || exit 1; \
+		$(KC) lines sdk/def/$$d/v0/conformance 700 provisional || exit 1; \
+	done
+	for p in sdk/remote/def/*/v*; do \
+		$(KC) lines $$p 100 provisional generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 200

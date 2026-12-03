@@ -7,26 +7,60 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
-// commands returns the lines of a file as commands, with make's $$ read as $ and the key
-// of a step that runs one removed.
+// commands returns the commands that the check target of a Makefile, or the job test of
+// a workflow file (.yml), runs, one for each line, with make's $$ read as $, the prefixes
+// of a recipe line and the key of a step that runs one removed. A line that is a
+// comment, of make or of the shell, is no command, and neither is the text from an
+// unquoted # that starts a word, which the shell reads as a comment.
 func commands(t testing.TB, file string) []string {
 	t.Helper()
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
+	lines := strings.Split(string(b), "\n")
+	start, in := "check:", func(l string) bool { return strings.HasPrefix(l, "\t") }
+	if strings.HasSuffix(file, ".yml") {
+		// A job ends at the next key at the indent of a job.
+		start, in = "  test:", func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
+	}
+	i := slices.Index(lines, start)
+	if i < 0 {
+		t.Fatalf("%s holds no %q", file, start)
+	}
 	var out []string
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range lines[i+1:] {
+		if !in(l) {
+			break
+		}
+		l = strings.TrimLeft(strings.TrimSpace(l), "@-+")
 		l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: ")
-		if l = strings.TrimSpace(strings.ReplaceAll(l, "$$", "$")); l != "" {
+		if l = strings.TrimSpace(strings.ReplaceAll(uncomment(l), "$$", "$")); l != "" {
 			out = append(out, l)
 		}
 	}
 	return out
+}
+
+// uncomment returns l up to the # that starts a comment of the shell: one outside quotes,
+// at the start of l or after a blank.
+func uncomment(l string) string {
+	var quote rune
+	for i, r := range l {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == '#' && (i == 0 || l[i-1] == ' ' || l[i-1] == '\t'):
+			return l[:i]
+		}
+	}
+	return l
 }
 
 // capsOf returns the arguments of each `kernelcheck lines` call of cmds, sorted, with the
@@ -123,35 +157,33 @@ var added = []string{"internal/remotesuite", "sdk/def/sidecars/v0", "sdk/def/sid
 // "Keep the two in step"), and the directory of each is in the tree unless it is a
 // package of added.
 func TestLineCapsInStep(t *testing.T) {
-	expectfail.Run(t, "the Makefile and ci.yml skip the whole of sdk/remote/def in the root line of the module and cap the two toy adapters alone", func(t testing.TB) {
-		mk := capsOf(commands(t, "../../Makefile"), "$(KC)")
-		ci := capsOf(commands(t, "../../.github/workflows/ci.yml"), "go run ./tools/kernelcheck")
-		if !slices.Equal(mk, ci) {
-			t.Errorf("the line caps differ:\nMakefile: %q\nci.yml:   %q", mk, ci)
-		}
-		want := slices.Sorted(slices.Values(caps))
-		if !slices.Equal(mk, want) {
-			t.Errorf("the line caps are\n%q, want\n%q", mk, want)
-		}
-		for _, c := range mk {
-			for _, dir := range filepath.SplitList(strings.Fields(c)[0]) {
-				p := filepath.Join("../..", dir)
-				if strings.Contains(dir, "*") {
-					if m, _ := filepath.Glob(p); len(m) == 0 {
-						t.Errorf("the cap %q names a pattern that matches nothing in the tree", c)
-					}
-					continue
+	mk := capsOf(commands(t, "../../Makefile"), "$(KC)")
+	ci := capsOf(commands(t, "../../.github/workflows/ci.yml"), "go run ./tools/kernelcheck")
+	if !slices.Equal(mk, ci) {
+		t.Errorf("the line caps differ:\nMakefile: %q\nci.yml:   %q", mk, ci)
+	}
+	want := slices.Sorted(slices.Values(caps))
+	if !slices.Equal(mk, want) {
+		t.Errorf("the line caps are\n%q, want\n%q", mk, want)
+	}
+	for _, c := range mk {
+		for _, dir := range filepath.SplitList(strings.Fields(c)[0]) {
+			p := filepath.Join("../..", dir)
+			if strings.Contains(dir, "*") {
+				if m, _ := filepath.Glob(p); len(m) == 0 {
+					t.Errorf("the cap %q names a pattern that matches nothing in the tree", c)
 				}
-				_, err := os.Stat(p)
-				switch {
-				case err != nil && !slices.Contains(added, dir):
-					t.Errorf("the cap %q names a directory that is not in the tree: %v", c, err)
-				case err == nil && slices.Contains(added, dir):
-					t.Errorf("the cap %q names a package of added that is in the tree: it leaves the list", c)
-				}
+				continue
+			}
+			_, err := os.Stat(p)
+			switch {
+			case err != nil && !slices.Contains(added, dir):
+				t.Errorf("the cap %q names a directory that is not in the tree: %v", c, err)
+			case err == nil && slices.Contains(added, dir):
+				t.Errorf("the cap %q names a package of added that is in the tree: it leaves the list", c)
 			}
 		}
-	})
+	}
 }
 
 // The in-step tests read the commands that the check target of the Makefile and the test
@@ -163,18 +195,16 @@ func TestInStepReadsCommandsAlone(t *testing.T) {
 	write(t, d, "ci.yml", "jobs:\n  test:\n    steps:\n      - run: true # go run ./tools/kernelcheck seam .\n      - run: |\n"+
 		"          # go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional\n          go run ./tools/kernelcheck lines loader 1300\n"+
 		"  other:\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
-	expectfail.Run(t, "the in-step tests read every line of the two files, comments and other targets among them", func(t testing.TB) {
-		mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
-		if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
-			t.Errorf("the caps of the Makefile are %q", got)
+	mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
+	if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
+		t.Errorf("the caps of the Makefile are %q", got)
+	}
+	if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
+		t.Errorf("the caps of ci.yml are %q", got)
+	}
+	for _, c := range slices.Concat(mk, ci) {
+		if strings.HasSuffix(c, " seam .") {
+			t.Errorf("a fence that no step of the check runs: %q", c)
 		}
-		if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
-			t.Errorf("the caps of ci.yml are %q", got)
-		}
-		for _, c := range slices.Concat(mk, ci) {
-			if strings.HasSuffix(c, " seam .") {
-				t.Errorf("a fence that no step of the check runs: %q", c)
-			}
-		}
-	})
+	}
 }

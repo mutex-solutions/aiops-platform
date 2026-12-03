@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -282,24 +280,25 @@ func TestLines(t *testing.T) {
 // a pattern: a directory of the pattern is neither counted nor refused, and a Go file
 // anywhere else below the root is a second package.
 func TestLinesSubpackagePattern(t *testing.T) {
-	expectfail.Run(t, "kernelcheck lines names a subpackage by the name of a direct subdirectory alone", func(t testing.TB) {
-		for _, tc := range []struct {
-			name, file string
-			fail       bool
-		}{
-			{"a package of the pattern", "def/x/v0/x.go", false},
-			{"a file between the root and the pattern", "def/helper.go", true},
-			{"a package outside the pattern", "def/x/other/o.go", true},
-			{"a file of the pattern's name", "def/x/v0.go", true},
-		} {
-			d := t.TempDir()
-			write(t, d, "a.go", "package k\n")
-			write(t, d, tc.file, strings.Repeat("// x\n", 50))
-			if err := run([]string{"lines", d, "5", "def/*/v*"}); (err != nil) != tc.fail {
-				t.Errorf("%s: fail=%v, err=%v", tc.name, tc.fail, err)
-			}
+	for _, tc := range []struct {
+		name, file string
+		fail       bool
+	}{
+		{"a package of the pattern", "def/x/v0/x.go", false},
+		{"a file between the root and the pattern", "def/helper.go", true},
+		{"a package outside the pattern", "def/x/other/o.go", true},
+		{"a file of the pattern's name", "def/x/v0.go", true},
+	} {
+		d := t.TempDir()
+		write(t, d, "a.go", "package k\n")
+		write(t, d, tc.file, strings.Repeat("// x\n", 50))
+		if err := run([]string{"lines", d, "5", "def/*/v*"}); (err != nil) != tc.fail {
+			t.Errorf("%s: fail=%v, err=%v", tc.name, tc.fail, err)
 		}
-	})
+	}
+	if err := run([]string{"lines", t.TempDir(), "5", "def/[/v*"}); err == nil {
+		t.Error("a malformed pattern passes")
+	}
 }
 
 func TestCoverage(t *testing.T) {

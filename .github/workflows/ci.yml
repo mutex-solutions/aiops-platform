@@ -164,8 +164,10 @@ jobs:
         # decision 35 names, have 1,500 lines each; the line of the proxy plugin, 1,500
         # lines, arrives with its first commit. The note of 2026-11-30 at decision 36
         # gives the module sdk/remote its rows: the root package, its subpackages
-        # skipped, the generated handshake, the messages of aiops.remote.v0 and, in the
-        # step of the toy definitions, the generated Go of each contrib definition. A
+        # skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and a Go file
+        # anywhere else below it refused; the generated handshake, the messages of
+        # aiops.remote.v0 and, in the step of the toy definitions, the generated Go of
+        # each contrib definition, every sdk/remote/def/<name>/v<N> in the tree. A
         # generated file counts against no cap and is listed apart (decision 53), where
         # its line names it with generated=<pattern> as a file that a parity check
         # writes again, as the lines of the module sdk/remote do.
@@ -187,7 +189,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 150 provisional
           go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
           go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
-          go run ./tools/kernelcheck lines sdk/remote 400 provisional handshake v0 kernelside def
+          go run ./tools/kernelcheck lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 1500 provisional
@@ -276,14 +278,17 @@ jobs:
         # ADR-060 decision 35: each toy definition package, its fake and its suite are
         # packages of their own. ADR-063 decision 36: the package keeps the cap fixed at
         # the S2a exit, and the fake and the suite have their provisional caps of S2b;
-        # the generated Go of the definition in the module sdk/remote has the
-        # provisional cap of the note of 2026-11-30 (decision 44).
+        # the generated Go of each contrib definition in the module sdk/remote, every
+        # sdk/remote/def/<name>/v<N> in the tree, has the provisional cap of the note of
+        # 2026-11-30 (decision 44).
         run: |
           for d in echoers stampers; do
             go run ./tools/kernelcheck lines sdk/def/$d/v0 100 fake conformance
             go run ./tools/kernelcheck lines sdk/def/$d/v0/fake 300 provisional
             go run ./tools/kernelcheck lines sdk/def/$d/v0/conformance 700 provisional
-            go run ./tools/kernelcheck lines sdk/remote/def/$d/v0 100 provisional generated=*.pb.go generated=zz_*.go
+          done
+          for p in sdk/remote/def/*/v*; do
+            go run ./tools/kernelcheck lines $p 100 provisional generated=*.pb.go generated=zz_*.go
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap

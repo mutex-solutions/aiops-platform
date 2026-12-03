@@ -670,9 +670,12 @@ func checkVocab(dir, wordlist string) error {
 // printed as such: it stands until the budget is fixed at the exit of the step (ADR-059
 // decision 11; ADR-063 decision 36). Under a provisional cap a directory that is not in
 // the tree yet holds no line, so a package has its cap before its first commit.
-// Each of subs names a direct subdirectory that is a package of its own with a cap
-// of its own, as the fake and the suite of a definition are (ADR-060 decision 35):
-// it is neither counted nor refused. dirs may name more than one directory, a list of
+// Each of subs names a subdirectory that is a package of its own with a cap of its own,
+// as the fake and the suite of a definition are (ADR-060 decision 35): it is neither
+// counted nor refused. A sub is a pattern of path.Match over the slash path of a
+// directory below dir, so a direct subdirectory is named by its name and each
+// sdk/remote/def/<name>/v<N> by def/*/v* (ADR-063 decision 36, note of 2026-11-30); a Go
+// file anywhere else below dir is refused. dirs may name more than one directory, a list of
 // paths as PATH is, each held to one package, whose lines add up under the one cap.
 // A generated file counts against no cap: it is listed and summed apart (ADR-063
 // decision 53). It is a file that says it is generated (isGenerated) and whose base name
@@ -680,6 +683,11 @@ func checkVocab(dir, wordlist string) error {
 // parity check holds to their source. The words alone lift no cap: a file that says it
 // is generated and that no pattern names is counted, and the output says so.
 func checkLines(dirs string, limit int, provisional bool, generated []string, subs ...string) error {
+	for _, s := range subs {
+		if _, err := path.Match(s, ""); err != nil {
+			return fmt.Errorf("subpackage %s: %w", s, err)
+		}
+	}
 	var files []string
 	for _, dir := range filepath.SplitList(dirs) {
 		clean := filepath.Clean(dir)
@@ -691,7 +699,12 @@ func checkLines(dirs string, limit int, provisional bool, generated []string, su
 			if err != nil {
 				return err
 			}
-			if d.IsDir() && (d.Name() == "testdata" || filepath.Dir(p) == clean && slices.Contains(subs, d.Name())) {
+			rel, err := filepath.Rel(clean, p)
+			if err != nil {
+				return err
+			}
+			sub := slices.ContainsFunc(subs, func(s string) bool { ok, _ := path.Match(s, filepath.ToSlash(rel)); return ok })
+			if d.IsDir() && p != clean && (d.Name() == "testdata" || sub) {
 				return filepath.SkipDir
 			}
 			if !d.IsDir() && filepath.Dir(p) != clean && strings.HasSuffix(p, ".go") {
