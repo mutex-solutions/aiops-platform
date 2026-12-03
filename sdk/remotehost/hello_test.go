@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -72,8 +73,8 @@ func TestHello(t *testing.T) {
 		}
 	})
 	t.Run("the wrong kind", func(t *testing.T) {
-		_, cc := unixHost(t, &host{})
 		for _, kind := range []handshake.Kind{handshake.Kind_PLUGIN, handshake.Kind_KIND_UNSPECIFIED} {
+			_, cc := unixHost(t, &host{})
 			in := kernelHello(0)
 			in.Kind = kind
 			var md metadata.MD
@@ -184,6 +185,74 @@ func TestHello(t *testing.T) {
 	t.Run("a session with no common major", func(t *testing.T) {
 		session(t, 7)
 	})
+}
+
+// secondHelloMarks are the cases of TestOneHelloOnAConnection that fail until a second
+// Hello on a connection is refused.
+var secondHelloMarks = expectfail.Set{
+	"before the session":    "a second Hello is answered as the first, and its majors replace those of the first",
+	"after the session":     "a second Hello is answered as the first, and its majors replace those of the first",
+	"after a refused Hello": "a Hello after a refused one is answered as the first",
+}
+
+// One connection carries one Hello exchange (ADR-041 decisions 2 and 5), so a second
+// Hello on a connection, before its session or after it, and one after a Hello that was
+// refused, breaks an order of the ADR and is refused protocol (decision 10), with the
+// peer in the log. It changes nothing of the first: the session that follows an accepted
+// Hello opens, and a registration that the activation holds is served after it.
+func TestOneHelloOnAConnection(t *testing.T) {
+	refused := func(t testing.TB, cc *grpc.ClientConn, in *handshake.Hello) {
+		t.Helper()
+		var md metadata.MD
+		if _, err := hello(t, cc, in, grpc.Trailer(&md)); !refusedWith(err, md, codes.InvalidArgument, remote.ReasonProtocol) {
+			t.Errorf("a Hello of kind %s and majors %v: %v, %v, want protocol", in.GetKind(), in.GetMajors(), err, md)
+		}
+	}
+	served := func(t testing.TB, k *scripted) {
+		t.Helper()
+		if out, md, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+			t.Errorf("a call of the held registration: %q, %v, %v", out, md, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		body func(t testing.TB)
+	}{
+		{"before the session", func(t testing.TB) {
+			u := &user{}
+			s, cc := unixHost(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+			if _, err := hello(t, cc, kernelHello(0)); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, cc, kernelHello(7))
+			if count(s.log.String(), "refused a second Hello", "peer=") != 1 {
+				t.Errorf("the log does not name the second Hello and its peer once:\n%s", s.log)
+			}
+			k := s.session(t, cc)
+			k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+			served(t, k)
+		}},
+		{"after the session", func(t testing.TB) {
+			u := &user{}
+			k := openSession(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+			k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+			served(t, k)
+			refused(t, k.cc, kernelHello(7))
+			served(t, k)
+			refused(t, k.cc, kernelHello(0))
+			served(t, k)
+			k.ping()
+		}},
+		{"after a refused Hello", func(t testing.TB) {
+			_, cc := unixHost(t, &host{})
+			in := kernelHello(0)
+			in.Kind = handshake.Kind_PLUGIN
+			refused(t, cc, in)
+			refused(t, cc, kernelHello(0))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { secondHelloMarks.Run(t, tc.name, tc.body) })
+	}
 }
 
 // The bound of ADR-041 decision 19 on any other message: a frame of the kernel over
