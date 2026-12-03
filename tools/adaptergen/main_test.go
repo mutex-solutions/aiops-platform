@@ -22,7 +22,19 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// glueMarks are the cases of TestGlue that fail until the glue refuses them.
+var glueMarks = expectfail.Set{
+	"an rpc named as the field of the client type": "the glue does not refuse an rpc with a lower-case first letter",
+	"an rpc named _":                      "the glue does not refuse an rpc with a lower-case first letter",
+	"an rpc named as a keyword of Go":     "the glue does not refuse an rpc with a lower-case first letter",
+	"a file with no package":              "the glue refuses a file with no package as using a message of another Go package",
+	"a request that is a map entry":       "the glue names a map entry, for which protoc-gen-go writes no type",
+	"two proto packages in one directory": "the glue does not hold a directory to one proto package",
+}
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
 
@@ -193,8 +205,10 @@ func glueSet(t testing.TB) *descriptorpb.FileDescriptorSet {
 // file equals its golden, which says it is generated, is formatted, names each call by
 // its full method name and uses the public API of grpc-go. A client stream, a message of
 // another Go package, a message whose Go name in the glue is not the one that
-// protoc-gen-go gives it, a service with a lower-case first letter, a service with no rpc
-// and a file that carries go_package are refused.
+// protoc-gen-go gives it, a service with a lower-case first letter, a service with no rpc,
+// a file that carries go_package, an rpc with a lower-case first letter, a file with no
+// package, a request or a reply that is a map entry, and the files of one directory with
+// two proto packages are refused.
 func TestGlue(t *testing.T) {
 	golden := filepath.Join("testdata", "zz_x.go.golden")
 	// request names the message Req of every call name.
@@ -253,27 +267,65 @@ func TestGlue(t *testing.T) {
 			s.File[0].Name, s.File[0].Package = proto.String("sdk/def/x/v0/x.proto"), proto.String("aiops.def.x.v0")
 			s.File[0].Service[0].Method = nil
 		}, "sdk/def/x/v0/x.proto: the service Store declares no rpc"},
+		// The glue writes each rpc as a method of the client and the server interfaces, which
+		// a type of another package implements, and of the client type, whose field is cc,
+		// so an rpc that does not start with an upper-case letter is refused, as cc, _ and a
+		// keyword of Go would not compile or not parse.
+		{"an rpc named as the field of the client type", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Service[0].Method[0].Name = proto.String("cc")
+		}, "sdk/remote/x/x.proto: the rpc Store.cc does not start with an upper-case letter"},
+		{"an rpc named _", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Service[0].Method[0].Name = proto.String("_")
+		}, "sdk/remote/x/x.proto: the rpc Store._ does not start with an upper-case letter"},
+		{"an rpc named as a keyword of Go", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Service[0].Method[0].Name = proto.String("type")
+		}, "sdk/remote/x/x.proto: the rpc Store.type does not start with an upper-case letter"},
+		// The glue names each call by the package of its file, so a file with no package
+		// is refused for what it is.
+		{"a file with no package", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].Package = nil
+			for _, m := range s.File[0].Service[0].Method {
+				m.InputType, m.OutputType = proto.String(strings.TrimPrefix(m.GetInputType(), ".aiops.x")), proto.String(strings.TrimPrefix(m.GetOutputType(), ".aiops.x"))
+			}
+		}, "sdk/remote/x/x.proto declares no package"},
+		// The compiler declares the entry of a map field as a nested message, for which
+		// protoc-gen-go writes no Go type.
+		{"a request that is a map entry", func(s *descriptorpb.FileDescriptorSet) {
+			s.File[0].MessageType[1].NestedType = append(s.File[0].MessageType[1].NestedType, &descriptorpb.DescriptorProto{Name: proto.String("MEntry"),
+				Options: &descriptorpb.MessageOptions{MapEntry: proto.Bool(true)}})
+			s.File[0].Service[0].Method[0].InputType = proto.String(".aiops.x.Res.MEntry")
+		}, "Store.Get: the request Res.MEntry is a map entry, which protoc-gen-go writes no type for"},
+		// The Go package of a .proto file is chosen by its directory, and the proto package
+		// of a file of the protocol module is the major, so the files of one directory
+		// declare one proto package (ADR-041 decision 3; addition of 2026-11-30, answer 1).
+		// protoc-gen-go refuses the files of one Go package under two Go names itself.
+		{"two proto packages in one directory", func(s *descriptorpb.FileDescriptorSet) {
+			s.File = append(s.File, &descriptorpb.FileDescriptorProto{Name: proto.String("sdk/remote/x/y.proto"), Package: proto.String("aiops.y"),
+				MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Req")}}, Syntax: proto.String("proto3")})
+		}, "sdk/remote/x/x.proto and sdk/remote/x/y.proto are one Go package, " + mp + "/sdk/remote/x, which holds one proto package (ADR-041 decision 3; addition of 2026-11-30, answer 1): the first declares aiops.x and the second aiops.y"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			set := glueSet(t)
-			tc.edit(set)
-			gen, err := glue(set)
-			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("err %v, want %q", err, tc.want)
+			glueMarks.Run(t, tc.name, func(t testing.TB) {
+				set := glueSet(t)
+				tc.edit(set)
+				gen, err := glue(set)
+				if tc.want != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("err %v, want %q", err, tc.want)
+					}
+					return
 				}
-				return
-			}
-			got := gen["sdk/remote/x/zz_x_glue.go"]
-			if *update && got != nil {
-				if err := os.WriteFile(golden, got, 0o644); err != nil {
-					t.Fatal(err)
+				got := gen["sdk/remote/x/zz_x_glue.go"]
+				if *update && got != nil {
+					if err := os.WriteFile(golden, got, 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
-			want, rerr := os.ReadFile(golden)
-			if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
-				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x_glue.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
-			}
+				want, rerr := os.ReadFile(golden)
+				if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
+					t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x_glue.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
+				}
+			})
 		})
 	}
 	// The golden itself: generated, formatted, each call by its full method name.
