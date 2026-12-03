@@ -28,26 +28,46 @@ type goType struct{ imp, name, protoc string }
 // bidirectional stream, the kinds that the protocol and a definition use (ADR-041
 // decision 4); a client stream, a message of another Go package, a file that carries
 // go_package, a service with a lower-case first letter, which the client interface and
-// the client type would both be named after, and a service with no rpc, whose glue would
-// import context and use it nowhere, are refused. The glue, and the adapter
-// of a definition after it, name a message as the proto does, nested names joined by an
-// underscore, so a call whose request or reply protoc-gen-go names otherwise (camel) is
-// refused too.
+// the client type would both be named after, a service with no rpc, whose glue would
+// import context and use it nowhere, and an rpc with a lower-case first letter, which it
+// writes as a method of the client and the server interfaces, which a type of another
+// package implements, and of the client type, whose field is cc, are refused. So is a
+// file with no package, whose calls it names by the package; and two files of one Go
+// package, the files of one directory, that declare two proto packages, since the proto
+// package of the protocol module is its major (ADR-041 decision 3; addition of
+// 2026-11-30, answer 1). The glue, and the adapter of a definition after it, name a
+// message as the proto does, nested names joined by an underscore, so a call whose
+// request or reply protoc-gen-go names otherwise (camel), or names nothing, the entry of
+// a map field, is refused too.
 func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 	types := map[string]goType{}
+	first := map[string]*descriptorpb.FileDescriptorProto{} // the first file of each Go package
 	for _, f := range set.File {
 		if f.GetOptions().GetGoPackage() != "" {
 			return nil, fmt.Errorf("%s carries go_package: the Go import path is given to the generator (ADR-063 decision 6)", f.GetName())
+		}
+		if f.GetPackage() == "" {
+			return nil, fmt.Errorf("%s declares no package; the glue names each call by the package of its file", f.GetName())
 		}
 		imp, _, err := goPackage(f.GetName())
 		if err != nil {
 			return nil, err
 		}
+		if g, ok := first[imp]; !ok {
+			first[imp] = f
+		} else if g.GetPackage() != f.GetPackage() {
+			return nil, fmt.Errorf("%s and %s are one Go package, %s, which holds one proto package (ADR-041 decision 3; addition of 2026-11-30, answer 1): the first declares %s and the second %s",
+				g.GetName(), f.GetName(), imp, g.GetPackage(), f.GetPackage())
+		}
 		var walk func(full, rel string, ms []*descriptorpb.DescriptorProto)
 		walk = func(full, rel string, ms []*descriptorpb.DescriptorProto) {
 			for _, m := range ms {
 				r := rel + m.GetName()
-				types[full+"."+m.GetName()] = goType{imp, strings.ReplaceAll(r, ".", "_"), camel(r)}
+				t := goType{imp, strings.ReplaceAll(r, ".", "_"), camel(r)}
+				if m.GetOptions().GetMapEntry() {
+					t.protoc = "" // protoc-gen-go writes no type for the entry of a map field
+				}
+				types[full+"."+m.GetName()] = t
 				walk(full+"."+m.GetName(), r+".", m.NestedType)
 			}
 		}
@@ -99,13 +119,19 @@ func service(p func(string, ...any), imp, pkg, source string, s *descriptorpb.Se
 		in, ok1 := types[m.GetInputType()]
 		out, ok2 := types[m.GetOutputType()]
 		switch {
+		case m.GetName()[0] < 'A' || m.GetName()[0] > 'Z':
+			return fmt.Errorf("the rpc %s.%s does not start with an upper-case letter, which the glue writes as an exported method of the client and the server, apart from the field cc of the client type", n, m.GetName())
 		case !ok1 || !ok2 || in.imp != imp || out.imp != imp:
 			return fmt.Errorf("%s.%s: a message of another Go package; the glue supports the messages of its own file's package", n, m.GetName())
 		case m.GetClientStreaming() && !m.GetServerStreaming():
 			return fmt.Errorf("%s.%s: a client stream; the glue supports unary calls, server streams and bidirectional streams (ADR-041 decision 4)", n, m.GetName())
 		}
-		for _, t := range []goType{in, out} {
-			if t.name != t.protoc {
+		for i, t := range []goType{in, out} {
+			switch {
+			case t.protoc == "":
+				return fmt.Errorf("%s.%s: the %s %s is a map entry, which protoc-gen-go writes no type for", n, m.GetName(),
+					[]string{"request", "reply"}[i], strings.TrimPrefix([]string{m.GetInputType(), m.GetOutputType()}[i], "."+pkg+"."))
+			case t.name != t.protoc:
 				return fmt.Errorf("%s.%s: the glue names a message %s, and protoc-gen-go names it %s", n, m.GetName(), t.name, t.protoc)
 			}
 		}
