@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -143,6 +145,30 @@ func TestModulesOfTheRepository(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The go.mod of each module of the repository holds the directives module, go, toolchain,
+// require and replace alone: an ignore drops a package from the build and the tests of its
+// module (ADR-063 decision 37), a tool keeps a require that no code needs, and an exclude,
+// a godebug or a retract changes what the module builds, and no decision admits one.
+// kernelcheck modfile holds the four modules that it reads to this, and this test holds
+// all six, the root module and sdk/testkit among them.
+func TestGoModDirectives(t *testing.T) {
+	for _, m := range modules {
+		out, err := exec.Command("go", "mod", "edit", "-json", filepath.Join("..", "..", m, "go.mod")).Output()
+		if err != nil {
+			t.Fatalf("%s/go.mod: %v", m, err)
+		}
+		var all map[string]json.RawMessage
+		if err := json.Unmarshal(out, &all); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range all {
+			if !slices.Contains([]string{"Module", "Go", "Toolchain", "Require", "Replace"}, k) && string(v) != "null" {
+				t.Errorf("%s/go.mod: %s directives, which no decision admits", m, strings.ToLower(k))
+			}
+		}
 	}
 }
 
