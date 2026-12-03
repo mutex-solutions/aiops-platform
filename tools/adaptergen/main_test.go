@@ -264,7 +264,7 @@ func TestGlue(t *testing.T) {
 				}
 				return
 			}
-			got := gen["sdk/remote/x/zz_x.go"]
+			got := gen["sdk/remote/x/zz_x_glue.go"]
 			if *update && got != nil {
 				if err := os.WriteFile(golden, got, 0o644); err != nil {
 					t.Fatal(err)
@@ -272,7 +272,7 @@ func TestGlue(t *testing.T) {
 			}
 			want, rerr := os.ReadFile(golden)
 			if err != nil || rerr != nil || len(gen) != 1 || !bytes.Equal(got, want) {
-				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
+				t.Fatalf("glue: %v, %v, %d files; sdk/remote/x/zz_x_glue.go reads\n%s\nwant\n%s", err, rerr, len(gen), got, want)
 			}
 		})
 	}

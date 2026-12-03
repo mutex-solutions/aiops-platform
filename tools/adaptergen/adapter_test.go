@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
@@ -217,11 +216,6 @@ func TestAdapter(t *testing.T) {
 		{name: "a definition that is not marked contrib", edit: func(_ *descriptorpb.FileDescriptorProto, d *plugingen.Definition, _ *string) {
 			d.Remote = "callback"
 		}, want: `the definition is marked remote "callback"; the generator writes the adapter of a definition marked contrib (ADR-063 decision 13)`},
-		// The glue of the proto of a definition is zz_<name>.go, beside the adapter,
-		// zz_adapter.go, so a definition named adapter would write both to one file.
-		{name: "a definition named adapter", edit: func(_ *descriptorpb.FileDescriptorProto, d *plugingen.Definition, _ *string) {
-			d.Name = "adapter"
-		}, want: "the definition is named adapter, so the glue of its proto, zz_<name>.go, would be zz_adapter.go, the file of its adapter"},
 		{name: "a definition package with no Registry, Key or Label of its own", edit: func(_ *descriptorpb.FileDescriptorProto, _ *plugingen.Definition, src *string) {
 			*src = strings.Replace(*src, "func Label(", "func label(", 1)
 		}, want: "the definition package declares no interface Registry, no key Key or no func Label"},
@@ -334,19 +328,10 @@ func TestAdapter(t *testing.T) {
 		}
 		set, _ := adapterInput(t)
 		gen, err := glue(set)
-		if _, ok := gen["sdk/remote/def/greeters/v0/zz_greeters.go"]; err != nil || !ok || len(gen) != 1 {
+		if _, ok := gen["sdk/remote/def/greeters/v0/zz_greeters_glue.go"]; err != nil || !ok || len(gen) != 1 {
 			t.Errorf("the glue of a definition: %v, %v", err, slices.Sorted(maps.Keys(gen)))
 		}
 	})
-}
-
-// fileMarks are the cases of TestDefinitionFiles that fail until the glue of a proto has
-// a name that Go builds on every platform and outside the tests.
-var fileMarks = expectfail.Set{
-	"windows": "the glue of the definition windows is zz_windows.go, which Go builds for windows alone",
-	"linux":   "the glue of the definition linux is zz_linux.go, which Go builds for linux alone",
-	"test":    "the glue of the definition test is zz_test.go, which Go builds in the tests alone",
-	"adapter": "the generator refuses a definition named adapter, whose glue would be its adapter's file",
 }
 
 // The files that the generator writes for a definition, the glue and the adapter, are
@@ -358,50 +343,48 @@ var fileMarks = expectfail.Set{
 func TestDefinitionFiles(t *testing.T) {
 	for _, name := range []string{"windows", "linux", "test", "adapter"} {
 		t.Run(name, func(t *testing.T) {
-			fileMarks.Run(t, name, func(t testing.TB) {
-				set, src := adapterInput(t)
-				f, pkg := set.File[0], "aiops.def."+name+".v0"
-				f.Name, f.Package = proto.String("sdk/def/"+name+"/v0/"+name+".proto"), proto.String(pkg)
-				for _, m := range f.Service[0].Method {
-					m.InputType = proto.String(strings.Replace(m.GetInputType(), "aiops.def.greeters.v0", pkg, 1))
-					m.OutputType = proto.String(strings.Replace(m.GetOutputType(), "aiops.def.greeters.v0", pkg, 1))
-				}
-				yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
-				if err != nil {
-					t.Fatal(err)
-				}
-				d.Name = name
-				file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
-				if err != nil {
-					t.Fatal(err)
-				}
-				gen, err := glue(set)
-				if err != nil {
-					t.Fatal(err)
-				}
-				b, err := adapter(f, d, []*ast.File{file})
-				if err != nil {
-					t.Fatal(err)
-				}
-				dir := "sdk/remote/def/" + name + "/v0"
-				if _, ok := gen[dir+"/zz_adapter.go"]; ok {
-					t.Errorf("the glue is %s/zz_adapter.go, the file of the adapter", dir)
-				}
-				gen[dir+"/zz_adapter.go"] = b
-				for p, src := range gen {
-					for _, platform := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
-						ctx := build.Context{GOOS: platform[0], GOARCH: platform[1], Compiler: "gc",
-							OpenFile: func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }}
-						if ok, err := ctx.MatchFile(path.Dir(p), path.Base(p)); !ok || err != nil || strings.HasSuffix(p, "_test.go") {
-							t.Errorf("%s is not built for %s/%s outside the tests: %v", p, platform[0], platform[1], err)
-						}
+			set, src := adapterInput(t)
+			f, pkg := set.File[0], "aiops.def."+name+".v0"
+			f.Name, f.Package = proto.String("sdk/def/"+name+"/v0/"+name+".proto"), proto.String(pkg)
+			for _, m := range f.Service[0].Method {
+				m.InputType = proto.String(strings.Replace(m.GetInputType(), "aiops.def.greeters.v0", pkg, 1))
+				m.OutputType = proto.String(strings.Replace(m.GetOutputType(), "aiops.def.greeters.v0", pkg, 1))
+			}
+			yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Name = name
+			file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen, err := glue(set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := adapter(f, d, []*ast.File{file})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := "sdk/remote/def/" + name + "/v0"
+			if _, ok := gen[dir+"/zz_adapter.go"]; ok {
+				t.Errorf("the glue is %s/zz_adapter.go, the file of the adapter", dir)
+			}
+			gen[dir+"/zz_adapter.go"] = b
+			for p, src := range gen {
+				for _, platform := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
+					ctx := build.Context{GOOS: platform[0], GOARCH: platform[1], Compiler: "gc",
+						OpenFile: func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }}
+					if ok, err := ctx.MatchFile(path.Dir(p), path.Base(p)); !ok || err != nil || strings.HasSuffix(p, "_test.go") {
+						t.Errorf("%s is not built for %s/%s outside the tests: %v", p, platform[0], platform[1], err)
 					}
 				}
-			})
+			}
 		})
 	}
 }

@@ -34,7 +34,7 @@ func (pongs) Session(s grpc.BidiStreamingServer[KernelFrame, PluginFrame]) error
 	}
 }
 
-// The glue of the session that tools/adaptergen writes, zz_remote.go (ADR-041 decision 4;
+// The glue of the session that tools/adaptergen writes, zz_remote_glue.go (ADR-041 decision 4;
 // ADR-063 decision 13): its service descriptor names the service and the one
 // bidirectional stream of remote.proto, and frames go both ways through its client and
 // its server over a connection of the transport.

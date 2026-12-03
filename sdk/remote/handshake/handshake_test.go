@@ -4,7 +4,7 @@
 // (00-decisions.md §4.3) and frozen as a proto file at S2a (ADR-060 decision 42).
 // call.proto, the call that carries it, is frozen with it (ADR-041 decisions 1 and
 // 41; call_test.go). The Go of both is generated, never written by hand:
-// handshake.pb.go and call.pb.go by protoc-gen-go and zz_call.go, the glue of the call,
+// handshake.pb.go and call.pb.go by protoc-gen-go and zz_call_glue.go, the glue of the call,
 // by tools/adaptergen, whose parity check holds the three (ADR-063 decisions 6, 13 and
 // 45).
 package handshake

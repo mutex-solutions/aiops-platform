@@ -16,8 +16,12 @@ import (
 type goType struct{ imp, name, protoc string }
 
 // glue writes the service glue of every service of set on the public API of grpc-go, one
-// file zz_<file>.go beside the wire types of each .proto file that declares a service, in
-// the directory of its Go package, keyed by its slash path in the repository: per
+// file zz_<file>_glue.go beside the wire types of each .proto file that declares a
+// service, in the directory of its Go package, keyed by its slash path in the repository.
+// Go reads the last part of a file name after an underscore that is a GOOS or a GOARCH as
+// a constraint, and a name that ends in _test.go as a test, so the name ends in _glue,
+// which is neither, whatever <file> is, the name of a definition among them; and it is
+// never zz_adapter.go, the adapter of a definition. Per
 // service a client interface and its constructor over a grpc.ClientConnInterface, a
 // server interface, its registration and the grpc.ServiceDesc, and the full method name
 // of each call, /<package>.<service>/<call>. A call is unary, a server stream or a
@@ -69,7 +73,7 @@ func glue(set *descriptorpb.FileDescriptorSet) (map[string][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: the glue does not parse: %w", f.GetName(), err)
 		}
-		out[path.Join(strings.TrimPrefix(imp, mp+"/"), "zz_"+strings.TrimSuffix(path.Base(f.GetName()), ".proto")+".go")] = src
+		out[path.Join(strings.TrimPrefix(imp, mp+"/"), "zz_"+strings.TrimSuffix(path.Base(f.GetName()), ".proto")+"_glue.go")] = src
 	}
 	return out, nil
 }

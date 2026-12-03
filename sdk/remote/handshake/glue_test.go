@@ -22,7 +22,7 @@ func (answer) Hello(_ context.Context, in *Hello) (*Hello, error) {
 	return &Hello{Majors: in.GetMajors(), Kind: Kind_PLUGIN}, nil
 }
 
-// The glue of the call that tools/adaptergen writes, zz_call.go (ADR-041 decision 1;
+// The glue of the call that tools/adaptergen writes, zz_call_glue.go (ADR-041 decision 1;
 // ADR-063 decision 13): its service descriptor names the service and the one unary call
 // of call.proto, and a Hello sent through its client reaches its server and returns,
 // over a connection of the transport.
