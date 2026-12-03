@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // testKey is the key of the definition of the tests in a plugin process, which the
@@ -469,6 +470,45 @@ func TestCallMetadataNamesOneRegistration(t *testing.T) {
 				t.Errorf("a call after it: %q, %v, want the registration served", out, err)
 			}
 			k.ping()
+		})
+	}
+}
+
+// unknownMarks are the cases of TestUnknownCall that fail until the host answers a call
+// that it does not serve with the reason unknown.
+var unknownMarks = expectfail.Set{
+	"a method that the service does not have": "grpc-go answers a call of a method that the service does not have with UNIMPLEMENTED and no trailer aiops-reason",
+	"a service that is not registered":        "grpc-go answers a call of a service that is not registered with UNIMPLEMENTED and no trailer aiops-reason",
+}
+
+// A call that the plugin does not serve, of a method that the service of a definition
+// does not have or of a service that is not registered, is answered UNIMPLEMENTED with
+// the reason unknown in the trailer aiops-reason, the row of decision 10 for a call that
+// the receiver does not know, and the activation and the session stay (ADR-041 decision
+// 8; ADR-063 decisions 5 and 28).
+func TestUnknownCall(t *testing.T) {
+	act, _ := idOf(actID)
+	for _, tc := range []struct{ name, method string }{
+		{"a method that the service does not have", "/aiops.test.v0.Test/Later"},
+		{"a service that is not registered", "/aiops.def.other.v0.Other/Call"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unknownMarks.Run(t, tc.name, func(t testing.TB) {
+				k := openSession(t, &host{plugin: (&user{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+				k.activateUser(`{"register":["a"],"listen":[]}`, ok)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				ctx = metadata.AppendToOutgoingContext(ctx, remote.MetadataActivation, act.String(), remote.MetadataEffect, "1")
+				var md metadata.MD
+				err := k.cc.Invoke(ctx, tc.method, wrapperspb.String("x"), new(wrapperspb.StringValue), grpc.Trailer(&md))
+				if !refusedWith(err, md, codes.Unimplemented, remote.ReasonUnknown) {
+					t.Errorf("a call of %s: %v, %v, want UNIMPLEMENTED with the reason unknown", tc.method, err, md)
+				}
+				if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+					t.Errorf("a call after it: %q, %v, want the registration served", out, err)
+				}
+				k.ping()
+			})
 		})
 	}
 }
