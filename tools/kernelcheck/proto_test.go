@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
@@ -81,6 +83,9 @@ func TestProtoImports(t *testing.T) {
 			`plugins/x/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 		{"the marks of a comment inside string literals", map[string]string{"plugins/x/x.proto": "syntax = \"proto3\";\n\noption java_package = \"a/*\";\nimport \"sdk/remote/v0/remote.proto\";\noption java_outer_classname = \"*/\";\n"},
 			`plugins/x/x.proto:4: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
+		// A directory named node_modules is read as any other.
+		{"a file under node_modules", map[string]string{"plugins/x/node_modules/x.proto": imp("sdk/remote/v0/remote.proto")},
+			`plugins/x/node_modules/x.proto:3: imports "sdk/remote/v0/remote.proto": a plugin imports the SDK`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, r := t.TempDir(), t.TempDir()
@@ -91,10 +96,18 @@ func TestProtoImports(t *testing.T) {
 				write(t, d, name, content)
 			}
 			write(t, r, "register.yaml", reg)
-			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-				t.Errorf("err %v, want %q", err, tc.want)
-			}
+			protoMarks.Run(t, tc.name, func(t testing.TB) {
+				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+					t.Errorf("err %v, want %q", err, tc.want)
+				}
+			})
 		})
 	}
+}
+
+// protoMarks are the cases of TestProtoImports that fail until the clause reads a
+// directory named node_modules.
+var protoMarks = expectfail.Set{
+	"a file under node_modules": "the clause skips every directory named node_modules",
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -171,6 +173,31 @@ func Run(wg *sync.WaitGroup, f func()) { wg.Go(f) }
 	if got, err := Module(root, Std{Go: filepath.Join(root, "no", "go")}); err == nil || !strings.Contains(err.Error(), "type-checks no standard library") {
 		t.Errorf("Module with a go that does not run = %v, %v", got, err)
 	}
+}
+
+// The go command builds and tests a package under a directory named node_modules as any
+// other, so step 3 reads it as any other: a plugin that links one is judged on its code.
+func TestModuleReadsNodeModules(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, map[string]string{
+		"go.mod":      "module example.test/p\n\ngo 1.26.0\n",
+		"plugin.yaml": "id: acme/p\n",
+		"plugin.go":   "package p\n\nimport _ \"example.test/p/internal/node_modules/x\"\n",
+		"internal/node_modules/x/x.go": "package x\n\nimport (\n\t\"net\"\n\n\t_ \"" + sdk + "/sdk/remotehost\"\n)\n\n" +
+			"func Open() { net.Listen(\"tcp\", \":0\") }\n",
+	})
+	expectfail.Run(t, "step 3 skips every directory named node_modules", func(t testing.TB) {
+		got, err := Module(root, Std{})
+		var report []string
+		for _, f := range got {
+			report = append(report, f.String())
+		}
+		for _, want := range []string{"internal/node_modules/x/x.go:6: imports " + sdk + "/sdk/remotehost", "internal/node_modules/x/x.go:9: net.Listen"} {
+			if err != nil || !strings.Contains(strings.Join(report, "\n"), want) {
+				t.Errorf("no finding %q: %q, %v", want, report, err)
+			}
+		}
+	})
 }
 
 // A directory with no go.mod at or above it, or a file that does not parse, is an

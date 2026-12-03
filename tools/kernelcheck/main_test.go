@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -300,15 +302,24 @@ func TestTestCtor(t *testing.T) {
 		{"kernel itself", "sdk/kernel/root_test.go", "package kernel\n" + imp + use, false},
 		{"kerneltest", "sdk/testkit/kerneltest/kerneltest.go", "package kerneltest\n" + imp + use, false},
 		{"testdata skipped", "plugins/a/testdata/a.go", "package a\n" + imp + use, false},
+		{"node_modules read", "plugins/a/node_modules/x/a.go", "package x\n" + imp + use, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			if err := checkTestCtor(d); (err != nil) != tc.fail {
-				t.Fatalf("fail=%v, err=%v", tc.fail, err)
-			}
+			testCtorMarks.Run(t, tc.name, func(t testing.TB) {
+				if err := checkTestCtor(d); (err != nil) != tc.fail {
+					t.Fatalf("fail=%v, err=%v", tc.fail, err)
+				}
+			})
 		})
 	}
+}
+
+// testCtorMarks are the cases of TestTestCtor that fail until the check reads a directory
+// named node_modules, which the go command builds.
+var testCtorMarks = expectfail.Set{
+	"node_modules read": "the check skips every directory named node_modules, which the go command builds",
 }
 
 func TestRunUsage(t *testing.T) {

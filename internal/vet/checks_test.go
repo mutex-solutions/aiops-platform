@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -193,22 +195,35 @@ func TestImports(t *testing.T) {
 		{"test testdata", "internal/xfprobe/xfprobe_test.go", imp(mp + "/internal/xfprobe/testdata/suite"), "a package under testdata"},
 		{"plugin testdata", "plugins/a/plugin.go", imp(mp + "/plugins/a/testdata/x"), "a package under testdata"},
 		{"upstream testdata", "tools/x/x.go", imp("go.yaml.in/yaml/v3/testdata/x"), "a package under testdata"},
+		// The go command builds and tests a package under a directory named node_modules as
+		// any other, so U2 reads it as any other.
+		{"node_modules", "sdk/remote/def/node_modules/x/x_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"node_modules in-process", "internal/node_modules/x/x.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			err := Imports(d, testRegister, noList)
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatal(err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-				t.Errorf("report lacks file:line: %v", err)
-			}
+			nodeModules.Run(t, tc.name, func(t testing.TB) {
+				err := Imports(d, testRegister, noList)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Fatal(err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+					t.Errorf("report lacks file:line: %v", err)
+				}
+			})
 		})
 	}
+}
+
+// nodeModules marks the cases of TestImports that U2 passes until it reads a directory
+// named node_modules, as expected to fail until then (ADR-063 decision 29).
+var nodeModules = expectfail.Set{
+	"node_modules":            "U2 skips every directory named node_modules, which the go command builds",
+	"node_modules in-process": "U2 skips every directory named node_modules, which the go command builds",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {
