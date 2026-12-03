@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -26,48 +28,78 @@ func write(t testing.TB, dir, name, content string) {
 	}
 }
 
-// The go.mod of m beside the modules of the repository that it may require, each in a
-// directory of its own: a, which a package of m imports, b, which a test of m imports, and
-// c, which nothing imports, required only while a package or a test of the module
-// imports it (ADR-063 decisions 7 and 43).
+// The go.mod of the module m of the repository beside the modules of the repository that
+// it may require, each in a directory of its own: a, which a package of m imports, b,
+// which a test of m imports, and c, which nothing imports, required only while a package
+// or a test of the module imports it (ADR-063 decisions 7 and 43). A module of the
+// repository is required with one replace, to its own directory, and no other directive
+// changes what the module builds: no replace of a module outside the repository, which
+// the build would take in place of its pin (ADR-054 decisions 6 and 28), no ignore, which
+// drops a package from the step of the module (ADR-063 decision 37), no tool, which keeps
+// a require that no code needs, and no exclude, retract or godebug, which no decision
+// admits.
 func TestModfile(t *testing.T) {
-	ab := []string{"a", "b"}
+	a, b, c := mp+"/a", mp+"/b", mp+"/c"
+	ab := []string{a, b}
 	for _, tc := range []struct {
 		name, mod string
 		allowed   []string
 		fail      bool
 	}{
-		{"clean", "module m\n\ngo 1.26.0\n", nil, false},
-		{"require", "module m\n\nrequire x v1.0.0\n", nil, true},
-		{"require block", "module m\nrequire (\n\tx v1.0.0\n)\n", nil, true},
-		{"replace", "module m\nreplace x => ../x\n", nil, true},
-		{"exclude", "module m\nexclude x v1.0.0\n", nil, true},
-		{"allowed", "module m\n\n// c\nrequire a v0.0.0\n\nrequire (\n\tb v0.0.0 // indirect\n)\n\nreplace (\n\ta => ../a\n\tb => ../b\n)\n", ab, false},
-		{"other require", "module m\nrequire (\n\ta v0.0.0\n\tx v1.0.0\n)\n", ab, true},
-		{"other replace", "module m\nrequire a v0.0.0\nreplace x => ../x\n", ab, true},
-		{"allowed exclude", "module m\nexclude a v1.0.0\n", ab, true},
-		{"unparsable", "module m\nrequire\n", ab, true},
-		{"a module of the repository that nothing imports", "module m\n\nrequire (\n\ta v0.0.0\n\tb v0.0.0\n\tc v0.0.0\n)\n\nreplace (\n\ta => ../a\n\tb => ../b\n\tc => ../c\n)\n",
-			[]string{"a", "b", "c"}, true},
+		{"clean", "module " + mp + "/m\n\ngo 1.26.0\n", nil, false},
+		{"require", "module " + mp + "/m\nrequire x v1.0.0\n", nil, true},
+		{"require block", "module " + mp + "/m\nrequire (\n\tx v1.0.0\n)\n", nil, true},
+		{"replace", "module " + mp + "/m\nreplace x => ../x\n", nil, true},
+		{"exclude", "module " + mp + "/m\nexclude x v1.0.0\n", nil, true},
+		{"allowed", "module " + mp + "/m\n\n// c\nrequire " + a + " v0.0.0\n\nrequire (\n\t" + b + " v0.0.0 // indirect\n)\n\nreplace (\n\t" + a + " => ../a\n\t" + b + " => ../b/\n)\n", ab, false},
+		{"other require", "module " + mp + "/m\nrequire (\n\t" + a + " v0.0.0\n\tx v1.0.0\n)\nreplace " + a + " => ../a\n", ab, true},
+		{"other replace", "module " + mp + "/m\nrequire " + a + " v0.0.0\nreplace " + a + " => ../a\nreplace x => ../x\n", ab, true},
+		{"allowed exclude", "module " + mp + "/m\nexclude " + a + " v1.0.0\n", ab, true},
+		{"unparsable", "module " + mp + "/m\nrequire\n", ab, true},
+		{"a module of the repository that nothing imports", "module " + mp + "/m\n\nrequire (\n\t" + a + " v0.0.0\n\t" + b + " v0.0.0\n\t" + c + " v0.0.0\n)\n\nreplace (\n\t" + a + " => ../a\n\t" + b + " => ../b\n\t" + c + " => ../c\n)\n",
+			[]string{a, b, c}, true},
+		{"an upstream module replaced", "module " + mp + "/m\n\nrequire x v1.0.0\n\nreplace x => x v1.0.1\n", []string{"x"}, true},
+		{"an ignore directive", "module " + mp + "/m\n\ngo 1.26.0\n\nignore ./v0\n", nil, true},
+		{"a tool directive", "module " + mp + "/m\n\nrequire " + c + " v0.0.0\n\nreplace " + c + " => ../c\n\ntool " + c + "\n", []string{c}, true},
+		{"a godebug directive", "module " + mp + "/m\n\ngodebug default=go1.21\n", nil, true},
+		{"a retract directive", "module " + mp + "/m\n\nretract v1.0.0\n", nil, true},
+		{"a module of the repository replaced by a copy", "module " + mp + "/m\n\nrequire " + a + " v0.0.0\n\nreplace " + a + " => ./testdata/a\n", ab, true},
+		{"a module of the repository replaced by a version", "module " + mp + "/m\n\nrequire " + a + " v0.0.0\n\nreplace " + a + " => example.com/fork v1.0.0\n", ab, true},
+		{"a module of the repository required with no replace", "module " + mp + "/m\n\nrequire " + a + " v0.0.0\n", ab, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			for _, m := range []string{"a", "b", "c"} {
-				write(t, root, m+"/go.mod", "module "+m+"\n")
-				write(t, root, m+"/"+m+".go", "package "+m+"\n")
+			for _, m := range []string{"a", "b", "c", "m/testdata/a"} {
+				write(t, root, m+"/go.mod", "module "+mp+"/"+path.Base(m)+"\n")
+				write(t, root, m+"/"+path.Base(m)+".go", "package "+path.Base(m)+"\n")
 			}
-			write(t, root, "m/m.go", "package m\n\nimport _ \"a\"\n")
-			write(t, root, "m/m_test.go", "package m\n\nimport _ \"b\"\n")
+			write(t, root, "m/m.go", "package m\n\nimport _ \""+a+"\"\n")
+			write(t, root, "m/m_test.go", "package m\n\nimport _ \""+b+"\"\n")
 			d := filepath.Join(root, "m")
 			write(t, d, "go.mod", tc.mod)
-			if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
-				t.Fatalf("fail=%v, err=%v", tc.fail, err)
-			}
+			modfileMarks.Run(t, tc.name, func(t testing.TB) {
+				if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
+					t.Fatalf("fail=%v, err=%v", tc.fail, err)
+				}
+			})
 		})
 	}
 	if run([]string{"modfile", t.TempDir()}) == nil {
 		t.Fatal("missing go.mod accepted")
 	}
+}
+
+// modfileMarks are the cases of TestModfile that fail until modfile reads every directive
+// of a go.mod and where a replace of a module of the repository points.
+var modfileMarks = expectfail.Set{
+	"an upstream module replaced":                         "modfile admits a replace of any module of the allowed list",
+	"an ignore directive":                                 "modfile reads require, replace and exclude alone",
+	"a tool directive":                                    "modfile reads require, replace and exclude alone, and go mod why counts a tool",
+	"a godebug directive":                                 "modfile reads require, replace and exclude alone",
+	"a retract directive":                                 "modfile reads require, replace and exclude alone",
+	"a module of the repository replaced by a copy":       "modfile does not read where a replace of a module of the repository points",
+	"a module of the repository replaced by a version":    "modfile does not read where a replace of a module of the repository points",
+	"a module of the repository required with no replace": "modfile does not hold a module of the repository to a replace",
 }
 
 // TestRepositoryModules holds the module layout of ADR-060 decision 54 on the
