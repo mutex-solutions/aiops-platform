@@ -20,6 +20,7 @@ import (
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -55,20 +56,25 @@ func TestObligationsPassOnACorrectStamper(t *testing.T) {
 }
 
 // The suite revision of definition.yaml is raised when the suite gains cases inside a
-// minor (ADR-060 decision 10). Revision 3 is the five obligations and sixteen guard
-// cases: the four guard cases of ADR-063 decision 14, a breaker that stays closed after
-// its trial, and the three cases that hold a breaker to what it counts and to its row,
-// guard-cancelled, guard-waiter and guard-row. A case more or less is another revision.
+// minor (ADR-060 decision 10). Revision 4 is the five obligations and the sixteen guard
+// cases of revision 3, the four guard cases of ADR-063 decision 14, a breaker that stays
+// closed after its trial, and the three cases that hold a breaker to what it counts and
+// to its row, guard-cancelled, guard-waiter and guard-row; revision 4 holds the guard to
+// the row's activation and to what the cases of the deadline, the cap, the breaker,
+// guard-cancelled and guard-row add (the suite's package doc). A case more or less is
+// another revision.
 func TestSuiteRevision(t *testing.T) {
 	src, err := os.ReadFile("../definition.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := deftest.Parse(string(src))
-	if err != nil || f.Suite != 3 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
-		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 3 is 5 and 16",
-			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
-	}
+	expectfail.Run(t, "definition.yaml states suite revision 3", func(t testing.TB) {
+		f, err := deftest.Parse(string(src))
+		if err != nil || f.Suite != 4 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
+			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 4 is 5 and 16",
+				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+		}
+	})
 }
 
 const stubEnv = "STAMPERS_CONFORMANCE_STUB"
@@ -202,18 +208,26 @@ func (r *unguardedRegistry) Inventory() []string {
 const flawEnv = "STAMPERS_CONFORMANCE_FLAW"
 
 // The flaws of a guard: each is one departure from what the guard half holds a
-// dispatcher to from suite revision 3, and sound is none.
+// dispatcher to from suite revision 4, and sound is none.
 const (
 	sound            = "sound"
-	countsCancelled  = "counts-cancelled"  // a call that ends with its caller's own context counts towards the breaker
-	neverCloses      = "never-closes"      // a trial call that succeeds does not close the breaker
-	forgivesDeadline = "forgives-deadline" // a call that ends at the deadline does not count towards the breaker
-	guardPerName     = "guard-per-name"    // each name has a guard of its own, where a row has one
+	countsCancelled  = "counts-cancelled"           // a call that ends with its caller's own context counts towards the breaker
+	neverCloses      = "never-closes"               // a trial call that succeeds does not close the breaker
+	forgivesDeadline = "forgives-deadline"          // a call that ends at the deadline does not count towards the breaker
+	guardPerName     = "guard-per-name"             // each name has a guard of its own, where a row has one
+	guardPerContext  = "guard-per-context"          // each context node that registered names has a guard, where the row's activation has one
+	capPerName       = "cap-per-name"               // the breaker is the row's and each name has a cap of its own
+	countsInFlight   = "counts-cancelled-in-flight" // a call whose caller cancels it in flight counts towards the breaker
+	deadlineIfNone   = "deadline-if-none"           // the deadline is set only on a call whose caller set none
+	keepsPlace       = "keeps-place"                // a call that fails keeps its place under the cap
+	countsWithheld   = "counts-withheld"            // a call withheld at the cap counts towards the breaker
+	restCloses       = "rest-closes"                // an open breaker closes when its rest ends, and every call is made
+	notInARow        = "not-in-a-row"               // a success while the breaker is closed does not end a run of failures
 )
 
 // A dispatcher that keeps the owner-side guard with one flaw fails the guard half on the
-// case of that flaw, with one line, and on no other; the same dispatcher with no flaw
-// passes. The suite runs in a child process, whose failure is the point.
+// cases of that flaw, with one line each, and on no other; the same dispatcher with no
+// flaw passes. The suite runs in a child process, whose failure is the point.
 func TestAFlawedGuardFailsItsCase(t *testing.T) {
 	if f := os.Getenv(flawEnv); f != "" {
 		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
@@ -222,27 +236,33 @@ func TestAFlawedGuardFailsItsCase(t *testing.T) {
 		})
 		return
 	}
+	row := []string{"stampers/guard-cap", "stampers/guard-row"}
 	wants := map[string][]string{sound: nil, countsCancelled: {"stampers/guard-cancelled"}, neverCloses: {"stampers/guard-breaker"},
-		forgivesDeadline: {"stampers/guard-waiter"}, guardPerName: {"stampers/guard-row"}}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	for f, want := range wants {
-		wg.Go(func() {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
-			cmd.Env = append(os.Environ(), flawEnv+"="+f)
-			out, err := cmd.CombinedOutput()
-			var got []string
-			for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-				got = append(got, m[1])
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if (err == nil) != (want == nil) || !slices.Equal(got, want) {
-				t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
-			}
-		})
-	}
-	wg.Wait()
+		forgivesDeadline: {"stampers/guard-waiter"}, guardPerName: row, guardPerContext: row, capPerName: {"stampers/guard-cap"},
+		countsInFlight: {"stampers/guard-cancelled"}, deadlineIfNone: {"stampers/guard-deadline"},
+		keepsPlace: {"stampers/guard-breaker", "stampers/guard-row"}, countsWithheld: {"stampers/guard-cap"}, restCloses: {"stampers/guard-breaker"},
+		notInARow: {"stampers/guard-row"}}
+	expectfail.Run(t, "the guard half passes a guard with any of the eight flaws of revision 4", func(t testing.TB) {
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for f, want := range wants {
+			wg.Go(func() {
+				cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
+				cmd.Env = append(os.Environ(), flawEnv+"="+f)
+				out, err := cmd.CombinedOutput()
+				var got []string
+				for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+					got = append(got, m[1])
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if (err == nil) != (want == nil) || !slices.Equal(got, want) {
+					t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
+				}
+			})
+		}
+		wg.Wait()
+	})
 }
 
 // flawed provides stampers.Key with a registry per activation that keeps every rule of
@@ -254,23 +274,28 @@ func flawed(flaw string) kernel.Plugin {
 		}})
 }
 
-// The limits of the flawed guard.
+// The limits of the flawed guard. Its rest is long enough that a case reads an open
+// breaker as open within it.
 const (
 	flawedDeadline = 200 * time.Millisecond
 	flawedInFlight = 4
 	flawedBreak    = 3
-	flawedRest     = 50 * time.Millisecond
+	flawedRest     = 300 * time.Millisecond
 )
 
+// flawedGuard is the guard of a row. As in example-dispatch, opened counts how often its
+// breaker opened, and a call admitted before it last opened says nothing of the row:
+// only a trial closes it.
 type flawedGuard struct {
-	flying, failed int
-	until          time.Time
+	flying, failed, opened int
+	until                  time.Time
 }
 
 type flawedEntry struct {
-	c *kernel.Context
-	x stampers.Stamper
-	g *flawedGuard
+	c      *kernel.Context
+	x      stampers.Stamper
+	g      *flawedGuard
+	flying int // the calls of the name in flight, which cap-per-name caps
 }
 
 type flawedRegistry struct {
@@ -297,7 +322,7 @@ func (r *flawedRegistry) Register(c *kernel.Context, name string, x stampers.Sta
 			return nil, stampers.ErrName
 		}
 		for _, o := range r.regs {
-			if o.c == c && r.flaw != guardPerName {
+			if r.flaw != guardPerName && (o.c == c || r.flaw != guardPerContext && o.c.Std() == c.Std()) {
 				e.g = o.g
 			}
 		}
@@ -322,10 +347,24 @@ func (r *flawedRegistry) Stamp(ctx context.Context, name, body string) (string, 
 	r.mu.Lock()
 	e := r.regs[name]
 	now := time.Now()
-	withheld := e != nil && (e.g.flying == flawedInFlight || e.g.failed >= flawedBreak && now.Before(e.g.until))
+	var flying *int
+	if e != nil {
+		flying = &e.g.flying
+		if r.flaw == capPerName {
+			flying = &e.flying
+		}
+		if r.flaw == restCloses && e.g.failed >= flawedBreak && !now.Before(e.g.until) {
+			e.g.failed = 0
+		}
+	}
+	withheld := e != nil && (*flying == flawedInFlight || e.g.failed >= flawedBreak && now.Before(e.g.until))
+	if withheld && r.flaw == countsWithheld && *flying == flawedInFlight {
+		e.g.fail(now)
+	}
+	epoch := 0
 	if e != nil && !withheld {
-		e.g.flying++
-		e.g.until = now.Add(flawedRest)
+		*flying++
+		e.g.until, epoch = now.Add(flawedRest), e.g.opened
 	}
 	r.mu.Unlock()
 	if e == nil {
@@ -334,9 +373,13 @@ func (r *flawedRegistry) Stamp(ctx context.Context, name, body string) (string, 
 	if withheld {
 		return "unstamped", nil // the fallback
 	}
-	out, err, made := "", stampers.ErrUnknown, false
+	out, err, made, early := "", stampers.ErrUnknown, false, ctx.Err() != nil
 	if done, ok := e.c.Enter(); ok {
 		within, cancel := context.WithTimeout(ctx, flawedDeadline)
+		if _, set := ctx.Deadline(); set && r.flaw == deadlineIfNone {
+			cancel()
+			within, cancel = context.WithCancel(ctx)
+		}
 		out, err = e.x.Stamp(within, body)
 		made = true
 		cancel()
@@ -344,17 +387,29 @@ func (r *flawedRegistry) Stamp(ctx context.Context, name, body string) (string, 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e.g.flying--
-	counts := (ctx.Err() == nil || r.flaw == countsCancelled) && !(r.flaw == forgivesDeadline && errors.Is(err, context.DeadlineExceeded))
+	if !(r.flaw == keepsPlace && err != nil && ctx.Err() == nil) {
+		*flying--
+	}
+	counts := (ctx.Err() == nil || r.flaw == countsCancelled || r.flaw == countsInFlight && !early) &&
+		!(r.flaw == forgivesDeadline && errors.Is(err, context.DeadlineExceeded))
+	open := e.g.failed >= flawedBreak
 	switch {
-	case !made:
-	case err == nil && r.flaw != neverCloses:
+	case !made, epoch != e.g.opened:
+	case err == nil && !(r.flaw == neverCloses && open) && !(r.flaw == notInARow && !open):
 		e.g.failed = 0
 	case err != nil && counts:
-		e.g.failed++
-		e.g.until = time.Now().Add(flawedRest)
+		e.g.fail(time.Now())
 	}
 	return out, err
+}
+
+// fail counts a failure of the row at now: the breaker rests from now, and opens at the
+// failure that reaches flawedBreak.
+func (g *flawedGuard) fail(now time.Time) {
+	if g.failed++; g.failed == flawedBreak {
+		g.opened++
+	}
+	g.until = now.Add(flawedRest)
 }
 
 func (r *flawedRegistry) Inventory() []string {
