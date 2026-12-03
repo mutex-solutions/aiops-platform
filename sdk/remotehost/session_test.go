@@ -20,12 +20,14 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -451,6 +453,39 @@ func TestKernelOfTheProcess(t *testing.T) {
 	if err := r.Close(context.Background()); err != nil {
 		t.Error(err)
 	}
+}
+
+// A frame of the kernel that the decoder of the transport cannot read, as an Activate
+// whose generation holds a byte that is not valid UTF-8, breaks the form of its message
+// (ADR-041 decisions 8 and 10). The transport of the host writes the status that ends the
+// session itself, INTERNAL with the text of its decoder, before any code of the host reads
+// the frame, so the host cannot add the reason protocol; the kernel side reads that text
+// as protocol, as it reads a frame of the plugin that does not decode. The host logs the
+// peer and the rule and nothing of the content, as for a Hello that does not decode.
+func TestFrameThatDoesNotDecode(t *testing.T) {
+	expectfail.Run(t, "the host logs nothing of a frame that does not decode", func(t testing.TB) {
+		k := openSession(t, &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest})
+		k.open()
+		b, err := proto.Marshal(&remotev0.KernelFrame{Id: 2, Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Generation: "g~1", Config: []byte(`{}`)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The bytes cross as the unknown fields of an empty frame, which the encoder of the
+		// kernel's transport does not read.
+		f := new(remotev0.KernelFrame)
+		f.ProtoReflect().SetUnknown(bytes.Replace(b, []byte("g~1"), []byte("g\xff1"), 1))
+		if err := k.st.Send(f); err != nil {
+			t.Fatal(err)
+		}
+		_, err = k.st.Recv()
+		if s := status.Convert(err); s.Code() != codes.Internal || !strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message") {
+			t.Errorf("an Activate whose generation does not decode: %v, want INTERNAL with the text of the decoder", err)
+		}
+		eventually(t, "the log of the frame", func() bool { return strings.Contains(k.s.log.String(), "does not decode") })
+		if log := k.s.log.String(); count(log, "refused a frame that does not decode", "peer=") != 1 || strings.Contains(log, "UTF-8") {
+			t.Errorf("the log of a frame that does not decode does not name the peer, or holds its content:\n%s", log)
+		}
+	})
 }
 
 // The fields of Identify are the plugin's own: a version that the main passes, a plugin
