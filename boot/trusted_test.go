@@ -249,6 +249,8 @@ func TestBootInputArtifacts(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(h)
 			}
+			c := c
+			c.Locks = lockDigests(h, "p")
 			in, _ := bootInput(h, "p", c, nil, d, nil, nil)
 			a := in.Artifacts["acme/connector-x"]
 			if tc.err == "" && (a.Err != nil || a.Digest != digest || a.Record.Signer != keyP256ID || a.Kept.Content != kept.Content) ||
@@ -280,7 +282,7 @@ func TestBootInputReadsTheArtifactOfARowWithNoOrigin(t *testing.T) {
 func TestBootInputReadsAnArtifactLeftOut(t *testing.T) {
 	home, d := homeFor(t)
 	installHome(home, packManifestText("acme/pack"), "[]\n", "")
-	c := Composition{Unread: map[string]string{"acme/pack": "bundle.yaml: no such file"}}
+	c := Composition{Unread: map[string]string{"acme/pack": "bundle.yaml: no such file"}, Locks: lockDigests(home, "p")}
 	if in, _ := bootInput(home, "p", c, nil, d, nil, nil); in.Artifacts["acme/pack"].Err != nil {
 		t.Fatalf("artifacts %+v", in.Artifacts)
 	}

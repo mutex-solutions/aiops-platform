@@ -134,6 +134,20 @@ func lockDigests(home fs.FS, profile string) []LockDigest {
 	return out
 }
 
+// pinnedLock is the lock that the locks section of a generation digest pins
+// (lockDigests): the content digest of an entry, where it has one, follows it.
+func pinnedLock(locks []LockDigest) []LockEntry {
+	var out []LockEntry
+	for _, l := range locks {
+		if n := len(out); n > 0 && l.Name == "content/"+out[n-1].ID {
+			out[n-1].Content = l.Digest
+			continue
+		}
+		out = append(out, LockEntry{ID: l.Name, Digest: l.Digest})
+	}
+	return out
+}
+
 // bootInput reads what boot and every live generation give the gate besides the
 // composition and the module table, and the lines boot prints at every boot: the
 // state of the default release root, allowUnsigned, the accepted licences, each
@@ -218,7 +232,12 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 			lines = append(lines, fmt.Sprintf("pins: the site raises %s from %s, the release's pin, to %s, which --allow-bump admitted (ADR-044 decision 10)", p.Path, p.Release, p.Version))
 		}
 	}
-	lock, lerr := ReadLock(home, profile)
+	// Each locked artifact is read at the digest that c pins, which its digest covers, and
+	// not at the one that plugins.lock names now: the function that the loader holds builds
+	// a pinned artifact alone (profileContext.pinned), so it builds none that the gate did
+	// not judge. A plugins.lock that does not read now denies the artifacts it vouches for.
+	_, lerr := ReadLock(home, profile)
+	lock := pinnedLock(c.Locks)
 	for id := range c.Unread {
 		in.Artifacts[id] = installedArtifact(home, profile, id, lock, lerr)
 	}

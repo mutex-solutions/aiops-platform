@@ -13,7 +13,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -712,16 +711,14 @@ func TestTheGateJudgesTheArtifactThatTheGenerationPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	installRemote(r.files, good, remoteBundle)
-	expectfail.Run(t, "the gate reads plugins.lock again, and judges the artifact that it names then", func(t testing.TB) {
-		adm, err := pc.Admit(t.Context(), next)
-		if err != nil || len(adm.Denied) != 1 || adm.Denied[0].Row != "echo:e1" {
-			t.Errorf("Admit of the generation that pins %s, while plugins.lock names another: %+v, %v; want the row denied", pin, adm.Denied, err)
-		}
-		installRemote(r.files, bad, remoteBundle)
-		if p, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), pin) {
-			t.Errorf("the loader's function built %q, %v of the artifact %s that the gate never judged", p.ID, err, pin)
-		}
-	})
+	adm, err := pc.Admit(t.Context(), next)
+	if err != nil || len(adm.Denied) != 1 || adm.Denied[0].Row != "echo:e1" {
+		t.Errorf("Admit of the generation that pins %s, while plugins.lock names another: %+v, %v; want the row denied", pin, adm.Denied, err)
+	}
+	installRemote(r.files, bad, remoteBundle)
+	if p, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), pin) {
+		t.Errorf("the loader's function built %q, %v of the artifact %s that the gate never judged", p.ID, err, pin)
+	}
 	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
 		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
 	}
