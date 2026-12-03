@@ -15,6 +15,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const happyBundle = `
@@ -535,7 +536,7 @@ func TestRunRequiredRowFails(t *testing.T) {
 // since (failure matrix, column "Required at boot"): restart-policy may retry the row
 // between the settle and the audit.
 func TestRunRequiredRowFailedThenRetried(t *testing.T) {
-	f := retriedRow(t, true)
+	f := retriedRow(t, true, false)
 	if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is FAILED, not ACTIVE`) {
 		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
 	}
@@ -547,7 +548,7 @@ func TestRunRequiredRowFailedThenRetried(t *testing.T) {
 // that warning for each optional row whose Apply fails, panics or passes the load
 // deadline while restart-policy retries it.
 func TestRunOptionalRowFailedThenRetried(t *testing.T) {
-	f := retriedRow(t, false)
+	f := retriedRow(t, false, false)
 	done := f.start(t.Context())
 	f.waitReady(t, done)
 	if code := stopAndWait(t, f, done); code != ExitOK || !strings.Contains(f.errb.String(), `"bad" is FAILED`) {
@@ -555,15 +556,32 @@ func TestRunOptionalRowFailedThenRetried(t *testing.T) {
 	}
 }
 
+// A row that failed reads FAILED to the audit until it is ACTIVE: one that was ACTIVE
+// after its failure and restarts again reads as it is. The required row here fails its
+// first load, is ACTIVE after its retry, and is LOADING again when the audit reads it.
+func TestRunRequiredRowFailedThenActiveThenRestarted(t *testing.T) {
+	f := retriedRow(t, true, true)
+	expectfail.Run(t, "boot's record of the fibers it saw FAILED keeps a fiber that is ACTIVE since", func(t testing.TB) {
+		if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is LOADING, not ACTIVE`) {
+			t.Errorf("exit %d, stderr:\n%s", code, f.errb.String())
+		}
+	})
+}
+
 // retriedRow is a fixture whose row "bad", required or not, fails its first load. The
 // test retries it when boot arms the bound of the unloads, which it does once the
-// settle has returned, and holds the retry LOADING while the audit reads the tree.
-func retriedRow(t *testing.T, required bool) *fixture {
+// settle has returned, and holds the retry LOADING while the audit reads the tree. With
+// active, the retry is ACTIVE, and the test restarts the row again and holds that
+// restart LOADING while the audit reads.
+func retriedRow(t *testing.T, required, active bool) *fixture {
 	var calls atomic.Int32
 	entered := make(chan struct{})
 	flaky := toy(toySpec{id: "t/flaky", apply: func(c *kernel.Context, _ any) error {
-		if calls.Add(1) == 1 {
+		switch n := calls.Add(1); {
+		case n == 1:
 			return errors.New("boom")
+		case n == 2 && active:
+			return nil
 		}
 		close(entered)
 		<-c.Std().Done()
@@ -595,6 +613,17 @@ func retriedRow(t *testing.T, required bool) *fixture {
 		if err := fib.Update(t.Context(), nil); err != nil {
 			t.Errorf("retry: %v", err)
 			return
+		}
+		if active {
+			_ = fib.Await(t.Context())
+			if st, _ := fib.State(t.Context()); st != kernel.Active {
+				t.Errorf("precondition: the row is %s after its retry, not ACTIVE", st)
+				return
+			}
+			if err := fib.Update(t.Context(), nil); err != nil {
+				t.Errorf("restart: %v", err)
+				return
+			}
 		}
 		<-entered
 	}}
