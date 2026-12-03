@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -141,6 +143,64 @@ func TestExpectFailMarksUnderNodeModulesAreRead(t *testing.T) {
 	if want := []string{"test/node_modules/x/x_test.go:10: TestHidden: hidden"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("marks %q, %v; want %q", got, err, want)
 	}
+}
+
+// A Set is written through the name of its package as well as through its own: a test of
+// another package, or the external test of the Set's own directory, that imports the
+// package of a suite and writes a case into its Set by the package's name, an alias, a
+// dot import or the name of its package clause, is refused as the write by the Set's own
+// name is (ADR-063 decision 29). An index write through another package, or through a
+// variable, is no write into a Set.
+func TestExpectFailMarksWrittenThroughThePackageAreRefused(t *testing.T) {
+	const suite = mp + "/test/zzsuite"
+	set := strings.Replace(xfHead, "package a\n", "package zzsuite\n", 1) + "var Cases = expectfail.Set{\"case-1\": \"no stub\"}\n\nfunc Run(t *testing.T, name string, body func(testing.TB)) { Cases.Run(t, name, body) }\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string // the file and line of the write, or "" for none
+	}{
+		{"another package", map[string]string{"test/zzother/other_test.go": "package zzother\n\nimport \"" + suite + "\"\n\nfunc init() { zzsuite.Cases[\"case-2\"] = \"hidden\" }\n"},
+			"test/zzother/other_test.go:5:"},
+		{"the external test of its directory", map[string]string{"test/zzsuite/suite_test.go": "package zzsuite_test\n\nimport \"" + suite + "\"\n\nfunc init() { zzsuite.Cases[\"case-2\"] = \"hidden\" }\n"},
+			"test/zzsuite/suite_test.go:5:"},
+		{"an alias", map[string]string{"test/zzother/other_test.go": "package zzother\n\nimport s \"" + suite + "\"\n\nfunc init() { s.Cases[\"case-2\"] = \"hidden\" }\n"},
+			"test/zzother/other_test.go:5:"},
+		{"a dot import", map[string]string{"test/zzother/other_test.go": "package zzother\n\nimport . \"" + suite + "\"\n\nfunc init() { Cases[\"case-2\"] = \"hidden\" }\n"},
+			"test/zzother/other_test.go:5:"},
+		{"the name of the package clause", map[string]string{"test/zzsuite/suite.go": strings.Replace(set, "package zzsuite\n", "package suite\n", 1),
+			"test/zzother/other_test.go": "package zzother\n\nimport \"" + suite + "\"\n\nfunc init() { suite.Cases[\"case-2\"] = \"hidden\" }\n"},
+			"test/zzother/other_test.go:5:"},
+		{"another package with a Cases", map[string]string{"test/zzother/other_test.go": "package zzother\n\nimport zzsuite \"" + mp + "/test/zzthird\"\n\nfunc init() { zzsuite.Cases[\"case-2\"] = \"x\" }\n",
+			"test/zzthird/third.go": "package zzthird\n\nvar Cases = map[string]string{}\n"}, ""},
+		{"a variable", map[string]string{"test/zzother/other_test.go": "package zzother\n\nvar zzsuite struct{ Cases map[string]string }\n\nfunc init() { zzsuite.Cases[\"case-2\"] = \"x\" }\n"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := t.TempDir()
+			write(t, d, "test/zzsuite/suite.go", set)
+			for name, src := range tc.files {
+				write(t, d, name, src)
+			}
+			writtenMarks.Run(t, tc.name, func(t testing.TB) {
+				_, err := expectFailMarks(d)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Errorf("refused: %v", err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Cases")):
+					t.Errorf("err %v, want the write at %s refused", err, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// writtenMarks are the cases of TestExpectFailMarksWrittenThroughThePackageAreRefused that
+// fail until the report reads a write into a Set through the name of its package.
+var writtenMarks = expectfail.Set{
+	"another package":                    "the report reads a write into a Set by the plain name of its variable alone",
+	"the external test of its directory": "the report reads a write into a Set by the plain name of its variable alone",
+	"an alias":                           "the report reads a write into a Set by the plain name of its variable alone",
+	"a dot import":                       "the report keys a write by the plain name of a variable to the directory of the file that writes it",
+	"the name of the package clause":     "the report reads a write into a Set by the plain name of its variable alone",
 }
 
 // make check and the test job of CI both print the report.
