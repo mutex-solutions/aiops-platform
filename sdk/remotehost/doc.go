@@ -53,7 +53,10 @@
 // a Register, its definition, name, hook or stage, or a Callback, its definition or
 // method, and that is not valid UTF-8 is refused with an error that names its field,
 // before an effect id is taken, and nothing is sent (decision 10, its second note of
-// 2026-12-02). A plugin listens on a remote hook through the key of the definition that
+// 2026-12-02). The owner answers of 2026-12-03 on group 1 give every other field of type
+// string that the plugin sends the same rule: Serve refuses at start, with an error that
+// names the field, a version, a plugin id or a definition of an adapter that is not valid
+// UTF-8, the fields of Identify (decision 10, its note of 2026-12-03). A plugin listens on a remote hook through the key of the definition that
 // owns the hook, whose value in this process sends a Register of kind listener; the
 // process never calls the kernel's On for a remote hook, so the host sets no
 // kernel.Config.Listeners (the addition of 2026-12-01 under decision 35).

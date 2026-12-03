@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -448,14 +447,6 @@ func TestKernelOfTheProcess(t *testing.T) {
 	}
 }
 
-// identifyMarks are the cases of TestServeRefusesIdentifyNotValidUTF8 that fail until
-// Serve refuses at start a field of Identify that is not valid UTF-8.
-var identifyMarks = expectfail.Set{
-	"a version that is not valid UTF-8":    "Serve starts with a version that is not valid UTF-8 and sends it in Identify, which the encoder of the transport refuses with INTERNAL",
-	"a plugin id that is not valid UTF-8":  "Serve starts with a plugin id that is not valid UTF-8 and sends it in Identify, which the encoder of the transport refuses with INTERNAL",
-	"a definition that is not valid UTF-8": "Serve starts with the definition of an adapter that is not valid UTF-8 and sends it in Identify, which the encoder of the transport refuses with INTERNAL",
-}
-
 // The fields of Identify are the plugin's own: a version that the main passes, a plugin
 // id or the definition of an adapter that is not valid UTF-8, which the encoder of the
 // transport refuses, refuses the start of Serve with an error that names the field, and
@@ -476,14 +467,12 @@ func TestServeRefusesIdentifyNotValidUTF8(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(envListen, filepath.Join(socketDir(t), "s.sock"))
 			t.Setenv(envCredentials, "")
-			identifyMarks.Run(t, tc.name, func(t testing.TB) {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				defer cancel()
-				err := Serve(ctx, tc.plugin, tc.version, manifest, tc.adapters...)
-				if err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), "not valid UTF-8") {
-					t.Errorf("Serve with %s: %v, want a refusal at start that names %s", tc.name, err, tc.field)
-				}
-			})
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			err := Serve(ctx, tc.plugin, tc.version, manifest, tc.adapters...)
+			if err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), "not valid UTF-8") {
+				t.Errorf("Serve with %s: %v, want a refusal at start that names %s", tc.name, err, tc.field)
+			}
 		})
 	}
 }

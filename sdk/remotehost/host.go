@@ -18,9 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,8 +43,9 @@ import (
 // are the generated adapter of each registry that the plugin contributes to. Serve
 // listens in the form that AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give (decision
 // 23), logs to the standard error stream and serves the protocol until ctx ends. Manifest
-// bytes that it cannot read, and an adapter with no key or with the key of another,
-// refuse the start.
+// bytes that it cannot read, an adapter with no key or with the key of another, and a
+// version, a plugin id or a definition of an adapter that is not valid UTF-8, a field of
+// Identify, refuse the start, the last with an error that names the field.
 func Serve(ctx context.Context, plugin kernel.Plugin, version string, manifest []byte, adapters ...remote.Adapter) error {
 	h := &host{plugin: plugin, version: version, manifest: manifest, adapters: adapters, log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	lis, creds, err := h.listen(os.Getenv)
@@ -194,8 +197,17 @@ func (l logged) Clone() credentials.TransportCredentials {
 // start reads the manifest bytes and the adapters and builds the one kernel root of the
 // process (the addition of 2026-11-30 under ADR-041 decision 35, answers 4 and 12).
 // Manifest bytes that the reader cannot read, and an adapter with no key or with the key
-// of another, refuse the start.
+// of another, refuse the start. So does a field of Identify of type string that is not
+// valid UTF-8, which the encoder of the transport would refuse, with an error that names
+// the field (the owner answers of 2026-12-03 on group 1, under decision 35).
 func (h *host) start() error {
+	id := h.identify()
+	if err := remote.ValidUTF8(id); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(id.Definitions, func(d string) bool { return !utf8.ValidString(d) }) {
+		return errors.New("the field aiops.remote.v0.Identify.definitions is not valid UTF-8")
+	}
 	sum := sha256.Sum256(h.manifest)
 	h.digest = "sha256:" + hex.EncodeToString(sum[:])
 	v, err := volatile(h.manifest)
