@@ -22,7 +22,16 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// definitionMarks are the cases of TestDefinitionOf that fail until the generator reads
+// the files of the definition package as the go tool does.
+var definitionMarks = expectfail.Set{
+	"a root whose path holds a character of a glob pattern": "the generator reads the repository root as a glob pattern",
+	"a file that the go tool ignores":                       "the generator reads every Go file of the definition package, those that the go tool does not build among them",
+	"a file that a constraint leaves out":                   "the generator reads every Go file of the definition package, those that the go tool does not build among them",
+}
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
 var greeters = filepath.Join("testdata", "def")
@@ -406,6 +415,57 @@ func TestDefinitionFiles(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+// The generator checks the adapter against the Go files of the definition package that
+// the go tool builds, and reads the repository root as a path. A file whose name starts
+// with _ or ., which the go tool ignores, or one that a constraint leaves out, as a draft,
+// may declare the contribution interface otherwise, and the adapter is checked against
+// the one that Go builds; a root whose path holds [ is the directory of that name.
+func TestDefinitionOf(t *testing.T) {
+	const draft = "package greeters\n\nimport \"context\"\n\n// Greeter is a draft.\ntype Greeter interface {\n\tGreet(ctx context.Context, who, lang string) (string, error)\n}\n"
+	for _, tc := range []struct {
+		name, root string
+		extra      map[string]string
+	}{
+		{"a root whose path holds a character of a glob pattern", "r[1]", nil},
+		{"a file that the go tool ignores", "r", map[string]string{"_draft.go": draft}},
+		{"a file that a constraint leaves out", "r", map[string]string{"a.go": "//go:build ignore\n\n" + draft}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			definitionMarks.Run(t, tc.name, func(t testing.TB) {
+				root := filepath.Join(t.TempDir(), tc.root)
+				dir := filepath.Join(root, "sdk", "def", "greeters", "v0")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for _, n := range []string{"definition.yaml", "greeters.go"} {
+					b, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", n))
+					if err == nil {
+						err = os.WriteFile(filepath.Join(dir, n), b, 0o644)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				for n, src := range tc.extra {
+					if err := os.WriteFile(filepath.Join(dir, n), []byte(src), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				set, _ := adapterInput(t)
+				d, files, err := definitionOf(root, set.File[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := adapter(set.File[0], d, files)
+				want, rerr := os.ReadFile(filepath.Join(greeters, "zz_adapter.go.golden"))
+				if err != nil || rerr != nil || !bytes.Equal(got, want) || len(files) != 1 {
+					t.Errorf("the adapter from %d files: %v, %v; it reads\n%s", len(files), err, rerr, got)
+				}
+			})
 		})
 	}
 }
