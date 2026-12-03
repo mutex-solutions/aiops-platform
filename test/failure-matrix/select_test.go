@@ -5,12 +5,12 @@ package failurematrix
 import (
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The harness runs every cell whose step is S1 or S2b, and no cell of a later step
@@ -59,15 +59,33 @@ func TestHarnessSelectsS1AndS2b(t *testing.T) {
 }
 
 // matrixStep is the step of the test job that runs the cells of S2b.
-const matrixStep = "MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$' ./test/failure-matrix\n"
+const matrixStep = "MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$' ./test/failure-matrix"
 
 // runsMatrixStep says whether the check target of the Makefile, or the job test of
-// ci.yml, whose bytes are b, runs matrixStep.
+// ci.yml, whose bytes are b, runs matrixStep as a command of its own, as the commands of
+// the tests of tools/kernelcheck read them: a line of the recipe of the target, or of the
+// job up to the next key at the indent of a job, that is the step alone once make's $$ is
+// read as $ and the prefix @ of a recipe line, or the key of a step that runs it, is
+// removed. A comment of make or of the shell runs nothing, and is no such line.
 func runsMatrixStep(file string, b []byte) bool {
-	within := map[bool][2]string{false: {"\ncheck:\n", "\x00"}, true: {"\n  test:\n", "\n  s1-suites:\n"}}[strings.HasSuffix(file, ".yml")]
-	_, job, _ := strings.Cut(string(b), within[0])
-	job, _, _ = strings.Cut(job, within[1])
-	return strings.Contains(strings.ReplaceAll(job, "$$", "$"), matrixStep)
+	lines := strings.Split(strings.ReplaceAll(string(b), "$$", "$"), "\n")
+	start, in := "check:", func(l string) bool { return strings.HasPrefix(l, "\t") }
+	if strings.HasSuffix(file, ".yml") {
+		start, in = "  test:", func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
+	}
+	i := slices.Index(lines, start)
+	if i < 0 {
+		return false
+	}
+	for _, l := range lines[i+1:] {
+		if !in(l) {
+			break
+		}
+		if l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: "); strings.TrimPrefix(l, "@") == matrixStep {
+			return true
+		}
+	}
+	return false
 }
 
 // The cells of S2b run in the test job, which is make check (ADR-063 decision 37: "the
@@ -104,15 +122,6 @@ const (
 	ciFile   = "../../.github/workflows/ci.yml"
 )
 
-// matrixStepMarks are the cases of TestTheMatrixStepIsReadAsACommand that fail until the
-// guard of the step reads the commands of the check target and of the job test.
-var matrixStepMarks = expectfail.Set{
-	"a commented step in the check target": "the guard searches the text from the check target to the end of the Makefile",
-	"a step in a target after check":       "the guard searches the text from the check target to the end of the Makefile",
-	"a commented step in the test job":     "the guard searches the text of the test job",
-	"a step in a job after the test job":   "the guard searches the text from the test job to the job s1-suites",
-}
-
 // The guard of the step of the cells of S2b reads what the test job runs: a step that is
 // commented out, of make or of the shell, or that a target after check or a job after
 // the job test runs, is not run by the test job (ADR-063 decision 37), and the guard
@@ -141,19 +150,17 @@ func TestTheMatrixStepIsReadAsACommand(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			matrixStepMarks.Run(t, tc.name, func(t testing.TB) {
-				b, err := os.ReadFile(tc.file)
-				if err != nil {
-					t.Fatal(err)
-				}
-				edited := tc.edit(string(b))
-				if edited == string(b) || strings.Count(edited, "MATRIX_STEP=S2b go test") != 1 {
-					t.Fatalf("%s: the edit of %s does not apply", tc.name, tc.file)
-				}
-				if runsMatrixStep(tc.file, []byte(edited)) {
-					t.Errorf("%s: the guard reads %s as running %q", tc.name, tc.file, matrixStep)
-				}
-			})
+			b, err := os.ReadFile(tc.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited := tc.edit(string(b))
+			if edited == string(b) || strings.Count(edited, "MATRIX_STEP=S2b go test") != 1 {
+				t.Fatalf("%s: the edit of %s does not apply", tc.name, tc.file)
+			}
+			if runsMatrixStep(tc.file, []byte(edited)) {
+				t.Errorf("%s: the guard reads %s as running %q", tc.name, tc.file, matrixStep)
+			}
 		})
 	}
 }
