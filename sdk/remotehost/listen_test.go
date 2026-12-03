@@ -1,16 +1,21 @@
 package remotehost
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The listen forms of ADR-041 decision 23: sdk/remotehost listens in exactly two forms,
@@ -157,4 +162,40 @@ func waitLog(s *started, words ...string) string {
 			return log
 		}
 	}
+}
+
+// counting is a listener that counts the connections that it is asked to accept.
+type counting struct {
+	net.Listener
+	accepts atomic.Int32
+}
+
+func (l *counting) Accept() (net.Conn, error) {
+	l.accepts.Add(1)
+	return l.Listener.Accept()
+}
+
+// Serve serves the protocol until its context ends and then returns nil (ADR-041 decision
+// 35, the addition of 2026-12-01, Q28 (a)). So with a context that ends during its start,
+// as when a termination signal ends the context of the main while the kernel root is
+// built, it serves nothing: it accepts no connection, closes its listener and returns nil.
+func TestRunWithAnEndedContext(t *testing.T) {
+	expectfail.Run(t, "run calls Serve while the Stop of the ended context runs on a goroutine of its own, so Serve accepts until the Stop, or returns grpc.ErrServerStopped when the Stop came first", func(t testing.TB) {
+		path := filepath.Join(socketDir(t), "s.sock")
+		h := &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, log: (&logs{}).logger()}
+		lis, creds, err := h.listen(env(path, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := &counting{Listener: lis}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := h.run(ctx, l, creds); err != nil || l.accepts.Load() != 0 {
+			t.Errorf("run with a context that has ended: %v after %d accepts, want nil and none", err, l.accepts.Load())
+		}
+		if c, err := net.Dial("unix", path); err == nil {
+			c.Close()
+			t.Error("the listener of run with a context that has ended is open")
+		}
+	})
 }
