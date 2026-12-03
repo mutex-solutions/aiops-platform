@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -587,6 +589,8 @@ func TestActivatedNamesTheStateOfTheFiber(t *testing.T) {
 // its wait leaves, so the fiber of each adapter ends once the plugin's has ended, also
 // when the teardown of the plugin's fiber outlives the budget of dispose, twice the
 // dispose deadline, 20 s, as a child's tracked work that ignores its context does.
+// While a fiber of the ended activation lives, the activation of a new session on the
+// host provides the key of its adapter in a realm of its own.
 func TestDisposeEndsEveryFiber(t *testing.T) {
 	release := make(chan struct{})
 	defer func() {
@@ -629,6 +633,15 @@ func TestDisposeEndsEveryFiber(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	cc := k.s.dial(t, nil)
+	if _, err := hello(t, cc, kernelHello(0)); err != nil {
+		t.Fatal(err)
+	}
+	next := k.s.session(t, cc)
+	next.open()
+	if s := next.activate(`{}`).GetStatus(); s.GetCode() != 0 {
+		t.Errorf("an activation while a fiber of the ended one lives: %v, want OK in a realm of its own", s)
+	}
 	close(release)
 	for i, f := range fibers {
 		var st kernel.State
@@ -639,4 +652,85 @@ func TestDisposeEndsEveryFiber(t *testing.T) {
 			t.Errorf("the fiber %d is %v 10s after the plugin's tracked work has ended, want DISPOSED", i, st)
 		}
 	}
+}
+
+// Each activation lives in realms of its own for the key of each adapter, so that two
+// activations of one process that overlap, as a reconnect does with the session it
+// replaces, never share one (the doc of activate). The kernel package keeps the address
+// of a key in a realm for the life of the process, so the host takes the labels of an
+// activation from those that ended activations gave back, and the labels in use are as
+// many as the activations that run at once: a thousand activations in a row, half of
+// them refused by the plugin's Apply, beside one that stays ACTIVE, add none. An
+// activation that overlaps the one that stays ACTIVE does not share its realm: its adapter
+// provides the key and its Apply runs. The count reads the heap profile: the labels in use
+// that kernel.NewLabel allocated.
+func TestActivationsReuseTheirRealms(t *testing.T) {
+	expectfail.Run(t, "each activation makes a realm label for the key of each adapter, whose address the kernel package keeps for the life of the process", func(t testing.TB) {
+		defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
+		runtime.MemProfileRate = 1
+		s := start(t, &host{plugin: (&probe{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}},
+			env(filepath.Join(socketDir(t), "s.sock"), ""))
+		activate := func(id *remotev0.ActivationId, config string) *scripted {
+			t.Helper()
+			cc := s.dial(t, nil)
+			if _, err := hello(t, cc, kernelHello(0)); err != nil {
+				t.Fatal(err)
+			}
+			k := s.session(t, cc)
+			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: id}}})
+			k.recv()
+			k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: id, Config: []byte(config)}}})
+			if f := k.recv(); f.GetActivated() == nil || (f.GetActivated().GetStatus().GetCode() == 0) != (config == "{}") {
+				t.Fatalf("the answer to an Activate with %s: %v", config, f)
+			}
+			return k
+		}
+		run := func(n int) {
+			t.Helper()
+			for i := range n {
+				k := activate(actID, []string{"{}", `{"fail":true}`}[i%2])
+				k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+				if f := k.recv(); f.GetDeactivated() == nil {
+					t.Fatalf("the answer to Deactivate: %v", f)
+				}
+				k.end()
+				k.cc.Close()
+			}
+		}
+		activate(&remotev0.ActivationId{Replica: bytes.Repeat([]byte{8}, 16), Epoch: 1}, "{}")
+		run(10)
+		before := labels(t)
+		run(1000)
+		if after := labels(t); after > before {
+			t.Errorf("%d labels in use after the activations in a row, %d before them", after, before)
+		}
+	})
+}
+
+// labels is the number of labels in use that kernel.NewLabel allocated while the rate of
+// the heap profile was 1, which the profile has after two collections.
+func labels(t testing.TB) int64 {
+	t.Helper()
+	runtime.GC()
+	runtime.GC()
+	n, _ := runtime.MemProfile(nil, false)
+	p := make([]runtime.MemProfileRecord, n+64)
+	n, ok := runtime.MemProfile(p, false)
+	if !ok {
+		t.Fatal("the heap profile grew while it was read")
+	}
+	var in int64
+	for _, r := range p[:n] {
+		for frames := runtime.CallersFrames(r.Stack()); ; {
+			f, more := frames.Next()
+			if f.Function == "github.com/mutex-solutions/aiops-platform/sdk/kernel.NewLabel" {
+				in += r.InUseObjects()
+				break
+			}
+			if !more {
+				break
+			}
+		}
+	}
+	return in
 }
