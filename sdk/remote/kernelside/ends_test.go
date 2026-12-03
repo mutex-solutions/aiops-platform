@@ -27,7 +27,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// endsMarks are the cases of TestEnds that fail until Deactivate waits for Deactivated by
+// the bound that it takes as it starts.
+var endsMarks = expectfail.Set{
+	"a Deactivate whose send takes part of its bound": "Deactivate waits a full bound for Deactivated after a send that used part of it",
+}
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
 // aiops-reason unless it is empty, as the transport refuses with none.
@@ -552,6 +559,51 @@ func TestEnds(t *testing.T) {
 				}
 			}
 		}},
+		// Deactivate waits for Deactivated no longer than the bound that it takes as it
+		// starts, the smaller of Timings.Deactivate and half the dispose deadline, which its
+		// wait for the lock of the stream's sends and its send use part of: the step ends
+		// within that bound, and so within the dispose deadline (decisions 16 and 17;
+		// reading 9 of the addition of 2026-12-01 under decision 35). The plugin reads
+		// nothing until 600ms after Deactivate starts, so a callback answer that waits for
+		// its window holds that lock until then, and it never answers the Deactivate.
+		{"a Deactivate whose send takes part of its bound", func(t testing.TB) {
+			r := row(nil)
+			r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return make([]byte, 256<<10), nil }
+			resume := make(chan struct{})
+			c := over(t, &plugin{server: []grpc.ServerOption{grpc.StaticStreamWindowSize(1 << 16)}, session: script(identify(), func(s session, _ *remotev0.Open) error {
+				a, err := activate(s, ok0)
+				if err != nil {
+					return err
+				}
+				for n := uint64(1); n <= 2; n++ {
+					if err := s.Send(callback(a.Activation, n)); err != nil {
+						return err
+					}
+				}
+				select {
+				case <-resume:
+				case <-s.Context().Done():
+				}
+				return drain(s, nil)
+			})}, Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			for end := time.Now().Add(5 * time.Second); !waitsForWindow(); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("no callback answer waits in a Send for the window")
+				}
+			}
+			start := time.Now()
+			time.AfterFunc(600*time.Millisecond, func() { close(resume) })
+			err := c.Deactivate(timeout(t, 2*time.Second))
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1300*time.Millisecond || !closed(c) {
+				t.Errorf("a Deactivate under a dispose deadline of 2s whose send waits 600ms: %v after %v; want the bound of 1s passed and reported within it, and the connection closed", err, took)
+			}
+		}},
 		// A connection that stalls at the socket level, as that of a plugin process that has
 		// stopped once its socket buffers are full, holds every write of the kernel's
 		// transport, the GOAWAY that grpc-go writes as the connection closes among them,
@@ -1000,7 +1052,7 @@ func TestEnds(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { endsMarks.Run(t, tc.name, tc.run) })
 	}
 }
 
