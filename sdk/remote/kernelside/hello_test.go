@@ -1,6 +1,7 @@
 package kernelside
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,11 +18,36 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// helloMarks are the cases of TestHello that fail until the kernel side reads the Hello
+// of the plugin as its transport receives it.
+var helloMarks = expectfail.Set{
+	"a Hello as the kernel receives it": "the bound of a Hello is measured on the message that it decodes to, and a Hello that does not decode fails with a plain error of the transport",
+}
+
+// helloBytes is a codec of the plugin's server that writes the answer to Hello as the
+// bytes that it holds, as a plugin not written in Go may encode it, and any other message
+// as proto does.
+type helloBytes []byte
+
+func (b helloBytes) Marshal(v any) ([]byte, error) {
+	if _, ok := v.(*handshake.Hello); ok {
+		return b, nil
+	}
+	return proto.Marshal(v.(proto.Message))
+}
+
+func (helloBytes) Unmarshal(data []byte, v any) error {
+	return proto.Unmarshal(data, v.(proto.Message))
+}
+func (helloBytes) Name() string { return "proto" }
 
 // stalls is a Hello that never answers.
 func stalls(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
@@ -191,6 +217,45 @@ func TestHello(t *testing.T) {
 				}
 			}
 		}},
+		// A Hello is held to its bound as encoded, the bytes that the kernel receives, and
+		// not as the message that they decode to encodes again: a field repeated past 4,096
+		// bytes decodes to a few, and is refused with bound (decision 19). A Hello that the
+		// kernel cannot decode, as one whose diagnostics hold a string that is not valid
+		// UTF-8, breaks the form of a Hello and is refused with protocol, as one of the
+		// wrong kind is (decision 10). Either way the connection is closed, no session is
+		// opened, and the log names the peer and nothing of the content.
+		{"a Hello as the kernel receives it", func(t testing.TB) {
+			valid, err := proto.Marshal(&handshake.Hello{Majors: []uint32{0}, Kind: handshake.Kind_PLUGIN, Diagnostics: map[string]string{"sdk": "zebra~"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			repeated := slices.Clone(valid)
+			for len(repeated) <= remote.HelloBytes {
+				repeated = protowire.AppendVarint(protowire.AppendTag(repeated, 2, protowire.VarintType), uint64(handshake.Kind_PLUGIN))
+			}
+			for _, tc := range []struct {
+				what   string
+				hello  []byte
+				code   codes.Code
+				reason string
+				log    string
+			}{
+				{"its kind repeated past 4096 bytes", repeated, codes.ResourceExhausted, remote.ReasonBound, "4096 bytes"},
+				{"a diagnostic that is not valid UTF-8", bytes.Replace(valid, []byte("zebra~"), []byte("zebra\xff"), 1), codes.InvalidArgument, remote.ReasonProtocol, "does not decode"},
+			} {
+				log, l := newLog()
+				var sessions atomic.Int32
+				c := over(t, &plugin{server: []grpc.ServerOption{grpc.ForceServerCodec(helloBytes(tc.hello))},
+					session: func(s session) error { sessions.Add(1); return script(identify(), nil)(s) }}, Timings{})
+				err := c.Handshake(timeout(t, 5*time.Second), row(log))
+				if !isStatus(err, tc.code, tc.reason) || !isStatus(c.Err(), tc.code, tc.reason) || !closed(c) || sessions.Load() != 0 {
+					t.Errorf("a Hello with %s: %v, the session %v, the connection closed: %v, sessions: %d; want %v with %s, closed, none", tc.what, err, c.Err(), closed(c), sessions.Load(), tc.code, tc.reason)
+				}
+				if s := l.String(); !strings.Contains(s, "acme/echo") || !strings.Contains(s, tc.log) || strings.Contains(s, "zebra") {
+					t.Errorf("the log of a Hello with %s, want the peer and %q and nothing of the content:\n%s", tc.what, tc.log, s)
+				}
+			}
+		}},
 		// An accepted Hello is logged with its majors and its diagnostics, each value
 		// quoted with its control characters escaped (decision 19).
 		{"an accepted Hello is logged escaped", func(t testing.TB) {
@@ -253,6 +318,6 @@ func TestHello(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { helloMarks.Run(t, tc.name, tc.run) })
 	}
 }
