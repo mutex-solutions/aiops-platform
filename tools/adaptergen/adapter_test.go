@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"go/ast"
+	"go/build"
 	"go/format"
 	"go/parser"
 	"go/token"
+	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -19,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
@@ -334,6 +338,72 @@ func TestAdapter(t *testing.T) {
 			t.Errorf("the glue of a definition: %v, %v", err, slices.Sorted(maps.Keys(gen)))
 		}
 	})
+}
+
+// fileMarks are the cases of TestDefinitionFiles that fail until the glue of a proto has
+// a name that Go builds on every platform and outside the tests.
+var fileMarks = expectfail.Set{
+	"windows": "the glue of the definition windows is zz_windows.go, which Go builds for windows alone",
+	"linux":   "the glue of the definition linux is zz_linux.go, which Go builds for linux alone",
+	"test":    "the glue of the definition test is zz_test.go, which Go builds in the tests alone",
+	"adapter": "the generator refuses a definition named adapter, whose glue would be its adapter's file",
+}
+
+// The files that the generator writes for a definition, the glue and the adapter, are
+// built on every platform and outside the tests, and no two share a name, whatever the
+// name of the definition within the grammar [a-z][a-z0-9]* of plugingen. Go reads the
+// last part of a file name after an underscore that is a GOOS or a GOARCH as a
+// constraint and a name that ends in _test.go as a test, and windows, linux, test and
+// adapter are names of that grammar.
+func TestDefinitionFiles(t *testing.T) {
+	for _, name := range []string{"windows", "linux", "test", "adapter"} {
+		t.Run(name, func(t *testing.T) {
+			fileMarks.Run(t, name, func(t testing.TB) {
+				set, src := adapterInput(t)
+				f, pkg := set.File[0], "aiops.def."+name+".v0"
+				f.Name, f.Package = proto.String("sdk/def/"+name+"/v0/"+name+".proto"), proto.String(pkg)
+				for _, m := range f.Service[0].Method {
+					m.InputType = proto.String(strings.Replace(m.GetInputType(), "aiops.def.greeters.v0", pkg, 1))
+					m.OutputType = proto.String(strings.Replace(m.GetOutputType(), "aiops.def.greeters.v0", pkg, 1))
+				}
+				yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.Name = name
+				file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gen, err := glue(set)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := adapter(f, d, []*ast.File{file})
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := "sdk/remote/def/" + name + "/v0"
+				if _, ok := gen[dir+"/zz_adapter.go"]; ok {
+					t.Errorf("the glue is %s/zz_adapter.go, the file of the adapter", dir)
+				}
+				gen[dir+"/zz_adapter.go"] = b
+				for p, src := range gen {
+					for _, platform := range [][2]string{{"linux", "amd64"}, {"darwin", "arm64"}} {
+						ctx := build.Context{GOOS: platform[0], GOARCH: platform[1], Compiler: "gc",
+							OpenFile: func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }}
+						if ok, err := ctx.MatchFile(path.Dir(p), path.Base(p)); !ok || err != nil || strings.HasSuffix(p, "_test.go") {
+							t.Errorf("%s is not built for %s/%s outside the tests: %v", p, platform[0], platform[1], err)
+						}
+					}
+				}
+			})
+		})
+	}
 }
 
 // Each message of a definition's proto numbers its fields from 1 in the order of the Go
