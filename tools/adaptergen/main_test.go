@@ -22,17 +22,9 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // onceMarks are the cases of TestNamesDeclaredOnce that fail until the generator refuses
-// a name that its files declare twice in one Go package.
-var onceMarks = expectfail.Set{
-	"a message named as the client interface of a service": "the generator does not hold the names that its files declare in one Go package apart",
-	"two services whose full method names meet":            "the generator does not hold the names that its files declare in one Go package apart",
-}
-
 // machineMarks are the cases of TestGenerateReadsNothingOfTheMachine that fail until the
 var update = flag.Bool("update", false, "write the golden file of the glue")
 
@@ -223,31 +215,29 @@ func TestNamesDeclaredOnce(t *testing.T) {
 		}, "sdk/remote/x/zz_x_glue.go declares Store_Get_X_FullMethodName twice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			onceMarks.Run(t, tc.name, func(t testing.TB) {
-				set := glueSet(t)
-				tc.edit(set)
-				b, err := proto.Marshal(set)
-				if err != nil {
+			set := glueSet(t)
+			tc.edit(set)
+			b, err := proto.Marshal(set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixtures := t.TempDir()
+			for name, content := range map[string][]byte{"set.pb": b, "x.pb.go": []byte(wire + tc.types)} {
+				if err := os.WriteFile(filepath.Join(fixtures, name), content, 0o644); err != nil {
 					t.Fatal(err)
 				}
-				fixtures := t.TempDir()
-				for name, content := range map[string][]byte{"set.pb": b, "x.pb.go": []byte(wire + tc.types)} {
-					if err := os.WriteFile(filepath.Join(fixtures, name), content, 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				root := pluginRoot(t, map[string]string{})
-				t.Setenv("TMPDIR", t.TempDir())
-				t.Setenv("GOPROXY", "off")
-				fakeCompiler(t, "#!/bin/sh\nfor a; do case $a in --go_out=*) out=${a#--go_out=};; --descriptor_set_out=*) set=${a#--descriptor_set_out=};; esac; done\n"+
-					"mkdir -p \"$out/sdk/remote/x\" && cp '"+filepath.Join(fixtures, "x.pb.go")+"' \"$out/sdk/remote/x/x.pb.go\" && cp '"+filepath.Join(fixtures, "set.pb")+"' \"$set\"\n")
-				if err := run(context.Background(), root, true); err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("the run: %v; want %q", err, tc.want)
-				}
-				if _, err := os.Stat(filepath.Join(root, "sdk")); !os.IsNotExist(err) {
-					t.Errorf("the run wrote into the root: %v", err)
-				}
-			})
+			}
+			root := pluginRoot(t, map[string]string{})
+			t.Setenv("TMPDIR", t.TempDir())
+			t.Setenv("GOPROXY", "off")
+			fakeCompiler(t, "#!/bin/sh\nfor a; do case $a in --go_out=*) out=${a#--go_out=};; --descriptor_set_out=*) set=${a#--descriptor_set_out=};; esac; done\n"+
+				"mkdir -p \"$out/sdk/remote/x\" && cp '"+filepath.Join(fixtures, "x.pb.go")+"' \"$out/sdk/remote/x/x.pb.go\" && cp '"+filepath.Join(fixtures, "set.pb")+"' \"$set\"\n")
+			if err := run(context.Background(), root, true); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("the run: %v; want %q", err, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(root, "sdk")); !os.IsNotExist(err) {
+				t.Errorf("the run wrote into the root: %v", err)
+			}
 		})
 	}
 }

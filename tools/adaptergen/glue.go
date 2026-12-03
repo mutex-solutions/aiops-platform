@@ -3,8 +3,13 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
+	"go/token"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -238,6 +243,56 @@ func service(p func(string, ...any), imp, pkg, source string, s *descriptorpb.Se
 			p("info := &grpc.UnaryServerInfo{Server: srv, FullMethod: %s_%s_FullMethodName}", n, c.name)
 			p("handler := func(ctx context.Context, req any) (any, error) {\nreturn srv.(%sServer).%s(ctx, req.(*%s))\n}", n, c.name, c.in)
 			p("return interceptor(ctx, in, info, handler)\n}")
+		}
+	}
+	return nil
+}
+
+// once refuses a name that two of the Go files of gen in one Go package, one directory,
+// declare at the package level, or that one of them declares twice, with the files and
+// the name: protoc-gen-go, the glue and the adapter of a definition each derive the names
+// that they declare from the proto, as a message StoreClient and the client interface of
+// a service Store, or the full method names of an rpc Get_X of a service Store and of an
+// rpc X of a service Store_Get, and Go declares a name once in a package.
+func once(gen map[string][]byte) error {
+	declared := map[string]map[string]string{} // by directory, the file that declares each name
+	for _, p := range slices.Sorted(maps.Keys(gen)) {
+		f, err := parser.ParseFile(token.NewFileSet(), p, gen[p], parser.SkipObjectResolution)
+		if err != nil {
+			return fmt.Errorf("%s does not parse: %w", p, err)
+		}
+		if declared[path.Dir(p)] == nil {
+			declared[path.Dir(p)] = map[string]string{}
+		}
+		names := declared[path.Dir(p)]
+		for _, d := range f.Decls {
+			var ids []*ast.Ident
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					ids = append(ids, d.Name)
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					switch sp := sp.(type) {
+					case *ast.TypeSpec:
+						ids = append(ids, sp.Name)
+					case *ast.ValueSpec:
+						ids = append(ids, sp.Names...)
+					}
+				}
+			}
+			for _, id := range ids {
+				switch q, ok := names[id.Name]; {
+				case id.Name == "_" || id.Name == "init":
+				case q == p:
+					return fmt.Errorf("%s declares %s twice", p, id.Name)
+				case ok:
+					return fmt.Errorf("%s and %s both declare %s in one Go package", q, p, id.Name)
+				default:
+					names[id.Name] = p
+				}
+			}
 		}
 	}
 	return nil

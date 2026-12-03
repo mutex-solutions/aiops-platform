@@ -184,6 +184,9 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 		imp, _, _ := goPackage(f.GetName())
 		gen[strings.TrimPrefix(imp, mp+"/")+"/zz_adapter.go"] = b
 	}
+	if err := once(gen); err != nil {
+		return nil, err
+	}
 	return gen, nil
 }
 
