@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // testKey is the key of the definition of the tests in a plugin process, which the
@@ -438,6 +439,45 @@ func TestNamesNotValidUTF8(t *testing.T) {
 				t.Errorf("%s that is not valid UTF-8: %v, want an error that names %s", tc.name, err, tc.field)
 			}
 			k.ping()
+		})
+	}
+}
+
+// metadataMarks are the cases of TestCallMetadataNamesOneRegistration that fail until a
+// call whose aiops-effect has more than one value is refused.
+var metadataMarks = expectfail.Set{
+	"two values of aiops-effect": "target reads the first value of aiops-effect and drops the others, so the call is served for the first",
+}
+
+// Each call of a definition's service names one registration: one value of
+// aiops-activation and one of aiops-effect (ADR-041 decision 9). A call whose metadata
+// holds two values of either is refused with protocol, and the activation and the session
+// stay. The case of two values of aiops-activation passes on the base of its commit.
+func TestCallMetadataNamesOneRegistration(t *testing.T) {
+	act, _ := idOf(actID)
+	for _, tc := range []struct {
+		name string
+		md   []string
+	}{
+		{"two values of aiops-effect", []string{remote.MetadataActivation, act.String(), remote.MetadataEffect, "1", remote.MetadataEffect, "2"}},
+		{"two values of aiops-activation", []string{remote.MetadataActivation, act.String(), remote.MetadataActivation, act.String(), remote.MetadataEffect, "1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metadataMarks.Run(t, tc.name, func(t testing.TB) {
+				k := openSession(t, &host{plugin: (&user{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+				k.activateUser(`{"register":["a","b"],"listen":[]}`, ok)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				var md metadata.MD
+				err := k.cc.Invoke(metadata.AppendToOutgoingContext(ctx, tc.md...), "/aiops.test.v0.Test/Call", wrapperspb.String("x"), new(wrapperspb.StringValue), grpc.Trailer(&md))
+				if !refusedWith(err, md, codes.InvalidArgument, remote.ReasonProtocol) {
+					t.Errorf("a call with %s: %v, %v, want protocol", tc.name, err, md)
+				}
+				if out, _, err := k.call(actID, 1, "x"); err != nil || out != "a:x" {
+					t.Errorf("a call after it: %q, %v, want the registration served", out, err)
+				}
+				k.ping()
+			})
 		})
 	}
 }
