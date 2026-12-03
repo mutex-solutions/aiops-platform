@@ -249,7 +249,8 @@ func (h *host) start() error {
 }
 
 // run serves the protocol on lis until ctx ends. Each session ends, and with it its
-// activation, before the kernel root of the process closes.
+// activation, before the kernel root of the process closes. A call that the host does not
+// serve is answered by unknown.
 func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.TransportCredentials) error {
 	if err := h.start(); err != nil {
 		lis.Close()
@@ -263,7 +264,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 		}
 	}()
 	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
-		grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
+		grpc.UnknownServiceHandler(unknown), grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
 		opts = append(opts, grpc.Creds(creds))
 	}
@@ -276,6 +277,15 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 	stop := context.AfterFunc(ctx, s.Stop)
 	defer stop()
 	return s.Serve(lis)
+}
+
+// unknown answers a call of a method that the service of a definition does not have, or of
+// a service that is not registered, with UNIMPLEMENTED and the reason unknown in the
+// trailer aiops-reason, the row of ADR-041 decision 10 for a call that the receiver does
+// not know: the activation and the session stay (decision 8; ADR-063 decision 28).
+func unknown(_ any, s grpc.ServerStream) error {
+	m, _ := grpc.MethodFromServerStream(s)
+	return refusal(s.Context(), remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a call that this plugin does not serve: " + m})
 }
 
 // answer is the interceptor of each unary call that the host serves, the calls of a

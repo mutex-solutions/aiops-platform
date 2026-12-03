@@ -63,5 +63,8 @@
 // UTF-8, the fields of Identify (decision 10, its note of 2026-12-03). A plugin listens on a remote hook through the key of the definition that
 // owns the hook, whose value in this process sends a Register of kind listener; the
 // process never calls the kernel's On for a remote hook, so the host sets no
-// kernel.Config.Listeners (the addition of 2026-12-01 under decision 35).
+// kernel.Config.Listeners (the addition of 2026-12-01 under decision 35). A call that the
+// plugin does not serve, of a method that the service of a definition does not have or of
+// a service that is not registered, is answered UNIMPLEMENTED with the reason unknown, and
+// the activation and the session stay (decisions 8 and 10).
 package remotehost
