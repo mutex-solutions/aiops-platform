@@ -207,8 +207,8 @@ func (t *tree) mountItems(ctx context.Context, ids []string) []mountItem {
 	}
 	t.mu.Unlock()
 	for i := range items {
-		p, cfg, mc := t.build(ctx, items[i].pc, items[i].spec)
-		items[i].mc, items[i].op = mc, mc.MountOp(p, cfg)
+		p, cfg, mc, rebuild := t.build(ctx, items[i].pc, items[i].spec)
+		items[i].mc, items[i].op, items[i].rebuild = mc, mc.MountOp(p, cfg), rebuild
 	}
 	return items
 }
@@ -238,11 +238,11 @@ func (t *tree) stage(ctx context.Context, ops []def.Op) (*plan, error) {
 	// for an update in place, and refuses the whole batch on an error. A row that gains
 	// its first reference is one: its inject gains configRefsReady, which replaces it.
 	// So is each child of a group the plan replaces, whatever the order of the
-	// operations. A fiber whose plugin changes cannot vet the config: the launcher's
-	// admission does (boot profileContext.Admit).
+	// operations. A fiber whose plugin changes cannot vet the config, nor can a stand-in
+	// (build): the launcher's admission does (boot profileContext.Admit).
 	for _, d := range p.retired {
 		e, was := t.entries[d.id], p.snap.entries[d.id]
-		if e != nil && t.mount(e) == def.Mounted && !isGroup(e.spec.Plugin) && was.fiber == d.fiber && was.spec.Plugin == e.spec.Plugin {
+		if e != nil && t.mount(e) == def.Mounted && !isGroup(e.spec.Plugin) && was.fiber == d.fiber && !was.rebuild && was.spec.Plugin == e.spec.Plugin {
 			p.vets = append(p.vets, kernel.CommitOp(d.fiber, e.spec.Config))
 		}
 	}
@@ -361,7 +361,12 @@ func (t *tree) stageOne(ctx context.Context, p *plan, op def.Op) (def.Result, er
 			return r, def.ErrNotFound
 		}
 		r.Outcome = def.Unchanged
-		if t.mount(cur) == def.Mounted && cur.fiber != nil && !gone(ctx, cur.fiber) {
+		switch {
+		case t.mount(cur) != def.Mounted || cur.fiber == nil || gone(ctx, cur.fiber):
+		case cur.rebuild: // the stand-in would return the refusal of its mount
+			t.renew(ctx, p, e.ID)
+			r.Outcome = def.Restarted
+		default:
 			p.updates = append(p.updates, held{id: e.ID, op: kernel.UpdateOp(cur.fiber)})
 			r.Outcome = def.Restarted
 		}
@@ -378,8 +383,10 @@ func (t *tree) stageOne(ctx context.Context, p *plan, op def.Op) (def.Result, er
 // mounted by the group's next activation, so a change of its config restarts it; a change of
 // config restarts it with the new config, unless only volatile paths changed
 // (def.VolatileOnly) and the fiber is ACTIVE, as in the oracle: a FAILED or PENDING
-// fiber has no activation to take values in place. An update that changes nothing
-// leaves the fiber as it is, FAILED or not: def.OpRestart restarts it. A volatile
+// fiber has no activation to take values in place; a change of config of a row whose
+// fiber is a stand-in that a restart mounts again (entry.rebuild) mounts it again. An
+// update that changes nothing leaves the fiber as it is, FAILED or not: def.OpRestart
+// restarts it. A volatile
 // commit is the tree's new config, the same config retained by the kernel with kernel.CommitOp in the
 // plan's batch, and a loader/volatile-update event once the batch is committed. The
 // two records change
@@ -440,6 +447,9 @@ func (t *tree) stageUpdate(ctx context.Context, p *plan, cur *entry, e def.Entry
 	switch {
 	case len(paths) == 0:
 		return def.Unchanged
+	case cur.rebuild: // the stand-in would return the refusal of its mount
+		t.renew(ctx, p, e.ID)
+		return def.Restarted
 	case only && active(ctx, cur.fiber): // a fiber that is not ACTIVE runs no activation to tell
 		p.updates = append(p.updates, held{id: e.ID, op: kernel.CommitOp(cur.fiber, e.Config)})
 		p.announce = append(p.announce, def.VolatileUpdateArgs{ID: e.ID, Config: def.WithoutRefs(e.Config), Paths: paths})
@@ -447,6 +457,14 @@ func (t *tree) stageUpdate(ctx context.Context, p *plan, cur *entry, e def.Entry
 	}
 	p.updates = append(p.updates, held{id: e.ID, op: kernel.UpdateOpWith(cur.fiber, e.Config)})
 	return def.Restarted
+}
+
+// renew gives up for p the fiber of the entry id, a stand-in (entry.rebuild), and mounts
+// the entry again, which builds it again.
+func (t *tree) renew(ctx context.Context, p *plan, id string) {
+	t.retireIn(ctx, p, id)
+	p.renewed[id] = true
+	p.mounts = append(p.mounts, id)
 }
 
 // renewedAbove reports whether p replaces the fiber of a group above e.

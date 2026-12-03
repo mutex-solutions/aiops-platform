@@ -194,10 +194,12 @@ func (p *profileContext) input(c Composition) GateInput {
 // the manifest that install kept of the remote plugin that plugins.lock holds under id
 // into a plugin value, with the function of the module table (Registry.Remote; ADR-063
 // decision 12). It reads the home at every call, so it builds the value of a plugin
-// that was locked after boot. The loader calls it at every mount, a restart of a row or
-// of a group among them, and the home may have changed since the gate read it: it
-// builds the value of an artifact that a generation admitted, and of no other
-// (pinned).
+// that was locked after boot. The loader calls it at every mount of a row of the
+// plugin: a create, a replacement of the row's fiber, a group activation that mounts its
+// children, and a restart, or an update of the config, of a row whose value it did not
+// build. A restart of the row's fiber, by OpRestart, a retry or a provider's epoch,
+// reuses the value of its mount. The home may have changed since the gate read it: it
+// builds the value of an artifact that a generation admitted, and of no other (pinned).
 //
 // The value is built from the home as it is now: the lock entry, the kept files and the
 // record are read as the gate reads them (installedArtifact), and an id with no remote

@@ -612,8 +612,8 @@ func TestTheCatalogAnswersForALockedRemotePlugin(t *testing.T) {
 
 // The function that the launcher hands the loader builds the value of an artifact that
 // a generation admitted, and of no other (ADR-063 decision 12). The loader asks it at
-// every mount, a restart of a row or of a group among them, and the home may have
-// changed since the gate read it: an artifact that was installed again and that no
+// every mount of a row, a group's activation that mounts its children among them, and
+// the home may have changed since the gate read it: an artifact that was installed again and that no
 // generation admitted, or that the gate denies, is not built. The digest that
 // plugins.lock names for the id is the one that the committed generation pinned, or
 // the generation that Admit admitted last, which reload mounts before it commits it, or

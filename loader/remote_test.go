@@ -12,7 +12,6 @@ import (
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The loader resolves a row whose plugin the module table does not hold through the
@@ -160,16 +159,15 @@ func TestLoaderAsksTheFunctionAgainForARowWithNoValue(t *testing.T) {
 	if res := x.apply(update(row("late", "acme/late"))); res[0].Outcome != def.Unchanged || x.state("late") != kernel.Failed {
 		t.Errorf("an update that changes nothing: %+v, the row is %s; want it left as it is", res, x.state("late"))
 	}
-	expectfail.Run(t, "a restart of a row with no value restarts the stand-in that returns the refusal of its mount", func(t testing.TB) {
-		if res := x.apply(restart("far")); res[0].Outcome != def.Restarted || x.state("far") != kernel.Active || p.count("acme/far") != 1 {
-			t.Errorf("a restart of the row: %+v, the row is %s and its value applied %d times; want it mounted again with the value", res, x.state("far"), p.count("acme/far"))
-		}
-		late := row("late", "acme/late")
-		late.Config = map[string]any{"reply": "again"}
-		if res := x.apply(update(late)); res[0].Outcome != def.Restarted || x.state("late") != kernel.Active || p.count("acme/late") != 1 {
-			t.Errorf("an update of the config: %+v, the row is %s and its value applied %d times; want it mounted again with the value", res, x.state("late"), p.count("acme/late"))
-		}
-	})
+	if res := x.apply(restart("far")); res[0].Outcome != def.Restarted || x.state("far") != kernel.Active || p.count("acme/far") != 1 {
+		t.Errorf("a restart of the row: %+v, the row is %s and its value applied %d times; want it mounted again with the value", res, x.state("far"), p.count("acme/far"))
+	}
+	late := row("late", "acme/late")
+	late.Config = map[string]any{"reply": "again"}
+	if res := x.apply(update(late)); res[0].Outcome != def.Restarted || x.state("late") != kernel.Active || p.count("acme/late") != 1 {
+		t.Errorf("an update of the config: %+v, the row is %s and its value applied %d times; want it mounted again with the value", res, x.state("late"), p.count("acme/late"))
+	}
+	x.consistent()
 	asked := len(b.calls())
 	x.apply(restart("far"))
 	if got := b.calls(); len(got) != asked {

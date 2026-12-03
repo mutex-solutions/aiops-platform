@@ -47,8 +47,9 @@ type BatchFunc func(ctx context.Context, ops ...kernel.BatchOp) ([]*kernel.Fiber
 // Remote builds the plugin value of an id that Plugins does not hold: it is the
 // launcher's function that turns the manifest that install kept of a locked remote
 // plugin into a value (ADR-063 decision 12). It comes here as Plugins does, and the
-// loader alone holds it and every value it builds. It is nil where the distribution
-// runs no remote code.
+// loader alone holds it and every value it builds. Boot always hands its function, which
+// answers ErrUnknownPlugin with the reason where the module table carries none that
+// builds such a value; a loader with no Remote answers ErrUnknownPlugin itself.
 type Config struct {
 	Rows    []def.EntrySpec
 	Batch   BatchFunc
@@ -103,12 +104,15 @@ func New() kernel.Plugin {
 // entry is one row of the tree. fiber is nil while the entry has none: it is not
 // mounted, or its group is not active. kids is the context a group mounts its
 // children from, set while the group's activation lives. claim is the group
-// activation that is mounting the entry, from mountUnder until adopt.
+// activation that is mounting the entry, from mountUnder until adopt. rebuild says
+// that fiber is the stand-in of a row of an id that the module table does not hold
+// (build), which a restart mounts again (stage).
 type entry struct {
-	spec  def.EntrySpec
-	fiber *kernel.Fiber
-	kids  *kernel.Context
-	claim *kernel.Context
+	spec    def.EntrySpec
+	fiber   *kernel.Fiber
+	kids    *kernel.Context
+	claim   *kernel.Context
+	rebuild bool
 }
 
 type tree struct {
@@ -116,7 +120,11 @@ type tree struct {
 	cat     launch.Catalog
 	plugins map[string]kernel.Plugin // Config.Plugins
 	// remote is Config.Remote, and built holds, by plugin id, the kernel.Plugin that it
-	// built at the last mount of a row of an id that plugins does not hold.
+	// built at the last mount of a row of an id that plugins does not hold. It is asked at
+	// every mount of such a row: a create, a replacement of its fiber, a group activation
+	// that mounts its children, and a restart, or an update of the config, of a row whose
+	// value it did not build (entry.rebuild). A restart of a row's fiber, by def.OpRestart,
+	// a retry or a provider's epoch, reuses the value of its mount.
 	remote func(id string) (kernel.Plugin, error)
 	built  sync.Map
 	batch  BatchFunc
@@ -343,18 +351,19 @@ func (t *tree) mountUnder(c *kernel.Context, parent string) {
 	}
 	t.mu.Unlock()
 	for _, s := range specs {
-		p, cfg, mc := t.build(c.Std(), c, s)
+		p, cfg, mc, rebuild := t.build(c.Std(), c, s)
 		f := mc.Plugin(p, cfg)
-		t.adopt(c.Std(), mountItem{spec: s, pc: c, mc: mc}, f)
+		t.adopt(c.Std(), mountItem{spec: s, pc: c, mc: mc, rebuild: rebuild}, f)
 	}
 }
 
 // mountItem is an entry that is being mounted from pc, with the context made for it.
 type mountItem struct {
-	spec def.EntrySpec
-	pc   *kernel.Context
-	mc   *kernel.Context
-	op   kernel.BatchOp
+	spec    def.EntrySpec
+	pc      *kernel.Context
+	mc      *kernel.Context
+	op      kernel.BatchOp
+	rebuild bool // entry.rebuild
 }
 
 // adopt records f as the fiber of the entry, unless its group has restarted since
@@ -368,7 +377,7 @@ func (t *tree) adopt(ctx context.Context, m mountItem, f *kernel.Fiber) {
 			e.claim = nil
 		}
 		if t.parentCtx(e) == m.pc {
-			e.fiber = f
+			e.fiber, e.rebuild = f, m.rebuild
 		}
 	}
 	t.mu.Unlock()
@@ -378,14 +387,18 @@ func (t *tree) adopt(ctx context.Context, m mountItem, f *kernel.Fiber) {
 // build makes what mounts e from pc: the plugin, its config and the context. A row
 // that cannot be built (an unknown plugin or key name, an isolate or intercept the
 // kernel refuses, a listener of loader/patch-context that fails or vetoes with
-// def.ErrPatchVetoed) is mounted as a fiber whose Apply returns the reason: that row
-// is FAILED, its plugin never runs, and the loader and the other rows are not.
-func (t *tree) build(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (kernel.Plugin, any, *kernel.Context) {
+// def.ErrPatchVetoed, a value that the launcher's function did not build) is mounted
+// as a stand-in, a fiber whose Apply returns the reason: that row is FAILED, its plugin
+// never runs, and the loader and the other rows are not. For a row of an id that the
+// module table does not hold, rebuild is true: the function's refusals pass as the home
+// changes, so a restart mounts the row again rather than the stand-in (stage).
+func (t *tree) build(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, rebuild bool) {
 	p, cfg, mc, err := t.resolve(ctx, pc, e)
 	if err != nil {
-		return kernel.Plugin{ID: e.ID, Apply: func(*kernel.Context, any) error { return err }}, nil, pc
+		_, held := t.plugins[e.Plugin]
+		return kernel.Plugin{ID: e.ID, Apply: func(*kernel.Context, any) error { return err }}, nil, pc, !held && !isGroup(e.Plugin)
 	}
-	return p, cfg, mc
+	return p, cfg, mc, false
 }
 
 func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, err error) {
@@ -396,9 +409,9 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 		if p, ok = t.plugins[e.Plugin]; !ok {
 			// An id that the module table does not hold is that of a locked remote plugin,
 			// whose value the launcher's function builds from what install kept, at every
-			// mount: the plugin may have been installed since the loader mounted. The
-			// function refuses an artifact that no generation admitted, so a restart mounts
-			// no code that the gate did not read (ADR-063 decision 12).
+			// mount (tree.remote): the plugin may have been installed since the loader
+			// mounted. The function refuses an artifact that no generation admitted, so a
+			// mount builds no code that the gate did not read (ADR-063 decision 12).
 			err := def.ErrUnknownPlugin
 			if t.remote != nil {
 				p, err = t.remote(e.Plugin)
