@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // echo calls the callback Echo of the definition of the tests through the registry that
@@ -274,10 +273,11 @@ func TestReaderKeepsOneAnswerOfEachKind(t *testing.T) {
 	k.ping()
 }
 
-// sending says whether a call of a session waits in a Send of its stream for the window
-// of the transport.
+// sending says whether a frame of a session waits in a Send of its stream for the window
+// of the transport. The compiler may inline write, which names its function literal
+// after the function it is inlined into and write.
 func sending() bool {
-	return goroutines("remotehost.(*session).call(", "transport.(*writeQuota).get(") > 0
+	return goroutines("(*session).write.func", "transport.(*writeQuota).get(") > 0
 }
 
 // goroutines counts the goroutines whose stack holds each of calls.
@@ -339,13 +339,6 @@ func TestCallbackTimeoutWhenSent(t *testing.T) {
 	if left := deadline.Sub(read); f.GetCallback() == nil || time.Duration(f.GetCallback().GetTimeoutMs())*time.Millisecond >= left+time.Millisecond {
 		t.Errorf("the callback that waited for its turn to send: %v, want timeout_ms within %v, what was left when the kernel began to read", f, left)
 	}
-}
-
-// sendMarks are the cases of TestSendsEndWithTheirContexts that fail until a send waits
-// for the window of the transport no longer than its context.
-var sendMarks = expectfail.Set{
-	"a callback":    "a callback waits in its Send for the window with no limit but the end of the stream",
-	"an Unregister": "the disposer of a registration sends Unregister with no limit but the end of the stream",
 }
 
 // A frame of the plugin whose context ends while its own Send waits for the window of
@@ -422,42 +415,38 @@ func TestSendsEndWithTheirContexts(t *testing.T) {
 		k.ping()
 	}
 	t.Run("a callback", func(t *testing.T) {
-		sendMarks.Run(t, "a callback", func(t testing.TB) {
-			u := &user{}
-			k, quota := setup(t, u, `{"register":[],"listen":[]}`, 0, 10*time.Second)
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			defer cancel()
-			start := time.Now()
-			select {
-			case err := <-u.echo(ctx, []byte("ping")):
-				if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1500*time.Millisecond {
-					t.Errorf("a callback whose deadline passed in its Send: %v after %v, want its deadline within 1.5s", err, took)
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("a callback whose deadline of 300ms passed in its Send has not returned after 3s")
+		u := &user{}
+		k, quota := setup(t, u, `{"register":[],"listen":[]}`, 0, 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		select {
+		case err := <-u.echo(ctx, []byte("ping")):
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1500*time.Millisecond {
+				t.Errorf("a callback whose deadline passed in its Send: %v after %v, want its deadline within 1.5s", err, took)
 			}
-			answer(k, quota, func(f *remotev0.PluginFrame) bool { return string(f.GetCallback().GetPayload()) == "ping" })
-		})
+		case <-time.After(3 * time.Second):
+			t.Fatal("a callback whose deadline of 300ms passed in its Send has not returned after 3s")
+		}
+		answer(k, quota, func(f *remotev0.PluginFrame) bool { return string(f.GetCallback().GetPayload()) == "ping" })
 	})
 	t.Run("an Unregister", func(t *testing.T) {
-		sendMarks.Run(t, "an Unregister", func(t testing.TB) {
-			u := &user{}
-			k, quota := setup(t, u, `{"register":[],"listen":[],"child":"c"}`, 1, time.Minute)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if err := u.child.Dispose(ctx); err != nil {
-				t.Fatal(err)
+		u := &user{}
+		k, quota := setup(t, u, `{"register":[],"listen":[],"child":"c"}`, 1, time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := u.child.Dispose(ctx); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		for st, err := u.child.State(ctx); st == kernel.Active || st == kernel.Unloading; st, err = u.child.State(ctx) {
+			if err != nil || time.Since(start) > 12*time.Second {
+				t.Fatalf("the child fiber is %v (%v) %v after its disposal, past the dispose deadline of 10s", st, err, time.Since(start))
 			}
-			start := time.Now()
-			for st, err := u.child.State(ctx); st == kernel.Active || st == kernel.Unloading; st, err = u.child.State(ctx) {
-				if err != nil || time.Since(start) > 12*time.Second {
-					t.Fatalf("the child fiber is %v (%v) %v after its disposal, past the dispose deadline of 10s", st, err, time.Since(start))
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			answer(k, quota, func(f *remotev0.PluginFrame) bool {
-				return proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 1})
-			})
+			time.Sleep(10 * time.Millisecond)
+		}
+		answer(k, quota, func(f *remotev0.PluginFrame) bool {
+			return proto.Equal(f.GetUnregister(), &remotev0.Unregister{Activation: actID, EffectId: 1})
 		})
 	})
 }

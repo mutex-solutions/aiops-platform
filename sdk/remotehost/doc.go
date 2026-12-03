@@ -26,8 +26,15 @@
 // that lock, which a Send holds while it waits for the window of the transport: its own
 // frames, Pong and Result, go out on goroutines of their own, so it reads on and the
 // kernel's sends never wait on a plugin that does not read (reading 9 of the addition of
-// 2026-12-01 under decision 35), and a callback whose context ends while it waits for the
-// lock returns then. The reader keeps at most one Pong and one Result unknown pending, from
+// 2026-12-01 under decision 35). A callback whose context ends while it waits for the
+// lock, or while its own Send waits for the window of the transport, which a kernel
+// that reads nothing never opens, returns then with the error of its context: its frame
+// stays queued in the transport, and a Result for it is dropped. The disposer of a
+// registration waits for the lock and the Send of its Unregister in the same way, no
+// longer than its dispose deadline, so the fiber that disposes it ends, which the
+// kernel of the process marks leaked, as it marks any disposer that runs to that
+// deadline; Register waits with no limit but the end of the session. The reader keeps
+// at most one Pong and one Result unknown pending, from
 // the frame it answers until the send returns: a Ping, or a frame of an unknown kind, that
 // arrives while the answer of its kind is pending adds nothing and gets no answer of its
 // own (decision 19, its second note of 2026-12-02). A callback whose context has ended

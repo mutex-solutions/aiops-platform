@@ -288,12 +288,47 @@ func (h *host) identify() *remotev0.Identify {
 
 // send sends f, a frame of the plugin, with the next frame id. A send on a session that
 // ended is dropped: the reader sees the end.
-func (ss *session) send(f *remotev0.PluginFrame) {
-	ss.sending <- struct{}{}
-	defer func() { <-ss.sending }()
+func (ss *session) send(f *remotev0.PluginFrame) { ss.sendBy(context.Background(), f) }
+
+// sendBy is send for a frame whose wait for the lock of the stream's sends, and for its
+// Send, ends with ctx, as the Unregister of a disposer at its dispose deadline: a frame
+// handed to the transport stays queued there.
+func (ss *session) sendBy(ctx context.Context, f *remotev0.PluginFrame) {
+	if !ss.lock(ctx) {
+		return
+	}
 	ss.next++
 	f.Id = ss.next
-	_ = ss.s.Send(f)
+	_ = ss.write(ctx, f)
+}
+
+// lock takes the lock of the stream's sends, or gives up when ctx ends.
+func (ss *session) lock(ctx context.Context) bool {
+	select {
+	case ss.sending <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// write sends f, with the lock of the stream's sends held, on a goroutine of its own that
+// gives the lock back once the Send returns, and waits for that Send no longer than ctx,
+// whose error it then returns. A Send waits for the window of the transport, which a
+// kernel that reads nothing never opens, so a frame whose wait ends with ctx stays
+// queued in the transport, and the frames after it wait for it, as the lock has them do.
+func (ss *session) write(ctx context.Context, f *remotev0.PluginFrame) error {
+	sent := make(chan error, 1)
+	go func() {
+		sent <- ss.s.Send(f)
+		<-ss.sending
+	}()
+	select {
+	case err := <-sent:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // reply sends f, a frame with which the reader answers the kernel, on a goroutine of its

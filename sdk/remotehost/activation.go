@@ -61,7 +61,8 @@ var errNoDeadline = errors.New("a callback needs a deadline: its timeout is what
 // is read, and is dropped when the Result refuses or none comes. A definition, a name, a
 // hook or a stage that is not valid UTF-8 is refused with an error that names its field,
 // before an effect id is taken, and nothing is sent (decision 10, its second note of
-// 2026-12-02).
+// 2026-12-02). The disposal waits for the lock and the Send of its Unregister no longer
+// than its context, the dispose deadline.
 func (a *activation) Register(c *kernel.Context, r remote.Registration, target any) error {
 	reg := &remotev0.Register{Activation: wireID(a.id), Definition: r.Definition}
 	var kind proto.Message
@@ -110,13 +111,13 @@ func (a *activation) Register(c *kernel.Context, r remote.Registration, target a
 		if err != nil {
 			return nil, err
 		}
-		return func(context.Context) error {
+		return func(ctx context.Context) error {
 			a.mu.Lock()
 			delete(a.targets, effect)
 			live := a.active
 			a.mu.Unlock()
 			if live {
-				a.s.send(&remotev0.PluginFrame{Message: &remotev0.PluginFrame_Unregister{Unregister: &remotev0.Unregister{Activation: wireID(a.id), EffectId: effect}}})
+				a.s.sendBy(ctx, &remotev0.PluginFrame{Message: &remotev0.PluginFrame_Unregister{Unregister: &remotev0.Unregister{Activation: wireID(a.id), EffectId: effect}}})
 			}
 			return nil
 		}, nil
@@ -191,14 +192,14 @@ func inactive(reason string) error {
 // call sends the frame that build returns, a Register or a Callback, and waits for the
 // Result that answers it, for ctx, or for the end of the session, which is the error of
 // reason. build runs under the lock of the stream's sends, and its error is returned
-// with nothing sent; a call whose ctx ends while it waits for that lock returns then. A
-// frame over the bound of 4 MiB with the id it is sent with is refused with bound and not
-// sent (decision 19).
+// with nothing sent; a call whose ctx ends while it waits for that lock, or while its
+// Send waits for the window of the transport, returns then with the error of ctx, and
+// a Result for its frame, which stays queued in the transport, is dropped. A frame over
+// the bound of 4 MiB with the id it is sent with is refused with bound and not sent
+// (decision 19).
 func (ss *session) call(ctx context.Context, build func() (*remotev0.PluginFrame, error), reason string) (*remotev0.Result, error) {
 	answer := make(chan *remotev0.Result, 1)
-	select {
-	case ss.sending <- struct{}{}:
-	case <-ctx.Done():
+	if !ss.lock(ctx) {
 		return nil, ctx.Err()
 	}
 	f, err := build()
@@ -216,14 +217,15 @@ func (ss *session) call(ctx context.Context, build func() (*remotev0.PluginFrame
 	ss.mu.Lock()
 	ss.pending[f.Id] = answer
 	ss.mu.Unlock()
-	err = ss.s.Send(f)
-	<-ss.sending
 	defer func() {
 		ss.mu.Lock()
 		delete(ss.pending, f.Id)
 		ss.mu.Unlock()
 	}()
-	if err != nil {
+	if err := ss.write(ctx, f); err != nil {
+		if err == ctx.Err() {
+			return nil, err
+		}
 		return nil, inactive(reason)
 	}
 	select {
