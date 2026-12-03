@@ -4,8 +4,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -42,20 +40,10 @@ func TestSeam(t *testing.T) {
 	} {
 		d := t.TempDir()
 		write(t, d, tc.file, tc.src)
-		seamMarks.Run(t, tc.name, func(t testing.TB) {
-			if err := checkSeams(d); (err != nil) != tc.fail {
-				t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
-			}
-		})
+		if err := checkSeams(d); (err != nil) != tc.fail {
+			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
 	}
-}
-
-// seamMarks are the cases of TestSeam that fail until the fence reads the //go:linkname
-// directives.
-var seamMarks = expectfail.Set{
-	"a go:linkname": "the fence reads no //go:linkname directive",
-	"a go:linkname to another symbol of the kernel side": "the fence reads no //go:linkname directive",
-	"a go:linkname to a method of the kernel side":       "the fence reads no //go:linkname directive",
 }
 
 // An import with no name binds the name of the package clause, which a rename of the
@@ -68,14 +56,12 @@ func TestSeamReadsThePackageClause(t *testing.T) {
 	write(t, d, "plugins/remote/proxy.go", "package remote\nimport \""+mp+"/sdk/remote/kernelside\"\nvar _ = kside.Over\n")
 	write(t, d, "sdk/kernel/k.go", "package kern\n")
 	write(t, d, "plugins/a/a.go", "package a\nimport \""+mp+"/sdk/kernel\"\nvar _ = kern.NewForTest\n")
-	expectfail.Run(t, "the fence and the check take the name of a package from the last element of its path", func(t testing.TB) {
-		if err := checkSeams(d); err == nil || !strings.Contains(err.Error(), "plugins/remote/proxy.go: references Over") {
-			t.Errorf("the seam under the name of its clause: %v", err)
-		}
-		if err := checkTestCtor(d); err == nil || !strings.Contains(err.Error(), "plugins/a/a.go: references NewForTest") {
-			t.Errorf("NewForTest under the name of its clause: %v", err)
-		}
-	})
+	if err := checkSeams(d); err == nil || !strings.Contains(err.Error(), "plugins/remote/proxy.go: references Over") {
+		t.Errorf("the seam under the name of its clause: %v", err)
+	}
+	if err := checkTestCtor(d); err == nil || !strings.Contains(err.Error(), "plugins/a/a.go: references NewForTest") {
+		t.Errorf("NewForTest under the name of its clause: %v", err)
+	}
 }
 
 // make check and the test job of CI both hold the fence.

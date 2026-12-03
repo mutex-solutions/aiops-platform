@@ -277,21 +277,36 @@ func expectFailMarks(root string) ([]string, error) {
 }
 
 // importNames returns the names under which f imports the package whose path is suffix
-// or ends in "/"+suffix; std is the name that an import with no name gives it.
-func importNames(f *ast.File, suffix, std string) map[string]bool {
+// or ends in "/"+suffix; std are the names that an import with no name gives it.
+func importNames(f *ast.File, suffix string, std ...string) map[string]bool {
 	names := map[string]bool{}
 	for _, im := range f.Imports {
 		path, _ := strconv.Unquote(im.Path.Value)
 		if path != suffix && !strings.HasSuffix(path, "/"+suffix) {
 			continue
 		}
-		name := std
 		if im.Name != nil {
-			name = im.Name.Name
+			names[im.Name.Name] = true
+			continue
 		}
-		names[name] = true
+		for _, n := range std {
+			names[n] = true
+		}
 	}
 	return names
+}
+
+// linksInto reports whether target, the target of a //go:linkname directive, names a
+// symbol of the package whose path is pkg or ends in "/"+pkg: the package path is what
+// stands before the first dot after the last slash.
+func linksInto(target, pkg string) bool {
+	slash := strings.LastIndex(target, "/")
+	dot := strings.Index(target[slash+1:], ".")
+	if dot < 0 {
+		return false
+	}
+	p := target[:slash+1+dot]
+	return p == pkg || strings.HasSuffix(p, "/"+pkg)
 }
 
 // repoImports returns, for each name under which f imports a package of the repository,
@@ -385,11 +400,14 @@ func checkSeams(root string) error {
 
 // refs lists each reference to the function name of the package whose import path ends
 // in pkg, in the .go files under root whose directory, relative to root, home does not
-// admit. The package name is taken from the file's own import, the last element of pkg
-// when the import names none, so an alias does not hide a use.
+// admit. The package name is taken from the file's own import, and when the import names
+// none from the package clause of the package's non-test files in root/pkg, as Go binds
+// it, so an alias or a renamed clause does not hide a use. A //go:linkname directive that
+// names any symbol of the package reaches past its API with no import, and is listed too.
 // ponytail: a local variable shadowing the import name is still flagged.
 func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) {
 	root = filepath.Clean(root)
+	std := clauseNames(filepath.Join(root, filepath.FromSlash(pkg)), path.Base(pkg))
 	var bad []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -412,11 +430,18 @@ func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) 
 		if home(path.Dir(rel)) {
 			return nil
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return err
 		}
-		names := importNames(f, pkg, path.Base(pkg))
+		for _, g := range f.Comments {
+			for _, c := range g.List {
+				if w := strings.Fields(c.Text); len(w) == 3 && w[0] == "//go:linkname" && linksInto(w[2], pkg) {
+					bad = append(bad, rel+": links "+w[2]+" by //go:linkname")
+				}
+			}
+		}
+		names := importNames(f, pkg, std...)
 		if len(names) == 0 {
 			return nil
 		}
