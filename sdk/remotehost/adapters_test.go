@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -51,10 +52,14 @@ var rows = []struct {
 }
 
 // reply is what a contribution of the tests answers for in: the error of the row that in
-// names, a panic for "panic", and otherwise a reply that names the contribution.
+// names, a panic for "panic", runtime.Goexit for "goexit", and otherwise a reply that
+// names the contribution.
 func reply(name, in string) (string, error) {
-	if in == "panic" {
+	switch in {
+	case "panic":
 		panic("the contribution panics")
+	case "goexit":
+		runtime.Goexit()
 	}
 	for _, r := range rows {
 		if r.name == in {

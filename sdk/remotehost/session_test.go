@@ -26,7 +26,10 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
+	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -499,8 +502,12 @@ func TestAnswerOverTheBound(t *testing.T) {
 // the host, logged with its value and its stack, and answered with INTERNAL and no reason,
 // the row of decision 10 for a panic, in the Activated or the ConfigUpdated of that step;
 // the session stays (the owner answers of 2026-12-04 on group 1, answer 5, under ADR-041
-// decision 35).
+// decision 35). A panic of the plugin's hand-off under UpdateConfig, which the kernel of
+// the process recovers and Fiber.Commit returns as a *kernel.PanicError, is answered so
+// too, with its value in the log, since the kernel keeps no stack of it (the second owner
+// answers of 2026-12-04, answer 2).
 func TestCodePanic(t *testing.T) {
+	marks := expectfail.Set{"the hand-off": "a panic of the hand-off crosses as UNKNOWN with the text of the kernel's PanicError"}
 	decode := func(raw any) (any, error) {
 		if raw.(map[string]any)["note"] == "boom" {
 			panic("the Decode of the plugin panics")
@@ -518,34 +525,168 @@ func TestCodePanic(t *testing.T) {
 		{"Decode at Activate", "the Decode of the plugin panics", "TestCodePanic"},
 		{"Decode under UpdateConfig", "the Decode of the plugin panics", "TestCodePanic"},
 		{"Provide", "the Provide of the adapter panics", "panicProvider.Provide"},
+		{"the hand-off", "the hand-off of the plugin panics", "the plugin's hand-off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := kernel.Plugin{ID: "acme/echo", Apply: apply}
 			if strings.HasPrefix(tc.name, "Decode") {
 				p.Decode = decode
 			}
-			h := &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, _ any) {}), version: "1.2.3", manifest: volatileManifest}
+			handOff := func(_, committed any) {
+				if tc.name == "the hand-off" && committed.(map[string]any)["note"] == "boom" {
+					panic("the hand-off of the plugin panics")
+				}
+			}
+			h := &host{plugin: kernel.WithCommit(kernel.Define(p), handOff), version: "1.2.3", manifest: volatileManifest}
 			if tc.name == "Provide" {
 				h.adapters = []remote.Adapter{panicProvider{"echoers@0.2"}}
 			}
 			k := openSession(t, h)
 			k.open()
 			var st *remotev0.Status
-			if tc.name == "Decode under UpdateConfig" {
+			if tc.name == "Decode under UpdateConfig" || tc.name == "the hand-off" {
 				k.activate(`{"note":"a"}`)
 				st = k.update(actID, `{"note":"boom"}`, nil).GetStatus()
 			} else {
 				st = k.activate(`{"note":"boom"}`).GetStatus()
 			}
-			if !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
-				t.Errorf("a panic of %s: %s (%s) %q, want INTERNAL with no reason", tc.name, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
-			}
-			if count(k.s.log.String(), tc.value, tc.frame) != 1 {
-				t.Errorf("a panic of %s is not logged once with its value and its stack:\n%s", tc.name, k.s.log)
-			}
+			marks.Run(t, tc.name, func(t testing.TB) {
+				if !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
+					t.Errorf("a panic of %s: %s (%s) %q, want INTERNAL with no reason", tc.name, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
+				}
+				if count(k.s.log.String(), tc.value, tc.frame) != 1 {
+					t.Errorf("a panic of %s is not logged once with its value and where it ran:\n%s", tc.name, k.s.log)
+				}
+			})
 			k.ping()
 		})
 	}
+}
+
+// Code of the plugin that sdk/remotehost runs and that calls runtime.Goexit, which is no
+// panic and ends the goroutine that runs it, is read as a panic of that code (the second
+// owner answers of 2026-12-04, answer 1, under ADR-041 decision 35): the plugin's Apply,
+// its Decode at Activate and under UpdateConfig, an adapter's Provide and the handler of a
+// contribution, and the plugin's hand-off, whose panic answer 2 reads so. It is logged,
+// naming the code, and answered at once with INTERNAL and no reason, in the Activated or
+// the ConfigUpdated of its step or as the status of the call, and the goroutine of the
+// session's changes survives it: a Deactivate after the Activated is answered, and so is
+// an UpdateConfig after the ConfigUpdated. The answer is awaited for 5 s, half the load
+// deadline of the process, which a step whose code ended with nothing to say waits for.
+func TestCodeGoexit(t *testing.T) {
+	marks := expectfail.Set{
+		"Apply":                     "a runtime.Goexit of Apply ends the kernel's worker and the step waits for the load deadline",
+		"Decode at Activate":        "a runtime.Goexit of Decode ends the kernel's worker and the step waits for the load deadline",
+		"Decode under UpdateConfig": "a runtime.Goexit of Decode ends the commit and the step waits twice the load deadline",
+		"Provide":                   "a runtime.Goexit of Provide ends the kernel's worker and the step waits for the load deadline",
+		"the hand-off":              "a runtime.Goexit of the hand-off ends the commit and the step waits twice the load deadline",
+		"the handler":               "a runtime.Goexit of the handler ends the call at its deadline",
+	}
+	boom := func(cfg any) bool { return cfg.(map[string]any)["note"] == "boom" }
+	for _, tc := range []struct{ name, what, frame string }{
+		{"Apply", "the plugin's Apply", "TestCodeGoexit"},
+		{"Decode at Activate", "the plugin's Decode", "TestCodeGoexit"},
+		{"Decode under UpdateConfig", "the plugin's Decode", "TestCodeGoexit"},
+		{"Provide", "the Provide of the adapter of echoers@0.2", "goexitProvider.Provide"},
+		{"the hand-off", "the plugin's hand-off", "TestCodeGoexit"},
+		{"the handler", "the contribution of " + remoteechoers.Echoer_Echo_FullMethodName, "remotehost.reply("},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := kernel.Plugin{ID: "acme/echo", Apply: func(_ *kernel.Context, cfg any) error {
+				if tc.name == "Apply" && boom(cfg) {
+					runtime.Goexit()
+				}
+				return nil
+			}}
+			if strings.HasPrefix(tc.name, "Decode") {
+				p.Decode = func(raw any) (any, error) {
+					if boom(raw) {
+						runtime.Goexit()
+					}
+					return raw, nil
+				}
+			}
+			h := &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, committed any) {
+				if tc.name == "the hand-off" && boom(committed) {
+					runtime.Goexit()
+				}
+			}), version: "1.2.3", manifest: volatileManifest}
+			if tc.name == "Provide" {
+				h.adapters = []remote.Adapter{goexitProvider{"echoers@0.2"}}
+			}
+			if tc.name == "the handler" {
+				h = &host{plugin: (&contributor{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{remoteechoers.Adapter, remotestampers.Adapter}}
+			}
+			k := openSession(t, h)
+			// next is the next frame of the plugin within 5 s, or nil.
+			next := func() *remotev0.PluginFrame {
+				got := make(chan *remotev0.PluginFrame, 1)
+				go func() { f, _ := k.st.Recv(); got <- f }()
+				select {
+				case f := <-got:
+					return f
+				case <-time.After(5 * time.Second):
+					return nil
+				}
+			}
+			update := func(config string) *remotev0.KernelFrame {
+				return &remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: actID, Config: []byte(config)}}}
+			}
+			var step func() (*remotev0.Status, bool)
+			var after *remotev0.KernelFrame
+			switch tc.name {
+			case "the handler":
+				k.activateUser(`{"echoers":["a"],"stampers":[]}`, ok)
+				step = func() (*remotev0.Status, bool) {
+					_, md, err := k.echoVia(1, "goexit")
+					s := status.Convert(err)
+					return &remotev0.Status{Code: uint32(s.Code()), Reason: strings.Join(md.Get(remote.MetadataReason), ","), Message: s.Message()}, true
+				}
+			case "Decode under UpdateConfig", "the hand-off":
+				k.open()
+				k.activate(`{"note":"a"}`)
+				step = func() (*remotev0.Status, bool) {
+					k.send(update(`{"note":"boom"}`))
+					f := next()
+					return f.GetConfigUpdated().GetStatus(), f.GetConfigUpdated() != nil
+				}
+				after = update(`{"note":"b"}`)
+			default:
+				k.open()
+				step = func() (*remotev0.Status, bool) {
+					k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Generation: "g1", Config: []byte(`{"note":"boom"}`)}}})
+					f := next()
+					return f.GetActivated().GetStatus(), f.GetActivated() != nil
+				}
+				after = &remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}}
+			}
+			marks.Run(t, tc.name, func(t testing.TB) {
+				st, answered := step()
+				if !answered || !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
+					t.Fatalf("a runtime.Goexit of %s: answered within 5 s: %v, with %s (%s) %q; want INTERNAL with no reason", tc.name, answered, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
+				}
+				if count(k.s.log.String(), "runtime.Goexit", tc.what, tc.frame) != 1 {
+					t.Errorf("a runtime.Goexit of %s is not logged once, naming the code, with its stack:\n%s", tc.name, k.s.log)
+				}
+				if after != nil {
+					k.send(after)
+					if f := next(); f.GetDeactivated() == nil && (f.GetConfigUpdated() == nil || f.GetConfigUpdated().GetStatus().GetCode() != 0) {
+						t.Fatalf("the step after a runtime.Goexit of %s: %v, want it answered", tc.name, f)
+					}
+				}
+				k.ping()
+			})
+		})
+	}
+}
+
+// goexitProvider is a definition adapter whose Provide calls runtime.Goexit.
+type goexitProvider struct{ definition }
+
+func (goexitProvider) Provide(*kernel.Context, remote.Session) error {
+	runtime.Goexit()
+	return nil
 }
 
 // An Activate whose activation id is that of an activation that another live session of
