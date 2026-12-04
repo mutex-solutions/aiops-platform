@@ -18,6 +18,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // volatileManifest is the plugin.yaml of a plugin whose config type has the Volatile
@@ -278,4 +279,103 @@ func TestConfigNumbers(t *testing.T) {
 			t.Error("ConfigUpdated came before the hand-off ran")
 		}
 	})
+}
+
+// A step of the changes of a session whose code of the plugin does not return ends with
+// the session, and the activation ends with it (ADR-041 decisions 9 and 16; the doc of
+// Serve). UpdateConfig commits on a goroutine of its own and waits for it no longer than
+// the context of the step, since the Decode and the hand-off of the plugin watch none: a
+// commit that has not returned by the deadline of the step, twice the load deadline of
+// the plugin process, 20 s, is answered ConfigUpdated with DEADLINE_EXCEEDED, the row of
+// that context (decision 10), and the changes of the session go on. The end of the
+// session, by the kernel, by its Bye or by the end of the run of the host, ends the wait of
+// a step, of UpdateConfig and of Activate, so the activation is disposed of while the
+// Decode or the Apply of the plugin still waits, and the host stops when its run ends.
+func TestAStepThatDoesNotReturn(t *testing.T) {
+	marks := expectfail.Set{
+		"the end of the session":   "the changes of the session wait for a Commit that does not return, so nothing disposes of the activation",
+		"the end of the run":       "the changes of the session wait for a Commit that does not return, so the run does not return",
+		"a Bye":                    "the changes of the session wait for a Commit that does not return, so nothing disposes of the activation",
+		"the deadline of the step": "UpdateConfig waits for a Commit that does not return past the deadline of its step",
+		"a Bye while Apply waits":  "Activate waits after a Bye until Apply returns, so the activation is disposed of only then",
+	}
+	for _, name := range []string{"the end of the session", "the end of the run", "a Bye", "the deadline of the step", "a Bye while Apply waits"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			marks.Run(t, name, func(t testing.TB) {
+				release := make(chan struct{})
+				var waiting atomic.Bool
+				var disposed atomic.Int32
+				p := kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo",
+					Decode: func(raw any) (any, error) {
+						if raw.(map[string]any)["note"] == "hang" {
+							waiting.Store(true)
+							<-release
+						}
+						return raw, nil
+					},
+					Apply: func(c *kernel.Context, cfg any) error {
+						c.Defer("count", func(context.Context) error { disposed.Add(1); return nil })
+						if cfg.(map[string]any)["note"] == "wait" {
+							waiting.Store(true)
+							<-c.Std().Done()
+						}
+						return c.Std().Err()
+					}}), func(_, _ any) {})
+				s, cc := unixHost(t, &host{plugin: p, version: "1.2.3", manifest: volatileManifest})
+				if _, err := hello(t, cc, kernelHello(0)); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				t.Cleanup(cancel)
+				st, err := remotev0.NewRemoteClient(cc).Session(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				k := &scripted{t: t, s: s, cc: cc, st: st, end: cancel}
+				t.Cleanup(func() { close(release) })
+				k.open()
+				var re uint64
+				if name == "a Bye while Apply waits" {
+					k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Activate{Activate: &remotev0.Activate{Activation: actID, Config: []byte(`{"note":"wait"}`)}}})
+				} else {
+					if s := k.activate(`{"note":"a"}`).GetStatus(); s.GetCode() != 0 {
+						t.Fatalf("Activated: %v", s)
+					}
+					re = k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_UpdateConfig{UpdateConfig: &remotev0.UpdateConfig{Activation: actID, Config: []byte(`{"note":"hang"}`)}}})
+				}
+				eventually(t, "the wait of the plugin", waiting.Load)
+				switch name {
+				case "the deadline of the step":
+					if f := k.recv(); f.GetRe() != re || !statusIs(f.GetConfigUpdated().GetStatus(), codes.DeadlineExceeded, "") {
+						t.Fatalf("the answer to an UpdateConfig whose commit does not return: %v, want ConfigUpdated with DEADLINE_EXCEEDED", f)
+					}
+					if s := k.update(actID, `{"note":"b"}`, nil).GetStatus(); s.GetCode() != 0 {
+						t.Errorf("ConfigUpdated of the next UpdateConfig: %v, want OK", s)
+					}
+					k.ping()
+					return
+				case "the end of the session":
+					k.end()
+				case "the end of the run":
+					k.s.stop()
+					select {
+					case err := <-k.s.done:
+						k.s.done <- err
+					case <-time.After(5 * time.Second):
+						t.Fatal("the run of the host did not return 5 s after its context ended")
+					}
+				default:
+					k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Bye{Bye: &remotev0.Bye{Status: &remotev0.Status{}}}})
+				}
+				id, _ := idOf(actID)
+				held := func() bool { k.s.h.mu.Lock(); defer k.s.h.mu.Unlock(); return k.s.h.acts[id] != nil }
+				for deadline := time.Now().Add(5 * time.Second); held() || disposed.Load() != 1; time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("5 s after the end of the session the host holds the activation (%v) and disposed of it %d times, want once", held(), disposed.Load())
+					}
+				}
+			})
+		})
+	}
 }

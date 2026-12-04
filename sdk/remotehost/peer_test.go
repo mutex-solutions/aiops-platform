@@ -160,11 +160,13 @@ func env(listen, credentials string) func(string) string {
 	}
 }
 
-// started is a host that serves on a listener of the form that its environment gives.
+// started is a host that serves on a listener of the form that its environment gives,
+// until stop ends the context of its run, which then sends its error on done.
 type started struct {
 	h    *host
 	log  *logs
 	addr net.Addr
+	stop context.CancelFunc
 	done chan error
 }
 
@@ -183,6 +185,7 @@ func start(t testing.TB, h *host, getenv func(string) string) *started {
 	}
 	s.addr = lis.Addr()
 	ctx, cancel := context.WithCancel(context.Background())
+	s.stop = cancel
 	go func() { s.done <- h.run(ctx, lis, creds) }()
 	t.Cleanup(func() {
 		cancel()
