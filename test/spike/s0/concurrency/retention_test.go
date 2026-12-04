@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -217,7 +219,19 @@ func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			time.Sleep(20 * time.Millisecond) // Let every waiter register before the group is released.
+			// Let every waiter register before the group is released, however the
+			// machine schedules them: a waiter that waits in a select inside AwaitFiber
+			// has handed its request over, registered on graph-lock and queued in the
+			// inbox of the reconciler's owner, which then handles it before the
+			// Snapshots queued after it.
+			for deadline := time.Now().Add(10 * time.Second); parked(t.Name()) < fibers; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d of %d waiters wait in AwaitFiber", parked(t.Name()), fibers)
+				}
+			}
+			if _, err := r.Snapshots(ctx); err != nil {
+				t.Fatal(err)
+			}
 			close(gate)
 			for range fibers {
 				if err := <-results; !errors.Is(err, boom) {
@@ -232,6 +246,26 @@ func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parked counts the goroutines started by the test named test, whose stack holds its
+// name, that wait in a select inside AwaitFiber.
+func parked(test string) int {
+	fn, _, _ := strings.Cut(test, "/")
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	for n == len(buf) {
+		buf = make([]byte, 2*len(buf))
+		n = runtime.Stack(buf, true)
+	}
+	count := 0
+	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "[select") && strings.Contains(g, ").AwaitFiber(") && strings.Contains(g, "."+fn+".") {
+			count++
+		}
+	}
+	return count
 }
 
 func newGate() chan struct{} { return make(chan struct{}) }
