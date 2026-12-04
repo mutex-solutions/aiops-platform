@@ -18,6 +18,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // volatileManifest is the plugin.yaml of a plugin whose config type has the Volatile
@@ -277,6 +278,48 @@ func TestConfigNumbers(t *testing.T) {
 		default:
 			t.Error("ConfigUpdated came before the hand-off ran")
 		}
+	})
+}
+
+// The config of an Activate and of an UpdateConfig is one JSON value in UTF-8 (ADR-041
+// decision 8): bytes that are not valid UTF-8 break the form of the message and are
+// refused protocol (decision 10), as bytes that are not one JSON value are, and the
+// plugin's Decode, its Apply and its hand-off never get them. encoding/json reads each
+// such byte inside a string as U+FFFD, which would hand the plugin a config that the
+// kernel never sent.
+func TestConfigNotUTF8(t *testing.T) {
+	marks := expectfail.Set{
+		"an Activate":     "an Activate whose config is not valid UTF-8 is applied with U+FFFD",
+		"an UpdateConfig": "an UpdateConfig whose config is not valid UTF-8 is committed with U+FFFD",
+	}
+	const config = "{\"note\":\"\xff\xfe\"}"
+	t.Run("an Activate", func(t *testing.T) {
+		p := &probe{}
+		k := openSession(t, &host{plugin: p.plugin(), version: "1.2.3", manifest: manifest})
+		k.open()
+		s := k.activate(config).GetStatus()
+		marks.Run(t, "an Activate", func(t testing.TB) {
+			if !statusIs(s, codes.InvalidArgument, remote.ReasonProtocol) || len(p.configs()) != 0 {
+				t.Errorf("an Activate whose config is not valid UTF-8: %v, and Apply ran with %v; want protocol and no Apply", s, p.configs())
+			}
+		})
+		k.ping()
+	})
+	t.Run("an UpdateConfig", func(t *testing.T) {
+		committed := make(chan any, 1)
+		p := kernel.WithCommit(kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error { return nil }}), func(_, c any) { committed <- c })
+		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: volatileManifest})
+		k.open()
+		if s := k.activate(`{}`).GetStatus(); s.GetCode() != 0 {
+			t.Fatalf("Activated: %v", s)
+		}
+		s := k.update(actID, config, nil).GetStatus()
+		marks.Run(t, "an UpdateConfig", func(t testing.TB) {
+			if !statusIs(s, codes.InvalidArgument, remote.ReasonProtocol) || len(committed) != 0 {
+				t.Errorf("an UpdateConfig whose config is not valid UTF-8: %v, and %d commits; want protocol and none", s, len(committed))
+			}
+		})
+		k.ping()
 	})
 }
 
