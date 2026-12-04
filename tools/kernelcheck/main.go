@@ -673,9 +673,11 @@ func checkVocab(dir, wordlist string) error {
 // Each of subs names a subdirectory that is a package of its own with a cap of its own,
 // as the fake and the suite of a definition are (ADR-060 decision 35): it is neither
 // counted nor refused. A sub is a pattern of path.Match over the slash path of a
-// directory below dir, so a direct subdirectory is named by its name and each
-// sdk/remote/def/<name>/v<N> by def/*/v* (ADR-063 decision 36, note of 2026-11-30); a Go
-// file anywhere else below dir is refused. dirs may name more than one directory, a list of
+// directory below dir, element by element, but that an element v* names a major version
+// alone, v and a number with no leading zero, as deflint holds sdk/def to: a direct
+// subdirectory is named by its name and each sdk/remote/def/<name>/v<N> by def/*/v*
+// (ADR-063 decision 36, note of 2026-11-30); a Go file anywhere else below dir, as in
+// sdk/remote/def/<name>/vtools, is refused. dirs may name more than one directory, a list of
 // paths as PATH is, each held to one package, whose lines add up under the one cap.
 // A generated file counts against no cap: it is listed and summed apart (ADR-063
 // decision 53). It is a file that says it is generated (isGenerated) and whose base name
@@ -703,7 +705,7 @@ func checkLines(dirs string, limit int, provisional bool, generated []string, su
 			if err != nil {
 				return err
 			}
-			sub := slices.ContainsFunc(subs, func(s string) bool { ok, _ := path.Match(s, filepath.ToSlash(rel)); return ok })
+			sub := slices.ContainsFunc(subs, func(s string) bool { return ofSub(s, filepath.ToSlash(rel)) })
 			if d.IsDir() && p != clean && (d.Name() == "testdata" || sub) {
 				return filepath.SkipDir
 			}
@@ -764,6 +766,23 @@ func checkLines(dirs string, limit int, provisional bool, generated []string, su
 		return fmt.Errorf("total %d lines exceeds cap %d", total, limit)
 	}
 	return nil
+}
+
+// major is the name of a directory of a major version of a definition (deflint).
+var major = regexp.MustCompile(`^v(0|[1-9][0-9]*)$`)
+
+// ofSub reports whether rel, a slash path, is of the sub pattern s of checkLines.
+func ofSub(s, rel string) bool {
+	ps, rs := strings.Split(s, "/"), strings.Split(rel, "/")
+	if len(ps) != len(rs) {
+		return false
+	}
+	for i, p := range ps {
+		if ok, _ := path.Match(p, rs[i]); !ok || p == "v*" && !major.MatchString(rs[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // isGenerated says whether the Go source src of the file p says that it is generated,
