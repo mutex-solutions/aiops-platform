@@ -98,10 +98,12 @@ jobs:
       - name: Plugin-side host module build, vet, race tests
         # ADR-063 decisions 8, 37 and 43: the module
         # github.com/mutex-solutions/aiops-platform/sdk/remotehost, nested at sdk/remotehost.
-        # By the owner answers of 2026-12-04 on group 1 (ADR-041 decision 35) it builds on
-        # every platform of the SDK modules, the Unix socket form only on unix. The package
-        # is named, since a pattern alone matches no package that the constraints exclude,
-        # and the build then passes.
+        # By the owner answers of 2026-12-04 on group 1 and the second of that date, answer
+        # 4 (ADR-041 decision 35), it builds on every platform on which grpc-go, which it
+        # links, builds, the Unix socket form only on unix. grpc-go v1.82.1 does not build
+        # for plan9, a limit of grpc-go, so neither does the module. The package is named,
+        # since a pattern alone matches no package that the constraints exclude, and the
+        # build then passes.
         working-directory: sdk/remotehost
         run: |
           go build ./...

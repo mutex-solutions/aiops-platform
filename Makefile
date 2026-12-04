@@ -170,10 +170,12 @@ check:
 	@# its own directory, since no other step enters them. The SDK is five modules.
 	cd sdk/remote && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk/remotehost && go build ./... && go vet ./... && go test -race -count=1 ./...
-	@# The owner answers of 2026-12-04 on group 1 (ADR-041 decision 35): sdk/remotehost
-	@# builds on every platform of the SDK modules, the Unix socket form only on unix. The
-	@# package is named, since a pattern alone matches no package that the constraints
-	@# exclude, and the build then passes.
+	@# The owner answers of 2026-12-04 on group 1 and the second of that date, answer 4
+	@# (ADR-041 decision 35): sdk/remotehost builds on every platform on which grpc-go,
+	@# which it links, builds, the Unix socket form only on unix. grpc-go v1.82.1 does not
+	@# build for plan9, a limit of grpc-go, so neither does sdk/remotehost. The package is
+	@# named, since a pattern alone matches no package that the constraints exclude, and
+	@# the build then passes.
 	cd sdk/remotehost && GOOS=windows go build . ./... && GOOS=darwin go build . ./...
 	@# ADR-060 decision 42: the handshake freeze, in the module sdk/remote (ADR-063 decision 6).
 	cd sdk/remote && go test -count=1 ./handshake

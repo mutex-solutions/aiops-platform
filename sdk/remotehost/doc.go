@@ -79,8 +79,9 @@
 // crossed as UNKNOWN, is withdrawn by the second owner answers of that date, below. An
 // Activate whose id an activation of another session holds
 // is refused protocol, and that activation stays. The host builds on every platform on
-// which the Go modules of the SDK build, and serves the Unix socket form of decision 23
-// only on the platforms that the build constraint unix names. A second Hello on a
+// which grpc-go, which it links, builds, as the second owner answers of that date read
+// that answer, below, and serves the Unix socket form of decision 23 only on the platforms
+// that the build constraint unix names. A second Hello on a
 // connection is refused protocol before it is read, as built. An error that wraps a status
 // that a side read crosses with the text of the whole error (remote.StatusOf).
 //
@@ -94,5 +95,9 @@
 // of the session, goes on, so the activation ends with its session. A panic of the
 // plugin's hand-off, which the kernel of the process recovers and Fiber.Commit returns as
 // a *kernel.PanicError, is logged with its value, since the kernel keeps no stack of it,
-// and the ConfigUpdated of its step carries INTERNAL with no reason (answer 2).
+// and the ConfigUpdated of its step carries INTERNAL with no reason (answer 2). The host
+// builds on every platform on which grpc-go builds, in place of every platform of the Go
+// modules of the SDK: grpc-go v1.82.1, the version that the register pins, does not build
+// for plan9, whose package syscall does not declare the errors that its clientconn.go
+// names, so neither does the host, a limit of grpc-go at that version (answer 4).
 package remotehost

@@ -17,11 +17,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// sdk/remotehost builds on every platform on which the Go modules of the SDK build: the
+// sdk/remotehost builds on every platform on which grpc-go, which it links, builds: the
 // check that the directory of the socket is owned by the user of the process is built on
 // the platforms that the build constraint unix names, and on any other Serve refuses the
 // Unix socket form at start (the owner answers of 2026-12-04 on group 1, answer 7, under
-// ADR-041 decision 35; decision 23). The module is built for windows and for darwin, with
+// ADR-041 decision 35; decision 23). grpc-go v1.82.1, the version that the register pins,
+// does not build for plan9, so neither does sdk/remotehost, a limit of grpc-go at that
+// version (the second owner answers of 2026-12-04, answer 4). The module is built for windows and for darwin, with
 // its one package named, so that a build whose constraints exclude every file of the
 // package fails, which a pattern alone, matching no package then, does not.
 func TestBuildsOnEveryPlatform(t *testing.T) {
