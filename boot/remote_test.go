@@ -13,6 +13,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The resolution of a remote row (ADR-063 decisions 12 and 41): boot resolves a row
@@ -146,6 +147,54 @@ func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
 			t.Errorf("diagnostic %q", l)
 		}
 	}
+}
+
+// The hooks of the code that runs a remote row are that row's too, as the value of
+// plugin.FromManifest holds them beside the hooks of its manifest, one per hook and stage,
+// those of the code first (ADR-063 decision 10; 07-c4-plugin-sdk.md:1144): the hook dump
+// reads them through the entry of the row, which names that code (ModuleEntry.Runs), as
+// the static graph reads its fixed needs, and lists the row once at a stage that both
+// hold. The sealed hook clause of check 7 judges the hooks of that code under the
+// proxy's id, which the listener list of a sealed hook names, and those of the manifest
+// under the row's own plugin, as the consumer binding clause judges the needs of each.
+func TestARemoteRowListensOnTheHooksOfItsCode(t *testing.T) {
+	expectfail.Run(t, "boot reads the hooks of a remote row from its manifest alone", func(t testing.TB) {
+		fix := func(manifest, hooks string, sealed ...string) *remoteFix {
+			fx := newRemoteFix(remoteText("acme/echo", manifest))
+			fx.dist.add(manifestText(RemoteID, "uses: [{key: remote.gate, major: 0, as: need}, {key: toy.store, major: 0, as: need}]", hooks,
+				`requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1"}}`)
+			if sealed != nil {
+				fx.dist.definitions = strings.Replace(fx.dist.definitions, "access: open", "access: sealed", 1)
+				fx.binding.SealedHooks = []HookListeners{{Hook: "toy/told", Plugins: sealed}}
+			}
+			return fx
+		}
+		a, _ := fix(`hooks: [{hook: toy/told, stage: late}]`, `hooks: [{hook: toy/told, stage: early}, {hook: toy/told, stage: late}]`).admit(t)
+		if lines := gateLines(a.Gate); len(lines) != 0 {
+			t.Errorf("the gate: %q", lines)
+		}
+		dump := RenderHooks(a)
+		for _, l := range []string{"stage 0 (early) plugin acme/echo row echo:e1", "stage 1 (late) plugin acme/echo row echo:e1"} {
+			if strings.Count(dump, l) != 1 {
+				t.Errorf("the hook dump does not list %q once:\n%s", l, dump)
+			}
+		}
+		for _, c := range []struct {
+			name, manifest string
+			list           []string
+			want           string // the reason of the one line of check 7, or "" for none
+		}{
+			{"a hook of the code, a list that names the proxy", `hooks: []`, []string{RemoteID}, ""},
+			{"a hook of the code, a list that names another plugin", `hooks: []`, []string{"o/plain"}, `plugin "aiops/remote" is not in its listener list ["o/plain"]`},
+			{"a hook of the manifest that the code holds too", `hooks: [{hook: toy/told, stage: early}]`, []string{RemoteID}, `plugin "acme/echo" is not in its listener list ["aiops/remote"]`},
+		} {
+			a, _ := fix(c.manifest, `hooks: [{hook: toy/told, stage: early}]`, c.list...).admit(t)
+			lines, fails := gateLines(a.Gate), a.Gate.Slots[CheckKeyHookClass-1].Fails
+			if c.want == "" && len(lines) != 0 || c.want != "" && (!slices.Equal(lines, []string{"7 echo:e1 sealed-hook stop=false"}) || !strings.Contains(fails[0].Reason, c.want)) {
+				t.Errorf("%s: %q %+v, want %q", c.name, lines, fails, c.want)
+			}
+		}
+	})
 }
 
 // A remote row needs each registry that its manifest registers, whether uses repeats it
