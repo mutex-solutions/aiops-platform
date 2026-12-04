@@ -169,7 +169,11 @@ func TestRetainedStartupErrorSurvivesDisposalUntilExpiry(t *testing.T) {
 }
 
 // A waiter registered before disposal keeps the exact record alive: it gets the
-// startup error even when the archive evicted the record before the waiter ran.
+// startup error even when the archive evicted the record before the waiter ran. Half the
+// waiters start 100 ms late, as on a loaded machine, so that each run holds the release
+// to the waiters themselves and not to a time: a release that waits for a time, as the
+// 20 ms that the case once gave them, evicts the records of the late half first, and
+// each of those gets ErrExpired.
 func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 	const fibers = 40
 	for name, build := range retentionCandidates() {
@@ -211,8 +215,15 @@ func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 			}
 			waiter := r.(Waiter)
 			results := make(chan error, fibers)
-			for _, id := range ids {
-				go func() { results <- waiter.AwaitFiber(ctx, id) }()
+			late := make(chan struct{})
+			time.AfterFunc(100*time.Millisecond, func() { close(late) })
+			for i, id := range ids {
+				go func() {
+					if i%2 == 1 {
+						<-late
+					}
+					results <- waiter.AwaitFiber(ctx, id)
+				}()
 			}
 			for _, id := range ids {
 				if err := r.Dispose(ctx, id); err != nil {
