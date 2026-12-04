@@ -1456,30 +1456,36 @@ func TestValidIDPanic(t *testing.T) {
 // kernel side closes the connection and then calls runtime.Goexit again on the goroutine
 // that called Handshake, as it raises a panic of either again there. ValidID runs inside
 // the handshake bound, as the verdict does: one that has not returned when the bound
-// passes is a failed handshake, and the connection is closed (the owner answers of
-// 2026-12-04 on group 1, answer 1, under ADR-041 decision 35).
+// passes is a failed handshake, and the connection is closed. A runtime.Goexit of either
+// that comes after the bound is logged, as a panic then is, with the function and its
+// stack (the owner answers of 2026-12-04 on group 1, answer 1, under ADR-041 decision 35;
+// reading 8 of the addition of 2026-12-01).
 func TestGoexitInTheHandshake(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		edit   func(p *Peer, release <-chan struct{})
-		goexit bool
+		name           string
+		edit           func(p *Peer, release <-chan struct{})
+		goexit, logged bool
 	}{
 		{"a verdict that calls runtime.Goexit", func(p *Peer, _ <-chan struct{}) {
 			p.Verdict = func(context.Context, Identity) error { runtime.Goexit(); return nil }
-		}, true},
+		}, true, false},
 		{"a ValidID that calls runtime.Goexit", func(p *Peer, _ <-chan struct{}) {
 			p.ValidID = func(string) error { runtime.Goexit(); return nil }
-		}, true},
+		}, true, false},
 		{"a ValidID past the bound", func(p *Peer, release <-chan struct{}) {
 			p.ValidID = func(string) error { <-release; return nil }
-		}, false},
+		}, false, false},
+		{"a ValidID that calls runtime.Goexit past the bound", func(p *Peer, _ <-chan struct{}) {
+			p.ValidID = func(string) error { time.Sleep(time.Second); runtime.Goexit(); return nil }
+		}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			release := make(chan struct{})
 			t.Cleanup(func() { close(release) })
 			c := over(t, &plugin{}, Timings{Handshake: 300 * time.Millisecond})
 			t.Cleanup(func() { c.Close() })
-			p := row(nil)
+			log, l := newLog()
+			p := row(log)
 			tc.edit(&p, release)
 			type end struct {
 				err             error
@@ -1508,6 +1514,15 @@ func TestGoexitInTheHandshake(t *testing.T) {
 			}
 			if !closed(c) || c.Err() == nil {
 				t.Errorf("the connection closed: %v; the session: %v", closed(c), c.Err())
+			}
+			logged := func() bool {
+				return strings.Contains(l.String(), "after the handshake bound") && strings.Contains(l.String(), "function=Peer.ValidID") &&
+					strings.Contains(l.String(), "TestGoexitInTheHandshake")
+			}
+			for end := time.Now().Add(3 * time.Second); tc.logged && !logged() && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			}
+			if tc.logged && !logged() {
+				t.Errorf("a ValidID that calls runtime.Goexit after the bound is not logged with its function and its stack:\n%s", l.String())
 			}
 		})
 	}
