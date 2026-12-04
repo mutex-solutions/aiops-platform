@@ -21,11 +21,13 @@ import (
 // check that the directory of the socket is owned by the user of the process is built on
 // the platforms that the build constraint unix names, and on any other Serve refuses the
 // Unix socket form at start (the owner answers of 2026-12-04 on group 1, answer 7, under
-// ADR-041 decision 35; decision 23). The module is built for windows and for darwin.
+// ADR-041 decision 35; decision 23). The module is built for windows and for darwin, with
+// its one package named, so that a build whose constraints exclude every file of the
+// package fails, which a pattern alone, matching no package then, does not.
 func TestBuildsOnEveryPlatform(t *testing.T) {
 	for _, target := range []string{"windows/amd64", "darwin/arm64"} {
 		goos, goarch, _ := strings.Cut(target, "/")
-		cmd := exec.Command("go", "build", "./...")
+		cmd := exec.Command("go", "build", ".", "./...")
 		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("the build of the module for %s: %v\n%s", target, err, out)
