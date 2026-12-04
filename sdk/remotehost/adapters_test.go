@@ -295,7 +295,7 @@ func TestGeneratedAdapters(t *testing.T) {
 			check(t, r.name, codes.Unknown, "", r.err.Error())
 		}
 		check(t, "panic", codes.Internal, "", "the contribution panicked")
-		if n := count(k.s.log.String(), "a call panicked", "the contribution panics", "adapters_test.go"); n != 2 {
+		if n := count(k.s.log.String(), "the code of the plugin panicked", "the contribution of", "the contribution panics", "adapters_test.go"); n != 2 {
 			t.Errorf("%d log lines of a panic with its stack, want 2:\n%s", n, k.s.log.String())
 		}
 		k.ping()

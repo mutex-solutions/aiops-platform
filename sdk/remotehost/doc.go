@@ -74,12 +74,25 @@
 // sent with RESOURCE_EXHAUSTED, the reason bound and its text cut (decision 19). A panic of
 // the plugin's Apply or Decode, or of an adapter's Provide, is recovered, its value and its
 // stack go to the log, and the Activated or the ConfigUpdated of its step carries INTERNAL
-// with no reason (decision 10). A known ceiling: a panic of the plugin's hand-off, which
-// the kernel of the process calls and contains as an error, crosses as UNKNOWN, since that
-// code is inside the kernel. An Activate whose id an activation of another session holds
+// with no reason (decision 10). The known ceiling of that set, by which a panic of the
+// plugin's hand-off, which the kernel of the process calls and contains as an error,
+// crossed as UNKNOWN, is withdrawn by the second owner answers of that date, below. An
+// Activate whose id an activation of another session holds
 // is refused protocol, and that activation stays. The host builds on every platform on
 // which the Go modules of the SDK build, and serves the Unix socket form of decision 23
 // only on the platforms that the build constraint unix names. A second Hello on a
 // connection is refused protocol before it is read, as built. An error that wraps a status
 // that a side read crosses with the text of the whole error (remote.StatusOf).
+//
+// The second owner answers of 2026-12-04, an eighth dated addition under ADR-041 decision
+// 35, give the host these rules. Code of the plugin that calls runtime.Goexit, the
+// plugin's Apply and Decode, an adapter's Provide and the handler of a contribution, is
+// read as a panic of that code (answer 1), and so is the plugin's hand-off: the code runs
+// on a goroutine of its own, the runtime.Goexit is logged with its stack, naming the code,
+// and the Activated, the ConfigUpdated or the call of its step is answered with INTERNAL
+// and no reason, while the goroutine that waits for the code, the kernel's worker or one
+// of the session, goes on, so the activation ends with its session. A panic of the
+// plugin's hand-off, which the kernel of the process recovers and Fiber.Commit returns as
+// a *kernel.PanicError, is logged with its value, since the kernel keeps no stack of it,
+// and the ConfigUpdated of its step carries INTERNAL with no reason (answer 2).
 package remotehost

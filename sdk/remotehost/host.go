@@ -17,7 +17,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -294,12 +293,14 @@ func unknown(_ any, s grpc.ServerStream) error {
 // host is, crosses as it is; any other crosses as remote.StatusOf has it, its reason in
 // the trailer aiops-reason, so a contribution's own error is UNKNOWN with its text; a
 // reply over 4 MiB is not sent, and the call ends with bound (decision 19 and its note of
-// 2026-12-01); and a panic is INTERNAL, its value and its stack in the log of the process.
-// The server waits for its handlers when it stops, and a contribution may never return and
-// watch no context, so the handler runs on a goroutine of its own, and the call waits for
-// it no longer than its context, which ends at the stop of the server too: the status is
-// then the row of that context, and a handler that has not returned stays behind, as a
-// commit of update does (the doc of Serve).
+// 2026-12-01); and a panic is INTERNAL, its value and its stack in the log of the process,
+// and so is a runtime.Goexit, which guard reads as a panic (the second owner answers of
+// 2026-12-04, answer 1, under decision 35). The server waits for its handlers when it
+// stops, and a contribution may never return and watch no context, so the handler runs on
+// a goroutine of its own, and the call waits for it no longer than its context, which ends
+// at the stop of the server too: the status is then the row of that context, and a
+// handler that has not returned stays behind, as a commit of update does (the doc of
+// Serve).
 func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	type answered struct {
 		resp any
@@ -307,13 +308,11 @@ func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, 
 	}
 	done := make(chan answered, 1)
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				h.log.Error("a call panicked", "method", info.FullMethod, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-				done <- answered{err: status.Error(codes.Internal, "the contribution panicked")}
-			}
-		}()
-		resp, err := handler(ctx, req)
+		var resp any
+		err := h.guard("the contribution of "+info.FullMethod, func() (err error) { resp, err = handler(ctx, req); return err })
+		if _, ok := err.(panicked); ok {
+			err = status.Error(codes.Internal, "the contribution panicked")
+		}
 		done <- answered{resp, err}
 	}()
 	var resp any

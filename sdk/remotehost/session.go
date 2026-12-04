@@ -237,7 +237,11 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 // its hand-off, which watch no context, so it runs on a goroutine of its own, and the
 // step waits for it no longer than its context, twice the load deadline, or the end of
 // the session: the status is then the row of that context, and a commit that has not
-// returned stays behind (decisions 9 and 16).
+// returned stays behind (decisions 9 and 16). The commit runs under guard, so a hand-off
+// that calls runtime.Goexit is read as its panic, and a panic of the hand-off, which the
+// kernel of the process recovers and Fiber.Commit returns as a *kernel.PanicError, is
+// logged with its value and answered as guard answers a panic, INTERNAL with no reason
+// (the second owner answers of 2026-12-04, answers 1 and 2, under decision 35).
 func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	a := ss.act
 	if a == nil || a.plugin == nil || !sameID(m.GetActivation(), ss.open) {
@@ -253,7 +257,16 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	ctx, cancel := context.WithTimeout(ss.ctx, 2*ss.h.kernelConfig().LoadDeadline)
 	defer cancel()
 	committed := make(chan error, 1)
-	go func() { committed <- a.plugin.Commit(ctx, raw) }()
+	go func() {
+		committed <- ss.h.guard("the plugin's hand-off", func() error {
+			err := a.plugin.Commit(ctx, raw)
+			if p, ok := err.(*kernel.PanicError); ok {
+				ss.h.log.Error("the code of the plugin panicked", "in", "the plugin's hand-off", "panic", fmt.Sprint(p.Value))
+				return panicked("the plugin's hand-off")
+			}
+			return err
+		})
+	}()
 	select {
 	case err = <-committed:
 	case <-ctx.Done():
@@ -309,8 +322,8 @@ func exact(v any) any {
 
 // guarded is the plugin whose Apply and Decode run under guard, the same entry, so that a
 // panic of either is answered INTERNAL (the owner answers of 2026-12-04 on group 1, under
-// ADR-041 decision 35). Its hand-off, which the kernel of the process calls and contains
-// as an error, is not: a panic of it crosses as UNKNOWN, a known ceiling.
+// ADR-041 decision 35). Its hand-off, which the kernel of the process calls, is read
+// where update commits.
 func (h *host) guarded() kernel.Plugin {
 	p := h.plugin
 	if apply := p.Apply; apply != nil {
@@ -327,17 +340,31 @@ func (h *host) guarded() kernel.Plugin {
 	return p
 }
 
-// guard runs f, the code of the plugin what, and recovers its panic: the value and the
-// stack go to the log, and the error is a panicked, which status answers with INTERNAL
-// and no reason, the row of ADR-041 decision 10 for a panic.
-func (h *host) guard(what string, f func() error) (err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			h.log.Error("the code of the plugin panicked", "in", what, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
-			err = panicked(what)
-		}
+// guard runs f, the code of the plugin what, on a goroutine of its own, waits for it and
+// recovers its panic: the value and the stack go to the log, and the error is a panicked,
+// which status answers with INTERNAL and no reason, the row of ADR-041 decision 10 for a
+// panic. Code that calls runtime.Goexit, which is no panic and ends the goroutine that
+// runs it, is read as a panic of that code, its stack in the log (the second owner answers
+// of 2026-12-04, answer 1, under decision 35): it ends the goroutine of guard alone, so
+// the goroutine that waits, the kernel's worker or one of the session, goes on.
+func (h *host) guard(what string, f func() error) error {
+	done := make(chan error, 1)
+	go func() {
+		goexit := true
+		defer func() {
+			if v := recover(); v != nil {
+				h.log.Error("the code of the plugin panicked", "in", what, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+				done <- panicked(what)
+			} else if goexit {
+				h.log.Error("the code of the plugin called runtime.Goexit", "in", what, "stack", string(debug.Stack()))
+				done <- panicked(what)
+			}
+		}()
+		err := f()
+		goexit = false
+		done <- err
 	}()
-	return f()
+	return <-done
 }
 
 // panicked is the error of the code of the plugin, what, that panicked.

@@ -29,7 +29,6 @@ import (
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -507,7 +506,6 @@ func TestAnswerOverTheBound(t *testing.T) {
 // too, with its value in the log, since the kernel keeps no stack of it (the second owner
 // answers of 2026-12-04, answer 2).
 func TestCodePanic(t *testing.T) {
-	marks := expectfail.Set{"the hand-off": "a panic of the hand-off crosses as UNKNOWN with the text of the kernel's PanicError"}
 	decode := func(raw any) (any, error) {
 		if raw.(map[string]any)["note"] == "boom" {
 			panic("the Decode of the plugin panics")
@@ -550,14 +548,12 @@ func TestCodePanic(t *testing.T) {
 			} else {
 				st = k.activate(`{"note":"boom"}`).GetStatus()
 			}
-			marks.Run(t, tc.name, func(t testing.TB) {
-				if !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
-					t.Errorf("a panic of %s: %s (%s) %q, want INTERNAL with no reason", tc.name, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
-				}
-				if count(k.s.log.String(), tc.value, tc.frame) != 1 {
-					t.Errorf("a panic of %s is not logged once with its value and where it ran:\n%s", tc.name, k.s.log)
-				}
-			})
+			if !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
+				t.Errorf("a panic of %s: %s (%s) %q, want INTERNAL with no reason", tc.name, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
+			}
+			if count(k.s.log.String(), tc.value, tc.frame) != 1 {
+				t.Errorf("a panic of %s is not logged once with its value and where it ran:\n%s", tc.name, k.s.log)
+			}
 			k.ping()
 		})
 	}
@@ -574,14 +570,6 @@ func TestCodePanic(t *testing.T) {
 // an UpdateConfig after the ConfigUpdated. The answer is awaited for 5 s, half the load
 // deadline of the process, which a step whose code ended with nothing to say waits for.
 func TestCodeGoexit(t *testing.T) {
-	marks := expectfail.Set{
-		"Apply":                     "a runtime.Goexit of Apply ends the kernel's worker and the step waits for the load deadline",
-		"Decode at Activate":        "a runtime.Goexit of Decode ends the kernel's worker and the step waits for the load deadline",
-		"Decode under UpdateConfig": "a runtime.Goexit of Decode ends the commit and the step waits twice the load deadline",
-		"Provide":                   "a runtime.Goexit of Provide ends the kernel's worker and the step waits for the load deadline",
-		"the hand-off":              "a runtime.Goexit of the hand-off ends the commit and the step waits twice the load deadline",
-		"the handler":               "a runtime.Goexit of the handler ends the call at its deadline",
-	}
 	boom := func(cfg any) bool { return cfg.(map[string]any)["note"] == "boom" }
 	for _, tc := range []struct{ name, what, frame string }{
 		{"Apply", "the plugin's Apply", "TestCodeGoexit"},
@@ -661,22 +649,20 @@ func TestCodeGoexit(t *testing.T) {
 				}
 				after = &remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}}
 			}
-			marks.Run(t, tc.name, func(t testing.TB) {
-				st, answered := step()
-				if !answered || !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
-					t.Fatalf("a runtime.Goexit of %s: answered within 5 s: %v, with %s (%s) %q; want INTERNAL with no reason", tc.name, answered, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
+			st, answered := step()
+			if !answered || !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
+				t.Fatalf("a runtime.Goexit of %s: answered within 5 s: %v, with %s (%s) %q; want INTERNAL with no reason", tc.name, answered, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
+			}
+			if count(k.s.log.String(), "runtime.Goexit", tc.what, tc.frame) != 1 {
+				t.Errorf("a runtime.Goexit of %s is not logged once, naming the code, with its stack:\n%s", tc.name, k.s.log)
+			}
+			if after != nil {
+				k.send(after)
+				if f := next(); f.GetDeactivated() == nil && (f.GetConfigUpdated() == nil || f.GetConfigUpdated().GetStatus().GetCode() != 0) {
+					t.Fatalf("the step after a runtime.Goexit of %s: %v, want it answered", tc.name, f)
 				}
-				if count(k.s.log.String(), "runtime.Goexit", tc.what, tc.frame) != 1 {
-					t.Errorf("a runtime.Goexit of %s is not logged once, naming the code, with its stack:\n%s", tc.name, k.s.log)
-				}
-				if after != nil {
-					k.send(after)
-					if f := next(); f.GetDeactivated() == nil && (f.GetConfigUpdated() == nil || f.GetConfigUpdated().GetStatus().GetCode() != 0) {
-						t.Fatalf("the step after a runtime.Goexit of %s: %v, want it answered", tc.name, f)
-					}
-				}
-				k.ping()
-			})
+			}
+			k.ping()
 		})
 	}
 }
