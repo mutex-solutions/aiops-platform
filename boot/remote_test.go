@@ -624,6 +624,48 @@ func TestALockedRemotePluginIsAdmittedAndBuiltWithNoRestart(t *testing.T) {
 	}
 }
 
+// The committed generation publishes a remote row with what it waits for: the needs of
+// the code that runs the row as well as those of its manifest, which the entry of the row
+// that the lock resolves holds (ModuleEntry.Runs). Here no row provides cache, which the
+// proxy's code needs, so the row of the plugin installed while the process runs waits
+// for it.
+func TestACommittedRemoteRowIsPublishedWithWhatItWaitsFor(t *testing.T) {
+	var l launched
+	bundle := strings.Replace(remoteRunBundle, "    - {id: cache, plugin: t/cache, roles: [api]}\n", "", 1)
+	r := newRemoteRun(t, bundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
+	bindLaunch(r.fixture, "t/probe")
+	r.trust()
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	l.mu.Lock()
+	pc := l.profile
+	l.mu.Unlock()
+	r.install()
+	next, err := pc.Compose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adm, err := pc.Admit(t.Context(), next); err != nil || len(adm.Denied) != 0 {
+		t.Fatalf("admit: %v %+v", err, adm)
+	}
+	if err := pc.Commit(next); err != nil {
+		t.Fatal(err)
+	}
+	var row RowStatus
+	r.waitFor(t, done, func(s ProcessStatus) bool {
+		var ok bool
+		row, ok = rowsByID(s.Rows)["echo:e1"]
+		return ok
+	})
+	if !slices.Contains(row.WaitsFor, "cache") {
+		t.Errorf("the committed remote row is published as %+v; want it to wait for cache, the need of the code that runs it, which no row provides", row)
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
+	}
+}
+
 // The loader takes a change of a row's config for a commit in place by the volatile paths
 // of the catalog's entry of the row's plugin, and the plan of a generation by those of
 // the gate's entry, so the plan says what the loader does (effectOf). For a locked remote
