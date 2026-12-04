@@ -28,6 +28,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1395,7 +1396,11 @@ func TestVerdictPanic(t *testing.T) {
 // ends and the stream that Handshake opens are published under the lock of the Conn, so
 // a Close that the plugin's side calls as the session opens is no data race. The cases
 // run in a process of their own under the race detector, whose report would fail the test
-// that runs them; a test binary built without it skips them.
+// that runs them; a test binary built without it skips them. Whatever the step that it
+// cuts, a Close that comes while the caller's context is live makes Handshake return
+// ErrClosed, as Err has it: the close of the connection ends a Hello call in flight, which
+// is not CANCELLED, the row of the caller's context alone (ADR-041 decision 10), as for a
+// call that Invoke makes. That case runs in this process.
 func TestCloseDuringHandshake(t *testing.T) {
 	const child = "AIOPS_KERNELSIDE_CLOSE_RACE"
 	if os.Getenv(child) != "" {
@@ -1406,12 +1411,30 @@ func TestCloseDuringHandshake(t *testing.T) {
 				return drain(s, nil)
 			}}, Timings{})
 			conns <- c
-			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err == nil {
-				t.Error("a handshake whose session Close ended returned nil")
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); !errors.Is(err, ErrClosed) {
+				t.Errorf("a handshake whose session Close ended returned %v, want ErrClosed", err)
 			}
 		}
 		return
 	}
+	t.Run("while the plugin holds the Hello call", func(t *testing.T) {
+		in := make(chan struct{})
+		c := over(t, &plugin{hello: func(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
+			close(in)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}, Timings{})
+		go func() {
+			<-in
+			c.Close()
+		}()
+		err := c.Handshake(timeout(t, 5*time.Second), row(nil))
+		expectfail.Run(t, "a Close while the plugin holds the Hello call makes Handshake return CANCELLED", func(t testing.TB) {
+			if !errors.Is(err, ErrClosed) || errors.Is(err, context.Canceled) || !errors.Is(c.Err(), ErrClosed) {
+				t.Errorf("Close while the plugin holds the Hello call: Handshake returned %v, and Err is %v; want ErrClosed for both, and no CANCELLED", err, c.Err())
+			}
+		})
+	})
 	if bi, ok := debug.ReadBuildInfo(); !ok || !slices.Contains(bi.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
 		t.Skip("the test binary is built without the race detector")
 	}
