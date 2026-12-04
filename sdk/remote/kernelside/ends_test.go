@@ -1522,23 +1522,27 @@ func TestGoexitInTheHandshake(t *testing.T) {
 // process of their own, which a panic on another goroutine would end (the second owner
 // answers of 2026-12-01 on group 1, under ADR-041 decision 35). A hook that calls
 // runtime.Goexit takes the form of a panic of the hook, and so ends the session as its
-// panic does (the owner answers of 2026-12-04 on group 1, answer 1).
+// panic does (the owner answers of 2026-12-04 on group 1, answer 1). In each case the
+// session ends with no Bye, and the frame whose hook ended it gets no Result: the plugin
+// reads neither after that frame.
 func TestHookPanic(t *testing.T) {
 	const child = "AIOPS_KERNELSIDE_HOOK_PANIC"
 	hooks := []string{"Register", "Unregister", "Callback"}
 	if how := os.Getenv(child); how != "" {
-		plugins := map[string]func(s session, o *remotev0.Open) error{
+		// Each plugin reads to the end of the stream, into after, the frames of the kernel
+		// that follow the frame whose hook it triggers.
+		plugins := map[string]func(s session, o *remotev0.Open, after chan<- *remotev0.KernelFrame) error{
 			// While Activate waits for Activated.
-			"Register": func(s session, o *remotev0.Open) error {
+			"Register": func(s session, o *remotev0.Open, after chan<- *remotev0.KernelFrame) error {
 				if _, err := s.Recv(); err != nil {
 					return err
 				}
 				if err := s.Send(register(o.Activation, 1)); err != nil {
 					return err
 				}
-				return hold(s)
+				return drain(s, after)
 			},
-			"Unregister": func(s session, o *remotev0.Open) error {
+			"Unregister": func(s session, o *remotev0.Open, after chan<- *remotev0.KernelFrame) error {
 				if _, err := activate(s, ok0); err != nil {
 					return err
 				}
@@ -1548,16 +1552,16 @@ func TestHookPanic(t *testing.T) {
 				if err := s.Send(unregister(o.Activation, 1)); err != nil {
 					return err
 				}
-				return hold(s)
+				return drain(s, after)
 			},
-			"Callback": func(s session, o *remotev0.Open) error {
+			"Callback": func(s session, o *remotev0.Open, after chan<- *remotev0.KernelFrame) error {
 				if _, err := activate(s, ok0); err != nil {
 					return err
 				}
 				if err := s.Send(callback(o.Activation, 1)); err != nil {
 					return err
 				}
-				return hold(s)
+				return drain(s, after)
 			},
 		}
 		for _, hook := range hooks {
@@ -1579,7 +1583,8 @@ func TestHookPanic(t *testing.T) {
 			case "Callback":
 				p.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return nil, boom() }
 			}
-			c := over(t, &plugin{session: script(identify(), plugins[hook])}, Timings{})
+			after := make(chan *remotev0.KernelFrame, 64)
+			c := over(t, &plugin{session: script(identify(), func(s session, o *remotev0.Open) error { return plugins[hook](s, o, after) })}, Timings{})
 			if err := c.Handshake(timeout(t, 5*time.Second), p); err != nil {
 				t.Fatal(err)
 			}
@@ -1588,8 +1593,14 @@ func TestHookPanic(t *testing.T) {
 				err = c.Deactivate(timeout(t, 5*time.Second))
 			}
 			logged := strings.Contains(l.String(), want[0]) && strings.Contains(l.String(), want[1])
-			fmt.Printf("%s: %v; the session: %v; closed: %v; logged: %v\n", hook,
-				isStatus(err, codes.Internal, "") && !errors.Is(err, ErrLost), isStatus(c.Err(), codes.Internal, ""), closed(c), logged)
+			var answered []string
+			for _, f := range all(after) {
+				if f.GetBye() != nil || f.GetResult() != nil {
+					answered = append(answered, f.String())
+				}
+			}
+			fmt.Printf("%s: %v; the session: %v; closed: %v; logged: %v; a Bye or a Result after the frame: %q\n", hook,
+				isStatus(err, codes.Internal, "") && !errors.Is(err, ErrLost), isStatus(c.Err(), codes.Internal, ""), closed(c), logged, answered)
 		}
 		return
 	}
@@ -1598,7 +1609,7 @@ func TestHookPanic(t *testing.T) {
 		cmd.Env = append(os.Environ(), child+"="+how)
 		out, err := cmd.CombinedOutput()
 		for _, hook := range hooks {
-			want := hook + ": true; the session: true; closed: true; logged: true"
+			want := hook + ": true; the session: true; closed: true; logged: true; a Bye or a Result after the frame: []"
 			if err != nil || !strings.Contains(string(out), want) {
 				t.Errorf("a hook that panics (%s): %v, want %q in\n%s", how, err, want, out)
 			}
