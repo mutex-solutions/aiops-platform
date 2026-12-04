@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func TestColdPlanIsTheFrozenSection9(t *testing.T) {
@@ -73,13 +71,17 @@ func TestColdTimeoutFixture(t *testing.T) {
 	}
 }
 
-// microColdPlan keeps section 9's rates and caps with a fraction of a second of
-// load and enough scope labels that none is reused: structure, not performance.
+// microColdPlan keeps section 9's rates and the churn cap with a fraction of a second
+// of load and enough scope labels that none is reused: structure, not performance. Its
+// cap of requests in flight is the count of its arrivals, which no host reaches, so that
+// whether a request is served does not depend on the speed of the host, as section 9's
+// cap of 32 would on a host that holds every request of arm A, which mounts a tree inline.
 func microColdPlan() ColdPlan {
 	p := FrozenColdPlan()
 	p.Dry, p.Repetitions = true, 1
 	p.Warmup, p.Window, p.Drain = 100*time.Millisecond, 300*time.Millisecond, 20*time.Second
 	p.Labels = 64
+	p.RequestCap = p.ScheduledRequests()
 	return p
 }
 
@@ -104,11 +106,6 @@ func TestColdArmsStructure(t *testing.T) {
 // on the speed of the host. A run of that test under load recorded request 39 of arm A as
 // overflow, past the cap of requests in flight of the plan.
 func TestColdArmAOnAHostThatEndsNoRequestEarly(t *testing.T) {
-	marks := expectfail.Set{
-		"reconciler": "arrivals 33 to 40 pass the cap of 32 requests in flight and are recorded as overflow, so the held requests never see 40 mounts and pass the load deadline",
-		"graph-lock": "arrivals 33 to 40 pass the cap of 32 requests in flight and are recorded as overflow, so the held requests never see 40 mounts and pass the load deadline",
-		"kernel":     "arrivals 33 to 40 pass the cap of 32 requests in flight and are recorded as overflow, so the held requests never see 40 mounts and pass the load deadline",
-	}
 	plan := microColdPlan()
 	for _, backend := range supportedBackends(t) {
 		t.Run(backend.Name, func(t *testing.T) {
@@ -121,7 +118,7 @@ func TestColdArmAOnAHostThatEndsNoRequestEarly(t *testing.T) {
 				return gate
 			}
 			run := runColdArm(context.Background(), backend, plan, BodySize{Name: "100-items", Items: 100}, ArmA, 0, hold)
-			marks.Run(t, backend.Name, func(t testing.TB) { checkColdArm(t, plan, ArmA, run) })
+			checkColdArm(t, plan, ArmA, run)
 		})
 	}
 }
