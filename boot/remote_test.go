@@ -664,7 +664,8 @@ func TestTheCatalogAnswersForALockedRemotePlugin(t *testing.T) {
 // plugins.lock names for the id is the one that the committed generation pinned, or
 // the generation that Admit admitted last, which reload mounts before it commits it, or
 // the generation that the committed one replaced, which a rollback mounts again; and
-// one of those holds an enabled row of the plugin.
+// one of those holds an enabled row of the plugin. A generation that Admit rejects is
+// none of them, whatever the gate made of its rows.
 func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 	var l launched
 	r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
@@ -735,9 +736,21 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 		r.waitFor(t, done, func(ProcessStatus) bool { return len(r.fixture.statuses) > n }) // under the fixture's lock
 	}
 
-	// The generation that admits it pins it, before and after its commit.
+	// A generation that Admit rejects pins nothing, though the gate admits its row: here
+	// the value's Decode refuses the config of the row, which Admit reads with the value
+	// of the artifact that the generation pins.
 	r.sign()
 	trustRemote(r.files, "remote")
+	r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: echo:e1, enabled: true, config: {reply: refused}}\n")}
+	if adm, err := pc.Admit(t.Context(), compose()); err == nil || !strings.Contains(err.Error(), "reply is refused") || len(adm.Denied) != 0 {
+		t.Fatalf("admit of a config that the value refuses: %+v, %v; want its error and no row denied", adm, err)
+	}
+	if _, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
+		t.Errorf("after a generation that Admit rejected the function answers %v, want a refusal that names %s", err, second)
+	}
+	r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte(enableRemote)}
+
+	// The generation that admits it pins it, before and after its commit.
 	next := compose()
 	if adm, err := pc.Admit(t.Context(), next); err != nil || len(adm.Denied) != 0 {
 		t.Fatalf("admit: %+v, %v", adm, err)
