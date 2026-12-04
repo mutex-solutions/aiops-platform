@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -191,6 +192,21 @@ func ShowValue(v Value) string {
 	return "null"
 }
 
+// listens returns the hooks that the value of the plugin of e listens on: for a locked
+// remote plugin, those of the code that runs it (ModuleEntry.Runs), then those of e that
+// the code does not hold at their stage, one per hook and stage, as plugin.FromManifest
+// holds them (ADR-063 decision 10); for any other, those of e.
+func (e ModuleEntry) listens(mods ModuleTable) []HookDecl {
+	code := mods[e.Runs]
+	out := slices.Clone(code.Hooks)
+	for _, h := range e.Hooks {
+		if !slices.ContainsFunc(code.Hooks, func(c HookDecl) bool { return c.Hook == h.Hook && c.StageName == h.StageName }) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // RenderHooks is --dump-hooks: every hook chain of the active rows in
 // dispatch order, which is the declared stage, then the plugin id
 // (07-c4-plugin-sdk.md:438; plugin-system-2026-11.md §8). Never by
@@ -209,7 +225,7 @@ func RenderHooks(a Admission) string {
 	chains := map[string][]link{}
 	for _, id := range a.Graph.Active {
 		r, _ := findRow(a.Admitted, id)
-		for _, h := range a.Modules[r.Plugin].Hooks {
+		for _, h := range a.Modules[r.Plugin].listens(a.Modules) {
 			chains[h.Hook] = append(chains[h.Hook], link{stage: h.Stage, name: h.StageName, plug: r.Plugin, row: id})
 		}
 	}

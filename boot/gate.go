@@ -631,10 +631,18 @@ func (g *gate) classes(r Row) []RowResult {
 				"required row %q isolates provider-bound key %q: isolate is never set on a required row", r.ID, k))
 		}
 	}
-	for _, h := range e.Hooks {
-		if l := g.sealed[h.Hook]; g.sh[h.Hook] && !inSet(r.Plugin, l...) {
-			out = append(out, g.fail(c, r, RuleSealedHook, false,
-				"row %q listens on sealed hook %q and plugin %q is not in its listener list [%s]", r.ID, h.Hook, r.Plugin, quoted(l)))
+	// The hooks of the manifest of a locked remote plugin are judged under the row's own
+	// plugin, and those of the code that runs it, which its value listens on too
+	// (ModuleEntry.listens), under that code's id, as the needs of each are.
+	for _, as := range []struct {
+		id    string
+		hooks []HookDecl
+	}{{r.Plugin, e.Hooks}, {e.Runs, code.Hooks}} {
+		for _, h := range as.hooks {
+			if l := g.sealed[h.Hook]; g.sh[h.Hook] && !inSet(as.id, l...) {
+				out = append(out, g.fail(c, r, RuleSealedHook, false,
+					"row %q listens on sealed hook %q and plugin %q is not in its listener list [%s]", r.ID, h.Hook, as.id, quoted(l)))
+			}
 		}
 	}
 	return out
