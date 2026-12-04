@@ -5,9 +5,11 @@ package fake_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
@@ -117,4 +119,75 @@ func TestTheGuardOfARowIsItsActivation(t *testing.T) {
 		}
 	}
 	t.Errorf("with the breaker of its row open, a name registered through c.Extend() answered each of 20 times; want the fallback hi")
+}
+
+// held is a contribution that fails, and with hold says that it was entered and waits for
+// hold to close before it answers.
+type held struct{ entered, hold chan struct{} }
+
+func (h *held) Echo(context.Context, string) (string, error) {
+	if h.hold != nil {
+		h.entered <- struct{}{}
+		<-h.hold
+	}
+	return "", errors.New("down")
+}
+
+// An open breaker lets one call through as a trial each rest, 100 ms: while the trial is
+// in flight a call of the row is withheld with the fallback and never reaches the
+// contribution. The rest runs from the admission of the trial, and a call that comes
+// later than the rest after it is a trial of its own, so the case measures and tries
+// again when the machine was that slow.
+func TestAnOpenBreakerLetsOneTrialThroughEachRest(t *testing.T) {
+	const rest = 100 * time.Millisecond
+	for try := 1; ; try++ {
+		root := kerneltest.New(t)
+		rec, p := fake.New()
+		x := &held{}
+		kerneltest.Mount(root, p, kernel.Define(kernel.Plugin{ID: "test/held", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
+			Apply: func(c *kernel.Context, _ any) error { return echoers.Key.Of(c).Register(c, "x", x) }}))
+		for range 3 {
+			if _, err := rec.Echo(t.Context(), "x", "hi"); err == nil {
+				t.Fatal("Echo of a failing echoer returned no error")
+			}
+		}
+		time.Sleep(rest)
+		x.entered, x.hold = make(chan struct{}), make(chan struct{})
+		start := time.Now()
+		trial := make(chan struct{})
+		go func() {
+			defer close(trial)
+			_, _ = rec.Echo(t.Context(), "x", "hi")
+		}()
+		select {
+		case <-x.entered:
+		case <-trial:
+			t.Fatal("after the rest of an open breaker the call was withheld: no trial was let through")
+		}
+		second := make(chan string, 1)
+		go func() {
+			r, err := rec.Echo(t.Context(), "x", "hi")
+			second <- fmt.Sprint(r, " ", err)
+		}()
+		var got string
+		entered := false
+		select {
+		case got = <-second:
+		case <-x.entered:
+			entered = true
+		}
+		after := time.Since(start)
+		close(x.hold)
+		<-trial
+		if entered {
+			got = <-second
+		}
+		switch {
+		case !entered && got == "hi <nil>":
+			return
+		case !entered || after < rest || try == 20:
+			t.Fatalf("a call made %v after the start of the trial, while it was in flight: the echoer was entered %v, and it answered %q; want the fallback hi and no call: an open breaker lets one trial through each rest of %v",
+				after, entered, got, rest)
+		}
+	}
 }

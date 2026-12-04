@@ -246,6 +246,63 @@ func TestAPanicOfAContributionIsAFailureOfItsRow(t *testing.T) {
 	}
 }
 
+// An open breaker lets one call through as a trial each rest (Config.Rest): while the
+// trial is in flight a call of the row is withheld with the fallback and never reaches the
+// contribution, so a row that hangs holds one place each rest and not its cap. The rest
+// runs from the admission of the trial, and a call that comes later than the rest after
+// it is a trial of its own, so the case measures and tries again when the machine was
+// that slow.
+func TestAnOpenBreakerLetsOneTrialThroughEachRest(t *testing.T) {
+	const rest = 200 * time.Millisecond
+	for try := 1; ; try++ {
+		reg, xs, _ := world(t, map[string]any{"breakAfter": int64(2), "rest": rest.String(), "deadline": "1h"}, false, "x")
+		x := xs["x"]
+		for range 2 {
+			if _, err := reg.Echo(t.Context(), "x", "hi"); err == nil || err.Error() != "down" {
+				t.Fatalf("Echo of a failing echoer = %v, want its error", err)
+			}
+		}
+		time.Sleep(rest)
+		x.entered, x.hold = make(chan struct{}), make(chan struct{})
+		start := time.Now()
+		trial := make(chan struct{})
+		go func() {
+			defer close(trial)
+			_, _ = reg.Echo(t.Context(), "x", "hi")
+		}()
+		select {
+		case <-x.entered:
+		case <-trial:
+			t.Fatal("after the rest of an open breaker the call was withheld: no trial was let through")
+		}
+		second := make(chan string, 1)
+		go func() {
+			r, err := reg.Echo(t.Context(), "x", "hi")
+			second <- fmt.Sprint(r, " ", err)
+		}()
+		var got string
+		entered := false
+		select {
+		case got = <-second:
+		case <-x.entered:
+			entered = true
+		}
+		after := time.Since(start)
+		close(x.hold)
+		<-trial
+		if entered {
+			got = <-second
+		}
+		switch {
+		case !entered && got == "hi <nil>":
+			return
+		case !entered || after < rest || try == 20:
+			t.Fatalf("a call made %v after the start of the trial, while it was in flight: the echoer was entered %v, and it answered %q; want the fallback hi and no call: an open breaker lets one trial through each rest of %v",
+				after, entered, got, rest)
+		}
+	}
+}
+
 // Only the trial call of an open breaker closes it. A call that was admitted before the
 // breaker opened and that succeeds after says nothing of the row as it is now: the
 // breaker stays open for its rest, and the log does not say that it closed.
