@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -219,27 +217,25 @@ func TestInStepReadsCommandsAlone(t *testing.T) {
 // warns and exits 0. Each build is run as the two files write it in a module of one
 // package whose one file is excluded on its platform.
 func TestCrossBuildsFailOnAnExcludedPackage(t *testing.T) {
-	expectfail.Run(t, "each cross-build names ./... alone, which matches no package that the constraints exclude", func(t testing.TB) {
-		dir := t.TempDir()
-		write(t, dir, "go.mod", "module example.test/x\n\ngo 1.21\n")
-		build := regexp.MustCompile(`GOOS=(\w+) go build ([^&;|]+)`)
-		for _, file := range []string{"../../Makefile", "../../.github/workflows/ci.yml"} {
-			var platforms []string
-			for _, c := range commands(t, file) {
-				for _, m := range build.FindAllStringSubmatch(c, -1) {
-					platforms = append(platforms, m[1])
-					write(t, dir, "x.go", "//go:build !"+m[1]+"\n\npackage x\n")
-					cmd := exec.Command("go", append([]string{"build"}, strings.Fields(m[2])...)...)
-					cmd.Dir, cmd.Env = dir, append(os.Environ(), "GOOS="+m[1], "GOWORK=off")
-					if out, err := cmd.CombinedOutput(); err == nil {
-						t.Errorf("%s: GOOS=%s go build %s passes on a package whose files the constraints exclude:\n%s", file, m[1], strings.TrimSpace(m[2]), out)
-					}
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.test/x\n\ngo 1.21\n")
+	build := regexp.MustCompile(`GOOS=(\w+) go build ([^&;|]+)`)
+	for _, file := range []string{"../../Makefile", "../../.github/workflows/ci.yml"} {
+		var platforms []string
+		for _, c := range commands(t, file) {
+			for _, m := range build.FindAllStringSubmatch(c, -1) {
+				platforms = append(platforms, m[1])
+				write(t, dir, "x.go", "//go:build !"+m[1]+"\n\npackage x\n")
+				cmd := exec.Command("go", append([]string{"build"}, strings.Fields(m[2])...)...)
+				cmd.Dir, cmd.Env = dir, append(os.Environ(), "GOOS="+m[1], "GOWORK=off")
+				if out, err := cmd.CombinedOutput(); err == nil {
+					t.Errorf("%s: GOOS=%s go build %s passes on a package whose files the constraints exclude:\n%s", file, m[1], strings.TrimSpace(m[2]), out)
 				}
 			}
-			slices.Sort(platforms)
-			if !slices.Equal(platforms, []string{"darwin", "windows"}) {
-				t.Errorf("%s cross-builds for %q, want darwin and windows", file, platforms)
-			}
 		}
-	})
+		slices.Sort(platforms)
+		if !slices.Equal(platforms, []string{"darwin", "windows"}) {
+			t.Errorf("%s cross-builds for %q, want darwin and windows", file, platforms)
+		}
+	}
 }
