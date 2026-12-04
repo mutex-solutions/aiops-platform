@@ -98,11 +98,15 @@ jobs:
       - name: Plugin-side host module build, vet, race tests
         # ADR-063 decisions 8, 37 and 43: the module
         # github.com/mutex-solutions/aiops-platform/sdk/remotehost, nested at sdk/remotehost.
+        # By the owner answers of 2026-12-04 on group 1 (ADR-041 decision 35) it builds on
+        # every platform of the SDK modules, the Unix socket form only on unix.
         working-directory: sdk/remotehost
         run: |
           go build ./...
           go vet ./...
           go test -race -count=1 ./...
+          GOOS=windows go build ./...
+          GOOS=darwin go build ./...
       - name: Handshake freeze
         # ADR-060 decision 42 (Q6 (a)): sdk/remote/handshake/handshake.proto changes only by
         # an added field. It is in the module sdk/remote (ADR-063 decisions 6 and 43), whose
@@ -142,7 +146,7 @@ jobs:
         # own, which gains a line only with the code that needs it.
         run: |
           go run ./tools/kernelcheck modfile sdk/remote github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
-          go run ./tools/kernelcheck modfile sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remote github.com/mutex-solutions/aiops-platform/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+          go run ./tools/kernelcheck modfile sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
       - name: Line caps of the production packages that S2a and S2b add
         # ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on
         # the commit that closes S2a plus ten per cent, rounded up to the next hundred

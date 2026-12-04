@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -92,7 +91,10 @@ var getuid = os.Getuid
 // instance's directory, whose three files it reads now. Without TLS, for a check runner,
 // AIOPS_REMOTE_LISTEN is the path of a Unix socket in a directory of mode 0700 that the
 // user of the process owns, and AIOPS_REMOTE_CREDENTIALS is not set. Every other
-// combination is refused with what is wrong. No option serves TCP in plaintext.
+// combination is refused with what is wrong. No option serves TCP in plaintext. The Unix
+// socket form is served on the platforms that the build constraint unix names, and on any
+// other it is refused, so that the TLS form alone is served there (ownDir; the owner
+// answers of 2026-12-04 on group 1, under decision 35).
 func (h *host) listen(getenv func(string) string) (net.Listener, credentials.TransportCredentials, error) {
 	addr, dir := getenv(envListen), getenv(envCredentials)
 	switch {
@@ -115,25 +117,6 @@ func (h *host) listen(getenv func(string) string) (net.Listener, credentials.Tra
 	}
 	lis, err := net.Listen("tcp", addr)
 	return lis, creds, err
-}
-
-// ownDir refuses a socket directory that is no directory, that is not of mode 0700 or
-// that another user owns.
-func ownDir(dir string) error {
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return fmt.Errorf("the socket directory: %w", err)
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("the socket directory %s is not a directory", dir)
-	}
-	if fi.Mode().Perm() != 0o700 {
-		return fmt.Errorf("the socket directory %s is of mode %#o, not 0700", dir, fi.Mode().Perm())
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
-		return fmt.Errorf("the socket directory %s is not owned by the user of the process", dir)
-	}
-	return nil
 }
 
 // tls reads the instance's directory and returns the TLS of decision 21: TLS 1.3, the

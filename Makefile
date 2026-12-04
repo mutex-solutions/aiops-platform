@@ -170,6 +170,9 @@ check:
 	@# its own directory, since no other step enters them. The SDK is five modules.
 	cd sdk/remote && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk/remotehost && go build ./... && go vet ./... && go test -race -count=1 ./...
+	@# The owner answers of 2026-12-04 on group 1 (ADR-041 decision 35): sdk/remotehost
+	@# builds on every platform of the SDK modules, the Unix socket form only on unix.
+	cd sdk/remotehost && GOOS=windows go build ./... && GOOS=darwin go build ./...
 	@# ADR-060 decision 42: the handshake freeze, in the module sdk/remote (ADR-063 decision 6).
 	cd sdk/remote && go test -count=1 ./handshake
 	@# ADR-060 decisions 21 and 36; ADR-044 decisions 23, 28 and 29: the served copies of
@@ -182,7 +185,7 @@ check:
 	@# ADR-063 decisions 7 and 43: the closed require list of each remote module, which
 	@# gains a line only with the code that needs it.
 	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
-	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote $(MOD)/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
 	@# ADR-063 decision 36: during S2b a package that S2b grows or adds is under the
 	@# provisional cap of its row of the table, which growth passes only on the owner's
 	@# word, and every other package keeps the cap fixed at the S2a exit. At the S2b exit
