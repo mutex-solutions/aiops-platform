@@ -27,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -415,6 +416,46 @@ func TestErrorPanic(t *testing.T) {
 		if want := name + ": true; logged: true"; err != nil || !strings.Contains(string(out), want) {
 			t.Errorf("an error of %s whose Error panics: %v, want %q in\n%s", name, err, want, out)
 		}
+	}
+}
+
+// An Activated or a ConfigUpdated that would pass 4 MiB as encoded, which only the text of
+// its status can make it do, is sent with RESOURCE_EXHAUSTED, the reason bound and its text
+// cut, so that the frame is inside the bound, as the kernel side answers a callback whose
+// Result would pass 4 MiB, and the session stays (the owner answers of 2026-12-04 on group
+// 1, answer 4, under ADR-041 decision 35; decision 19).
+func TestAnswerOverTheBound(t *testing.T) {
+	marks := expectfail.Set{
+		"an Activated":    "an Activated over 4 MiB is not measured, and the send limit of the transport ends the session",
+		"a ConfigUpdated": "a ConfigUpdated over 4 MiB is not measured, and the send limit of the transport ends the session",
+	}
+	big := strings.Repeat("x", remote.MessageBytes)
+	decode := func(raw any) (any, error) {
+		if raw.(map[string]any)["note"] == "big" {
+			return nil, errors.New("refused: " + big)
+		}
+		return raw, nil
+	}
+	for _, name := range []string{"an Activated", "a ConfigUpdated"} {
+		t.Run(name, func(t *testing.T) {
+			marks.Run(t, name, func(t testing.TB) {
+				p := kernel.Plugin{ID: "acme/echo", Decode: decode, Apply: func(*kernel.Context, any) error { return nil }}
+				k := openSession(t, &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, _ any) {}), version: "1.2.3", manifest: volatileManifest})
+				k.open()
+				var st *remotev0.Status
+				if name == "an Activated" {
+					st = k.activate(`{"note":"big"}`).GetStatus()
+				} else {
+					k.activate(`{"note":"a"}`)
+					st = k.update(actID, `{"note":"big"}`, nil).GetStatus()
+				}
+				if !statusIs(st, codes.ResourceExhausted, remote.ReasonBound) || !strings.Contains(st.GetMessage(), "refused: xxx") || len(st.GetMessage()) > 64<<10 {
+					t.Errorf("%s over 4 MiB: %s with a text of %d bytes, want bound with the start of the text of the error", name,
+						codes.Code(st.GetCode()), len(st.GetMessage()))
+				}
+				k.ping()
+			})
+		})
 	}
 }
 
