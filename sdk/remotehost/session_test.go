@@ -27,7 +27,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -514,35 +513,33 @@ func TestCodePanic(t *testing.T) {
 // answers of 2026-12-04 on group 1, answer 6, under ADR-041 decision 35; decisions 5, 9
 // and 12).
 func TestActivateOfAHeldID(t *testing.T) {
-	expectfail.Run(t, "the activation of a second Activate of a held id takes the place of the live one", func(t testing.TB) {
-		p := &probe{}
-		k := openSession(t, &host{plugin: p.plugin(), version: "1.2.3", manifest: manifest})
-		k.open()
-		k.activate(`{"note":"first"}`)
-		id, _ := idOf(actID)
-		held := func() *activation {
-			k.s.h.mu.Lock()
-			defer k.s.h.mu.Unlock()
-			return k.s.h.acts[id]
-		}
-		first := held()
-		cc := k.s.dial(t, nil)
-		if _, err := hello(t, cc, kernelHello(0)); err != nil {
-			t.Fatal(err)
-		}
-		other := k.s.session(t, cc)
-		other.open()
-		if a := other.activate(`{"note":"second"}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
-			t.Errorf("an Activate of an id that another session holds: %v, want protocol", a)
-		}
-		if got := p.configs(); len(got) != 1 {
-			t.Errorf("Apply ran with %v, want the first activation alone", got)
-		}
-		if a := held(); first == nil || a != first {
-			t.Errorf("the activation of the id is %p, want the first, %p", a, first)
-		}
-		k.ping()
-	})
+	p := &probe{}
+	k := openSession(t, &host{plugin: p.plugin(), version: "1.2.3", manifest: manifest})
+	k.open()
+	k.activate(`{"note":"first"}`)
+	id, _ := idOf(actID)
+	held := func() *activation {
+		k.s.h.mu.Lock()
+		defer k.s.h.mu.Unlock()
+		return k.s.h.acts[id]
+	}
+	first := held()
+	cc := k.s.dial(t, nil)
+	if _, err := hello(t, cc, kernelHello(0)); err != nil {
+		t.Fatal(err)
+	}
+	other := k.s.session(t, cc)
+	other.open()
+	if a := other.activate(`{"note":"second"}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+		t.Errorf("an Activate of an id that another session holds: %v, want protocol", a)
+	}
+	if got := p.configs(); len(got) != 1 {
+		t.Errorf("Apply ran with %v, want the first activation alone", got)
+	}
+	if a := held(); first == nil || a != first {
+		t.Errorf("the activation of the id is %p, want the first, %p", a, first)
+	}
+	k.ping()
 }
 
 // panicProvider is a definition adapter whose Provide panics.

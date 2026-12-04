@@ -167,7 +167,10 @@ func (ss *session) change(f *remotev0.KernelFrame) {
 // process, so the labels of those realms are taken from the ones that ended activations
 // gave back, or made when none is free: the labels of the process are as many as the
 // activations that ran at once. A session has one activation (ADR-041 decision 5), so an
-// Activate after the Deactivate of the first is a second Activate.
+// Activate after the Deactivate of the first is a second Activate. An Activate whose id an
+// activation of another session holds, from its Activate to the end of its dispose, is
+// refused protocol, and that activation stays (the owner answers of 2026-12-04 on group 1,
+// under decision 35).
 func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	id, ok := idOf(m.GetActivation())
 	if ss.open == nil || ss.activated || !ok || !sameID(m.GetActivation(), ss.open) {
@@ -180,6 +183,10 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	h := ss.h
 	a := &activation{id: id, s: ss, active: true, targets: map[uint64]registered{}}
 	h.mu.Lock()
+	if h.acts[id] != nil {
+		h.mu.Unlock()
+		return protocol("an Activate of the activation %v, which another session holds", id)
+	}
 	h.acts[id] = a
 	if n := len(h.realms); n > 0 {
 		a.realms, h.realms = h.realms[n-1], h.realms[:n-1]
