@@ -15,7 +15,6 @@ import (
 	"google.golang.org/protobuf/types/pluginpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // goNames gives the fields of a message the Go names that protoc-gen-go gives them, which
@@ -81,11 +80,6 @@ func TestCamelNamesMessagesAsProtocGenGo(t *testing.T) {
 // adapter writes is checked against the generator library of protoc-gen-go, at the pin of
 // the root module, for fields that give one Go name declared against their numbers.
 func TestGoNamesOfFieldsDeclaredAgainstTheirNumbers(t *testing.T) {
-	marks := expectfail.Set{
-		"parameters a1b and a1_b": "the adapter gives the fields of the request their Go names in the order of their numbers",
-		"parameters x2 and getX2": "the adapter gives the fields of the request their Go names in the order of their numbers",
-		"results a1b and a1_b":    "the adapter gives the fields of the reply their Go names in the order of their numbers",
-	}
 	for _, tc := range []struct {
 		name, sig       string
 		params, results []string // the names of the Go signature, in its order
@@ -98,7 +92,7 @@ func TestGoNamesOfFieldsDeclaredAgainstTheirNumbers(t *testing.T) {
 		{"results a1b and a1_b", "(ctx context.Context, who string) (a1b string, a1_b string, err error)", []string{"who"}, []string{"a1b", "a1_b"},
 			[]*descriptorpb.FieldDescriptorProto{stringField("who", 1)}, []*descriptorpb.FieldDescriptorProto{stringField("a1_b", 2), stringField("a1b", 1)}},
 	} {
-		marks.Run(t, tc.name, func(t testing.TB) {
+		t.Run(tc.name, func(t *testing.T) {
 			set, src := adapterInput(t)
 			yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
 			if err != nil {

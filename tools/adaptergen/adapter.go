@@ -60,11 +60,13 @@ func definitionOf(root string, f *descriptorpb.FileDescriptorProto) (plugingen.D
 
 // rpc is a method of the contribution interface with the call of the service that
 // stands for it: the Go names of the parameters after the context and the proto names
-// of its fields, and as many results before the error as the reply has fields.
+// of its fields, and as many results before the error as the reply has fields, each
+// field with the Go name that protoc-gen-go gives it (goNamesOf).
 type rpc struct {
 	name           string
 	params, fields []string
 	results        []string // the fields of the reply
+	in, out        []string // the Go names of fields and of results, in their order
 }
 
 // reserved are the names that the adapter writes beside the parameters of a method, the
@@ -103,8 +105,9 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // Register takes a name and the contribution, an Inventory and dispatch methods, every
 // method exported, each dispatch method with strings and an error as its results; the key
 // Key, a var of kernel.NewKey[Registry]; and the ledger label, func
-// Label(string) string. It names each field and its getter as protoc-gen-go does
-// (goNames), and names <Method>Request and <Method>Reply as the glue does, which
+// Label(string) string. It names each field and its getter as protoc-gen-go does, in
+// the order in which its message declares the fields (goNamesOf), and names
+// <Method>Request and <Method>Reply as the glue does, which
 // refuses, before the adapter is written, a message that protoc-gen-go names otherwise,
 // as Echo2xRequest or Get_echoRequest, and a service with a lower-case first letter.
 // Each half checks the strings of the message that it sends with remote.ValidUTF8, since
@@ -353,6 +356,7 @@ func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.Descriptor
 	if err := fields(out, r.results); err != nil {
 		return r, fmt.Errorf("%sReply: %w", name, err)
 	}
+	r.in, r.out = goNamesOf(in, r.fields), goNamesOf(out, r.results)
 	return r, nil
 }
 
@@ -545,10 +549,11 @@ func camel(s string) string {
 	return string(b)
 }
 
-// goNames are the Go names that protoc-gen-go gives the fields of one message, in their
-// order: camel of each, with a _ added while the name or its getter is a method that
-// protoc-gen-go writes on the message, or the name or the getter of a field before it
-// (protogen.newMessage, makeNameUnique, at the pin of the root module).
+// goNames are the Go names that protoc-gen-go gives the fields of one message, in the
+// order in which it declares them: camel of each, with a _ added while the name or its
+// getter is a method that protoc-gen-go writes on the message, or the name or the getter
+// of a field declared before it (protogen.newMessage, makeNameUnique, at the pin of the
+// root module).
 func goNames(fields []string) []string {
 	used := map[string]bool{"Reset": true, "String": true, "ProtoMessage": true, "Marshal": true, "Unmarshal": true,
 		"ExtensionRangeArray": true, "ExtensionMap": true, "Descriptor": true}
@@ -562,6 +567,21 @@ func goNames(fields []string) []string {
 		names[i] = n
 	}
 	return names
+}
+
+// goNamesOf are the Go names of the fields names of m, which goNames gives in the order
+// in which m declares its fields, as protoc-gen-go reads them, and not in the order of
+// their numbers, by which fields reads them (the owner answers of 2026-12-04 on group 1).
+func goNamesOf(m *descriptorpb.DescriptorProto, names []string) []string {
+	var order []string
+	for _, f := range m.Field {
+		order = append(order, f.GetName())
+	}
+	all, out := goNames(order), make([]string, len(names))
+	for i, n := range names {
+		out[i] = all[slices.Index(order, n)]
+	}
+	return out
 }
 
 // write is the source of the adapter, before gofmt.
@@ -603,10 +623,10 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 	p("type server struct {\ntarget func(context.Context, string) (any, error)\n}")
 	for _, r := range rpcs {
 		var getters, sets []string
-		for _, n := range goNames(r.fields) {
+		for _, n := range r.in {
 			getters = append(getters, "in.Get"+n+"()")
 		}
-		for i, n := range goNames(r.results) {
+		for i, n := range r.out {
 			sets = append(sets, n+": "+r.results[i])
 		}
 		p("\nfunc (s server) %s(ctx context.Context, in *%sRequest) (*%sReply, error) {", r.name, r.name, r.name)
@@ -631,12 +651,11 @@ func write(f *descriptorpb.FileDescriptorProto, d plugingen.Definition, svc stri
 	p("type %s struct {\ncall remote.Invoker\neffect uint64\n}", lower)
 	for _, r := range rpcs {
 		var params, sets, gets, zeros []string
-		fields := goNames(r.fields)
 		for i, n := range r.params {
 			params = append(params, n+" string")
-			sets = append(sets, fields[i]+": "+n)
+			sets = append(sets, r.in[i]+": "+n)
 		}
-		for _, n := range goNames(r.results) {
+		for _, n := range r.out {
 			gets = append(gets, "reply.Get"+n+"()")
 			zeros = append(zeros, `""`)
 		}
