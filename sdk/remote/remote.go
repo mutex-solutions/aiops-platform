@@ -71,15 +71,21 @@ type Status struct {
 // kernel.ErrInactive is inactive; the errors of a context are CANCELLED and
 // DEADLINE_EXCEEDED; any other error, a contribution's own and an *Error whose code is
 // OK, which no status that was read is, among them, is UNKNOWN, so that no error crosses
-// as OK (ADR-041 decision 10). The text is the error's. A panic is INTERNAL, which the
-// side that recovers it writes.
+// as OK (ADR-041 decision 10). The text is the error's: an error that wraps an *Error
+// crosses with the text of the whole error, and an *Error itself keeps its own (the
+// owner answers of 2026-12-04 on group 1, under decision 35). A panic is INTERNAL, which
+// the side that recovers it writes.
 func StatusOf(err error) Status {
 	var e *Error
 	switch {
 	case err == nil:
 		return Status{Code: codes.OK}
 	case errors.As(err, &e) && e.Code != codes.OK:
-		return e.Status
+		s := e.Status
+		if err != error(e) {
+			s.Message = err.Error()
+		}
+		return s
 	case errors.Is(err, kernel.ErrInactiveEffect):
 		return Status{codes.FailedPrecondition, ReasonInactiveEffect, err.Error()}
 	case errors.Is(err, kernel.ErrInactive):
