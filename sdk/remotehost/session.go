@@ -79,6 +79,7 @@ type session struct {
 	mu      sync.Mutex                       // guards pending
 	pending map[uint64]chan *remotev0.Result // the frames that wait for a Result, by id
 	done    chan struct{}                    // closed when the reader has ended
+	ctx     context.Context                  // ends when the reader has ended, and with it each wait of a step
 
 	open      *remotev0.ActivationId // the activation of Open, nil before it
 	act       *activation            // the activation of Activate, nil before it and after its dispose
@@ -88,8 +89,12 @@ type session struct {
 // serve runs the session until the kernel ends it, says Bye or the connection is lost.
 // The frames that change the activation run in order on a goroutine of their own, so
 // that the reader goes on answering Ping while the plugin's Apply runs. When the session
-// ends its activation ends with it, with or without a Deactivate (decision 9).
+// ends its activation ends with it, with or without a Deactivate (decision 9): the end
+// of the reader ends the wait of a step of Activate or UpdateConfig, whose code of the
+// plugin may never return, so the changes drain and the activation is disposed of.
 func (ss *session) serve() error {
+	ctx, end := context.WithCancel(ss.s.Context())
+	ss.ctx = ctx
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -99,6 +104,7 @@ func (ss *session) serve() error {
 		ss.dispose()
 	}()
 	err := ss.read()
+	end()
 	close(ss.done)
 	close(ss.work)
 	<-done
@@ -201,7 +207,7 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	for i, ad := range h.adapters {
 		realm = realm.Isolate(ad.Key(), a.realms[i])
 	}
-	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*h.kernelConfig().LoadDeadline)
+	ctx, cancel := context.WithTimeout(ss.ctx, 2*h.kernelConfig().LoadDeadline)
 	defer cancel()
 	for i, ad := range h.adapters {
 		p := h.providers[i]
@@ -226,7 +232,11 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 // S2b part, point 16). Apply is not called again, and a config that Decode refuses
 // retains nothing and is the error. An update for a plugin with no hand-off, whose
 // manifest marks no path volatile, and one for an activation that the session does not
-// hold ACTIVE on the wire, are refused protocol.
+// hold ACTIVE on the wire, are refused protocol. The commit runs the plugin's Decode and
+// its hand-off, which watch no context, so it runs on a goroutine of its own, and the
+// step waits for it no longer than its context, twice the load deadline, or the end of
+// the session: the status is then the row of that context, and a commit that has not
+// returned stays behind (decisions 9 and 16).
 func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	a := ss.act
 	if a == nil || a.plugin == nil || !sameID(m.GetActivation(), ss.open) {
@@ -239,9 +249,16 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	if err != nil {
 		return protocol("an UpdateConfig whose config is not one JSON value: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(ss.s.Context(), 2*ss.h.kernelConfig().LoadDeadline)
+	ctx, cancel := context.WithTimeout(ss.ctx, 2*ss.h.kernelConfig().LoadDeadline)
 	defer cancel()
-	return ss.h.status(ctx, "the plugin", a.plugin.Commit(ctx, raw))
+	committed := make(chan error, 1)
+	go func() { committed <- a.plugin.Commit(ctx, raw) }()
+	select {
+	case err = <-committed:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	return ss.h.status(ctx, "the plugin", err)
 }
 
 // config reads b, the config of an Activate or an UpdateConfig, one JSON value, as the
