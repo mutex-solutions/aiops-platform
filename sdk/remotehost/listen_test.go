@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -14,7 +15,27 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// sdk/remotehost builds on every platform on which the Go modules of the SDK build: the
+// check that the directory of the socket is owned by the user of the process is built on
+// the platforms that the build constraint unix names, and on any other Serve refuses the
+// Unix socket form at start (the owner answers of 2026-12-04 on group 1, answer 7, under
+// ADR-041 decision 35; decision 23). The module is built for windows and for darwin.
+func TestBuildsOnEveryPlatform(t *testing.T) {
+	expectfail.Run(t, "the owner check of the socket directory reads syscall.Stat_t, which GOOS=windows does not have", func(t testing.TB) {
+		for _, target := range []string{"windows/amd64", "darwin/arm64"} {
+			goos, goarch, _ := strings.Cut(target, "/")
+			cmd := exec.Command("go", "build", "./...")
+			cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("the build of the module for %s: %v\n%s", target, err, out)
+			}
+		}
+	})
+}
 
 // The listen forms of ADR-041 decision 23: sdk/remotehost listens in exactly two forms,
 // read from AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS, and every other
