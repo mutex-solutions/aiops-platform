@@ -175,7 +175,8 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // session, that the transport ends with any code but RESOURCE_EXHAUSTED and no reason
 // that the kernel side knows is that status as remote.Status.Err reads it, as Err has it,
 // UNAVAILABLE for an endpoint that cannot be reached, which is no refusal (decisions 10
-// and 18). Whatever the end, a failed handshake closes the connection. A field of its own
+// and 18); a Close while it runs, which ends a call in flight, is ErrClosed, as Err has it.
+// Whatever the end, a failed handshake closes the connection. A field of its own
 // that is not valid UTF-8, which the encoder of the transport would refuse, the release
 // or a feature name, is refused before any send with an error that names the field, and
 // the connection is closed (the owner answers of 2026-12-03 on group 1, under decision
@@ -227,6 +228,8 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	case hctx.Err() != nil:
 		err = errBound
 		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
+	case errors.Is(c.Err(), ErrClosed): // the close of the connection cut a call: no CANCELLED
+		err = ErrClosed
 	}
 	c.stop(err, bye, limit)
 	return c.broke(err)

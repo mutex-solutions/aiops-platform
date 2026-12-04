@@ -28,7 +28,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1428,12 +1427,9 @@ func TestCloseDuringHandshake(t *testing.T) {
 			<-in
 			c.Close()
 		}()
-		err := c.Handshake(timeout(t, 5*time.Second), row(nil))
-		expectfail.Run(t, "a Close while the plugin holds the Hello call makes Handshake return CANCELLED", func(t testing.TB) {
-			if !errors.Is(err, ErrClosed) || errors.Is(err, context.Canceled) || !errors.Is(c.Err(), ErrClosed) {
-				t.Errorf("Close while the plugin holds the Hello call: Handshake returned %v, and Err is %v; want ErrClosed for both, and no CANCELLED", err, c.Err())
-			}
-		})
+		if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); !errors.Is(err, ErrClosed) || errors.Is(err, context.Canceled) || !errors.Is(c.Err(), ErrClosed) {
+			t.Errorf("Close while the plugin holds the Hello call: Handshake returned %v, and Err is %v; want ErrClosed for both, and no CANCELLED", err, c.Err())
+		}
 	})
 	if bi, ok := debug.ReadBuildInfo(); !ok || !slices.Contains(bi.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
 		t.Skip("the test binary is built without the race detector")
