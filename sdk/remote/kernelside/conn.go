@@ -90,6 +90,10 @@ type Peer struct {
 	// and its stack, and end the session with INTERNAL and no Bye, a refusal that fails
 	// the proxy (the second owner answers of 2026-12-01 on group 1, under decision 35), as
 	// a hook that calls runtime.Goexit does (the owner answers of 2026-12-04 on group 1).
+	// The reader reads nothing while Register or Unregister runs, and calls them in the
+	// order of the frames that they judge, so the Pong of the liveness check and the
+	// answers wait behind them: each must return well within Timings.Pong, or a Pong that
+	// waits past it loses the session (decision 16; the same answers).
 	Register   func(ctx context.Context, r *remotev0.Register) error
 	Unregister func(ctx context.Context, effect uint64) error
 	Callback   func(ctx context.Context, cb *remotev0.Callback) ([]byte, error)
@@ -503,7 +507,9 @@ func overrun(s *status.Status) bool {
 }
 
 // undecodable says whether s is the end of a call whose answer the decoder of the kernel's
-// transport could not read, in the form in which gRPC writes it.
+// transport could not read, in the form in which gRPC writes it. That text is not an API of
+// grpc-go: the cases of a frame that does not decode, run at the version that the register
+// pins, show a change of it at a bump (the owner answers of 2026-12-04 on group 1).
 func undecodable(s *status.Status) bool {
 	return s.Code() == codes.Internal && strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message")
 }

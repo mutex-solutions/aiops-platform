@@ -14,8 +14,8 @@
 // Open or a second Identify of the session, is a broken rule that ends the session with
 // Bye with protocol (reading 3 of that set). It follows also the owner answers of
 // 2026-12-02 on group 1, the addition of that date under decision 35: a panic of
-// Peer.ValidID, which runs on the goroutine that called Handshake, follows the rule of a
-// panic of the verdict, so the session ends and the connection closes before the same
+// Peer.ValidID, which runs inside the handshake bound as the verdict does, follows the rule
+// of a panic of the verdict, so the session ends and the connection closes before the same
 // panic is raised again to the caller of Handshake; a Result that the caller's answer to
 // a callback would make pass 4 MiB is sent with bound and no payload, and the session
 // stays; and, a known ceiling kept as built, the reader of the session sends its own
@@ -41,7 +41,14 @@
 // names the field, and the message that would carry it is not sent: Handshake refuses a
 // release or a feature name so and closes the connection, and Activate refuses a
 // generation so, with the activation not ACTIVE on the wire and the session kept. The text
-// of a status is not refused: it crosses with U+FFFD, as above.
+// of a status is not refused: it crosses with U+FFFD, as above. It follows also the owner
+// answers of 2026-12-04 on group 1, a later addition under decision 35: a function of its
+// caller that calls runtime.Goexit takes the form of a panic of that function, so a
+// verdict or a ValidID that calls it is never an admission and a hook that calls it ends
+// the session with INTERNAL; ValidID runs inside the handshake bound; a frame of the
+// plugin that the decoder of its transport cannot read ends the session with protocol, a
+// reading of a text of grpc-go that is not an API; and Peer.Register and Peer.Unregister
+// return well within Timings.Pong, which the reader of the session waits for them within.
 package kernelside
 
 import "time"
