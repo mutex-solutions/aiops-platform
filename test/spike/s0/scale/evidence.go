@@ -31,6 +31,7 @@ const repoRoot = "../../../.."
 var closureClasses = []string{
 	"sdk/kernel", "test/spike/s0/concurrency", "test/spike/s0/composition", "test/spike/s0/contextmodel",
 	"test/spike/s0/internal/eventqueue",
+	"sdk/testkit/expectfail", // linked while a test of this package carries a mark (ADR-063 decision 29)
 }
 
 const scaleClass = "test/spike/s0/scale"

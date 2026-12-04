@@ -5,8 +5,11 @@ package scale
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func TestColdPlanIsTheFrozenSection9(t *testing.T) {
@@ -87,57 +90,92 @@ func TestColdArmsStructure(t *testing.T) {
 	for _, backend := range supportedBackends(t) {
 		for _, arm := range []ColdArm{ArmB0, ArmB1, ArmA} {
 			t.Run(backend.Name+"/"+string(arm), func(t *testing.T) {
-				run := RunColdArm(context.Background(), backend, plan, body, arm, 0)
-				if len(run.Errors) != 0 {
-					t.Fatalf("errors: %v", run.Errors)
-				}
-				if len(run.Acks) != plan.ScheduledRequests() || len(run.Churn) != plan.ScheduledChurn() {
-					t.Fatalf("arrivals recorded: %d requests %d churn", len(run.Acks), len(run.Churn))
-				}
-				committed := 0
-				for _, a := range run.Acks {
-					if a.Outcome != "ok" || !a.Committed || a.Status != 200 {
-						t.Fatalf("request %d: %+v", a.Seq, a)
-					}
-					committed++
-					if a.EndedNS-a.ScheduledNS != a.LatencyNS {
-						t.Fatalf("latency is not measured from the scheduled arrival: %+v", a)
-					}
-				}
-				if run.Ledger != committed || run.Outstanding != 0 || !run.GoroutinesOK {
-					t.Fatalf("ledger %d committed %d outstanding %d goroutinesOK %v", run.Ledger, committed, run.Outstanding, run.GoroutinesOK)
-				}
-				switch arm {
-				case ArmA:
-					if run.ColdEnsures != int64(len(run.Acks)) {
-						t.Fatalf("arm A cold ensures %d for %d requests", run.ColdEnsures, len(run.Acks))
-					}
-					for _, a := range run.Acks {
-						if a.ColdEnsures != 1 || a.MountNS <= 0 {
-							t.Fatalf("arm A request %d lacks its inline mount: %+v", a.Seq, a)
-						}
-					}
-				case ArmB0, ArmB1:
-					if run.ColdEnsures != 0 {
-						t.Fatalf("arm %s has %d cold-ensure calls on the ack path", arm, run.ColdEnsures)
-					}
-				}
-				for _, ch := range run.Churn {
-					switch arm {
-					case ArmB1:
-						if ch.Outcome == "overflow" {
-							continue // a loaded host may hit the cap of eight; the eval rule fails that run
-						}
-						if ch.Outcome != "ok" || !ch.MountedOK || !ch.DisposedOK || ch.DisposedNS < ch.DisposeAtNS || ch.DisposeAtNS-ch.MountedNS < plan.IdleBeforeDispose.Nanoseconds() {
-							t.Fatalf("B1 churn %d: %+v", ch.Seq, ch)
-						}
-					default:
-						if ch.MountedOK || ch.Outcome != "idle(B0)" {
-							t.Fatalf("scheduler without mounts started work: %+v", ch)
-						}
-					}
-				}
+				checkColdArm(t, plan, arm, RunColdArm(context.Background(), backend, plan, body, arm, 0))
 			})
+		}
+	}
+}
+
+// A host that ends no request of arm A before the last arrival of the micro plan, as a
+// loaded host may: the provider body of each tree that a request mounts waits until
+// every arrival has mounted its tree, so that each request of the plan is in flight at
+// once. What is simulated and what is counted holds there as it does on a host that ends
+// each request at once (TestColdArmsStructure): the structure of the arm does not depend
+// on the speed of the host. A run of that test under load recorded request 39 of arm A as
+// overflow, past the cap of requests in flight of the plan.
+func TestColdArmAOnAHostThatEndsNoRequestEarly(t *testing.T) {
+	marks := expectfail.Set{
+		"reconciler": "arrivals 33 to 40 pass the cap of 32 requests in flight and are recorded as overflow, so the held requests never see 40 mounts and pass the load deadline",
+		"graph-lock": "arrivals 33 to 40 pass the cap of 32 requests in flight and are recorded as overflow, so the held requests never see 40 mounts and pass the load deadline",
+		"kernel":     "arrivals 33 to 40 pass the cap of 32 requests in flight and are recorded as overflow, so the held requests never see 40 mounts and pass the load deadline",
+	}
+	plan := microColdPlan()
+	for _, backend := range supportedBackends(t) {
+		t.Run(backend.Name, func(t *testing.T) {
+			var mounts atomic.Int32
+			gate := make(chan struct{})
+			hold := func(int) <-chan struct{} {
+				if mounts.Add(1) == int32(plan.ScheduledRequests()) {
+					close(gate)
+				}
+				return gate
+			}
+			run := runColdArm(context.Background(), backend, plan, BodySize{Name: "100-items", Items: 100}, ArmA, 0, hold)
+			marks.Run(t, backend.Name, func(t testing.TB) { checkColdArm(t, plan, ArmA, run) })
+		})
+	}
+}
+
+// checkColdArm holds run, a run of arm of plan, to what is simulated and what is counted.
+func checkColdArm(t testing.TB, plan ColdPlan, arm ColdArm, run ColdRun) {
+	t.Helper()
+	if len(run.Errors) != 0 {
+		t.Fatalf("errors: %v", run.Errors)
+	}
+	if len(run.Acks) != plan.ScheduledRequests() || len(run.Churn) != plan.ScheduledChurn() {
+		t.Fatalf("arrivals recorded: %d requests %d churn", len(run.Acks), len(run.Churn))
+	}
+	committed := 0
+	for _, a := range run.Acks {
+		if a.Outcome != "ok" || !a.Committed || a.Status != 200 {
+			t.Fatalf("request %d: %+v", a.Seq, a)
+		}
+		committed++
+		if a.EndedNS-a.ScheduledNS != a.LatencyNS {
+			t.Fatalf("latency is not measured from the scheduled arrival: %+v", a)
+		}
+	}
+	if run.Ledger != committed || run.Outstanding != 0 || !run.GoroutinesOK {
+		t.Fatalf("ledger %d committed %d outstanding %d goroutinesOK %v", run.Ledger, committed, run.Outstanding, run.GoroutinesOK)
+	}
+	switch arm {
+	case ArmA:
+		if run.ColdEnsures != int64(len(run.Acks)) {
+			t.Fatalf("arm A cold ensures %d for %d requests", run.ColdEnsures, len(run.Acks))
+		}
+		for _, a := range run.Acks {
+			if a.ColdEnsures != 1 || a.MountNS <= 0 {
+				t.Fatalf("arm A request %d lacks its inline mount: %+v", a.Seq, a)
+			}
+		}
+	case ArmB0, ArmB1:
+		if run.ColdEnsures != 0 {
+			t.Fatalf("arm %s has %d cold-ensure calls on the ack path", arm, run.ColdEnsures)
+		}
+	}
+	for _, ch := range run.Churn {
+		switch arm {
+		case ArmB1:
+			if ch.Outcome == "overflow" {
+				continue // a loaded host may hit the cap of eight; the eval rule fails that run
+			}
+			if ch.Outcome != "ok" || !ch.MountedOK || !ch.DisposedOK || ch.DisposedNS < ch.DisposeAtNS || ch.DisposeAtNS-ch.MountedNS < plan.IdleBeforeDispose.Nanoseconds() {
+				t.Fatalf("B1 churn %d: %+v", ch.Seq, ch)
+			}
+		default:
+			if ch.MountedOK || ch.Outcome != "idle(B0)" {
+				t.Fatalf("scheduler without mounts started work: %+v", ch)
+			}
 		}
 	}
 }
