@@ -34,7 +34,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1490,20 +1489,6 @@ func TestValidIDPanic(t *testing.T) {
 // each message itself. The gzip of gRPC is registered in this binary, as any package of the
 // kernel process may register it, so that a decompression can fail.
 func TestFormsThatTheTransportRefuses(t *testing.T) {
-	marks := expectfail.Set{
-		"a Hello: a compressed flag with the empty encoding":       "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
-		"a Hello: a compressed flag with the identity encoding":    "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
-		"a Hello: an encoding whose decompressor is not installed": "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
-		"a Hello: a payload format that gRPC does not know":        "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
-		"a Hello: a decompression that fails":                      "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
-		"a Hello: decompressed data that cannot be read":           "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
-		"a frame: a compressed flag with the empty encoding":       "the frame ends the session as lost with gRPC's status as its text",
-		"a frame: a compressed flag with the identity encoding":    "the frame ends the session as lost with gRPC's status as its text",
-		"a frame: an encoding whose decompressor is not installed": "the frame ends the session as lost with gRPC's status as its text",
-		"a frame: a payload format that gRPC does not know":        "the frame ends the session as lost with gRPC's status as its text",
-		"a frame: a decompression that fails":                      "the frame ends the session as lost with gRPC's status as its text",
-		"a frame: decompressed data that cannot be read":           "the frame ends the session as lost with gRPC's status as its text",
-	}
 	hello, _ := proto.Marshal(answer())
 	identified, _ := proto.Marshal(&remotev0.PluginFrame{Id: 1, Re: 1, Message: &remotev0.PluginFrame_Identify{Identify: identify()}})
 	for _, where := range []struct {
@@ -1534,14 +1519,12 @@ func TestFormsThatTheTransportRefuses(t *testing.T) {
 				log, l := newLog()
 				c := overHTTP2(t, hello, session)
 				err := c.Handshake(timeout(t, 5*time.Second), row(log))
-				marks.Run(t, name, func(t testing.TB) {
-					if !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) || !closed(c) {
-						t.Errorf("%s: %v, the session %v, the connection closed: %v; want protocol for both and closed", name, err, c.Err(), closed(c))
-					}
-					if s := l.String(); !strings.Contains(s, "acme/echo") || !strings.Contains(s, where.what+" that does not decode") || strings.Contains(s, "echoers") {
-						t.Errorf("the log of %s, want the peer and the rule and nothing of the content:\n%s", name, s)
-					}
-				})
+				if !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) || !closed(c) {
+					t.Errorf("%s: %v, the session %v, the connection closed: %v; want protocol for both and closed", name, err, c.Err(), closed(c))
+				}
+				if s := l.String(); !strings.Contains(s, "acme/echo") || !strings.Contains(s, where.what+" that does not decode") || strings.Contains(s, "echoers") {
+					t.Errorf("the log of %s, want the peer and the rule and nothing of the content:\n%s", name, s)
+				}
 			})
 		}
 	}

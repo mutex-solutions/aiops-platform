@@ -45,9 +45,10 @@
 // answers of 2026-12-04 on group 1, a later addition under decision 35: a function of its
 // caller that calls runtime.Goexit takes the form of a panic of that function, so a
 // verdict or a ValidID that calls it is never an admission and a hook that calls it ends
-// the session with INTERNAL; ValidID runs inside the handshake bound; a frame of the
-// plugin that the decoder of its transport cannot read ends the session with protocol, a
-// reading of a text of grpc-go that is not an API; and Peer.Register and Peer.Unregister
+// the session with INTERNAL; ValidID runs inside the handshake bound; a frame of the plugin
+// that the decoder of its transport cannot read, or, by the second owner answers of that
+// date, whose form its transport refuses on receipt, ends the session with protocol, a
+// reading of texts of grpc-go that are not an API; and Peer.Register and Peer.Unregister
 // must each return well within Timings.Pong, since the reader of the session runs them,
 // with no bound of its own, and the Pong and the answers wait behind them.
 package kernelside

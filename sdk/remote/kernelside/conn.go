@@ -509,12 +509,13 @@ func overrun(s *status.Status) bool {
 		(strings.HasPrefix(m, "grpc: received message larger than max (") || strings.HasPrefix(m, "trying to send message larger than max ("))
 }
 
-// undecodable says whether s is the end of a call whose answer the decoder of the kernel's
-// transport could not read, in the form in which gRPC writes it. That text is not an API of
-// grpc-go: the cases of a frame that does not decode, run at the version that the register
-// pins, show a change of it at a bump (the owner answers of 2026-12-04 on group 1).
+// undecodable says whether s ends a call whose answer the kernel's transport refused on
+// receipt, as gRPC writes it: unread, or of a form it does not take (the owner answers of
+// 2026-12-04 on group 1 and the second of that date). The texts are no API of grpc-go: the
+// cases of each, run at the version that the register pins, show a change at a bump.
 func undecodable(s *status.Status) bool {
-	return s.Code() == codes.Internal && strings.HasPrefix(s.Message(), "grpc: failed to unmarshal the received message")
+	return s.Code() == codes.Internal && slices.ContainsFunc([]string{"failed to unmarshal the received message", "compressed flag set with identity or empty encoding", "Decompressor is not installed for grpc-encoding ",
+		"received unexpected payload format ", "failed to decompress the ", "failed to read decompressed data: "}, func(t string) bool { return strings.HasPrefix(s.Message(), "grpc: "+t) })
 }
 
 // sameConn says whether the peer of the session is the connection of the Hello, by the
