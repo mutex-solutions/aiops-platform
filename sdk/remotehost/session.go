@@ -18,6 +18,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -372,7 +373,30 @@ func (ss *session) sendBy(ctx context.Context, f *remotev0.PluginFrame) {
 	}
 	ss.next++
 	f.Id = ss.next
+	fit(f)
 	_ = ss.write(ctx, f)
+}
+
+// fit gives f, an Activated or a ConfigUpdated that would pass 4 MiB with the id it is sent
+// with, which only the text of its status can make it do, the status RESOURCE_EXHAUSTED
+// with the reason bound and its text cut, so that the frame is inside the bound, as the
+// kernel side answers a callback whose Result would pass it (the owner answers of
+// 2026-12-04 on group 1, under ADR-041 decision 35; decision 19). A Register or a Callback
+// over the bound is refused before its send (call).
+func fit(f *remotev0.PluginFrame) {
+	var st **remotev0.Status
+	switch m := f.GetMessage().(type) {
+	case *remotev0.PluginFrame_Activated:
+		st = &m.Activated.Status
+	case *remotev0.PluginFrame_ConfigUpdated:
+		st = &m.ConfigUpdated.Status
+	default:
+		return
+	}
+	if n := proto.Size(f); n > remote.MessageBytes {
+		text := (*st).GetMessage()
+		*st = wireStatus(bound("a frame of %d bytes, over the bound of %d: %s", n, remote.MessageBytes, text[:min(len(text), 1024)]))
+	}
 }
 
 // lock takes the lock of the stream's sends, or gives up when ctx ends.
