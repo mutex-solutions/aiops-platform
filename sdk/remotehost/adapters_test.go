@@ -23,7 +23,6 @@ import (
 	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
 	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // rows are the rows of the table of ADR-041 decision 10, each as the error that its
@@ -313,29 +312,27 @@ func (h held) Echo(context.Context, string) (string, error) {
 // the run returns when its context ends, while the contribution still runs (the doc of
 // Serve; ADR-041 decision 10).
 func TestACallThatDoesNotReturn(t *testing.T) {
-	expectfail.Run(t, "the server waits for the handler of a call whose contribution does not return, so the run does not return", func(t testing.TB) {
-		called, release := make(chan struct{}, 1), make(chan struct{})
-		p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
-			Apply: func(c *kernel.Context, _ any) error { return echoers.Key.Of(c).Register(c, "a", held{called, release}) }})
-		k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{remoteechoers.Adapter}})
-		t.Cleanup(func() { close(release) })
-		k.activateUser(`{}`, ok)
-		act, _ := idOf(actID)
-		go k.cc.Invoke(metadata.AppendToOutgoingContext(context.Background(), remote.MetadataActivation, act.String(), remote.MetadataEffect, "1"),
-			remoteechoers.Echoer_Echo_FullMethodName, &remoteechoers.EchoRequest{Msg: "x"}, new(remoteechoers.EchoReply))
-		select {
-		case <-called:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the contribution was not called")
-		}
-		k.s.stop()
-		select {
-		case err := <-k.s.done:
-			k.s.done <- err
-		case <-time.After(5 * time.Second):
-			t.Fatal("the run of the host did not return 5 s after its context ended, while a contribution that watches no context runs")
-		}
-	})
+	called, release := make(chan struct{}, 1), make(chan struct{})
+	p := kernel.Define(kernel.Plugin{ID: "acme/echo", Inject: []kernel.Dep{kernel.Need(echoers.Key)},
+		Apply: func(c *kernel.Context, _ any) error { return echoers.Key.Of(c).Register(c, "a", held{called, release}) }})
+	k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{remoteechoers.Adapter}})
+	t.Cleanup(func() { close(release) })
+	k.activateUser(`{}`, ok)
+	act, _ := idOf(actID)
+	go k.cc.Invoke(metadata.AppendToOutgoingContext(context.Background(), remote.MetadataActivation, act.String(), remote.MetadataEffect, "1"),
+		remoteechoers.Echoer_Echo_FullMethodName, &remoteechoers.EchoRequest{Msg: "x"}, new(remoteechoers.EchoReply))
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the contribution was not called")
+	}
+	k.s.stop()
+	select {
+	case err := <-k.s.done:
+		k.s.done <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run of the host did not return 5 s after its context ended, while a contribution that watches no context runs")
+	}
 }
 
 // reasons is the trailer aiops-reason of a status of reason.

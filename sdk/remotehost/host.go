@@ -295,14 +295,35 @@ func unknown(_ any, s grpc.ServerStream) error {
 // the trailer aiops-reason, so a contribution's own error is UNKNOWN with its text; a
 // reply over 4 MiB is not sent, and the call ends with bound (decision 19 and its note of
 // 2026-12-01); and a panic is INTERNAL, its value and its stack in the log of the process.
-func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			h.log.Error("a call panicked", "method", info.FullMethod, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-			resp, err = nil, status.Error(codes.Internal, "the contribution panicked")
-		}
+// The server waits for its handlers when it stops, and a contribution may never return and
+// watch no context, so the handler runs on a goroutine of its own, and the call waits for
+// it no longer than its context, which ends at the stop of the server too: the status is
+// then the row of that context, and a handler that has not returned stays behind, as a
+// commit of update does (the doc of Serve).
+func (h *host) answer(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	type answered struct {
+		resp any
+		err  error
+	}
+	done := make(chan answered, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				h.log.Error("a call panicked", "method", info.FullMethod, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+				done <- answered{err: status.Error(codes.Internal, "the contribution panicked")}
+			}
+		}()
+		resp, err := handler(ctx, req)
+		done <- answered{resp, err}
 	}()
-	resp, err = handler(ctx, req)
+	var resp any
+	var err error
+	select {
+	case a := <-done:
+		resp, err = a.resp, a.err
+	case <-ctx.Done():
+		return nil, refusal(ctx, remote.ContributionStatus(ctx, ctx.Err()))
+	}
 	if m, ok := resp.(proto.Message); ok && err == nil && proto.Size(m) > remote.MessageBytes {
 		return nil, refusal(ctx, bound("a reply of %d bytes, over the bound of %d", proto.Size(m), remote.MessageBytes))
 	}
