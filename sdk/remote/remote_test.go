@@ -17,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // ValidUTF8 names the first field of type string of a message that holds a string that is
@@ -160,6 +161,25 @@ func TestStatuses(t *testing.T) {
 	if err := (Status{Code: codes.OK}).Err(); err != nil || StatusOf(nil) != (Status{Code: codes.OK}) {
 		t.Errorf("OK reads back as %v, and no error is sent as %+v", err, StatusOf(nil))
 	}
+}
+
+// An error that wraps an *Error, a status that a side read, crosses with the code and the
+// reason of that *Error and with the message err.Error(), the text of the whole error, as
+// decision 10 has the text of an error cross; an *Error that is the error itself keeps its
+// own message (the owner answers of 2026-12-04 on group 1, answer 8, under ADR-041
+// decision 35).
+func TestStatusOfAWrappedError(t *testing.T) {
+	expectfail.Run(t, "an error that wraps an *Error crosses with the message of the *Error alone", func(t testing.TB) {
+		read := Status{codes.PermissionDenied, ReasonGateCheck9, "the manifest lists no such registry"}.Err()
+		wrapped := fmt.Errorf("register echoers: %w", read)
+		want := Status{codes.PermissionDenied, ReasonGateCheck9, "register echoers: PermissionDenied (gate-check-9): the manifest lists no such registry"}
+		if got := StatusOf(wrapped); got != want {
+			t.Errorf("StatusOf(%v) = %+v, want %+v", wrapped, got, want)
+		}
+		if got := StatusOf(read); got != read.(*Error).Status {
+			t.Errorf("StatusOf(%v) = %+v, want the status that it keeps", read, got)
+		}
+	})
 }
 
 // The names of the call metadata and of the reasons (ADR-041 decisions 9 and 10), the
