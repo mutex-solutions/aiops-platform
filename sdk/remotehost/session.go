@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -184,7 +185,7 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	}
 	raw, err := config(m.GetConfig())
 	if err != nil {
-		return protocol("an Activate whose config is not one JSON value: %v", err)
+		return protocol("an Activate whose config is not one JSON value in UTF-8: %v", err)
 	}
 	h := ss.h
 	a := &activation{id: id, s: ss, active: true, targets: map[uint64]registered{}}
@@ -247,7 +248,7 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	}
 	raw, err := config(m.GetConfig())
 	if err != nil {
-		return protocol("an UpdateConfig whose config is not one JSON value: %v", err)
+		return protocol("an UpdateConfig whose config is not one JSON value in UTF-8: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(ss.ctx, 2*ss.h.kernelConfig().LoadDeadline)
 	defer cancel()
@@ -261,12 +262,17 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 	return ss.h.status(ctx, "the plugin", err)
 }
 
-// config reads b, the config of an Activate or an UpdateConfig, one JSON value, as the
-// parsed tree that a Decode reads in the kernel process (sdk/plugin, its package
-// documentation): a number is an int64 when it is an integer and a float64 otherwise, so
-// that an integer keeps every digit and the integer fields of a plugin made with
-// plugin.Define decode, as in the kernel process. Bytes after the value are refused.
+// config reads b, the config of an Activate or an UpdateConfig, one JSON value in UTF-8
+// (ADR-041 decision 8), as the parsed tree that a Decode reads in the kernel process
+// (sdk/plugin, its package documentation): a number is an int64 when it is an integer and
+// a float64 otherwise, so that an integer keeps every digit and the integer fields of a
+// plugin made with plugin.Define decode, as in the kernel process. Bytes after the value
+// are refused, and so are bytes that are not valid UTF-8, which encoding/json would read
+// inside a string as U+FFFD, a config that the kernel did not send.
 func config(b []byte) (any, error) {
+	if !utf8.Valid(b) {
+		return nil, errors.New("bytes that are not valid UTF-8")
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var v any
