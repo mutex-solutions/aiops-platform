@@ -422,28 +422,57 @@ func TestErrorPanic(t *testing.T) {
 // its status can make it do, is sent with RESOURCE_EXHAUSTED, the reason bound and its text
 // cut, so that the frame is inside the bound, as the kernel side answers a callback whose
 // Result would pass 4 MiB, and the session stays (the owner answers of 2026-12-04 on group
-// 1, answer 4, under ADR-041 decision 35; decision 19).
+// 1, answer 4, under ADR-041 decision 35; decision 19). The frame is measured with the id
+// that it is sent with, so one at the bound before its id is set is over it.
 func TestAnswerOverTheBound(t *testing.T) {
-	big := strings.Repeat("x", remote.MessageBytes)
 	decode := func(raw any) (any, error) {
-		if raw.(map[string]any)["note"] == "big" {
-			return nil, errors.New("refused: " + big)
+		if n, ok := raw.(map[string]any)["size"].(int64); ok {
+			return nil, errors.New("refused: " + strings.Repeat("x", int(n)))
 		}
 		return raw, nil
 	}
-	for _, name := range []string{"an Activated", "a ConfigUpdated"} {
+	for _, name := range []string{"an Activated", "a ConfigUpdated", "an Activated at the bound before its id", "a ConfigUpdated at the bound before its id"} {
 		t.Run(name, func(t *testing.T) {
-			p := kernel.Plugin{ID: "acme/echo", Decode: decode, Apply: func(*kernel.Context, any) error { return nil }}
-			k := openSession(t, &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, _ any) {}), version: "1.2.3", manifest: volatileManifest})
-			k.open()
-			var st *remotev0.Status
-			if name == "an Activated" {
-				st = k.activate(`{"note":"big"}`).GetStatus()
-			} else {
-				k.activate(`{"note":"a"}`)
-				st = k.update(actID, `{"note":"big"}`, nil).GetStatus()
+			activated := strings.HasPrefix(name, "an Activated")
+			// session opens a session of a plugin whose Decode refuses a config with a size
+			// with a text of that many bytes, activated with a config that it takes for a
+			// ConfigUpdated, and answer returns the status of the answer to the config of size.
+			session := func() *scripted {
+				p := kernel.Plugin{ID: "acme/echo", Decode: decode, Apply: func(*kernel.Context, any) error { return nil }}
+				k := openSession(t, &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, _ any) {}), version: "1.2.3", manifest: volatileManifest})
+				k.open()
+				if !activated {
+					k.activate(`{}`)
+				}
+				return k
 			}
-			if !statusIs(st, codes.ResourceExhausted, remote.ReasonBound) || !strings.Contains(st.GetMessage(), "refused: xxx") || len(st.GetMessage()) > 64<<10 {
+			answer := func(k *scripted, size int) *remotev0.Status {
+				config := fmt.Sprintf(`{"size":%d}`, size)
+				if activated {
+					return k.activate(config).GetStatus()
+				}
+				return k.update(actID, config, nil).GetStatus()
+			}
+			k, size := session(), remote.MessageBytes
+			if strings.HasSuffix(name, "before its id") {
+				// The status of the answer to a text of one byte, from a session of its own
+				// for an Activate, gives the size of the text for which the frame of the
+				// answer is at the bound without its id.
+				probe := k
+				if activated {
+					probe = session()
+				}
+				one := answer(probe, 1)
+				size = fill(t, func(n int) *remotev0.PluginFrame {
+					st := proto.Clone(one).(*remotev0.Status)
+					st.Message = strings.Replace(st.Message, "refused: x", "refused: "+strings.Repeat("x", n), 1)
+					if activated {
+						return &remotev0.PluginFrame{Re: k.id + 1, Message: &remotev0.PluginFrame_Activated{Activated: &remotev0.Activated{Activation: actID, Status: st}}}
+					}
+					return &remotev0.PluginFrame{Re: k.id + 1, Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{Activation: actID, Status: st}}}
+				})
+			}
+			if st := answer(k, size); !statusIs(st, codes.ResourceExhausted, remote.ReasonBound) || !strings.Contains(st.GetMessage(), "refused: xxx") || len(st.GetMessage()) > 64<<10 {
 				t.Errorf("%s over 4 MiB: %s with a text of %d bytes, want bound with the start of the text of the error", name,
 					codes.Code(st.GetCode()), len(st.GetMessage()))
 			}

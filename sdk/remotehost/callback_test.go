@@ -515,23 +515,25 @@ func TestCallbackFrameOwnsItsBytes(t *testing.T) {
 	}
 }
 
+// fill is the length n for which the frame that frame(n) returns, with no id, is at the
+// bound as encoded.
+func fill(t testing.TB, frame func(n int) *remotev0.PluginFrame) int {
+	t.Helper()
+	n := remote.MessageBytes
+	for range 4 {
+		n += remote.MessageBytes - proto.Size(frame(n))
+	}
+	if proto.Size(frame(n)) != remote.MessageBytes {
+		t.Fatalf("no frame of %d bytes", remote.MessageBytes)
+	}
+	return n
+}
+
 // A Register and a Callback whose frame is at the bound of 4 MiB before its id is set
 // are over it with the id that they are sent with: each is refused with bound and not
 // sent, and the session stays (ADR-041 decision 19, its note of 2026-12-01: sdk/remotehost
 // sends no Register and no Callback over the bound).
 func TestFramesAtTheBound(t *testing.T) {
-	// fill is the length n for which the frame that frame(n) returns, with no id, is at
-	// the bound as encoded.
-	fill := func(t testing.TB, frame func(n int) *remotev0.PluginFrame) int {
-		n := remote.MessageBytes
-		for range 4 {
-			n += remote.MessageBytes - proto.Size(frame(n))
-		}
-		if proto.Size(frame(n)) != remote.MessageBytes {
-			t.Fatalf("no frame of %d bytes", remote.MessageBytes)
-		}
-		return n
-	}
 	bound := func(err error) bool {
 		var e *remote.Error
 		return errors.As(err, &e) && e.Code == codes.ResourceExhausted && e.Reason == remote.ReasonBound
