@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -37,13 +39,27 @@ func TestSeam(t *testing.T) {
 		{"testdata", "plugins/remote/testdata/p.go", "package p\n" + imp + use, false},
 		// The go command builds and tests a package under node_modules as any other.
 		{"node_modules", "sdk/remote/def/node_modules/x/x_test.go", "package x_test\n" + imp + use, true},
+		// An import path can name a directory whose name begins with a dot, so a package
+		// under .claude is built once a file imports it: the fence reads it as any other,
+		// but under the .claude of the root of the repository, which may hold other working
+		// copies of the repository.
+		{"a nested .claude", "internal/.claude/x/x.go", "package x\n" + imp + use, true},
+		{"the .claude of the root", ".claude/worktrees/w/plugins/remote/proxy.go", "package remote\n" + imp + use, false},
 	} {
 		d := t.TempDir()
 		write(t, d, tc.file, tc.src)
-		if err := checkSeams(d); (err != nil) != tc.fail {
-			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
-		}
+		seamMarks.Run(t, tc.name, func(t testing.TB) {
+			if err := checkSeams(d); (err != nil) != tc.fail {
+				t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+			}
+		})
 	}
+}
+
+// seamMarks are the cases of TestSeam that fail until the fence reads a directory named
+// .claude below the root of the repository.
+var seamMarks = expectfail.Set{
+	"a nested .claude": "the fence skips every directory named .claude, which an import path can name",
 }
 
 // An import with no name binds the name of the package clause, which a rename of the

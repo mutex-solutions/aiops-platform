@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -197,22 +199,40 @@ func TestImports(t *testing.T) {
 		// any other, so U2 reads it as any other.
 		{"node_modules", "sdk/remote/def/node_modules/x/x_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
 		{"node_modules in-process", "internal/node_modules/x/x.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		// An import path can name a directory whose name begins with a dot, so a package
+		// under .claude is built once a file imports it: U2 reads it as any other, but under
+		// the .claude of the root of the repository, which may hold other working copies of
+		// the repository.
+		{"a nested .claude", "sdk/remote/def/.claude/x/x_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"a nested .claude in-process", "internal/.claude/x/x.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"the .claude of the root", ".claude/worktrees/w/internal/x/x.go", imp(mp + "/sdk/remote"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			err := Imports(d, testRegister, noList)
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatal(err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-				t.Errorf("report lacks file:line: %v", err)
-			}
+			nestedClaude.Run(t, tc.name, func(t testing.TB) {
+				err := Imports(d, testRegister, noList)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Fatal(err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+					t.Errorf("report lacks file:line: %v", err)
+				}
+			})
 		})
 	}
+}
+
+// nestedClaude marks the cases of TestImports and TestPluginVet that pass until the walk
+// reads a directory named .claude below the root of the repository, as expected to fail
+// until then (ADR-063 decision 29).
+var nestedClaude = expectfail.Set{
+	"a nested .claude":            "U2 skips every directory named .claude, which an import path can name",
+	"a nested .claude in-process": "U2 skips every directory named .claude, which an import path can name",
+	"init under a nested .claude": "plugin vet skips every directory named .claude, which an import path can name",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {
@@ -486,17 +506,21 @@ func TestPluginVet(t *testing.T) {
 		{"boot starters with allow-go", "boot/a.go", pk("import (\"context\"; \"sync\")\n", "func f(ctx context.Context, wg *sync.WaitGroup) {\n\t//kernelcheck:allow-go joined by Close\n\twg.Go(func() {})\n\tcontext.AfterFunc(ctx, func() {}) //kernelcheck:allow-go stops with ctx\n}\n"), ""},
 		{"dot import exit", "plugins/a/plugin.go", pk("import . \"os\"\n", "func f() { Exit(1) }\n"), "plugin.go:2: dot import of os"},
 		{"dot import signal in boot", "boot/a.go", pk("import . \"os/signal\"\n", "func f() { Notify(nil) }\n"), "dot import of os/signal"},
+		// A package under a directory named .claude is built once a file imports it.
+		{"init under a nested .claude", "plugins/a/internal/.claude/x/x.go", pk("", "func init() {}\n"), "x.go:2: init function"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			err := PluginVet(io.Discard, []string{filepath.Join(d, strings.SplitN(tc.file, "/", 2)[0])})
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatal(err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
+			nestedClaude.Run(t, tc.name, func(t testing.TB) {
+				err := PluginVet(io.Discard, []string{filepath.Join(d, strings.SplitN(tc.file, "/", 2)[0])})
+				switch {
+				case tc.want == "" && err != nil:
+					t.Fatal(err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+			})
 		})
 	}
 }

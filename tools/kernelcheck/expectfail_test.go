@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const xfImport = `"` + mp + `/sdk/testkit/expectfail"`
@@ -140,6 +142,23 @@ func TestExpectFailMarksUnderNodeModulesAreRead(t *testing.T) {
 	if want := []string{"test/node_modules/x/x_test.go:10: TestHidden: hidden"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("marks %q, %v; want %q", got, err, want)
 	}
+}
+
+// An import path can name a directory whose name begins with a dot, so a suite under a
+// directory named .claude is built once a test imports it: the report reads a mark there
+// as any other, but under the .claude of the root of the repository, which may hold other
+// working copies of the repository.
+func TestExpectFailMarksUnderANestedClaudeAreRead(t *testing.T) {
+	d := t.TempDir()
+	suite := xfHead + "func Run(t *testing.T) {\n\texpectfail.Run(t, \"hidden\", func(t testing.TB) { t.Error(\"this case fails\") })\n}\n"
+	write(t, d, "internal/.claude/suite/suite.go", suite)
+	write(t, d, ".claude/worktrees/w/internal/x/suite.go", suite)
+	expectfail.Run(t, "the report skips every directory named .claude", func(t testing.TB) {
+		got, err := expectFailMarks(d)
+		if want := []string{"internal/.claude/suite/suite.go:10: Run: hidden"}; err != nil || !slices.Equal(got, want) {
+			t.Errorf("marks %q, %v; want %q", got, err, want)
+		}
+	})
 }
 
 // A Set is written through the name of its package as well as through its own: a test of

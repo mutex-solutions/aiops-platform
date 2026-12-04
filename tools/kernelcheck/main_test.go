@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -346,16 +348,27 @@ func TestTestCtor(t *testing.T) {
 		{"kerneltest", "sdk/testkit/kerneltest/kerneltest.go", "package kerneltest\n" + imp + use, false},
 		{"testdata skipped", "plugins/a/testdata/a.go", "package a\n" + imp + use, false},
 		{"node_modules read", "plugins/a/node_modules/x/a.go", "package x\n" + imp + use, true},
+		{"a nested .claude read", "plugins/a/internal/.claude/x/a.go", "package x\n" + imp + use, true},
+		{"the .claude of the root skipped", ".claude/worktrees/w/plugins/a/a.go", "package a\n" + imp + use, false},
 		{"a go:linkname", "plugins/a/a_test.go", "package a\n\nimport _ \"unsafe\"\n\n//go:linkname newForTest github.com/mutex-solutions/aiops-platform/sdk/kernel.NewForTest\nfunc newForTest()\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			if err := checkTestCtor(d); (err != nil) != tc.fail {
-				t.Fatalf("fail=%v, err=%v", tc.fail, err)
-			}
+			testCtorMarks.Run(t, tc.name, func(t testing.TB) {
+				if err := checkTestCtor(d); (err != nil) != tc.fail {
+					t.Fatalf("fail=%v, err=%v", tc.fail, err)
+				}
+			})
 		})
 	}
+}
+
+// testCtorMarks are the cases of TestTestCtor that fail until the check reads a
+// directory named .claude below the root of the repository, which an import path can
+// name.
+var testCtorMarks = expectfail.Set{
+	"a nested .claude read": "the check skips every directory named .claude, which an import path can name",
 }
 
 func TestRunUsage(t *testing.T) {

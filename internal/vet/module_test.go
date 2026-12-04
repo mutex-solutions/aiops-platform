@@ -6,8 +6,11 @@ import (
 	"go/build"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -194,6 +197,33 @@ func TestModuleReadsNodeModules(t *testing.T) {
 			t.Errorf("no finding %q: %q, %v", want, report, err)
 		}
 	}
+}
+
+// An import path can name a directory whose name begins with a dot, so a package under a
+// directory named .claude is built once a file imports it, at the root of the plugin
+// too: step 3 reads every directory of the plugin but .git and testdata.
+func TestModuleReadsADirectoryNamedClaude(t *testing.T) {
+	root := t.TempDir()
+	listen := "package x\n\nimport \"net\"\n\nfunc Open() { net.Listen(\"tcp\", \":0\") }\n"
+	put(t, root, map[string]string{
+		"go.mod":                  "module example.test/p\n\ngo 1.26.0\n",
+		"plugin.yaml":             "id: acme/p\n",
+		"plugin.go":               "package p\n\nimport (\n\t_ \"example.test/p/.claude/x\"\n\t_ \"example.test/p/internal/.claude/x\"\n)\n",
+		".claude/x/x.go":          listen,
+		"internal/.claude/x/x.go": listen,
+	})
+	expectfail.Run(t, "step 3 skips every directory named .claude", func(t testing.TB) {
+		got, err := Module(root, Std{})
+		var report []string
+		for _, f := range got {
+			report = append(report, f.String())
+		}
+		for _, want := range []string{".claude/x/x.go:5: net.Listen", "internal/.claude/x/x.go:5: net.Listen"} {
+			if err != nil || !slices.ContainsFunc(report, func(f string) bool { return strings.HasPrefix(f, want) }) {
+				t.Errorf("no finding %q: %q, %v", want, report, err)
+			}
+		}
+	})
 }
 
 // A directory with no go.mod at or above it, or a file that does not parse, is an
