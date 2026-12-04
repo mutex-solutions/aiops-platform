@@ -553,35 +553,79 @@ func TestCodePanic(t *testing.T) {
 // is, and mounts no fiber; the live session and its activation stay as they are, and the
 // table by which the host routes the calls of the kernel keeps that activation (the owner
 // answers of 2026-12-04 on group 1, answer 6, under ADR-041 decision 35; decisions 5, 9
-// and 12).
+// and 12). The refused session stays as well, and its end, which the kernel brings with a
+// Bye after an Activated with an error, leaves the table as it was. A session holds its
+// activation from its Activate to the end of its dispose, so the id is held while a
+// disposer of the activation runs, after a Deactivate on its session and after the end of
+// that session alike.
 func TestActivateOfAHeldID(t *testing.T) {
-	p := &probe{}
-	k := openSession(t, &host{plugin: p.plugin(), version: "1.2.3", manifest: manifest})
-	k.open()
-	k.activate(`{"note":"first"}`)
-	id, _ := idOf(actID)
-	held := func() *activation {
-		k.s.h.mu.Lock()
-		defer k.s.h.mu.Unlock()
-		return k.s.h.acts[id]
+	for _, name := range []string{"a live activation", "a dispose after a Deactivate", "a dispose after the end of its session"} {
+		t.Run(name, func(t *testing.T) {
+			var applies atomic.Int32
+			disposing, release := make(chan struct{}, 2), make(chan struct{})
+			live := name == "a live activation"
+			p := kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(c *kernel.Context, _ any) error {
+				applies.Add(1)
+				if !live {
+					c.Defer("held", func(context.Context) error {
+						disposing <- struct{}{}
+						<-release
+						return nil
+					})
+				}
+				return nil
+			}})
+			k := openSession(t, &host{plugin: p, version: "1.2.3", manifest: manifest})
+			t.Cleanup(func() { close(release) })
+			k.open()
+			k.activate(`{"note":"first"}`)
+			id, _ := idOf(actID)
+			held := func() *activation {
+				k.s.h.mu.Lock()
+				defer k.s.h.mu.Unlock()
+				return k.s.h.acts[id]
+			}
+			first := held()
+			switch name {
+			case "a dispose after a Deactivate":
+				k.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Deactivate{Deactivate: &remotev0.Deactivate{Activation: actID}}})
+			case "a dispose after the end of its session":
+				k.end()
+			}
+			if !live {
+				select {
+				case <-disposing:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the disposer of the activation did not run")
+				}
+			}
+			cc := k.s.dial(t, nil)
+			if _, err := hello(t, cc, kernelHello(0)); err != nil {
+				t.Fatal(err)
+			}
+			other := k.s.session(t, cc)
+			other.open()
+			if a := other.activate(`{"note":"second"}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
+				t.Errorf("an Activate of an id that another session holds: %v, want protocol", a)
+			}
+			if n := applies.Load(); n != 1 {
+				t.Errorf("Apply ran %d times, want once, for the first activation", n)
+			}
+			if a := held(); first == nil || a != first {
+				t.Errorf("the activation of the id is %p, want the first, %p", a, first)
+			}
+			other.ping()
+			serving := goroutines("(*session).serve")
+			other.end()
+			eventually(t, "the end of the refused session", func() bool { return goroutines("(*session).serve") < serving })
+			if a := held(); a != first {
+				t.Errorf("after the refused session ended the activation of the id is %p, want the first, %p", a, first)
+			}
+			if name != "a dispose after the end of its session" {
+				k.ping()
+			}
+		})
 	}
-	first := held()
-	cc := k.s.dial(t, nil)
-	if _, err := hello(t, cc, kernelHello(0)); err != nil {
-		t.Fatal(err)
-	}
-	other := k.s.session(t, cc)
-	other.open()
-	if a := other.activate(`{"note":"second"}`); !statusIs(a.GetStatus(), codes.InvalidArgument, remote.ReasonProtocol) {
-		t.Errorf("an Activate of an id that another session holds: %v, want protocol", a)
-	}
-	if got := p.configs(); len(got) != 1 {
-		t.Errorf("Apply ran with %v, want the first activation alone", got)
-	}
-	if a := held(); first == nil || a != first {
-		t.Errorf("the activation of the id is %p, want the first, %p", a, first)
-	}
-	k.ping()
 }
 
 // panicProvider is a definition adapter whose Provide panics.
