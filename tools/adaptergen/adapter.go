@@ -96,7 +96,8 @@ var declared = []string{"adapter", "registry", "server", "context", "grpc", "def
 // <Method>Reply of an rpc, with no nested message, enum or oneof and no enum beside them,
 // and with a plain string field per parameter after the context or result before the
 // error, named in snake case, the one unnamed result `result`, and numbered from 1 in the
-// order of the Go signature (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)), none
+// order of the Go signature (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)), by
+// their numbers and not in the order of their declaration (addition of 2026-12-04), none
 // named _ or as a name that the adapter writes, none of a result a keyword of Go, which
 // the handler declares, and none with the Go name ProtoReflect; a registry Registry whose
 // Register takes a name and the contribution, an Inventory and dispatch methods, every
@@ -356,13 +357,18 @@ func method(svc, name string, ft *ast.FuncType, in, out *descriptorpb.Descriptor
 }
 
 // fields checks that m holds the string fields names, in that order and numbered from 1
-// in that order, and no other (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)).
+// in that order, and no other (ADR-041 decision 35, addition of 2026-12-01, Q29 (a)). It
+// reads them sorted by number, and not in the order in which the proto declares them (the
+// owner answers of 2026-12-04 on group 1, under decision 35).
 func fields(m *descriptorpb.DescriptorProto, names []string) error {
 	if m == nil {
 		return fmt.Errorf("no such message in the proto")
 	}
+	byNumber := slices.SortedFunc(slices.Values(m.Field), func(a, b *descriptorpb.FieldDescriptorProto) int {
+		return cmp.Compare(a.GetNumber(), b.GetNumber())
+	})
 	var got []string
-	for _, fd := range m.Field {
+	for _, fd := range byNumber {
 		if fd.OneofIndex != nil { // a proto3 optional field is in a oneof of its own
 			return fmt.Errorf("the field %s is in a oneof or optional, outside the toys' set", fd.GetName())
 		}
@@ -371,12 +377,12 @@ func fields(m *descriptorpb.DescriptorProto, names []string) error {
 		}
 		got = append(got, fd.GetName())
 	}
-	if !slices.Equal(got, names) {
+	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(names))) {
 		return fmt.Errorf("the fields are %q, and the Go method gives %q", got, names)
 	}
-	for i, fd := range m.Field {
-		if fd.GetNumber() != int32(i+1) {
-			return fmt.Errorf("the field %s is number %d, and the order of the Go signature gives it %d", fd.GetName(), fd.GetNumber(), i+1)
+	for i, name := range names {
+		if fd := byNumber[slices.Index(got, name)]; fd.GetNumber() != int32(i+1) {
+			return fmt.Errorf("the field %s is number %d, and the order of the Go signature gives it %d", name, fd.GetNumber(), i+1)
 		}
 	}
 	return nil

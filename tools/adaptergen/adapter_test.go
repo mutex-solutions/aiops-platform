@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // greeters is the root of the tree of the definition of the tests, sdk/def/greeters/v0.
@@ -513,26 +512,24 @@ func TestFieldNumbers(t *testing.T) {
 // a field before one with a lower number passes (the owner answers of 2026-12-04 on group
 // 1, answer 9, under ADR-041 decision 35).
 func TestFieldNumbersNotInTheOrderOfDeclaration(t *testing.T) {
-	expectfail.Run(t, "the generator compares the fields in the order in which the proto declares them", func(t testing.TB) {
-		set, src := adapterInput(t)
-		yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src = strings.Replace(src, "Greet(ctx context.Context, who string) (string, error)", "Greet(ctx context.Context, who string) (string, string, error)", 1)
-		set.File[0].MessageType[1].Field = []*descriptorpb.FieldDescriptorProto{stringField("result_2", 2), stringField("result_1", 1)}
-		file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := adapter(set.File[0], d, []*ast.File{file}); err != nil {
-			t.Errorf("a reply that declares result_2, number 2, before result_1, number 1: %v, want the adapter", err)
-		}
-	})
+	set, src := adapterInput(t)
+	yaml, err := os.ReadFile(filepath.Join(greeters, "sdk", "def", "greeters", "v0", "definition.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := plugingen.ParseDefinition(mp+"/sdk/def/greeters/v0", yaml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = strings.Replace(src, "Greet(ctx context.Context, who string) (string, error)", "Greet(ctx context.Context, who string) (string, string, error)", 1)
+	set.File[0].MessageType[1].Field = []*descriptorpb.FieldDescriptorProto{stringField("result_2", 2), stringField("result_1", 1)}
+	file, err := parser.ParseFile(token.NewFileSet(), "greeters.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter(set.File[0], d, []*ast.File{file}); err != nil {
+		t.Errorf("a reply that declares result_2, number 2, before result_1, number 1: %v, want the adapter", err)
+	}
 }
 
 // rename names the service of f and the contribution interface of src svc.
