@@ -105,6 +105,12 @@
   `sdk/remotehost`, `remote.StatusOf`, the numbers of the fields of a definition and a
   second `Hello`, are recorded by a seventh dated addition under decision 35, with notes
   of that date at decisions 7, 10, 19 and 23.
+  The second owner answers of 2026-12-04, on the merge gate of a group, `runtime.Goexit`
+  in the code of a plugin that `sdk/remotehost` runs, a panic of the hand-off of a
+  plugin, gRPC's other refusals of the form of a frame of the plugin and the platforms
+  of `sdk/remotehost`, are recorded by an eighth dated addition under decision 35, with
+  second notes of that date at decisions 10 and 23, and, for the merge gate, by a note
+  of that date at ADR-063 decision 30.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -564,6 +570,25 @@ list against the code and the texts at `bbfd839` shows these facts:
       `sdk/remotehost` that would pass 4 MiB is sent with `RESOURCE_EXHAUSTED`, `bound`
       and its text cut (decision 19, its note of this date).
 
+    Second note of 2026-12-04, the second owner answers of 2026-12-04 (the addition
+    under decision 35 that names that set). Readings of the table:
+    - The row of a panic (answers 1 and 2). Code of a plugin that `sdk/remotehost` runs,
+      the plugin's `Apply` and `Decode`, an adapter's `Provide` and the handler of a
+      contribution, that calls `runtime.Goexit` is read as a panic of that code: it is
+      logged and answered with `INTERNAL` and no reason, and the goroutine of the
+      session's changes survives it, so the activation ends with its session. A panic of
+      the plugin's hand-off reaches `sdk/remotehost` as the `*kernel.PanicError` that
+      `Fiber.Commit` returns, and it is answered with `INTERNAL` and no reason, its
+      value logged. The known ceiling of the note of 2026-12-04 above, by which such a
+      panic stays `UNKNOWN`, is withdrawn.
+    - The row of a message that breaks an order or a form (answer 3). gRPC's other
+      refusals on receipt of the form of a frame of the plugin, a compressed flag with
+      the identity or an empty encoding, an encoding whose decompressor is not
+      installed, a payload format that it does not know and a decompression that fails,
+      are read as a frame that does not decode, as the note of 2026-12-04 above reads
+      one: the session ends with `INVALID_ARGUMENT` and `protocol`, with no `Bye`, and
+      the proxy fails (decision 18).
+
 ### The digest and the activation id
 
 11. **The manifest digest is `sha256:` and 64 lower-case hexadecimal digits over the
@@ -1003,6 +1028,16 @@ list against the code and the texts at `bbfd839` shows these facts:
     check that the directory of the socket is owned by the user of the process is built
     only on `unix`. A cross-build of the module, for `GOOS=windows` and `GOOS=darwin` at
     least, runs in its step of CI and in the Makefile.
+
+    Second note of 2026-12-04, the second owner answers of 2026-12-04 (the addition
+    under decision 35 that names that set, its answer 4): `sdk/remotehost` builds on
+    every platform on which grpc-go, which it links, builds, in place of every platform
+    on which the Go modules of the SDK build, as the note of 2026-12-04 above has it.
+    grpc-go v1.82.1, the version that the register pins, does not build for
+    `GOOS=plan9`, so neither does `sdk/remotehost`; that is recorded as a limit of
+    grpc-go at that version. The rest of that note stands. The comments of the Makefile,
+    of `ci.yml`, of the package documentation and of the tests of the module say the
+    same.
 24. **The instance's directory is readable through the site user's group.** `aiopsctl`
     writes `remote/instances/<plugin id>/` with mode 0750 and its three files with mode
     0640, under the site user and that user's group. The unit runs the instance with a
@@ -2107,6 +2142,110 @@ list against the code and the texts at `bbfd839` shows these facts:
     (answer 3); the cross-build of `sdk/remotehost` in CI and in the Makefile (answer
     7); and the record of the set, the known ceiling of answer 5 among it, in the
     working record `docs/design/s2b-report.md` and in the package documentation of
+    `sdk/remote/kernelside` and `sdk/remotehost`.
+
+    Addition of 2026-12-04, the second owner answers of 2026-12-04. The review of the
+    group 1 line on `s2b/integration`, which carries the owner answers of 2026-12-04 on
+    group 1, left the owner five points: the merge gate of a group, `runtime.Goexit` in
+    the code of a plugin that `sdk/remotehost` runs, a panic of the plugin's hand-off,
+    gRPC's other refusals on receipt of the form of a frame of the plugin, and the
+    platforms on which `sdk/remotehost` builds. Later on 2026-12-04 the owner answered
+    each of them with the option recommended to the owner. The set is named "the second
+    owner answers of 2026-12-04", and its answers are G and 1 to 4, in the order of the
+    points above. This addition records answers 1 to 4. Answer G applies ADR-063
+    decision 30 and is no rule of the protocol, and a note of this date at that decision
+    records it: a group merges into `main` once a confirmation round finds no finding of
+    high or medium severity and CI passes on the head of `s2b/integration`, and a
+    finding of low severity that remains is recorded in the working record
+    `docs/design/s2b-report.md` and fixed on `s2b/integration` before the exit of S2b,
+    so that the round on the whole step, which keeps its rule, still meets it. The
+    answers on the merge of the second owner answers of 2026-12-01 on group 1 and of the
+    second owner answers of 2026-12-02 on group 1 are read under that note. Answers 1 to
+    3 change code of group 1, and answer 4 changes comments and no code. The sets of
+    answers that the seven additions above record stand as those additions record them,
+    but for two points: this addition withdraws the known ceiling of answer 5 of the
+    owner answers of 2026-12-04 on group 1, by which a panic of the plugin's hand-off
+    stays `UNKNOWN` (answer 2), and it qualifies the words of answer 7 of that set, and
+    of the note of that date at decision 23, by which `sdk/remotehost` builds on every
+    platform on which the Go modules of the SDK build (answer 4). Otherwise it adds
+    rules and readings where decisions 1 to 34 and the additions above are silent, and
+    it changes no line that they write. Second notes of this date at decisions 10 and 23
+    point here. A reference elsewhere to "the addition of 2026-12-04 under decision 35"
+    names the addition of the owner answers of 2026-12-04 on group 1, the one just
+    above, and a reference to "the note of 2026-12-04" at decision 10 or 23 names the
+    first note of that date there. Each change of code lands on the group 1 line after a
+    case that fails on its base, before group 1 merges (ADR-063 decisions 1, 29 and 30).
+    - **`runtime.Goexit` in the code of a plugin in `sdk/remotehost`** (answer 1;
+      decisions 9 and 10, and answers 1 and 5 of the owner answers of 2026-12-04 on
+      group 1). `sdk/remotehost` runs code of the plugin on the side of the host: the
+      plugin's `Apply` and `Decode`, the `Provide` of each adapter, and the handler of a
+      contribution, which a call of a definition's service reaches through the generated
+      adapter. Such code that calls `runtime.Goexit` is read as a panic of that code, as
+      answer 1 of that set reads a function of the caller of the kernel side that calls
+      it. `sdk/remotehost` logs it, naming the code, and answers with `INTERNAL` and no
+      reason, the row of decision 10 for a panic: in the `Activated` or the
+      `ConfigUpdated` of the step in which the code ran, or as the status of the call.
+      The goroutine of the session's changes, which applies `Open`, `Activate`,
+      `UpdateConfig` and `Deactivate` in their order, survives it, so the activation
+      ends with its session and is disposed of, as decision 9 has it. Until the change,
+      `sdk/remotehost` recovers a panic of that code and not a `runtime.Goexit`, which
+      is no panic and which ends the goroutine that runs the code with nothing logged.
+      The change lands after its failing case.
+    - **A panic of the plugin's hand-off** (answer 2; decisions 10 and 31, and answer 5
+      of the owner answers of 2026-12-04 on group 1). The kernel of the plugin process
+      calls the plugin's hand-off when `Fiber.Commit` commits the config of an
+      `UpdateConfig` (decision 31), recovers its panic, and returns it from
+      `Fiber.Commit` as a `*kernel.PanicError`, a type that the kernel exports.
+      `sdk/remotehost` reads that error in what `Fiber.Commit` returns, logs the value
+      of the panic, and answers with `INTERNAL` and no reason in the `ConfigUpdated` of
+      the step, as it answers a panic of `Apply` or `Decode`. The kernel keeps the value
+      of the panic and not its stack, so the log holds the value. The known ceiling that
+      answer 5 of that set records, by which a panic of the hand-off crosses as the
+      plugin's own error, `UNKNOWN` with its text, is withdrawn. No code of the kernel
+      changes (ADR-063 decision 3). Until the change, such a panic crosses as `UNKNOWN`
+      with the text of the `*kernel.PanicError`. The change lands after its failing
+      case.
+    - **gRPC's other refusals of the form of a frame of the plugin** (answer 3;
+      decisions 8, 10 and 18, and answer 2 of the owner answers of 2026-12-04 on group
+      1). Besides a frame that its decoder cannot read, the receiver of the kernel
+      side's transport refuses on receipt a frame of the plugin whose form it does not
+      take, before it decodes the message: one whose compressed flag is set while its
+      encoding is the identity or empty, one in an encoding whose decompressor is not
+      installed, one whose payload format it does not know, and one whose decompression
+      fails. gRPC ends the stream with `INTERNAL` and a text of its own for each. The
+      kernel side reads each such refusal as a frame that does not decode, where answer
+      2 of that set reads one: by its text, and as a broken rule of the protocol, so the
+      session ends with `INVALID_ARGUMENT` and the reason `protocol`, no `Bye` is sent,
+      since the transport has ended the stream, and the proxy fails (decision 18). These
+      are further texts of grpc-go that are not an API, and they are recorded as such:
+      the cases of the kernel side on these frames, run on the version that the register
+      pins (ADR-054 decision 28), show a change of a text at a bump. Until the change,
+      the kernel side reads such a refusal as the end of a stream with no reason that it
+      knows, a lost session (decision 18). The change lands after its failing case.
+    - **The platforms of `sdk/remotehost`** (answer 4; decision 23, and answer 7 of the
+      owner answers of 2026-12-04 on group 1). `sdk/remotehost` links grpc-go, so it
+      builds on every platform on which grpc-go builds, and that is the reach of answer
+      7 of that set, in place of its words "every platform on which the Go modules of
+      the SDK build". grpc-go v1.82.1, the version that the register pins, does not
+      build for `GOOS=plan9`: its `clientconn.go` names `syscall.Errno`,
+      `syscall.ECONNRESET` and `syscall.ECONNABORTED`, which the package `syscall` of
+      that platform does not declare. So `sdk/remotehost` does not build on plan9, and
+      that is recorded as a limit of grpc-go v1.82.1. The rest of answer 7 stands: the
+      two listen forms on the platforms that the Go build constraint `unix` names, the
+      TLS form alone on any other, the owner check built only on `unix`, and the
+      cross-build of the module in its step of CI and in the Makefile. The comments of
+      the Makefile, of `ci.yml`, of the package documentation in `doc.go` and of the
+      tests of the module, which say every platform of the SDK modules, say so, and so
+      does this ADR at decision 23. This changes comments and no code.
+
+    Made with this addition: the status of this ADR, second notes of this date at
+    decisions 10 and 23, and the note of this date at ADR-063 decision 30, of answer G.
+    No line of `00` changes. Left, on the group 1 line on the branch `s2b/integration`:
+    the code of answers 1 and 2, in `sdk/remotehost`, and of answer 3, in the kernel
+    side, each after its failing case; the comments of answer 4 in the Makefile,
+    `ci.yml`, `doc.go` and the tests of `sdk/remotehost`; and the record of the set,
+    answer G and the withdrawn ceiling of answer 2 among it, in the working record
+    `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`.
 36. **Not fixed by this ADR.**
 

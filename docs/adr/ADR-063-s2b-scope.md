@@ -904,6 +904,25 @@ gaps:
       Item 1 of section 10.1 of the licence record, which still says that the fact is
       put before the owner in 10.5 (d), gains a dated note that 10.5 (d) was answered
       on 2026-11-30 (answer 18 of the owner answers of 2026-11-30 on group 1).
+    Note of 2026-12-04 (the second owner answers of 2026-12-04, answer G; the addition
+    under ADR-041 decision 35 that names the set lists where each of its answers is
+    recorded): the merge gate of a group changes, and the round on the whole step keeps
+    its rule.
+    - The round on which a group merges is a confirmation round on the head of its line.
+      The group merges into `main` when that round finds no finding of high severity and
+      none of medium severity, and CI passes on that head. The sentence above by which a
+      group merges into `main` only when its round leaves no open finding is read so.
+    - A finding of low severity that remains open when a group merges is recorded in the
+      working record `docs/design/s2b-report.md` and is fixed on `s2b/integration`
+      before the exit of S2b, after a case that fails on its base (decision 29), so that
+      the round on the whole step still meets it.
+    - The round on the whole step, on the commit that the exit report names, keeps its
+      rule as this decision writes it, and each finding is still confirmed by a
+      reproduction before it is fixed.
+    - The answers on the merge of the second owner answers of 2026-12-01 on group 1 and
+      of the second owner answers of 2026-12-02 on group 1, by which group 1 merges into
+      `main` once a review round leaves no open finding and CI passes on the head of
+      `s2b/integration`, are read under this note.
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3
