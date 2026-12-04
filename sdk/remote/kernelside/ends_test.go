@@ -28,7 +28,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1423,12 +1422,12 @@ func TestCloseDuringHandshake(t *testing.T) {
 	}
 }
 
-// A panic of Peer.ValidID, which runs on the goroutine that called Handshake, follows the
-// rule of a panic of the verdict: the kernel side ends the session and closes the
-// connection before the panic leaves Handshake, and then raises the same panic again to
-// the caller of Handshake, so that a proxy whose tracked work recovers it and dials again
-// leaves no connection and no reader behind. The case runs in a process of its own, as the
-// case of the verdict does, which a panic on another goroutine would end (the owner
+// A panic of Peer.ValidID, which runs inside the handshake bound as the verdict does,
+// follows the rule of a panic of the verdict: the kernel side ends the session and closes
+// the connection before the panic leaves Handshake, and then raises the same panic again
+// to the caller of Handshake, so that a proxy whose tracked work recovers it and dials
+// again leaves no connection and no reader behind. The case runs in a process of its own,
+// as the case of the verdict does, which a panic on another goroutine would end (the owner
 // answers of 2026-12-02 on group 1, under ADR-041 decision 35).
 func TestValidIDPanic(t *testing.T) {
 	const child = "AIOPS_KERNELSIDE_VALIDID_PANIC"
@@ -1460,11 +1459,6 @@ func TestValidIDPanic(t *testing.T) {
 // passes is a failed handshake, and the connection is closed (the owner answers of
 // 2026-12-04 on group 1, answer 1, under ADR-041 decision 35).
 func TestGoexitInTheHandshake(t *testing.T) {
-	marks := expectfail.Set{
-		"a verdict that calls runtime.Goexit": "a verdict that calls runtime.Goexit is an admission",
-		"a ValidID that calls runtime.Goexit": "a ValidID that calls runtime.Goexit leaves the connection open",
-		"a ValidID past the bound":            "ValidID runs on the goroutine that called Handshake, outside the handshake bound",
-	}
 	for _, tc := range []struct {
 		name   string
 		edit   func(p *Peer, release <-chan struct{})
@@ -1481,42 +1475,40 @@ func TestGoexitInTheHandshake(t *testing.T) {
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				release := make(chan struct{})
-				t.Cleanup(func() { close(release) })
-				c := over(t, &plugin{}, Timings{Handshake: 300 * time.Millisecond})
-				t.Cleanup(func() { c.Close() })
-				p := row(nil)
-				tc.edit(&p, release)
-				type end struct {
-					err             error
-					returned, raise bool
-				}
-				ends := make(chan end, 1)
-				go func() {
-					var e end
-					defer func() { e.raise = recover() != nil; ends <- e }()
-					e.err = c.Handshake(timeout(t, 10*time.Second), p)
-					e.returned = true
-				}()
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			c := over(t, &plugin{}, Timings{Handshake: 300 * time.Millisecond})
+			t.Cleanup(func() { c.Close() })
+			p := row(nil)
+			tc.edit(&p, release)
+			type end struct {
+				err             error
+				returned, raise bool
+			}
+			ends := make(chan end, 1)
+			go func() {
 				var e end
-				select {
-				case e = <-ends:
-				case <-time.After(5 * time.Second):
-					t.Fatal("Handshake has not ended 5 s after it started, with a handshake bound of 300 ms")
-				}
-				switch {
-				case e.raise:
-					t.Errorf("Handshake raised a panic, want runtime.Goexit or an error")
-				case tc.goexit && e.returned:
-					t.Errorf("Handshake returned %v, want runtime.Goexit called again on its goroutine", e.err)
-				case !tc.goexit && (!e.returned || !errors.Is(e.err, context.DeadlineExceeded)):
-					t.Errorf("Handshake: returned %v with %v, want the handshake bound", e.returned, e.err)
-				}
-				if !closed(c) || c.Err() == nil {
-					t.Errorf("the connection closed: %v; the session: %v", closed(c), c.Err())
-				}
-			})
+				defer func() { e.raise = recover() != nil; ends <- e }()
+				e.err = c.Handshake(timeout(t, 10*time.Second), p)
+				e.returned = true
+			}()
+			var e end
+			select {
+			case e = <-ends:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Handshake has not ended 5 s after it started, with a handshake bound of 300 ms")
+			}
+			switch {
+			case e.raise:
+				t.Errorf("Handshake raised a panic, want runtime.Goexit or an error")
+			case tc.goexit && e.returned:
+				t.Errorf("Handshake returned %v, want runtime.Goexit called again on its goroutine", e.err)
+			case !tc.goexit && (!e.returned || !errors.Is(e.err, context.DeadlineExceeded)):
+				t.Errorf("Handshake: returned %v with %v, want the handshake bound", e.returned, e.err)
+			}
+			if !closed(c) || c.Err() == nil {
+				t.Errorf("the connection closed: %v; the session: %v", closed(c), c.Err())
+			}
 		})
 	}
 }
@@ -1614,9 +1606,7 @@ func TestHookPanic(t *testing.T) {
 	}
 	run(t, "panic")
 	run(t, "error")
-	expectfail.Run(t, "a hook that calls runtime.Goexit ends the goroutine of the kernel side that runs it and not the session", func(t testing.TB) {
-		run(t, "goexit")
-	})
+	run(t, "goexit")
 }
 
 // hookError is an error whose Error reads its field, which panics on a typed nil of it.

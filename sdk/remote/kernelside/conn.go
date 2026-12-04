@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -64,16 +65,17 @@ type Peer struct {
 	Release    string    // the kernel's release, which Hello.diagnostics carries
 	// ValidID checks Identify.plugin against the grammar of the manifest reader, which
 	// the caller builds on boot (addition of 2026-11-30 under ADR-041 decision 35): an id
-	// that it refuses gets Bye with bound. It runs on the goroutine that called Handshake,
-	// and its panic leaves Handshake once the connection is closed, as the verdict's does.
+	// that it refuses gets Bye with bound. It runs inside the handshake bound, as the
+	// verdict does, and its panic, or its runtime.Goexit, is the verdict's.
 	ValidID func(id string) error
 	// Verdict is the handshake entry of the gate (decision 7), run before any Activate.
 	// A denial gets Bye with gate-check-3 and the text of its error, with U+FFFD for each
 	// byte that is not valid UTF-8. It is inside the handshake bound, which its
 	// ctx carries: a verdict that has not returned when the bound passes fails the
-	// handshake (reading 8 of the addition of 2026-12-01 under decision 35). Its panic
-	// is raised again on the goroutine that called Handshake, once the connection is
-	// closed, and logged when it comes after the bound.
+	// handshake (reading 8 of the addition of 2026-12-01 under decision 35). Its panic,
+	// or its runtime.Goexit, which is never an admission, is raised again on the goroutine
+	// that called Handshake, once the connection is closed, and logged when it comes after
+	// the bound (the owner answers of 2026-12-04 on group 1, under decision 35).
 	Verdict func(ctx context.Context, id Identity) error
 	// Register, Unregister and Callback are handed each such message that the kernel
 	// side accepts (decisions 9, 13 and 19). An error refuses it with its status
@@ -86,7 +88,8 @@ type Peer struct {
 	// and one goroutine for each callback, which recover a panic of each, or of the
 	// methods of the error that it returns, which remote.StatusOf calls, log its value
 	// and its stack, and end the session with INTERNAL and no Bye, a refusal that fails
-	// the proxy (the second owner answers of 2026-12-01 on group 1, under decision 35).
+	// the proxy (the second owner answers of 2026-12-01 on group 1, under decision 35), as
+	// a hook that calls runtime.Goexit does (the owner answers of 2026-12-04 on group 1).
 	Register   func(ctx context.Context, r *remotev0.Register) error
 	Unregister func(ctx context.Context, effect uint64) error
 	Callback   func(ctx context.Context, cb *remotev0.Callback) ([]byte, error)
@@ -200,16 +203,17 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	}
 	hctx, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
-	// A panic of a function of the caller, ValidID on this goroutine or the verdict, which
-	// handshake raises again here, leaves once the connection is closed, so that the
+	// A panic of a function of the caller, ValidID or the verdict, or its runtime.Goexit,
+	// which handshake raises again here, leaves once the connection is closed, so that the
 	// tracked work that runs the proxy recovers it and no connection stays behind.
+	returned := false
 	defer func() {
-		if v := recover(); v != nil {
+		if !returned {
 			c.Close()
-			panic(v)
 		}
 	}()
 	bye, err := c.handshake(hctx)
+	returned = true
 	switch {
 	case err == nil:
 		go c.ping()
@@ -276,47 +280,69 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if st, ok := c.checkIdentify(id); !ok {
+	valid := c.call(ctx, "Peer.ValidID", func() error { return c.p.ValidID(id.Plugin) })
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if st, ok := c.checkIdentify(id, valid); !ok {
 		return &st, st.Err()
 	}
-	// The verdict runs on a goroutine of its own, so that the bound cuts it. Its panic is
-	// raised again on the caller's goroutine, where Handshake closes the connection before
-	// it leaves, so that the tracked work that runs the proxy recovers it; after the bound
-	// it is logged.
-	type outcome struct {
-		err   error
-		panic any
-	}
-	verdict := make(chan outcome)
-	go func() {
-		var v outcome
-		defer func() {
-			v.panic = recover()
-			select {
-			case verdict <- v:
-			case <-ctx.Done():
-				if v.panic != nil {
-					c.p.Log.Error("kernelside: the verdict of the gate panicked after the handshake bound", "plugin", c.p.Plugin,
-						"panic", fmt.Sprint(v.panic), "stack", string(debug.Stack()))
-				}
-			}
-		}()
-		v.err = c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions})
-	}()
-	select {
-	case v := <-verdict:
-		if v.panic != nil {
-			panic(v.panic)
-		}
-		if v.err != nil {
-			st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: v.err.Error()}
-			return &st, st.Err()
-		}
-	case <-ctx.Done():
+	err = c.call(ctx, "Peer.Verdict", func() error {
+		return c.p.Verdict(ctx, Identity{Kernel: mine.Majors, Plugin: theirs.Majors, Digest: id.ManifestDigest, Definitions: id.Definitions})
+	})
+	switch {
+	case ctx.Err() != nil:
 		return nil, ctx.Err()
+	case err != nil:
+		st := remote.Status{Code: codes.FailedPrecondition, Reason: remote.ReasonGateCheck3, Message: err.Error()}
+		return &st, st.Err()
 	}
 	// A session that ended while the verdict ran, as for a broken rule, is why.
 	return nil, c.Err()
+}
+
+// call runs f, the function of the caller what, on a goroutine of its own, so that ctx,
+// the handshake bound, cuts it, and returns its error, or that of ctx once ctx ends first.
+// A panic of f, or its runtime.Goexit, which takes the form of a panic, is raised again on
+// the caller's goroutine, where Handshake closes the connection before it leaves, so that
+// the tracked work that runs the proxy recovers it; after the bound it is logged (reading
+// 8 of the addition of 2026-12-01 and the owner answers of 2026-12-04 on group 1, under
+// decision 35).
+func (c *Conn) call(ctx context.Context, what string, f func() error) error {
+	type outcome struct {
+		err    error
+		panic  any
+		goexit bool
+	}
+	ch := make(chan outcome)
+	go func() {
+		v := outcome{goexit: true}
+		defer func() {
+			v.panic = recover()
+			select {
+			case ch <- v:
+			case <-ctx.Done():
+				if v.panic != nil || v.goexit {
+					c.p.Log.Error("kernelside: a function of the caller panicked, or called runtime.Goexit, after the handshake bound",
+						"plugin", c.p.Plugin, "function", what, "panic", fmt.Sprint(v.panic), "stack", string(debug.Stack()))
+				}
+			}
+		}()
+		v.err = f()
+		v.goexit = false
+	}()
+	select {
+	case v := <-ch:
+		if v.panic != nil {
+			panic(v.panic)
+		}
+		if v.goexit {
+			runtime.Goexit()
+		}
+		return v.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // checkHello holds raw, the Hello of the plugin as received, to the bounds of ADR-041
@@ -360,14 +386,15 @@ func (c *Conn) refuseUndecodable(what string) error {
 	return remote.Status{Code: codes.InvalidArgument, Reason: remote.ReasonProtocol, Message: rule}.Err()
 }
 
-// checkIdentify holds Identify to the bounds of ADR-041 decision 19 and to the kept
+// checkIdentify holds Identify to the bounds of ADR-041 decision 19, the grammar of a
+// plugin id among them, which valid, the error of Peer.ValidID, refuses, and to the kept
 // manifest (decision 6).
-func (c *Conn) checkIdentify(id *remotev0.Identify) (remote.Status, bool) {
+func (c *Conn) checkIdentify(id *remotev0.Identify, valid error) (remote.Status, bool) {
 	bound := func(what string, size int) (remote.Status, bool) {
 		c.p.Log.Warn("kernelside: refused the Identify of a plugin", "plugin", c.p.Plugin, "target", c.cc.Target(), "bound", what, "size", size)
 		return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf("an Identify over the bound of %s: %d", what, size)}, false
 	}
-	if err := c.p.ValidID(id.Plugin); err != nil {
+	if valid != nil {
 		return bound("the grammar of a plugin id", len(id.Plugin))
 	}
 	if len(id.Version) > remote.VersionBytes {

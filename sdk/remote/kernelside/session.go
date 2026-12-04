@@ -233,13 +233,19 @@ func (c *Conn) unregister(u *remotev0.Unregister) (remote.Status, bool) {
 // there, logged with its value and its stack, and ends the session with INTERNAL and no
 // Bye, a refusal that fails the proxy, as a panic of the verdict does (the second owner
 // answers of 2026-12-01 on group 1, under ADR-041 decision 35). The kernel process goes on.
+// A hook that calls runtime.Goexit, which takes the form of a panic, ends the session so
+// too, and then the goroutine that ran it (the owner answers of 2026-12-04 on group 1).
 func (c *Conn) hook(name string, run func()) (returned bool) {
 	defer func() {
-		if v := recover(); v != nil {
-			c.p.Log.Error("kernelside: a hook of the caller panicked", "plugin", c.p.Plugin, "hook", name,
-				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
-			c.end(&remote.Error{Status: remote.Status{Code: codes.Internal, Message: fmt.Sprintf("Peer.%s panicked: %v", name, v)}}, nil, time.Time{})
+		if returned {
+			return
 		}
+		how := "called runtime.Goexit"
+		if v := recover(); v != nil {
+			how = fmt.Sprintf("panicked: %v", v)
+		}
+		c.p.Log.Error("kernelside: a hook of the caller "+how, "plugin", c.p.Plugin, "hook", name, "stack", string(debug.Stack()))
+		c.end(&remote.Error{Status: remote.Status{Code: codes.Internal, Message: "Peer." + name + " " + how}}, nil, time.Time{})
 	}()
 	run()
 	return true
