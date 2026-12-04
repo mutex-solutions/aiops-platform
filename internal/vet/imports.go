@@ -286,13 +286,16 @@ func pluginLayout(rel string) string {
 	return "everything of a plugin but plugin.go is under internal/ (" + docPlugin + ")"
 }
 
-func walkGo(root string, fn func(p, rel string, test bool) error) error {
+// walkGo calls fn with each Go file under root, by its path and its slash path relative
+// to root, outside the directories of skipDirs; top, unless it is empty, is the root of
+// the repository, whose directory .claude it skips too.
+func walkGo(root, top string, fn func(p, rel string, test bool) error) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && skipDirs[d.Name()] {
+			if p != root && (skipDirs[d.Name()] || top != "" && p == filepath.Join(top, ".claude")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -329,7 +332,7 @@ func Boundary(root string, dirs []string) error {
 func boundary(root string, dirs []string, reg []Upstream) ([]string, error) {
 	var bad []string
 	for _, dir := range dirs {
-		err := walkGo(filepath.Join(root, dir), func(p, rel string, test bool) error {
+		err := walkGo(filepath.Join(root, dir), root, func(p, rel string, test bool) error {
 			rel = path.Join(filepath.ToSlash(dir), rel)
 			fset := token.NewFileSet()
 			f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly|parser.SkipObjectResolution)

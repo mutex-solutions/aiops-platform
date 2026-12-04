@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -210,29 +208,18 @@ func TestImports(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			nestedClaude.Run(t, tc.name, func(t testing.TB) {
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
-}
-
-// nestedClaude marks the cases of TestImports and TestPluginVet that pass until the walk
-// reads a directory named .claude below the root of the repository, as expected to fail
-// until then (ADR-063 decision 29).
-var nestedClaude = expectfail.Set{
-	"a nested .claude":            "U2 skips every directory named .claude, which an import path can name",
-	"a nested .claude in-process": "U2 skips every directory named .claude, which an import path can name",
-	"init under a nested .claude": "plugin vet skips every directory named .claude, which an import path can name",
 }
 
 func TestImportsReportFormatAndOrder(t *testing.T) {
@@ -512,15 +499,13 @@ func TestPluginVet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			nestedClaude.Run(t, tc.name, func(t testing.TB) {
-				err := PluginVet(io.Discard, []string{filepath.Join(d, strings.SplitN(tc.file, "/", 2)[0])})
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-			})
+			err := PluginVet(io.Discard, []string{filepath.Join(d, strings.SplitN(tc.file, "/", 2)[0])})
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
 		})
 	}
 }

@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -48,18 +46,10 @@ func TestSeam(t *testing.T) {
 	} {
 		d := t.TempDir()
 		write(t, d, tc.file, tc.src)
-		seamMarks.Run(t, tc.name, func(t testing.TB) {
-			if err := checkSeams(d); (err != nil) != tc.fail {
-				t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
-			}
-		})
+		if err := checkSeams(d); (err != nil) != tc.fail {
+			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
 	}
-}
-
-// seamMarks are the cases of TestSeam that fail until the fence reads a directory named
-// .claude below the root of the repository.
-var seamMarks = expectfail.Set{
-	"a nested .claude": "the fence skips every directory named .claude, which an import path can name",
 }
 
 // An import with no name binds the name of the package clause, which a rename of the

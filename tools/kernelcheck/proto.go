@@ -128,7 +128,7 @@ func checkProtoImports(root, register string) error {
 	var bad []string
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			if err == nil && p != root && skipDirs[d.Name()] {
+			if err == nil && skipped(root, p) {
 				return filepath.SkipDir
 			}
 			return err

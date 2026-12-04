@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -212,18 +210,16 @@ func TestModuleReadsADirectoryNamedClaude(t *testing.T) {
 		".claude/x/x.go":          listen,
 		"internal/.claude/x/x.go": listen,
 	})
-	expectfail.Run(t, "step 3 skips every directory named .claude", func(t testing.TB) {
-		got, err := Module(root, Std{})
-		var report []string
-		for _, f := range got {
-			report = append(report, f.String())
+	got, err := Module(root, Std{})
+	var report []string
+	for _, f := range got {
+		report = append(report, f.String())
+	}
+	for _, want := range []string{".claude/x/x.go:5: net.Listen", "internal/.claude/x/x.go:5: net.Listen"} {
+		if err != nil || !slices.ContainsFunc(report, func(f string) bool { return strings.HasPrefix(f, want) }) {
+			t.Errorf("no finding %q: %q, %v", want, report, err)
 		}
-		for _, want := range []string{".claude/x/x.go:5: net.Listen", "internal/.claude/x/x.go:5: net.Listen"} {
-			if err != nil || !slices.ContainsFunc(report, func(f string) bool { return strings.HasPrefix(f, want) }) {
-				t.Errorf("no finding %q: %q, %v", want, report, err)
-			}
-		}
-	})
+	}
 }
 
 // A directory with no go.mod at or above it, or a file that does not parse, is an

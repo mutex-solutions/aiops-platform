@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func write(t testing.TB, dir, name, content string) {
@@ -355,20 +353,11 @@ func TestTestCtor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
-			testCtorMarks.Run(t, tc.name, func(t testing.TB) {
-				if err := checkTestCtor(d); (err != nil) != tc.fail {
-					t.Fatalf("fail=%v, err=%v", tc.fail, err)
-				}
-			})
+			if err := checkTestCtor(d); (err != nil) != tc.fail {
+				t.Fatalf("fail=%v, err=%v", tc.fail, err)
+			}
 		})
 	}
-}
-
-// testCtorMarks are the cases of TestTestCtor that fail until the check reads a
-// directory named .claude below the root of the repository, which an import path can
-// name.
-var testCtorMarks = expectfail.Set{
-	"a nested .claude read": "the check skips every directory named .claude, which an import path can name",
 }
 
 func TestRunUsage(t *testing.T) {

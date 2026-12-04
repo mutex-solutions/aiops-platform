@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
@@ -101,18 +99,10 @@ func TestProtoImports(t *testing.T) {
 				write(t, d, name, content)
 			}
 			write(t, r, "register.yaml", reg)
-			protoMarks.Run(t, tc.name, func(t testing.TB) {
-				err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			err := run([]string{"imports", d, filepath.Join(r, "register.yaml")})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 		})
 	}
-}
-
-// protoMarks are the cases of TestProtoImports that fail until the clause reads a
-// directory named .claude below the root of the repository.
-var protoMarks = expectfail.Set{
-	"a file under a nested .claude": "the clause skips every directory named .claude",
 }

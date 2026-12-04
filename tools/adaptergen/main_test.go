@@ -22,8 +22,6 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "write the golden file of the glue")
@@ -303,12 +301,10 @@ func TestParity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			parityMarks.Run(t, tc.name, func(t testing.TB) {
-				err := parity(root, gen, tc.write)
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
-					t.Errorf("err %v, want %q", err, tc.want)
-				}
-			})
+			err := parity(root, gen, tc.write)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("err %v, want %q", err, tc.want)
+			}
 			if tc.write {
 				_, gone := os.Stat(filepath.Join(root, "sdk", "remote", "c", "c.pb.go"))
 				if err := parity(root, gen, false); err != nil || !os.IsNotExist(gone) {
@@ -317,12 +313,6 @@ func TestParity(t *testing.T) {
 			}
 		})
 	}
-}
-
-// parityMarks are the cases of TestParity that fail until the check reads a directory
-// named .claude below the root of the repository.
-var parityMarks = expectfail.Set{
-	"a stray under a nested .claude": "the parity check skips every directory named .claude",
 }
 
 // The generator runs the compiler over every .proto file of the repository that U2 reads
@@ -342,11 +332,9 @@ func TestProtoFiles(t *testing.T) {
 		}
 	}
 	want := []string{"sdk/remote/.claude/c/c.proto", "sdk/remote/a/a.proto", "sdk/remote/node_modules/nm/nm.proto"}
-	expectfail.Run(t, "the generator skips every directory named .claude", func(t testing.TB) {
-		if got, err := protoFiles(root); err != nil || !slices.Equal(got, want) {
-			t.Errorf("protoFiles: %q, %v; want %q", got, err, want)
-		}
-	})
+	if got, err := protoFiles(root); err != nil || !slices.Equal(got, want) {
+		t.Errorf("protoFiles: %q, %v; want %q", got, err, want)
+	}
 }
 
 // glueSet reads the descriptor set of testdata/x.textproto.

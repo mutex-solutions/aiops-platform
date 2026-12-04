@@ -552,7 +552,7 @@ func PluginVet(w io.Writer, dirs []string) error {
 		dir = filepath.Clean(dir)
 		boot := filepath.Base(dir) == "boot"
 		pkgs := map[string]map[string]string{} // directory -> file path -> report name
-		err := walkGo(dir, func(p, rel string, test bool) error {
+		err := walkGo(dir, "", func(p, rel string, test bool) error {
 			if test || vetSkipped(filepath.Dir(p)) {
 				return nil
 			}

@@ -20,9 +20,11 @@ import (
 	"strings"
 )
 
-// skipDirs are the directories that no walk reads: no import path names a directory
-// whose name begins with a dot, and U2 refuses an import of a package under testdata.
-var skipDirs = map[string]bool{".git": true, ".claude": true, "testdata": true}
+// skipDirs are the directories that no walk reads, at any depth: .git, and testdata,
+// whose packages U2 refuses to import. An import path can name a directory whose name
+// begins with a dot, so a directory named .claude is read as any other, but at the root
+// of the repository, where it may hold other working copies of the repository (walkGo).
+var skipDirs = map[string]bool{".git": true, "testdata": true}
 
 // Finding is one finding of step 3: its file, relative to the plugin directory, its
 // line and its text.
@@ -116,7 +118,7 @@ func Module(dir string, std Std) ([]Finding, error) {
 	id := manifestID(dir, dir)
 	var out []Finding
 	pkgs := map[string]map[string]string{}
-	err = walkGo(dir, func(p, rel string, test bool) error {
+	err = walkGo(dir, "", func(p, rel string, test bool) error {
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly|parser.SkipObjectResolution)
 		if err != nil {

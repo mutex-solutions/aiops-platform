@@ -131,7 +131,7 @@ func expectFailMarks(root string) ([]string, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && skipDirs[d.Name()] && d.Name() != "testdata" {
+			if skipped(root, p) && d.Name() != "testdata" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -356,10 +356,17 @@ func clauseNames(dir, def string) []string {
 // may reference kernel.NewForTest (ADR-034 owner decision 1).
 var testCtorHomes = []string{"sdk/kernel", "sdk/testkit/kerneltest"}
 
-// skipDirs are the directories that the walks skip: no import path names a directory
-// whose name begins with a dot, and U2 refuses an import of a package under testdata,
-// where the report of the marks reads the imports alone.
-var skipDirs = map[string]bool{".git": true, ".claude": true, "testdata": true}
+// skipDirs are the directories that the walks skip, at any depth: .git, and testdata,
+// whose packages U2 refuses to import, where the report of the marks reads the imports
+// alone. An import path can name a directory whose name begins with a dot, so a directory
+// named .claude is read as any other, but at the root of the repository, where it may
+// hold other working copies of the repository (skipped).
+var skipDirs = map[string]bool{".git": true, "testdata": true}
+
+// skipped says whether a walk of the repository at root skips the directory p.
+func skipped(root, p string) bool {
+	return p != root && (skipDirs[filepath.Base(p)] || p == filepath.Join(root, ".claude"))
+}
 
 // checkTestCtor fails when a .go file outside testCtorHomes references NewForTest
 // of a package imported from a path ending in sdk/kernel.
@@ -414,7 +421,7 @@ func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) 
 			return err
 		}
 		if d.IsDir() {
-			if p != root && skipDirs[d.Name()] {
+			if skipped(root, p) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -168,7 +168,7 @@ func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 	var got []string
 	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			if d != nil && d.IsDir() && skipDirs[d.Name()] {
+			if d != nil && d.IsDir() && skipped("../..", p) {
 				return filepath.SkipDir
 			}
 			return err

@@ -46,7 +46,7 @@ func parity(root string, gen map[string][]byte, write bool) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && p != root && skip[d.Name()] {
+		if d.IsDir() && skipped(root, p) {
 			return filepath.SkipDir
 		}
 		if d.IsDir() || !strings.HasSuffix(p, ".go") {

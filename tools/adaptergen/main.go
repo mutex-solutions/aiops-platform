@@ -197,7 +197,7 @@ func protoFiles(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && p != root && skip[d.Name()] {
+		if d.IsDir() && skipped(root, p) {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && strings.HasSuffix(p, ".proto") {
@@ -210,11 +210,17 @@ func protoFiles(root string) ([]string, error) {
 	return files, err
 }
 
-// skip are the directories that the generator reads nothing under, those that no walk of
-// make check reads: no import path names a directory whose name begins with a dot, and U2
-// refuses an import of a package under testdata. A directory named node_modules, which
-// the go command builds, is read as any other.
-var skip = map[string]bool{".git": true, ".claude": true, "testdata": true}
+// skip are the directories that the generator reads nothing under, at any depth, those
+// that no walk of make check reads: .git, and testdata, whose packages U2 refuses to
+// import. A directory named node_modules, which the go command builds, is read as any
+// other, and so is one named .claude, which an import path can name, but at the root of
+// the repository, where it may hold other working copies of the repository (skipped).
+var skip = map[string]bool{".git": true, "testdata": true}
+
+// skipped says whether a walk of the repository at root skips the directory p.
+func skipped(root, p string) bool {
+	return p != root && (skip[filepath.Base(p)] || p == filepath.Join(root, ".claude"))
+}
 
 // protoRoots reads the roots of tools/proto-roots.txt, which the import boundary U2 reads
 // too (ADR-054 decision 39).
