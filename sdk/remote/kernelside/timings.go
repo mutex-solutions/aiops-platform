@@ -48,7 +48,8 @@
 // the session with INTERNAL; ValidID runs inside the handshake bound; a frame of the
 // plugin that the decoder of its transport cannot read ends the session with protocol, a
 // reading of a text of grpc-go that is not an API; and Peer.Register and Peer.Unregister
-// return well within Timings.Pong, which the reader of the session waits for them within.
+// must each return well within Timings.Pong, since the reader of the session runs them,
+// with no bound of its own, and the Pong and the answers wait behind them.
 package kernelside
 
 import "time"
