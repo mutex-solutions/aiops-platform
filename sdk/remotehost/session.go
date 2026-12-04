@@ -346,7 +346,8 @@ func (h *host) guarded() kernel.Plugin {
 // panic. Code that calls runtime.Goexit, which is no panic and ends the goroutine that
 // runs it, is read as a panic of that code, its stack in the log (the second owner answers
 // of 2026-12-04, answer 1, under decision 35): it ends the goroutine of guard alone, so
-// the goroutine that waits, the kernel's worker or one of the session, goes on.
+// the goroutine that waits, the kernel's worker, one of the session or that of a call,
+// goes on.
 func (h *host) guard(what string, f func() error) error {
 	done := make(chan error, 1)
 	go func() {

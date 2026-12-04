@@ -91,13 +91,14 @@
 // read as a panic of that code (answer 1), and so is the plugin's hand-off: the code runs
 // on a goroutine of its own, the runtime.Goexit is logged with its stack, naming the code,
 // and the Activated, the ConfigUpdated or the call of its step is answered with INTERNAL
-// and no reason, while the goroutine that waits for the code, the kernel's worker or one
-// of the session, goes on, so the activation ends with its session. A panic of the
-// plugin's hand-off, which the kernel of the process recovers and Fiber.Commit returns as
-// a *kernel.PanicError, is logged with its value, since the kernel keeps no stack of it,
-// and the ConfigUpdated of its step carries INTERNAL with no reason (answer 2). The host
-// builds on every platform on which grpc-go builds, in place of every platform of the Go
-// modules of the SDK: grpc-go v1.82.1, the version that the register pins, does not build
-// for plan9, whose package syscall does not declare the errors that its clientconn.go
-// names, so neither does the host, a limit of grpc-go at that version (answer 4).
+// and no reason, while the goroutine that waits for the code, the kernel's worker, one of
+// the session or that of a call, goes on, so the activation ends with its session. A panic
+// of the plugin's hand-off, which the kernel of the process recovers and Fiber.Commit
+// returns as a *kernel.PanicError, is logged with its value, since the kernel keeps no
+// stack of it, and the ConfigUpdated of its step carries INTERNAL with no reason (answer
+// 2). The host builds on every platform on which grpc-go builds, in place of every
+// platform of the Go modules of the SDK: grpc-go v1.82.1, the version that the register
+// pins, does not build for plan9, whose package syscall does not declare the errors that
+// its clientconn.go names, so neither does the host, a limit of grpc-go at that version
+// (answer 4).
 package remotehost
