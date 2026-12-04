@@ -15,7 +15,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const happyBundle = `
@@ -654,59 +653,57 @@ func (c hookClock) AfterFunc(d time.Duration, f func()) func() bool {
 // of the unloads and holds the retry LOADING, and lets it turn ACTIVE when the audit arms
 // the bound of its wait for the observers, between its two reads.
 func TestRunRequiredRowActiveBetweenTheReadsOfTheAudit(t *testing.T) {
-	expectfail.Test(t, "an ACTIVE after the read of the tree clears the failure that the tree's LOADING followed, so the row reads LOADING", func(t *testing.T) {
-		var calls atomic.Int32
-		entered, release := make(chan struct{}), make(chan struct{})
-		flaky := toy(toySpec{id: "t/flaky", apply: func(*kernel.Context, any) error {
-			if calls.Add(1) == 1 {
-				return errors.New("boom")
-			}
-			close(entered)
-			<-release
-			return nil
-		}})
-		regs := make(chan interface {
-			Fiber(uint64) (*kernel.Fiber, bool)
-		}, 1)
-		reg := toy(toySpec{id: "t/registry", needs: []kernel.AnyKey{kernel.RegistryKey}, apply: func(c *kernel.Context, _ any) error {
-			regs <- kernel.RegistryKey.Of(c)
-			return nil
-		}})
-		f := newFixture(t, "- insert:\n    - {id: bad, plugin: t/flaky, roles: [api], required: true}\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
-		f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "registry", Plugins: []string{"t/registry"}})
-		roots := make(chan *kernel.Root, 1)
-		f.opt.Kernel = func(root *kernel.Root) { roots <- root }
-		var fib *kernel.Fiber
-		f.opt.Clock = hookClock{d: f.opt.Limits.DrainDeadline + f.opt.Limits.DisposeDeadline, n: new(atomic.Int32), at: func(n int32) {
-			switch {
-			case n == 1:
-				ins, err := (<-roots).Inspect(t.Context())
-				i := slices.IndexFunc(ins.Fibers, func(s kernel.FiberSnapshot) bool { return s.Plugin == "t/flaky" })
-				if err != nil || i < 0 || ins.Fibers[i].State != kernel.Failed {
-					t.Errorf("precondition: the row is not FAILED once the settle returned: %v %+v", err, ins.Fibers)
-					return
-				}
-				fib, _ = (<-regs).Fiber(ins.Fibers[i].ID)
-				if err := fib.Update(t.Context(), nil); err != nil {
-					t.Errorf("retry: %v", err)
-					fib = nil
-					return
-				}
-				<-entered
-			case n == 2 && fib != nil:
-				close(release)
-				_ = fib.Await(t.Context())
-				if st, _ := fib.State(t.Context()); st != kernel.Active {
-					t.Errorf("precondition: the row is %s after its retry, not ACTIVE", st)
-				}
-			}
-		}}
-		done := f.start(t.Context())
-		f.waitReady(t, done)
-		if code := stopAndWait(t, f, done); code != ExitOK || strings.Contains(f.errb.String(), `"bad" is`) {
-			t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	flaky := toy(toySpec{id: "t/flaky", apply: func(*kernel.Context, any) error {
+		if calls.Add(1) == 1 {
+			return errors.New("boom")
 		}
-	})
+		close(entered)
+		<-release
+		return nil
+	}})
+	regs := make(chan interface {
+		Fiber(uint64) (*kernel.Fiber, bool)
+	}, 1)
+	reg := toy(toySpec{id: "t/registry", needs: []kernel.AnyKey{kernel.RegistryKey}, apply: func(c *kernel.Context, _ any) error {
+		regs <- kernel.RegistryKey.Of(c)
+		return nil
+	}})
+	f := newFixture(t, "- insert:\n    - {id: bad, plugin: t/flaky, roles: [api], required: true}\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
+	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "registry", Plugins: []string{"t/registry"}})
+	roots := make(chan *kernel.Root, 1)
+	f.opt.Kernel = func(root *kernel.Root) { roots <- root }
+	var fib *kernel.Fiber
+	f.opt.Clock = hookClock{d: f.opt.Limits.DrainDeadline + f.opt.Limits.DisposeDeadline, n: new(atomic.Int32), at: func(n int32) {
+		switch {
+		case n == 1:
+			ins, err := (<-roots).Inspect(t.Context())
+			i := slices.IndexFunc(ins.Fibers, func(s kernel.FiberSnapshot) bool { return s.Plugin == "t/flaky" })
+			if err != nil || i < 0 || ins.Fibers[i].State != kernel.Failed {
+				t.Errorf("precondition: the row is not FAILED once the settle returned: %v %+v", err, ins.Fibers)
+				return
+			}
+			fib, _ = (<-regs).Fiber(ins.Fibers[i].ID)
+			if err := fib.Update(t.Context(), nil); err != nil {
+				t.Errorf("retry: %v", err)
+				fib = nil
+				return
+			}
+			<-entered
+		case n == 2 && fib != nil:
+			close(release)
+			_ = fib.Await(t.Context())
+			if st, _ := fib.State(t.Context()); st != kernel.Active {
+				t.Errorf("precondition: the row is %s after its retry, not ACTIVE", st)
+			}
+		}
+	}}
+	done := f.start(t.Context())
+	f.waitReady(t, done)
+	if code := stopAndWait(t, f, done); code != ExitOK || strings.Contains(f.errb.String(), `"bad" is`) {
+		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
 }
 
 func TestRunRequiredKeyMissingAtRunTime(t *testing.T) {

@@ -306,7 +306,7 @@ type run struct {
 	leakWhy  atomic.Pointer[string] // the first leak the observer saw, as a line for the log
 	moved    chan struct{}          // pinged at each change of state, for waitUnloads
 	reader   atomic.Pointer[reader]
-	failed   atomic.Pointer[sync.Map] // the fibers boot's observer saw FAILED, by id, while boot runs; nil after
+	failed   atomic.Pointer[sync.Map] // the fibers boot's observer saw FAILED, by id, each with whether an ACTIVE followed, while boot runs; nil after
 	onEvent  func(kernel.LedgerEvent) // a seam of the tests: runs first in boot's observer
 }
 
@@ -645,9 +645,9 @@ func (r *run) watch() error {
 		case e.Kind == "state":
 			switch m := r.failed.Load(); {
 			case m != nil && e.State == kernel.Failed:
-				m.Store(e.Fiber, true)
+				m.Store(e.Fiber, false)
 			case m != nil && e.State == kernel.Active:
-				m.Delete(e.Fiber) // a failure that an ACTIVE followed is not the row's state (view)
+				m.CompareAndSwap(e.Fiber, false, true) // a failure that an ACTIVE followed is not the row's state (view)
 			}
 			ping(r.moved)
 		case e.Kind == "deadline" && (e.Label == "dispose" || e.Label == "drain"):
@@ -732,18 +732,30 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 		// retry restart-policy has begun since, so the audit does not depend on when it
 		// reads (failure matrix, "Required at boot"). The FAILED of a row read here came
 		// before the read, so boot's observer has it once every observer was handed the
-		// events accepted so far.
+		// events accepted so far. A row whose failure an ACTIVE followed reads as it is:
+		// that ACTIVE may have come after the read of the tree, so such a row that the
+		// tree does not hold ACTIVE is read again.
 		failed := r.failed.Load()
 		if failed != nil {
 			actx, cancel := r.bound(ctx, r.o.Limits.DrainDeadline+r.o.Limits.DisposeDeadline)
 			_ = r.root.AwaitObservers(actx) // an overflow or the bound leaves what boot's observer saw
 			cancel()
 		}
+		var again composition.Generation
 		for _, row := range g.Rows {
 			v.Rows[row.ID] = State(row.State)
-			if failed != nil && row.State != kernel.Active {
-				if _, ok := failed.Load(row.Fiber); ok {
-					v.Rows[row.ID] = StateFailed
+			if failed == nil || row.State == kernel.Active {
+				continue
+			}
+			switch active, ok := failed.Load(row.Fiber); {
+			case ok && !active.(bool):
+				v.Rows[row.ID] = StateFailed
+			case ok:
+				if again.Rows == nil {
+					again, _ = rd.rd.Committed(composition.ScopeProcess)
+				}
+				if i := slices.IndexFunc(again.Rows, func(n composition.Row) bool { return n.ID == row.ID }); i >= 0 {
+					v.Rows[row.ID] = State(again.Rows[i].State)
 				}
 			}
 		}
