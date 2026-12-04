@@ -28,6 +28,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1451,6 +1452,75 @@ func TestValidIDPanic(t *testing.T) {
 	}
 }
 
+// A verdict of the gate or a Peer.ValidID that calls runtime.Goexit takes the form of a
+// panic of that function: it is never an admission, so no Activate can follow, and the
+// kernel side closes the connection and then calls runtime.Goexit again on the goroutine
+// that called Handshake, as it raises a panic of either again there. ValidID runs inside
+// the handshake bound, as the verdict does: one that has not returned when the bound
+// passes is a failed handshake, and the connection is closed (the owner answers of
+// 2026-12-04 on group 1, answer 1, under ADR-041 decision 35).
+func TestGoexitInTheHandshake(t *testing.T) {
+	marks := expectfail.Set{
+		"a verdict that calls runtime.Goexit": "a verdict that calls runtime.Goexit is an admission",
+		"a ValidID that calls runtime.Goexit": "a ValidID that calls runtime.Goexit leaves the connection open",
+		"a ValidID past the bound":            "ValidID runs on the goroutine that called Handshake, outside the handshake bound",
+	}
+	for _, tc := range []struct {
+		name   string
+		edit   func(p *Peer, release <-chan struct{})
+		goexit bool
+	}{
+		{"a verdict that calls runtime.Goexit", func(p *Peer, _ <-chan struct{}) {
+			p.Verdict = func(context.Context, Identity) error { runtime.Goexit(); return nil }
+		}, true},
+		{"a ValidID that calls runtime.Goexit", func(p *Peer, _ <-chan struct{}) {
+			p.ValidID = func(string) error { runtime.Goexit(); return nil }
+		}, true},
+		{"a ValidID past the bound", func(p *Peer, release <-chan struct{}) {
+			p.ValidID = func(string) error { <-release; return nil }
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marks.Run(t, tc.name, func(t testing.TB) {
+				release := make(chan struct{})
+				t.Cleanup(func() { close(release) })
+				c := over(t, &plugin{}, Timings{Handshake: 300 * time.Millisecond})
+				t.Cleanup(func() { c.Close() })
+				p := row(nil)
+				tc.edit(&p, release)
+				type end struct {
+					err             error
+					returned, raise bool
+				}
+				ends := make(chan end, 1)
+				go func() {
+					var e end
+					defer func() { e.raise = recover() != nil; ends <- e }()
+					e.err = c.Handshake(timeout(t, 10*time.Second), p)
+					e.returned = true
+				}()
+				var e end
+				select {
+				case e = <-ends:
+				case <-time.After(5 * time.Second):
+					t.Fatal("Handshake has not ended 5 s after it started, with a handshake bound of 300 ms")
+				}
+				switch {
+				case e.raise:
+					t.Errorf("Handshake raised a panic, want runtime.Goexit or an error")
+				case tc.goexit && e.returned:
+					t.Errorf("Handshake returned %v, want runtime.Goexit called again on its goroutine", e.err)
+				case !tc.goexit && (!e.returned || !errors.Is(e.err, context.DeadlineExceeded)):
+					t.Errorf("Handshake: returned %v with %v, want the handshake bound", e.returned, e.err)
+				}
+				if !closed(c) || c.Err() == nil {
+					t.Errorf("the connection closed: %v; the session: %v", closed(c), c.Err())
+				}
+			})
+		})
+	}
+}
+
 // A panic of a hook of the caller, Peer.Register or Peer.Unregister on the reader of the
 // session and Peer.Callback on the goroutine of its callback, is recovered there, logged
 // with its value and its stack, and ends the session as a refusal that fails the proxy,
@@ -1458,7 +1528,9 @@ func TestValidIDPanic(t *testing.T) {
 // goes on. So is a panic of the error that a hook returns, whose Error, As, Is or Unwrap
 // remote.StatusOf calls, as the Error of a typed nil pointer may. The cases run in a
 // process of their own, which a panic on another goroutine would end (the second owner
-// answers of 2026-12-01 on group 1, under ADR-041 decision 35).
+// answers of 2026-12-01 on group 1, under ADR-041 decision 35). A hook that calls
+// runtime.Goexit takes the form of a panic of the hook, and so ends the session as its
+// panic does (the owner answers of 2026-12-04 on group 1, answer 1).
 func TestHookPanic(t *testing.T) {
 	const child = "AIOPS_KERNELSIDE_HOOK_PANIC"
 	hooks := []string{"Register", "Unregister", "Callback"}
@@ -1498,9 +1570,12 @@ func TestHookPanic(t *testing.T) {
 		}
 		for _, hook := range hooks {
 			boom, want := func() error { panic("the hook " + hook + " panicked") }, []string{"the hook " + hook + " panicked", "TestHookPanic"}
-			if how == "error" {
+			switch how {
+			case "error":
 				var none *hookError
 				boom, want = func() error { return none }, []string{"nil pointer dereference", "(*hookError).Error"}
+			case "goexit":
+				boom, want = func() error { runtime.Goexit(); return nil }, []string{"runtime.Goexit", "TestHookPanic"}
 			}
 			log, l := newLog()
 			p := row(log)
@@ -1539,6 +1614,9 @@ func TestHookPanic(t *testing.T) {
 	}
 	run(t, "panic")
 	run(t, "error")
+	expectfail.Run(t, "a hook that calls runtime.Goexit ends the goroutine of the kernel side that runs it and not the session", func(t testing.TB) {
+		run(t, "goexit")
+	})
 }
 
 // hookError is an error whose Error reads its field, which panics on a typed nil of it.
