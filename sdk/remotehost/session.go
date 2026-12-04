@@ -198,15 +198,17 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 	defer cancel()
 	for i, ad := range h.adapters {
 		p := h.providers[i]
-		p.Apply = func(c *kernel.Context, _ any) error { return ad.Provide(c, a) }
+		what := "the adapter of " + ad.Definition()
+		p.Apply = func(c *kernel.Context, _ any) error {
+			return h.guard("the Provide of "+what, func() error { return ad.Provide(c, a) })
+		}
 		f := realm.Plugin(p, nil)
 		a.fibers = append(a.fibers, f)
-		what := "the adapter of " + ad.Definition()
 		if err := active(ctx, f, what); err != nil {
 			return h.status(ctx, what, err)
 		}
 	}
-	a.plugin = realm.Plugin(h.plugin, raw)
+	a.plugin = realm.Plugin(h.guarded(), raw)
 	a.fibers = append(a.fibers, a.plugin)
 	return h.status(ctx, "the plugin", active(ctx, a.plugin, "the plugin"))
 }
@@ -275,6 +277,44 @@ func exact(v any) any {
 	return v
 }
 
+// guarded is the plugin whose Apply and Decode run under guard, the same entry, so that a
+// panic of either is answered INTERNAL (the owner answers of 2026-12-04 on group 1, under
+// ADR-041 decision 35). Its hand-off, which the kernel of the process calls and contains
+// as an error, is not: a panic of it crosses as UNKNOWN, a known ceiling.
+func (h *host) guarded() kernel.Plugin {
+	p := h.plugin
+	if apply := p.Apply; apply != nil {
+		p.Apply = func(c *kernel.Context, cfg any) error {
+			return h.guard("the plugin's Apply", func() error { return apply(c, cfg) })
+		}
+	}
+	if decode := p.Decode; decode != nil {
+		p.Decode = func(raw any) (v any, err error) {
+			err = h.guard("the plugin's Decode", func() (err error) { v, err = decode(raw); return err })
+			return v, err
+		}
+	}
+	return p
+}
+
+// guard runs f, the code of the plugin what, and recovers its panic: the value and the
+// stack go to the log, and the error is a panicked, which status answers with INTERNAL
+// and no reason, the row of ADR-041 decision 10 for a panic.
+func (h *host) guard(what string, f func() error) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			h.log.Error("the code of the plugin panicked", "in", what, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			err = panicked(what)
+		}
+	}()
+	return f()
+}
+
+// panicked is the error of the code of the plugin, what, that panicked.
+type panicked string
+
+func (p panicked) Error() string { return string(p) + " panicked" }
+
 // status is the status that err, the error of the activation of the fiber of what or of
 // its commit within ctx, crosses as in Activated or ConfigUpdated, read on the goroutine
 // of the session's changes: the plugin's own error, UNKNOWN with the whole text of err,
@@ -286,7 +326,8 @@ func exact(v any) any {
 // is recovered there and logged with its value and its stack, and the status is the row of
 // decision 10 for a panic, INTERNAL with no reason, which Activated or ConfigUpdated
 // carries as it carries any error. The process goes on, as the kernel side goes on after
-// such a panic of the error of a hook of its caller.
+// such a panic of the error of a hook of its caller. An error that holds a panicked, a
+// panic of the code of the plugin that guard recovered, is INTERNAL with no reason too.
 func (h *host) status(ctx context.Context, what string, err error) (st remote.Status) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -294,8 +335,12 @@ func (h *host) status(ctx context.Context, what string, err error) (st remote.St
 			st = remote.Status{Code: codes.Internal, Message: "the error of " + what + " panicked"}
 		}
 	}()
-	if err == nil {
+	var p panicked
+	switch {
+	case err == nil:
 		return remote.Status{Code: codes.OK}
+	case errors.As(err, &p):
+		return remote.Status{Code: codes.Internal, Message: p.Error()}
 	}
 	return remote.ContributionStatus(ctx, err)
 }

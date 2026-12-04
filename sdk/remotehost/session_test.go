@@ -27,7 +27,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // manifest is the plugin.yaml of the plugin of the tests, whose digest Identify carries.
@@ -460,12 +459,6 @@ func TestAnswerOverTheBound(t *testing.T) {
 // the session stays (the owner answers of 2026-12-04 on group 1, answer 5, under ADR-041
 // decision 35).
 func TestCodePanic(t *testing.T) {
-	marks := expectfail.Set{
-		"Apply":                     "the kernel of the plugin process contains a panic of Apply as an error, which crosses as UNKNOWN",
-		"Decode at Activate":        "the kernel of the plugin process contains a panic of Decode as an error, which crosses as UNKNOWN",
-		"Decode under UpdateConfig": "the kernel of the plugin process contains a panic of Decode as an error, which crosses as UNKNOWN",
-		"Provide":                   "the kernel of the plugin process contains a panic of Provide as an error, which crosses as UNKNOWN",
-	}
 	decode := func(raw any) (any, error) {
 		if raw.(map[string]any)["note"] == "boom" {
 			panic("the Decode of the plugin panics")
@@ -485,32 +478,30 @@ func TestCodePanic(t *testing.T) {
 		{"Provide", "the Provide of the adapter panics", "panicProvider.Provide"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				p := kernel.Plugin{ID: "acme/echo", Apply: apply}
-				if strings.HasPrefix(tc.name, "Decode") {
-					p.Decode = decode
-				}
-				h := &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, _ any) {}), version: "1.2.3", manifest: volatileManifest}
-				if tc.name == "Provide" {
-					h.adapters = []remote.Adapter{panicProvider{"echoers@0.2"}}
-				}
-				k := openSession(t, h)
-				k.open()
-				var st *remotev0.Status
-				if tc.name == "Decode under UpdateConfig" {
-					k.activate(`{"note":"a"}`)
-					st = k.update(actID, `{"note":"boom"}`, nil).GetStatus()
-				} else {
-					st = k.activate(`{"note":"boom"}`).GetStatus()
-				}
-				if !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
-					t.Errorf("a panic of %s: %s (%s) %q, want INTERNAL with no reason", tc.name, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
-				}
-				if count(k.s.log.String(), tc.value, tc.frame) != 1 {
-					t.Errorf("a panic of %s is not logged once with its value and its stack:\n%s", tc.name, k.s.log)
-				}
-				k.ping()
-			})
+			p := kernel.Plugin{ID: "acme/echo", Apply: apply}
+			if strings.HasPrefix(tc.name, "Decode") {
+				p.Decode = decode
+			}
+			h := &host{plugin: kernel.WithCommit(kernel.Define(p), func(_, _ any) {}), version: "1.2.3", manifest: volatileManifest}
+			if tc.name == "Provide" {
+				h.adapters = []remote.Adapter{panicProvider{"echoers@0.2"}}
+			}
+			k := openSession(t, h)
+			k.open()
+			var st *remotev0.Status
+			if tc.name == "Decode under UpdateConfig" {
+				k.activate(`{"note":"a"}`)
+				st = k.update(actID, `{"note":"boom"}`, nil).GetStatus()
+			} else {
+				st = k.activate(`{"note":"boom"}`).GetStatus()
+			}
+			if !statusIs(st, codes.Internal, "") || st.GetMessage() == "" {
+				t.Errorf("a panic of %s: %s (%s) %q, want INTERNAL with no reason", tc.name, codes.Code(st.GetCode()), st.GetReason(), st.GetMessage())
+			}
+			if count(k.s.log.String(), tc.value, tc.frame) != 1 {
+				t.Errorf("a panic of %s is not logged once with its value and its stack:\n%s", tc.name, k.s.log)
+			}
+			k.ping()
 		})
 	}
 }
