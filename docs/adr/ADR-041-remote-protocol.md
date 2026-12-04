@@ -3,10 +3,10 @@
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
   (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30,
-  2026-12-01, 2026-12-02 and 2026-12-03, with the owner's second answers of 2026-11-28;
-  the three runs of decision 38 recorded 2026-11-27, and the two rows of the third run
-  that were left, with the run of the count of decision 56 under load, recorded
-  2026-11-28. Questions
+  2026-12-01, 2026-12-02, 2026-12-03 and 2026-12-04, with the owner's second answers
+  of 2026-11-28; the three runs of decision 38 recorded 2026-11-27, and the two rows of
+  the third run that were left, with the run of the count of decision 56 under load,
+  recorded 2026-11-28. Questions
   Q15 to Q29 are answered, Q25 to Q27 by the owner answers of 2026-11-29, and Q28 and
   Q29, the two points that the owner answers of 2026-11-30 on group 1 left, which the
   section "Questions for the owner after the addition of 2026-11-30" put to the
@@ -98,6 +98,13 @@
   sent and on UTF-8 in the other fields of type `string` that a side sends, are
   recorded by a sixth dated addition under decision 35, with notes of that date at
   decisions 8 and 10.
+  The owner answers of 2026-12-04 on group 1, on `runtime.Goexit` in a function of the
+  caller of the kernel side, a frame of the plugin that does not decode, the time of two
+  hooks of the caller, an `Activated` or a `ConfigUpdated` over 4 MiB, a panic of the
+  code of a plugin, an `Activate` whose id another session holds, the platforms of
+  `sdk/remotehost`, `remote.StatusOf`, the numbers of the fields of a definition and a
+  second `Hello`, are recorded by a seventh dated addition under decision 35, with notes
+  of that date at decisions 7, 10, 19 and 23.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -343,6 +350,15 @@ list against the code and the texts at `bbfd839` shows these facts:
    with the check and the reason and closes the connection, so the reason is logged on
    both sides, and the proxy fails with check 3 named (`08:510`; ADR-063 decision 66).
    `Activate` is sent only after an admitting verdict.
+
+   Note of 2026-12-04, the owner answers of 2026-12-04 on group 1 (the addition of that
+   date under decision 35, its answer 1): a verdict that calls `runtime.Goexit` is read
+   as a panic of the verdict, and it is never an admission. The kernel side closes the
+   connection and calls `runtime.Goexit` again on the goroutine that called `Handshake`,
+   and no `Activate` is sent. The same holds for `Peer.ValidID`, the validator of the
+   plugin id that the caller passes the kernel side (decision 19, and the addition of
+   2026-11-30 under decision 35), which runs inside the handshake bound as the verdict
+   does: one that has not returned when the bound passes is a failed handshake.
 8. **The session messages.** `Session` takes a stream of `KernelFrame` from the kernel
    and returns a stream of `PluginFrame` from the plugin. Every frame carries `id`, a
    number from 1 that its sender chooses and never repeats on that stream, and `re`, the
@@ -524,6 +540,29 @@ list against the code and the texts at `bbfd839` shows these facts:
     and the kernel side refuses an `Activate` whose generation, and a `Handshake` whose
     features, are not valid UTF-8. The text of a status is not refused: it keeps the
     rule of that note, U+FFFD in place of each byte that is not valid UTF-8, as built.
+
+    Note of 2026-12-04, the owner answers of 2026-12-04 on group 1 (the addition of that
+    date under decision 35). Readings of the table:
+    - The row of a message that breaks an order or a form (answers 2, 6 and 10). A frame
+      of the plugin that the decoder of the kernel side's transport cannot read is such
+      a message: the kernel side reads gRPC's refusal of it by its text, ends the
+      session with `INVALID_ARGUMENT` and `protocol` and sends no `Bye`, since the
+      transport has ended the stream, and the proxy fails (decision 18).
+      `sdk/remotehost` refuses with `protocol` a second `Hello` on one connection, and
+      an `Activate` whose activation id another live session of the process holds.
+    - The row of a panic (answers 1 and 5). A function of the caller of the kernel side
+      that calls `runtime.Goexit` is read as a panic of that function, so a hook that
+      does so ends the session with `INTERNAL` and no `Bye`. `sdk/remotehost` recovers a
+      panic of the plugin's `Apply` and `Decode` and of an adapter's `Provide` and
+      answers `INTERNAL` with no reason. A panic of the plugin's hand-off, which the
+      kernel of the plugin process runs, stays `UNKNOWN`, a known ceiling.
+    - The text of an error (answer 8). An error that wraps a `*remote.Error` crosses
+      with the code and the reason of that `*remote.Error` and with the message
+      `err.Error()`, the text of the whole error; a `*remote.Error` itself keeps its
+      message.
+    - The row of a bound (answer 4). An `Activated` or a `ConfigUpdated` of
+      `sdk/remotehost` that would pass 4 MiB is sent with `RESOURCE_EXHAUSTED`, `bound`
+      and its text cut (decision 19, its note of this date).
 
 ### The digest and the activation id
 
@@ -841,6 +880,23 @@ list against the code and the texts at `bbfd839` shows these facts:
     process the one goroutine that reads its session and at most two answers that wait
     to be sent, as the known ceiling above has it.
 
+    Note of 2026-12-04, the owner answers of 2026-12-04 on group 1 (the addition of that
+    date under decision 35). Three points:
+    - The sender's refusal of its own frame over 4 MiB, by the note of 2026-12-01 above,
+      takes this form for an `Activated` and a `ConfigUpdated` of `sdk/remotehost`
+      (answer 4): it measures each before the send, and one that would pass 4 MiB is
+      sent with a status whose code is `RESOURCE_EXHAUSTED`, whose reason is `bound` and
+      whose text is cut, as the kernel side answers a callback whose `Result` would pass
+      4 MiB (the note of 2026-12-02 above).
+    - The kernel side reads another refusal of its transport by the text of gRPC, as it
+      reads that of a frame over 4 MiB: the refusal of a frame of the plugin that the
+      decoder cannot read, which ends the session with `protocol` (answer 2; decision
+      10, its note of this date). That reading also rests on a text of grpc-go that is
+      not an API.
+    - A second `Hello` on one connection is refused by `sdk/remotehost` with `protocol`
+      before it is read, so one over a bound of the first row of the table gets
+      `protocol` and not `bound` (answer 10).
+
 ### The identity of the kernel and of an instance
 
 20. **The form of each identity.** Each is an ECDSA key pair on the curve P-256 and one
@@ -938,6 +994,15 @@ list against the code and the texts at `bbfd839` shows these facts:
       listen address, a TCP address with no credential directory, a Unix socket with
       one, a socket directory of another mode or owner, and a credential directory that
       lacks a file. Neither SDK has an option that serves TCP in plaintext.
+
+    Note of 2026-12-04, the owner answers of 2026-12-04 on group 1 (the addition of that
+    date under decision 35, its answer 7): `sdk/remotehost` listens in the two forms of
+    the last bullet on the platforms that the Go build constraint `unix` names. It
+    builds on every other platform on which the Go modules of the SDK build, and there
+    it refuses the Unix socket form at start and listens in the TLS form alone; the
+    check that the directory of the socket is owned by the user of the process is built
+    only on `unix`. A cross-build of the module, for `GOOS=windows` and `GOOS=darwin` at
+    least, runs in its step of CI and in the Makefile.
 24. **The instance's directory is readable through the site user's group.** `aiopsctl`
     writes `remote/instances/<plugin id>/` with mode 0750 and its three files with mode
     0640, under the site user and that user's group. The unit runs the instance with a
@@ -1894,6 +1959,155 @@ list against the code and the texts at `bbfd839` shows these facts:
     `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`. The rule that the set gives `serve()`
     of the Python SDK lands with it in group 4.
+
+    Addition of 2026-12-04, the owner answers of 2026-12-04 on group 1. The last review
+    round of the group 1 line, which carries the owner answers of 2026-12-03 on group 1,
+    left the owner ten points where this ADR is silent or leaves a choice and the code
+    had to choose. On 2026-12-04 the owner answered each of them with the option
+    recommended to the owner. The set is named "the owner answers of 2026-12-04
+    on group 1", and its answers are numbered 1 to 10 in the order of the bullets below.
+    This addition records all ten. Answers 2 and 10 hold as built; answer 3 changes the
+    documentation of the kernel side and no code; answers 1 and 4 to 9 change code of
+    group 1, and answer 7 also the step of CI of `sdk/remotehost` and the Makefile. The
+    owner answers of 2026-12-01 on group 1, the second owner answers of that date, the
+    owner answers of 2026-12-02 on group 1, the second owner answers of that date and
+    the owner answers of 2026-12-03 on group 1 stand as their additions above record
+    them, but for the place where `Peer.ValidID` runs. This addition qualifies two
+    lines: the words of the bullet "A panic of `Peer.ValidID`" of the addition of
+    2026-12-02 by which the validator runs on the goroutine that called `Handshake`
+    (answer 1), and, on a platform that is not `unix`, the line of decision 23 by which
+    `sdk/remotehost` listens in two forms (answer 7). Otherwise it adds rules and
+    readings where decisions 1 to 34 and the additions above are silent or leave a
+    choice, and it changes no line that they write. Notes of this date at decisions 7,
+    10, 19 and 23 point here. Each change of code lands on the group 1 line after a case
+    that fails on its base, before group 1 merges (ADR-063 decisions 1, 29 and 30).
+    - **`runtime.Goexit` in a function of the caller** (answer 1; decision 7, reading 8
+      of the addition of 2026-12-01, the bullet on a panic of a hook of the second owner
+      answers of 2026-12-01 on group 1, and the bullet "A panic of `Peer.ValidID`" of
+      the addition of 2026-12-02). A function that the caller of the kernel side passes
+      it and that calls `runtime.Goexit` takes the form of a panic of that function.
+      - A verdict of the gate or a `Peer.ValidID` that calls `runtime.Goexit` makes the
+        kernel side close the connection and then call `runtime.Goexit` again on the
+        goroutine that called `Handshake`, as it raises a panic of either again there.
+        It is never an admission, and no `Activate` is sent.
+      - A hook, `Peer.Register`, `Peer.Unregister` or `Peer.Callback`, that calls
+        `runtime.Goexit` ends the session with `INTERNAL` and no `Bye`, a refusal that
+        fails the proxy, as its panic does.
+      - `Peer.ValidID` runs inside the handshake bound, as the verdict does: a validator
+        that has not returned when the bound passes is a failed handshake, ended as
+        reading 1 of the addition of 2026-12-01 has it for the handshake bound. Its
+        panic is still raised again on the goroutine that called `Handshake` once the
+        connection is closed, as that bullet of the addition of 2026-12-02 has it.
+
+      Until the change, a verdict that calls `runtime.Goexit` ends its goroutine with
+      neither an error nor a panic, which the kernel side takes as an admission; a
+      `Peer.ValidID` that calls it ends the goroutine that called `Handshake` and leaves
+      the connection open; and a hook that calls it ends the goroutine of the kernel
+      side that runs it, and the session does not end as a refusal. The changes land
+      after their failing cases.
+    - **A frame of the plugin that the kernel side cannot decode** (answer 2; decisions
+      8, 10 and 18). When the decoder of the kernel side's transport cannot read a frame
+      of the plugin, as one with a string that is not valid UTF-8, gRPC refuses it on
+      receipt and ends the stream with `INTERNAL` and the text of its decoder. Such a
+      frame breaks the form of its message. The kernel side reads that refusal by its
+      text, in the way that it reads its transport's refusal of a frame over 4 MiB
+      (decision 19, its note of 2026-12-01), and takes it for a broken rule of the
+      protocol: the session ends with `INVALID_ARGUMENT` and the reason `protocol`, and
+      the proxy fails (decision 18). The transport has ended the stream, so no `Bye` is
+      sent. This holds as built. The reading rests on a text of grpc-go that is not an
+      API, and it is recorded as such: the cases of the kernel side on a frame that does
+      not decode, run on the version that the register pins (ADR-054 decision 28), show
+      a change of that text at a bump.
+    - **The time of `Peer.Register` and `Peer.Unregister`** (answer 3; decision 16,
+      reading 9 of the addition of 2026-12-01, and the bullet on the sends of the reader
+      of the kernel side of the addition of 2026-12-02). The reader of the session runs
+      these two hooks of the caller and reads nothing while one runs, so the `Pong` of
+      the liveness check and the answers that the reader reads or sends wait behind
+      them. The documentation of each states that it must return well within
+      `Timings.Pong`, 5 s, since a `Pong` that waits behind a hook can pass its 5 s, and
+      a missing `Pong` is a lost session (decision 16). The calls of the hooks keep
+      their order: the reader runs them in the order of the frames that they judge. This
+      changes the documentation of `sdk/remote/kernelside` and no code.
+    - **An `Activated` or a `ConfigUpdated` over 4 MiB** (answer 4; decision 19, its
+      notes of 2026-12-01 and 2026-12-02). `sdk/remotehost` measures each `Activated`
+      and `ConfigUpdated` before the send. One that would pass 4 MiB as encoded, which
+      only the text of its status can make it do, is sent with a status whose code is
+      `RESOURCE_EXHAUSTED`, whose reason is `bound` and whose text is cut, so that the
+      frame is inside the bound, as the kernel side answers a callback whose `Result`
+      would pass 4 MiB (the addition of 2026-12-02 above). The kernel side reads such a
+      frame as it reads any `Activated` or `ConfigUpdated` that carries an error
+      (decisions 9 and 16). Until the change, `sdk/remotehost` measures neither before
+      the send. The change lands after its failing case.
+    - **A panic of the code of a plugin in `sdk/remotehost`** (answer 5; decision 10,
+      its row of a panic). `sdk/remotehost` recovers a panic of the plugin's `Apply` and
+      `Decode` and of an adapter's `Provide`, logs the value and the stack, and answers
+      with `INTERNAL` and no reason, the row of decision 10 for a panic, in the
+      `Activated` or the `ConfigUpdated` of the step in which it ran. Until the change,
+      the kernel of the plugin process contains such a panic as an error, which crosses
+      as the plugin's own error, `UNKNOWN` with its text. The change lands after its
+      failing case. A known ceiling, recorded as such: a panic of the plugin's hand-off
+      (decision 31), which the kernel of the plugin process calls and contains as an
+      error, stays `UNKNOWN`, since that code is inside the kernel, which does not
+      change (ADR-063 decision 3).
+    - **An `Activate` whose id another live session holds** (answer 6; decisions 5, 9
+      and 12, and reading 3 of the addition of 2026-12-01). `sdk/remotehost` refuses
+      with `protocol` an `Activate` whose activation id is that of an activation that
+      another live session of the process holds: it answers with an `Activated` whose
+      status is `INVALID_ARGUMENT` with the reason `protocol`, as reading 3 of that
+      addition answers an `Activate` out of order, and mounts no fiber for it. The live
+      session and its activation stay as they are. Until the change, the activation of
+      the later `Activate` takes the place of the live one in the table by which
+      `sdk/remotehost` routes the calls of the kernel (decision 9). The change lands
+      after its failing case.
+    - **The platforms of `sdk/remotehost`** (answer 7; decision 23). `sdk/remotehost`
+      builds on every platform on which the Go modules of the SDK build. `Serve` makes
+      one check of an owner at start: that the directory of the Unix socket is owned by
+      the user of the process (decision 23). That check, which the answer names the
+      owner check of the credential directory, is built only on the platforms that the
+      Go build constraint `unix` names. On any other platform `Serve` refuses the Unix
+      socket form at start, naming what is wrong, as decision 23 refuses every
+      combination that is not a form, and it listens in the TLS form alone. A
+      cross-build of the module, for `GOOS=windows` and `GOOS=darwin` at least, joins
+      the step of CI of its directory and the Makefile. Until the change, the module
+      reads the owner through `syscall.Stat_t`, which `GOOS=windows` does not have, so
+      it does not build there. The change lands after its failing case.
+    - **What `remote.StatusOf` gives an error that wraps a `*remote.Error`** (answer 8;
+      decision 10). `remote.StatusOf` gives the status with which an error crosses the
+      boundary: the kernel side reads with it the error of a hook of its caller, and
+      `sdk/remotehost` the error of a call that it serves. An error that wraps a
+      `*remote.Error`, a status that a side read, crosses with the code and the reason
+      of that `*remote.Error` and with the message `err.Error()`, the text of the whole
+      error, as decision 10 has the text of an error cross. A `*remote.Error` that is
+      the error itself keeps its own message. Until the change, an error that wraps one
+      crosses with the message of the `*remote.Error`, and the text that the wrapping
+      adds is lost. The change lands after its failing case.
+    - **The numbers of the fields of a definition, compared by number** (answer 9; the
+      bullet on Q29 (a) of the addition of 2026-12-01). The adapter generator compares
+      the fields of each message of a definition's proto with the Go signature by their
+      numbers and not by the order in which the proto declares them: it sorts the fields
+      by number, and then requires the names that the Go signature gives, in its order,
+      and the numbers 1 to n. The rule of that bullet stands, and the order of
+      declaration plays no part in it. Until the change, the generator compares in the
+      order of declaration, so it refuses a proto that declares a field before one with
+      a lower number, though the numbers are those of the rule. The change lands after
+      its failing case.
+    - **A second `Hello` on one connection** (answer 10; decisions 2, 5, 10 and 19).
+      `sdk/remotehost` refuses a second `Hello` on one connection with `protocol` before
+      it reads it, so a second `Hello` over a bound of decision 19 gets `protocol` and
+      not `bound`, and a `Hello` after one that was refused is a second `Hello`. The
+      order that it breaks, one `Hello` exchange on one connection (decision 2), needs
+      nothing of its content. This refusal, which the last repair of the group 1 line
+      built, is the reading, and it holds as built.
+
+    Made with this addition: the status of this ADR, and notes of this date at decisions
+    7, 10, 19 and 23. No line of `00` changes. Left, on the group 1 line on the branch
+    `s2b/integration`: the code of answers 1 and 4 to 9, in the kernel side,
+    `sdk/remotehost`, the root package of `sdk/remote` and the adapter generator, each
+    after its failing case; the documentation of `Peer.Register` and `Peer.Unregister`
+    (answer 3); the cross-build of `sdk/remotehost` in CI and in the Makefile (answer
+    7); and the record of the set, the known ceiling of answer 5 among it, in the
+    working record `docs/design/s2b-report.md` and in the package documentation of
+    `sdk/remote/kernelside` and `sdk/remotehost`.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
