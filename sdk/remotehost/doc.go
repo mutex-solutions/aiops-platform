@@ -67,4 +67,19 @@
 // plugin does not serve, of a method that the service of a definition does not have or of
 // a service that is not registered, is answered UNIMPLEMENTED with the reason unknown, and
 // the activation and the session stay (decisions 8 and 10).
+//
+// The owner answers of 2026-12-04 on group 1, a seventh dated addition under ADR-041
+// decision 35, give the host these rules. An Activated or a ConfigUpdated that would pass
+// 4 MiB with the id it is sent with, which only the text of its status can make it do, is
+// sent with RESOURCE_EXHAUSTED, the reason bound and its text cut (decision 19). A panic of
+// the plugin's Apply or Decode, or of an adapter's Provide, is recovered, its value and its
+// stack go to the log, and the Activated or the ConfigUpdated of its step carries INTERNAL
+// with no reason (decision 10). A known ceiling: a panic of the plugin's hand-off, which
+// the kernel of the process calls and contains as an error, crosses as UNKNOWN, since that
+// code is inside the kernel. An Activate whose id an activation of another session holds
+// is refused protocol, and that activation stays. The host builds on every platform on
+// which the Go modules of the SDK build, and serves the Unix socket form of decision 23
+// only on the platforms that the build constraint unix names. A second Hello on a
+// connection is refused protocol before it is read, as built. An error that wraps a status
+// that a side read crosses with the text of the whole error (remote.StatusOf).
 package remotehost

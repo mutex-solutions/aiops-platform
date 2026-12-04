@@ -107,7 +107,8 @@ func (h *host) helloService() *grpc.ServiceDesc {
 // hello is the handler of the call of the handshake. One connection carries one Hello
 // exchange, so a Hello on a connection that had one, accepted or refused, is refused
 // protocol before it is read, with the peer in the log, and changes nothing of the first
-// (ADR-041 decisions 2, 5 and 10). It decodes the request as emptypb.Empty, whose unknown
+// (ADR-041 decisions 2, 5 and 10), the reading that the owner answers of 2026-12-04 on
+// group 1 hold as built. It decodes the request as emptypb.Empty, whose unknown
 // fields keep the bytes as the kernel sent them, so that Hello measures the bounds of
 // decision 19 on what was received, and calls Hello through the interceptor of the host.
 // Bytes that parse as no message are refused protocol, as Hello refuses bytes that do not
