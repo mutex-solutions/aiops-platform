@@ -1,11 +1,16 @@
 package kernelside
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -20,6 +25,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	_ "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
@@ -28,6 +34,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1468,6 +1475,127 @@ func TestValidIDPanic(t *testing.T) {
 	if want := "raised: the validator panicked; ended: true; closed: true"; err != nil || !strings.Contains(string(out), want) {
 		t.Errorf("a validator that panics: %v, want %q in\n%s", err, want, out)
 	}
+}
+
+// The receiver of the kernel side's transport refuses on receipt, before it decodes the
+// message, a Hello or a frame of the plugin whose form it does not take: a compressed flag
+// with the empty or the identity encoding, an encoding whose decompressor is not installed,
+// a payload format that gRPC does not know, a decompression that fails and decompressed
+// data that cannot be read. gRPC ends the call with INTERNAL and a text of its own for each,
+// and the kernel side reads each as a message that does not decode: the handshake and the
+// session end with protocol, the connection closes, and the log names the peer and the
+// rule and nothing of the content (the second owner answers of 2026-12-04, answer 3, under
+// ADR-041 decision 35; decisions 8, 10 and 18). The plugin speaks HTTP/2 with no library of
+// gRPC, as a plugin not written in Go may, so that it sets the flag and the encoding of
+// each message itself. The gzip of gRPC is registered in this binary, as any package of the
+// kernel process may register it, so that a decompression can fail.
+func TestFormsThatTheTransportRefuses(t *testing.T) {
+	marks := expectfail.Set{
+		"a Hello: a compressed flag with the empty encoding":       "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
+		"a Hello: a compressed flag with the identity encoding":    "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
+		"a Hello: an encoding whose decompressor is not installed": "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
+		"a Hello: a payload format that gRPC does not know":        "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
+		"a Hello: a decompression that fails":                      "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
+		"a Hello: decompressed data that cannot be read":           "the Hello ends the handshake with INTERNAL and gRPC's text and no reason",
+		"a frame: a compressed flag with the empty encoding":       "the frame ends the session as lost with gRPC's status as its text",
+		"a frame: a compressed flag with the identity encoding":    "the frame ends the session as lost with gRPC's status as its text",
+		"a frame: an encoding whose decompressor is not installed": "the frame ends the session as lost with gRPC's status as its text",
+		"a frame: a payload format that gRPC does not know":        "the frame ends the session as lost with gRPC's status as its text",
+		"a frame: a decompression that fails":                      "the frame ends the session as lost with gRPC's status as its text",
+		"a frame: decompressed data that cannot be read":           "the frame ends the session as lost with gRPC's status as its text",
+	}
+	hello, _ := proto.Marshal(answer())
+	identified, _ := proto.Marshal(&remotev0.PluginFrame{Id: 1, Re: 1, Message: &remotev0.PluginFrame_Identify{Identify: identify()}})
+	for _, where := range []struct {
+		what string
+		body []byte
+	}{{"a Hello", hello}, {"a frame", identified}} {
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		w.Write(where.body)
+		w.Close()
+		for _, form := range []struct {
+			name, encoding string
+			frame          []byte
+		}{
+			{"a compressed flag with the empty encoding", "", grpcFrame(1, where.body)},
+			{"a compressed flag with the identity encoding", "identity", grpcFrame(1, where.body)},
+			{"an encoding whose decompressor is not installed", "x-none", grpcFrame(1, where.body)},
+			{"a payload format that gRPC does not know", "", grpcFrame(2, where.body)},
+			{"a decompression that fails", "gzip", grpcFrame(1, where.body)},
+			{"decompressed data that cannot be read", "gzip", grpcFrame(1, gz.Bytes()[:gz.Len()-8])},
+		} {
+			name := where.what + ": " + form.name
+			t.Run(name, func(t *testing.T) {
+				hello, session := httpMessage{"", grpcFrame(0, hello)}, httpMessage{form.encoding, form.frame}
+				if where.what == "a Hello" {
+					hello = session
+				}
+				log, l := newLog()
+				c := overHTTP2(t, hello, session)
+				err := c.Handshake(timeout(t, 5*time.Second), row(log))
+				marks.Run(t, name, func(t testing.TB) {
+					if !isStatus(err, codes.InvalidArgument, remote.ReasonProtocol) || !isStatus(c.Err(), codes.InvalidArgument, remote.ReasonProtocol) || !closed(c) {
+						t.Errorf("%s: %v, the session %v, the connection closed: %v; want protocol for both and closed", name, err, c.Err(), closed(c))
+					}
+					if s := l.String(); !strings.Contains(s, "acme/echo") || !strings.Contains(s, where.what+" that does not decode") || strings.Contains(s, "echoers") {
+						t.Errorf("the log of %s, want the peer and the rule and nothing of the content:\n%s", name, s)
+					}
+				})
+			})
+		}
+	}
+}
+
+// grpcFrame is a message of gRPC as the wire carries it: its payload format, the length of
+// payload in four bytes, big-endian, and payload.
+func grpcFrame(format byte, payload []byte) []byte {
+	return append(binary.BigEndian.AppendUint32([]byte{format}, uint32(len(payload))), payload...)
+}
+
+// httpMessage is the answer of the plugin of overHTTP2 to a call: the encoding that its
+// headers name, none when it is empty, and the bytes of its body.
+type httpMessage struct {
+	encoding string
+	body     []byte
+}
+
+// overHTTP2 serves a plugin that answers the Hello call with hello, and then the status
+// OK, and the session with session, which it then holds open until the kernel ends it, over
+// HTTP/2 in plaintext with no library of gRPC, and returns the kernel side over a
+// connection to it.
+func overHTTP2(t testing.TB, hello, session httpMessage) *Conn {
+	t.Helper()
+	lis := bufconn.Listen(1 << 20)
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	srv := &http.Server{Protocols: &protocols, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m, call := session, r.URL.Path == handshake.Handshake_Hello_FullMethodName
+		if call {
+			m = hello
+			io.Copy(io.Discard, r.Body)
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Trailer", "Grpc-Status")
+		if m.encoding != "" {
+			w.Header().Set("Grpc-Encoding", m.encoding)
+		}
+		w.Write(m.body)
+		http.NewResponseController(w).Flush()
+		if !call {
+			<-r.Context().Done()
+		}
+		w.Header().Set("Grpc-Status", "0")
+	})}
+	go srv.Serve(lis)
+	cc, err := grpc.NewClient("passthrough:///plugin", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Over(cc, Timings{})
+	t.Cleanup(func() { c.Close(); srv.Close() })
+	return c
 }
 
 // A verdict of the gate or a Peer.ValidID that calls runtime.Goexit takes the form of a
