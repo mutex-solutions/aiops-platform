@@ -247,13 +247,12 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	raw := new(emptypb.Empty)
 	if err := c.cc.Invoke(ctx, handshake.Handshake_Hello_FullMethodName, mine, raw, grpc.Trailer(&trailer), grpc.Peer(&at), grpc.MaxCallRecvMsgSize(remote.HelloBytes)); err != nil {
 		// The transport of the kernel reads the answer before any code does: its receive
-		// limit refuses, unread, a Hello over 4,096 bytes as encoded (decision 19), and its
-		// decoder a Hello that it cannot read as a message, which breaks the form of a Hello
-		// (decision 10). A plugin that sends either text in a status of its own only fails
-		// its own proxy, as overrun has it.
+		// limit refuses, unread, a Hello over 4,096 bytes as encoded or once decompressed
+		// (decision 19), and its decoder a Hello that it cannot read as a message, which
+		// breaks the form of a Hello (decision 10). A plugin that sends either text in a
+		// status of its own only fails its own proxy, as overrun has it.
 		s := status.Convert(err)
-		var size, limit int
-		if n, _ := fmt.Sscanf(s.Message(), "grpc: received message larger than max (%d vs. %d)", &size, &limit); n == 2 && limit == remote.HelloBytes && s.Code() == codes.ResourceExhausted {
+		if size, ok := overrun(s, remote.HelloBytes); ok {
 			return nil, c.refuseHello("4096 bytes", size)
 		}
 		if undecodable(s) {
@@ -467,7 +466,7 @@ func statusErr(err error, trailer metadata.MD) error {
 	st := remote.Status{Code: s.Code(), Message: s.Message()}
 	if r := trailer.Get(remote.MetadataReason); len(r) > 0 && known(r[0]) {
 		st.Reason = r[0]
-	} else if overrun(s) {
+	} else if _, ok := overrun(s, remote.MessageBytes); ok {
 		st.Reason = remote.ReasonBound
 	}
 	return st.Err()
@@ -497,16 +496,24 @@ func refused(s *status.Status, trailer metadata.MD, framed bool) error {
 	return err
 }
 
-// overrun says whether s is the refusal of a frame over remote.MessageBytes by a size
-// limit of the transport, in the form in which gRPC writes it: the send limit of the
-// kernel side, or the receive limit of either side. A receive limit refuses the frame
-// before any code reads it, and gRPC writes that status itself, so sdk/remotehost cannot
-// add the reason bound to it. A peer that sends the same text only fails its own proxy,
-// as a bound does.
-func overrun(s *status.Status) bool {
-	m := s.Message()
-	return s.Code() == codes.ResourceExhausted && strings.HasSuffix(m, fmt.Sprintf(" vs. %d)", remote.MessageBytes)) &&
-		(strings.HasPrefix(m, "grpc: received message larger than max (") || strings.HasPrefix(m, "trying to send message larger than max ("))
+// overrun says whether s is the refusal of a message over limit by a size limit of the
+// transport, in a text of grpc-go v1.82.1, and returns its size: the send limit of the
+// kernel side, or the receive limit of either side, as encoded or once decompressed, where
+// a registered compressor reads one byte past the limit and names no size. A receive limit
+// refuses the message before any code reads it, and gRPC writes that status itself, so
+// sdk/remotehost cannot add the reason bound to it. A peer that sends the same text only
+// fails its own proxy, as a bound does. The texts are no API of grpc-go: the cases of
+// each, run at the version that the register pins, show a change at a bump.
+func overrun(s *status.Status, limit int) (size int, ok bool) {
+	var l int
+	for _, f := range []string{"grpc: received message larger than max (%d vs. %d)", "trying to send message larger than max (%d vs. %d)",
+		"grpc: message after decompression larger than max (%d vs. %d)"} {
+		if n, err := fmt.Sscanf(s.Message(), f, &size, &l); n == 2 && err == nil {
+			return size, l == limit && s.Code() == codes.ResourceExhausted
+		}
+	}
+	n, err := fmt.Sscanf(s.Message(), "grpc: received message after decompression larger than max %d", &l)
+	return limit + 1, n == 1 && err == nil && l == limit && s.Code() == codes.ResourceExhausted
 }
 
 // undecodable says whether s ends a call whose answer the kernel's transport refused on
@@ -555,18 +562,11 @@ func (c *Conn) Done() <-chan struct{} { return c.done }
 //     for UNKNOWN and INTERNAL; DEADLINE_EXCEEDED, which matches context.DeadlineExceeded,
 //     for no Activated within the deadline; or CANCELLED, which matches context.Canceled,
 //     for a context that the caller cancelled.
-func (c *Conn) Err() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.err
-}
+func (c *Conn) Err() error { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
 
 // Close ends the session with no Bye and closes the connection. It may be called from any
 // goroutine, while Handshake runs too.
-func (c *Conn) Close() error {
-	c.stop(ErrClosed, nil, time.Time{})
-	return nil
-}
+func (c *Conn) Close() error { c.stop(ErrClosed, nil, time.Time{}); return nil }
 
 // stop is end for a caller of the kernel side, which returns once the connection is
 // closed, also where the session already ends.
