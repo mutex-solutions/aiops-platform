@@ -85,9 +85,7 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 }
 
 // checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
-var checkFails = expectfail.Set{
-	"plugins/remote": "the proxy plugin is a stand-in with no bundle of its own until its T3 of answer G2-Q13",
-}
+var checkFails = expectfail.Set{}
 
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
 // built in the repository, on a home that trusts it with a throwaway key, runs plugin
@@ -206,9 +204,7 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 }
 
 // bootFails marks the plugins whose T3 boot fails on this commit (ADR-063 decision 29).
-var bootFails = expectfail.Set{
-	"plugins/remote": "the T3 of the proxy plugin is the proxy row of a locked remote test plugin (answer G2-Q13), which comes with the proxy",
-}
+var bootFails = expectfail.Set{}
 
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
 // T3): the test binary, which links every plugin of plugins/ and examples/, boots on a
@@ -217,7 +213,10 @@ var bootFails = expectfail.Set{
 // aiopsctl boots the cli profile, and aiopsctl help exits 0 and lists every command of
 // each command row, which needs every row of aiops-cli ACTIVE, the cli row and the
 // operations row among them (ADR-061 decision 31). Every plugin under plugins/ and
-// examples/ is a row of one of the two.
+// examples/ is a row of one of the two. The proxy plugin, which has no row of its own,
+// is the proxy row of a locked remote test plugin that the harness installs into the
+// throwaway home, with its instance started as the test's own process (ADR-063 decision
+// 31, its note of 2026-12-05).
 func TestBootOfEachPluginsRow(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -225,7 +224,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	repo := abs(t, filepath.Join("..", ".."))
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
-		"plugins/sidecars-static": "sidecars-static", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
+		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
 		"examples/stamper": "stamper", "examples/caller": "caller"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
@@ -234,9 +233,17 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			bootFails.Run(t, dir, func(t testing.TB) { t.Errorf("%s has no row in either T3 boot of this case", dir) })
 		}
 	}
-	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Install: func(home string) error {
+	enable := filepath.Join(t.TempDir(), "enable.yml")
+	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
+		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
+		if err := harness.Remote(t, home, "t3", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 5}}`); err != nil {
+			return err
+		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3]\n",
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +

@@ -3,7 +3,6 @@
 package vet
 
 import (
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"go/build"
 	"os"
 	"path/filepath"
@@ -121,35 +120,33 @@ func TestModuleOfAPluginOfThisRepository(t *testing.T) {
 // package of sdk/remote, v0, handshake, kernelside and the generated adapters, tests
 // included, and never sdk/remotehost; another plugin imports neither module.
 func TestModuleOfTheProxyPlugin(t *testing.T) {
-	expectfail.Run(t, "step 3 of plugin check refuses the module sdk/remote in the proxy plugin", func(t testing.TB) {
-		root := t.TempDir()
-		imports := func(pkg string, paths ...string) string {
-			s := "package " + pkg + "\n\nimport (\n"
-			for _, p := range paths {
-				s += "\t_ \"" + sdk + "/" + p + "\"\n"
-			}
-			return s + ")\n"
+	root := t.TempDir()
+	imports := func(pkg string, paths ...string) string {
+		s := "package " + pkg + "\n\nimport (\n"
+		for _, p := range paths {
+			s += "\t_ \"" + sdk + "/" + p + "\"\n"
 		}
-		put(t, root, map[string]string{
-			"go.mod":                         "module " + sdk + "\n\ngo 1.26.0\n",
-			"plugins/remote/plugin.yaml":     "id: aiops/remote\n",
-			"plugins/remote/plugin.go":       imports("remote", "sdk/remote", "sdk/remote/kernelside", "sdk/remote/def/echoers/v0"),
-			"plugins/remote/internal/p/p.go": imports("p", "sdk/remote/v0", "sdk/remote/handshake"),
-			"plugins/remote/plugin_test.go":  imports("remote_test", "sdk/remotehost"),
-			"plugins/other/plugin.yaml":      "id: aiops/other\n",
-			"plugins/other/plugin.go":        imports("other", "sdk/remote"),
-		})
-		for dir, want := range map[string]string{"remote": "plugin_test.go:4: imports " + sdk + "/sdk/remotehost: a plugin imports",
-			"other": "plugin.go:4: imports " + sdk + "/sdk/remote: a plugin imports"} {
-			got, err := Module(filepath.Join(root, "plugins", dir), Std{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(got) != 1 || !strings.HasPrefix(got[0].String(), want) {
-				t.Errorf("plugins/%s: findings %v, want %q alone", dir, got, want)
-			}
-		}
+		return s + ")\n"
+	}
+	put(t, root, map[string]string{
+		"go.mod":                         "module " + sdk + "\n\ngo 1.26.0\n",
+		"plugins/remote/plugin.yaml":     "id: aiops/remote\n",
+		"plugins/remote/plugin.go":       imports("remote", "sdk/remote", "sdk/remote/kernelside", "sdk/remote/def/echoers/v0"),
+		"plugins/remote/internal/p/p.go": imports("p", "sdk/remote/v0", "sdk/remote/handshake"),
+		"plugins/remote/plugin_test.go":  imports("remote_test", "sdk/remotehost"),
+		"plugins/other/plugin.yaml":      "id: aiops/other\n",
+		"plugins/other/plugin.go":        imports("other", "sdk/remote"),
 	})
+	for dir, want := range map[string]string{"remote": "plugin_test.go:4: imports " + sdk + "/sdk/remotehost: a plugin imports",
+		"other": "plugin.go:4: imports " + sdk + "/sdk/remote: a plugin imports"} {
+		got, err := Module(filepath.Join(root, "plugins", dir), Std{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || !strings.HasPrefix(got[0].String(), want) {
+			t.Errorf("plugins/%s: findings %v, want %q alone", dir, got, want)
+		}
+	}
 }
 
 // A plugin at its module root, as plugin new writes it, with every import the rules

@@ -82,7 +82,10 @@ func moduleImport(root, mod, dir string, test bool, imp string) []string {
 	switch {
 	case own: // the plugin's own packages, in this repository too
 	case hasPath(imp, modPath):
-		other = !(isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || test && isTestkit(imp))
+		// The proxy plugin of this repository imports the module sdk/remote, tests
+		// included, and never sdk/remotehost, as U2 has it (ADR-054 decision 57).
+		proxy := mod == modPath && dir == filepath.Join(root, "plugins", "remote") && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		other = !(isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || test && isTestkit(imp) || proxy)
 	case hasPath(imp, mod):
 		_, err := os.Stat(filepath.Join(pkg, "plugin.yaml"))
 		other = err == nil

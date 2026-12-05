@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
@@ -70,7 +71,10 @@ func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 // for every plugin, the states of the kernel's fibers must be those of the mounted rows,
 // one fiber per row, so a fiber with no mounted row, of a row the loader removed or
 // forgot, is a problem too. The launcher's own fibers, the loader and boot's audit,
-// run no row and are left out.
+// run no row and are left out, and so is a fiber whose plugin holds a space or two
+// slashes, which no plugin id and no row of the core does: a child that the fiber of a
+// row mounted, as the proxy of a remote row mounts one for each registration of its
+// instance, an effect of that fiber that is unwound with it.
 func TreeProblems(s State, fibers []Fiber) []string {
 	rows, live := map[string][]string{}, map[string][]string{}
 	for _, r := range s.Rows {
@@ -79,7 +83,7 @@ func TreeProblems(s State, fibers []Fiber) []string {
 		}
 	}
 	for _, f := range fibers {
-		if f.Plugin != "aiops/loader" && f.Plugin != "aiops/boot-audit" {
+		if f.Plugin != "aiops/loader" && f.Plugin != "aiops/boot-audit" && strings.Count(f.Plugin, "/") < 2 && !strings.Contains(f.Plugin, " ") {
 			live[f.Plugin] = append(live[f.Plugin], f.State)
 			if _, ok := rows[f.Plugin]; !ok {
 				rows[f.Plugin] = nil // a plugin with no row mounted has no fiber

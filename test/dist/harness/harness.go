@@ -7,6 +7,9 @@
 // file of test-submit, and stops and reaps it. It is test code: no shipped
 // distribution links it.
 //
+// Remote installs a remote test plugin into a fresh home and starts its instance as the
+// test's own process (ADR-063 decision 31, its note of 2026-12-05).
+//
 // Nothing here sleeps to synchronise. A wait is a bounded poll of those files, and it
 // ends at once when the process exits, because what a dead process wrote cannot
 // change.
@@ -16,8 +19,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +33,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/internal/proc"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
@@ -83,11 +87,119 @@ func Binary(t testing.TB) string {
 	return buildBin
 }
 
-// Remote installs the remote test plugin of test/remotewire/cmd/<name> into home for
-// profile and starts its instance as the test's own process (ADR-063 decision 31, its
-// note of 2026-12-05). The stand-in installs nothing.
+// remotes are the mains of remote test plugins that Remote built, by name.
+var remotes = struct {
+	sync.Mutex
+	bins map[string]string
+}{bins: map[string]string{}}
+
+// remoteBinary builds the main of the remote test plugin test/remotewire/cmd/<name> once
+// per test process, beside the test binary, and returns its path.
+func remoteBinary(tb testing.TB, name string) string {
+	tb.Helper()
+	Binary(tb)
+	remotes.Lock()
+	defer remotes.Unlock()
+	if p, ok := remotes.bins[name]; ok {
+		return p
+	}
+	p := filepath.Join(buildDir, "remote-"+name)
+	cmd := exec.Command("go", slices.Concat([]string{"build"}, plugingen.BuildFlags, []string{"-o", p, "."})...)
+	cmd.Dir = filepath.Join(filepath.Dir(distDir()), "remotewire", "cmd", name)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		tb.Fatalf("go build of the remote test plugin %s: %v\n%s", name, err, out)
+	}
+	remotes.bins[name] = p
+	return p
+}
+
+// Remote installs the remote test plugin of test/remotewire/cmd/<name> into home, a
+// fresh home that trusts Signed, for profile, and starts its instance (ADR-063 decision
+// 31, its note of 2026-12-05): its plugin.yaml, which the built main prints when it is
+// given the argument manifest, with bundle, through trusted.InstallRemote; the pairs of
+// its id, which the one function of ADR-041 decision 27 makes; and the line of the
+// endpoint table that sidecars-static reads, at which the main runs as the test's own
+// process in the TLS form, on a port of the loopback. The process ends with tb, which
+// logs its output when it fails. Call it from Options.Install.
 func Remote(tb testing.TB, home, profile, name string, bundle []byte, definitions string) error {
-	return errors.New("harness: the install of a remote test plugin is not built")
+	tb.Helper()
+	bin := remoteBinary(tb, name)
+	manifest, err := exec.Command(bin, "manifest").Output()
+	if err != nil {
+		return fmt.Errorf("the plugin.yaml of %s: %w", name, err)
+	}
+	m := struct{ ID string }{}
+	if err := yamlID(manifest, &m.ID); err != nil {
+		return err
+	}
+	if err := trusted.InstallRemote(home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
+		return err
+	}
+	if err := operations.Pair(context.Background(), home, m.ID); err != nil {
+		return err
+	}
+	for try := 0; try < 3; try++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		addr := l.Addr().String()
+		l.Close()
+		if startRemote(tb, bin, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
+			table := fmt.Sprintf(`{"tableVersion": 1, "endpoints": [{"name": %q, "address": %q, "attempt": "%032x"}]}`, m.ID, addr, 1)
+			return os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(table), 0o600)
+		}
+	}
+	return fmt.Errorf("the instance of %s does not listen", m.ID)
+}
+
+// yamlID reads the top-level line id of a plugin.yaml.
+func yamlID(manifest []byte, id *string) error {
+	for _, line := range bytes.Split(manifest, []byte("\n")) {
+		if v, ok := bytes.CutPrefix(line, []byte("id: ")); ok {
+			*id = string(bytes.TrimSpace(v))
+			return nil
+		}
+	}
+	return fmt.Errorf("the plugin.yaml has no id:\n%s", manifest)
+}
+
+// startRemote starts the main bin with the instance's directory creds on addr, and
+// reports whether it listens within 20 s; one that ends first, as when another process
+// took the port, does not.
+func startRemote(tb testing.TB, bin, creds, addr string) bool {
+	out := &syncBuf{}
+	cmd := proc.Command(context.Background(), bin)
+	cmd.Env = append(os.Environ(), "AIOPS_REMOTE_LISTEN="+addr, "AIOPS_REMOTE_CREDENTIALS="+creds)
+	cmd.Stdout, cmd.Stderr = out, out
+	child, err := proc.Start(cmd)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-child.Done():
+		case <-time.After(10 * time.Second):
+			child.Kill()
+		}
+		if tb.Failed() {
+			tb.Logf("the output of the remote instance at %s:\n%s", addr, out)
+		}
+	})
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(PollInterval) {
+		select {
+		case <-child.Done():
+			return false
+		default:
+		}
+		if c, err := net.Dial("tcp", addr); err == nil {
+			c.Close()
+			return true
+		}
+	}
+	child.Kill()
+	return false
 }
 
 // Cleanup removes the built binary.

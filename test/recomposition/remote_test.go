@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/examples/caller"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 )
 
@@ -78,31 +77,25 @@ func (w *world) reply(msg string) string {
 // a later call through the dispatcher returns the new note, and the reply still counts
 // one Apply.
 func TestAVolatileChangeOfARemoteRowCommitsInPlace(t *testing.T) {
-	if testing.Short() { // the mark runs the test again in a process of its own, with no -short
-		t.Log(harness.SkipMessage)
-		t.Skip(harness.SkipMessage)
+	w := bootRemote(t)
+	if s, ok := w.p.Until(budget, func(s harness.Snapshot) bool { return s.RowState("echo:e1") == "ACTIVE" }); !ok {
+		t.Fatalf("the remote row is not ACTIVE: %+v", s.State.Rows)
 	}
-	expectfail.Test(t, "the harness installs no remote test plugin until its install is built", func(t *testing.T) {
-		w := bootRemote(t)
-		if s, ok := w.p.Until(budget, func(s harness.Snapshot) bool { return s.RowState("echo:e1") == "ACTIVE" }); !ok {
-			t.Fatalf("the remote row is not ACTIVE: %+v", s.State.Rows)
+	if got := w.reply("x"); got != "a t 1 x" {
+		t.Fatalf("the reply before the generation: %q, want %q", got, "a t 1 x")
+	}
+	s := w.verdictOf(w.submitBody(liveBase+"- {id: echo:e1, config: {note: b, tag: t}}\n", ""))
+	if op := s.State.Reload; op.Status != "passed" || !contains(op.Applied["committed"], "echo:e1") {
+		t.Fatalf("the generation should pass and commit echo:e1 in place: %+v", op)
+	}
+	for i := 0; ; i++ {
+		got := w.reply(fmt.Sprint("y", i))
+		if strings.HasPrefix(got, "b t 1 ") {
+			break
 		}
-		if got := w.reply("x"); got != "a t 1 x" {
-			t.Fatalf("the reply before the generation: %q, want %q", got, "a t 1 x")
+		if !strings.HasPrefix(got, "a t 1 ") || i == 100 {
+			t.Fatalf("the reply after the commit: %q, want the new note and one Apply", got)
 		}
-		s := w.verdictOf(w.submitBody(liveBase+"- {id: echo:e1, config: {note: b, tag: t}}\n", ""))
-		if op := s.State.Reload; op.Status != "passed" || !contains(op.Applied["committed"], "echo:e1") {
-			t.Fatalf("the generation should pass and commit echo:e1 in place: %+v", op)
-		}
-		for i := 0; ; i++ {
-			got := w.reply(fmt.Sprint("y", i))
-			if strings.HasPrefix(got, "b t 1 ") {
-				break
-			}
-			if !strings.HasPrefix(got, "a t 1 ") || i == 100 {
-				t.Fatalf("the reply after the commit: %q, want the new note and one Apply", got)
-			}
-		}
-		w.stop()
-	})
+	}
+	w.stop()
 }
