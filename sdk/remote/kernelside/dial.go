@@ -46,9 +46,10 @@ type Files struct {
 // kernel only by the first bytes that the instance sends after the handshake. Handshake
 // then runs on the Conn, within the same handshake bound of t, which runs from this call
 // (decision 16). It reads the pin and the kernel's pair at each call and keeps neither
-// across calls, so files replaced between two dials are used at the second (decision
-// 26), and it logs to slog.Default the plugin id and the fingerprint of the instance's
-// certificate, once for the connection, and nothing of a key (decisions 21 and 23).
+// across calls, so files replaced between two dials are used at the second, and the
+// session of the Conn reads the pin again at each liveness check (decision 26). It logs
+// to slog.Default the plugin id and the fingerprint of the instance's certificate, once
+// for the connection, and nothing of a key (decisions 21 and 23).
 //
 // Its errors, with no byte sent where the dial fails before it connects:
 //   - an endpoint of any other form than a host and a port, a Unix socket, a target of
@@ -108,8 +109,27 @@ func Dial(ctx context.Context, endpoint string, files Files, t Timings) (*Conn, 
 	}
 	slog.Default().Info("kernelside: the identity of a plugin", "plugin", files.Plugin, "fingerprint", fingerprint(pin.Raw))
 	c := Over(cc, t)
-	c.start = start
+	c.start, c.files, c.pin = start, files, pin.Raw
 	return c, nil
+}
+
+// revoked reads the pin of a connection of Dial again, at a liveness check, and returns
+// the status of the Bye that ends its session where the pin is absent, or is not the
+// certificate that the session was opened with (decision 26). A connection of Over has no
+// pin.
+func (c *Conn) revoked() (remote.Status, bool) {
+	if c.pin == nil {
+		return remote.Status{}, false
+	}
+	pin, err := readPin(c.files)
+	if err == nil && bytes.Equal(pin.Raw, c.pin) {
+		return remote.Status{}, false
+	}
+	msg := "the pin of " + c.files.Plugin + " is not the certificate that the session was opened with"
+	if remote.StatusOf(err).Reason == remote.ReasonRevoked {
+		msg = "the pin of " + c.files.Plugin + " is absent"
+	}
+	return remote.Status{Code: codes.Unauthenticated, Reason: remote.ReasonRevoked, Message: msg}, true
 }
 
 // hostPort holds endpoint to the one form of the TLS dial, a host and a port (decision

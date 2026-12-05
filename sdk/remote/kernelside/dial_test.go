@@ -36,7 +36,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -565,10 +564,6 @@ func TestDialRemotehost(t *testing.T) {
 // pin, and its liveness check is that of decision 16 alone, which the case "the liveness
 // check" of TestSession holds.
 func TestRevokedAtTheLivenessCheck(t *testing.T) {
-	marks := expectfail.Set{
-		"the pin deleted":  "the liveness check does not read the pin",
-		"the pin replaced": "the liveness check does not read the pin",
-	}
 	ids := newIdentities(t)
 	other := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, nil)
 	for _, tc := range []struct {
@@ -619,20 +614,18 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 				t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
 			}
 			tc.change(t, files)
-			marks.Run(t, tc.name, func(t testing.TB) {
-				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
-					t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
+			if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
+				t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
+			}
+			var bye *remotev0.Bye
+			for _, f := range all(frames) {
+				if b := f.GetBye(); b != nil {
+					bye = b
 				}
-				var bye *remotev0.Bye
-				for _, f := range all(frames) {
-					if b := f.GetBye(); b != nil {
-						bye = b
-					}
-				}
-				if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
-					t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
-				}
-			})
+			}
+			if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
+				t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
+			}
 		})
 	}
 }

@@ -2,10 +2,15 @@
 
 // Package kernelside is the kernel side of the remote protocol (ADR-063 decision 9), in
 // the directory that the addition of 2026-11-30 under ADR-041 decision 35 names. Its seam,
-// Over, and the TLS dial of group 2, Dial, take its construction data, Timings. Where
-// decisions 1 to 34 are silent or leave a choice, it follows the readings of the protocol
-// and the rule on effect ids of the addition of 2026-12-01 under decision 35, and the
-// second owner answers of 2026-12-01 on group 1, a later addition under that decision: a
+// Over, and its TLS dial, Dial, take its construction data, Timings. Dial takes also the
+// Files of the owner answers of 2026-12-05 on group 2, a later addition under decision
+// 35: the plugin id and the paths of the kernel's pair and of the pin, which it reads at
+// each dial; and a connection that it makes reads the pin again at each liveness check,
+// so that a pin that is deleted or replaced ends the session with revoked (decision 26).
+//
+// Where decisions 1 to 34 are silent or leave a choice, it follows the readings of the
+// protocol and the rule on effect ids of the addition of 2026-12-01 under decision 35, and
+// the second owner answers of 2026-12-01 on group 1, a later addition under that decision: a
 // panic of a hook of its caller, Peer.Register, Peer.Unregister or Peer.Callback, or of
 // the methods of the error that it returns, is recovered on the goroutine of the kernel
 // side that runs it, logged with its value and its stack, and ends the session as a

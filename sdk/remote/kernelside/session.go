@@ -337,13 +337,20 @@ func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 }
 
 // ping sends a Ping every Timings.Ping and ends the session as lost when its Pong does
-// not come within Timings.Pong (decision 16).
+// not come within Timings.Pong (decision 16). On a connection of Dial each liveness check
+// first reads the pin again, and a pin that is absent, or that is not the certificate that
+// the session was opened with, ends the session with Bye with UNAUTHENTICATED and
+// revoked, a refusal that fails the proxy (decisions 18 and 26).
 func (c *Conn) ping() {
 	for {
 		select {
 		case <-c.done:
 			return
 		case <-time.After(c.t.Ping):
+		}
+		if st, ok := c.revoked(); ok {
+			c.end(st.Err(), &st, time.Now().Add(c.t.Pong))
+			return
 		}
 		select {
 		case <-c.pong:

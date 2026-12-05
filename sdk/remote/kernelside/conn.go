@@ -115,6 +115,11 @@ type Conn struct {
 	t     Timings
 	start time.Time
 	p     Peer
+	// files and pin are those of a connection of Dial: the paths that it read and the pin
+	// that the session was opened with, which each liveness check reads again (revoked). A
+	// connection of Over has neither.
+	files Files
+	pin   []byte
 
 	// The stream of the session, its context, which the hooks get, and its cancel, which
 	// open publishes under mu once, and which the methods that Close runs read under it.
