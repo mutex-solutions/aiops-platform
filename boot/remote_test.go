@@ -66,6 +66,8 @@ type remoteFix struct {
 	patch    string
 	runtimes string // the runtimes that trust.yaml lists the artifact's signer for
 	digest   string
+	// trustEdit, when set, rewrites trust.yaml after admit lists the signer.
+	trustEdit func(trust string) string
 }
 
 func newRemoteFix(manifest string) *remoteFix {
@@ -99,6 +101,9 @@ func (fx *remoteFix) admit(t testing.TB) (Admission, GateInput) {
 	trusted, _ := trustedHome(signed)
 	maps.Copy(fx.home, trusted)
 	trustRemote(fx.home, fx.runtimes)
+	if fx.trustEdit != nil {
+		fx.home["trust.yaml"].Data = []byte(fx.trustEdit(string(fx.home["trust.yaml"].Data)))
+	}
 	var patches []File
 	if fx.patch != "" {
 		patches = []File{{FS: fstest.MapFS{"enable.yml": {Data: []byte(fx.patch)}}, Path: "enable.yml"}}
