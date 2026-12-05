@@ -36,8 +36,9 @@ var signed []byte
 //go:embed limits.yaml
 var limitsYAML []byte
 
-// shipped holds the bundles and the profiles of the release: aiops-core, aiops-cli and the
-// profiles dev and cli (ADR-060 decision 27; ADR-061 decision 29).
+// shipped holds the bundles and the profiles of the release: aiops-core, aiops-cli, from
+// S2b aiops-selfhost, and the profiles dev and cli (ADR-060 decision 27; ADR-061 decision
+// 29; ADR-063 decision 39).
 //
 //go:embed all:bundles all:profiles
 var shipped embed.FS

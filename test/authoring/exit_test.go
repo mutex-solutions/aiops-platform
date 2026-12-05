@@ -75,7 +75,6 @@ import (
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
@@ -793,12 +792,9 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml"))
-		expectfail.Run(t, "the release ships no bundle aiops-selfhost, so dev lists aiops-core alone", func(t testing.TB) {
-			if want := strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo]\n", 1); got != want {
-				t.Errorf("profiles/dev/profile.yaml of the home is %q; want %q", got, want)
-			}
-		})
+		if got, want := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo]\n", 1); got != want {
+			t.Errorf("profiles/dev/profile.yaml of the home is %q; want %q", got, want)
+		}
 		if b := read(t, filepath.Join(home, "bundles", "acme", "echo", "bundle.yaml")); !strings.Contains(b, "enabled: false") {
 			t.Errorf("the bundle install kept holds no disabled row:\n%s", b)
 		}
@@ -875,12 +871,9 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		if got := read(t, filepath.Join(home, "content", "globex", "connector-echo", "README.md")); got != read(t, filepath.Join("testdata", "pack", "content", "README.md")) {
 			t.Errorf("the content install unpacked is %q", got)
 		}
-		got := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml"))
-		expectfail.Run(t, "the release ships no bundle aiops-selfhost, so dev lists aiops-core alone", func(t testing.TB) {
-			if !strings.Contains(got, "bundles: [aiops-core, aiops-selfhost, acme/echo, "+packID+"]\n") {
-				t.Errorf("profiles/dev/profile.yaml is %q; want the pack's bundle appended", got)
-			}
-		})
+		if got := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-selfhost, acme/echo, "+packID+"]\n") {
+			t.Errorf("profiles/dev/profile.yaml is %q; want the pack's bundle appended", got)
+		}
 		if b := read(t, filepath.Join(home, "bundles", "globex", "connector-echo", "bundle.yaml")); strings.Contains(b, "enabled: true") || !strings.Contains(b, "enabled: false") {
 			t.Errorf("the pack's bundle holds a row that is not disabled:\n%s", b)
 		}
@@ -962,11 +955,9 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		slices.Sort(plugins)
 		want := []string{"acme/echo", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/example-caller", "aiops/example-dispatch",
 			"aiops/example-echoer", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/sidecars-static"}
-		expectfail.Run(t, "the release ships no bundle aiops-selfhost, so dev lists aiops-core alone", func(t testing.TB) {
-			if !slices.Equal(plugins, want) {
-				t.Errorf("the composition's rows are of %v; want %v", plugins, want)
-			}
-		})
+		if !slices.Equal(plugins, want) {
+			t.Errorf("the composition's rows are of %v; want %v", plugins, want)
+		}
 	})
 	// What the manager cannot disable (ADR-061 decision 17; ADR-062 decision 12): a row
 	// of aiops-cli in the profile cli, reload-socket and reload; each writes nothing and

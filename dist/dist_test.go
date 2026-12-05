@@ -24,7 +24,6 @@ import (
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -179,42 +178,40 @@ func TestAiopsCoreServesTheSocketAndAiopsCLIDisablesIt(t *testing.T) {
 // 00-decisions.md:292). The cli profile composes no row of it, and aiops-core holds no
 // row of the proxy plugin aiops/remote (ADR-063 decision 41).
 func TestDevListsAiopsSelfhost(t *testing.T) {
-	expectfail.Run(t, "the release ships no bundle aiops-selfhost", func(t testing.TB) {
-		reg, _, _, err := Load()
+	reg, _, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Shipped()
+	ids := func(profile string, home fs.FS) []string {
+		c, _, err := boot.Compose(boot.Sources{Profile: profile, Home: home, Bundles: s}, boot.Options{Modules: reg.Modules})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("profile %s: %v", profile, err)
 		}
-		s := Shipped()
-		ids := func(profile string, home fs.FS) []string {
-			c, _, err := boot.Compose(boot.Sources{Profile: profile, Home: home, Bundles: s}, boot.Options{Modules: reg.Modules})
-			if err != nil {
-				t.Fatalf("profile %s: %v", profile, err)
+		var out []string
+		for _, r := range c.Rows {
+			out = append(out, r.ID)
+			if r.Plugin == "aiops/remote" {
+				t.Errorf("profile %s composes the row %s of the proxy plugin", profile, r.ID)
 			}
-			var out []string
-			for _, r := range c.Rows {
-				out = append(out, r.ID)
-				if r.Plugin == "aiops/remote" {
-					t.Errorf("profile %s composes the row %s of the proxy plugin", profile, r.ID)
-				}
-				if r.ID == "sidecars-static" && (r.Plugin != "aiops/sidecars-static" || !r.Enabled || r.Required ||
-					!slices.Equal(r.Roles, []boot.Role{"api", "edge", "worker"}) || len(r.Config.Map) != 0) {
-					t.Errorf("profile %s: the row sidecars-static is %+v", profile, r.Row)
-				}
+			if r.ID == "sidecars-static" && (r.Plugin != "aiops/sidecars-static" || !r.Enabled || r.Required ||
+				!slices.Equal(r.Roles, []boot.Role{"api", "edge", "worker"}) || len(r.Config.Map) != 0) {
+				t.Errorf("profile %s: the row sidecars-static is %+v", profile, r.Row)
 			}
-			return out
 		}
-		alone := fstest.MapFS{"profiles/selfhost/profile.yaml": {Data: []byte("bundles: [aiops-selfhost]\n")}}
-		if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static"}) {
-			t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static alone", got)
-		}
-		want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "sidecars-static"}
-		if got := ids("dev", s); !slices.Equal(got, want) {
-			t.Errorf("dev composes %v, want %v", got, want)
-		}
-		if got := ids("cli", s); slices.Contains(got, "sidecars-static") {
-			t.Errorf("the cli profile composes %v, with the row of aiops-selfhost", got)
-		}
-	})
+		return out
+	}
+	alone := fstest.MapFS{"profiles/selfhost/profile.yaml": {Data: []byte("bundles: [aiops-selfhost]\n")}}
+	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static"}) {
+		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static alone", got)
+	}
+	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "sidecars-static"}
+	if got := ids("dev", s); !slices.Equal(got, want) {
+		t.Errorf("dev composes %v, want %v", got, want)
+	}
+	if got := ids("cli", s); slices.Contains(got, "sidecars-static") {
+		t.Errorf("the cli profile composes %v, with the row of aiops-selfhost", got)
+	}
 }
 
 // Gate check 7 on the release manifest detaches an optional row that the kernel would

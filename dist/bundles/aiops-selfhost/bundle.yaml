@@ -1,0 +1,7 @@
+# aiops-selfhost: the rows of a self-host, which dev lists after aiops-core
+# (00-decisions.md:292; ADR-063 decisions 22 and 39). From S2b it holds sidecars-static,
+# the provider of sidecars, which names the endpoint of each shared instance of a remote
+# plugin from the endpoint table under the home and reads an absent table as empty
+# (ADR-047 decision 29). Its rows run in every role.
+- insert:
+    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [edge, api, worker]}

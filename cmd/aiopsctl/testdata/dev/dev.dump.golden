@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:03b97d2aeb543038244d72bda771d0c50f221871310066ed2147cdda985c2ba5
+digest sha256:1612fea7f7afc5e641b128f05a5e38b6840102665dde937eae29b23323f74aa8
 roles all
 
 ##  (layer 0)
@@ -27,6 +27,11 @@ row reload-socket plugin=aiops/reload-socket enabled=true required=false group=f
 row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+## bundle:aiops-selfhost (layer 1)
+
+row sidecars-static plugin=aiops/sidecars-static enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
 ## required set
 rows loader, readiness, reload, restart-policy
 keys clock
@@ -39,6 +44,7 @@ key configRefsDryRun: config-refs
 key configRefsReady: config-refs
 key loader: loader
 key reload: reload
+key sidecars: sidecars-static
 
 ## distribution
 trust: the default release root, key test-release, is trusted; the built-in record of sha256:adb3cbef69f8d903ee579563e003ebae8a133edbf5832ebe22b565c44b8a1d24 is in use (ADR-020 decision 13)

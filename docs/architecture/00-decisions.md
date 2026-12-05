@@ -289,7 +289,7 @@ Every kernel row, host service and package of round 1 became one or more rows; p
 | `aiops-harness-holmesgpt` (optional) | 2 | `harness-holmesgpt`, with a sidecar spec for `harness-sidecar`, and `tools-mcp-facade`. Listed by no shipped profile (§2.4 W8). Both ids are working names until the register clears them (§8.1) |
 | `aiops-dashboard-app` (optional, P2) | later | `approval-surface-app` and `identity-dashboard-token`: the rows that need `aiops-app`, which is `optional-plugin-only` (licence record §2.3) |
 | `aiops-hosted` | 2 to 6 | The role split, `sidecars-kubernetes` (w; remote plugin instances, one per tenant), `kek-kms` enabled and `kek-local-file` disabled, `reload-generation`, `cohorts`, `billing-meter`, dashboard pools, LLM per-tenant limits and key rotation, fleet caches and canary, `events-nats` (disabled) |
-| `aiops-selfhost` | 2 to 6 | Single tenant `default`, `sidecars-static` (shared instances) |
+| `aiops-selfhost` | 2 to 6 | Single tenant `default`, `sidecars-static` (shared instances); from S2b it ships with the row `sidecars-static` alone, which `dev` lists after `aiops-core` (ADR-063 decisions 22 and 39) |
 | `aiops-dev` | 2 to 6 | Points `llm-provider-openai-compatible` at a local endpoint and the stack at the dev compose addresses; `llm-provider-replay`; `reload-watch-files` on; pages go to a local webhook sink |
 
 ### 4.5 Test tiers

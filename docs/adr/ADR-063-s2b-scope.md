@@ -2004,6 +2004,14 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     home and so the path of the endpoint table, as `reload-socket` reads `run/`. It
     injects three keys, and the row in `03` §2.2 names the third. `cmdline` is open to
     every consumer, so no binding list changes.
+    Note of 2026-12-06 (group 2 of decision 30, the lane of the sidecars definition and
+    `launch` 0.3): the two are built. `sdk/def/sidecars/v0` holds the key, its fake and
+    its suite with the eight cases of ADR-047 decision 67, its note of 2026-12-05;
+    `plugins/sidecars-static` injects `clock`, `cmdline` and `sidecarsRecheck` of `launch`
+    0.3, beside the built-in logger of the kernel; the bundle `aiops-selfhost` ships with
+    the row `sidecars-static` alone, and `dev` lists it after `aiops-core`. `aiops-core`
+    gains no row of the proxy (decision 41), and `aiops/remote` is in the release module
+    table as the first consumer of `sidecars`.
 
 40. **The proxy injects no `tenantMint` at S2b** (Q3 (a)). It gains that inject at S4a
     with the handle, as the two-tenant tests wait for S4a (ADR-060 decision 43). `03:72`
