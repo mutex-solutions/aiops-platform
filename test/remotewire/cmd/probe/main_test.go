@@ -26,7 +26,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	wire "github.com/mutex-solutions/aiops-platform/test/remotewire/probe/v0"
 )
 
@@ -194,38 +193,36 @@ func (k *scripted) activated(id uint64) *remotev0.Status {
 // refuses is the error of the callback, which the plugin's Apply returns, so the Activated
 // carries it as the plugin's own error, UNKNOWN with its whole text (decision 10).
 func TestCallback(t *testing.T) {
-	expectfail.Test(t, "the plugin half of probe and the test plugin are stand-ins", func(t *testing.T) {
-		for _, tc := range []struct {
-			name   string
-			status *remotev0.Status
-			want   func(*remotev0.Status) bool
-		}{
-			{"answered", &remotev0.Status{}, func(s *remotev0.Status) bool { return s.GetCode() == 0 }},
-			{"refused", &remotev0.Status{Code: uint32(codes.PermissionDenied), Reason: remote.ReasonGateCheck9, Message: "probe outside uses"},
-				func(s *remotev0.Status) bool {
-					return codes.Code(s.GetCode()) == codes.Unknown && strings.Contains(s.GetMessage(), remote.ReasonGateCheck9) && strings.Contains(s.GetMessage(), "probe outside uses")
-				}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				k := start(t)
-				id := k.activate(map[string]any{"echo": "ping", "want": "pong"})
-				f := k.recv()
-				cb, in := f.GetCallback(), new(wire.EchoRequest)
-				if cb == nil || !proto.Equal(cb.GetActivation(), actID) || cb.GetDefinition() != wire.Definition || cb.GetMethod() != "Echo" ||
-					proto.Unmarshal(cb.GetPayload(), in) != nil || in.GetMsg() != "ping" || cb.Handle != nil || cb.GetTimeoutMs() > 2000 || cb.GetTimeoutMs() < 1000 {
-					t.Fatalf("the frame of the callback: %v, want Echo of %s with ping and what is left of 2 s", f, wire.Definition)
-				}
-				reply, err := proto.Marshal(&wire.EchoReply{Result: "pong"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: tc.status, Payload: reply}}})
-				if s := k.activated(id); !tc.want(s) {
-					t.Errorf("the Activated after a Result %v: %v", tc.status, s)
-				}
-			})
-		}
-	})
+	for _, tc := range []struct {
+		name   string
+		status *remotev0.Status
+		want   func(*remotev0.Status) bool
+	}{
+		{"answered", &remotev0.Status{}, func(s *remotev0.Status) bool { return s.GetCode() == 0 }},
+		{"refused", &remotev0.Status{Code: uint32(codes.PermissionDenied), Reason: remote.ReasonGateCheck9, Message: "probe outside uses"},
+			func(s *remotev0.Status) bool {
+				return codes.Code(s.GetCode()) == codes.Unknown && strings.Contains(s.GetMessage(), remote.ReasonGateCheck9) && strings.Contains(s.GetMessage(), "probe outside uses")
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := start(t)
+			id := k.activate(map[string]any{"echo": "ping", "want": "pong"})
+			f := k.recv()
+			cb, in := f.GetCallback(), new(wire.EchoRequest)
+			if cb == nil || !proto.Equal(cb.GetActivation(), actID) || cb.GetDefinition() != wire.Definition || cb.GetMethod() != "Echo" ||
+				proto.Unmarshal(cb.GetPayload(), in) != nil || in.GetMsg() != "ping" || cb.Handle != nil || cb.GetTimeoutMs() > 2000 || cb.GetTimeoutMs() < 1000 {
+				t.Fatalf("the frame of the callback: %v, want Echo of %s with ping and what is left of 2 s", f, wire.Definition)
+			}
+			reply, err := proto.Marshal(&wire.EchoReply{Result: "pong"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: tc.status, Payload: reply}}})
+			if s := k.activated(id); !tc.want(s) {
+				t.Errorf("the Activated after a Result %v: %v", tc.status, s)
+			}
+		})
+	}
 }
 
 // The listen method of the plugin half (ADR-041 decisions 8, 9 and 14; ADR-063 decision
@@ -236,36 +233,34 @@ func TestCallback(t *testing.T) {
 // aiops-activation and aiops-effect name, reaches that listener, whose answer is the result
 // of the reply.
 func TestListeners(t *testing.T) {
-	expectfail.Test(t, "the plugin half of probe and the test plugin are stand-ins", func(t *testing.T) {
-		uses := []string{"probe/seen@early", "probe/seen@late", "probe/signed@default"}
-		k := start(t)
-		id := k.activate(map[string]any{"listen": uses})
-		effects := map[string]uint64{}
-		var last uint64
-		for _, use := range uses {
-			f := k.recv()
-			r := f.GetRegister()
-			hook, stage, _ := strings.Cut(use, "@")
-			if r == nil || !proto.Equal(r.GetActivation(), actID) || r.GetDefinition() != wire.Definition || r.GetListener().GetHook() != hook ||
-				r.GetListener().GetStage() != stage || r.GetEffectId() <= last {
-				t.Fatalf("the frame of the listener %s: %v", use, f)
-			}
-			last, effects[use] = r.GetEffectId(), r.GetEffectId()
-			k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+	uses := []string{"probe/seen@early", "probe/seen@late", "probe/signed@default"}
+	k := start(t)
+	id := k.activate(map[string]any{"listen": uses})
+	effects := map[string]uint64{}
+	var last uint64
+	for _, use := range uses {
+		f := k.recv()
+		r := f.GetRegister()
+		hook, stage, _ := strings.Cut(use, "@")
+		if r == nil || !proto.Equal(r.GetActivation(), actID) || r.GetDefinition() != wire.Definition || r.GetListener().GetHook() != hook ||
+			r.GetListener().GetStage() != stage || r.GetEffectId() <= last {
+			t.Fatalf("the frame of the listener %s: %v", use, f)
 		}
-		if s := k.activated(id); s.GetCode() != 0 {
-			t.Fatalf("the Activated of the listeners: %v", s)
+		last, effects[use] = r.GetEffectId(), r.GetEffectId()
+		k.send(&remotev0.KernelFrame{Re: f.GetId(), Message: &remotev0.KernelFrame_Result{Result: &remotev0.Result{Status: &remotev0.Status{}}}})
+	}
+	if s := k.activated(id); s.GetCode() != 0 {
+		t.Fatalf("the Activated of the listeners: %v", s)
+	}
+	act := remote.ID{Epoch: actID.GetEpoch()}
+	copy(act.Replica[:], actID.GetReplica())
+	for _, use := range uses {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx = metadata.AppendToOutgoingContext(ctx, remote.MetadataActivation, act.String(), remote.MetadataEffect, fmt.Sprint(effects[use]))
+		reply, err := wire.NewProbeClient(k.cc).Echo(ctx, &wire.EchoRequest{Msg: "x"})
+		cancel()
+		if err != nil || reply.GetResult() != use+":x" {
+			t.Errorf("the call for the listener %s: %v, %v; want %s:x", use, reply, err, use)
 		}
-		act := remote.ID{Epoch: actID.GetEpoch()}
-		copy(act.Replica[:], actID.GetReplica())
-		for _, use := range uses {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			ctx = metadata.AppendToOutgoingContext(ctx, remote.MetadataActivation, act.String(), remote.MetadataEffect, fmt.Sprint(effects[use]))
-			reply, err := wire.NewProbeClient(k.cc).Echo(ctx, &wire.EchoRequest{Msg: "x"})
-			cancel()
-			if err != nil || reply.GetResult() != use+":x" {
-				t.Errorf("the call for the listener %s: %v, %v; want %s:x", use, reply, err, use)
-			}
-		}
-	})
+	}
 }

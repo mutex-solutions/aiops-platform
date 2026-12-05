@@ -4,7 +4,12 @@
 // ADR-054 decision 56 and its note of 2026-12-05). Its main passes the plugin, its version
 // and its plugin.yaml, and the plugin half of probe, to sdk/remotehost, which listens in
 // the form that AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give (ADR-041 decision
-// 23) until an interrupt or a SIGTERM. The plugin is a stand-in until its commit.
+// 23) until an interrupt or a SIGTERM.
+//
+// The config of an activation says what the plugin does in its Apply. With "echo", it
+// calls the callback Echo with that msg under a deadline of 2 s, and fails unless the
+// answer equals "want". With "listen", a list of <hook>@<stage>, it listens on each, and
+// each listener answers the msg of a call with <hook>@<stage>:<msg>.
 package main
 
 import (
@@ -12,7 +17,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
@@ -54,8 +61,34 @@ func main() {
 	}
 }
 
-// plugin is the plugin of the process, a stand-in that does nothing in its Apply.
+// hooks are the hooks of probe by name.
+var hooks = map[string]*kernel.Event[string]{probe.Seen.Name(): probe.Seen, probe.Signed.Name(): probe.Signed}
+
+// plugin is the plugin of the process, which does what the config of each activation says.
 func plugin() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{ID: "aiops-test/probe", Inject: []kernel.Dep{kernel.Need(probe.Key)},
-		Apply: func(*kernel.Context, any) error { return nil }})
+		Apply: func(c *kernel.Context, cfg any) error {
+			m, _ := cfg.(map[string]any)
+			p := probe.Key.Of(c)
+			if msg, ok := m["echo"].(string); ok {
+				ctx, cancel := context.WithTimeout(c.Std(), 2*time.Second)
+				answer, err := p.Echo(ctx, msg)
+				cancel()
+				if err != nil {
+					return err
+				}
+				if answer != m["want"] {
+					return fmt.Errorf("the callback Echo answered %q, want %v", answer, m["want"])
+				}
+			}
+			listen, _ := m["listen"].([]any)
+			for _, l := range listen {
+				use := fmt.Sprint(l)
+				hook, stage, _ := strings.Cut(use, "@")
+				if err := p.Listen(c, hooks[hook], stage, func(_ context.Context, msg string) (string, error) { return use + ":" + msg, nil }); err != nil {
+					return err
+				}
+			}
+			return nil
+		}})
 }
