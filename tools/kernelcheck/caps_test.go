@@ -142,15 +142,16 @@ func capsOf(cmds []string, call string) []string {
 // has the provisional cap of its row of the table, and every package that the table does
 // not name keeps the cap fixed at the S2a exit. The mark of a test that is expected to
 // fail is a package that S2b adds, with a provisional cap that the note of 2026-11-29
-// adds to the table. The kernel side of the protocol and the adapter generator have
-// 1,500 lines each, in the directories that the addition of 2026-11-30 under ADR-041
-// decision 35 names; the proxy plugin with its internal package has 1,500 too, and its
-// line arrives with its first commit, since no accepted decision names its directory
-// yet. The module sdk/remote has the four rows of the note of 2026-11-30: the root
-// package, with every package of its own skipped and any other refused; the handshake;
-// the messages of aiops.remote.v0; and each sdk/remote/def/<name>/v<N>, which a loop over
-// the tree caps, each generated file listed apart (ADR-063 decision 53). Each toy
-// definition has its package, its fake and its suite.
+// adds to the table. The kernel side of the protocol and the adapter generator, in the
+// directories that the addition of 2026-11-30 under ADR-041 decision 35 names, have
+// 1,900 and 1,600 lines by the note of 2026-12-05 (1,500 each until then); the proxy
+// plugin with its internal package, which that note names, has 1,500, and its line
+// arrives with its first commit. The module sdk/remote has the four rows of the note of
+// 2026-11-30: the root package, with every package of its own skipped and any other
+// refused; the handshake; the messages of aiops.remote.v0; and each
+// sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
+// apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
+// suite.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -176,8 +177,8 @@ var caps = []string{
 	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
 	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
-	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1500 provisional",
-	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1500 provisional",
+	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1900 provisional",
+	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1600 provisional",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
