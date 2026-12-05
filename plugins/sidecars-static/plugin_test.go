@@ -305,6 +305,23 @@ func TestTheRow(t *testing.T) {
 			r.until(w.f, kernel.Pending)
 			r.due(r.clock.Now().Add(waits[0]))
 		}},
+		// ADR-041 decision 18: a report holds only against the attempt value that it names,
+		// so a report on another attempt value, as a late one on an attempt that a plugin
+		// enable replaced, neither holds the instance nor ends a report that holds.
+		{"a report on another attempt", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			w.report(x, try2)
+			r.notify()
+			r.until(w.f, kernel.Active)
+			w.report(x, try1)
+			r.until(w.f, kernel.Pending)
+			w.report(x, try2)
+			r.notify()
+			r.until(w.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+		}},
 		// Decision 54: the row keeps no copy of the table, so the next lookup returns a
 		// replaced attempt value, of the file that a rename put in place after the check.
 		{"a replaced attempt", true, func(r *rig) {

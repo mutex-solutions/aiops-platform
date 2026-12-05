@@ -3,6 +3,7 @@
 package fake_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -18,6 +19,24 @@ var (
 	_ func() (*fake.Sidecars, kernel.Plugin) = fake.New
 	_ interface{ Inventory() []string }      = (*fake.Sidecars)(nil)
 )
+
+// A report holds only against the attempt value that it names: a later report on another
+// attempt value does not end a report that holds (ADR-041 decision 18).
+func TestAReportOnAnotherAttemptKeepsTheHold(t *testing.T) {
+	f, p := fake.New()
+	f.Set("aiops-test/a", "a.invalid:7443", "0123456789abcdef0123456789abcdef")
+	var sc sidecars.Sidecars
+	root := kerneltest.New(t)
+	consumer := kernel.Define(kernel.Plugin{ID: "aiops-test/consumer",
+		Inject: []kernel.Dep{kernel.NeedWith(sidecars.Key, sidecars.Instances{"aiops-test/a"})},
+		Apply:  func(c *kernel.Context, _ any) error { sc = sidecars.Key.Of(c); return nil }})
+	kerneltest.Mount(root, p, consumer)
+	sc.Report("aiops-test/a", "0123456789abcdef0123456789abcdef")
+	sc.Report("aiops-test/a", "fedcba9876543210fedcba9876543210")
+	if _, err := sc.Endpoint("aiops-test/a"); !errors.Is(err, sidecars.ErrNotReady) {
+		t.Errorf("Endpoint after a report on the line's attempt and one on another = %v, want ErrNotReady", err)
+	}
+}
 
 // A test reads the reports that the fake was given, in their order, whichever attempt
 // value each names (ADR-047 decision 61). A report holds no registration, so Inventory
