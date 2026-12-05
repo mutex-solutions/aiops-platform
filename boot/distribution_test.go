@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // distFile is a signed distribution manifest of a site build with every field of
@@ -247,4 +249,52 @@ func TestDistributionTable(t *testing.T) {
 	if got := dist.place(ModuleTable{"o/other": other}); !reflect.DeepEqual(got["o/other"], other) {
 		t.Errorf("o/other: %+v", got["o/other"])
 	}
+}
+
+// serves holds what checks 3 and 9 read (ADR-063 decision 46; ADR-044 decisions 35 and
+// 43): remoteProtocol, the protocol majors that the binary speaks, required, [] for a
+// binary that speaks none, ascending with no major twice and none negative; and the
+// remote mark of each served major of a definition, contrib, callback or no, required,
+// with no default for a missing one. The kernel part gains no field. The reader names
+// the missing field.
+func TestReadDistributionRemoteFields(t *testing.T) {
+	expectfail.Run(t, "the reader of serves reads neither remoteProtocol nor the remote mark", func(t testing.TB) {
+		text := func(protocol, mark string) string {
+			s := "distVersion: 1\nplugins: {}\nmodules: []\npackages: []\npins: []\nbindings: {}\nacceptLicenses: []\nserves:\n  pluginApi: \"0.2\"\n"
+			if protocol != "-" {
+				s += "  remoteProtocol: " + protocol + "\n"
+			}
+			s += "  kernel: {keys: {}, hooks: {}}\n  definitions:\n    echoers:\n      - version: \"0.2\"\n        suite: 1\n"
+			if mark != "-" {
+				s += "        remote: " + mark + "\n"
+			}
+			return s + "        classes: {echoers: {provider: open, consumer: open}}\n"
+		}
+		for _, c := range []struct{ protocol, mark string }{{"[0]", "contrib"}, {"[]", "callback"}, {"[0, 2]", `"no"`}} {
+			if _, err := ReadDistribution("dist.yaml", []byte(text(c.protocol, c.mark))); err != nil {
+				t.Errorf("remoteProtocol %s, remote %s: %v", c.protocol, c.mark, err)
+			}
+		}
+		for _, c := range []struct {
+			name, protocol, mark string
+			want                 string
+		}{
+			{"no remoteProtocol", "-", "contrib", "serves states remoteProtocol"},
+			{"majors out of order", "[2, 0]", "contrib", "serves.remoteProtocol is a set"},
+			{"a major twice", "[0, 0]", "contrib", "serves.remoteProtocol is a set"},
+			{"a negative major", "[-1]", "contrib", "non-negative integer"},
+			{"a major that is no number", "[v0]", "contrib", "non-negative integer"},
+			{"no mark", "[0]", "-", "states remote"},
+			{"a mark of a hook", "[0]", `"yes"`, `remote "yes" is not valid`},
+			{"another mark", "[0]", "contrib-only", `remote "contrib-only" is not valid`},
+		} {
+			if _, err := ReadDistribution("dist.yaml", []byte(text(c.protocol, c.mark))); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s: %v, want %q", c.name, err, c.want)
+			}
+		}
+		kernel := strings.Replace(text("[0]", "contrib"), "kernel: {keys: {}, hooks: {}}", "kernel: {keys: {}, hooks: {}, remote: contrib}", 1)
+		if _, err := ReadDistribution("dist.yaml", []byte(kernel)); err == nil || !strings.Contains(err.Error(), `unknown field "remote"`) {
+			t.Errorf("a mark of the kernel part: %v", err)
+		}
+	})
 }

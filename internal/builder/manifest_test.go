@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 )
 
@@ -142,6 +143,59 @@ func TestManifestOfASite(t *testing.T) {
 	if _, err := (Manifest{Graph: []Package{pkg(m, "x")}}).Write(); err == nil || !strings.Contains(err.Error(), "no detected licence") {
 		t.Errorf("a module with no licence: %v", err)
 	}
+}
+
+// serves holds what checks 3 and 9 read (ADR-044 decisions 35 and 43; ADR-063 decision
+// 46): each served major carries the remote mark of its definition.yaml, and
+// remoteProtocol is always written. A binary speaks the protocol exactly when its graph
+// holds the kernel side, sdk/remote/kernelside, and its majors are then what Majors of
+// the root package of sdk/remote in that graph returns, read from the files of that
+// package, the way the writer reads each definition.yaml: [0] from the module of the
+// repository, [7] from a copy whose Majors returns 7 alone, and [] from a graph without
+// the kernel side. A declaration that is not one return of a literal is refused.
+func TestManifestServesTheRemoteFields(t *testing.T) {
+	root := filepath.Join("..", "..")
+	src, err := os.ReadFile(filepath.Join(root, "sdk", "remote", "remote.go"))
+	if err != nil || !strings.Contains(string(src), "return []uint32{0}") {
+		t.Fatalf("the declaration of sdk/remote: %v", err)
+	}
+	seven := moduleDir(t, map[string]string{"remote.go": strings.Replace(string(src), "return []uint32{0}", "return []uint32{7}", 1)})
+	other := moduleDir(t, map[string]string{"remote.go": strings.Replace(string(src), "return []uint32{0}", "m := []uint32{0}\n\treturn m", 1)})
+	expectfail.Run(t, "Manifest.Write writes neither remoteProtocol nor the remote mark", func(t testing.TB) {
+		sdk := Module{Path: rootModule + "/sdk", Version: "v0.3.0", Sum: h1("sdk"), Dir: filepath.Join(root, "sdk")}
+		remote := func(dir string) Module {
+			return Module{Path: rootModule + "/sdk/remote", Version: "v0.3.0", Sum: h1("remote"), Dir: dir}
+		}
+		write := func(r Module, kernelside bool) (string, error) {
+			graph := []Package{pkg(sdk, "def/echoers/v0"), {ImportPath: r.Path, Dir: r.Dir, Module: r}}
+			if kernelside {
+				graph = append(graph, pkg(r, "kernelside"))
+			}
+			out, err := Manifest{Graph: graph, Licences: map[string]string{sdk.Path: "Apache-2.0", r.Path: "Apache-2.0"}}.Write()
+			if err == nil {
+				_, err = boot.ReadDistribution("distribution.yaml", out)
+			}
+			return string(out), err
+		}
+		for _, c := range []struct {
+			name       string
+			mod        Module
+			kernelside bool
+			want       string
+		}{
+			{"the module of the repository", remote(filepath.Join(root, "sdk", "remote")), true, "  remoteProtocol: [0]\n"},
+			{"a copy that speaks 7 alone", remote(seven), true, "  remoteProtocol: [7]\n"},
+			{"a graph without the kernel side", remote(seven), false, "  remoteProtocol: []\n"},
+		} {
+			out, err := write(c.mod, c.kernelside)
+			if err != nil || !strings.Contains(out, c.want) || !strings.Contains(out, "    echoers:\n      - version: \"0.2\"\n        suite: 5\n        remote: contrib\n") {
+				t.Errorf("%s: %v, want %q and the mark contrib of echoers:\n%s", c.name, err, c.want, out)
+			}
+		}
+		if _, err := write(remote(other), true); err == nil || !strings.Contains(err.Error(), "Majors") {
+			t.Errorf("a declaration that is not one return of a literal: %v", err)
+		}
+	})
 }
 
 // The owner check runs on what the manifest records (ADR-060 decision 22; 08:402): a
