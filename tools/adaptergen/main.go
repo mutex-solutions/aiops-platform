@@ -19,7 +19,11 @@
 // For the proto of a definition marked contrib, sdk/def/<name>/v<N>/<name>.proto, it
 // also writes the adapter of the definition, zz_adapter.go, from the proto, the
 // definition.yaml beside it and the Go interfaces of the definition package, into the
-// package of its Go, sdk/remote/def/<name>/v<N> (ADR-063 decisions 13 and 44). Only the release archive for linux/amd64 was
+// package of its Go, sdk/remote/def/<name>/v<N> (ADR-063 decisions 13 and 44). The proto of
+// a test definition, test/dist/def/<name>/v<N>/<name>.proto, marked callback, has its wire
+// types and glue in the wire directory of the tests, test/remotewire/<name>/v<N>, and no
+// adapter: the client and the kernel side of a callback are test code at S2b (ADR-041
+// decision 13; ADR-054 decision 56; ADR-063 decision 51). Only the release archive for linux/amd64 was
 // read, so it refuses every other platform (ADR-063 decision 37, note of 2026-11-30). It
 // writes Go only; the Python output is group 4's (ADR-063 decision 30, note of
 // 2026-11-30).
@@ -266,7 +270,10 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 // for a directory that names a major (v0), after its parent and the major, as remotev0;
 // and for the proto of a definition, sdk/def/<name>/v<N>/<name>.proto, the package
 // sdk/remote/def/<name>/v<N>, named <name> (ADR-063 decision 44; ADR-041 decision 35,
-// addition of 2026-11-30). A file in the root package of sdk/remote, which is written by
+// addition of 2026-11-30); and for the proto of a test definition,
+// test/dist/def/<name>/v<N>/<name>.proto, the package test/remotewire/<name>/v<N> of the
+// wire directory of the tests, named <name> (ADR-054 decision 56 and ADR-063 decision 51,
+// their notes of 2026-12-05). A file in the root package of sdk/remote, which is written by
 // hand, is refused. A name under which Go does not import the package is refused:
 // main, a program, which does not build without a func main; documentation, whose files
 // go/build and the go command ignore; init, which an import must rename; and a keyword of
@@ -276,12 +283,17 @@ func protocArgs(roots, files []string, plugin, out, set string) ([]string, error
 func goPackage(f string) (string, string, error) {
 	dir := filepath.ToSlash(filepath.Dir(f))
 	imp, name := mp+"/"+dir, filepath.Base(dir)
-	if seg := strings.Split(dir, "/"); len(seg) == 4 && seg[0] == "sdk" && seg[1] == "def" && major(seg[3]) && filepath.Base(f) == seg[2]+".proto" {
-		imp, name = mp+"/sdk/remote/def/"+seg[2]+"/"+seg[3], seg[2]
+	seg := strings.Split(dir, "/")
+	n := len(seg)
+	def, home := n > 2 && major(seg[n-1]) && filepath.Base(f) == seg[n-2]+".proto", strings.Join(seg[:max(n-2, 0)], "/")
+	if def && home == "sdk/def" {
+		imp, name = mp+"/sdk/remote/def/"+seg[n-2]+"/"+seg[n-1], seg[n-2]
+	} else if def && home == "test/dist/def" {
+		imp, name = mp+"/test/remotewire/"+seg[n-2]+"/"+seg[n-1], seg[n-2]
 	} else if dir == "sdk/remote" {
 		return "", "", fmt.Errorf("%s: no Go package for a .proto file in the root package of sdk/remote, which is written by hand and holds no generated Go: the Go of a .proto file lives in a directory under sdk/remote", f)
 	} else if !strings.HasPrefix(dir, "sdk/remote/") {
-		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote and the proto of a definition, sdk/def/<name>/v<N>/<name>.proto (ADR-063 decision 44)", f)
+		return "", "", fmt.Errorf("%s: no Go package for a .proto file outside sdk/remote, the proto of a definition, sdk/def/<name>/v<N>/<name>.proto, and that of a test definition, test/dist/def/<name>/v<N>/<name>.proto (ADR-063 decisions 44 and 51; ADR-054 decision 56)", f)
 	} else if major(name) {
 		name = filepath.Base(filepath.Dir(dir)) + name
 	}
