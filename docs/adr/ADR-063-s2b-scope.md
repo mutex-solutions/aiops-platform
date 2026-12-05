@@ -923,12 +923,61 @@ gaps:
       of the second owner answers of 2026-12-02 on group 1, by which group 1 merges into
       `main` once a review round leaves no open finding and CI passes on the head of
       `s2b/integration`, are read under this note.
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answers G2-Q8, G2-Q9
+    and G2-QE; the addition of that date on group 2 under ADR-041 decision 35 lists
+    where each answer of the set is recorded): group 2 builds the parts below, and the
+    clauses of the gate on remote code that this decision placed in no group are placed.
+    The third bullet, and the clause of check 5 on an unsigned record in the second,
+    need no answer, because a text already decides each, and they are group 2's on the
+    same terms.
+    - The one function that makes a pair (ADR-041 decisions 20 and 27) is group 2's, in
+      `plugins/operations/internal/operations`, with a thin exported wrapper in
+      `plugins/operations/plugin.go` that test harnesses and the tests of `cmd/aiopsctl`
+      call (answer G2-Q8). `plugin install` and `plugin start` call it in group 3.
+    - Group 2 builds the clauses that boot evaluates on what the home already holds
+      (answer G2-Q9): check 5 at boot on a remote row whose record names the signer
+      `unsigned`, which `allowUnsigned` does not cover (ADR-020 decision 45, a text that
+      decides it, where `boot/checks.go:333` admits such a row at `7bf48e9`); the other
+      boot trust cases of ADR-020 decision 38, among them a signer entry that loses
+      `remote`, a reserved owner signed by a listed key that is no release key, a record
+      under `aiops/` signed by the release key that the harness wrote, which passes the
+      signer clause, a record whose runtimes differ from the kept manifest, and a row
+      whose files the harness wrote, admitted with every check evaluated; and check 7 on
+      a remote row that listens on the signed test hook of decision 51. Group 3 builds
+      the clauses that read the content of the artifact, with the code that writes it:
+      check 1 on a remote manifest (the entrypoint, the bound on the segments of the id,
+      `instantiable` against the runtimes, and `inproc` with `remote`), the one-row
+      clause of check 8 (decision 67) and the runtimes clause of check 10 (ADR-020
+      decision 42).
+    - The proxy code is a second subject of each remote row (ADR-020 decision 32, its
+      bullet "The proxy code"): check 5 evaluates the module clause and the tie of
+      ADR-020 decision 12 on the entry `aiops/remote` for every remote row, and check 10
+      reads the statement of that entry. That text has S2b build it with the resolution
+      of decision 12, which is group 2's, so group 2 builds it, with the case of ADR-020
+      decision 38 on a binary whose embedded manifest is not the current one or whose
+      entry `aiops/remote` does not tie to the trusted manifest. At `7bf48e9` boot gives
+      a remote row its artifact as its one subject (`boot/checks.go:185-192`).
+    - Group 2 writes the reasons of ADR-061 decisions 52 and 61, for an instance that
+      did not answer and for the three cases of identity, and the proxy logs a line that
+      names the step of the handshake, so that the cells of the row "Remote unreachable
+      or handshake mismatch" of the failure matrix hold as written (answer G2-QE;
+      decision 20).
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3
     of a remote example starts its instance as the test's own process, since the kernel
     launches none. Nothing outside the closed vocabularies merges into `sdk/kernel`,
     `boot/` or `loader/`.
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answer G2-Q13):
+    `aiops/remote` never has a row of its own, so its T3 boot is a proxy row of a locked
+    remote test plugin. The harness installs that plugin into the throwaway home: the
+    lock entry, the kept files, the record and the `trust.yaml` entry, which
+    `test/trusted` writes (ADR-020 decision 32), and the pairs, which the one function
+    of ADR-041 decision 27 makes (decision 30, its note of this date). The instance is
+    started as the test's own process, as the T3 of a remote example starts its
+    instance. `TestBootOfEachPluginsRow` maps `plugins/remote` to that row, so the rule
+    holds for `aiops/remote` with no exemption. Until the code of the proxy value lands,
+    that case stays marked as decision 29 has it.
 32. **Branch, commits, report.** S2b work lands on the branch `s2b/integration` and
     reaches `main` by merge. Commits follow Conventional Commits. Nothing is published
     outside the private repository: the exit's registry, module proxy, package
@@ -1098,6 +1147,16 @@ gaps:
     `sdk/remote/def/<name>/v<N>`, 100. Generated files are summed apart (decision 53),
     so each cap holds hand-written Go only. The rows of the kernel side, of
     `sdk/remotehost` and of the adapter generator stand.
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answer G2-Q10): two
+    provisional caps grow with the owner's word. The kernel side of the protocol,
+    `sdk/remote/kernelside`, goes from 1,500 to 1,900 lines, and the adapter generator,
+    `tools/adaptergen`, from 1,500 to 1,600; at `7bf48e9` they measure 1,500 and 1,480.
+    Each stays provisional and is settled at the S2b exit by the rule above. The
+    Makefile, `ci.yml` and the caps list of `tools/kernelcheck` change together, before
+    the code that needs the room. The row of the proxy plugin holds `plugins/remote`
+    with its internal package `plugins/remote/internal/proxy` (answer G2-Q11) and
+    stands. The root package of `sdk/remote` measures 365 lines of its 400 at `7bf48e9`;
+    answer G2-Q7 may need room there, and growth past 400 needs the owner's word.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|
@@ -1120,10 +1179,10 @@ gaps:
 | each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional |
 | `templates` | 121 | 200 | 300, provisional |
 | each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional |
-| the kernel side of the protocol, hand-written (decision 9) | new | | 1,500, provisional |
+| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then) |
 | `sdk/remotehost`, hand-written | new | | 2,000, provisional |
 | the proxy plugin, with its internal package | new | | 1,500, provisional |
-| the adapter generator | new | | 1,500, provisional |
+| the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) |
 | with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional |
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
@@ -2097,6 +2156,18 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     marked remote and of access `signed`, on which the `signed` clause of check 7 is
     proven on a remote row. It adds no mark and no value to `definition.yaml` or
     `serves`, and nothing of it ships (ADR-020 decision 43, reading 7).
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answers G2-Q11 and
+    G2-Q7): the test definition is `probe`, at `test/dist/def/probe/v0`, with the key
+    `probe`, marked `callback`, and one rpc, `Echo`. Its two hooks are `probe/seen`,
+    marked remote and of access `open`, and `probe/signed`, marked remote and of access
+    `signed`, the second test hook of the note of 2026-11-27. Its generated Go is in the
+    wire directory of ADR-054 decision 56, `test/remotewire`, under
+    `test/remotewire/probe/v0`, in the Go package `probe`, and the mains of the test
+    plugins are in `test/remotewire/cmd/<name>`. The provider of the key `probe` in
+    `test/dist` gives a value that implements the wire method of the root package of
+    `sdk/remote`, and the key offers the wire form of its listen method, so the release
+    proxy serves the definition in a server of the test distribution and in the check
+    binary (ADR-041 decision 35, the addition of that date on group 2).
 
 52. **The dependency set of `aiops-sdk` is held to L7** (Q15 (a)), on a condition.
     PSF-2.0 is recorded by name for `typing-extensions`, and the MPL-2.0 file is under
@@ -2170,6 +2241,13 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     already resolves. Note of 2026-11-27 (ADR-044, S2b part, Q16 (a)): the check runner
     reaches the handshake entry as the note at decision 16 says. In its binary this key
     is provided by `boot`'s code and by no fake.
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answers G2-Q6 and
+    G2-Q11): the key is `remoteHandshake`, added with the minor of `launch` that adds
+    it. The check of `Identify.plugin` on the grammar of the manifest reader (ADR-041
+    decision 19) is read as part of the handshake entry, and the value of the key offers
+    the verdict and that check: a plugin may not import `boot`, and the proxy passes the
+    check to the kernel side as its validator. The key carries that entry and nothing
+    else, and the count of consumer-bound keys stays 15 (ADR-041 decision 49).
 
 58. **The first message carries the digest of `plugin.yaml`** (Q21 (a)): the SHA-256 of
     the `plugin.yaml` that the plugin was built with. The kernel compares it with the

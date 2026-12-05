@@ -4399,6 +4399,35 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
       `launch` that adds the key of ADR-041 decision 49, before the definition merges.
     - Option (b) is not chosen: no value changes.
 
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answers G2-Q3, G2-Q2
+    and G2-Q1; the addition of that date on group 2 under ADR-041 decision 35 lists
+    where each answer of the set is recorded):
+    - The suite of decision 61 holds eight cases at revision 1. The review that held
+      back the first build of the definition found two faults in code that passed the
+      six cases (`docs/design/s2b-report.md` §2), and they are cases 7 and 8 (answer
+      G2-Q3):
+      7. the value that a consumer resolved at the first activation of the provider,
+         kept after a restart of the provider, answers `kernel.ErrInactive`, while a new
+         consumer resolves a working value;
+      8. a line that leaves the table between the check and `Apply` leaves the consumer
+         PENDING and never FAILED: `Endpoint` answers `ErrNotReady`, and the provider
+         asks the kernel for the check again.
+    - What a consumer does with `ErrNotReady` in `Apply` (answer G2-Q3): it holds that
+      instance as not ready, makes no call to it, returns no error for it and waits. The
+      check that the provider asked for refuses the consumer and the kernel unloads it,
+      so the consumer is PENDING, as `03:113` has it; a consumer that returned the error
+      would be FAILED. The proxy does so by answer G2-Q1, and within its handshake wait
+      it looks the endpoint up again (ADR-041 decision 35, the addition of that date on
+      group 2).
+    - What decision 61 leaves "Not fixed here", and the second bullet of this decision,
+      are fixed (answer G2-Q2). No fake of `sidecars` is on the list of the key of
+      ADR-041 decision 49, which is `sidecarsRecheck`: the `dist.yaml` files list
+      `aiops/sidecars-static` alone. A test moves the fake by calls and asks the kernel
+      for the check again through the test kernel, with `Root.Notify` of the key
+      `sidecars` on the root of `kerneltest`, whose binding maps are off, and the
+      factory of the suite asks in the same way. The gate never mounts a fake, and the
+      count of consumer-bound keys stays 15.
+
 68. **On Podman the network of a unit is the rootless reading** (Q29 (a)).
     - **The network.** On Podman the network of a unit is the network that `podman
       network create --internal <unit name>` makes on the rootless Podman of the site
