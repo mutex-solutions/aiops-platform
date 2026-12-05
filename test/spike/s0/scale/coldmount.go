@@ -433,7 +433,13 @@ func schedule(ctx context.Context, start time.Time, interval time.Duration, n in
 // RunColdArm runs one fresh-root arm: warm-up plus measured window, then a
 // bounded drain, teardown and goroutine accounting. Failures are recorded in
 // the ColdRun, never returned in place of the record.
-func RunColdArm(ctx context.Context, backend Backend, plan ColdPlan, body BodySize, arm ColdArm, rep int) (run ColdRun) {
+func RunColdArm(ctx context.Context, backend Backend, plan ColdPlan, body BodySize, arm ColdArm, rep int) ColdRun {
+	return runColdArm(ctx, backend, plan, body, arm, rep, nil)
+}
+
+// runColdArm is RunColdArm with hold as the Hold of its probe, which a test sets to
+// stall the provider body of each tree that a request mounts (RealCandidateRuntime.Hold).
+func runColdArm(ctx context.Context, backend Backend, plan ColdPlan, body BodySize, arm ColdArm, rep int, hold func(tree int) <-chan struct{}) (run ColdRun) {
 	run = ColdRun{Backend: backend.Name, Body: body, Arm: arm, Repetition: rep, StartedUTC: time.Now().UTC(), HostBefore: ReadHost()}
 	defer func() {
 		run.EndedUTC, run.HostAfter = time.Now().UTC(), ReadHost()
@@ -445,6 +451,7 @@ func RunColdArm(ctx context.Context, backend Backend, plan ColdPlan, body BodySi
 		run.Errors = append(run.Errors, "fixture: "+err.Error())
 		return run
 	}
+	p.r.Hold = hold
 	var (
 		acksMu, churnMu sync.Mutex
 		wg              sync.WaitGroup

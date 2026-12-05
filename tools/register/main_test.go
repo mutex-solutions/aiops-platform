@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -94,7 +97,7 @@ func baseInputs() inputs {
 	}
 }
 
-func run(t *testing.T, src string, in inputs) []string {
+func run(t testing.TB, src string, in inputs) []string {
 	t.Helper()
 	r, err := parse([]byte(src))
 	if err != nil {
@@ -114,6 +117,214 @@ func TestBasePasses(t *testing.T) {
 	in.bakes = []baked{{Definition: "dist/builder/image.yaml", Entry: "tool", Version: "v8.0.0"}}
 	if got := run(t, ship, in); len(got) != 0 {
 		t.Fatalf("U7 failed a baked-in tool with its ship entry:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// U7 reads the module graph of each Go module of the repository (ADR-054 decision 28):
+// the six that a release serves, the two remote modules among them from S2b (ADR-044
+// decision 28), and the directory of every go.mod of the tree outside testdata/.
+func TestModulesOfTheRepository(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for _, dir := range []string{".", "sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost"} {
+		if _, err := os.Stat(filepath.Join(root, dir, "go.mod")); err != nil || !slices.Contains(modules, dir) {
+			t.Errorf("U7 reads no module graph of %s: %v", dir, err)
+		}
+	}
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata"):
+			return filepath.SkipDir
+		case d.Name() == "go.mod":
+			if dir, _ := filepath.Rel(root, filepath.Dir(p)); !slices.Contains(modules, filepath.ToSlash(dir)) {
+				t.Errorf("U7 reads no module graph of %s, which holds a go.mod", dir)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The go.mod of each module of the repository holds the directives module, go, toolchain,
+// require and replace alone: an ignore drops a package from the build and the tests of its
+// module (ADR-063 decision 37), a tool keeps a require that no code needs, and an exclude,
+// a godebug or a retract changes what the module builds, and no decision admits one.
+// kernelcheck modfile holds the four modules that it reads to this, and this test holds
+// all six, the root module and sdk/testkit among them.
+func TestGoModDirectives(t *testing.T) {
+	for _, m := range modules {
+		out, err := exec.Command("go", "mod", "edit", "-json", filepath.Join("..", "..", m, "go.mod")).Output()
+		if err != nil {
+			t.Fatalf("%s/go.mod: %v", m, err)
+		}
+		var all map[string]json.RawMessage
+		if err := json.Unmarshal(out, &all); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range all {
+			if !slices.Contains([]string{"Module", "Go", "Toolchain", "Require", "Replace"}, k) && string(v) != "null" {
+				t.Errorf("%s/go.mod: %s directives, which no decision admits", m, strings.ToLower(k))
+			}
+		}
+	}
+}
+
+// U7 reads the module that the build of each module of the repository takes, as the
+// build takes it (ADR-054 decisions 6 and 28): a module outside the repository at its
+// pin and from no replacement, which would build another module than the one whose
+// licence was read; a module of the repository from its own directory and no copy
+// (ADR-060 decision 54), so that no module's tests run against code that no check reads;
+// and a module whose path merely starts with the path of the repository as any other
+// module of another project, which needs an entry (ADR-054 decisions 5 and 18). It reads
+// no workspace: no step of make check or CI builds in one.
+func TestGatherReadsTheBuild(t *testing.T) {
+	const other = modPath + "-other"
+	reg, err := parse([]byte(`
+entries:
+  - id: mid
+    names: [mid]
+    form: library
+    behind: none
+    modules: [example.org/mid]
+    pin: v0.1.0
+    licence: MIT
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: example.org/mid@v0.1.0 LICENSE, read: 2026-12-03, version: v0.1.0}
+    mark: needs-approval
+    default: false
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tree writes the six modules of a repository whose root module imports
+	// example.org/mid, which imports the look-alike module, each a directory outside the
+	// tree that the root go.mod replaces in, as a dependency comes from the module cache.
+	tree := func(t testing.TB) (root, ext string) {
+		root, ext = t.TempDir(), t.TempDir()
+		files := map[string]string{
+			"ext/mid/go.mod":   "module example.org/mid\n\ngo 1.26.0\n\nrequire " + other + " v0.1.0\n",
+			"ext/mid/mid.go":   "package mid\n\nimport _ \"" + other + "\"\n",
+			"ext/other/go.mod": "module " + other + "\n\ngo 1.26.0\n",
+			"ext/other/o.go":   "package other\n",
+			"root/go.mod": "module " + modPath + "\n\ngo 1.26.0\n\nrequire (\n\texample.org/mid v0.1.0\n\t" + other + " v0.1.0 // indirect\n)\n\n" +
+				"replace (\n\texample.org/mid => " + filepath.Join(ext, "mid") + "\n\t" + other + " => " + filepath.Join(ext, "other") + "\n)\n",
+			"root/tools/x/x.go": "package x\n\nimport _ \"example.org/mid\"\n",
+		}
+		for _, m := range modules[1:] {
+			files["root/"+m+"/go.mod"] = "module " + modPath + "/" + m + "\n\ngo 1.26.0\n"
+			files["root/"+m+"/x.go"] = "package x\n"
+		}
+		for _, f := range []string{decisionsFile, "docs/design/licence-audit-2026-11.md"} {
+			b, err := os.ReadFile(filepath.Join("..", "..", f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files["root/"+f] = string(b)
+		}
+		for name, body := range files {
+			p := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(name, "root/")))
+			if dir, ok := strings.CutPrefix(name, "ext/"); ok {
+				p = filepath.Join(ext, filepath.FromSlash(dir))
+			}
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root, ext
+	}
+	findings := func(t testing.TB, root string) string {
+		in, err := gather(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(check(reg, in), "\n")
+	}
+	t.Setenv("GOWORK", "") // the go command finds a go.work above the directory it runs in
+	for _, tc := range []struct {
+		name string
+		body func(t testing.TB)
+	}{
+		{"a look-alike module path", func(t testing.TB) {
+			root, _ := tree(t)
+			if got := findings(t, root); !strings.Contains(got, other+" v0.1.0: no entry has it in modules or contains") {
+				t.Errorf("U7 finds\n%s\nwant %s with no entry", got, other)
+			}
+		}},
+		{"a replacement in a go.mod", func(t testing.TB) {
+			root, ext := tree(t)
+			if got, want := findings(t, root), "example.org/mid v0.1.0: the build of . takes it from "+filepath.Join(ext, "mid"); !strings.Contains(got, want) {
+				t.Errorf("U7 finds\n%s\nwant %q", got, want)
+			}
+		}},
+		{"a module of the repository from a copy", func(t testing.TB) {
+			root, _ := tree(t)
+			for name, body := range map[string]string{
+				"sdk/remote/go.mod":                 "module " + modPath + "/sdk/remote\n\ngo 1.26.0\n\nrequire " + modPath + "/sdk/kernel v0.0.0\n\nreplace " + modPath + "/sdk/kernel => ./testdata/kernel\n",
+				"sdk/remote/x.go":                   "package x\n\nimport _ \"" + modPath + "/sdk/kernel\"\n",
+				"sdk/remote/testdata/kernel/go.mod": "module " + modPath + "/sdk/kernel\n\ngo 1.26.0\n",
+				"sdk/remote/testdata/kernel/k.go":   "package kernel\n",
+			} {
+				p := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, want := findings(t, root), modPath+"/sdk/kernel: the build of sdk/remote takes it from "+filepath.Join(root, "sdk", "remote", "testdata", "kernel"); !strings.Contains(got, want) {
+				t.Errorf("U7 finds\n%s\nwant %q", got, want)
+			}
+		}},
+		{"a workspace that replaces a dependency", func(t testing.TB) {
+			root, ext := tree(t)
+			for name, body := range map[string]string{
+				filepath.Join(ext, "fork", "go.mod"):  "module example.org/mid\n\ngo 1.26.0\n\nrequire example.org/extra v0.1.0\n",
+				filepath.Join(ext, "fork", "mid.go"):  "package mid\n\nimport _ \"example.org/extra\"\n",
+				filepath.Join(ext, "extra", "go.mod"): "module example.org/extra\n\ngo 1.26.0\n",
+				filepath.Join(ext, "extra", "e.go"):   "package extra\n",
+				filepath.Join(root, "go.work"): "go 1.26.0\n\nuse (\n\t.\n\t./sdk\n\t./sdk/kernel\n\t./sdk/testkit\n\t./sdk/remote\n\t./sdk/remotehost\n)\n\n" +
+					"replace (\n\texample.org/mid => " + filepath.Join(ext, "fork") + "\n\texample.org/extra => " + filepath.Join(ext, "extra") + "\n)\n",
+			} {
+				if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := findings(t, root); strings.Contains(got, "example.org/extra") || strings.Contains(got, filepath.Join(ext, "fork")) {
+				t.Errorf("U7 reads the workspace:\n%s", got)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
+	}
+}
+
+// make check and the test job of CI build every module outside any workspace, as the
+// builder does (ADR-044), so that a go.work file in or above the tree takes no module
+// of a build elsewhere than its go.mod says.
+func TestNoWorkspaceInStep(t *testing.T) {
+	for file, re := range map[string]*regexp.Regexp{
+		"Makefile":                 regexp.MustCompile(`(?m)^export GOWORK :?= off$`),
+		".github/workflows/ci.yml": regexp.MustCompile(`(?m)^  GOWORK: "off"$`),
+	} {
+		b, err := os.ReadFile(filepath.Join("..", "..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !re.Match(b) {
+			t.Errorf("%s does not set GOWORK=off for every step", file)
+		}
 	}
 }
 
@@ -186,6 +397,35 @@ func TestEachClauseFails(t *testing.T) {
 		if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, c.want) }) {
 			t.Errorf("%s: want a finding with %q, got:\n%s", c.name, c.want, strings.Join(got, "\n"))
 		}
+	}
+}
+
+// U7 holds each version that an entry records for a module, in its modules or in its
+// contains, to what the builds select, and not only that of the last entry in the file
+// that records it: the contains of sigstore-go records grpc-go, protobuf-go and
+// golang.org/x/net at the pins of their own entries (ADR-054 decisions 6 and 28). Two
+// entries that record one module at different versions fail even where no build
+// selects it.
+func TestEveryRecordedVersionIsHeld(t *testing.T) {
+	src := strings.Replace(base, "{module: example.org/dep, version: v0.2.0, licence: BSD-3-Clause}",
+		"{module: example.org/dep, version: v0.1.0, licence: BSD-3-Clause}\n      - {module: example.org/gone, version: v1.0.0, licence: MIT}", 1)
+	src = strings.Replace(src, "    mark: needs-approval\n    default: false\n  - id: tool",
+		"    mark: needs-approval\n    contains:\n      - {module: example.org/dep, version: v0.2.0, licence: BSD-3-Clause}\n"+
+			"      - {module: example.org/gone, version: v1.1.0, licence: MIT}\n    default: false\n  - id: tool", 1)
+	if src == base {
+		t.Fatal("the edit of base matched nothing")
+	}
+	got := run(t, src, baseInputs())
+	for _, want := range []string{
+		"example.org/dep: the build selects v0.2.0, the pin is v0.1.0 in the entry lib",
+		"example.org/gone: lib records v1.0.0, river-like records v1.1.0",
+	} {
+		if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
+		}
+	}
+	if slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "in the entry river-like") }) {
+		t.Errorf("a finding on the record that the build selects:\n%s", strings.Join(got, "\n"))
 	}
 }
 

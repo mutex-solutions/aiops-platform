@@ -1,10 +1,21 @@
 # Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
 # Contract: plugin-system-2026-11.md §5 (a toy registry, class `-`, no tenant data);
-# ADR-060 decisions 5 and 39 (stability experimental, `remote: "no"` until S2b marks it
-# `contrib` in a minor). The definition owns no hook.
+# ADR-060 decisions 5 and 39 (stability experimental). Version 0.2 is the minor that
+# marks it `contrib`, with no compatibleFrom (ADR-063 decisions 14 and 48): its proto,
+# echoers.proto, is beside it and its generated remote adapter in sdk/remote/def/echoers/v0
+# (ADR-063 decision 44). The definition owns no hook. Suite revision 2 adds the four
+# guard cases of ADR-063 decision 14: the deadline, the cap, the breaker and the fallback.
+# Suite revision 3 holds the breaker to what it counts and to its row: a call that its
+# caller cancelled does not count, one that ends at the deadline does, a trial that
+# succeeds closes it, and the names of one row share it. Suite revision 4 holds the
+# guard to the row's activation, whose names may be registered through nodes of their
+# own, and to what it counts: a withheld call or one cancelled in flight does not count,
+# a failed call gives back its place, a success ends a run of failures, a trial that
+# fails keeps the breaker open, and a caller's later deadline does not lift the
+# dispatcher's.
 key: echoers
-version: "0.1"
+version: "0.2"
 stability: experimental
 class: {provider: open, consumer: open}
-remote: "no"
-suite: 1
+remote: contrib
+suite: 4

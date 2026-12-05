@@ -13,6 +13,9 @@
 //
 // Generate reads the generated half of the plugin's manifest from that value
 // without running Apply, and Manifest is manifest schema 1.0 as Go data (ADR-048).
+// FromManifest goes the other way for a remote plugin: it builds the kernel.Plugin of
+// a manifest on the defined value of the plugin whose code runs it (ADR-063 decision
+// 10).
 //
 // The package imports the standard library and sdk/kernel only, so the require
 // list of the SDK module stays the one 00-decisions.md:262 allows.
@@ -94,7 +97,7 @@ import (
 // While it is 0.y a minor may break, and gate check 1 needs the exact minor.
 // tools/pluginapi fails when the exported API of either package changed and this
 // constant did not.
-const APIVersion = "0.3"
+const APIVersion = "0.4"
 
 // Spec is what an author writes (07-c4-plugin-sdk.md:215-223). Durable joins at
 // S3 with the durable definition (ADR-060 decision 29).

@@ -83,14 +83,14 @@ func ctlRun(t *testing.T, env map[string]string, args ...string) result {
 // standIns are the stand-ins of the suite and scenario binaries that a release build
 // embeds, each reporting a pass (ADR-060 decision 46).
 var standIns = authoring.Tools{Suites: fstest.MapFS{
-	"suites/echoers.test":       standIn(`{"Name":"echoers","Revision":1,"Halves":["obligations"]}`),
+	"suites/echoers.test":       standIn(`{"Name":"echoers","Revision":4,"Halves":["obligations"]}`),
 	"suites/scenario-echo.test": standIn(`{"Name":"echo","Version":"1","Halves":["kernel"]}`)}}
 
 // The echo pack: a pack of acme whose bundle inserts one disabled row of the toy
 // echoer of the test release, with content and a fixture (ADR-060 decision 38).
 var echoPack = map[string]string{
 	"plugin.yaml": "manifestVersion: \"1.0\"\nid: acme/echo-pack\nversion: 0.1.0\ntitle: Acme echo pack\nlicense: Apache-2.0\n" +
-		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {echoers: [\"0.1\"]}}\n",
+		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: []\nrequires: {definitions: {echoers: [\"0.2\"]}}\n",
 	"bundle.yaml":        "- insert:\n    - {id: hello, plugin: aiops/example-echoer, roles: [api], enabled: false, config: {name: hello}}\n",
 	"content/README.md":  "# Echo pack\n",
 	"fixtures/echo.json": "{}\n",
@@ -137,7 +137,10 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Stop(10 * time.Second); _ = os.RemoveAll(p.Home) })
-	if s, ok := p.Until(time.Minute, harness.Snapshot.Running); !ok || s.RowState("reload-socket") != "ACTIVE" {
+	// The phase running can come before a row that the first load leaves LOADING is
+	// ACTIVE, so the wait is for the row that install and enable submit through.
+	running := func(s harness.Snapshot) bool { return s.Running() && s.RowState("reload-socket") == "ACTIVE" }
+	if s, ok := p.Until(time.Minute, running); !ok {
 		t.Fatalf("aiops-test did not run the shipped dev with reload-socket ACTIVE: %+v\n%s", s.State.Rows, p.Output())
 	}
 	work := t.TempDir()

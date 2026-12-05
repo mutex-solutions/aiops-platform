@@ -26,7 +26,7 @@ type connectorBox struct {
 }
 
 var echoer = launch.ReleasePlugin{ID: "aiops/example-echoer", Example: map[string]any{"name": "loud"},
-	Feeds: map[string][]string{"echoers": {"0.1"}}}
+	Feeds: map[string][]string{"echoers": {"0.2"}}}
 
 func (b *connectorBox) Release(context.Context, string) (launch.Release, error) {
 	return launch.Release{Digest: "sha256:ab", Plugins: []launch.ReleasePlugin{echoer}}, nil
@@ -46,7 +46,7 @@ func (b *connectorBox) ReadManifest(context.Context, launch.ManifestRequest) (la
 func (b *connectorBox) Vet(context.Context, string) ([]launch.Diagnostic, error) { return nil, nil }
 
 func (b *connectorBox) Suite(_ context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
-	if q.Definitions["echoers"] != "0.1" {
+	if q.Definitions["echoers"] != "0.2" {
 		return launch.SuiteReport{}, errors.New("the pack's registries are not asked")
 	}
 	return launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Halves: []string{"obligations"}}}}, nil
@@ -86,7 +86,7 @@ func TestNewConnector(t *testing.T) {
 		t.Errorf("bundle.yaml:\n%s", bundle)
 	}
 	man, _ := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
-	if !strings.HasSuffix(string(man), packMarker+"\nrequires:\n  definitions:\n    echoers: [\"0.1\"]\n") {
+	if !strings.HasSuffix(string(man), packMarker+"\nrequires:\n  definitions:\n    echoers: [\"0.2\"]\n") {
 		t.Errorf("plugin.yaml:\n%s", man)
 	}
 	other := filepath.Join(t.TempDir(), "other")
@@ -123,7 +123,7 @@ func steps(r def.CheckReport) []string {
 // the echo scenario, which runs before step 7 so that the attestation names it; step 4
 // and step 6 do not apply. A failed scenario skips step 7.
 func TestCheckPack(t *testing.T) {
-	sum := launch.ManifestSummary{ID: "acme/connector-x", Version: "0.1.0", Definitions: map[string][]string{"echoers": {"0.1"}}}
+	sum := launch.ManifestSummary{ID: "acme/connector-x", Version: "0.1.0", Definitions: map[string][]string{"echoers": {"0.2"}}}
 	b := &connectorBox{sum: sum}
 	dir := connector(t, b)
 	r, err := (Library{Box: b}).Check(t.Context(), def.CheckRequest{Dir: dir})
@@ -160,18 +160,18 @@ func TestCheckPackParity(t *testing.T) {
 	}
 	r, err = (Library{Box: b}).Check(t.Context(), def.CheckRequest{Dir: dir, Write: true})
 	man, _ := os.ReadFile(file)
-	if err != nil || r.Steps[1].Outcome != def.StepPass || !strings.Contains(string(man), "echoers: [\"0.1\"]") {
+	if err != nil || r.Steps[1].Outcome != def.StepPass || !strings.Contains(string(man), "echoers: [\"0.2\"]") {
 		t.Errorf("--write: %v, %+v\n%s", err, r.Steps[1], man)
 	}
 }
 
 // checkBox is packBox with what plugin check needs beside it: a release whose
-// instantiable aiops/echoer the rows of the pack feed echoers 0.1 through, and T0 and
+// instantiable aiops/echoer the rows of the pack feed echoers 0.2 through, and T0 and
 // plugingen that find nothing.
 type checkBox struct{ *packBox }
 
 func (checkBox) Release(context.Context, string) (launch.Release, error) {
-	return launch.Release{Digest: "sha256:ab", Plugins: []launch.ReleasePlugin{{ID: "aiops/echoer", Feeds: map[string][]string{"echoers": {"0.1"}}}}}, nil
+	return launch.Release{Digest: "sha256:ab", Plugins: []launch.ReleasePlugin{{ID: "aiops/echoer", Feeds: map[string][]string{"echoers": {"0.2"}}}}}, nil
 }
 
 func (checkBox) Vet(context.Context, string) ([]launch.Diagnostic, error) { return nil, nil }
@@ -273,7 +273,7 @@ type servesBox struct {
 }
 
 func (*servesBox) Release(context.Context, string) (launch.Release, error) {
-	return launch.Release{Digest: "sha256:ab", Manifest: []byte("serves:\n  definitions:\n    echoers:\n      - version: \"0.1\"\n" +
+	return launch.Release{Digest: "sha256:ab", Manifest: []byte("serves:\n  definitions:\n    echoers:\n      - version: \"0.2\"\n" +
 		"        classes:\n          echoers: {provider: open, consumer: open}\n    launch:\n      - version: \"0.2\"\n" +
 		"        classes:\n          ready: {provider: bound, consumer: open}\n")}, nil
 }
@@ -293,7 +293,7 @@ func (b *servesBox) Suite(_ context.Context, q launch.SuiteRequest) (launch.Suit
 // (ADR-060 decisions 9 and 56).
 func TestCheckMapsAKeyByTheServesOfTheRelease(t *testing.T) {
 	sum := launch.ManifestSummary{ID: "acme/ready", Version: "0.1.0", Runtimes: []string{"inproc"}, Provides: []string{"ready"},
-		Definitions: map[string][]string{"launch": {"0.2"}, "echoers": {"0.1"}}}
+		Definitions: map[string][]string{"launch": {"0.2"}, "echoers": {"0.2"}}}
 	b := &servesBox{checkBox: checkBox{&packBox{sum: sum}}}
 	r, err := (Library{Box: b}).Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: pluginDir(t, pack)})
 	if err != nil || len(r.Steps) != 8 || r.Steps[4].Outcome != def.StepPass || len(b.asked) != 1 || b.asked["launch"] != "0.2" {

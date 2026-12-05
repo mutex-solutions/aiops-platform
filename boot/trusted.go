@@ -134,6 +134,20 @@ func lockDigests(home fs.FS, profile string) []LockDigest {
 	return out
 }
 
+// pinnedLock is the lock that the locks section of a generation digest pins
+// (lockDigests): the content digest of an entry, where it has one, follows it.
+func pinnedLock(locks []LockDigest) []LockEntry {
+	var out []LockEntry
+	for _, l := range locks {
+		if n := len(out); n > 0 && l.Name == "content/"+out[n-1].ID {
+			out[n-1].Content = l.Digest
+			continue
+		}
+		out = append(out, LockEntry{ID: l.Name, Digest: l.Digest})
+	}
+	return out
+}
+
 // bootInput reads what boot and every live generation give the gate besides the
 // composition and the module table, and the lines boot prints at every boot: the
 // state of the default release root, allowUnsigned, the accepted licences, each
@@ -141,7 +155,9 @@ func lockDigests(home fs.FS, profile string) []LockDigest {
 // and a warning on each enabled row whose plugin declares credential: broader
 // (08-profiles-roadmap-adrs.md:391). A file that cannot be read denies what it vouches
 // for: every Go module for trust.yaml and the records of the distribution, the rows of
-// an artifact for its lock entry, kept files and record.
+// an artifact for its lock entry, kept files and record. The module table it returns
+// in GateInput.Mods is mods and the entry of each locked remote plugin of the
+// composition (ADR-063 decision 12); mods itself is not changed.
 func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Distribution, rel *Release, tie map[string]Tie) (GateInput, []string) {
 	in := GateInput{Entry: EntryBoot, Mods: mods, Bindings: d.Bindings(), Dist: &d, Tie: tie, Artifacts: map[string]Artifact{}}
 	trust, err := ReadTrust(home)
@@ -216,7 +232,12 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 			lines = append(lines, fmt.Sprintf("pins: the site raises %s from %s, the release's pin, to %s, which --allow-bump admitted (ADR-044 decision 10)", p.Path, p.Release, p.Version))
 		}
 	}
-	lock, lerr := ReadLock(home, profile)
+	// Each locked artifact is read at the digest that c pins, which its digest covers, and
+	// not at the one that plugins.lock names now: the function that the loader holds builds
+	// a pinned artifact alone (profileContext.pinned), so it builds none that the gate did
+	// not judge. A plugins.lock that does not read now denies the artifacts it vouches for.
+	_, lerr := ReadLock(home, profile)
+	lock := pinnedLock(c.Locks)
 	for id := range c.Unread {
 		in.Artifacts[id] = installedArtifact(home, profile, id, lock, lerr)
 	}
@@ -246,7 +267,56 @@ func bootInput(home fs.FS, profile string, c Composition, mods ModuleTable, d Di
 			}
 		}
 	}
+	// A locked remote plugin is no plugin of the module table. Where the table holds the
+	// proxy plugin, whose code runs it, the gate and the graph read its entry from the
+	// manifest that install kept, placed as an entry of the table is, with Runs set
+	// (ADR-063 decisions 12 and 41).
+	if _, proxy := mods[RemoteID]; proxy {
+		in.Mods = maps.Clone(mods)
+		for id, a := range in.Artifacts {
+			man, err := remoteCode(id, a)
+			if _, held := mods[id]; err == nil && !held {
+				in.Mods[id] = d.place(ModuleTable{id: remoteEntry(man)})[id]
+			}
+		}
+	}
 	return in, lines
+}
+
+// remoteEntry is the entry of the locked remote plugin that man declares: its own
+// (Manifest.Entry), with Runs set, and a need of each registry of registers, whether uses
+// repeats it or not, as the value of plugin.FromManifest needs it (ADR-048 decision 46).
+// So the static graph reads the needs of that value (ADR-063 decision 10), and a uses
+// entry that registers lists is no want, as that value ignores it.
+func remoteEntry(man Manifest) ModuleEntry {
+	e := man.Entry()
+	e.Runs = RemoteID
+	for _, r := range man.Registers {
+		e.Wants = slices.DeleteFunc(e.Wants, func(k string) bool { return k == r.Key })
+		if !slices.Contains(e.Needs, r.Key) {
+			e.Needs = append(e.Needs, r.Key)
+		}
+	}
+	return e
+}
+
+// remoteCode returns the manifest that install kept of the remote code that
+// plugins.lock holds under id, read as the gate reads it, or why a is none: its lock
+// entry, kept files or record do not read, or what is kept is not remote code of that
+// id (ADR-063 decision 12). An artifact is remote code by how it is installed: its
+// record names no Go module, so plugins.lock holds its digest (installedArtifact), and
+// its manifest lists the runtime remote. The manifest of in-process code may list remote
+// too, since one plugin value runs in either runtime: its record names its module, and
+// it is no remote code.
+func remoteCode(id string, a Artifact) (Manifest, error) {
+	if a.Err != nil {
+		return Manifest{}, a.Err
+	}
+	man, err := ReadManifest("plugin.yaml of "+id, a.Kept.Manifest, ManifestLenient)
+	if err == nil && (man.ID != id || !slices.Contains(man.Runtimes, "remote") || a.Record.Module != nil) {
+		err = fmt.Errorf("plugins.lock locks no remote code of %s", id)
+	}
+	return man, err
 }
 
 // installedArtifact reads one installed artifact: the digest that plugins.lock names,

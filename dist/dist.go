@@ -92,8 +92,8 @@ func Table(mods ...Module) (boot.Registry, error) {
 			loaderdef.PatchContext.Name(): loaderdef.PatchContext, loaderdef.EntryInit.Name(): loaderdef.EntryInit,
 			loaderdef.VolatileUpdate.Name(): loaderdef.VolatileUpdate,
 		},
-		LoaderConfig: func(rows []loaderdef.EntrySpec, batch boot.BatchFunc, plugins map[string]kernel.Plugin) any {
-			return loader.Config{Rows: rows, Batch: batch, Plugins: plugins}
+		LoaderConfig: func(rows []loaderdef.EntrySpec, batch boot.BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any {
+			return loader.Config{Rows: rows, Batch: batch, Plugins: plugins, Remote: remote}
 		},
 	}, nil
 }

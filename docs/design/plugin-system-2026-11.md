@@ -131,7 +131,7 @@ type Spec[C any] struct {
 	Apply     func(c *kernel.Context, cfg *C) error // the only entry point; everything it registers is an effect
 }
 func Define[C any](s Spec[C]) kernel.Plugin // JSON Schema 2020-12 from C behind a validator interface; Volatile[T] fields
-func FromManifest(m Manifest, apply func(*kernel.Context, Manifest, any) error) kernel.Plugin // declarations as data
+func FromManifest(defined kernel.Plugin, m Manifest, set ContributionSet, apply func(*kernel.Context, Manifest, *ManifestConfig) error) (kernel.Plugin, error) // declarations as data; the signature as built at S2b (ADR-034 decision 21; ADR-063 decisions 10 and 49)
 ```
 
 A definition is a key, an interface and a version. A registration method takes the caller's context first and is implemented as an effect. The worked example is a notifier: the definition, the provider side of `Register`, a process-scope contribution and its test.

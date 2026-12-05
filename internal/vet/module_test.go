@@ -6,6 +6,7 @@ import (
 	"go/build"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -170,6 +171,54 @@ func Run(wg *sync.WaitGroup, f func()) { wg.Go(f) }
 	}
 	if got, err := Module(root, Std{Go: filepath.Join(root, "no", "go")}); err == nil || !strings.Contains(err.Error(), "type-checks no standard library") {
 		t.Errorf("Module with a go that does not run = %v, %v", got, err)
+	}
+}
+
+// The go command builds and tests a package under a directory named node_modules as any
+// other, so step 3 reads it as any other: a plugin that links one is judged on its code.
+func TestModuleReadsNodeModules(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, map[string]string{
+		"go.mod":      "module example.test/p\n\ngo 1.26.0\n",
+		"plugin.yaml": "id: acme/p\n",
+		"plugin.go":   "package p\n\nimport _ \"example.test/p/internal/node_modules/x\"\n",
+		"internal/node_modules/x/x.go": "package x\n\nimport (\n\t\"net\"\n\n\t_ \"" + sdk + "/sdk/remotehost\"\n)\n\n" +
+			"func Open() { net.Listen(\"tcp\", \":0\") }\n",
+	})
+	got, err := Module(root, Std{})
+	var report []string
+	for _, f := range got {
+		report = append(report, f.String())
+	}
+	for _, want := range []string{"internal/node_modules/x/x.go:6: imports " + sdk + "/sdk/remotehost", "internal/node_modules/x/x.go:9: net.Listen"} {
+		if err != nil || !strings.Contains(strings.Join(report, "\n"), want) {
+			t.Errorf("no finding %q: %q, %v", want, report, err)
+		}
+	}
+}
+
+// An import path can name a directory whose name begins with a dot, so a package under a
+// directory named .claude is built once a file imports it, at the root of the plugin
+// too: step 3 reads every directory of the plugin but .git and testdata.
+func TestModuleReadsADirectoryNamedClaude(t *testing.T) {
+	root := t.TempDir()
+	listen := "package x\n\nimport \"net\"\n\nfunc Open() { net.Listen(\"tcp\", \":0\") }\n"
+	put(t, root, map[string]string{
+		"go.mod":                  "module example.test/p\n\ngo 1.26.0\n",
+		"plugin.yaml":             "id: acme/p\n",
+		"plugin.go":               "package p\n\nimport (\n\t_ \"example.test/p/.claude/x\"\n\t_ \"example.test/p/internal/.claude/x\"\n)\n",
+		".claude/x/x.go":          listen,
+		"internal/.claude/x/x.go": listen,
+	})
+	got, err := Module(root, Std{})
+	var report []string
+	for _, f := range got {
+		report = append(report, f.String())
+	}
+	for _, want := range []string{".claude/x/x.go:5: net.Listen", "internal/.claude/x/x.go:5: net.Listen"} {
+		if err != nil || !slices.ContainsFunc(report, func(f string) bool { return strings.HasPrefix(f, want) }) {
+			t.Errorf("no finding %q: %q, %v", want, report, err)
+		}
 	}
 }
 

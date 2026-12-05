@@ -15,7 +15,10 @@
 //   - the rules of 07-c4-plugin-sdk.md:514-520 that a static check decides: the method
 //     set (no side door), the caller's context first, Inventory() on a registry, and
 //     no upstream import. The side-door check reads every package of the root module
-//     outside tools/ and of the SDK module, the fakes and suites included.
+//     outside tools/ and of the SDK module, the fakes and suites included;
+//   - for a definition marked remote: contrib, the rule of 08-profiles-roadmap-adrs.md:645
+//     (ADR-063 decisions 13 and 44): its proto beside it and its generated remote adapter
+//     in sdk/remote/def/<name>/v<N>.
 //
 // A definition whose consumer lands later is no error as long as it has one consumer:
 // 08:676 asks a provider and a consumer per definition, not per key.
@@ -43,9 +46,10 @@ const modPath = "github.com/mutex-solutions/aiops-platform"
 
 // Document references cited in the problems.
 const (
-	docRule   = "08-profiles-roadmap-adrs.md:676; ADR-060 decision 32"
-	docLayout = "ADR-060 decisions 7, 10 and 55"
-	docRules  = "07-c4-plugin-sdk.md:514-520"
+	docRule    = "08-profiles-roadmap-adrs.md:676; ADR-060 decision 32"
+	docLayout  = "ADR-060 decisions 7, 10 and 55"
+	docRules   = "07-c4-plugin-sdk.md:514-520"
+	docContrib = "08-profiles-roadmap-adrs.md:645; ADR-063 decisions 13 and 44"
 )
 
 func main() {
@@ -99,6 +103,7 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 		out = append(out, prefix(d, files(d))...)
 		out = append(out, prefix(d, layout(d))...)
 		out = append(out, prefix(d, imports(d))...)
+		out = append(out, prefix(d, contrib(root, d))...)
 		if len(goFiles(d.dir, false)) > 0 {
 			typed = append(typed, d)
 		}
@@ -472,6 +477,31 @@ func roles(defs []*definition, plugins []plugin) []string {
 		if !consumed[d] {
 			out = append(out, d.rel+": no plugin of a distribution, test distributions and the launcher included, consumes a key of it ("+docRule+")")
 		}
+	}
+	return out
+}
+
+// contrib is the rule of 08-profiles-roadmap-adrs.md:645 for a definition that
+// definition.yaml marks remote: contrib (ADR-063 decisions 13 and 44): its proto is
+// beside the definition, sdk/def/<name>/v<N>/<name>.proto, and its generated remote
+// adapter is a Go file of sdk/remote/def/<name>/v<N> under root, which the adapter
+// generator writes. A definition marked callback or no needs neither. A definition.yaml
+// that is missing or does not read is the report of files and layout.
+func contrib(root string, d *definition) []string {
+	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
+	var f struct {
+		Remote string `yaml:"remote"`
+	}
+	if err != nil || yaml.Unmarshal(src, &f) != nil || f.Remote != "contrib" {
+		return nil
+	}
+	var out []string
+	if _, err := os.Stat(filepath.Join(d.dir, d.name+".proto")); err != nil {
+		out = append(out, "marked contrib, with no proto beside the definition, "+d.name+".proto ("+docContrib+")")
+	}
+	dir := "sdk/remote/def/" + d.name + "/v" + strconv.Itoa(d.major)
+	if len(goFiles(filepath.Join(root, filepath.FromSlash(dir)), false)) == 0 {
+		out = append(out, "marked contrib, with no remote adapter in "+dir+", which go run ./tools/adaptergen -write . writes ("+docContrib+")")
 	}
 	return out
 }

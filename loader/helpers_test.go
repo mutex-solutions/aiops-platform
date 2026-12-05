@@ -91,6 +91,7 @@ type fxOpt struct {
 	role    string
 	rows    []def.EntrySpec
 	plugins map[string]kernel.Plugin
+	remote  func(id string) (kernel.Plugin, error) // Config.Remote
 	keys    map[string]kernel.AnyKey
 	modules []launch.CatalogEntry
 	pre     []kernel.Plugin // mounted before the loader
@@ -159,7 +160,7 @@ func newFx(t *testing.T, o fxOpt) *fx {
 		if o.batch != nil {
 			b = o.batch(root)
 		}
-		cfg = Config{Rows: o.rows, Batch: b, Plugins: o.plugins}
+		cfg = Config{Rows: o.rows, Batch: b, Plugins: o.plugins, Remote: o.remote}
 	}
 	x.root, x.cat = root, l
 	x.fiber = root.Plugin(loaderPlugin, cfg)

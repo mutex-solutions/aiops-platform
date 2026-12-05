@@ -3,9 +3,11 @@
 package callpath
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
@@ -234,7 +236,8 @@ func TestOverflowBeyondEightOutstandingIsRecordedFailure(t *testing.T) {
 }
 
 // A tiny stress run keeps every arrival, observation and causal checkpoint, and
-// reactivates the owner exactly at every OwnerUpdateEvery-th schedule.
+// reactivates the owner at every OwnerUpdateEvery-th schedule, as reactivations reads
+// the record.
 func TestStressRecordsEverythingAndOwnerUpdatesReactivate(t *testing.T) {
 	forBackends(t, func(t *testing.T, ctx context.Context, b scale.Backend) {
 		p := tinyStress()
@@ -249,8 +252,8 @@ func TestStressRecordsEverythingAndOwnerUpdatesReactivate(t *testing.T) {
 			t.Fatalf("caller split %v", rec.Observations.CallerCounts)
 		}
 		if s.Overflow == 0 && s.Failed == 0 && s.TimedOut == 0 {
-			if s.OwnerReactivations != 4 || s.ConsumerReactivations != 4 {
-				t.Fatalf("4 owner updates produced %d owner activations and %d bindings", s.OwnerReactivations, s.ConsumerReactivations)
+			if problem := reactivations(rec); problem != "" {
+				t.Fatal(problem)
 			}
 			// before-window + one per owner update + after-drain.
 			if len(rec.Checkpoints) != 6 {
@@ -262,6 +265,95 @@ func TestStressRecordsEverythingAndOwnerUpdatesReactivate(t *testing.T) {
 		}
 		if problems := checkFinal(fx, rec, p); len(problems) != 0 {
 			t.Fatal(problems)
+		}
+	})
+}
+
+// reactivations says why the owner activations and the consumer bindings of rec, a
+// record with no overflow, failure or timeout, do not answer its owner updates, or "".
+// An owner item that starts once every earlier owner item is done reactivates the owner
+// and rebinds the consumer on its own. Owner items that overlap may land while the
+// provider still restarts, where the runtime merges them into one reactivation. So each
+// run of owner items that overlap, read from the times of the record, gives at least
+// one of each, and no owner update gives more than one: with no overlap, one of each
+// for each update.
+func reactivations(rec StressRecord) string {
+	s := SummarizeStress(rec)
+	var owner []Mutation
+	for _, m := range rec.Mutations {
+		if m.Owner {
+			owner = append(owner, m)
+		}
+	}
+	slices.SortFunc(owner, func(a, b Mutation) int { return cmp.Compare(a.StartNS, b.StartNS) })
+	runs, done := uint64(0), int64(-1)
+	for _, m := range owner {
+		if m.StartNS > done {
+			runs++
+		}
+		done = max(done, m.DoneNS)
+	}
+	if n := uint64(s.OwnerUpdates); s.OwnerReactivations < runs || s.OwnerReactivations > n || s.ConsumerReactivations < runs || s.ConsumerReactivations > n {
+		return fmt.Sprintf("%d owner updates, %d once the items that overlap are taken together, produced %d owner activations and %d bindings", n, runs, s.OwnerReactivations, s.ConsumerReactivations)
+	}
+	return ""
+}
+
+// Owner update items that overlap may land while the provider still restarts, and the
+// runtime then merges them into one reactivation, while each item still sees a binding
+// newer than the one before its update and ends ok. So the check of a stress record
+// wants one owner activation and one binding for each owner update only where no two
+// owner items overlap, as their times in the record show, and does not depend on how
+// fast an item runs. The records of tinyStress below have owner items 4, 9, 14 and 19,
+// each done 5 ms after its start at its schedule, or with item 4 held until item 9
+// starts; the stress runs hold item 4 so, by the seam BeforeItem, as an item that stalls
+// on a loaded machine does.
+func TestOwnerUpdatesThatOverlapMayMerge(t *testing.T) {
+	record := func(overlap bool, owners, bindings uint64) StressRecord {
+		rec := StressRecord{OwnerGenEnd: owners, BindGenEnd: bindings}
+		for _, k := range []int{4, 9, 14, 19} {
+			at := int64(k) * int64(10*time.Millisecond)
+			rec.Mutations = append(rec.Mutations, Mutation{K: k, Owner: true, ScheduledNS: at, StartNS: at, DoneNS: at + int64(5*time.Millisecond), Outcome: MutationOK})
+		}
+		if overlap {
+			rec.Mutations[0].StartNS, rec.Mutations[0].DoneNS = rec.Mutations[1].StartNS, rec.Mutations[1].DoneNS
+		}
+		return rec
+	}
+	for _, c := range []struct {
+		overlap          bool
+		owners, bindings uint64
+		ok               bool
+	}{
+		{false, 4, 4, true}, {false, 3, 3, false}, {false, 4, 3, false}, {false, 5, 5, false},
+		{true, 3, 3, true}, {true, 4, 3, true}, {true, 4, 4, true}, {true, 3, 2, false}, {true, 2, 3, false}, {true, 5, 4, false},
+	} {
+		if problem := reactivations(record(c.overlap, c.owners, c.bindings)); (problem == "") != c.ok {
+			t.Errorf("owner items 4 and 9 overlap %v, %d owner activations and %d bindings: %q, want accepted %v", c.overlap, c.owners, c.bindings, problem, c.ok)
+		}
+	}
+	forBackends(t, func(t *testing.T, ctx context.Context, b scale.Backend) {
+		p := tinyStress()
+		fx := newFixture(t, ctx, b, FixtureOptions{Leaves: p.Leaves})
+		nine, scheduled := make(chan struct{}), make(chan struct{})
+		rec := RunStress(ctx, fx, p, 3, StressHooks{
+			BeforeItem: func(k int) {
+				switch k {
+				case 4: // owner item 4 waits until owner item 9 is admitted
+					select {
+					case <-nine:
+					case <-scheduled: // item 9 overflowed
+					}
+				case 9:
+					close(nine)
+				}
+			},
+			AfterSchedule: func() { close(scheduled) },
+		})
+		if s := SummarizeStress(rec); s.Overflow == 0 && s.Failed == 0 && s.TimedOut == 0 {
+			if problem := reactivations(rec); problem != "" {
+				t.Error(problem)
+			}
 		}
 	})
 }

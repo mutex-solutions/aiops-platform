@@ -128,7 +128,7 @@ var Template = map[string][]byte{"plugin.go": []byte("package echo\n"), "interna
 
 // Echo is the plugin of the suite: acme/echo, in process, contributing to echoers.
 var Echo = launch.ManifestSummary{ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"inproc"},
-	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.1"}}}
+	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}}
 
 // Shipped are the shipped profiles of the suite, cli, dev and ops, which renders no row.
 var Shipped = map[string][]byte{"profiles/cli/profile.yaml": []byte("bundles: [aiops-core, aiops-cli]\n"),
@@ -491,9 +491,9 @@ func Run(t *testing.T, mount Mount) {
 			}
 			echo := st.Pred.Definitions["echoers"]
 			if st.Type != "https://in-toto.io/Statement/v1" || len(st.Subject) != 1 || st.Subject[0].Name != "acme/echo@0.1.0" ||
-				echo.Version != "0.1" || echo.Suite != 1 || !slices.Equal(echo.Halves, []string{"obligations"}) ||
+				echo.Version != "0.2" || echo.Suite != 1 || !slices.Equal(echo.Halves, []string{"obligations"}) ||
 				!slices.Equal(st.Pred.NotRun, []string{"TestTwoTenants"}) {
-				t.Errorf("the attestation %s; want acme/echo@0.1.0 with echoers 0.1, suite 1, the obligations, and TestTwoTenants not run", r.Attestation)
+				t.Errorf("the attestation %s; want acme/echo@0.1.0 with echoers 0.2, suite 1, the obligations, and TestTwoTenants not run", r.Attestation)
 			}
 		})
 
@@ -538,7 +538,7 @@ func Run(t *testing.T, mount Mount) {
 		})
 
 		rec.Run(t, "operations.O17 plugin install writes nothing on a denial, rebuild-required or a pack into cli", func(t *testing.T) {
-			deny := launch.Verdict{Clauses: []launch.Clause{{Check: 2, Outcome: launch.OutcomeDeny, Reason: "requires echoers 0.2"}}}
+			deny := launch.Verdict{Clauses: []launch.Clause{{Check: 2, Outcome: launch.OutcomeDeny, Reason: "requires echoers 0.3"}}}
 			for why, c := range map[string]struct {
 				s       Setup
 				profile string

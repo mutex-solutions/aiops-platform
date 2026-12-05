@@ -232,10 +232,14 @@ type Digest [32]byte
 // row composed before it or of the loader's row, so none of their rows is inserted;
 // gate check 8 denies them (ADR-047 decision 6). Unread holds, by plugin id, why the
 // kept bundle of an installed artifact is missing or does not parse: none of its rows
-// is inserted, and gate check 5 or 8 denies it (ADR-047 decisions 6 and 18).
+// is inserted, and gate check 5 or 8 denies it (ADR-047 decisions 6 and 18). Locks are
+// the lock digests that Compose was given and that Digest covers: the artifact that
+// the generation pinned for each locked id, which a mount is held to (ADR-063 decision
+// 12).
 type Composition struct {
 	Rows         []ComposedRow
 	Digest       Digest
+	Locks        []LockDigest
 	MinStability string
 	Clashes      []string
 	Unread       map[string]string
@@ -270,6 +274,12 @@ type ModuleEntry struct {
 	// Schema is the configSchema of the manifest, which --dump-config-schema merges
 	// (ADR-060 decision 14); nil when there is none.
 	Schema map[string]any
+	// Runs is set on the entry of a locked remote plugin only, which is no plugin of the
+	// module table: boot reads that entry from the manifest that install kept, at every
+	// boot and live generation (bootInput), and Runs names the plugin of the module
+	// table whose code runs it, RemoteID. The needs of that code are the row's too, and
+	// the gate judges them under that id (ADR-063 decisions 12 and 41).
+	Runs string
 }
 
 // HookDecl is one hook a plugin listens on, at the stage StageName. Stage is the

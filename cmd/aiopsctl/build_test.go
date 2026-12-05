@@ -143,7 +143,7 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	// build list, the suites of the first-party plugins among them, so that the
 	// first-party rows run their suites against what the binary links; without the flag
 	// the raise fails (ADR-044 decision 10).
-	bump := bumpPlugin(t, src, echo, "golang.org/x/mod", "v0.42.0", "v0.42.1")
+	bump := bumpPlugin(t, src, echo, "bump", "golang.org/x/mod", "v0.42.0", "v0.42.1")
 	if _, _, err := build(t.TempDir(), bump); err == nil || !strings.Contains(err.Error(), "--allow-bump golang.org/x/mod admits the raise") {
 		t.Errorf("a raise without --allow-bump: %v", err)
 	}
@@ -155,6 +155,20 @@ func TestDistBuildSignAndUse(t *testing.T) {
 		"aiops-platform/plugins/clock ", "aiops-platform/plugins/operations ", ", on the raised build list (ADR-044 decision 10)"} {
 		if err != nil || !strings.Contains(printed, want) {
 			t.Errorf("a raise with --allow-bump: %v, the progress lacks %q:\n%s", err, want, printed)
+		}
+	}
+	// A site cannot raise gRPC (ADR-044 decisions 36 and 37): --allow-bump passes the
+	// strict-version check, since the release pipeline builds no gRPC module, and the
+	// build fails at the deny-list scan on the codec registration, whose exception
+	// names the version it was read at, the release's, which a site cannot add to.
+	rpc := bumpPlugin(t, src, echo, "rpc", "google.golang.org/grpc", "v1.82.1", "v1.82.2")
+	allow = []string{"google.golang.org/grpc"}
+	_, _, err = build(t.TempDir(), rpc)
+	allow = nil
+	for _, want := range []string{"init deny-list: a global codec: google.golang.org/grpc/encoding.RegisterCodecV2 in google.golang.org/grpc/encoding/proto.init",
+		"; the exception names it at google.golang.org/grpc v1.82.1, the version it was read at, and this build links v1.82.2"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a raise of gRPC with --allow-bump: the refusal lacks %q: %v", want, err)
 		}
 	}
 
@@ -298,7 +312,7 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 		statement = d.Plugins["acme/echo"].Attestation
 	}
 	if err != nil || !strings.Contains(progress.String(), "suites: go test "+echo.path+"/...") || !strings.Contains(progress.String(), "suites: the suite of echoers on "+echo.path) ||
-		!strings.Contains(string(statement), `"echoers":{"version":"0.1","suite":1,"halves":["obligations"]}`) {
+		!strings.Contains(string(statement), `"echoers":{"version":"0.2","suite":4,"halves":["obligations"]}`) {
 		t.Errorf("plugin verify of %s: %v, the statement %s\n%s", echo.path, err, statement, progress.String())
 	}
 	badDir := filepath.Join(filepath.Dir(dir), "badecho")
@@ -462,9 +476,9 @@ func render(t *testing.T, src, dir, id, registry string, edit func(map[string]st
 }
 
 // bumpPlugin writes into src the module path at the version raised, a copy of its zip at
-// version with another version, and example.com/acme/bump at v0.1.0: the echoer under
-// the id acme/bump, whose go.mod requires path at raised.
-func bumpPlugin(t *testing.T, src string, echo modulePin, path, version, raised string) modulePin {
+// version with another version, and example.com/acme/<name> at v0.1.0: the echoer under
+// the id acme/<name>, whose go.mod requires path at raised.
+func bumpPlugin(t *testing.T, src string, echo modulePin, name, path, version, raised string) modulePin {
 	t.Helper()
 	esc, _ := module.EscapePath(path)
 	at := filepath.Join(src, esc, "@v")
@@ -506,7 +520,7 @@ func bumpPlugin(t *testing.T, src string, echo modulePin, path, version, raised 
 		}
 		b, err := os.ReadFile(p)
 		rel, _ := filepath.Rel(dir, p)
-		files[rel] = strings.ReplaceAll(strings.ReplaceAll(string(b), "example.com/acme/echo", "example.com/acme/bump"), "acme/echo", "acme/bump")
+		files[rel] = strings.ReplaceAll(strings.ReplaceAll(string(b), "example.com/acme/echo", "example.com/acme/"+name), "acme/echo", "acme/"+name)
 		return errors.Join(err, os.Chmod(p, 0o644))
 	})
 	files["go.mod"] += "\nrequire " + path + " " + raised + "\n"
@@ -516,7 +530,7 @@ func bumpPlugin(t *testing.T, src string, echo modulePin, path, version, raised 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return zipModule(t, src, "example.com/acme/bump", dir)
+	return zipModule(t, src, "example.com/acme/"+name, dir)
 }
 
 // roguePlugin writes example.com/acme/rogue at v0.1.0 into src: the echoer under the

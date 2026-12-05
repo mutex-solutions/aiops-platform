@@ -1,0 +1,29 @@
+# A descriptor set of one file as the compiler writes it: one service with a unary call,
+# a bidirectional stream and a server stream, the last of a nested message.
+file {
+  name: "sdk/remote/x/x.proto"
+  package: "aiops.x"
+  message_type { name: "Req" }
+  message_type {
+    name: "Res"
+    nested_type { name: "Part" }
+  }
+  service {
+    name: "Store"
+    method { name: "Get" input_type: ".aiops.x.Req" output_type: ".aiops.x.Res" }
+    method {
+      name: "Session"
+      input_type: ".aiops.x.Req"
+      output_type: ".aiops.x.Res"
+      client_streaming: true
+      server_streaming: true
+    }
+    method {
+      name: "Watch"
+      input_type: ".aiops.x.Req"
+      output_type: ".aiops.x.Res.Part"
+      server_streaming: true
+    }
+  }
+  syntax: "proto3"
+}

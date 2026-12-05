@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -167,7 +169,11 @@ func TestRetainedStartupErrorSurvivesDisposalUntilExpiry(t *testing.T) {
 }
 
 // A waiter registered before disposal keeps the exact record alive: it gets the
-// startup error even when the archive evicted the record before the waiter ran.
+// startup error even when the archive evicted the record before the waiter ran. Half the
+// waiters start 100 ms late, as on a loaded machine, so that each run holds the release
+// to the waiters themselves and not to a time: a release that waits for a time, as the
+// 20 ms that the case once gave them, evicts the records of the late half first, and
+// each of those gets ErrExpired.
 func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 	const fibers = 40
 	for name, build := range retentionCandidates() {
@@ -209,15 +215,34 @@ func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 			}
 			waiter := r.(Waiter)
 			results := make(chan error, fibers)
-			for _, id := range ids {
-				go func() { results <- waiter.AwaitFiber(ctx, id) }()
+			late := make(chan struct{})
+			time.AfterFunc(100*time.Millisecond, func() { close(late) })
+			for i, id := range ids {
+				go func() {
+					if i%2 == 1 {
+						<-late
+					}
+					results <- waiter.AwaitFiber(ctx, id)
+				}()
 			}
 			for _, id := range ids {
 				if err := r.Dispose(ctx, id); err != nil {
 					t.Fatal(err)
 				}
 			}
-			time.Sleep(20 * time.Millisecond) // Let every waiter register before the group is released.
+			// Let every waiter register before the group is released, however the
+			// machine schedules them: a waiter that waits in a select inside AwaitFiber
+			// has handed its request over, registered on graph-lock and queued in the
+			// inbox of the reconciler's owner, which then handles it before the
+			// Snapshots queued after it.
+			for deadline := time.Now().Add(10 * time.Second); parked(t.Name()) < fibers; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d of %d waiters wait in AwaitFiber", parked(t.Name()), fibers)
+				}
+			}
+			if _, err := r.Snapshots(ctx); err != nil {
+				t.Fatal(err)
+			}
 			close(gate)
 			for range fibers {
 				if err := <-results; !errors.Is(err, boom) {
@@ -232,6 +257,26 @@ func TestInFlightWaiterSurvivesArchiveEviction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parked counts the goroutines started by the test named test, whose stack holds its
+// name, that wait in a select inside AwaitFiber.
+func parked(test string) int {
+	fn, _, _ := strings.Cut(test, "/")
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	for n == len(buf) {
+		buf = make([]byte, 2*len(buf))
+		n = runtime.Stack(buf, true)
+	}
+	count := 0
+	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "[select") && strings.Contains(g, ").AwaitFiber(") && strings.Contains(g, "."+fn+".") {
+			count++
+		}
+	}
+	return count
 }
 
 func newGate() chan struct{} { return make(chan struct{}) }

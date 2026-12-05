@@ -26,8 +26,8 @@ import (
 // reads, or the step that builds the check is later. What a failure means follows the
 // failure matrix (08-profiles-roadmap-adrs.md:466-471):
 //
-//   - a row whose plugin is not in the module table is inactive when optional
-//     and stops boot when required;
+//   - a row whose plugin is neither in the module table nor locked as remote code
+//     is inactive when optional and stops boot when required (ADR-063 decision 12);
 //   - a denied optional row is detached as disabled in the launcher's copy
 //     and listed; a denied required row stops boot;
 //   - a failure marked Stop stops boot whatever the row: isolate on a bound
@@ -558,10 +558,11 @@ func (g *gate) fail(check int, r Row, rule Rule, stop bool, format string, a ...
 		Stop: stop || g.required[r.ID], Reason: fmt.Sprintf(format, a...)}
 }
 
-// resolve looks the plugin of an enabled row up in the module table. The two
-// core plugins are built into the loader (plugin-system-2026-11.md §6). A
-// remote plugin is not read before S2b, so such a row is refused here with that
-// reason (03-c3-kernel.md:357).
+// resolve looks the plugin of an enabled row up in the module table, which holds the
+// entry of each locked remote plugin that the binary can run beside its own
+// (bootInput; 03-c3-kernel.md:357; ADR-063 decision 12). The two core plugins are built
+// into the loader (plugin-system-2026-11.md §6). A plugin that is neither in the table
+// nor locked as remote code is refused here, with what the home holds of it.
 func (g *gate) resolve(r Row) (RowResult, bool) {
 	if r.Plugin == pluginGroup || r.Plugin == pluginInclude {
 		return RowResult{}, true
@@ -569,9 +570,13 @@ func (g *gate) resolve(r Row) (RowResult, bool) {
 	if _, ok := g.in.Mods[r.Plugin]; ok {
 		return RowResult{}, true
 	}
-	f := g.fail(checkResolve, r, RuleModuleMissing, false,
-		"plugin %q is not in the module table (a remote plugin is not read before S2b)", r.Plugin)
-	return f, false
+	why := ", and plugins.lock locks no remote code of that id"
+	if a, ok := g.in.Artifacts[r.Plugin]; ok && a.Err != nil {
+		why = ", and its installed artifact does not read: " + a.Err.Error()
+	} else if g.remote(r.Plugin) {
+		why = ": plugins.lock locks it as remote code, and the module table holds no " + RemoteID + ", whose code runs it"
+	}
+	return g.fail(checkResolve, r, RuleModuleMissing, false, "plugin %q is not in the module table%s (ADR-063 decision 12)", r.Plugin, why), false
 }
 
 // classes is gate check 7 for one enabled row whose plugin resolved: the
@@ -592,11 +597,20 @@ func (g *gate) classes(r Row) []RowResult {
 				"row %q provides provider-bound key %q and plugin %q is not in its binding [%s]", r.ID, k, r.Plugin, quoted(b)))
 		}
 	}
-	// A Want resolves through the consumer binding as a Need does.
-	for _, k := range union(e.Needs, e.Wants, r.Inject) {
-		if b := g.consumer[k]; g.cb[k] && !inSet(r.Plugin, b...) {
-			out = append(out, g.fail(c, r, RuleConsumerBinding, false,
-				"row %q injects consumer-bound key %q and plugin %q is not in its binding [%s]", r.ID, k, r.Plugin, quoted(b)))
+	// A Want resolves through the consumer binding as a Need does. What the manifest of a
+	// locked remote plugin uses is judged under the row's own plugin, so no manifest takes
+	// a key through the bindings of the proxy plugin, and the needs of the proxy's code
+	// under the proxy's id, which the binding lists name (ADR-063 decisions 10 and 41).
+	code := g.mods[e.Runs]
+	for _, as := range []struct {
+		id   string
+		keys []string
+	}{{r.Plugin, union(e.Needs, e.Wants, r.Inject)}, {e.Runs, union(code.Needs, code.Wants)}} {
+		for _, k := range as.keys {
+			if b := g.consumer[k]; g.cb[k] && !inSet(as.id, b...) {
+				out = append(out, g.fail(c, r, RuleConsumerBinding, false,
+					"row %q injects consumer-bound key %q and plugin %q is not in its binding [%s]", r.ID, k, as.id, quoted(b)))
+			}
 		}
 	}
 	for _, k := range e.Wants {
@@ -617,10 +631,18 @@ func (g *gate) classes(r Row) []RowResult {
 				"required row %q isolates provider-bound key %q: isolate is never set on a required row", r.ID, k))
 		}
 	}
-	for _, h := range e.Hooks {
-		if l := g.sealed[h.Hook]; g.sh[h.Hook] && !inSet(r.Plugin, l...) {
-			out = append(out, g.fail(c, r, RuleSealedHook, false,
-				"row %q listens on sealed hook %q and plugin %q is not in its listener list [%s]", r.ID, h.Hook, r.Plugin, quoted(l)))
+	// The hooks of the manifest of a locked remote plugin are judged under the row's own
+	// plugin, and those of the code that runs it, which its value listens on too
+	// (ModuleEntry.listens), under that code's id, as the needs of each are.
+	for _, as := range []struct {
+		id    string
+		hooks []HookDecl
+	}{{r.Plugin, e.Hooks}, {e.Runs, code.Hooks}} {
+		for _, h := range as.hooks {
+			if l := g.sealed[h.Hook]; g.sh[h.Hook] && !inSet(as.id, l...) {
+				out = append(out, g.fail(c, r, RuleSealedHook, false,
+					"row %q listens on sealed hook %q and plugin %q is not in its listener list [%s]", r.ID, h.Hook, as.id, quoted(l)))
+			}
 		}
 	}
 	return out

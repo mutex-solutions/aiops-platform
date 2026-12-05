@@ -37,7 +37,7 @@ row rogue plugin=o/other enabled=true required=false group=false roles=-
 
 row missing plugin=x/none enabled=true required=false group=false roles=-
   config {}
-  # gate: detached as disabled: module table lookup, rule module-missing: plugin "x/none" is not in the module table (a remote plugin is not read before S2b)
+  # gate: detached as disabled: module table lookup, rule module-missing: plugin "x/none" is not in the module table, and plugins.lock locks no remote code of that id (ADR-063 decision 12)
 
 row iso plugin=o/open enabled=true required=false group=false roles=-
   config {}
@@ -67,7 +67,7 @@ check 9 Remote scope: not evaluated until S2b
 check 10 Attestation: not evaluated at profile render: no signed distribution manifest is given
 
 ## diagnostics
-warning: row "missing" is inactive: plugin "x/none" is not in the module table (a remote plugin is not read before S2b)
+warning: row "missing" is inactive: plugin "x/none" is not in the module table, and plugins.lock locks no remote code of that id (ADR-063 decision 12)
 error: static graph: gate check 7 (Key and hook classes), rule isolate-bound: row "iso" isolates provider-bound key "pk" and plugin "o/open" is not its bound provider
 warning: row "rogue" detached as disabled: gate check 7 (Key and hook classes), rule provider-binding: row "rogue" provides provider-bound key "pk" and plugin "o/other" is not in its binding ["o/prov"]
 error: static graph: two-providers: rows "grp:c1", "grp:c2" all provide key "ok" in the realm of row "grp"; one provider per key per realm

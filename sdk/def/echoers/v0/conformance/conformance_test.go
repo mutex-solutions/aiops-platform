@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
@@ -77,6 +78,26 @@ func TestASuiteWithASkippedCaseRecordsNothing(t *testing.T) {
 	}
 }
 
+// The suite revision of definition.yaml is raised when the suite gains cases inside a
+// minor (ADR-060 decision 10). Revision 4 is the five obligations and the sixteen guard
+// cases of revision 3, the four guard cases of ADR-063 decision 14, a breaker that stays
+// closed after its trial, and the three cases that hold a breaker to what it counts and
+// to its row, guard-cancelled, guard-waiter and guard-row; revision 4 holds the guard to
+// the row's activation and to what the cases of the deadline, the cap, the breaker,
+// guard-cancelled and guard-row add (the suite's package doc). A case more or less is
+// another revision.
+func TestSuiteRevision(t *testing.T) {
+	src, err := os.ReadFile("../definition.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := deftest.Parse(string(src))
+	if err != nil || f.Suite != 4 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
+		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 4 is 5 and 16",
+			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+	}
+}
+
 const stubEnv = "ECHOERS_CONFORMANCE_STUB"
 
 var failLine = regexp.MustCompile(`(?m)^\s+\S+\.go:\d+: (\S+): `)
@@ -106,49 +127,55 @@ func TestStubFailsOncePerObligation(t *testing.T) {
 	}
 }
 
-const leaselessEnv = "ECHOERS_CONFORMANCE_LEASELESS"
+const unguardedEnv = "ECHOERS_CONFORMANCE_UNGUARDED"
 
-// A dispatcher that keeps every rule but one, the lease on a contribution's fiber
-// around each call (07-c4-plugin-sdk.md:503, M2), fails the guard half on the one
-// case that holds a call in flight while the contribution's fiber is disposed. The
-// suite runs in a child process, whose failure is the point.
-func TestLeaselessDispatcherFailsTheGuardHalf(t *testing.T) {
-	if os.Getenv(leaselessEnv) == "1" {
+// A dispatcher that keeps every rule of the registry and no part of the owner-side
+// guard around a call (07-c4-plugin-sdk.md:520, M2) fails the guard half on the case
+// of each part, with one line each: the lease on the contribution's fiber, the
+// deadline, the cap, the breaker and the fallback (ADR-063 decision 14), and on the two
+// cases of revision 3 that need a breaker to open, guard-waiter and guard-row. It
+// passes guard-cancelled: with no breaker, a cancelled call opens none. The suite runs
+// in a child process, whose failure is the point.
+func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
+	if os.Getenv(unguardedEnv) == "1" {
 		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
 			root := kerneltest.New(t)
-			return conformance.Dispatcher(root.Plugin(leaseless, nil)), root
+			return conformance.Dispatcher(root.Plugin(unguarded, nil)), root
 		})
 		return
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestLeaselessDispatcherFailsTheGuardHalf$", "-test.count=1")
-	cmd.Env = append(os.Environ(), leaselessEnv+"=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
+	cmd.Env = append(os.Environ(), unguardedEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("the guard half passed a dispatcher that takes no lease:\n%s", out)
+		t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
 	}
 	var got []string
 	for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
 		got = append(got, m[1])
 	}
-	if want := []string{"echoers/guard-lease"}; !slices.Equal(got, want) {
-		t.Fatalf("failure lines name %v, want %v:\n%s", got, want, out)
+	want := []string{"echoers/guard-lease", "echoers/guard-deadline", "echoers/guard-cap", "echoers/guard-breaker", "echoers/guard-fallback",
+		"echoers/guard-waiter", "echoers/guard-row"}
+	last := append(slices.Clone(want[1:5]), "echoers/guard-cancelled", "echoers/guard-waiter", "echoers/guard-row")
+	if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], last) {
+		t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, last, out)
 	}
 }
 
-// leaseless provides echoers.Key with a registry per activation that calls a
-// echoer without entering its fiber.
-var leaseless = kernel.Define(kernel.Plugin{ID: "test/leaseless", Provides: []kernel.AnyKey{echoers.Key},
+// unguarded provides echoers.Key with a registry per activation that calls
+// an echoer with the caller's context and nothing around the call.
+var unguarded = kernel.Define(kernel.Plugin{ID: "test/unguarded", Provides: []kernel.AnyKey{echoers.Key},
 	Apply: func(c *kernel.Context, _ any) error {
-		return echoers.Key.Provide(c, &leaselessRegistry{act: c, regs: map[string]echoers.Echoer{}})
+		return echoers.Key.Provide(c, &unguardedRegistry{act: c, regs: map[string]echoers.Echoer{}})
 	}})
 
-type leaselessRegistry struct {
+type unguardedRegistry struct {
 	act  *kernel.Context
 	mu   sync.Mutex
 	regs map[string]echoers.Echoer
 }
 
-func (r *leaselessRegistry) Register(c *kernel.Context, name string, x echoers.Echoer) error {
+func (r *unguardedRegistry) Register(c *kernel.Context, name string, x echoers.Echoer) error {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return kernel.ErrInactive
@@ -173,7 +200,7 @@ func (r *leaselessRegistry) Register(c *kernel.Context, name string, x echoers.E
 	})
 }
 
-func (r *leaselessRegistry) Echo(ctx context.Context, name, msg string) (string, error) {
+func (r *unguardedRegistry) Echo(ctx context.Context, name, msg string) (string, error) {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return "", kernel.ErrInactive
@@ -185,10 +212,226 @@ func (r *leaselessRegistry) Echo(ctx context.Context, name, msg string) (string,
 	if x == nil {
 		return "", echoers.ErrUnknown
 	}
-	return x.Echo(ctx, msg) // no lease on the echoer's fiber
+	return x.Echo(ctx, msg) // no lease, deadline, cap or breaker
 }
 
-func (r *leaselessRegistry) Inventory() []string {
+func (r *unguardedRegistry) Inventory() []string {
+	leave, ok := r.act.Enter()
+	if !ok {
+		return nil
+	}
+	defer leave()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Sorted(maps.Keys(r.regs))
+}
+
+const flawEnv = "ECHOERS_CONFORMANCE_FLAW"
+
+// The flaws of a guard: each is one departure from what the guard half holds a
+// dispatcher to from suite revision 4, and sound is none.
+const (
+	sound            = "sound"
+	countsCancelled  = "counts-cancelled"           // a call that ends with its caller's own context counts towards the breaker
+	neverCloses      = "never-closes"               // a trial call that succeeds does not close the breaker
+	forgivesDeadline = "forgives-deadline"          // a call that ends at the deadline does not count towards the breaker
+	guardPerName     = "guard-per-name"             // each name has a guard of its own, where a row has one
+	guardPerContext  = "guard-per-context"          // each context node that registered names has a guard, where the row's activation has one
+	capPerName       = "cap-per-name"               // the breaker is the row's and each name has a cap of its own
+	countsInFlight   = "counts-cancelled-in-flight" // a call whose caller cancels it in flight counts towards the breaker
+	deadlineIfNone   = "deadline-if-none"           // the deadline is set only on a call whose caller set none
+	keepsPlace       = "keeps-place"                // a call that fails keeps its place under the cap
+	countsWithheld   = "counts-withheld"            // a call withheld at the cap counts towards the breaker
+	restCloses       = "rest-closes"                // an open breaker closes when its rest ends, and every call is made
+	notInARow        = "not-in-a-row"               // a success while the breaker is closed does not end a run of failures
+)
+
+// A dispatcher that keeps the owner-side guard with one flaw fails the guard half on the
+// cases of that flaw, with one line each, and on no other; the same dispatcher with no
+// flaw passes. The suite runs in a child process, whose failure is the point.
+func TestAFlawedGuardFailsItsCase(t *testing.T) {
+	if f := os.Getenv(flawEnv); f != "" {
+		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
+			root := kerneltest.New(t)
+			return conformance.Dispatcher(root.Plugin(flawed(f), nil)), root
+		})
+		return
+	}
+	row := []string{"echoers/guard-cap", "echoers/guard-row"}
+	wants := map[string][]string{sound: nil, countsCancelled: {"echoers/guard-cancelled"}, neverCloses: {"echoers/guard-breaker"},
+		forgivesDeadline: {"echoers/guard-waiter"}, guardPerName: row, guardPerContext: row, capPerName: {"echoers/guard-cap"},
+		countsInFlight: {"echoers/guard-cancelled"}, deadlineIfNone: {"echoers/guard-deadline"},
+		keepsPlace: {"echoers/guard-breaker", "echoers/guard-row"}, countsWithheld: {"echoers/guard-cap"}, restCloses: {"echoers/guard-breaker"},
+		notInARow: {"echoers/guard-row"}}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for f, want := range wants {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
+			cmd.Env = append(os.Environ(), flawEnv+"="+f)
+			out, err := cmd.CombinedOutput()
+			var got []string
+			for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+				got = append(got, m[1])
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if (err == nil) != (want == nil) || !slices.Equal(got, want) {
+				t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// flawed provides echoers.Key with a registry per activation that keeps every rule of
+// the registry and the owner-side guard, per row, with the one flaw named.
+func flawed(flaw string) kernel.Plugin {
+	return kernel.Define(kernel.Plugin{ID: "test/flawed", Provides: []kernel.AnyKey{echoers.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return echoers.Key.Provide(c, &flawedRegistry{act: c, flaw: flaw, regs: map[string]*flawedEntry{}})
+		}})
+}
+
+// The limits of the flawed guard. Its rest is long enough that a case reads an open
+// breaker as open within it.
+const (
+	flawedDeadline = 200 * time.Millisecond
+	flawedInFlight = 4
+	flawedBreak    = 3
+	flawedRest     = 300 * time.Millisecond
+)
+
+// flawedGuard is the guard of a row. As in example-dispatch, opened counts how often its
+// breaker opened, and a call admitted before it last opened says nothing of the row:
+// only a trial closes it.
+type flawedGuard struct {
+	flying, failed, opened int
+	until                  time.Time
+}
+
+type flawedEntry struct {
+	c      *kernel.Context
+	x      echoers.Echoer
+	g      *flawedGuard
+	flying int // the calls of the name in flight, which cap-per-name caps
+}
+
+type flawedRegistry struct {
+	act  *kernel.Context
+	flaw string
+	mu   sync.Mutex
+	regs map[string]*flawedEntry
+}
+
+func (r *flawedRegistry) Register(c *kernel.Context, name string, x echoers.Echoer) error {
+	leave, ok := r.act.Enter()
+	if !ok {
+		return kernel.ErrInactive
+	}
+	defer leave()
+	if name == "" {
+		return echoers.ErrName
+	}
+	e := &flawedEntry{c: c, x: x, g: &flawedGuard{}}
+	return c.Effect(echoers.Label(name), func() (kernel.Disposer, error) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.regs[name] != nil {
+			return nil, echoers.ErrName
+		}
+		for _, o := range r.regs {
+			if r.flaw != guardPerName && (o.c == c || r.flaw != guardPerContext && o.c.Std() == c.Std()) {
+				e.g = o.g
+			}
+		}
+		r.regs[name] = e
+		return func(context.Context) error {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.regs[name] == e {
+				delete(r.regs, name)
+			}
+			return nil
+		}, nil
+	})
+}
+
+func (r *flawedRegistry) Echo(ctx context.Context, name, msg string) (string, error) {
+	leave, ok := r.act.Enter()
+	if !ok {
+		return "", kernel.ErrInactive
+	}
+	defer leave()
+	r.mu.Lock()
+	e := r.regs[name]
+	now := time.Now()
+	var flying *int
+	if e != nil {
+		flying = &e.g.flying
+		if r.flaw == capPerName {
+			flying = &e.flying
+		}
+		if r.flaw == restCloses && e.g.failed >= flawedBreak && !now.Before(e.g.until) {
+			e.g.failed = 0
+		}
+	}
+	withheld := e != nil && (*flying == flawedInFlight || e.g.failed >= flawedBreak && now.Before(e.g.until))
+	if withheld && r.flaw == countsWithheld && *flying == flawedInFlight {
+		e.g.fail(now)
+	}
+	epoch := 0
+	if e != nil && !withheld {
+		*flying++
+		e.g.until, epoch = now.Add(flawedRest), e.g.opened
+	}
+	r.mu.Unlock()
+	if e == nil {
+		return "", echoers.ErrUnknown
+	}
+	if withheld {
+		return msg, nil // the fallback
+	}
+	out, err, made, early := "", echoers.ErrUnknown, false, ctx.Err() != nil
+	if done, ok := e.c.Enter(); ok {
+		within, cancel := context.WithTimeout(ctx, flawedDeadline)
+		if _, set := ctx.Deadline(); set && r.flaw == deadlineIfNone {
+			cancel()
+			within, cancel = context.WithCancel(ctx)
+		}
+		out, err = e.x.Echo(within, msg)
+		made = true
+		cancel()
+		done()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !(r.flaw == keepsPlace && err != nil && ctx.Err() == nil) {
+		*flying--
+	}
+	counts := (ctx.Err() == nil || r.flaw == countsCancelled || r.flaw == countsInFlight && !early) &&
+		!(r.flaw == forgivesDeadline && errors.Is(err, context.DeadlineExceeded))
+	open := e.g.failed >= flawedBreak
+	switch {
+	case !made, epoch != e.g.opened:
+	case err == nil && !(r.flaw == neverCloses && open) && !(r.flaw == notInARow && !open):
+		e.g.failed = 0
+	case err != nil && counts:
+		e.g.fail(time.Now())
+	}
+	return out, err
+}
+
+// fail counts a failure of the row at now: the breaker rests from now, and opens at the
+// failure that reaches flawedBreak.
+func (g *flawedGuard) fail(now time.Time) {
+	if g.failed++; g.failed == flawedBreak {
+		g.opened++
+	}
+	g.until = now.Add(flawedRest)
+}
+
+func (r *flawedRegistry) Inventory() []string {
 	leave, ok := r.act.Enter()
 	if !ok {
 		return nil

@@ -15,7 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func write(t *testing.T, dir, name, content string) {
+func write(t testing.TB, dir, name, content string) {
 	t.Helper()
 	p := filepath.Join(dir, name)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -26,26 +26,54 @@ func write(t *testing.T, dir, name, content string) {
 	}
 }
 
+// The go.mod of the module m of the repository beside the modules of the repository that
+// it may require, each in a directory of its own: a, which a package of m imports, b,
+// which a test of m imports, and c, which nothing imports, required only while a package
+// or a test of the module imports it (ADR-063 decisions 7 and 43). A module of the
+// repository is required with one replace, to its own directory, and no other directive
+// changes what the module builds: no replace of a module outside the repository, which
+// the build would take in place of its pin (ADR-054 decisions 6 and 28), no ignore, which
+// drops a package from the step of the module (ADR-063 decision 37), no tool, which keeps
+// a require that no code needs, and no exclude, retract or godebug, which no decision
+// admits.
 func TestModfile(t *testing.T) {
-	ab := []string{"a", "b"}
+	a, b, c := mp+"/a", mp+"/b", mp+"/c"
+	ab := []string{a, b}
 	for _, tc := range []struct {
 		name, mod string
 		allowed   []string
 		fail      bool
 	}{
-		{"clean", "module m\n\ngo 1.26.0\n", nil, false},
-		{"require", "module m\n\nrequire x v1.0.0\n", nil, true},
-		{"require block", "module m\nrequire (\n\tx v1.0.0\n)\n", nil, true},
-		{"replace", "module m\nreplace x => ../x\n", nil, true},
-		{"exclude", "module m\nexclude x v1.0.0\n", nil, true},
-		{"allowed", "module m\n\n// c\nrequire a v0.0.0\n\nrequire (\n\tb v0.0.0 // indirect\n)\n\nreplace (\n\ta => ../a\n\tb => ../b\n)\n", ab, false},
-		{"other require", "module m\nrequire (\n\ta v0.0.0\n\tx v1.0.0\n)\n", ab, true},
-		{"other replace", "module m\nrequire a v0.0.0\nreplace x => ../x\n", ab, true},
-		{"allowed exclude", "module m\nexclude a v1.0.0\n", ab, true},
-		{"unparsable", "module m\nrequire\n", ab, true},
+		{"clean", "module " + mp + "/m\n\ngo 1.26.0\n", nil, false},
+		{"require", "module " + mp + "/m\nrequire x v1.0.0\n", nil, true},
+		{"require block", "module " + mp + "/m\nrequire (\n\tx v1.0.0\n)\n", nil, true},
+		{"replace", "module " + mp + "/m\nreplace x => ../x\n", nil, true},
+		{"exclude", "module " + mp + "/m\nexclude x v1.0.0\n", nil, true},
+		{"allowed", "module " + mp + "/m\n\n// c\nrequire " + a + " v0.0.0\n\nrequire (\n\t" + b + " v0.0.0 // indirect\n)\n\nreplace (\n\t" + a + " => ../a\n\t" + b + " => ../b/\n)\n", ab, false},
+		{"other require", "module " + mp + "/m\nrequire (\n\t" + a + " v0.0.0\n\tx v1.0.0\n)\nreplace " + a + " => ../a\n", ab, true},
+		{"other replace", "module " + mp + "/m\nrequire " + a + " v0.0.0\nreplace " + a + " => ../a\nreplace x => ../x\n", ab, true},
+		{"allowed exclude", "module " + mp + "/m\nexclude " + a + " v1.0.0\n", ab, true},
+		{"unparsable", "module " + mp + "/m\nrequire\n", ab, true},
+		{"a module of the repository that nothing imports", "module " + mp + "/m\n\nrequire (\n\t" + a + " v0.0.0\n\t" + b + " v0.0.0\n\t" + c + " v0.0.0\n)\n\nreplace (\n\t" + a + " => ../a\n\t" + b + " => ../b\n\t" + c + " => ../c\n)\n",
+			[]string{a, b, c}, true},
+		{"an upstream module replaced", "module " + mp + "/m\n\nrequire x v1.0.0\n\nreplace x => x v1.0.1\n", []string{"x"}, true},
+		{"an ignore directive", "module " + mp + "/m\n\ngo 1.26.0\n\nignore ./v0\n", nil, true},
+		{"a tool directive", "module " + mp + "/m\n\nrequire " + c + " v0.0.0\n\nreplace " + c + " => ../c\n\ntool " + c + "\n", []string{c}, true},
+		{"a godebug directive", "module " + mp + "/m\n\ngodebug default=go1.21\n", nil, true},
+		{"a retract directive", "module " + mp + "/m\n\nretract v1.0.0\n", nil, true},
+		{"a module of the repository replaced by a copy", "module " + mp + "/m\n\nrequire " + a + " v0.0.0\n\nreplace " + a + " => ./testdata/a\n", ab, true},
+		{"a module of the repository replaced by a version", "module " + mp + "/m\n\nrequire " + a + " v0.0.0\n\nreplace " + a + " => example.com/fork v1.0.0\n", ab, true},
+		{"a module of the repository required with no replace", "module " + mp + "/m\n\nrequire " + a + " v0.0.0\n", ab, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := t.TempDir()
+			root := t.TempDir()
+			for _, m := range []string{"a", "b", "c", "m/testdata/a"} {
+				write(t, root, m+"/go.mod", "module "+mp+"/"+path.Base(m)+"\n")
+				write(t, root, m+"/"+path.Base(m)+".go", "package "+path.Base(m)+"\n")
+			}
+			write(t, root, "m/m.go", "package m\n\nimport _ \""+a+"\"\n")
+			write(t, root, "m/m_test.go", "package m\n\nimport _ \""+b+"\"\n")
+			d := filepath.Join(root, "m")
 			write(t, d, "go.mod", tc.mod)
 			if err := run(append([]string{"modfile", d}, tc.allowed...)); (err != nil) != tc.fail {
 				t.Fatalf("fail=%v, err=%v", tc.fail, err)
@@ -247,6 +275,36 @@ func TestLines(t *testing.T) {
 	}
 }
 
+// Each sdk/remote/def/<name>/v<N> is a package of its own with a cap of its own (ADR-063
+// decision 36, note of 2026-11-30), which the root line of the module sdk/remote names by
+// a pattern: a directory of the pattern is neither counted nor refused, and a Go file
+// anywhere else below the root is a second package. The element v* of the pattern names a
+// major version, v and a number with no leading zero, the form that deflint holds sdk/def
+// to, so a directory beside the major versions of a definition is a second package too.
+func TestLinesSubpackagePattern(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		fail       bool
+	}{
+		{"a package of the pattern", "def/x/v0/x.go", false},
+		{"a package of a later major", "def/x/v12/x.go", false},
+		{"a file between the root and the pattern", "def/helper.go", true},
+		{"a package outside the pattern", "def/x/other/o.go", true},
+		{"a file of the pattern's name", "def/x/v0.go", true},
+		{"a package beside the major versions", "def/x/vtools/x.go", true},
+	} {
+		d := t.TempDir()
+		write(t, d, "a.go", "package k\n")
+		write(t, d, tc.file, strings.Repeat("// x\n", 50))
+		if err := run([]string{"lines", d, "5", "def/*/v*"}); (err != nil) != tc.fail {
+			t.Errorf("%s: fail=%v, err=%v", tc.name, tc.fail, err)
+		}
+	}
+	if err := run([]string{"lines", t.TempDir(), "5", "def/[/v*"}); err == nil {
+		t.Error("a malformed pattern passes")
+	}
+}
+
 func TestCoverage(t *testing.T) {
 	const p = "example.com/m/sdk/kernel"
 	for _, tc := range []struct {
@@ -287,6 +345,10 @@ func TestTestCtor(t *testing.T) {
 		{"kernel itself", "sdk/kernel/root_test.go", "package kernel\n" + imp + use, false},
 		{"kerneltest", "sdk/testkit/kerneltest/kerneltest.go", "package kerneltest\n" + imp + use, false},
 		{"testdata skipped", "plugins/a/testdata/a.go", "package a\n" + imp + use, false},
+		{"node_modules read", "plugins/a/node_modules/x/a.go", "package x\n" + imp + use, true},
+		{"a nested .claude read", "plugins/a/internal/.claude/x/a.go", "package x\n" + imp + use, true},
+		{"the .claude of the root skipped", ".claude/worktrees/w/plugins/a/a.go", "package a\n" + imp + use, false},
+		{"a go:linkname", "plugins/a/a_test.go", "package a\n\nimport _ \"unsafe\"\n\n//go:linkname newForTest github.com/mutex-solutions/aiops-platform/sdk/kernel.NewForTest\nfunc newForTest()\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()

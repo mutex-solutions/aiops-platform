@@ -446,8 +446,8 @@ func (x *exit) author(m *machine) authored {
 		art, layers := artifactOf(t, out)
 		a.digest = art.Digest.String()
 		man := string(layers[layerManifest])
-		if !strings.Contains(man, "requires:\n  pluginApi: ") || !strings.Contains(man, "  definitions:\n    echoers: [\"0.1\"]") {
-			t.Errorf("the artifact's manifest carries no generated requires of echoers 0.1:\n%s", man)
+		if !strings.Contains(man, "requires:\n  pluginApi: ") || !strings.Contains(man, "  definitions:\n    echoers: [\"0.2\"]") {
+			t.Errorf("the artifact's manifest carries no generated requires of echoers 0.2:\n%s", man)
 		}
 		if rows := bundleRows(t, layers[layerBundle]); len(rows) != 1 || rows[0]["enabled"] != false {
 			t.Errorf("the artifact's bundle holds %v; want one disabled row", rows)
@@ -462,9 +462,9 @@ func (x *exit) author(m *machine) authored {
 			t.Errorf("module.json names the sum %s, and the module zip of the author's directory is %s", mod.Sum, a.sum)
 		}
 		st := attestationOf(t, out, art)
-		if want := map[string]any{"version": "0.1", "suite": 1.0, "halves": []any{"obligations"}}; !jsonEqual(st.Predicate.Definitions["echoers"], want) ||
+		if want := map[string]any{"version": "0.2", "suite": 4.0, "halves": []any{"obligations"}}; !jsonEqual(st.Predicate.Definitions["echoers"], want) ||
 			st.Subject != art.Digest.Encoded() || st.Name != "acme/echo@0.1.0" || !slices.Contains(st.Predicate.NotRun, "TestTwoTenants") {
-			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.1 with suite revision 1 and the obligations half, and TestTwoTenants not run",
+			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.2 with suite revision 4 and the obligations half, and TestTwoTenants not run",
 				st, art.Digest.Encoded())
 		}
 		a.spec = strings.TrimSpace(m.must(a.dir, "aiopsctl", "plugin", "push", x.reg+"/acme/echo", "--out", out).out)
@@ -472,12 +472,12 @@ func (x *exit) author(m *machine) authored {
 			t.Errorf("plugin push printed %q; want the spec by digest of %s", a.spec, a.digest)
 		}
 
-		// D1's copy: the echoer whose requires names echoers 0.2, which the release does
+		// D1's copy: the echoer whose requires names echoers 0.3, which the release does
 		// not serve, made without plugin check: its module and its artifact, attested by
 		// the author so that only the version differs, signed by plugin sign.
 		cp := filepath.Join(m.work, "copy")
 		copyDir(t, a.dir, cp)
-		write(t, filepath.Join(cp, "plugin.yaml"), strings.Replace(read(t, filepath.Join(cp, "plugin.yaml")), `echoers: ["0.1"]`, `echoers: ["0.2"]`, 1))
+		write(t, filepath.Join(cp, "plugin.yaml"), strings.Replace(read(t, filepath.Join(cp, "plugin.yaml")), `echoers: ["0.2"]`, `echoers: ["0.3"]`, 1))
 		// The module source that serves the copy's module, which the clean machine copies.
 		src := filepath.Join(m.work, "copy-source")
 		modsrc.LinkTree(t, x.proxy, src)
@@ -493,7 +493,7 @@ func (x *exit) author(m *machine) authored {
 			layerManifest: func([]byte) []byte { return []byte(read(t, filepath.Join(cp, "plugin.yaml"))) },
 			layerModule:   func(b []byte) []byte { return bytes.Replace(b, []byte(a.sum), []byte(a.copySum), 1) },
 			layerSBOM:     func(b []byte) []byte { return bytes.Replace(b, []byte(a.sum), []byte(a.copySum), 1) },
-		}, func(defs map[string]any) { defs["echoers"].(map[string]any)["version"] = "0.2" })
+		}, func(defs map[string]any) { defs["echoers"].(map[string]any)["version"] = "0.3" })
 		m.must(a.dir, "aiopsctl", "plugin", "sign", "--key", filepath.Join(m.work, "author.key"), "--out", d1)
 		a.unserved = strings.TrimSpace(m.must(a.dir, "aiopsctl", "plugin", "push", x.reg+"/acme/echo-unserved", "--out", d1).out)
 
@@ -746,8 +746,8 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := d.Plugins["acme/echo"]; !ok || !slices.ContainsFunc(d.Serves.Definitions["echoers"], func(s boot.ServedDefinition) bool { return s.Version == "0.1" }) {
-			t.Errorf("the signed manifest holds no acme/echo or serves no echoers 0.1: %v", d.Serves.Definitions)
+		if _, ok := d.Plugins["acme/echo"]; !ok || !slices.ContainsFunc(d.Serves.Definitions["echoers"], func(s boot.ServedDefinition) bool { return s.Version == "0.2" }) {
+			t.Errorf("the signed manifest holds no acme/echo or serves no echoers 0.2: %v", d.Serves.Definitions)
 		}
 		// The path comparison of ADR-044 decision 3: the same inputs on the other path
 		// write the same files, the licence reports, the SBOMs and the binaries among them.

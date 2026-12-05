@@ -1,6 +1,6 @@
 # The exported API of sdk/kernel and sdk/plugin (ADR-060 decision 8), written by
 # go run ./tools/pluginapi -write .; raise plugin.APIVersion before recording a change.
-pluginApi 0.3
+pluginApi 0.4
 pkg kernel, const Active State = "ACTIVE"
 pkg kernel, const DefaultStage untyped string = "default"
 pkg kernel, const Disposed State = "DISPOSED"
@@ -321,11 +321,14 @@ pkg kernel, var LoggerKey Key[Logger]
 pkg kernel, var ReflectKey Key[*reflectService]
 pkg kernel, var RegistryKey Key[*registry]
 pkg kernel, var Unscoped Audience
-pkg plugin, const APIVersion untyped string = "0.3"
+pkg plugin, const APIVersion untyped string = "0.4"
 pkg plugin, func Define[C any](Spec[C]) kernel.Plugin
 pkg plugin, func Describe[C any]() (ConfigInfo, error)
+pkg plugin, func FromManifest(kernel.Plugin, Manifest, ContributionSet, func(*kernel.Context, Manifest, *ManifestConfig) error) (kernel.Plugin, error)
 pkg plugin, func Generate(kernel.Plugin) (Generated, error)
 pkg plugin, func NewValidator([]byte) (Validator, error)
+pkg plugin, method (*ManifestConfig) Changed() <-chan struct{}
+pkg plugin, method (*ManifestConfig) Tree() any
 pkg plugin, method (Volatile[T]) Get() T
 pkg plugin, type Capabilities struct
 pkg plugin, type Capabilities struct, Network []string
@@ -333,6 +336,10 @@ pkg plugin, type Capabilities struct, Secrets []string
 pkg plugin, type ConfigInfo struct
 pkg plugin, type ConfigInfo struct, Schema []byte
 pkg plugin, type ConfigInfo struct, Volatile [][]string
+pkg plugin, type ContributionSet struct
+pkg plugin, type ContributionSet struct, Callbacks []kernel.Dep
+pkg plugin, type ContributionSet struct, Hooks []kernel.HookUse
+pkg plugin, type ContributionSet struct, Registries []kernel.AnyKey
 pkg plugin, type Generated struct
 pkg plugin, type Generated struct, ConfigSchema map[string]any
 pkg plugin, type Generated struct, Durable []any
@@ -370,6 +377,7 @@ pkg plugin, type Manifest struct, Stability string
 pkg plugin, type Manifest struct, Support *Support
 pkg plugin, type Manifest struct, Title string
 pkg plugin, type Manifest struct, Version string
+pkg plugin, type ManifestConfig struct
 pkg plugin, type Publisher struct
 pkg plugin, type Publisher struct, ID string
 pkg plugin, type Publisher struct, Name string

@@ -1,0 +1,19 @@
+# The descriptor set of the proto of the definition greeters, as the compiler writes it:
+# one service named as the contribution interface, one unary call per method.
+file {
+  name: "sdk/def/greeters/v0/greeters.proto"
+  package: "aiops.def.greeters.v0"
+  message_type {
+    name: "GreetRequest"
+    field { name: "who" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "who" }
+  }
+  message_type {
+    name: "GreetReply"
+    field { name: "result" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "result" }
+  }
+  service {
+    name: "Greeter"
+    method { name: "Greet" input_type: ".aiops.def.greeters.v0.GreetRequest" output_type: ".aiops.def.greeters.v0.GreetReply" }
+  }
+  syntax: "proto3"
+}

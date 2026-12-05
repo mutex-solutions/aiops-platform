@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,59 +100,97 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	repo := abs(t, filepath.Join("..", ".."))
 	bin, home := builtAiopsctl(t, repo)
 	against := filepath.Join(repo, "test", "dist", "distribution.yaml")
-	for _, dir := range plugins(t, repo) {
+	checkEach(t, plugins(t, repo), func(t *testing.T, dir string) {
+		args := []string{"plugin", "check", "--json"}
+		if strings.HasPrefix(dir, "examples/") {
+			args = append(args, "--against", against)
+		}
+		cmd := exec.CommandContext(t.Context(), bin, args...)
+		var out, errOut bytes.Buffer
+		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(repo, filepath.FromSlash(dir)), append(os.Environ(), "AIOPS_HOME="+home), &out, &errOut
+		err := cmd.Run()
+		var rep checkReport
+		if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
+			t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
+		}
+		outcomes := map[int]string{}
+		for _, s := range rep.Steps {
+			if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable {
+				t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
+			}
+		}
+		st, err := boot.ReadAttestation(dir, rep.Attestation)
+		if err != nil {
+			t.Fatalf("%s: the attestation it would sign: %v", dir, err)
+		}
+		if dir != "examples/echoer" {
+			return
+		}
+		for n, want := range map[int]string{1: stepPass, 2: stepPass, 3: stepPass, 4: stepPass, 5: stepPass, 6: stepNotApplicable, 7: stepPass, 8: stepNotApplicable} {
+			if outcomes[n] != want {
+				t.Errorf("step A2: step %d is %s, want %s", n, outcomes[n], want)
+			}
+		}
+		var q7 []string
+		for _, d := range rep.Steps[3].Diagnostics {
+			if d.Warning && strings.HasSuffix(d.Text, "skipped and did not run") {
+				q7 = append(q7, strings.Fields(d.Text)[0])
+			}
+		}
+		var pred struct{ Predicate struct{ NotRun []string } }
+		if e := st.Definitions["echoers"]; e.Suite == nil || *e.Suite != 4 || !slices.Equal(e.Halves, []string{"obligations"}) ||
+			json.Unmarshal(rep.Attestation, &pred) != nil || !slices.Contains(q7, "TestTwoTenants") || !slices.Equal(pred.Predicate.NotRun, q7) {
+			t.Errorf("step A2: echoers %+v, the cases of Q7 that step 4 reports %v, the attestation's notRun %v", st.Definitions["echoers"], q7, pred.Predicate.NotRun)
+		}
+		kept := filepath.Join(t.TempDir(), "check.json")
+		var again checkReport
+		if err := os.WriteFile(kept, out.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
+			t.Errorf("step A2: the kept --json report does not read back: %v", err)
+		}
+	})
+}
+
+// checkEach runs check on each plugin directory of dirs, each as a subtest of its own:
+// in parallel, but the check of plugins/reload-socket, which runs alone. Its step 4
+// runs the tests of the row, whose TestMain creates and removes testdata/run in the
+// tree (ADR-062 decision 18), while step 7 of every other check zips the module of the
+// repository. A subtest that is not parallel runs while the function of its parent
+// test runs, before any parallel subtest begins, and that function waits for its end.
+func checkEach(t *testing.T, dirs []string, check func(t *testing.T, dir string)) {
+	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
-			t.Parallel()
-			args := []string{"plugin", "check", "--json"}
-			if strings.HasPrefix(dir, "examples/") {
-				args = append(args, "--against", against)
+			if dir != "plugins/reload-socket" {
+				t.Parallel()
 			}
-			cmd := exec.CommandContext(t.Context(), bin, args...)
-			var out, errOut bytes.Buffer
-			cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(repo, filepath.FromSlash(dir)), append(os.Environ(), "AIOPS_HOME="+home), &out, &errOut
-			err := cmd.Run()
-			var rep checkReport
-			if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
-				t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
-			}
-			outcomes := map[int]string{}
-			for _, s := range rep.Steps {
-				if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable {
-					t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
-				}
-			}
-			st, err := boot.ReadAttestation(dir, rep.Attestation)
-			if err != nil {
-				t.Fatalf("%s: the attestation it would sign: %v", dir, err)
-			}
-			if dir != "examples/echoer" {
-				return
-			}
-			for n, want := range map[int]string{1: stepPass, 2: stepPass, 3: stepPass, 4: stepPass, 5: stepPass, 6: stepNotApplicable, 7: stepPass, 8: stepNotApplicable} {
-				if outcomes[n] != want {
-					t.Errorf("step A2: step %d is %s, want %s", n, outcomes[n], want)
-				}
-			}
-			var q7 []string
-			for _, d := range rep.Steps[3].Diagnostics {
-				if d.Warning && strings.HasSuffix(d.Text, "skipped and did not run") {
-					q7 = append(q7, strings.Fields(d.Text)[0])
-				}
-			}
-			var pred struct{ Predicate struct{ NotRun []string } }
-			if e := st.Definitions["echoers"]; e.Suite == nil || *e.Suite != 1 || !slices.Equal(e.Halves, []string{"obligations"}) ||
-				json.Unmarshal(rep.Attestation, &pred) != nil || !slices.Contains(q7, "TestTwoTenants") || !slices.Equal(pred.Predicate.NotRun, q7) {
-				t.Errorf("step A2: echoers %+v, the cases of Q7 that step 4 reports %v, the attestation's notRun %v", st.Definitions["echoers"], q7, pred.Predicate.NotRun)
-			}
-			kept := filepath.Join(t.TempDir(), "check.json")
-			var again checkReport
-			if err := os.WriteFile(kept, out.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
-				t.Errorf("step A2: the kept --json report does not read back: %v", err)
+			check(t, dir)
+		})
+	}
+}
+
+// The check of plugins/reload-socket runs alone in TestPluginCheckOnEveryPlugin: step 4
+// of that check runs the tests of the row, whose TestMain creates and removes
+// testdata/run in the tree (ADR-062 decision 18), and step 7 of every other check zips
+// the module of the repository, which then finds a file that it listed gone. A
+// parallel subtest begins only once the function of its parent test has returned, so
+// a check that runs while that function runs runs beside no other, and the function
+// waits for its end before it returns and the others begin.
+func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
+	var inParent atomic.Bool // the function of the parent test runs
+	alone := false
+	t.Run("checks", func(t *testing.T) {
+		inParent.Store(true)
+		checkEach(t, plugins(t, abs(t, filepath.Join("..", ".."))), func(t *testing.T, dir string) {
+			if dir == "plugins/reload-socket" {
+				alone = inParent.Load()
 			}
 		})
+		inParent.Store(false)
+	})
+	if !alone {
+		t.Error("the check of plugins/reload-socket runs beside the others, whose step 7 zips the tree that its tests write")
 	}
 }
 

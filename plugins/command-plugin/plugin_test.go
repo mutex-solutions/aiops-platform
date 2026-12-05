@@ -519,10 +519,10 @@ func TestInstallPrintsEveryClause(t *testing.T) {
 // release of --against resolved against the working directory (08:493).
 func TestGatePrintsTheClauses(t *testing.T) {
 	s := &stub{vd: launch.Verdict{Entry: "plugin gate --against", Clauses: []launch.Clause{{Check: 1, Outcome: launch.OutcomePass},
-		{Check: 2, Clause: "unserved-definition", Outcome: launch.OutcomeDeny, Reason: "requires echoers 0.2"}}}}
+		{Check: 2, Clause: "unserved-definition", Outcome: launch.OutcomeDeny, Reason: "requires echoers 0.3"}}}}
 	rec := world(t, s)
 	code, out, errOut := dispatch(t, rec, "plugin", "gate", "oci://r.example/echo@sha256:ab", "--against", "rel/dist.yaml")
-	if code != 1 || !strings.Contains(out, "check 1: pass\n") || !strings.Contains(out, "check 2 unserved-definition: deny: requires echoers 0.2\n") ||
+	if code != 1 || !strings.Contains(out, "check 1: pass\n") || !strings.Contains(out, "check 2 unserved-definition: deny: requires echoers 0.3\n") ||
 		!strings.Contains(errOut, "check 2") {
 		t.Errorf("gate: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}

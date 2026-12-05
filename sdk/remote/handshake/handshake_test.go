@@ -2,8 +2,11 @@
 // connection of the remote protocol, in the proto package aiops.remote.handshake
 // (07-c4-plugin-sdk.md §5, rule 2). It is frozen-additive from its first release
 // (00-decisions.md §4.3) and frozen as a proto file at S2a (ADR-060 decision 42).
-// No Go is generated from it before S2b, so the package holds this test only and
-// needs no protobuf module.
+// call.proto, the call that carries it, is frozen with it (ADR-041 decisions 1 and
+// 41; call_test.go). The Go of both is generated, never written by hand:
+// handshake.pb.go and call.pb.go by protoc-gen-go and zz_call_glue.go, the glue of the call,
+// by tools/adaptergen, whose parity check holds the three (ADR-063 decisions 6, 13 and
+// 45).
 package handshake
 
 import (

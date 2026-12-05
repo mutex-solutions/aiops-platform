@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,18 +24,21 @@ const modPath = "github.com/mutex-solutions/aiops-platform"
 // Document references cited in every report line (file:line of docs/architecture
 // and docs/adr at the time of writing; the text of the rule is what counts).
 const (
-	docKernel  = "07-c4-plugin-sdk.md:27"
-	docDef     = "07-c4-plugin-sdk.md:28"
-	docSDKPkg  = "07-c4-plugin-sdk.md:29"
-	docPlugin  = "07-c4-plugin-sdk.md:34,46; 08-profiles-roadmap-adrs.md:1255"
-	docExample = "07-c4-plugin-sdk.md:36,42"
-	docBoot    = "07-c4-plugin-sdk.md:37-38; 08-profiles-roadmap-adrs.md:1254"
-	docU2      = "ADR-054 decision 13"
-	docFake    = "07-c4-plugin-sdk.md:33,47; 08-profiles-roadmap-adrs.md:1258"
-	docLink    = "ADR-060 decision 28; ADR-059 decision 9"
-	docMain    = "ADR-061 decision 28"
-	docTools   = "ADR-061 decision 21; ADR-044, Consequences"
-	docModZip  = "ADR-044, Consequences; the owner's decision of 2026-11-24"
+	docKernel   = "07-c4-plugin-sdk.md:27"
+	docDef      = "07-c4-plugin-sdk.md:28"
+	docSDKPkg   = "07-c4-plugin-sdk.md:29"
+	docPlugin   = "07-c4-plugin-sdk.md:34,46; 08-profiles-roadmap-adrs.md:1255"
+	docExample  = "07-c4-plugin-sdk.md:36,42"
+	docBoot     = "07-c4-plugin-sdk.md:37-38; 08-profiles-roadmap-adrs.md:1254"
+	docU2       = "ADR-054 decision 13"
+	docFake     = "07-c4-plugin-sdk.md:33,47; 08-profiles-roadmap-adrs.md:1258"
+	docLink     = "ADR-060 decision 28; ADR-059 decision 9"
+	docMain     = "ADR-061 decision 28"
+	docTools    = "ADR-061 decision 21; ADR-044, Consequences"
+	docModZip   = "ADR-044, Consequences; the owner's decision of 2026-11-24"
+	docRemote   = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
+	docInProc   = "ADR-054 decision 57; ADR-041 decision 28"
+	docTestdata = "ADR-054 decision 40; ADR-060 decision 22"
 )
 
 // toolbox are the packages that aiopsctl alone links and hands to boot (ADR-061
@@ -147,6 +151,8 @@ func hasPath(p, prefix string) bool { return p == prefix || strings.HasPrefix(p,
 func isKernel(p string) bool    { return hasPath(p, modPath+"/sdk/kernel") }
 func isTestkit(p string) bool   { return hasPath(p, modPath+"/sdk/testkit") }
 func isSDKPlugin(p string) bool { return hasPath(p, modPath+"/sdk/plugin") }
+func isRemote(p string) bool    { return hasPath(p, modPath+"/sdk/remote") }
+func isHost(p string) bool      { return hasPath(p, modPath+"/sdk/remotehost") }
 
 func isFakePath(p string) bool {
 	if isTestkit(p) {
@@ -175,8 +181,8 @@ func isDef(p string, names ...string) bool {
 
 // importReasons returns one reason per rule that the import breaks. rel is the
 // slash path of the file below the repository root. An import from outside the
-// repository is U2's to judge in boot/ and in a plugin; the other rules refuse it
-// whatever the register lists.
+// repository is U2's to judge in boot/, in a plugin and in the two remote modules; the
+// other rules refuse it whatever the register lists.
 func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	var out []string
 	std := isStd(imp)
@@ -186,6 +192,11 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	tk := test && isTestkit(imp)
 	if test && imp == modPath+"/"+path.Dir(rel) {
 		return nil // an external test of the package in its own directory, as plugingen writes
+	}
+	// The go command builds a package under testdata once a file imports it, and no walk
+	// of make check reads one, so its code would pass every rule unread.
+	if slices.Contains(strings.Split(imp, "/"), "testdata") {
+		add("no import of a package under testdata, which go builds once imported and no check reads, tests included", docTestdata)
 	}
 	switch {
 	case hasPath(rel, "sdk/kernel"):
@@ -199,6 +210,16 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	case hasPath(rel, "sdk/plugin"):
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || tk) {
 			add("sdk/plugin imports the standard library, sdk/kernel and sdk/def only (sdk/testkit too in tests)", docSDKPkg)
+		}
+	case hasPath(rel, "sdk/remote"):
+		// The cross tests of the kernel side run it against sdk/remotehost.
+		host := test && hasPath(rel, "sdk/remote/kernelside") && isHost(imp)
+		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || host || third || tk) {
+			add("sdk/remote imports the standard library, sdk/kernel, sdk/def, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests, sdk/remotehost in the tests of the kernel side); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
+		}
+	case hasPath(rel, "sdk/remotehost"):
+		if !(std || isKernel(imp) || isDef(imp) || isRemote(imp) || isHost(imp) || third || tk) {
+			add("sdk/remotehost imports the standard library, sdk/kernel, sdk/def, sdk/remote, its own module and the upstream modules the register lists it for only (sdk/testkit too in tests); nothing from sdk/plugin, boot, loader, plugins, cmd, internal or another root-module package", docRemote)
 		}
 	case hasPath(rel, "boot"):
 		if !(std || isKernel(imp) || isDef(imp, bootDefs...) || third || tk) {
@@ -219,6 +240,13 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || tk) {
 			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
+		}
+	default:
+		// Every package outside the two remote modules is in-process code: cmd/,
+		// internal/, test/, tools/, dist/, templates/, the root package and the SDK
+		// packages that have no row of their own (ADR-054 decision 57).
+		if isRemote(imp) || isHost(imp) {
+			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included", docInProc)
 		}
 	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {
@@ -241,6 +269,13 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	return out
 }
 
+// TableReasons returns the rules of the import boundary table of 07 §1.1 that a non-test
+// file at the repository path rel breaks by importing the package of the repository at
+// the import path imp. The clause of U2 over .proto files, which is code of tools/ alone,
+// applies the table to the directories of the importing and the imported file (ADR-054
+// decision 39).
+func TableReasons(rel, imp string) []string { return importReasons(rel, false, imp, nil) }
+
 // pluginLayout reports a non-test Go file of a plugin that is neither plugin.go
 // nor under internal/ (07-c4-plugin-sdk.md:46).
 func pluginLayout(rel string) string {
@@ -251,13 +286,16 @@ func pluginLayout(rel string) string {
 	return "everything of a plugin but plugin.go is under internal/ (" + docPlugin + ")"
 }
 
-func walkGo(root string, fn func(p, rel string, test bool) error) error {
+// walkGo calls fn with each Go file under root, by its path and its slash path relative
+// to root, outside the directories of skipDirs; top, unless it is empty, is the root of
+// the repository, whose directory .claude it skips too.
+func walkGo(root, top string, fn func(p, rel string, test bool) error) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && skipDirs[d.Name()] {
+			if p != root && (skipDirs[d.Name()] || top != "" && p == filepath.Join(top, ".claude")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -294,7 +332,7 @@ func Boundary(root string, dirs []string) error {
 func boundary(root string, dirs []string, reg []Upstream) ([]string, error) {
 	var bad []string
 	for _, dir := range dirs {
-		err := walkGo(filepath.Join(root, dir), func(p, rel string, test bool) error {
+		err := walkGo(filepath.Join(root, dir), root, func(p, rel string, test bool) error {
 			rel = path.Join(filepath.ToSlash(dir), rel)
 			fset := token.NewFileSet()
 			f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly|parser.SkipObjectResolution)
@@ -337,8 +375,9 @@ func GoListDeps(root, pkg string) ([]string, error) {
 // upstream register, to every Go file under root; the fake rule, the toolbox rule and
 // the rule of the module zip to the dependency closure of the server binary cmd/aiops;
 // and the link guard of ADR-060 decision 28,
-// no package under test/ or examples/, to the closures of cmd/aiops and cmd/aiopsctl,
-// each where the command exists.
+// no package under test/ or examples/, and the guard of ADR-044 decision 37, no package of
+// sdk/remotehost, to the closures of cmd/aiops and cmd/aiopsctl, each where the command
+// exists.
 func Imports(root string, reg []Upstream, list ListDeps) error {
 	bad, err := boundary(root, []string{"."}, reg)
 	if err != nil {
@@ -363,6 +402,9 @@ func Imports(root string, reg []Upstream, list ListDeps) error {
 			}
 			if bin == "aiops" && isModuleZip(d) {
 				bad = append(bad, fmt.Sprintf("cmd/aiops: dependency closure contains %s: no package of golang.org/x/mod in a server binary but semver and sumdb/note, which sigstore-go links; the module zip is the toolbox's (%s)", d, docModZip))
+			}
+			if isHost(d) {
+				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package of sdk/remotehost in cmd/aiops or cmd/aiopsctl (%s; ADR-044 decision 37)", bin, d, docInProc))
 			}
 			if hasPath(d, modPath+"/test") || hasPath(d, modPath+"/examples") {
 				bad = append(bad, fmt.Sprintf("cmd/%s: dependency closure contains %s: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl (%s)", bin, d, docLink))

@@ -31,7 +31,8 @@ func write(t *testing.T, dir, name, content string) {
 
 // testRegister holds what U2 reads of the upstream register (ADR-054 decision 13): the
 // YAML library with its importers, pgx and River for the S0 probes, an upstream that a
-// plugin wraps, and two entries where one module path holds the other.
+// plugin wraps, two entries where one module path holds the other, and the wire of the
+// two remote modules.
 var testRegister = []Upstream{
 	{ID: "go-yaml", Modules: []string{"go.yaml.in/yaml/v3"}, Importers: append(dirs("boot", "tools", "internal/plugingen"), ImportDir{Dir: "cmd/aiopsctl", Tests: true})},
 	{ID: "river", Modules: []string{"github.com/riverqueue/river", "github.com/riverqueue/river/rivertype"}, Importers: dirs("plugins/jobs-river")},
@@ -39,6 +40,7 @@ var testRegister = []Upstream{
 	{ID: "wrapped", Modules: []string{"example.org/wrapped"}, Plugins: []string{"aiops/wrapper"}},
 	{ID: "a", Modules: []string{"example.org/a"}, Importers: dirs("internal/serve")},
 	{ID: "b", Modules: []string{"example.org/a/b"}, Importers: dirs("tools")},
+	{ID: "grpc-go", Modules: []string{"google.golang.org/grpc"}, Importers: dirs("sdk/remote", "sdk/remotehost")},
 }
 
 func dirs(d ...string) []ImportDir {
@@ -134,6 +136,74 @@ func TestImports(t *testing.T) {
 		{"commands fake in an aiopsctl test", "cmd/aiopsctl/x_test.go", imp(mp + "/sdk/def/commands/v0/fake"), "no command code in a main"},
 		{"launch in aiopsctl", "cmd/aiopsctl/x.go", imp(mp + "/sdk/def/launch/v0"), ""},
 		{"commands in a command row", "plugins/command-x/plugin.go", imp(mp + "/sdk/def/commands/v0"), ""},
+		// The rows of the two remote modules (07-c4-plugin-sdk.md:32) and the refusal of
+		// both by in-process code, cmd/ and internal/ included (ADR-054 decision 57).
+		{"remote allowed", "sdk/remote/kernelside/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/echoers/v0", mp+"/sdk/remote/handshake", "google.golang.org/grpc"), ""},
+		{"remote adapter", "sdk/remote/def/echoers/v0/a.go", imp(mp+"/sdk/def/echoers/v0", mp+"/sdk/remote", "google.golang.org/grpc/codes"), ""},
+		{"remote test testkit", "sdk/remote/a_test.go", imp(mp+"/sdk/testkit/cycle", mp+"/sdk/def/echoers/v0/fake"), ""},
+		{"kernel side test remotehost", "sdk/remote/kernelside/a_test.go", imp(mp+"/sdk/remotehost", mp+"/sdk/remote/def/echoers/v0"), ""},
+		{"remote boot", "sdk/remote/kernelside/a.go", imp(mp + "/boot"), "sdk/remote imports"},
+		{"remote loader", "sdk/remote/a.go", imp(mp + "/loader"), "sdk/remote imports"},
+		{"remote plugin", "sdk/remote/a.go", imp(mp + "/plugins/x"), "sdk/remote imports"},
+		{"remote sdk/plugin", "sdk/remote/v0/a.go", imp(mp + "/sdk/plugin"), "sdk/remote imports"},
+		{"remote root-module package", "sdk/remote/a.go", imp(mp + "/internal/runfile"), "sdk/remote imports"},
+		{"remote non-test testkit", "sdk/remote/a.go", imp(mp + "/sdk/testkit/cycle"), "sdk/remote imports"},
+		{"kernel side non-test remotehost", "sdk/remote/kernelside/a.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"remote other test remotehost", "sdk/remote/handshake/a_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"remote upstream of another entry", "sdk/remote/a.go", imp("github.com/jackc/pgx/v5"), "U2: imported outside the plugins and importers of its register entry pgx"},
+		{"remotehost allowed", "sdk/remotehost/a.go", imp("fmt", mp+"/sdk/kernel", mp+"/sdk/def/echoers/v0", mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remotehost/internal/x", "google.golang.org/grpc"), ""},
+		{"remotehost test testkit", "sdk/remotehost/a_test.go", imp(mp+"/sdk/testkit/expectfail", mp+"/sdk/def/echoers/v0/fake"), ""},
+		{"remotehost boot", "sdk/remotehost/a.go", imp(mp + "/boot"), "sdk/remotehost imports"},
+		{"remotehost loader", "sdk/remotehost/a.go", imp(mp + "/loader"), "sdk/remotehost imports"},
+		{"remotehost sdk/plugin", "sdk/remotehost/a.go", imp(mp + "/sdk/plugin"), "sdk/remotehost imports"},
+		{"remotehost root-module package", "sdk/remotehost/internal/x/x.go", imp(mp + "/internal/runfile"), "sdk/remotehost imports"},
+		{"remotehost non-test testkit", "sdk/remotehost/a.go", imp(mp + "/sdk/testkit/cycle"), "sdk/remotehost imports"},
+		{"server remotehost", "cmd/aiops/a.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"aiopsctl test remote", "cmd/aiopsctl/a_test.go", imp(mp + "/sdk/remote/kernelside"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"internal remote", "internal/builder/a.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"internal test remotehost", "internal/serve/a_test.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"plugin remotehost", "plugins/a/plugin.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
+		{"plugin remote", "plugins/a/internal/x/x.go", imp(mp + "/sdk/remote/v0"), "a plugin imports"},
+		{"example remotehost", "examples/a/plugin.go", imp(mp + "/sdk/remotehost"), "an example imports"},
+		{"example test remote", "examples/a/plugin_test.go", imp(mp + "/sdk/remote"), "an example imports"},
+		{"boot remote", "boot/a.go", imp(mp + "/sdk/remote"), "boot imports"},
+		{"loader test remotehost", "loader/a_test.go", imp(mp + "/sdk/remotehost"), "loader imports"},
+		{"def remote", "sdk/def/echoers/v0/a.go", imp(mp + "/sdk/remote"), "sdk/def imports"},
+		{"sdk/plugin test remotehost", "sdk/plugin/a_test.go", imp(mp + "/sdk/remotehost"), "sdk/plugin imports"},
+		// Every other package is in-process code too, tests included: the plugins and the
+		// tests of the test distribution, the release's module table, the templates, the
+		// tools, the root package and the other SDK packages (ADR-054 decision 57).
+		{"test plugin remotehost", "test/dist/plugins/x/plugin.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"test kernel side", "test/failure-matrix/x.go", imp(mp + "/sdk/remote/kernelside"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"tools test remotehost", "tools/x/main_test.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"dist remote", "dist/modules.go", imp(mp + "/sdk/remote/v0"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"templates remotehost", "templates/templates.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"root package remote", "manifests.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"sdk/gate remotehost", "sdk/gate/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"sdk/entity test remote", "sdk/entity/x_test.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"sdk/testkit remotehost", "sdk/testkit/x/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		// A package under testdata is built once a file imports it, and no walk of make
+		// check reads it, so an import of one would carry code past every row, the fence
+		// of the seam and the report of the marks: the kernel side would link
+		// sdk/remotehost, sdk/remotehost would reach the seam, and a test would run a mark
+		// that is neither reported nor counted (ADR-054 decisions 40 and 57; ADR-044
+		// decision 37; ADR-063 decision 29). It is refused in every file, tests included.
+		{"kernel side testdata", "sdk/remote/kernelside/link.go", imp(mp + "/sdk/remote/kernelside/testdata/hostlink"), "a package under testdata"},
+		{"remotehost testdata", "sdk/remotehost/seamlink.go", imp(mp + "/sdk/remotehost/testdata/seam"), "a package under testdata"},
+		{"test testdata", "internal/xfprobe/xfprobe_test.go", imp(mp + "/internal/xfprobe/testdata/suite"), "a package under testdata"},
+		{"plugin testdata", "plugins/a/plugin.go", imp(mp + "/plugins/a/testdata/x"), "a package under testdata"},
+		{"upstream testdata", "tools/x/x.go", imp("go.yaml.in/yaml/v3/testdata/x"), "a package under testdata"},
+		// The go command builds and tests a package under a directory named node_modules as
+		// any other, so U2 reads it as any other.
+		{"node_modules", "sdk/remote/def/node_modules/x/x_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"node_modules in-process", "internal/node_modules/x/x.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		// An import path can name a directory whose name begins with a dot, so a package
+		// under .claude is built once a file imports it: U2 reads it as any other, but under
+		// the .claude of the root of the repository, which may hold other working copies of
+		// the repository.
+		{"a nested .claude", "sdk/remote/def/.claude/x/x_test.go", imp(mp + "/sdk/remotehost"), "sdk/remote imports"},
+		{"a nested .claude in-process", "internal/.claude/x/x.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"the .claude of the root", ".claude/worktrees/w/internal/x/x.go", imp(mp + "/sdk/remote"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
@@ -288,6 +358,29 @@ func TestImportsServerClosureLinksNoModuleZip(t *testing.T) {
 	}
 }
 
+// No package of sdk/remotehost is in the closure of cmd/aiops or cmd/aiopsctl: the
+// plugin-side host is linked by the main package of a remote plugin alone (ADR-054
+// decision 57; ADR-044 decision 37).
+func TestImportsServerClosureLinksNoRemoteHost(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "cmd/aiops/main.go", "package main\n")
+	write(t, d, "cmd/aiopsctl/main.go", "package main\n")
+	closure := func(deps map[string][]string) ListDeps {
+		return func(_, pkg string) ([]string, error) { return deps[pkg], nil }
+	}
+	for _, bin := range []string{"aiops", "aiopsctl"} {
+		for _, leak := range []string{mp + "/sdk/remotehost", mp + "/sdk/remotehost/internal/x"} {
+			err := Imports(d, testRegister, closure(map[string][]string{"./cmd/" + bin: {"fmt", leak}}))
+			if err == nil || !strings.Contains(err.Error(), "cmd/"+bin+": dependency closure contains "+leak+": no package of sdk/remotehost") {
+				t.Errorf("%s links %s: %v", bin, leak, err)
+			}
+		}
+	}
+	if err := Imports(d, testRegister, closure(map[string][]string{"./cmd/aiops": {mp + "/sdk/remotehostx"}})); err != nil {
+		t.Errorf("a look-alike path: %v", err)
+	}
+}
+
 func TestImportsParseError(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "boot/a.go", "package")
@@ -400,6 +493,8 @@ func TestPluginVet(t *testing.T) {
 		{"boot starters with allow-go", "boot/a.go", pk("import (\"context\"; \"sync\")\n", "func f(ctx context.Context, wg *sync.WaitGroup) {\n\t//kernelcheck:allow-go joined by Close\n\twg.Go(func() {})\n\tcontext.AfterFunc(ctx, func() {}) //kernelcheck:allow-go stops with ctx\n}\n"), ""},
 		{"dot import exit", "plugins/a/plugin.go", pk("import . \"os\"\n", "func f() { Exit(1) }\n"), "plugin.go:2: dot import of os"},
 		{"dot import signal in boot", "boot/a.go", pk("import . \"os/signal\"\n", "func f() { Notify(nil) }\n"), "dot import of os/signal"},
+		// A package under a directory named .claude is built once a file imports it.
+		{"init under a nested .claude", "plugins/a/internal/.claude/x/x.go", pk("", "func init() {}\n"), "x.go:2: init function"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()

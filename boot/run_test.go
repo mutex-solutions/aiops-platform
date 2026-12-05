@@ -531,6 +531,181 @@ func TestRunRequiredRowFails(t *testing.T) {
 	}
 }
 
+// A required row that failed its load is FAILED to the audit, whatever retry has begun
+// since (failure matrix, column "Required at boot"): restart-policy may retry the row
+// between the settle and the audit.
+func TestRunRequiredRowFailedThenRetried(t *testing.T) {
+	f := retriedRow(t, true, false)
+	if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is FAILED, not ACTIVE`) {
+		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
+}
+
+// An optional row that failed its load is FAILED to the audit too, whatever retry has
+// begun since (failure matrix, column "Optional row at boot"): the warning of the
+// required set names it FAILED, and the process runs. TestFaultRows of test/dist reads
+// that warning for each optional row whose Apply fails, panics or passes the load
+// deadline while restart-policy retries it.
+func TestRunOptionalRowFailedThenRetried(t *testing.T) {
+	f := retriedRow(t, false, false)
+	done := f.start(t.Context())
+	f.waitReady(t, done)
+	if code := stopAndWait(t, f, done); code != ExitOK || !strings.Contains(f.errb.String(), `"bad" is FAILED`) {
+		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
+}
+
+// A row that failed reads FAILED to the audit until it is ACTIVE: one that was ACTIVE
+// after its failure and restarts again reads as it is. The required row here fails its
+// first load, is ACTIVE after its retry, and is LOADING again when the audit reads it.
+func TestRunRequiredRowFailedThenActiveThenRestarted(t *testing.T) {
+	f := retriedRow(t, true, true)
+	if code := f.run(t.Context()); code != ExitRequired || !strings.Contains(f.errb.String(), `required row "bad" is LOADING, not ACTIVE`) {
+		t.Errorf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
+}
+
+// retriedRow is a fixture whose row "bad", required or not, fails its first load. The
+// test retries it when boot arms the bound of the unloads, which it does once the
+// settle has returned, and holds the retry LOADING while the audit reads the tree. With
+// active, the retry is ACTIVE, and the test restarts the row again and holds that
+// restart LOADING while the audit reads.
+func retriedRow(t *testing.T, required, active bool) *fixture {
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	flaky := toy(toySpec{id: "t/flaky", apply: func(c *kernel.Context, _ any) error {
+		switch n := calls.Add(1); {
+		case n == 1:
+			return errors.New("boom")
+		case n == 2 && active:
+			return nil
+		}
+		close(entered)
+		<-c.Std().Done()
+		return c.Std().Err()
+	}})
+	regs := make(chan interface {
+		Fiber(uint64) (*kernel.Fiber, bool)
+	}, 1)
+	reg := toy(toySpec{id: "t/registry", needs: []kernel.AnyKey{kernel.RegistryKey}, apply: func(c *kernel.Context, _ any) error {
+		regs <- kernel.RegistryKey.Of(c)
+		return nil
+	}})
+	bad := "{id: bad, plugin: t/flaky, roles: [api]}"
+	if required {
+		bad = "{id: bad, plugin: t/flaky, roles: [api], required: true}"
+	}
+	f := newFixture(t, "- insert:\n    - "+bad+"\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
+	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "registry", Plugins: []string{"t/registry"}})
+	roots := make(chan *kernel.Root, 1)
+	f.opt.Kernel = func(root *kernel.Root) { roots <- root }
+	f.opt.Clock = hookClock{d: f.opt.Limits.DrainDeadline + f.opt.Limits.DisposeDeadline, n: new(atomic.Int32), at: func(n int32) {
+		if n != 1 {
+			return
+		}
+		ins, err := (<-roots).Inspect(t.Context())
+		i := slices.IndexFunc(ins.Fibers, func(s kernel.FiberSnapshot) bool { return s.Plugin == "t/flaky" })
+		if err != nil || i < 0 || ins.Fibers[i].State != kernel.Failed {
+			t.Errorf("precondition: the row is not FAILED once the settle returned: %v %+v", err, ins.Fibers)
+			return
+		}
+		fib, _ := (<-regs).Fiber(ins.Fibers[i].ID)
+		if err := fib.Update(t.Context(), nil); err != nil {
+			t.Errorf("retry: %v", err)
+			return
+		}
+		if active {
+			_ = fib.Await(t.Context())
+			if st, _ := fib.State(t.Context()); st != kernel.Active {
+				t.Errorf("precondition: the row is %s after its retry, not ACTIVE", st)
+				return
+			}
+			if err := fib.Update(t.Context(), nil); err != nil {
+				t.Errorf("restart: %v", err)
+				return
+			}
+		}
+		<-entered
+	}}
+	return f
+}
+
+// hookClock is the system clock, which calls at with the count of the timers of duration
+// d that it has armed, the one it arms among them, before it arms each.
+type hookClock struct {
+	d  time.Duration
+	n  *atomic.Int32
+	at func(n int32)
+}
+
+func (c hookClock) AfterFunc(d time.Duration, f func()) func() bool {
+	if d == c.d {
+		c.at(c.n.Add(1))
+	}
+	return SystemClock().AfterFunc(d, f)
+}
+
+// A row that failed reads FAILED to the audit until it is ACTIVE, whenever its retry turns
+// ACTIVE: one whose retry turns ACTIVE after the audit has read the tree, and before it
+// reads the record of the failures that boot's observer keeps, reads ACTIVE, as it is
+// once the audit reads that record, and not LOADING, as the tree had it before. The
+// required row here fails its first load; the test retries it when boot arms the bound
+// of the unloads and holds the retry LOADING, and lets it turn ACTIVE when the audit arms
+// the bound of its wait for the observers, between its two reads.
+func TestRunRequiredRowActiveBetweenTheReadsOfTheAudit(t *testing.T) {
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	flaky := toy(toySpec{id: "t/flaky", apply: func(*kernel.Context, any) error {
+		if calls.Add(1) == 1 {
+			return errors.New("boom")
+		}
+		close(entered)
+		<-release
+		return nil
+	}})
+	regs := make(chan interface {
+		Fiber(uint64) (*kernel.Fiber, bool)
+	}, 1)
+	reg := toy(toySpec{id: "t/registry", needs: []kernel.AnyKey{kernel.RegistryKey}, apply: func(c *kernel.Context, _ any) error {
+		regs <- kernel.RegistryKey.Of(c)
+		return nil
+	}})
+	f := newFixture(t, "- insert:\n    - {id: bad, plugin: t/flaky, roles: [api], required: true}\n    - {id: reg, plugin: t/registry, roles: [api]}\n", flaky, reg)
+	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: "registry", Plugins: []string{"t/registry"}})
+	roots := make(chan *kernel.Root, 1)
+	f.opt.Kernel = func(root *kernel.Root) { roots <- root }
+	var fib *kernel.Fiber
+	f.opt.Clock = hookClock{d: f.opt.Limits.DrainDeadline + f.opt.Limits.DisposeDeadline, n: new(atomic.Int32), at: func(n int32) {
+		switch {
+		case n == 1:
+			ins, err := (<-roots).Inspect(t.Context())
+			i := slices.IndexFunc(ins.Fibers, func(s kernel.FiberSnapshot) bool { return s.Plugin == "t/flaky" })
+			if err != nil || i < 0 || ins.Fibers[i].State != kernel.Failed {
+				t.Errorf("precondition: the row is not FAILED once the settle returned: %v %+v", err, ins.Fibers)
+				return
+			}
+			fib, _ = (<-regs).Fiber(ins.Fibers[i].ID)
+			if err := fib.Update(t.Context(), nil); err != nil {
+				t.Errorf("retry: %v", err)
+				fib = nil
+				return
+			}
+			<-entered
+		case n == 2 && fib != nil:
+			close(release)
+			_ = fib.Await(t.Context())
+			if st, _ := fib.State(t.Context()); st != kernel.Active {
+				t.Errorf("precondition: the row is %s after its retry, not ACTIVE", st)
+			}
+		}
+	}}
+	done := f.start(t.Context())
+	f.waitReady(t, done)
+	if code := stopAndWait(t, f, done); code != ExitOK || strings.Contains(f.errb.String(), `"bad" is`) {
+		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())
+	}
+}
+
 func TestRunRequiredKeyMissingAtRunTime(t *testing.T) {
 	// The provider is optional and fails, so the key has no ACTIVE provider at run time.
 	bad := toy(toySpec{id: "t/badstore", provides: []kernel.AnyKey{storeKey}, apply: func(*kernel.Context, any) error { return errors.New("boom") }})
@@ -543,7 +718,9 @@ func TestRunRequiredKeyMissingAtRunTime(t *testing.T) {
 
 func TestRunLoaderFails(t *testing.T) {
 	f := newFixture(t, happyBundle)
-	f.reg.LoaderConfig = func([]loaderdef.EntrySpec, BatchFunc, map[string]kernel.Plugin) any { return "not a config" }
+	f.reg.LoaderConfig = func([]loaderdef.EntrySpec, BatchFunc, map[string]kernel.Plugin, func(string) (kernel.Plugin, error)) any {
+		return "not a config"
+	}
 	code := f.run(t.Context())
 	if code != ExitRequired || !strings.Contains(f.errb.String(), "error: loader:") || !strings.Contains(f.errb.String(), `required row "loader" is FAILED`) {
 		t.Fatalf("exit %d, stderr:\n%s", code, f.errb.String())

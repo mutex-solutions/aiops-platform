@@ -44,7 +44,7 @@ publisher: {id: acme}
 stability: experimental
 scope: [process]
 runtimes: []
-requires: {definitions: {echoers: ["0.1"]}}
+requires: {definitions: {echoers: ["0.2"]}}
 `
 
 // pack is the plugin directory of a pack, by path.
@@ -128,7 +128,7 @@ func (*packBox) Release(context.Context, string) (launch.Release, error) {
 	return launch.Release{Digest: "sha256:ab", Manifest: []byte(servesEchoers)}, nil
 }
 
-const servesEchoers = "serves:\n  definitions:\n    echoers:\n      - version: \"0.1\"\n        classes:\n          echoers: {provider: open, consumer: open}\n"
+const servesEchoers = "serves:\n  definitions:\n    echoers:\n      - version: \"0.2\"\n        classes:\n          echoers: {provider: open, consumer: open}\n"
 
 func (b *packBox) ReadManifest(_ context.Context, q launch.ManifestRequest) (launch.ManifestSummary, []launch.Diagnostic, error) {
 	if _, err := os.Stat(filepath.Join(q.Dir, "plugin.yaml")); err != nil {
@@ -168,7 +168,7 @@ func (b *packBox) saw(dir string) {
 }
 
 func packSummary() launch.ManifestSummary {
-	return launch.ManifestSummary{ID: "acme/connector-x", Version: "0.1.0", Definitions: map[string][]string{"echoers": {"0.1"}}}
+	return launch.ManifestSummary{ID: "acme/connector-x", Version: "0.1.0", Definitions: map[string][]string{"echoers": {"0.2"}}}
 }
 
 // layout reads the OCI image layout dir: the descriptor of the one manifest in
@@ -340,7 +340,7 @@ func TestPackWritesOneArtifact(t *testing.T) {
 	if err := json.Unmarshal(statement, &st); err != nil || st.Type != "https://in-toto.io/Statement/v1" ||
 		st.PredicateType != "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1" || len(st.Subject) != 1 ||
 		st.Subject[0].Name != "acme/connector-x@0.1.0" || "sha256:"+st.Subject[0].Digest["sha256"] != desc.Digest.String() ||
-		st.Predicate.Definitions["echoers"]["version"] != "0.1" || st.Predicate.Scenario != nil {
+		st.Predicate.Definitions["echoers"]["version"] != "0.2" || st.Predicate.Scenario != nil {
 		t.Errorf("the statement %s, %v", statement, err)
 	}
 	if !strings.Contains(progress.String(), "not built") {
@@ -483,7 +483,7 @@ func TestVerifyBuildsInProcessCode(t *testing.T) {
 	// The manifest that the build writes: the module table holds the plugin, with the
 	// statement of the suites that step 5 ran on the build.
 	built := func(manifest string, suite int) []byte {
-		st := def.Statement("acme/connector-x", "0.1.0", strings.Repeat("cd", 32), map[string]def.Attested{"echoers": {Version: "0.1", Suite: &suite, Halves: []string{"obligations"}}}, nil, nil)
+		st := def.Statement("acme/connector-x", "0.1.0", strings.Repeat("cd", 32), map[string]def.Attested{"echoers": {Version: "0.2", Suite: &suite, Halves: []string{"obligations"}}}, nil, nil)
 		m, _ := yaml.Marshal(map[string]any{"distVersion": 1, "plugins": map[string]any{"acme/connector-x": map[string]string{"package": "example.test/echo", "manifest": manifest, "attestation": string(st)}}})
 		return m
 	}
@@ -667,7 +667,7 @@ func TestSignRefusesAnotherSubject(t *testing.T) {
 			}
 		}
 		digest := strings.TrimPrefix(cmp.Or(st.digest, desc.Digest.String()), "sha256:")
-		forged := def.Statement(st.name, st.version, digest, map[string]def.Attested{"echoers": {Version: "0.1"}}, nil, nil)
+		forged := def.Statement(st.name, st.version, digest, map[string]def.Attested{"echoers": {Version: "0.2"}}, nil, nil)
 		if _, err := pushArtifact(t.Context(), s, "application/vnd.in-toto+json", &desc, nil, blob{"application/vnd.in-toto+json", forged, nil}); err != nil {
 			t.Fatal(err)
 		}
@@ -896,7 +896,7 @@ func TestVerifyRunsTheSuitesOfPluginCheck(t *testing.T) {
 	}
 	desc, _, blob := layout(t, out2)
 	refs := layoutReferrers(t, out2, desc, "application/vnd.in-toto+json")
-	if len(refs) != 1 || !strings.Contains(string(blob(refs[0].Layers[0])), `"echoers":{"version":"0.1","suite":3,"halves":["obligations"]}`) {
+	if len(refs) != 1 || !strings.Contains(string(blob(refs[0].Layers[0])), `"echoers":{"version":"0.2","suite":3,"halves":["obligations"]}`) {
 		t.Errorf("the attestation of pack does not record the suite revision 3 that step 5 reports")
 	}
 }

@@ -45,10 +45,10 @@ func Served(gomod []byte, version string) ([]byte, error) {
 }
 
 // Serve writes into the module source dir, in the download layout of the module proxy
-// protocol, the root module of the repository at root and the three SDK modules, each at
+// protocol, the root module of the repository at root and the five SDK modules, each at
 // version with its served go.mod: the module source that a release builds from and
 // that a site's builds reach, which serves only these until L14 clears (ADR-060
-// decisions 21 and 40; ADR-044 decision 23).
+// decisions 21 and 40; ADR-044 decisions 23 and 28).
 func Serve(root, version, dir string) error {
 	var errs []error
 	for _, m := range sdkModules {
@@ -77,8 +77,30 @@ func serveModule(m module.Version, src, dir string) error {
 	if err := os.MkdirAll(at, 0o755); err != nil {
 		return err
 	}
+	files, err := moduleFiles(src)
+	if err != nil {
+		return err
+	}
+	for i, f := range files {
+		if f.Path() == "go.mod" {
+			files[i] = memFile{"go.mod", gomod}
+		}
+	}
+	var z bytes.Buffer
+	if err := modzip.Create(&z, m, files); err != nil {
+		return fmt.Errorf("the module zip of %s: %w", m.Path, err)
+	}
+	info, _ := json.Marshal(map[string]string{"Version": m.Version})
+	return errors.Join(os.WriteFile(filepath.Join(at, m.Version+".mod"), gomod, 0o644),
+		os.WriteFile(filepath.Join(at, m.Version+".info"), info, 0o644), os.WriteFile(filepath.Join(at, m.Version+".zip"), z.Bytes(), 0o644))
+}
+
+// moduleFiles returns the files of the module zip of the module at src, each with its
+// path in the zip: every regular file of its tree but those of a directory that holds a
+// go.mod of its own, of a hidden directory or of vendor/, and a hidden file.
+func moduleFiles(src string) ([]modzip.File, error) {
 	var files []modzip.File
-	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -88,23 +110,11 @@ func serveModule(m module.Version, src, dir string) error {
 			return filepath.SkipDir
 		case d.IsDir() || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), "."):
 			return nil
-		case rel == "go.mod":
-			files = append(files, memFile{"go.mod", gomod})
-		default:
-			files = append(files, diskFile{filepath.ToSlash(rel), p})
 		}
+		files = append(files, diskFile{filepath.ToSlash(rel), p})
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	var z bytes.Buffer
-	if err := modzip.Create(&z, m, files); err != nil {
-		return fmt.Errorf("the module zip of %s: %w", m.Path, err)
-	}
-	info, _ := json.Marshal(map[string]string{"Version": m.Version})
-	return errors.Join(os.WriteFile(filepath.Join(at, m.Version+".mod"), gomod, 0o644),
-		os.WriteFile(filepath.Join(at, m.Version+".info"), info, 0o644), os.WriteFile(filepath.Join(at, m.Version+".zip"), z.Bytes(), 0o644))
+	return files, err
 }
 
 // memFile and diskFile are files of a module zip: bytes in memory, and a file on disk.

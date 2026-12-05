@@ -1,0 +1,21 @@
+// The wire form of the stampers registry at its contrib minor, 0.2 (ADR-063 decisions 14
+// and 44; the addition of 2026-11-30 under ADR-041 decision 35): one service named as
+// the contribution interface, Stamper, with one unary call per method, whose request
+// holds the parameters after the context and whose reply holds the result before the
+// error. The adapter generator writes its Go, wire types and adapter, under
+// sdk/remote/def/stampers/v0. The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.def.stampers.v0;
+
+service Stamper {
+  rpc Stamp(StampRequest) returns (StampReply);
+}
+
+message StampRequest {
+  string body = 1;
+}
+
+message StampReply {
+  string result = 1;
+}

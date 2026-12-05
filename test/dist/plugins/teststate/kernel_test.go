@@ -3,15 +3,19 @@
 package teststate
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	loaderfake "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0/fake"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
@@ -36,6 +40,46 @@ func TestNoDirLeavesNoFile(t *testing.T) {
 	cycle.Run(t, New(), nil, nil, fakes...)
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
 		t.Fatalf("the row left %v in the temporary directory (%v)", left, err)
+	}
+}
+
+// RecordKernel writes the kernel's fibers beside the state file until its stop returns,
+// and nothing after it, while the kernel still answers: serve.Run stops it once boot has
+// returned, so that it writes nothing in a home that a test removes then.
+func TestRecordKernelWritesNothingAfterItsStop(t *testing.T) {
+	root, err := kernel.New(kernel.Config{LoadDeadline: 10 * time.Second, DrainDeadline: 10 * time.Second, DisposeDeadline: 10 * time.Second,
+		ArchiveLimit: 64, EventWindow: 64, ObserverQueue: 64, OwnerInbox: 64, TerminalLimit: 64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, KernelFile)
+	stop := RecordKernel(root, dir)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s before the stop", KernelFile)
+		}
+	}
+	stop()
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	p := kernel.Define(kernel.Plugin{ID: "t/p", Apply: func(*kernel.Context, any) error { return nil }})
+	if err := root.Plugin(p, nil).Await(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A record that runs writes the new fiber within a tick. On a failure the kernel
+	// stays open, so that the view does not change and the record writes no more.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			t.Fatalf("the record wrote %s after its stop returned", KernelFile)
+		}
+	}
+	if err := root.Close(context.Background()); err != nil {
+		t.Error(err)
 	}
 }
 

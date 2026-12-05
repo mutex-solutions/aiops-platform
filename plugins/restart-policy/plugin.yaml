@@ -51,7 +51,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.3"
+  pluginApi: "0.4"
   definitions:
     clock: ["0.1"]
     composition: ["0.1"]

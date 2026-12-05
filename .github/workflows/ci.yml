@@ -18,6 +18,8 @@ env:
   # handlers its init registers on http.DefaultServeMux (ADR-020 decision 27), as the
   # Makefile and plugingen.BuildFlags have it.
   GOFLAGS: -mod=readonly -tags=grpcnotrace
+  # No step builds in a workspace, as the Makefile has it (ADR-054 decisions 6 and 28).
+  GOWORK: "off"
 
 jobs:
   hygiene:
@@ -77,24 +79,53 @@ jobs:
           go test -race -count=1 ./...
       - name: SDK module build, vet, race tests
         # The module github.com/mutex-solutions/aiops-platform/sdk, rooted at sdk/ (ADR-060
-        # decision 54); sdk/kernel and sdk/testkit are nested modules of their own.
+        # decision 54); sdk/kernel, sdk/testkit, sdk/remote and sdk/remotehost are nested
+        # modules of their own (ADR-063 decision 43).
         working-directory: sdk
         run: |
           go build ./...
           go vet ./...
           go test -race -count=1 ./...
+      - name: Remote module build, vet, race tests
+        # ADR-063 decisions 37 and 43: the module
+        # github.com/mutex-solutions/aiops-platform/sdk/remote, the remote protocol, nested
+        # at sdk/remote; the SDK is five modules, and no other step enters this one.
+        working-directory: sdk/remote
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Plugin-side host module build, vet, race tests
+        # ADR-063 decisions 8, 37 and 43: the module
+        # github.com/mutex-solutions/aiops-platform/sdk/remotehost, nested at sdk/remotehost.
+        # By the owner answers of 2026-12-04 on group 1 and the second of that date, answer
+        # 4 (ADR-041 decision 35), it builds on every platform on which grpc-go, which it
+        # links, builds, the Unix socket form only on unix. grpc-go v1.82.1 does not build
+        # for plan9, a limit of grpc-go, so neither does the module. The package is named,
+        # since a pattern alone matches no package that the constraints exclude, and the
+        # build then passes.
+        working-directory: sdk/remotehost
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race -count=1 ./...
+          GOOS=windows go build . ./...
+          GOOS=darwin go build . ./...
       - name: Handshake freeze
         # ADR-060 decision 42 (Q6 (a)): sdk/remote/handshake/handshake.proto changes only by
-        # an added field. The SDK module step runs it too; this step names it.
-        working-directory: sdk
-        run: go test -count=1 ./remote/handshake
+        # an added field. It is in the module sdk/remote (ADR-063 decisions 6 and 43), whose
+        # step runs it too; this step names it.
+        working-directory: sdk/remote
+        run: go test -count=1 ./handshake
       - name: Served go.mod copies
-        # ADR-060 decisions 21 and 36; ADR-044 decision 23: the served copy of the go.mod
-        # of the root module and of each SDK module names the release version in its
-        # require lines of the repository's modules, holds no replace line, and differs
-        # from the repository's file in nothing else. The race tests run it too; this
-        # step names it.
-        run: go test -count=1 -run '^TestServedGoMod$' ./internal/builder
+        # ADR-060 decisions 21 and 36; ADR-044 decisions 23, 28 and 29: the builder serves
+        # six modules, the root module and the five SDK modules. The served copy of the
+        # go.mod of each names the release version in its require lines of the
+        # repository's modules, holds no replace line, and differs from the repository's
+        # file in nothing else; no file is in two of the six zips, and a directory that
+        # holds a go.mod is in the zip of no module above it. The race tests run them too;
+        # this step names them.
+        run: go test -count=1 -run '^(TestServedGoMod|TestServedModuleFiles)$' ./internal/builder
       - name: Kernel statement coverage profile
         working-directory: sdk/kernel
         run: go test -count=1 -coverprofile=cover.out ./...
@@ -105,11 +136,22 @@ jobs:
           go run ./tools/kernelcheck lines sdk/kernel 8200
           go run ./tools/kernelcheck testctor .
           go run ./tools/kernelcheck coverage sdk/kernel/cover.out github.com/mutex-solutions/aiops-platform/sdk/kernel
+      - name: Seam fence
+        # ADR-044 decisions 32 and 37: the seam of the kernel side of the remote protocol,
+        # Over, is referenced by its own package and internal/remotesuite alone, tests
+        # included; the proxy package adds its seam with its first code.
+        run: go run ./tools/kernelcheck seam .
       - name: SDK module require list
         # 00-decisions.md §4.3: sdk requires sdk/kernel, and sdk/testkit for its tests only;
         # pgx v5 joins at S3 (ADR-060 decision 4).
         run: go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit
-      - name: Line caps of the production packages that S2a adds
+      - name: Remote module require lists
+        # ADR-063 decisions 7 and 43: each remote module has a closed require list of its
+        # own, which gains a line only with the code that needs it.
+        run: |
+          go run ./tools/kernelcheck modfile sdk/remote github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+          go run ./tools/kernelcheck modfile sdk/remotehost github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+      - name: Line caps of the production packages that S2a and S2b add
         # ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on
         # the commit that closes S2a plus ten per cent, rounded up to the next hundred
         # (owner answer (4d) of 2026-11-25): the package sdk/plugin, plugingen,
@@ -118,22 +160,52 @@ jobs:
         # skipped, and its internal package, which holds the client of reload-socket
         # (ADR-061 decision 41; ADR-062 decision 16), each; then the other production
         # packages that S2a adds, and the root package, manifests.go, each directory
-        # under the root a tree of its own.
+        # under the root a tree of its own. sdk/testkit/expectfail, the mark of a test
+        # that is expected to fail (ADR-063 decision 29), is a package that S2b adds,
+        # under a provisional cap as decision 36 has it for each.
+        # ADR-063 decision 36: during S2b a package that S2b grows or adds is under the
+        # provisional cap of its row of the table, here and in the steps below, and
+        # every other package keeps the cap fixed at the S2a exit. A package that S2b
+        # adds is under its cap from its first commit: a directory that is not in the
+        # tree yet holds no line. The kernel side of the protocol and the adapter
+        # generator, whose directories the addition of 2026-11-30 under ADR-041
+        # decision 35 names, have 1,500 lines each; the line of the proxy plugin, 1,500
+        # lines, arrives with its first commit. The note of 2026-11-30 at decision 36
+        # gives the module sdk/remote its rows: the root package, its subpackages
+        # skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and a Go file
+        # anywhere else below it refused; the generated handshake, the messages of
+        # aiops.remote.v0 and, in the step of the toy definitions, the generated Go of
+        # each contrib definition, every sdk/remote/def/<name>/v<N> in the tree. A
+        # generated file counts against no cap and is listed apart (decision 53), where
+        # its line names it with generated=<pattern> as a file that a parity check
+        # writes again, as the lines of the module sdk/remote do.
         run: |
-          go run ./tools/kernelcheck lines sdk/plugin 1400
-          go run ./tools/kernelcheck lines internal/plugingen 1100
+          go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
+          go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
-          go run ./tools/kernelcheck lines internal/builder 4100
+          go run ./tools/kernelcheck lines internal/builder 4400 provisional
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 5100
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 6200 provisional
           go run ./tools/kernelcheck lines internal/vet 1300
-          go run ./tools/kernelcheck lines internal/packsuite 400
-          go run ./tools/kernelcheck lines internal/authoring 1000
+          go run ./tools/kernelcheck lines internal/packsuite 800 provisional
+          go run ./tools/kernelcheck lines internal/authoring 1500 provisional
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
           go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
-          go run ./tools/kernelcheck lines templates 200
+          go run ./tools/kernelcheck lines templates 300 provisional
           go run ./tools/kernelcheck lines sdk/testkit/cycle 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
+          go run ./tools/kernelcheck lines sdk/testkit/expectfail 150 provisional
+          go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
+          go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
+          go run ./tools/kernelcheck lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
+          go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
+          go run ./tools/kernelcheck lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
+          go run ./tools/kernelcheck lines sdk/remote/kernelside 1500 provisional
+          go run ./tools/kernelcheck lines tools/adaptergen 1500 provisional
+          go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance
+          go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 800 provisional
+          go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 800 provisional
+          go run ./tools/kernelcheck lines plugins/sidecars-static 1000 provisional
           go run ./tools/kernelcheck lines . 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
       - name: pluginApi check
         # ADR-060 decision 8: fails when the exported API of sdk/kernel or sdk/plugin
@@ -142,6 +214,8 @@ jobs:
       - name: Import boundaries (U2)
         # docs/architecture/07-c4-plugin-sdk.md:27-48; the import boundary U2 of ADR-054
         # decision 13 reads the modules, plugins and importers of the upstream register.
+        # It reads the imports of every .proto file outside testdata too, resolved
+        # against the roots of tools/proto-roots.txt (ADR-054 decisions 39 and 44).
         # The closure of cmd/aiops holds no fake or sdk/testkit package, no part of the
         # toolbox that aiopsctl alone links (ADR-061 decision 21) and no package of
         # golang.org/x/mod but semver and sumdb/note, which sigstore-go links, since the
@@ -155,7 +229,9 @@ jobs:
       - name: Definition lint
         # Standing rule 1 (08-profiles-roadmap-adrs.md:676; ADR-060 decision 32): each
         # definition under sdk/def has its files, a provider and a consumer among the
-        # plugins of the distributions, and keeps the static rules of 07-c4-plugin-sdk.md:514-520.
+        # plugins of the distributions, and keeps the static rules of 07-c4-plugin-sdk.md:514-520;
+        # one marked contrib has its proto and its generated remote adapter
+        # (08-profiles-roadmap-adrs.md:645; ADR-063 decisions 13 and 44).
         run: go run ./tools/deflint .
       - name: Manifest parity
         # ADR-060 decisions 11 and 36 (08-profiles-roadmap-adrs.md:1257): the generated half
@@ -165,28 +241,39 @@ jobs:
         # the licences its scan detects (ADR-060 decisions 20 and 28; ADR-044 decision 3),
         # and the release's serves names no definition outside sdk/def (ADR-060 decision 28).
         run: go run ./tools/plugingen .
+      - name: Adapter parity
+        # ADR-063 decisions 13 and 45, and ADR-063 decision 37 with its note of 2026-11-30: the
+        # generated Go of the remote protocol is what tools/adaptergen writes now. It
+        # fetches the compiler release v36.2 from its release page by version and by the
+        # SHA-256 of its archive and of its binary into a temporary directory that it
+        # removes, runs it unmodified, and fails on a generated file that differs, is
+        # missing or is a stray. make check runs it too.
+        run: go run ./tools/adaptergen .
       - name: Register check (U7), name lint (U1) and suite neutrality (U3)
         # ADR-054 decision 12, ADR-060 decisions 36 and 51: every module of the package
         # graphs has an entry of tools/upstream-components.yaml at its pin, and no entry
         # breaks the schema or a clause of decision 12. Reads the module cache only.
         # ADR-054 decisions 14, 15 and 22: no name of an entry in sdk/, boot/, loader/,
         # the ids of the plugins and the documentation places of 00-decisions.md outside
-        # the places the register gives it.
+        # the places the register gives it. From S2b the entries grpc-go and protobuf-go
+        # hold the wire of the remote protocol, whose tokens the item of ADR-054 decision
+        # 26 places (decisions 27 and 35), and the entry protoc the compiler release that
+        # the adapter generator runs (decision 33).
         run: go run ./tools/register .
       - name: Boot and loader statement coverage profiles
         run: |
           go test -count=1 -coverprofile=cover-boot.out ./boot
           go test -count=1 -coverprofile=cover-loader.out ./loader
       - name: Boot structural checks
-        # Line cap: 10,900, fixed at the S2a exit (ADR-060 decision 35), in place of the
-        # 6,800 fixed at the S1 exit (ADR-059 decision 11); the manifest reader adds to it
+        # Line cap: 11,800, provisional during S2b (ADR-063 decision 36), above the 10,900
+        # fixed at the S2a exit (ADR-060 decision 35); the manifest reader adds to it
         # (ADR-048 decision 18).
         # Its vocabulary list holds the domain words and upstream names of ADR-060 decision 45
         # and not tenant, which boot legitimately handles (a scope class of its closed
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 10900
+          go run ./tools/kernelcheck lines boot 11800 provisional
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks
@@ -197,12 +284,19 @@ jobs:
           go run ./tools/kernelcheck coverage cover-loader.out github.com/mutex-solutions/aiops-platform/loader
       - name: Toy definition line caps
         # ADR-060 decision 35: each toy definition package, its fake and its suite are
-        # packages of their own, with the caps fixed at the S2a exit.
+        # packages of their own. ADR-063 decision 36: the package keeps the cap fixed at
+        # the S2a exit, and the fake and the suite have their provisional caps of S2b;
+        # the generated Go of each contrib definition in the module sdk/remote, every
+        # sdk/remote/def/<name>/v<N> in the tree, has the provisional cap of the note of
+        # 2026-11-30 (decision 44).
         run: |
           for d in echoers stampers; do
             go run ./tools/kernelcheck lines sdk/def/$d/v0 100 fake conformance
-            go run ./tools/kernelcheck lines sdk/def/$d/v0/fake 200
-            go run ./tools/kernelcheck lines sdk/def/$d/v0/conformance 500
+            go run ./tools/kernelcheck lines sdk/def/$d/v0/fake 300 provisional
+            go run ./tools/kernelcheck lines sdk/def/$d/v0/conformance 700 provisional
+          done
+          for p in sdk/remote/def/*/v*; do
+            go run ./tools/kernelcheck lines $p 100 provisional generated=*.pb.go generated=zz_*.go
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
@@ -216,24 +310,25 @@ jobs:
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
-        # exit.
+        # exit; command-plugin has its provisional cap of S2b (ADR-063 decision 36).
         run: |
           go run ./tools/kernelcheck lines sdk/def/commands/v0 700 fake conformance
           go run ./tools/kernelcheck lines sdk/def/commands/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/commands/v0/conformance 800
           go run ./tools/kernelcheck lines plugins/cli 200
           go run ./tools/kernelcheck lines plugins/command-profile 300
-          go run ./tools/kernelcheck lines plugins/command-plugin 600
+          go run ./tools/kernelcheck lines plugins/command-plugin 800 provisional
           go run ./tools/kernelcheck lines plugins/command-trust 100
           go run ./tools/kernelcheck lines plugins/command-dist 200
           go run ./tools/kernelcheck lines plugins/command-key 100
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
-        # suite are packages of their own, with the caps fixed at the S2a exit.
+        # suite are packages of their own, with their provisional caps of S2b (ADR-063
+        # decision 36).
         run: |
-          go run ./tools/kernelcheck lines sdk/def/operations/v0 900 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1200
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1300
+          go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1600 provisional
       - name: plugin check and T3 boot of every plugin
         # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
         # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
@@ -243,6 +338,19 @@ jobs:
         # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
         # skip, when they do not run (see the plugin-check target of the Makefile).
         run: make plugin-check
+      - name: Failure matrix, the cells of S2b
+        # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
+        # race tests above are short and skip the harness, so this step runs it, held to
+        # the cells of S2b; the s1-suites job runs every cell. A cell of S2b is marked
+        # expected to fail until its stub remote plugin exists (decision 29).
+        run: |
+          MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$' ./test/failure-matrix
+      - name: Tests marked expected to fail
+        # ADR-063 decision 29: a commit that adds a failing test marks it as expected to
+        # fail (sdk/testkit/expectfail), and the commit that makes it pass removes the
+        # mark. The step lists the marks with their reasons and counts them; a marked
+        # test that passes fails the race tests above.
+        run: go run ./tools/kernelcheck expectfail .
 
   s1-suites:
     name: S1 exit suites on the built binary
@@ -250,6 +358,9 @@ jobs:
     # (process-scope columns), the recomposition suite and the loader smoke test build
     # test/dist/cmd/aiops-test and run it. A cell that does not do what the table says fails
     # this job; there is no list of known deviations (ADR-059 decisions 12 to 15).
+    # ADR-063 decisions 20 and 29: the failure matrix runs every cell whose step is S1 or
+    # S2b; a cell of S2b fails until its stub remote plugin exists and is marked expected
+    # to fail, which the suite reports and counts and which does not fail the job.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

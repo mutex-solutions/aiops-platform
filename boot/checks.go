@@ -20,7 +20,8 @@ import (
 type GateInput struct {
 	Entry Entry
 	// Mods is the module table, with the Go value of each plugin where the caller
-	// links it.
+	// links it. At boot and at every live generation it also holds the entry of each
+	// locked remote plugin, where the table holds the proxy plugin (bootInput).
 	Mods ModuleTable
 	// Bindings are the binding maps and the required set: the release's with the
 	// site's entries (Distribution.Bindings).
@@ -160,6 +161,14 @@ func (g *gate) subject(id string, artifact bool) *subject {
 	return s
 }
 
+// remote reports whether the artifact installed under id is remote code, by how it is
+// installed and not by what its manifest lists (remoteCode).
+func (g *gate) remote(id string) bool {
+	a, ok := g.in.Artifacts[id]
+	_, err := remoteCode(id, a)
+	return ok && err == nil
+}
+
 // checks returns the S2a failures of one enabled row whose plugin resolved, on each of
 // its subjects.
 func (g *gate) checks(r ComposedRow) []RowResult {
@@ -173,10 +182,13 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	if _, ok := g.in.Artifacts[r.Plugin]; art == "" && ok {
 		art = r.Plugin // a row of an installed plugin that no artifact bundle inserted (ADR-020 decision 12)
 	}
+	// A remote artifact is no plugin of the module table and takes no rebuild: it is the
+	// one subject of its rows (08-profiles-roadmap-adrs.md:393; ADR-063 decision 12).
 	var subs []*subject
-	if _, built := g.in.Mods[r.Plugin]; built || art != r.Plugin {
+	switch e, built := g.in.Mods[r.Plugin]; {
+	case built && e.Runs == "" || art != r.Plugin:
 		subs = append(subs, g.subject(r.Plugin, false))
-	} else {
+	case !g.remote(art):
 		f(CheckTrust, RuleModule, "row %q: plugin %s is not in the module table the binary runs: its module takes a rebuild", r.ID, r.Plugin)
 	}
 	if art != "" {

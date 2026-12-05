@@ -5,6 +5,8 @@ package builder
 import (
 	"archive/zip"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
@@ -54,7 +58,7 @@ func TestReadSite(t *testing.T) {
 
 // Strict versions (ADR-044 decisions 10 and 20): a pinned module raised by the build
 // fails unless --allow-bump names it, and passes with it, printed with the module that
-// requires it; the SDK modules and the root module fail with or without the flag, at
+// requires it; the five SDK modules and the root module fail with or without the flag, at
 // the release version whatever the pins hold of them; a raise from v0 to v1, or across
 // +incompatible, fails with it; a flag that names an unchanged module fails. A pin of
 // a go.mod alone names no selected version, so a module the build list holds above it
@@ -90,6 +94,17 @@ func TestStrictVersions(t *testing.T) {
 	} {
 		if _, _, err := strict(release, c.list, c.allow, graph); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v with %v: %v, want %q", c.list, c.allow, err, c.want)
+		}
+	}
+	// From S2b the two remote modules are release modules too, held at the release
+	// version with or without the flag (ADR-044 decisions 20 and 28).
+	for _, m := range []string{"sdk/remote", "sdk/remotehost"} {
+		for _, allow := range [][]string{nil, {rootModule + "/" + m}} {
+			_, _, err := strict(release, map[string]string{rootModule + "/" + m: "v0.4.0"}, allow, graph)
+			if err == nil || !strings.Contains(err.Error(), rootModule+"/"+m+", pinned by the release at v0.3.0, is v0.4.0 in this build") ||
+				!strings.Contains(err.Error(), "which --allow-bump never names") {
+				t.Errorf("a raise of %s with %v: %v", m, allow, err)
+			}
 		}
 	}
 }
@@ -150,4 +165,130 @@ func toolchainZip(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	return modcache, sum
+}
+
+// The signed manifest of a release records, for each of the six modules it serves, the
+// hash of its zip and of its go.mod as its module source serves them, whether or not a
+// release binary compiles it; a site's scratch module requires each, and a site's build
+// checks each file of the six that its module source serves against the manifest
+// (ADR-044 decisions 8, 37 and 40). Here the module source serves six modules of two
+// files at a version, and the site's plugin module is one whose main imports
+// sdk/remotehost, which no release binary compiles. Its files and its go.sum are written
+// here from the served zips and no go command runs, so the requirements that the remote
+// modules gain leave the case as it is. With another zip of sdk/remotehost in the
+// module source the site's build fails: naming the plugin's go.sum and the signed
+// manifest where that go.sum records the other zip, and on the pin where the plugin's
+// zip holds no go.sum. Before, the pins held no line of the module, the first passed
+// and go took the hash of the second from the module source, checked against nothing.
+func TestPinOfEachServedModule(t *testing.T) {
+	const version, plugin = "v0.3.0", "example.test/remote"
+	remotehost := rootModule + "/sdk/remotehost"
+	file := func(src string, m module.Version, ext string) string {
+		esc, _ := module.EscapePath(m.Path)
+		return filepath.Join(src, esc, "@v", m.Version+ext)
+	}
+	// serve returns a module source of the six, with another zip of sdk/remotehost when
+	// other is set, and of the plugin module: v0.1.0 holds no go.sum, and v0.2.0 the
+	// go.sum of an author who resolved with that source.
+	serve := func(other bool) string {
+		src := t.TempDir()
+		for _, m := range sdkModules {
+			files := map[string]string{"go.mod": "module " + m + "\n\ngo 1.26.0\n", "doc.go": "package x\n"}
+			if m == remotehost && other {
+				files["other.go"] = "package x\n"
+			}
+			if err := serveModule(module.Version{Path: m, Version: version}, moduleDir(t, files), src); err != nil {
+				t.Fatal(err)
+			}
+		}
+		at := module.Version{Path: remotehost, Version: version}
+		zip, err := dirhash.HashZip(file(src, at, ".zip"), dirhash.Hash1)
+		mod, merr := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return os.Open(file(src, at, ".mod")) })
+		if err != nil || merr != nil {
+			t.Fatal(err, merr)
+		}
+		files := map[string]string{"go.mod": "module " + plugin + "\n\ngo 1.26.0\n\nrequire " + remotehost + " " + version + "\n",
+			"main.go": "package main\n\nimport _ \"" + remotehost + "\"\n\nfunc main() {}\n"}
+		err = serveModule(module.Version{Path: plugin, Version: "v0.1.0"}, moduleDir(t, files), src)
+		files["go.sum"] = remotehost + " " + version + " " + zip + "\n" + remotehost + " " + version + "/go.mod " + mod + "\n"
+		if err = errors.Join(err, serveModule(module.Version{Path: plugin, Version: "v0.2.0"}, moduleDir(t, files), src)); err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	same, other := serve(false), serve(true)
+	own, err := (&build{q: Request{ModCache: same}}).ownSums(version, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pins []boot.DistPin
+	for _, m := range sdkModules {
+		pins = append(pins, boot.DistPin{Path: m, Version: version, Sum: own[m+" "+version], GoMod: own[m+" "+version+"/go.mod"]})
+	}
+	// site writes the scratch module of a site's build of the plugin at v on the release
+	// of pins, from the module source src.
+	site := func(src, v string) (*build, error) {
+		p := module.Version{Path: plugin, Version: v}
+		sum, err := dirhash.HashZip(file(src, p, ".zip"), dirhash.Hash1)
+		if err != nil {
+			return nil, err
+		}
+		b := &build{q: Request{ModCache: src}, scratch: t.TempDir(), recorded: map[string]string{}, from: map[string]string{},
+			release: &boot.Distribution{Pins: pins, Modules: []boot.DistModule{{GoModule: boot.GoModule{Path: rootModule, Version: version}}}},
+			site:    Site{Plugins: []module.Version{p}, Sums: map[string]string{plugin: sum}}}
+		return b, b.module(t.Context())
+	}
+	t.Run("the release records each", func(t *testing.T) {
+		if len(own) != 2*len(sdkModules) {
+			t.Errorf("%d hashes for the six modules: %v", len(own), own)
+		}
+		for _, m := range sdkModules {
+			at := module.Version{Path: m, Version: version}
+			zip, err := dirhash.HashZip(file(same, at, ".zip"), dirhash.Hash1)
+			mod, merr := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) { return os.Open(file(same, at, ".mod")) })
+			if err != nil || merr != nil || own[m+" "+version] != zip || own[m+" "+version+"/go.mod"] != mod {
+				t.Errorf("%s: %q and %q, want %q and %q (%v, %v)", m, own[m+" "+version], own[m+" "+version+"/go.mod"], zip, mod, err, merr)
+			}
+		}
+	})
+	t.Run("a site requires each", func(t *testing.T) {
+		for _, v := range []string{"v0.1.0", "v0.2.0"} {
+			b, err := site(same, v)
+			if err != nil {
+				t.Fatalf("the plugin at %s: %v", v, err)
+			}
+			gomod, err := os.ReadFile(filepath.Join(b.scratch, "go.mod"))
+			sum, serr := os.ReadFile(filepath.Join(b.scratch, "go.sum"))
+			f, perr := modfile.Parse("go.mod", gomod, nil)
+			if err = errors.Join(err, serr, perr); err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range sdkModules {
+				if !slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return r.Mod.Path == m && r.Mod.Version == version }) {
+					t.Errorf("the plugin at %s: the scratch module does not require %s %s", v, m, version)
+				}
+				if line := m + " " + version + " " + own[m+" "+version] + "\n"; !strings.Contains(string(sum), line) {
+					t.Errorf("the plugin at %s: the scratch go.sum lacks %q", v, line)
+				}
+			}
+		}
+	})
+	t.Run("a go.sum against the pin", func(t *testing.T) {
+		_, err := site(other, "v0.2.0")
+		for _, want := range []string{"the go.sum of " + plugin + " records " + remotehost + " " + version + " h1:",
+			", and the release's signed manifest records " + own[remotehost+" "+version]} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("another zip of sdk/remotehost that the plugin's go.sum records: %v, want %q", err, want)
+			}
+		}
+	})
+	t.Run("no go.sum, on the pin", func(t *testing.T) {
+		_, err := site(other, "v0.1.0")
+		for _, want := range []string{"the module source serves " + remotehost + " " + version + " h1:",
+			", and the release's signed manifest records " + own[remotehost+" "+version]} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("another zip of sdk/remotehost and a plugin with no go.sum: %v, want %q", err, want)
+			}
+		}
+	})
 }

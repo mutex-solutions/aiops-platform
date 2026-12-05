@@ -9,5 +9,10 @@
 // under examples/; the recording fake is in the fake package and the suite, with its
 // obligations half and its guard half, in the conformance package.
 //
+// At its minor 0.2 the definition is marked contrib (ADR-063 decisions 14 and 48): a
+// remote plugin contributes stampers over the remote protocol. Its proto, stampers.proto,
+// is beside this package, and the adapter generator writes its Go, the wire types and
+// the adapter on both sides, into sdk/remote/def/stampers/v0 (ADR-063 decisions 13 and 44).
+//
 // The package imports the standard library and sdk/kernel only.
 package stampers

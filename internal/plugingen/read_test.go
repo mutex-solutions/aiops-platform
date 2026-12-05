@@ -133,7 +133,7 @@ func TestBootReadsEveryFieldAsThePluginTypeWritesIt(t *testing.T) {
 		Generated: plugin.Generated{Uses: []plugin.Use{}, Provides: []plugin.KeyRef{},
 			Registers: []plugin.KeyRef{{Key: "echoers", Major: 0}}, Hooks: []plugin.HookRef{},
 			ConfigSchema: map[string]any{}, Durable: []any{},
-			Requires: plugin.Requires{PluginAPI: plugin.APIVersion, Definitions: map[string][]string{"echoers": {"0.1"}}}},
+			Requires: plugin.Requires{PluginAPI: plugin.APIVersion, Definitions: map[string][]string{"echoers": {"0.2"}}}},
 	}}
 	seen := map[string]bool{}
 	for _, m := range ms {

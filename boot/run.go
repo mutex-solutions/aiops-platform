@@ -58,6 +58,13 @@ const (
 	LoaderRowID = "loader"
 )
 
+// RemoteID is the module-table id of the proxy plugin, whose code runs every locked
+// remote plugin: one plugin value per locked remote id is built on its defined value,
+// and for the binding lists each such value counts as it (ADR-063 decision 41). Boot
+// resolves a row of a remote plugin through plugins.lock only where the module table
+// holds it.
+const RemoteID = "aiops/remote"
+
 // WithLoader returns c with the row of the loader first. It is the launcher's copy
 // for the gate and the graph only: the row is never given to the loader to mount, and
 // the digest is that of the composed tree. A caller that admits a composition as boot
@@ -91,12 +98,21 @@ type Registry struct {
 	// known and need no entry.
 	Hooks map[string]kernel.AnyHook
 	// LoaderConfig builds the config of the loader plugin from the rows to mount,
-	// the batch function and the plugin values of the module table by id
-	// (loader.Config{Rows, Batch, Plugins}). The loader is the one holder of those
-	// values: no launch key offers them. boot may not import the loader package
-	// (08-profiles-roadmap-adrs.md:1252), so the module table, which may, carries
-	// this one function.
-	LoaderConfig func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin) any
+	// the batch function, the plugin values of the module table by id and the function
+	// that builds the value of a locked remote plugin by its id
+	// (loader.Config{Rows, Batch, Plugins, Remote}). The loader is the one holder of
+	// those values and of that function: no launch key offers them. boot may not import
+	// the loader package (08-profiles-roadmap-adrs.md:1252), so the module table, which
+	// may, carries this one function.
+	LoaderConfig func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any
+	// Remote turns the manifest that install kept of a locked remote plugin, the bytes
+	// of its plugin.yaml, into its plugin value: plugin.FromManifest on the defined value
+	// of the proxy plugin RemoteID, with that plugin's code (ADR-063 decisions 10, 12
+	// and 41). boot imports neither sdk/plugin nor a plugin, so the module table carries
+	// the function. The launcher reads plugins.lock and the kept files around it and
+	// hands the result to the loader alone, as it hands the values of the module table.
+	// It is nil in a distribution that runs no remote code.
+	Remote func(manifest []byte) (kernel.Plugin, error)
 }
 
 // kernelHooks are the hooks that boot knows to be sealed by their definition: the
@@ -268,6 +284,7 @@ func (r *run) main(ctx context.Context) (code int) {
 
 func newRun(o RunOptions) *run {
 	r := &run{o: o, exits: make(chan launch.ExitRequest, 1), leakPing: make(chan struct{}, 1), moved: make(chan struct{}, 1)}
+	r.failed.Store(&sync.Map{})
 	r.out, r.errw = &syncWriter{w: o.Stdout}, &syncWriter{w: o.Stderr}
 	r.pub = &publisher{fn: o.Publish, st: ProcessStatus{Phase: PhaseStarting, Profile: o.Profile}}
 	return r
@@ -289,6 +306,7 @@ type run struct {
 	leakWhy  atomic.Pointer[string] // the first leak the observer saw, as a line for the log
 	moved    chan struct{}          // pinged at each change of state, for waitUnloads
 	reader   atomic.Pointer[reader]
+	failed   atomic.Pointer[sync.Map] // the fibers boot's observer saw FAILED, by id, each with whether an ACTIVE followed, while boot runs; nil after
 	onEvent  func(kernel.LedgerEvent) // a seam of the tests: runs first in boot's observer
 }
 
@@ -389,7 +407,9 @@ func (r *run) run(ctx context.Context) int {
 	committed := a.Admitted
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
-		signed: signed, release: o.Release, tie: tie, committed: committed, known: map[Digest]Composition{}, commits: make(chan struct{}, 1)}
+		signed: signed, release: o.Release, tie: tie, committed: committed, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
+		build: o.Registry.Remote}
+	cat.remote = pc.entry
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
 	cfg, err := r.kernelConfig(cat, dist)
@@ -424,7 +444,7 @@ func (r *run) run(ctx context.Context) int {
 			signalled <- false
 		}
 	}()
-	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins))
+	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins, pc.remote))
 	root.Plugin(r.auditPlugin(), nil)
 	r.pc, r.loader = pc, loader
 
@@ -452,6 +472,7 @@ func (r *run) run(ctx context.Context) int {
 	// The audit reads the tree whatever happens to ctx meanwhile: the run loop sees its end.
 	// The status carries what it read, whatever the audit finds.
 	v := r.publishRows(context.WithoutCancel(ctx), a.Graph)
+	r.failed.Store(nil)
 	errs, wls := AuditRequired(a.Graph, a.Required, v)
 	for _, w := range wls {
 		fmt.Fprintf(r.errw, "warning: %s\n", w)
@@ -622,6 +643,12 @@ func (r *run) watch() error {
 		}
 		switch {
 		case e.Kind == "state":
+			switch m := r.failed.Load(); {
+			case m != nil && e.State == kernel.Failed:
+				m.Store(e.Fiber, false)
+			case m != nil && e.State == kernel.Active:
+				m.CompareAndSwap(e.Fiber, false, true) // a failure that an ACTIVE followed is not the row's state (view)
+			}
 			ping(r.moved)
 		case e.Kind == "deadline" && (e.Label == "dispose" || e.Label == "drain"):
 			r.leak(fmt.Sprintf("fiber %d %s passed its %s deadline", e.Fiber, e.Plugin, e.Label))
@@ -701,8 +728,36 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 	}
 	if rd := r.reader.Load(); rd != nil {
 		g, _ := rd.rd.Committed(composition.ScopeProcess)
+		// While boot runs a row that failed reads FAILED until it is ACTIVE, whatever
+		// retry restart-policy has begun since, so the audit does not depend on when it
+		// reads (failure matrix, "Required at boot"). The FAILED of a row read here came
+		// before the read, so boot's observer has it once every observer was handed the
+		// events accepted so far. A row whose failure an ACTIVE followed reads as it is:
+		// that ACTIVE may have come after the read of the tree, so such a row that the
+		// tree does not hold ACTIVE is read again.
+		failed := r.failed.Load()
+		if failed != nil {
+			actx, cancel := r.bound(ctx, r.o.Limits.DrainDeadline+r.o.Limits.DisposeDeadline)
+			_ = r.root.AwaitObservers(actx) // an overflow or the bound leaves what boot's observer saw
+			cancel()
+		}
+		var again composition.Generation
 		for _, row := range g.Rows {
 			v.Rows[row.ID] = State(row.State)
+			if failed == nil || row.State == kernel.Active {
+				continue
+			}
+			switch active, ok := failed.Load(row.Fiber); {
+			case ok && !active.(bool):
+				v.Rows[row.ID] = StateFailed
+			case ok:
+				if again.Rows == nil {
+					again, _ = rd.rd.Committed(composition.ScopeProcess)
+				}
+				if i := slices.IndexFunc(again.Rows, func(n composition.Row) bool { return n.ID == row.ID }); i >= 0 {
+					v.Rows[row.ID] = State(again.Rows[i].State)
+				}
+			}
 		}
 	}
 	return v
@@ -739,7 +794,8 @@ func (r *run) loop(ctx context.Context) int {
 			r.pc.mu.Lock()
 			c := r.pc.committed
 			r.pc.mu.Unlock()
-			g, _, _ := BuildGraph(WithLoader(c), r.pc.mods, r.pc.dist, r.pc.roles)
+			w := WithLoader(c)
+			g, _, _ := BuildGraph(w, r.pc.input(w).Mods, r.pc.dist, r.pc.roles)
 			r.publishRows(ctx, g)
 		}
 	}

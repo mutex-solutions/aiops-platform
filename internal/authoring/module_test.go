@@ -26,7 +26,7 @@ func TestModule(t *testing.T) {
 			"replace example.test/b => ../b\n\nreplace example.test/c => ../c\n",
 		"echo/go.sum": "golang.org/x/sync v0.24.0 h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=\ngolang.org/x/sync v0.24.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=\n",
 		"echo/plugin.yaml": "manifestVersion: \"1.0\"\nid: acme/connector-x\nversion: 0.1.0\ntitle: Acme connector for X\nlicense: Apache-2.0\npublisher: {id: acme}\n" +
-			"stability: experimental\nscope: [process]\nruntimes: [inproc]\nrequires: {definitions: {echoers: [\"0.1\"]}}\n",
+			"stability: experimental\nscope: [process]\nruntimes: [inproc]\nrequires: {definitions: {echoers: [\"0.2\"]}}\n",
 		"echo/bundle.yaml": "[]\n",
 		"echo/echo.go":     "package echo\n",
 		"echo/fixtures/x":  "x\n",
@@ -40,7 +40,7 @@ func TestModule(t *testing.T) {
 		}
 	}
 	m, err := Tools{}.Module(t.Context(), launch.ModuleRequest{Dir: filepath.Join(root, "echo"), Version: "v0.1.0"})
-	if err != nil || m.Path != "example.test/echo" || m.Version != "v0.1.0" || m.Sum != "h1:Ryl9hfaUbtcrXqV18lzBbPaztAz29w8OPhu5dRdlIXM=" {
+	if err != nil || m.Path != "example.test/echo" || m.Version != "v0.1.0" || m.Sum != "h1:YO2D9MX5b6hCXj8F2c/QYdMyW9lu1viI1MobgrgL2JQ=" {
 		t.Fatalf("Module = %+v, %v", m, err)
 	}
 	want := []launch.Module{{Path: "example.test/b", Version: "v1.0.0 => ../b"}, {Path: "example.test/c", Version: "v1.0.0 => ../c"},

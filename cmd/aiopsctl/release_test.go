@@ -148,7 +148,7 @@ func TestReleaseAndBuilderImage(t *testing.T) {
 	// aiopsctl and its entry in the SBOM, which lists each binary (ADR-044 decision 5).
 	for what, pack := range map[string]map[string]string{
 		"echoers/register: the obligation failed": {"plugin.yaml": echoPack["plugin.yaml"], "bundle.yaml": "[]\n"},
-		"no recorded scenario in ":                {"plugin.yaml": strings.Replace(echoPack["plugin.yaml"], `{echoers: ["0.1"]}`, "{}", 1), "bundle.yaml": "[]\n"},
+		"no recorded scenario in ":                {"plugin.yaml": strings.Replace(echoPack["plugin.yaml"], `{echoers: ["0.2"]}`, "{}", 1), "bundle.yaml": "[]\n"},
 	} {
 		dir := t.TempDir()
 		if err := writeFiles(dir, pack); err != nil {

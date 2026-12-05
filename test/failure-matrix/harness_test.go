@@ -2,10 +2,13 @@
 
 package failurematrix
 
-// The harness: it runs every cell of matrix.yaml whose since is S1 on the built test
-// binary (test/dist/cmd/aiops-test), once for each fault the cell names, and asserts
-// the cell's expect (ADR-059 decision 3: S1 passes every cell marked S1 and may skip
-// none; a cell of a later step is "not yet" and is never a pass).
+// The harness: it runs every cell of matrix.yaml whose since is S1 or S2b on the built
+// test binary (test/dist/cmd/aiops-test), once for each fault the cell names, and
+// asserts the cell's expect (ADR-059 decision 3: S1 passes every cell marked S1 and may
+// skip none; a cell of a later step is "not yet" and is never a pass. ADR-063 decision
+// 20: from S2b the harness runs every cell whose step is S1 or S2b). The cells of S2b
+// have no procedure yet, since their faults are the two stub remote plugins, and are
+// marked expected to fail (expectedToFail).
 //
 // HOW A COLUMN ENTERS THE PROCESS (08-profiles-roadmap-adrs.md section 1.6). Each
 // scenario is a profile ("smoke", or a variant of it), layer 4 patch files from
@@ -76,6 +79,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
@@ -100,6 +104,27 @@ type deviation struct{ reason, problem string }
 // passes is an error: remove the entry.
 var knownDeviations = map[string]deviation{}
 
+// selected says whether the harness runs the cells of a step: S1 and S2b (ADR-063
+// decision 20). MATRIX_STEP holds a run to the cells of the one step it names: the test
+// job runs the cells of S2b (ADR-063 decision 37), and the s1-suites job every cell.
+func selected(since string) bool {
+	only := os.Getenv("MATRIX_STEP")
+	return (since == "S1" || since == "S2b") && (only == "" || only == since)
+}
+
+// expectedToFail marks the runs of the harness that are expected to fail (ADR-063
+// decision 29), by the id of the run and with the reason: the cells of S2b, until the
+// two stub remote plugins exist (ADR-063 decisions 20 and 64). Such a run fails and
+// does not fail the suite, which reports and counts it; once it passes, the suite fails
+// until its mark is removed. make check lists the marks (kernelcheck expectfail).
+var expectedToFail = expectfail.Set{
+	"11.1/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
+	"11.2/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
+	"11.3/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
+	"11.4/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
+	"20.3/stub-remote-ignore-deactivate": "the stub remote plugin that ignores Deactivate is not built: it waits for the remote protocol (ADR-041)",
+}
+
 // cellBudget bounds the run of one (cell, fault).
 const cellBudget = 30 * time.Second
 
@@ -111,6 +136,32 @@ const (
 	colRun  = "While running"
 	colTen  = "Tenant tree"
 )
+
+var colIdx = map[string]int{colOpt: 1, colReq: 2, colLive: 3, colRun: 4, colTen: 5}
+
+// rowsOf returns the failures of the table in its order, and the one-based position of
+// each.
+func rowsOf(cells []boot.Cell) ([]string, map[string]int) {
+	var order []string
+	idx := map[string]int{}
+	for _, c := range cells {
+		if _, ok := idx[c.Failure]; !ok {
+			order = append(order, c.Failure)
+			idx[c.Failure] = len(order)
+		}
+	}
+	return order, idx
+}
+
+// runID is the id of the run of a cell with one of its faults: "<row>.<column>", the
+// one-based positions in the table, and "/<fault>" for a fault that is not "none".
+func runID(rowIdx map[string]int, c boot.Cell, fault string) string {
+	id := fmt.Sprintf("%d.%d", rowIdx[c.Failure], colIdx[c.Column])
+	if fault != "none" {
+		id += "/" + fault
+	}
+	return id
+}
 
 // failure rows by the start of their text in the table.
 var rowKeys = []struct{ key, prefix string }{
@@ -126,6 +177,8 @@ var rowKeys = []struct{ key, prefix string }{
 	{"untracked", "An untracked goroutine"},
 	{"leak", "A process-scope drain"},
 	{"giveup", "`restart-policy` gives up"},
+	{"remote", "Remote unreachable"},
+	{"disposer", "A tenant-scope disposer"},
 }
 
 func rowKey(failure string) string {
@@ -199,7 +252,8 @@ func withRefsFile(name string, v variant) variant {
 const liveBase = "- {id: extra, enabled: false}\n"
 
 // planFor returns the scenario for a cell and one of its faults, and false when this
-// harness has none (the test then fails: no S1 cell may be skipped).
+// harness has none (the test then fails: no cell of S1 or S2b may be skipped). It has
+// none for the rows "remote" and "disposer", whose faults are the stub remote plugins.
 func planFor(row, col, fault string) (plan, bool) {
 	opt, req := fault+".optional", fault+".required"
 	switch row {
@@ -604,7 +658,7 @@ func status(s harness.Snapshot) string {
 // cellRun is the outcome of one cell, over its faults.
 type cellRun struct {
 	id        string
-	mark      string // pass, FAIL, not yet, n/a
+	mark      string // pass, FAIL, expected to fail, not yet, n/a
 	deviation bool
 }
 
@@ -627,16 +681,7 @@ func TestFailureMatrix(t *testing.T) {
 	var mu sync.Mutex
 	active := map[string]bool{}
 	runs := make([]cellRun, len(m.Cells))
-	var rowOrder []string
-	rowIdx := map[string]int{}
-	for i := range m.Cells {
-		f := m.Cells[i].Failure
-		if _, ok := rowIdx[f]; !ok {
-			rowIdx[f] = len(rowOrder) + 1
-			rowOrder = append(rowOrder, f)
-		}
-	}
-	colIdx := map[string]int{colOpt: 1, colReq: 2, colLive: 3, colRun: 4, colTen: 5}
+	rowOrder, rowIdx := rowsOf(m.Cells)
 
 	t.Run("cells", func(t *testing.T) {
 		for i, c := range m.Cells {
@@ -647,17 +692,14 @@ func TestFailureMatrix(t *testing.T) {
 				run.mark = "n/a"
 				runs[i] = run
 				continue
-			case c.Since != "S1":
+			case !selected(c.Since):
 				run.mark = "not yet (" + c.Since + ")"
 				runs[i] = run
 				continue
 			}
 			key := rowKey(c.Failure)
 			for _, fault := range c.Fault {
-				cid := id
-				if fault != "none" {
-					cid += "/" + fault
-				}
+				cid := runID(rowIdx, c, fault)
 				name := fmt.Sprintf("%s_%s_%s", strings.ReplaceAll(cid, "/", "_"), key, strings.ReplaceAll(c.Column, " ", "_"))
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
@@ -666,7 +708,7 @@ func TestFailureMatrix(t *testing.T) {
 					p, ok := planFor(key, c.Column, fault)
 					var res result
 					if !ok {
-						res = result{problems: []string{"the harness has no procedure for this cell: an S1 cell may not be skipped"}}
+						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1 or S2b may not be skipped"}}
 					} else {
 						res = runScenario(t, bin, c.Expect, p)
 						for _, v := range p.then {
@@ -687,22 +729,27 @@ func TestFailureMatrix(t *testing.T) {
 					defer mu.Unlock()
 					r := &runs[i]
 					r.id = id
-					switch {
-					case len(res.problems) == 0 && known:
-						r.mark = "FAIL"
-						t.Errorf("cell %s passes, but knownDeviations lists it (%s): remove the entry", cid, dv.reason)
-					case len(res.problems) == 0:
-						if r.mark == "" {
-							r.mark = "pass"
+					_, marked := expectedToFail[cid]
+					expectedToFail.Run(t, cid, func(t testing.TB) {
+						switch {
+						case len(res.problems) == 0 && known:
+							r.mark = "FAIL"
+							t.Errorf("cell %s passes, but knownDeviations lists it (%s): remove the entry", cid, dv.reason)
+						case len(res.problems) == 0:
+							if r.mark == "" {
+								r.mark = "pass"
+							}
+						case known:
+							r.mark, r.deviation = "FAIL", true
+							active[cid] = true
+							t.Logf("KNOWN DEVIATION %s: %s\n%s\noutput:\n%s", cid, dv.reason, strings.Join(res.problems, "\n"), res.output)
+						default:
+							if r.mark = "FAIL"; marked {
+								r.mark = "expected to fail"
+							}
+							t.Errorf("cell %s (%q, %s, fault %s) failed:\n  %s\noutput:\n%s", cid, c.Failure, c.Column, fault, strings.Join(res.problems, "\n  "), res.output)
 						}
-					case known:
-						r.mark, r.deviation = "FAIL", true
-						active[cid] = true
-						t.Logf("KNOWN DEVIATION %s: %s\n%s\noutput:\n%s", cid, dv.reason, strings.Join(res.problems, "\n"), res.output)
-					default:
-						r.mark = "FAIL"
-						t.Errorf("cell %s (%q, %s, fault %s) failed:\n  %s\noutput:\n%s", cid, c.Failure, c.Column, fault, strings.Join(res.problems, "\n  "), res.output)
-					}
+					})
 					if os.Getenv("MATRIX_VERBOSE") != "" {
 						t.Logf("cell %s output:\n%s", cid, res.output)
 					}
@@ -718,7 +765,7 @@ func TestFailureMatrix(t *testing.T) {
 	fmt.Fprintf(&b, "\nfailure matrix: %d rows x %d columns, %d cells\n", len(rowOrder), len(cols), len(m.Cells))
 	fmt.Fprintf(&b, "%-4s %-60s", "row", "failure")
 	for _, c := range cols {
-		fmt.Fprintf(&b, " | %-14s", c)
+		fmt.Fprintf(&b, " | %-16s", c)
 	}
 	b.WriteString("\n")
 	for r, f := range rowOrder {
@@ -740,11 +787,12 @@ func TestFailureMatrix(t *testing.T) {
 			} else {
 				counts[mark]++
 			}
-			fmt.Fprintf(&b, " | %-14s", label)
+			fmt.Fprintf(&b, " | %-16s", label)
 		}
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "cells: %d pass, %d FAIL, %d not yet, %d n/a\n", counts["pass"], counts["FAIL"], counts["not yet"], counts["n/a"])
+	fmt.Fprintf(&b, "cells: %d pass, %d FAIL, %d expected to fail, %d not yet, %d n/a\n",
+		counts["pass"], counts["FAIL"], counts["expected to fail"], counts["not yet"], counts["n/a"])
 	var ids []string
 	for id := range active {
 		ids = append(ids, id)
