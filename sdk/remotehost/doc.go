@@ -101,4 +101,17 @@
 // pins, does not build for plan9, whose package syscall does not declare the errors that
 // its clientconn.go names, so neither does the host, a limit of grpc-go at that version
 // (answer 4).
+//
+// The owner answers of 2026-12-05, a ninth dated addition under ADR-041 decision 35, read
+// the methods of the error that the plugin's Apply or Decode or an adapter's Provide
+// returns as part of that code (answer 1). The code runs on the goroutine of guard, which
+// reads there the text of the error and what the status of the step reads of it, whether
+// it holds a panic that a guard recovered and whether it is context.Canceled or
+// context.DeadlineExceeded, and hands on an error that carries those results and calls no
+// method of the plugin's error, so neither the goroutine of the session's changes nor the
+// kernel of the process calls one. A method that panics or calls runtime.Goexit is read as
+// a panic of the code that returned the error: it is logged, naming the code, and the
+// Activated or the ConfigUpdated of its step carries INTERNAL with no reason. The goroutine
+// of the session's changes disposes of the activation from a deferred call, so the
+// activation ends with its session whatever ends that goroutine.
 package remotehost
