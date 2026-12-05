@@ -12,7 +12,7 @@ import (
 )
 
 // put writes each file under root, by slash path.
-func put(t *testing.T, root string, files map[string]string) {
+func put(t testing.TB, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))

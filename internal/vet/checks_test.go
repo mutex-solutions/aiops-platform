@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -22,9 +24,14 @@ func imp(paths ...string) string {
 	return s + ")\n"
 }
 
+// mainImp is imp in a main package.
+func mainImp(paths ...string) string {
+	return strings.Replace(imp(paths...), "package p", "package main", 1)
+}
+
 func noList(string, string) ([]string, error) { return nil, nil }
 
-func write(t *testing.T, dir, name, content string) {
+func write(t testing.TB, dir, name, content string) {
 	t.Helper()
 	put(t, dir, map[string]string{name: content})
 }
@@ -52,6 +59,12 @@ func dirs(d ...string) []ImportDir {
 }
 
 func TestImports(t *testing.T) {
+	marks := expectfail.Set{
+		"wire imports four packages of sdk/remote":           "U2 refuses the remote modules to test/remotewire and to its main packages",
+		"wire test imports v0 and handshake":                 "U2 refuses the remote modules to test/remotewire and to its main packages",
+		"test plugin main imports remotehost and an adapter": "U2 refuses the remote modules to test/remotewire and to its main packages",
+		"test of a test plugin main imports remotehost":      "U2 refuses the remote modules to test/remotewire and to its main packages",
+	}
 	for _, tc := range []struct {
 		name, file, src string
 		want            string // substring of the report; empty means pass
@@ -182,6 +195,25 @@ func TestImports(t *testing.T) {
 		{"sdk/gate remotehost", "sdk/gate/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"sdk/entity test remote", "sdk/entity/x_test.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"sdk/testkit remotehost", "sdk/testkit/x/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		// The wire directory of the tests, test/remotewire, imports the root package of
+		// sdk/remote, v0, handshake and kernelside, for the plugin halves of the test
+		// definition and a scripted kernel; a main package there, a remote test plugin, also
+		// sdk/remotehost and the generated adapters, and its tests the proxy plugin,
+		// kerneltest and the suites, which they may import already (ADR-054 decisions 56 and
+		// 57, their notes of 2026-12-01 and 2026-12-05). A package of it that is not a main,
+		// a main elsewhere under test/ and any other package of the two modules stay refused.
+		{"wire imports four packages of sdk/remote", "test/remotewire/probe/v0/a.go",
+			imp(mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake", mp+"/sdk/remote/kernelside"), ""},
+		{"wire test imports v0 and handshake", "test/remotewire/x/x_test.go", imp(mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake"), ""},
+		{"test plugin main imports remotehost and an adapter", "test/remotewire/cmd/x/main.go", mainImp(mp+"/sdk/remotehost", mp+"/sdk/remote/def/echoers/v0", mp+"/sdk/remote"), ""},
+		{"test of a test plugin main imports remotehost", "test/remotewire/cmd/x/main_test.go", mainImp(mp+"/sdk/remotehost", mp+"/sdk/remote/v0"), ""},
+		{"test of a test plugin main imports the proxy, kerneltest and a suite", "test/remotewire/cmd/x/main_test.go",
+			mainImp(mp+"/plugins/remote", mp+"/sdk/testkit/kerneltest", mp+"/sdk/def/echoers/v0/conformance"), ""},
+		{"wire package that is not a main imports remotehost", "test/remotewire/probe/v0/a.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"wire test that is not a main imports an adapter", "test/remotewire/x/x_test.go", imp(mp + "/sdk/remote/def/echoers/v0"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"wire imports another package of sdk/remote", "test/remotewire/x/x.go", imp(mp + "/sdk/remote/internal/x"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"main outside the wire directory imports remotehost", "test/dist/cmd/x/main.go", mainImp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"main outside the wire directory imports the root package", "test/x/main.go", mainImp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
 		// A package under testdata is built once a file imports it, and no walk of make
 		// check reads it, so an import of one would carry code past every row, the fence
 		// of the seam and the report of the marks: the kernel side would link
@@ -206,18 +238,20 @@ func TestImports(t *testing.T) {
 		{"the .claude of the root", ".claude/worktrees/w/internal/x/x.go", imp(mp + "/sdk/remote"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := t.TempDir()
-			write(t, d, tc.file, tc.src)
-			err := Imports(d, testRegister, noList)
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatal(err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-				t.Errorf("report lacks file:line: %v", err)
-			}
+			marks.Run(t, tc.name, func(t testing.TB) {
+				d := t.TempDir()
+				write(t, d, tc.file, tc.src)
+				err := Imports(d, testRegister, noList)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Fatal(err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+					t.Errorf("report lacks file:line: %v", err)
+				}
+			})
 		})
 	}
 }
