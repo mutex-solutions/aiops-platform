@@ -8,9 +8,10 @@
 // the builder's input: the module list, the bindings and the required set of the
 // release (ADR-060 decision 20); go run ./tools/plugingen --write . generates from it
 // the module table, Modules in modules.go, each plugin with its manifest, which the root
-// package embeds, and writes distribution.yaml from it and from the binary's package
-// graph; make check fails when either differs. There is no init() registry: Table
-// builds the table when called, from the list in Modules.
+// package embeds, with the factory of the table, Remote, and writes distribution.yaml
+// from it and from the binary's package graph; make check fails when either differs.
+// There is no init() registry: Table builds the table when called, from the list in
+// Modules.
 //
 // This package, like cmd/aiops, must never import a test plugin, a fake or
 // sdk/testkit (07-c4-plugin-sdk.md:47, :564). test/dist is the separate
@@ -76,8 +77,6 @@ const ModulePath = "github.com/mutex-solutions/aiops-platform"
 // each entry under the id of its manifest, with remote, the factory of the table, as
 // Registry.Remote (ADR-044 decision 39). The test distribution calls it with this list
 // plus its own.
-//
-// A stand-in: it drops remote until the factory of the table is read.
 func Table(remote func(manifest []byte) (kernel.Plugin, error), mods ...Module) (boot.Registry, error) {
 	t := boot.ModuleTable{}
 	var errs []error
@@ -98,6 +97,7 @@ func Table(remote func(manifest []byte) (kernel.Plugin, error), mods ...Module) 
 		LoaderConfig: func(rows []loaderdef.EntrySpec, batch boot.BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any {
 			return loader.Config{Rows: rows, Batch: batch, Plugins: plugins, Remote: remote}
 		},
+		Remote: remote,
 	}, nil
 }
 

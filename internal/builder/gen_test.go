@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"golang.org/x/mod/module"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Both binaries that dist build writes, a release's, a site's and the throwaway one of
@@ -61,33 +59,31 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 	release := serve(module.Version{Path: rootModule, Version: "v0.3.0"}, map[string][2]string{"remote": {"aiops/remote", proxy}, "other": {"aiops/other", proxy}})
 	bare := serve(module.Version{Path: rootModule, Version: "v0.4.0"}, map[string][2]string{"remote": {"aiops/remote", strings.Replace(proxy, "Proxy", "Build", 1)}})
 	site := serve(module.Version{Path: "example.test/site", Version: "v0.1.0"}, map[string][2]string{"remote": {"aiops/remote", proxy}, "own": {"acme/own", proxy}})
-	expectfail.Run(t, "the factory of the table is not read", func(t testing.TB) {
-		rel, err := tablePackages(release, rootModule, "v0.3.0")
-		if err != nil {
-			t.Fatal(err)
+	rel, err := tablePackages(release, rootModule, "v0.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := tablePackages(site, "example.test/site", "v0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fn = "func Remote() func(manifest []byte) (kernel.Plugin, error) {\n\treturn "
+	for _, c := range []struct {
+		name  string
+		table []tablePlugin
+		want  string
+	}{
+		{"the table of a release", rel, "p1.Proxy"},
+		{"the table of a site", slices.Concat(rel, own), "p1.Proxy"},
+		{"the table of a site on a release with no aiops/remote", slices.Concat(rel[:1], own), "nil"},
+	} {
+		src := siteGo(c.table, "")
+		if _, err := parser.ParseFile(token.NewFileSet(), "site.go", src, 0); err != nil ||
+			!bytes.Contains(src, []byte(fn+c.want+"\n}")) || !bytes.Contains(src, []byte("dist.Table(Remote(), Modules()...)")) {
+			t.Errorf("%s: %v\n%s", c.name, err, src)
 		}
-		own, err := tablePackages(site, "example.test/site", "v0.1.0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		const fn = "func Remote() func(manifest []byte) (kernel.Plugin, error) {\n\treturn "
-		for _, c := range []struct {
-			name  string
-			table []tablePlugin
-			want  string
-		}{
-			{"the table of a release", rel, "p1.Proxy"},
-			{"the table of a site", slices.Concat(rel, own), "p1.Proxy"},
-			{"the table of a site on a release with no aiops/remote", slices.Concat(rel[:1], own), "nil"},
-		} {
-			src := siteGo(c.table, "")
-			if _, err := parser.ParseFile(token.NewFileSet(), "site.go", src, 0); err != nil ||
-				!bytes.Contains(src, []byte(fn+c.want+"\n}")) || !bytes.Contains(src, []byte("dist.Table(Remote(), Modules()...)")) {
-				t.Errorf("%s: %v\n%s", c.name, err, src)
-			}
-		}
-		if _, err := tablePackages(bare, rootModule, "v0.4.0"); err == nil || !strings.Contains(err.Error(), rootModule+"/remote declares aiops/remote and no func Proxy") {
-			t.Errorf("a release's aiops/remote with no factory: %v", err)
-		}
-	})
+	}
+	if _, err := tablePackages(bare, rootModule, "v0.4.0"); err == nil || !strings.Contains(err.Error(), rootModule+"/remote declares aiops/remote and no func Proxy") {
+		t.Errorf("a release's aiops/remote with no factory: %v", err)
+	}
 }

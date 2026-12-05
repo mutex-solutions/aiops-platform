@@ -23,7 +23,6 @@ import (
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -441,17 +440,15 @@ func TestReadinessRowKeepsAnUnknownStateAcrossARestart(t *testing.T) {
 // the loader builds the value of a locked remote plugin, and Load gives it the factory of
 // the release's table, Remote (ADR-044 decision 39).
 func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
-	expectfail.Run(t, "the factory of the table is not read", func(t testing.TB) {
-		errFactory := errors.New("the factory of this test")
-		reg, err := Table(func([]byte) (kernel.Plugin, error) { return kernel.Plugin{}, errFactory }, Modules()...)
-		if err != nil || reg.Remote == nil {
-			t.Fatalf("Table gives a registry with no factory (%v)", err)
-		}
-		if _, err := reg.Remote(nil); !errors.Is(err, errFactory) {
-			t.Errorf("Registry.Remote is not the factory that Table was given: %v", err)
-		}
-		if reg, _, _, err := Load(); err != nil || (reg.Remote == nil) != (Remote() == nil) {
-			t.Errorf("Load: a factory %v, the table's %v (%v)", reg.Remote != nil, Remote() != nil, err)
-		}
-	})
+	errFactory := errors.New("the factory of this test")
+	reg, err := Table(func([]byte) (kernel.Plugin, error) { return kernel.Plugin{}, errFactory }, Modules()...)
+	if err != nil || reg.Remote == nil {
+		t.Fatalf("Table gives a registry with no factory (%v)", err)
+	}
+	if _, err := reg.Remote(nil); !errors.Is(err, errFactory) {
+		t.Errorf("Registry.Remote is not the factory that Table was given: %v", err)
+	}
+	if reg, _, _, err := Load(); err != nil || (reg.Remote == nil) != (Remote() == nil) {
+		t.Errorf("Load: a factory %v, the table's %v (%v)", reg.Remote != nil, Remote() != nil, err)
+	}
 }
