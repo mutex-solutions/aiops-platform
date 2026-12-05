@@ -56,11 +56,13 @@ package kernelside
 import "time"
 
 // Timings is the construction data of the kernel side (ADR-041 decision 16, its last
-// bullet): the values of the table of decision 16 that the ADR gives and those of
-// decision 18, in one value whose zero value is the values written there, since a field
-// left zero takes its written value (Resolve). The proxy of a release passes the zero
-// value; the proxy of the test distribution and the tests pass shorter values. No file,
-// row config or key sets them.
+// bullet): the values of the table of decision 16 that the ADR gives and the reconnect
+// values of decision 18, in one value whose zero value is the values written there, since
+// a field left zero takes its written value (Resolve). The waits after which a provider of
+// sidecars offers an endpoint again are values of that provider, sidecars-static, and not
+// of the kernel side (the owner answers of 2026-12-05 on group 2, answer G2-QB, under
+// decision 35). The proxy of a release passes the zero value; the proxy of the test
+// distribution and the tests pass shorter values. No file, row config or key sets them.
 type Timings struct {
 	// Decision 16.
 	Handshake    time.Duration // the dial, the TLS handshake, Hello, Open, Identify and the gate's verdict
@@ -76,9 +78,6 @@ type Timings struct {
 	Held       time.Duration // the time ACTIVE on the wire after which a session is held
 	Losses     int           // the sessions lost, none of them held, that fail the proxy with flapping
 	LossWindow time.Duration // within which those sessions are lost
-	FirstOffer time.Duration // the wait before the provider offers a reported endpoint again, doubling
-	LastOffer  time.Duration // the longest wait before an offer
-	OfferReset time.Duration // a report that follows an offer by this or more starts from FirstOffer
 }
 
 // Resolve returns t with each zero field set to the value that ADR-041 writes.
@@ -91,7 +90,6 @@ func (t Timings) Resolve() Timings {
 		{&t.Pong, 5 * time.Second}, {&t.Deactivate, 2 * time.Second},
 		{&t.Budget, 30 * time.Second}, {&t.FirstWait, 250 * time.Millisecond}, {&t.LastWait, 5 * time.Second},
 		{&t.Held, 60 * time.Second}, {&t.LossWindow, 10 * time.Minute},
-		{&t.FirstOffer, 5 * time.Second}, {&t.LastOffer, 60 * time.Second}, {&t.OfferReset, 60 * time.Second},
 	} {
 		if *f.v == 0 {
 			*f.v = f.d
