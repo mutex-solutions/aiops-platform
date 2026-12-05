@@ -31,8 +31,8 @@ import (
 const version = "0.1.0"
 
 // manifest is the plugin.yaml of the plugin, which Identify names by its digest and whose
-// configSchema sdk/remotehost reads. No test locks the plugin yet, so no server reads the
-// rest of it.
+// configSchema sdk/remotehost reads. The cases of the proxy keep it as install would, and
+// boot's handshake entry reads it.
 var manifest = []byte(`manifestVersion: "1.0"
 id: aiops-test/probe
 version: ` + version + `
@@ -44,11 +44,15 @@ scope: [process]
 runtimes: [remote]
 uses:
   - {key: probe, major: 0, as: need}
+provides: []
+registers: []
 hooks:
   - {hook: probe/seen, stage: early}
   - {hook: probe/seen, stage: late}
   - {hook: probe/signed, stage: default}
 configSchema: {}
+durable: []
+requires: {remoteProtocol: [0], definitions: {probe: ["0.1"]}}
 `)
 
 func main() {

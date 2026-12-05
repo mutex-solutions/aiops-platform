@@ -794,6 +794,10 @@ modules:
     replace:
       path: ./sdk/kernel
     licence: Apache-2.0
+  - path: github.com/mutex-solutions/aiops-platform/sdk/remote
+    replace:
+      path: ./sdk/remote
+    licence: Apache-2.0
   - path: github.com/oklog/ulid/v2
     version: v2.1.1
     sum: h1:suPZ4ARWLOJLegGFiZZ1dFAkqzhMjL3J1TzI+5wHz8s=
@@ -1038,6 +1042,7 @@ packages:
   - github.com/mutex-solutions/aiops-platform/plugins/reload-socket/internal/socket
   - github.com/mutex-solutions/aiops-platform/plugins/reload/internal/engine
   - github.com/mutex-solutions/aiops-platform/plugins/remote
+  - github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy/internal/retry
   - github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
@@ -1052,6 +1057,10 @@ packages:
   - github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0
   - github.com/mutex-solutions/aiops-platform/sdk/kernel
   - github.com/mutex-solutions/aiops-platform/sdk/plugin
+  - github.com/mutex-solutions/aiops-platform/sdk/remote
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/handshake
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/v0
   - github.com/oklog/ulid/v2
   - github.com/opencontainers/go-digest
   - github.com/opencontainers/image-spec/specs-go
@@ -1667,7 +1676,7 @@ bindings:
 acceptLicenses: []
 serves:
   pluginApi: "0.4"
-  remoteProtocol: []
+  remoteProtocol: [0]
   kernel:
     keys:
       hooks:

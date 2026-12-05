@@ -47,7 +47,7 @@ key reload: reload
 key sidecars: sidecars-static
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:b28b24cb6450091bd215d1c511a9beea64fb2e022faa5e083eef5d453dc8c420 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:3f4d2dee6de6b5b32acbc08cfd132e88c27f08e0d852348011ba0dd66e046788 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

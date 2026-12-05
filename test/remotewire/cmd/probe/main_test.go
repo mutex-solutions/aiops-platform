@@ -27,19 +27,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	wire "github.com/mutex-solutions/aiops-platform/test/remotewire/probe/v0"
+	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
 
 // asPlugin is the variable of the environment under which the test binary runs as the
 // plugin process (ADR-054 decision 57, its note of 2026-12-05).
-const asPlugin = "AIOPS_REMOTEWIRE_PLUGIN"
+const asPlugin = proxytest.AsPlugin
 
-func TestMain(m *testing.M) {
-	if os.Getenv(asPlugin) != "" {
-		main()
-		return
-	}
-	os.Exit(m.Run())
-}
+func TestMain(m *testing.M) { proxytest.Main(m, main) }
 
 // actID is the activation id that the scripted kernel opens its session with.
 var actID = &remotev0.ActivationId{Replica: bytes.Repeat([]byte{7}, 16), Epoch: 1}

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -50,6 +52,42 @@ func TestSeam(t *testing.T) {
 			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
 		}
 	}
+}
+
+// The second seam, Over of the proxy plugin (ADR-044 decision 32, its note of
+// 2026-12-05; answer G2-Q4 of the owner answers of 2026-12-05 on group 2): its own
+// package and internal/remotesuite reference it, tests included, and nothing else does,
+// the internal package of the proxy and the test distribution among them. The factories
+// of the package, Proxy and Factory, take no connection and are no seam.
+func TestSeamOfTheProxy(t *testing.T) {
+	const imp = "import \"" + mp + "/plugins/remote\"\n"
+	for _, tc := range []struct {
+		name, file, src string
+		fail            bool
+	}{
+		{"its own package", "plugins/remote/remote_test.go", "package remote_test\n" + imp + "var _ = remote.Over\n", false},
+		{"the check runner", "internal/remotesuite/run.go", "package remotesuite\n" + imp + "var _ = remote.Over\n", false},
+		{"the factories", "test/dist/dist.go", "package testdist\n" + imp + "var _, _ = remote.Proxy, remote.Factory\n", false},
+		{"the test distribution", "test/dist/dist.go", "package testdist\n" + imp + "var _ = remote.Over\n", true},
+		{"the internal package of the proxy", "plugins/remote/internal/proxy/p.go", "package proxy\n" + imp + "var _ = remote.Over\n", true},
+		{"a test outside", "test/remotewire/cmd/echo/main_test.go", "package main\nimport r \"" + mp + "/plugins/remote\"\nvar _ = r.Over\n", true},
+	} {
+		proxySeam.Run(t, tc.name, func(t testing.TB) {
+			d := t.TempDir()
+			write(t, d, "plugins/remote/plugin.go", "package remote\n")
+			write(t, d, tc.file, tc.src)
+			if err := checkSeams(d); (err != nil) != tc.fail {
+				t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+			}
+		})
+	}
+}
+
+// proxySeam marks the cases that fail until the seams list holds Over of the proxy.
+var proxySeam = expectfail.Set{
+	"the test distribution":             "Over of plugins/remote is not in the seams list of the fence",
+	"the internal package of the proxy": "Over of plugins/remote is not in the seams list of the fence",
+	"a test outside":                    "Over of plugins/remote is not in the seams list of the fence",
 }
 
 // An import with no name binds the name of the package clause, which a rename of the

@@ -21,6 +21,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -151,9 +152,9 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The release table (16, with the proxy plugin and sidecars-static of S2b), the S1
-	// test plugins (15) and the four toy plugins of the S2a test release (ADR-060
-	// decision 38).
-	if len(d.Registry.Modules) != 35 {
+	// test plugins (15), the provider of the test definition probe of S2b (ADR-063
+	// decision 51) and the four toy plugins of the S2a test release (ADR-060 decision 38).
+	if len(d.Registry.Modules) != 36 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.
@@ -168,6 +169,28 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	}
 	// The launcher checks every entry against its plugin and every key name against the
 	// key table when it starts, so a run of any profile proves the table is consistent.
+}
+
+// The proxy of the test distribution is the factory of plugins/remote with shorter
+// Timings, which may serve the test definition probe through its provider (the owner
+// answers of 2026-12-05 on group 2, answers G2-Q12 and G2-QA): a remote manifest that
+// uses the key probe and listens on its hooks builds a value there, and none with the
+// factory of the release, which serves no callback.
+func TestTheProxyOfTheTestDistributionServesProbe(t *testing.T) {
+	expectfail.Run(t, "the factory of plugins/remote is a stand-in that builds no value", func(t testing.TB) {
+		d, err := Distribution()
+		if err != nil || d.Registry.Remote == nil {
+			t.Fatalf("the test distribution has no factory of remote values: %v", err)
+		}
+		kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\n" +
+			"uses:\n  - {key: probe, major: 0, as: need}\nhooks:\n  - {hook: probe/seen, stage: late}\n  - {hook: probe/signed, stage: default}\n")
+		if v, err := d.Registry.Remote(kept); err != nil || v.ID != "acme/probe" {
+			t.Errorf("the value of a manifest that uses probe: %s, %v", v.ID, err)
+		}
+		if _, err := dist.Remote()(kept); err == nil {
+			t.Error("the factory of the release built a value of a manifest that uses probe")
+		}
+	})
 }
 
 // The test distribution ships its own bundles and profiles over the release's, aiops-core
