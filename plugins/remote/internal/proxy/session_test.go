@@ -21,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -47,22 +46,6 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 // 6 to 9, 12 to 17, 19, 21, 28 and 59; rows 3 to 5 of ADR-061 decision 52 and its decision
 // 61; answers G2-Q1, G2-Q6, G2-Q14, G2-QD and G2-QE).
 func TestSession(t *testing.T) {
-	marks := expectfail.Set{
-		"a row is ACTIVE after the handshake and Activate":                   "the proxy is a stand-in whose activation fails",
-		"a registration reaches the dispatcher and an Unregister unwinds it": "the proxy is a stand-in whose activation fails",
-		"the gate refuses a registration or a callback with its check":       "the proxy is a stand-in whose activation fails",
-		"the epoch goes on across a retry and a remount":                     "the proxy is a stand-in whose activation fails",
-		"an Identify of another id or version fails the proxy":               "the proxy is a stand-in whose activation fails",
-		"a broken rule fails an ACTIVE proxy with no second dial":            "the proxy is a stand-in whose activation fails",
-		"an endpoint that is not a host and a port fails with no connection": "the proxy is a stand-in whose activation fails",
-		"another identity or plaintext fails with the reason of row 4":       "the proxy is a stand-in whose activation fails",
-		"a denial of the gate fails at once with its check":                  "the proxy is a stand-in whose activation fails",
-		"a peer's words of a command never reach the reason":                 "the proxy is a stand-in whose activation fails",
-		"an Activated with an error or none fails the proxy":                 "the proxy is a stand-in whose activation fails",
-		"a committed config is forwarded whole":                              "the proxy is a stand-in whose activation fails",
-		"the disposer deactivates within its bound":                          "the proxy is a stand-in whose activation fails",
-		"ErrNotReady at load": "the proxy is a stand-in whose activation fails",
-	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -431,6 +414,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
