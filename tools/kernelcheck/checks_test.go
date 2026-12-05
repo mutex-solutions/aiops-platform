@@ -164,6 +164,7 @@ func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 		"sdk/remote/def/stampers/v0/stampers.pb.go", "sdk/remote/def/stampers/v0/zz_adapter.go", "sdk/remote/def/stampers/v0/zz_stampers_glue.go",
 		"sdk/remote/handshake/call.pb.go", "sdk/remote/handshake/handshake.pb.go", "sdk/remote/handshake/zz_call_glue.go",
 		"sdk/remote/v0/remote.pb.go", "sdk/remote/v0/zz_remote_glue.go",
+		"test/remotewire/probe/v0/probe.pb.go", "test/remotewire/probe/v0/zz_probe_glue.go",
 	}
 	var got []string
 	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {

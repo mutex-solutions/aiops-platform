@@ -1,0 +1,18 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# A test definition: a fixture of the remote tests, in no shipped distribution, with no
+# suite (ADR-060 decisions 28 and 55). It is the definition marked callback of ADR-063
+# decision 51, which stands in for the callbacks of ADR-041 decision 13, with its two
+# hooks marked remote, one of access open and one of access signed (the notes of
+# 2026-11-27 and 2026-12-05 there). probe/seen has two stages, so that two listeners
+# on one hook at two stages may be registered (ADR-041 decision 37). Its proto,
+# probe.proto, is beside it, and its generated Go is in test/remotewire/probe/v0
+# (ADR-054 decision 56).
+key: probe
+version: "0.1"
+stability: experimental
+class: {provider: open, consumer: open}
+remote: callback
+suite: 0
+hooks:
+  probe/seen: {stages: [early, late], access: open, remote: "yes"}
+  probe/signed: {stages: [default], access: signed, remote: "yes"}

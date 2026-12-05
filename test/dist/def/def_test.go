@@ -3,22 +3,28 @@
 package def_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+	probe "github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0"
+	"github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0/fake"
 	spine "github.com/mutex-solutions/aiops-platform/test/dist/def/spine/v0"
 	toy "github.com/mutex-solutions/aiops-platform/test/dist/def/toy/v0"
 )
+
+const mod = "github.com/mutex-solutions/aiops-platform/test/dist/def/"
 
 // The definition.yaml of each test definition agrees with its Go keys, as the test of
 // every definition does (ADR-060 decision 7): the same keys, majors and classes. Each
 // declares suite revision 0, no suite (ADR-060 decision 55).
 func TestTestDefinitionsAgreeWithTheirKeys(t *testing.T) {
-	const mod = "github.com/mutex-solutions/aiops-platform/test/dist/def/"
 	for dir, keys := range map[string][]kernel.AnyKey{
+		"probe/v0": {probe.Key},
 		"spine/v0": {spine.Key},
 		"toy/v0":   {toy.StoreKey, toy.PolicyKey, toy.FaultKey},
 	} {
@@ -48,4 +54,55 @@ func class(bound bool) string {
 		return "bound"
 	}
 	return "open"
+}
+
+// The definition.yaml of probe marks it callback and declares its two Go hooks, each owned
+// by its key and marked remote, probe/seen of access open and probe/signed of access
+// signed, each with the stages of its Go hook (ADR-063 decision 51 and its notes).
+func TestProbeHooksAgreeWithTheirDefinition(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("probe", "v0", "definition.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := plugingen.ParseDefinition(mod+"probe/v0", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := map[*kernel.Event[string]]string{probe.Seen: "open", probe.Signed: "signed"}
+	if d.Remote != "callback" || len(d.Hooks) != len(access) {
+		t.Errorf("probe is marked %q and declares %d hooks, want callback and %d", d.Remote, len(d.Hooks), len(access))
+	}
+	for hook, want := range access {
+		h, ok := d.Hooks[hook.Name()]
+		if !ok || h.Access != want || h.Remote != "yes" || hook.Owner().Name() != probe.Key.Name() || len(h.Stages) == 0 {
+			t.Errorf("hook %s: %+v in definition.yaml, owned by %s; want access %s, marked remote, owned by probe", hook.Name(), h, hook.Owner().Name(), want)
+		}
+		for _, s := range h.Stages {
+			if hook.Use(s).Stage() != s {
+				t.Errorf("hook %s: the stage %s of definition.yaml is no stage of its Go hook", hook.Name(), s)
+			}
+		}
+	}
+}
+
+// The fake of probe answers Echo with its msg, and Dispatch reaches the listener that a
+// plugin put on a hook through Listen, at its stage, and returns its answer.
+func TestProbeFake(t *testing.T) {
+	root := kerneltest.New(t)
+	f, p := fake.New()
+	var echoed string
+	kerneltest.Mount(root, p, kernel.Define(kernel.Plugin{ID: "test/listener", Inject: []kernel.Dep{kernel.Need(probe.Key)},
+		Hooks: []kernel.HookUse{probe.Seen.Use("late")},
+		Apply: func(c *kernel.Context, _ any) (err error) {
+			if echoed, err = probe.Key.Of(c).Echo(c.Std(), "ping"); err != nil {
+				return err
+			}
+			return probe.Key.Of(c).Listen(c, probe.Seen, "late", func(_ context.Context, msg string) (string, error) { return "late:" + msg, nil })
+		}}))
+	if got, err := f.Dispatch(t.Context(), probe.Seen, "x"); echoed != "ping" || got != "late:x" || err != nil {
+		t.Errorf("Echo answered %q, and a dispatch of probe/seen %v, %v; want ping and late:x", echoed, got, err)
+	}
+	if got, err := f.Dispatch(t.Context(), probe.Signed, "x"); got != nil || err != nil {
+		t.Errorf("a dispatch of probe/signed, which has no listener: %v, %v", got, err)
+	}
 }
