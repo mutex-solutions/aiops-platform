@@ -199,13 +199,7 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 		p.Log = slog.Default()
 	}
 	c.p = p
-	limit := c.start.Add(c.t.Handshake)
-	if d, ok := ctx.Deadline(); ok {
-		left := d.Sub(c.start) // four fifths of it are left less a fifth, which never overflows
-		if at := c.start.Add(left - left/5); at.Before(limit) {
-			limit = at
-		}
-	}
+	limit := bound(ctx, c.start, c.t.Handshake)
 	hctx, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
 	// A panic of a function of the caller, ValidID or the verdict, or its runtime.Goexit,
@@ -233,6 +227,20 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	}
 	c.stop(err, bye, limit)
 	return c.broke(err)
+}
+
+// bound is the end of the handshake bound of a dial or a handshake that runs from start
+// under ctx: d from start, or four fifths of what was left then of the deadline of ctx,
+// the load deadline at load, where that comes first (decision 16).
+func bound(ctx context.Context, start time.Time, d time.Duration) time.Time {
+	limit := start.Add(d)
+	if dl, ok := ctx.Deadline(); ok {
+		left := dl.Sub(start) // four fifths of it are left less a fifth, which never overflows
+		if at := start.Add(left - left/5); at.Before(limit) {
+			limit = at
+		}
+	}
+	return limit
 }
 
 // handshake runs the steps of Handshake. It returns the status of the Bye that ends the

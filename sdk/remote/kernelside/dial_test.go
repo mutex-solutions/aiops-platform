@@ -36,7 +36,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -239,23 +238,6 @@ func identityRefused(err error, text string) bool {
 // an instance that did not answer (row 3). The pin and the kernel's pair are read at each
 // dial, so files replaced between two dials are used at the second (decisions 26 and 37).
 func TestDial(t *testing.T) {
-	marks := expectfail.Set{
-		"an endpoint that is not a host and a port":     "the TLS dial is not built",
-		"a dial with no plugin id or no path of a file": "the TLS dial is not built",
-		"a file of the kernel's pair that is missing":   "the TLS dial is not built",
-		"no pin":              "the TLS dial is not built",
-		"the pinned instance": "the TLS dial is not built",
-		"another certificate": "the TLS dial is not built",
-		"a certificate signed by the kernel's key":     "the TLS dial is not built",
-		"a certificate signed by the instance's key":   "the TLS dial is not built",
-		"a URI name of another plugin":                 "the TLS dial is not built",
-		"a peer that refuses the kernel's certificate": "the TLS dial is not built",
-		"a listener in plaintext":                      "the TLS dial is not built",
-		"a peer of TLS 1.2 alone":                      "the TLS dial is not built",
-		"an endpoint where nothing listens":            "the TLS dial is not built",
-		"a listener that never answers":                "the TLS dial is not built",
-		"the files of a later dial":                    "the TLS dial is not built",
-	}
 	ids := newIdentities(t)
 	ctx := func(t testing.TB) context.Context { return timeout(t, 10*time.Second) }
 	notPinned := func(expected, saw pair) string {
@@ -470,7 +452,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
@@ -543,40 +525,32 @@ func directory(t testing.TB, instance, kernel pair) string {
 // certificate refuses the kernel, which Dial reports as row 4 of ADR-061 decision 52 with
 // the fingerprint of the kernel's certificate.
 func TestDialRemotehost(t *testing.T) {
-	marks := expectfail.Set{
-		"the pinned instance":                               "the TLS dial is not built",
-		"an instance that refuses the kernel's certificate": "the TLS dial is not built",
-	}
 	ids := newIdentities(t)
 	t.Run("the pinned instance", func(t *testing.T) {
 		addr := remotehostTLS(t, &crossPlugin{}, directory(t, ids.instance, ids.kernel))
-		marks.Run(t, "the pinned instance", func(t testing.TB) {
-			c, err := Dial(timeout(t, 10*time.Second), addr, home(t, ids.kernel, &ids.instance), Timings{})
-			if err != nil {
-				t.Fatalf("Dial: %v", err)
-			}
-			t.Cleanup(func() { c.Close() })
-			regs := make(chan registration, 8)
-			ctx := timeout(t, 10*time.Second)
-			if err := c.Handshake(ctx, accepting(regs)); err != nil {
-				t.Fatalf("the handshake: %v", err)
-			}
-			if err := c.Activate(ctx, "g1", []byte(`{"echoers":["a"],"stampers":[]}`)); err != nil {
-				t.Fatalf("the activation: %v", err)
-			}
-			if out, err := remoteechoers.NewEchoer(c, next(t, regs).effect).Echo(ctx, "x"); err != nil || out != "a: x" {
-				t.Errorf("Echo through the adapter: %q, %v", out, err)
-			}
-		})
+		c, err := Dial(timeout(t, 10*time.Second), addr, home(t, ids.kernel, &ids.instance), Timings{})
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		t.Cleanup(func() { c.Close() })
+		regs := make(chan registration, 8)
+		ctx := timeout(t, 10*time.Second)
+		if err := c.Handshake(ctx, accepting(regs)); err != nil {
+			t.Fatalf("the handshake: %v", err)
+		}
+		if err := c.Activate(ctx, "g1", []byte(`{"echoers":["a"],"stampers":[]}`)); err != nil {
+			t.Fatalf("the activation: %v", err)
+		}
+		if out, err := remoteechoers.NewEchoer(c, next(t, regs).effect).Echo(ctx, "x"); err != nil || out != "a: x" {
+			t.Errorf("Echo through the adapter: %q, %v", out, err)
+		}
 	})
 	t.Run("an instance that refuses the kernel's certificate", func(t *testing.T) {
 		stale := newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, nil)
 		addr := remotehostTLS(t, &crossPlugin{}, directory(t, ids.instance, stale))
-		marks.Run(t, "an instance that refuses the kernel's certificate", func(t testing.TB) {
-			_, err := Dial(timeout(t, 10*time.Second), addr, home(t, ids.kernel, &ids.instance), Timings{})
-			if want := "the peer at the endpoint of acme/echo refused the kernel's certificate " + ids.kernel.fingerprint(); !identityRefused(err, want) {
-				t.Errorf("Dial: %#v, want UNAUTHENTICATED with %q", err, want)
-			}
-		})
+		_, err := Dial(timeout(t, 10*time.Second), addr, home(t, ids.kernel, &ids.instance), Timings{})
+		if want := "the peer at the endpoint of acme/echo refused the kernel's certificate " + ids.kernel.fingerprint(); !identityRefused(err, want) {
+			t.Errorf("Dial: %#v, want UNAUTHENTICATED with %q", err, want)
+		}
 	})
 }
