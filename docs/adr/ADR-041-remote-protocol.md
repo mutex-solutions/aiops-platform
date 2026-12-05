@@ -115,6 +115,11 @@
   the code of a plugin returns and on where the snake case of a field's Go name splits,
   are recorded by a ninth dated addition under decision 35, with notes of that date at
   two bullets of earlier additions under decision 35.
+  The owner answers of 2026-12-05 on group 2, on the 21 points that the plan of group 2
+  of ADR-063 decision 30 and the review of that plan put to the owner, are recorded by a
+  tenth dated addition under decision 35, with notes of that date at decisions 16, 18
+  and 49, at two bullets of the addition of 2026-11-30 and after the list "Left" of the
+  section "Reading of the records of the owner answers of 2026-11-29, and acceptance".
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -744,7 +749,15 @@ list against the code and the texts at `bbfd839` shows these facts:
       distribution and the tests of decision 37 pass shorter ones, as the suites run on
       kernel deadlines of 1 s (`test/dist/limits.yaml`), so a matrix cell stays inside
       the 30 s that the harness gives it. No file, no row config and no key sets them at
-      S2b; a site that needs another value asks for an addition to this ADR.
+      S2b; a site that needs another value asks for an addition to this ADR. Note of
+      2026-12-05 (answers G2-QB and G2-Q12 of the owner answers of 2026-12-05 on group
+      2, in the tenth addition under decision 35): the three waits of the offers of
+      decision 18, 5 s doubling to 60 s and the reset after 60 s, are no construction
+      data of the kernel side. `sidecars-static` holds them and runs them on its
+      `clock`, and the value of this bullet holds the values of decision 16 and the
+      other values of decision 18. The proxy of the test distribution gets its shorter
+      values from a function of `plugins/remote/plugin.go` that `test/dist/dist.go`
+      calls, and still no file, no row config and no key sets them.
 17. **The proxy disposer.** At unload the proxy cancels its calls in flight, sends
     `Deactivate`, waits for `Deactivated` no longer than the bound of decision 16 and
     closes the connection whether or not the answer came. Its registrations are effects
@@ -856,6 +869,16 @@ list against the code and the texts at `bbfd839` shows these facts:
       install (`03:490`), can declare that need was read and not run.
     - What the proxy does when `Endpoint` returns the error `ErrNotReady` of that part
       is not answered by the set. The section "Owner answers of 2026-11-29" leaves it.
+
+    Note of 2026-12-05 (answers G2-Q1, G2-QD and G2-QB of the owner answers of
+    2026-12-05 on group 2): the last bullet of the note of 2026-11-29 is answered by the
+    tenth addition under decision 35. The proxy treats `ErrNotReady` as an instance that
+    is not answering, with no `Report` and never a denial. At load it makes no dial,
+    returns no error and waits; inside the handshake wait it looks the endpoint up again
+    on each notification, or after one `Timings.FirstWait`, and dials when a line is
+    there. On a reconnect it counts as a dial that got no answer inside the budget. The
+    waits of *What clears a report* are values of `sidecars-static` and not of the
+    kernel side.
 19. **The bounds on what a peer may send.** The peer of the kernel is third-party code,
     so each bound is checked by the receiver before the content is used (ADR-063
     decisions 28 and 34).
@@ -1462,7 +1485,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       bullet of decision 16: it holds the values of decisions 16 and 18, and its zero
       value is those values. The set names no function of the proxy package, the
       second seam of ADR-044 decision 32; this ADR names it before the code of the
-      proxy, in group 2.
+      proxy, in group 2. Note of 2026-12-05: the owner answers of 2026-12-05 on group 2
+      name it, `Over` of `plugins/remote`, give `files` the type `kernelside.Files`
+      (answers G2-Q4 and G2-QA), and take the three waits of the offers out of `Timings`
+      (answer G2-QB), in the addition of that date below.
     - **The files and packages of the protocol** (answer 1). `aiops.remote.v0` is the
       file `sdk/remote/v0/remote.proto`, in the Go package `remotev0`. The two kinds of
       a `Register` (decision 8) are the nested messages `Register.Contribution` and
@@ -1546,7 +1572,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       29), is checked with a validator that the caller of the kernel side passes it: the
       proxy, or the check runner, builds it on the manifest reader of `boot`. The
       module `sdk/remote` holds no copy of the grammar. An id that the validator refuses
-      gets `Bye` with `bound`, and the proxy fails, as decision 19 has it.
+      gets `Bye` with `bound`, and the proxy fails, as decision 19 has it. Note of
+      2026-12-05: a plugin may not import `boot`, and answer G2-Q6 of the owner answers
+      of 2026-12-05 on group 2 has the proxy take that validator from the key of ADR-063
+      decision 57, in the addition of that date below.
 
     Addition of 2026-12-01, the owner answers of 2026-12-01 on group 1. The addition of
     2026-11-30 left questions Q28 and Q29 of the section "Questions for the owner after
@@ -2351,6 +2380,205 @@ list against the code and the texts at `bbfd839` shows these facts:
     in `tools/adaptergen`, each after its failing case; and the record of the set in the
     working record `docs/design/s2b-report.md`, at its items (r) and (s) and by a dated
     note at its entry of section 3 on `runtime.Goexit` in the code of a plugin.
+
+    Addition of 2026-12-05, the owner answers of 2026-12-05 on group 2. Group 2 of
+    ADR-063 decision 30 is `FromManifest`, the proxy with its authenticated dial, the
+    resolution of remote rows and gate checks 3 and 9, with what the notes of 2026-11-30
+    and 2026-12-01 at that decision move into it: the test callback definition and its
+    wire Go, the checks of the proxy on callbacks, and the reload and proxy half of case
+    1 of the S2b part of ADR-034. Its work was planned on `main` after group 1 merged
+    (the addition above). The plan put 16 points to the owner, G2-Q1 to G2-Q16, and a
+    review of the plan put five more, G2-QA to G2-QE. On 2026-12-05 the owner answered
+    all 21, each with option (a), the option recommended to the owner. The set is named
+    "the owner answers of 2026-12-05 on group 2", and its answers keep those ids. This
+    addition records the answers that this ADR holds: G2-Q1 and G2-QD, the addition to
+    decision 18 that the list "Left" of the section "Reading of the records of the owner
+    answers of 2026-11-29, and acceptance" asks for; G2-Q4 and G2-QA, the second seam of
+    ADR-044 decision 32 and the files of the dial, which the addition of 2026-11-30
+    leaves to this ADR; G2-Q5, G2-Q6, G2-Q7, G2-Q8, G2-Q12, G2-Q14, G2-Q15 and G2-QB;
+    and the names of G2-Q11 that this ADR uses. G2-Q2 is recorded by a note of this date
+    at decision 49. The other answers are recorded where each is named: G2-Q2 and G2-Q3
+    by a note at decision 67 of the S2b part of ADR-047; G2-Q4, G2-Q12, G2-QA and G2-QC
+    by notes at decisions 32 and 39 of the S2b part of ADR-044; G2-Q6 and the name of
+    the gate key by a note at ADR-063 decision 57; G2-Q8, G2-Q9 and G2-QE by a note at
+    ADR-063 decision 30; G2-Q10 by a note at ADR-063 decision 36; G2-Q11 by notes at
+    ADR-063 decision 51 and at decision 56 of the S2b part of ADR-054; G2-Q13 by a note
+    at ADR-063 decision 31; G2-Q16 by a note at decision 57 of that part of ADR-054; and
+    G2-Q5 also in `03:72`. This addition adds rules where decisions 1 to 34 and the
+    additions above are silent or leave a choice. It changes the words of two bullets,
+    the last bullet of decision 16 and the bullet "The kernel side and its seam" of the
+    addition of 2026-11-30, where the three waits of the offers leave `Timings` (G2-QB),
+    and notes of this date at those bullets say so. Each answer governs code of group 2,
+    and this record is made before that code merges (ADR-063 decisions 2 and 33).
+    - **The second seam, and the files of the dial** (G2-Q4 and G2-QA; ADR-044 decisions
+      32 and 39; ADR-063 decision 9; the bullet "The kernel side and its seam" of the
+      addition of 2026-11-30). The function of the seam in the proxy package is `Over`
+      of `plugins/remote`: `func Over(manifest []byte, dial func(ctx context.Context,
+      endpoint string, files kernelside.Files) (*kernelside.Conn, error))
+      (kernel.Plugin, error)`, with the one more parameter that G2-QA gives it below.
+      The proxy learns the endpoint, from `sidecars`, and the home, from `cmdline`, only
+      in `Apply`, so the dial function that `Over` takes receives the endpoint and the
+      paths of the files.
+      - `Proxy(manifest)` is `Over` on `manifest` and a dial `d`, with the set of G2-QA
+        below, where `d` calls `kernelside.Dial` with the `Timings` of its table, the
+        zero value in a release. The check runner passes
+        `Over` a dial that ignores the endpoint and the files and serves its Unix
+        connection through `kernelside.Over`. So one call path serves a server and
+        `plugin check`, as ADR-063 decision 9 has it.
+      - The TLS dial is `kernelside.Dial(ctx, endpoint string, files kernelside.Files, t
+        Timings) (*Conn, error)`, the four parameters of the addition of 2026-11-30.
+        `Files` is `Files{Plugin, Key, Cert, Pin}`: the plugin id and three paths, the
+        kernel's key, the kernel's certificate and the pin of that plugin (decision 23).
+        `Dial` takes the id to check the URI name of the certificate that the peer
+        presents (decisions 20 and 21).
+      - The logic of the proxy is in the internal package
+        `plugins/remote/internal/proxy` and is reached only through `Over`.
+        `plugins/remote/plugin.go` declares `Proxy`, `Over` and the function of G2-Q12.
+        The fence of ADR-044 decision 32 holds `Over` to its own package and
+        `internal/remotesuite` from the commit that adds it.
+      - `plugin.FromManifest` refuses a `uses` entry or a hook that the
+        `ContributionSet` it takes does not hold, and a key is the value that its
+        definition package declares, so no key can be made from a name
+        (`sdk/plugin/frommanifest.go`; `sdk/kernel/key.go`). By G2-QA `Over` therefore
+        also takes from its caller the keys of the definitions marked `callback` and the
+        hooks marked remote that its values may serve. `Proxy` passes the set of its
+        adapter table, which holds registries alone. The function of G2-Q12, which
+        `test/dist` calls, passes the key and the two hooks of the test definition
+        (ADR-063 decision 51). The generated test file of the check binary passes those
+        of each definition that the build serves marked `callback`, through
+        `internal/remotesuite`, and references no function of the seam.
+    - **What the proxy reads for a dial** (G2-Q5 and G2-QC; decisions 23, 26 and 28;
+      ADR-044 decision 32). The proxy injects the key `cmdline` of `launch` and reads
+      the home from it, as `sidecars-static` (ADR-047 decision 65) and `reload-socket`
+      do. At each dial and at each liveness check it reads `remote/kernel/` and
+      `remote/pins/<id>/` under that home, and it reads no variable of the environment
+      for it. A kernel container has the home bound at its own path, so the paths hold
+      there too. `cmdline` is open to every consumer, so no binding list changes, and
+      `03:72` names it among the injects of the row by this record. By G2-QC the words
+      of the seam rule of ADR-044 decision 32, that neither package reads "an injected
+      key to choose a connection", are read so: to choose a connection is to choose its
+      form, TLS or Unix, authenticated or not. The endpoint that `sidecars` gives and
+      the paths under the home reach only the TLS dial, or the dial that the caller of
+      `Over` passes, and they choose no form. A note of this date at that decision says
+      so.
+    - **`Endpoint` answers `ErrNotReady`** (G2-Q1 and G2-QD; an addition to decision 18;
+      decisions 62 and 64 of the S2b part of ADR-047). The proxy treats `ErrNotReady` as
+      an instance that is not answering. It sends no `Report` for it, since the provider
+      has withdrawn the line already and asked the kernel for the check again (ADR-047
+      decision 62), and it is never a denial.
+      - At load the proxy makes no dial, returns no error and waits. Inside the
+        handshake wait of decision 16 it looks the endpoint up again on each
+        notification, or after one `Timings.FirstWait`, and dials when a line is there
+        (G2-QD), so a line that came back between the lookup and the check is dialled
+        within that wait and the row does not run out the load deadline. Otherwise the
+        check of the provider refuses the proxy, the kernel unloads it, and the row is
+        PENDING.
+      - On a reconnect a lookup that answers `ErrNotReady` counts as a dial that got no
+        answer inside the budget of decision 18, and the proxy still sends no `Report`
+        for it.
+      - So "its consumer is PENDING and never FAILED" of `03:113` holds for the proxy.
+        Decision 67 of the S2b part of ADR-047, by its note of this date, says what any
+        consumer does with `ErrNotReady` in `Apply`.
+    - **The three waits of the offers leave `Timings`** (G2-QB; decisions 16 and 18).
+      The waits after which a provider of `sidecars` offers an endpoint again, 5 s
+      doubling to 60 s and back to 5 s after 60 s, are values of that provider and not
+      construction data of the kernel side. `sidecars-static`, which imports no package
+      of the module `sdk/remote` (ADR-054 decision 57), holds the three values itself
+      and runs them on the `clock` that it injects, and cases shorten them through the
+      fake of `clock`. `Timings` then holds the values of the proxy alone, those of
+      decision 16 and the reconnect values of decision 18: the fields `FirstOffer`,
+      `LastOffer` and `OfferReset` leave it. The last bullet of decision 16 and the
+      bullet "The kernel side and its seam" of the addition of 2026-11-30 are read so,
+      by notes of this date.
+    - **The check of the id reaches the proxy through the gate key** (G2-Q6; decision
+      19; the bullet "The grammar of the plugin id" of the addition of 2026-11-30;
+      ADR-063 decision 57). A plugin may not import `boot`, so the proxy builds no
+      validator of `Identify.plugin` on the manifest reader. The check of the id on the
+      grammar of the manifest reader is read as part of the handshake entry of the gate:
+      the value of the key of ADR-063 decision 57 offers the verdict and that check, and
+      the proxy passes the check to the kernel side as its validator. In the check
+      binary that key is provided by `boot`'s code too (ADR-063 decision 57, its note of
+      2026-11-27), so the proxy takes the check from the key there as well. No key and
+      no copy of the grammar is added, and the bound of decision 19 stays whole. A note
+      of this date at ADR-063 decision 57 says so.
+    - **A callback and a listener on a definition whose kernel side no release module
+      holds** (G2-Q7; decisions 13 and 14; ADR-063 decision 51; ADR-044 decisions 32 and
+      39). The root package of the module `sdk/remote` gains a contract of two parts,
+      each with types of the standard library alone.
+      - The value that a provider gives for a key marked `callback` may implement a wire
+        method, for example `ServeCallback(ctx, method string, payload, handle []byte)
+        ([]byte, error)`, which takes the `method`, the `payload` and the `handle` of a
+        `Callback` and returns the payload of its `Result`.
+      - The key that owns a hook marked remote offers a wire form of its listen method,
+        by which the proxy puts its listener on the owner's chain for a listener
+        `Register` (decision 14).
+      - The proxy asserts these on what it injects, after the checks of decision 13, and
+        answers `unknown` where the value that it injects has no wire form for the
+        call.
+      - At S2b only test code implements them: the provider of the key of the test
+        definition in `test/dist`. The adapter generator writes them from S3, with the
+        first callback definition that ships, by an addition to this ADR (decision 13).
+        The proxy serves the test definition through the same code in a server of the
+        test distribution and in the check binary, and neither the module table nor
+        ADR-044 decision 39 changes.
+      - The root package of `sdk/remote` measures 365 lines of its provisional cap of
+        400 at `7bf48e9`, and growth past the cap needs the owner's word (ADR-063
+        decision 36).
+    - **One function makes a pair** (G2-Q8; decisions 20 and 27). The function is in
+      `plugins/operations/internal/operations`, inside the operations plugin as decision
+      20 has it, with a thin exported wrapper in `plugins/operations/plugin.go`. That
+      file stays inside the fixed cap of 200 lines of `plugins/operations` outside its
+      internal package, 158 at `7bf48e9`, so no cap line is added. Group 2 builds the
+      function. Test harnesses and the tests of `cmd/aiopsctl` call the wrapper, and
+      `plugin install` and `plugin start` call it in group 3. So "one function makes a
+      pair, whoever calls it" holds from the first case that needs a pair, and the reads
+      of `remote/` by the proxy are proven against the files that the function writes.
+      The tests of the kernel side in the module `sdk/remote` still make their own
+      certificates, since that module cannot import the root module; that is a reading
+      of decision 27, recorded here.
+    - **The kernel half of each generated adapter** (G2-Q14). `plugins/remote` holds a
+      table written by hand, with one entry per generated adapter of
+      `sdk/remote/def/<name>/v<N>`: the registry key and the constructor of the kernel
+      half, `NewEchoer` and `NewStamper` at S2b. The proxy hands each accepted
+      `Register` to the dispatcher of its served version through that table. A test
+      fails when a directory `sdk/remote/def/*/v*` has no entry. `remote.Adapter` keeps
+      its plugin half alone, and no contract changes: a new `contrib` definition is a
+      core change already (ADR-063 decision 13).
+    - **The kept manifest becomes a `plugin.Manifest`** (G2-Q15; ADR-060 decision 4).
+      `plugins/remote` imports `go.yaml.in/yaml/v3` v3.0.6, as `plugins/operations`
+      does, and decodes the kept `plugin.yaml` into the `plugin.Manifest` that
+      `FromManifest` takes. Boot's strict reader has admitted the artifact before the
+      factory runs, and `FromManifest` still refuses anything outside the contribution
+      set. `sdk/plugin` gains no YAML code, and the register entry `go-yaml` gains the
+      importer `plugins/remote` in the commit that first imports it.
+    - **The timings of the proxy of the test distribution** (G2-Q12; decision 16;
+      ADR-044 decision 39). `plugins/remote/plugin.go` exports one more function, which
+      takes a `Timings` and, by G2-QA, the callback keys and the remote hooks, and
+      returns a factory of the form that `Registry.Remote` takes. `Proxy` is that
+      function with the zero `Timings`. `test/dist/dist.go`, which is written by hand
+      and composes its table already, sets `Registry.Remote` to the factory that it
+      returns with shorter values. The function takes no connection, so it is no
+      function of the seam. The generators still take `Proxy` alone as the factory of a
+      table, and the check binary reaches the proxy through `Over`. No file, no row
+      config and no key sets the timings, as decision 16 has it.
+    - **Names** (G2-Q11; decision 49; ADR-063 decisions 51 and 57). The consumer-bound
+      key of decision 49 is `sidecarsRecheck`, and the key of ADR-063 decision 57 is
+      `remoteHandshake`, both of `launch`, each added with the minor of `launch` that
+      adds it. The internal package of the proxy is `plugins/remote/internal/proxy`. The
+      test definition, its hooks, the wire directory and the mains of the test plugins
+      are named at ADR-063 decision 51 and at decision 56 of the S2b part of ADR-054.
+
+    Made with this addition: the status of this ADR; notes of this date at decisions 16,
+    18 and 49, at the bullets "The kernel side and its seam" and "The grammar of the
+    plugin id" of the addition of 2026-11-30, and after the list "Left" of the section
+    "Reading of the records of the owner answers of 2026-11-29, and acceptance". The
+    notes of the same set in ADR-044, ADR-047, ADR-054 and ADR-063, and the inject in
+    `03:72`, are made with it. No line of `00` changes. Left, each with the commit of
+    group 2 that it names: the code of each answer, after its failing case (ADR-063
+    decision 29); the lines that name and count the keys of `launch`, with the commit
+    that adds the two keys; the importer lines of the register, the rows of U2 and the
+    entry of the fence, each with the code that needs it; and the record of the set in
+    the working record `docs/design/s2b-report.md`, on `s2b/integration`.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
@@ -3110,6 +3338,13 @@ answers of 2026-11-28" records the answers as decisions 54 to 60, and each of de
     this decision and the bullet "The path of the request" of decision 18 name two.
     `cmdline` is open to every consumer, so no binding list changes. `03:113` and the
     note at ADR-063 decision 39 gain `cmdline` with the record of that answer.
+    Note of 2026-12-05 (answers G2-Q2 and G2-Q11 of the owner answers of 2026-12-05 on
+    group 2, in the tenth addition under decision 35): the key is `sidecarsRecheck`. No
+    fake of `sidecars` is on its list: the `dist.yaml` files list
+    `aiops/sidecars-static` alone, and a test moves the fake by calls and asks for the
+    check through the test kernel, with `Root.Notify` of `sidecars` on the root of
+    `kerneltest`, whose binding maps are off (ADR-047 decision 67, its note of that
+    date). The count of consumer-bound keys stays 15.
 
 50. **`plugin start` makes the new pair of an instance after a revocation, on every
     target** (Q11 (a)). With no pin it makes the pair, writes the files and the pin, and
@@ -4863,6 +5098,15 @@ the section "Acceptance of the S2b part, 2026-11-30" of ADR-047 records. Of the 
 "Not that commit's" above, the count of the launch keys, the line of `dist/dist.yaml`
 and the row of the gRPC runtime of the Python SDK in the licence record are still left,
 each with its own commit.
+
+Note of 2026-12-05: the owner answers of 2026-12-05 on group 2, which the tenth addition
+under decision 35 records, answer the first two items of the list "Left" above and the
+same two items of the list "Left" of the section "Owner answers of 2026-11-29": what the
+proxy does when `Endpoint` of `sidecars` returns `ErrNotReady` (answers G2-Q1 and
+G2-QD), and whether a fake of `sidecars` is on the list of the key of decision 49, which
+no fake is (answer G2-Q2). The point that question Q25 (a) of the S2b part of ADR-047
+read and did not run is still left: it is the first case of the proxy value in group 2,
+and if it fails the work stops (ADR-063 decision 33). The other items are still left.
 
 ## Questions for the owner after the addition of 2026-11-30
 
