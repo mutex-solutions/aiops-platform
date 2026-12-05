@@ -17,7 +17,9 @@ import (
 	p10 "github.com/mutex-solutions/aiops-platform/plugins/readiness"
 	p11 "github.com/mutex-solutions/aiops-platform/plugins/reload"
 	p12 "github.com/mutex-solutions/aiops-platform/plugins/reload-socket"
-	p13 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
+	p13 "github.com/mutex-solutions/aiops-platform/plugins/remote"
+	p14 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
+	p15 "github.com/mutex-solutions/aiops-platform/plugins/sidecars-static"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -39,7 +41,9 @@ func Modules() []Module {
 		{Plugin: p10.New(), Manifest: Manifest(aiops.Manifests, "plugins/readiness")},
 		{Plugin: p11.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload")},
 		{Plugin: p12.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload-socket")},
-		{Plugin: p13.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
+		{Plugin: p13.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remote")},
+		{Plugin: p14.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
+		{Plugin: p15.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sidecars-static")},
 	}
 }
 
@@ -47,5 +51,5 @@ func Modules() []Module {
 // remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
 // nil for a table that holds none (ADR-044 decision 39).
 func Remote() func(manifest []byte) (kernel.Plugin, error) {
-	return nil
+	return p13.Proxy
 }

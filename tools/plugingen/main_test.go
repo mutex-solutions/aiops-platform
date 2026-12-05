@@ -42,6 +42,8 @@ var dirs = map[string]string{
 	"aiops/reload":                   "plugins/reload",
 	"aiops/reload-socket":            "plugins/reload-socket",
 	"aiops/restart-policy":           "plugins/restart-policy",
+	"aiops/remote":                   "plugins/remote",
+	"aiops/sidecars-static":          "plugins/sidecars-static",
 	"aiops/cli":                      "plugins/cli",
 	"aiops/command-profile":          "plugins/command-profile",
 	"aiops/command-plugin":           "plugins/command-plugin",

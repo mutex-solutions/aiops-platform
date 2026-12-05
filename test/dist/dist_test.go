@@ -150,9 +150,10 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The release table (14), the S1 test plugins (15) and the four toy plugins of the
-	// S2a test release (ADR-060 decision 38).
-	if len(d.Registry.Modules) != 33 {
+	// The release table (16, with the proxy plugin and sidecars-static of S2b), the S1
+	// test plugins (15) and the four toy plugins of the S2a test release (ADR-060
+	// decision 38).
+	if len(d.Registry.Modules) != 35 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.

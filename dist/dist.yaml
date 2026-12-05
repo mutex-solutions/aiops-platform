@@ -6,8 +6,11 @@
 # HERE, with its bindings below; then go run ./tools/plugingen --write . generates the
 # release module table dist/modules.go and writes distribution.yaml again, and make check
 # fails when either differs. The list holds the loader, the five core rows of S1,
-# reload-socket (ADR-062), and the cli row, the command rows and the operations row of
-# aiops-cli (ADR-061 decisions 14, 24 and 30); the others arrive with their own steps.
+# reload-socket (ADR-062), the cli row, the command rows and the operations row of
+# aiops-cli (ADR-061 decisions 14, 24 and 30), and, from S2b, the proxy plugin
+# aiops/remote, whose package declares the factory of the table and which has no row of
+# its own, and sidecars-static, the provider of sidecars on a self-host (ADR-063
+# decisions 39 and 41; ADR-044 decision 39); the others arrive with their own steps.
 modules:
   - github.com/mutex-solutions/aiops-platform/loader
   - github.com/mutex-solutions/aiops-platform/plugins/cli
@@ -22,7 +25,9 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/readiness
   - github.com/mutex-solutions/aiops-platform/plugins/reload
   - github.com/mutex-solutions/aiops-platform/plugins/reload-socket
+  - github.com/mutex-solutions/aiops-platform/plugins/remote
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy
+  - github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
 #
 # Provider-bound keys: only config-refs provides configRefsReady, the key that every row
 # whose config holds a reference injects (ADR-059, "configRefsReady"), and the dry run of

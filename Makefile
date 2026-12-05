@@ -230,7 +230,8 @@ check:
 	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 1,900 and 1,600 lines
 	@# by the note of 2026-12-05 at decision 36 (1,500 each until then). The proxy plugin
 	@# with its internal package, plugins/remote and plugins/remote/internal/proxy, which
-	@# that note names, has 1,500: its line arrives with its first commit. The note of
+	@# that note and ADR-044 decision 39 name, has 1,500 from its first commit, its
+	@# internal package counted with it. The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
 	@# a Go file anywhere else below it refused; the generated handshake; the messages of
@@ -247,6 +248,7 @@ check:
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
 	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional
 	$(KC) lines plugins/sidecars-static 1000 provisional
+	$(KC) lines plugins/remote:plugins/remote/internal/proxy 1500 provisional internal
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt

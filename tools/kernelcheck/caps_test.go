@@ -145,8 +145,8 @@ func capsOf(cmds []string, call string) []string {
 // adds to the table. The kernel side of the protocol and the adapter generator, in the
 // directories that the addition of 2026-11-30 under ADR-041 decision 35 names, have
 // 1,900 and 1,600 lines by the note of 2026-12-05 (1,500 each until then); the proxy
-// plugin with its internal package, which that note names, has 1,500, and its line
-// arrives with its first commit. The module sdk/remote has the four rows of the note of
+// plugin with its internal package, which that note and ADR-044 decision 39 name, has
+// 1,500 from its first commit. The module sdk/remote has the four rows of the note of
 // 2026-11-30: the root package, with every package of its own skipped and any other
 // refused; the handshake; the messages of aiops.remote.v0; and each
 // sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
@@ -175,6 +175,7 @@ var caps = []string{
 	"internal/remotesuite 800 provisional", "sdk/remotehost 2000 provisional",
 	"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
 	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
+	"plugins/remote:plugins/remote/internal/proxy 1500 provisional internal",
 	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1900 provisional",
@@ -185,8 +186,7 @@ var caps = []string{
 // directory is not in the tree holds nothing, so only these may have one, and each leaves
 // the list in the commit that lands it: a package that moves does not leave its cap
 // behind, and a package is under its cap from its first commit (ADR-063 decision 36).
-var added = []string{"internal/remotesuite", "sdk/def/sidecars/v0", "sdk/def/sidecars/v0/fake",
-	"sdk/def/sidecars/v0/conformance", "plugins/sidecars-static"}
+var added = []string{"internal/remotesuite", "plugins/remote/internal/proxy"}
 
 // make check and the test job of CI run the same line caps, those of caps (the Makefile:
 // "Keep the two in step"), and the directory of each is in the tree unless it is a
