@@ -36,6 +36,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -553,4 +554,85 @@ func TestDialRemotehost(t *testing.T) {
 			t.Errorf("Dial: %#v, want UNAUTHENTICATED with %q", err, want)
 		}
 	})
+}
+
+// At each liveness check a connection of Dial reads the pin again: one that is absent, or
+// is not the certificate that the session was opened with, ends the session with Bye with
+// UNAUTHENTICATED and revoked within one Timings.Ping, whatever the generation did, and
+// the session's error is revoked, not ErrLost, a refusal that fails the proxy (ADR-041
+// decisions 16, 18, 26 and 37, the case on the pin deleted and the pin replaced while a
+// session is open). Until the pin changes the session stays. A connection of Over has no
+// pin, and its liveness check is that of decision 16 alone, which the case "the liveness
+// check" of TestSession holds.
+func TestRevokedAtTheLivenessCheck(t *testing.T) {
+	marks := expectfail.Set{
+		"the pin deleted":  "the liveness check does not read the pin",
+		"the pin replaced": "the liveness check does not read the pin",
+	}
+	ids := newIdentities(t)
+	other := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, nil)
+	for _, tc := range []struct {
+		name   string
+		change func(t testing.TB, f Files)
+	}{
+		{"the pin deleted", func(t testing.TB, f Files) {
+			if err := os.Remove(f.Pin); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the pin replaced", func(t testing.TB, f Files) { rewrite(t, f, ids.kernel, &other) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := make(chan *remotev0.KernelFrame, 64)
+			p := &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				defer close(frames)
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				for {
+					f, err := s.Recv()
+					if err != nil {
+						return nil
+					}
+					if f.GetPing() != nil {
+						s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+						continue
+					}
+					frames <- f
+				}
+			})}
+			addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+			files := home(t, ids.kernel, &ids.instance)
+			ctx := timeout(t, 10*time.Second)
+			c, err := Dial(ctx, addr, files, Timings{Ping: 100 * time.Millisecond})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			if err := c.Handshake(ctx, row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			if ended(c, 500*time.Millisecond) {
+				t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
+			}
+			tc.change(t, files)
+			marks.Run(t, tc.name, func(t testing.TB) {
+				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
+					t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
+				}
+				var bye *remotev0.Bye
+				for _, f := range all(frames) {
+					if b := f.GetBye(); b != nil {
+						bye = b
+					}
+				}
+				if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
+					t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
+				}
+			})
+		})
+	}
 }
