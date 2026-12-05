@@ -235,10 +235,14 @@ func (r *row) attempt(std context.Context, until, by time.Time) (*session, outco
 			return s, unanswered, err
 		}
 		// Each other end of the dial is a text of the kernel side: a refused form or
-		// file, a revoked pin, or an identity of row 4 of ADR-061 decision 52.
+		// file, a missing pin with the reason revoked, or an identity of row 4 of ADR-061
+		// decision 52, whose text is the whole reason.
 		said := err.Error()
 		if e, ok := errors.AsType[*remote.Error](err); ok {
 			said = e.Message
+			if e.Reason != "" {
+				said += " (" + e.Reason + ")"
+			}
 		}
 		return s, refused, r.fail("dial", s, err, said)
 	}
