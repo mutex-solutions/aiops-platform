@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -17,9 +15,9 @@ import (
 // of a recipe line and the key of a step that runs one removed. A line that is a
 // comment, of make or of the shell, is no command, and neither is the text from an
 // unquoted # that starts a word, which the shell reads as a comment. Nor is a line whose
-// failure the check ignores: a recipe line with make's prefix -, with the lines that
-// continue it, and the lines of a step that carries continue-on-error, unless it is
-// false, or an if, which may skip it.
+// failure the check ignores: a recipe line with make's prefix -, among @, + and blanks,
+// with the lines that continue it, and the lines of a step, or of the job, that carries
+// continue-on-error, unless it is false, or an if, which may skip it.
 func commands(t testing.TB, file string) []string {
 	t.Helper()
 	b, err := os.ReadFile(file)
@@ -37,6 +35,10 @@ func commands(t testing.TB, file string) []string {
 		t.Fatalf("%s holds no %q", file, start)
 	}
 	yml, key := strings.HasSuffix(file, ".yml"), regexp.MustCompile(`^      (- |  )([\w-]+):(.*)`) // a key of a step
+	job := regexp.MustCompile(`^    ([\w-]+):(.*)`)                                                // a key of the job
+	holds := func(k, v string) bool {
+		return k != "if" && (k != "continue-on-error" || strings.TrimSpace(v) == "false")
+	}
 	var out, step []string
 	held, ignored, cont := true, false, false
 	flush := func() {
@@ -49,20 +51,25 @@ func commands(t testing.TB, file string) []string {
 		if !in(l) {
 			break
 		}
+		if m := job.FindStringSubmatch(l); m != nil && yml && !holds(m[1], m[2]) {
+			return nil
+		}
 		if m := key.FindStringSubmatch(l); m != nil && yml {
 			if m[1] == "- " {
 				flush()
 			}
-			held = held && m[2] != "if" && (m[2] != "continue-on-error" || strings.TrimSpace(m[3]) == "false")
+			held = held && holds(m[2], m[3])
 		}
 		p := strings.TrimSpace(l)
 		if !cont && !yml {
-			ignored = strings.Contains(p[:len(p)-len(strings.TrimLeft(p, "@-+"))], "-")
+			// make reads the prefixes @, - and + of a recipe line with any blanks among them.
+			pre := p[:len(p)-len(strings.TrimLeft(p, "@-+ \t"))]
+			ignored, p = strings.Contains(pre, "-"), p[len(pre):]
 		}
 		if cont = strings.HasSuffix(p, "\\"); ignored {
 			continue
 		}
-		l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(strings.TrimLeft(p, "@-+")), "- "), "run: ")
+		l = strings.TrimPrefix(strings.TrimPrefix(p, "- "), "run: ")
 		if l = strings.TrimSpace(strings.ReplaceAll(uncomment(l), "$$", "$")); l != "" {
 			step = append(step, l)
 		}
@@ -232,25 +239,23 @@ func TestInStepReadsCommandsAlone(t *testing.T) {
 		"  other:\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
 	write(t, d, "if.yml", "jobs:\n  test:\n    runs-on: ubuntu-24.04\n    if: false\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
 	write(t, d, "continue.yml", "jobs:\n  test:\n    steps:\n      - run: go run ./tools/kernelcheck lines loader 1300\n    continue-on-error: true\n")
-	expectfail.Run(t, "commands reads a recipe line whose prefix - follows a blank, and a job that carries an if or continue-on-error", func(t testing.TB) {
-		mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
-		if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
-			t.Errorf("the caps of the Makefile are %q", got)
+	mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
+	if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
+		t.Errorf("the caps of the Makefile are %q", got)
+	}
+	if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
+		t.Errorf("the caps of ci.yml are %q", got)
+	}
+	for _, c := range slices.Concat(mk, ci) {
+		if strings.HasSuffix(c, " seam .") {
+			t.Errorf("a fence that no step of the check runs: %q", c)
 		}
-		if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
-			t.Errorf("the caps of ci.yml are %q", got)
+	}
+	for _, f := range []string{"if.yml", "continue.yml"} {
+		if got := commands(t, filepath.Join(d, f)); len(got) != 0 {
+			t.Errorf("the job test of %s, which carries an if or continue-on-error, runs %q", f, got)
 		}
-		for _, c := range slices.Concat(mk, ci) {
-			if strings.HasSuffix(c, " seam .") {
-				t.Errorf("a fence that no step of the check runs: %q", c)
-			}
-		}
-		for _, f := range []string{"if.yml", "continue.yml"} {
-			if got := commands(t, filepath.Join(d, f)); len(got) != 0 {
-				t.Errorf("the job test of %s, which carries an if or continue-on-error, runs %q", f, got)
-			}
-		}
-	})
+	}
 }
 
 // make check and the test job of CI build sdk/remotehost for windows and for darwin (the
