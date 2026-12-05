@@ -34,6 +34,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1528,6 +1529,82 @@ func TestFormsThatTheTransportRefuses(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A message over its bound only once decompressed ends as it does when sent plain, with
+// bound: a Hello over 4,096 bytes refuses the Hello, which the log names with the peer,
+// the bound and the size, a first or a later frame over 4 MiB ends the session, and a
+// reply over 4 MiB ends its call, and the session stays (decision 19 and its note of
+// 2026-12-01). The receive limit of the kernel's transport refuses such a message after
+// it decompresses it, with a text of gRPC of its own. A plugin that speaks HTTP/2 with no
+// library of gRPC sends the Hello and the frames, and the server of a plugin compresses
+// the reply; the gzip of gRPC is registered in this binary, as any package of the kernel
+// process may register it.
+func TestOverTheBoundOnceDecompressed(t *testing.T) {
+	marks := expectfail.Set{
+		"a Hello":       "a Hello over its bound once decompressed ends the dial with no session",
+		"a first frame": "a first frame over its bound once decompressed ends the dial with no session",
+		"a later frame": "a later frame over its bound once decompressed ends the session as lost",
+		"a reply":       "a reply over its bound once decompressed is RESOURCE_EXHAUSTED with no reason",
+	}
+	h := answer()
+	h.Diagnostics["sdk"] = strings.Repeat("zebra", remote.HelloBytes)
+	large, _ := proto.Marshal(h)
+	plain, _ := proto.Marshal(answer())
+	identified, _ := proto.Marshal(&remotev0.PluginFrame{Id: 1, Re: 1, Message: &remotev0.PluginFrame_Identify{Identify: identify()}})
+	callback, _ := proto.Marshal(&remotev0.PluginFrame{Id: 2, Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Payload: make([]byte, remote.MessageBytes)}}})
+	for _, tc := range []struct {
+		name           string
+		hello, session httpMessage
+	}{
+		{"a Hello", httpMessage{"gzip", grpcFrame(1, gzipped(large))}, httpMessage{}},
+		{"a first frame", httpMessage{"", grpcFrame(0, plain)}, httpMessage{"gzip", grpcFrame(1, gzipped(callback))}},
+		{"a later frame", httpMessage{"", grpcFrame(0, plain)}, httpMessage{"gzip", append(grpcFrame(0, identified), grpcFrame(1, gzipped(callback))...)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marks.Run(t, tc.name, func(t testing.TB) {
+				log, l := newLog()
+				c := overHTTP2(t, tc.hello, tc.session)
+				err := c.Handshake(timeout(t, 5*time.Second), row(log))
+				if tc.name == "a later frame" && err == nil {
+					next(t, c.Done())
+				}
+				if !isStatus(c.Err(), codes.ResourceExhausted, remote.ReasonBound) || (err != nil || tc.name != "a later frame") && !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) {
+					t.Errorf("%s over its bound once decompressed: %v, the session %v; want bound for both", tc.name, err, c.Err())
+				}
+				if s := l.String(); tc.name == "a Hello" && (!strings.Contains(s, "acme/echo") || !strings.Contains(s, "4096 bytes") || !strings.Contains(s, "size=") || strings.Contains(s, "zebra")) {
+					t.Errorf("the log of a Hello over its bound once decompressed, want the peer, the bound and the size and nothing of the content:\n%s", s)
+				}
+			})
+		})
+	}
+	t.Run("a reply", func(t *testing.T) {
+		marks.Run(t, "a reply", func(t testing.TB) {
+			var calls atomic.Int32
+			c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+				if err := grpc.SetSendCompressor(s.Context(), "gzip"); err != nil {
+					return err
+				}
+				return s.SendMsg(&remotev0.Result{Payload: make([]byte, remote.MessageBytes)})
+			}), Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+			if !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || calls.Load() != 1 || c.Err() != nil {
+				t.Errorf("a reply over 4 MiB once decompressed: %#v, %d calls made, the session %v; want bound and the session kept", err, calls.Load(), c.Err())
+			}
+		})
+	})
+}
+
+// gzipped is b compressed with gzip, as the gzip of gRPC compresses a message.
+func gzipped(b []byte) []byte {
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write(b)
+	w.Close()
+	return gz.Bytes()
 }
 
 // grpcFrame is a message of gRPC as the wire carries it: its payload format, the length of
