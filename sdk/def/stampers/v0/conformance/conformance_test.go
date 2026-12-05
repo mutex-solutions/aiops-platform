@@ -20,6 +20,7 @@ import (
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -60,18 +61,21 @@ func TestObligationsPassOnACorrectStamper(t *testing.T) {
 // closed after its trial, and the three cases that hold a breaker to what it counts and
 // to its row, guard-cancelled, guard-waiter and guard-row; revision 4 holds the guard to
 // the row's activation and to what the cases of the deadline, the cap, the breaker,
-// guard-cancelled and guard-row add (the suite's package doc). A case more or less is
-// another revision.
+// guard-cancelled and guard-row add (the suite's package doc). Revision 5 is the cases of
+// revision 4, with guard-cancelled holding a run of failures that a call cancelled
+// between them does not end. A case more or less is another revision.
 func TestSuiteRevision(t *testing.T) {
 	src, err := os.ReadFile("../definition.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f, err := deftest.Parse(string(src))
-	if err != nil || f.Suite != 4 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
-		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 4 is 5 and 16",
-			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
-	}
+	expectfail.Run(t, "definition.yaml states suite revision 4", func(t testing.TB) {
+		if err != nil || f.Suite != 5 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
+			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 5 is 5 and 16",
+				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+		}
+	})
 }
 
 const stubEnv = "STAMPERS_CONFORMANCE_STUB"
@@ -108,10 +112,10 @@ const unguardedEnv = "STAMPERS_CONFORMANCE_UNGUARDED"
 // A dispatcher that keeps every rule of the registry and no part of the owner-side
 // guard around a call (07-c4-plugin-sdk.md:520, M2) fails the guard half on the case
 // of each part, with one line each: the lease on the contribution's fiber, the
-// deadline, the cap, the breaker and the fallback (ADR-063 decision 14), and on the two
-// cases of revision 3 that need a breaker to open, guard-waiter and guard-row. It
-// passes guard-cancelled: with no breaker, a cancelled call opens none. The suite runs
-// in a child process, whose failure is the point.
+// deadline, the cap, the breaker and the fallback (ADR-063 decision 14), and on the three
+// cases that need a breaker to open, guard-cancelled from revision 5, whose failures with
+// a cancelled call between each two open none, and guard-waiter and guard-row of revision
+// 3. The suite runs in a child process, whose failure is the point.
 func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
 	if os.Getenv(unguardedEnv) == "1" {
 		conformance.Run(t, func(t *testing.T) (conformance.Subject, *kernel.Root) {
@@ -123,19 +127,20 @@ func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
 	cmd.Env = append(os.Environ(), unguardedEnv+"=1")
 	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
-	}
-	var got []string
-	for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-		got = append(got, m[1])
-	}
-	want := []string{"stampers/guard-lease", "stampers/guard-deadline", "stampers/guard-cap", "stampers/guard-breaker", "stampers/guard-fallback",
-		"stampers/guard-waiter", "stampers/guard-row"}
-	last := append(slices.Clone(want[1:5]), "stampers/guard-cancelled", "stampers/guard-waiter", "stampers/guard-row")
-	if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], last) {
-		t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, last, out)
-	}
+	expectfail.Run(t, "the guard half passes guard-cancelled on a dispatcher with no breaker", func(t testing.TB) {
+		if err == nil {
+			t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
+		}
+		var got []string
+		for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+			got = append(got, m[1])
+		}
+		want := []string{"stampers/guard-lease", "stampers/guard-deadline", "stampers/guard-cap", "stampers/guard-breaker", "stampers/guard-fallback",
+			"stampers/guard-cancelled", "stampers/guard-waiter", "stampers/guard-row"}
+		if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], want[1:]) {
+			t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, want[1:], out)
+		}
+	})
 }
 
 // unguarded provides stampers.Key with a registry per activation that calls
@@ -205,7 +210,7 @@ func (r *unguardedRegistry) Inventory() []string {
 const flawEnv = "STAMPERS_CONFORMANCE_FLAW"
 
 // The flaws of a guard: each is one departure from what the guard half holds a
-// dispatcher to from suite revision 4, and sound is none.
+// dispatcher to from suite revision 5, and sound is none.
 const (
 	sound            = "sound"
 	countsCancelled  = "counts-cancelled"           // a call that ends with its caller's own context counts towards the breaker
@@ -220,6 +225,7 @@ const (
 	countsWithheld   = "counts-withheld"            // a call withheld at the cap counts towards the breaker
 	restCloses       = "rest-closes"                // an open breaker closes when its rest ends, and every call is made
 	notInARow        = "not-in-a-row"               // a success while the breaker is closed does not end a run of failures
+	cancelledEnds    = "cancelled-ends-run"         // a call that ends with its caller's own context ends a run of failures
 )
 
 // A dispatcher that keeps the owner-side guard with one flaw fails the guard half on the
@@ -233,31 +239,33 @@ func TestAFlawedGuardFailsItsCase(t *testing.T) {
 		})
 		return
 	}
-	row := []string{"stampers/guard-cap", "stampers/guard-row"}
-	wants := map[string][]string{sound: nil, countsCancelled: {"stampers/guard-cancelled"}, neverCloses: {"stampers/guard-breaker"},
-		forgivesDeadline: {"stampers/guard-waiter"}, guardPerName: row, guardPerContext: row, capPerName: {"stampers/guard-cap"},
-		countsInFlight: {"stampers/guard-cancelled"}, deadlineIfNone: {"stampers/guard-deadline"},
-		keepsPlace: {"stampers/guard-breaker", "stampers/guard-row"}, countsWithheld: {"stampers/guard-cap"}, restCloses: {"stampers/guard-breaker"},
-		notInARow: {"stampers/guard-row"}}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	for f, want := range wants {
-		wg.Go(func() {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
-			cmd.Env = append(os.Environ(), flawEnv+"="+f)
-			out, err := cmd.CombinedOutput()
-			var got []string
-			for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-				got = append(got, m[1])
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if (err == nil) != (want == nil) || !slices.Equal(got, want) {
-				t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
-			}
-		})
-	}
-	wg.Wait()
+	expectfail.Run(t, "the guard half passes a guard whose cancelled call ends a run of failures", func(t testing.TB) {
+		row := []string{"stampers/guard-cap", "stampers/guard-row"}
+		wants := map[string][]string{sound: nil, countsCancelled: {"stampers/guard-cancelled"}, neverCloses: {"stampers/guard-breaker"},
+			forgivesDeadline: {"stampers/guard-waiter"}, guardPerName: row, guardPerContext: row, capPerName: {"stampers/guard-cap"},
+			countsInFlight: {"stampers/guard-cancelled"}, deadlineIfNone: {"stampers/guard-deadline"},
+			keepsPlace: {"stampers/guard-breaker", "stampers/guard-row"}, countsWithheld: {"stampers/guard-cap"}, restCloses: {"stampers/guard-breaker"},
+			notInARow: {"stampers/guard-row"}, cancelledEnds: {"stampers/guard-cancelled"}}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for f, want := range wants {
+			wg.Go(func() {
+				cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
+				cmd.Env = append(os.Environ(), flawEnv+"="+f)
+				out, err := cmd.CombinedOutput()
+				var got []string
+				for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+					got = append(got, m[1])
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if (err == nil) != (want == nil) || !slices.Equal(got, want) {
+					t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
+				}
+			})
+		}
+		wg.Wait()
+	})
 }
 
 // flawed provides stampers.Key with a registry per activation that keeps every rule of
@@ -390,7 +398,7 @@ func (r *flawedRegistry) Stamp(ctx context.Context, name, body string) (string, 
 	open := e.g.failed >= flawedBreak
 	switch {
 	case !made, epoch != e.g.opened:
-	case err == nil && !(r.flaw == neverCloses && open) && !(r.flaw == notInARow && !open):
+	case (err == nil || r.flaw == cancelledEnds && ctx.Err() != nil) && !(r.flaw == neverCloses && open) && !(r.flaw == notInARow && !open):
 		e.g.failed = 0
 	case err != nil && counts:
 		e.g.fail(time.Now())
