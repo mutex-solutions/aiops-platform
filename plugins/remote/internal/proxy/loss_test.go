@@ -21,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -38,17 +37,6 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
-	marks := expectfail.Set{
-		"a session lost and back inside the budget keeps the row ACTIVE": "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"a session that does not come back is reported":                  "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"a dial at load that gets no answer is PENDING":                  "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"flapping":                 "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"a missing Pong is a loss": "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"a reconnect with no Activated fails at its bound":  "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"a reconnect that gets no session is dialled again": "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"ErrNotReady on a reconnect":                        "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-		"the next Activate carries the committed config":    "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
-	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -339,6 +327,6 @@ func TestLoss(t *testing.T) {
 			w.want(f, kernel.Active)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

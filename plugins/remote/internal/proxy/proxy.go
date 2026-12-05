@@ -15,7 +15,7 @@
 //     passes fit its limits, as the test distribution passes shorter ones; Activate runs
 //     under the context of the activation, which the kernel ends at its load deadline,
 //     with the end of the reconnect budget as the deadline that the kernel side asks
-//     for.
+//     for. On a reconnect Activate has what is left of the reconnect budget.
 //   - Each accepted registration is a child fiber of the proxy, an effect of its fiber
 //     that holds that one registration with the dispatcher, so that an Unregister, or an
 //     entry that a new activation does not take over, unwinds it alone. A dispatcher
@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -129,6 +130,10 @@ type row struct {
 	entries map[string]*entry             // the registrations, by definition and name
 	calls   map[uint64]context.CancelFunc // the calls in flight
 	call    uint64
+
+	// The run of the tracked work alone reads and writes these (ADR-041 decision 18).
+	wait   time.Duration // the last wait before a dial
+	losses []time.Time   // the sessions lost within LossWindow that were not held
 }
 
 // session is one connection and its activation.
@@ -165,19 +170,24 @@ func (r *row) apply(c *kernel.Context) error {
 	c.Defer("remote session", r.dispose)
 	std, start := c.Std(), time.Now()
 	until := start.Add(r.t.Handshake)
+	var last *session
 	for {
-		_, out, err := r.attempt(std, until, start.Add(r.t.Budget))
+		s, out, err := r.attempt(std, until, start.Add(r.t.Budget))
 		switch out {
 		case activated:
 			c.Go("remote session", r.run)
 			return nil
-		case refused, unanswered:
+		case refused:
 			return err
 		case unloading:
 			return nil
+		case unanswered:
+			last = s
+		case notReady:
+			last = nil
 		}
-		// A lookup that finds no line is tried again inside the handshake wait (answer
-		// G2-QD).
+		// A refused dial, and a lookup that finds no line, are tried again inside the
+		// handshake wait (ADR-041 decision 18; answer G2-QD).
 		if !time.Now().Add(r.t.FirstWait).Before(until) {
 			break
 		}
@@ -185,7 +195,7 @@ func (r *row) apply(c *kernel.Context) error {
 			return nil
 		}
 	}
-	r.report(std, "load")
+	r.report(std, last, "load")
 	return nil
 }
 
@@ -439,7 +449,7 @@ func (r *row) cancelCalls() {
 }
 
 // run is the tracked work of an ACTIVE proxy: it forwards each committed config whole as
-// UpdateConfig, and fails the proxy when the session ends (ADR-041 decisions 16 and 59).
+// UpdateConfig, and dials again after a lost session (ADR-041 decisions 16, 18 and 59).
 func (r *row) run(std context.Context) error {
 	for {
 		r.mu.Lock()
@@ -460,15 +470,78 @@ func (r *row) run(std context.Context) error {
 		if fails(why) {
 			return r.fail("session", s, why, r.said(s, why))
 		}
-		return fmt.Errorf("%s: the session was lost: %w", r.m.ID, why)
+		if err := r.lost(s, why); err != nil {
+			return err
+		}
+		if err := r.reconnect(std); err != nil {
+			return err
+		}
+		if std.Err() != nil {
+			return nil
+		}
 	}
 }
 
-// report logs that the lookup found no line, so that the proxy made no dial and reports
-// nothing, and waits for the kernel to end the activation, as the check of sidecars
-// refuses the proxy (ADR-041 decision 18; answer G2-Q1).
-func (r *row) report(std context.Context, step string) {
-	r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
+// lost counts the loss of s: a held session sets the wait before a dial back to zero, and
+// the eighth loss within LossWindow of sessions that were not held fails the proxy as
+// flapping (ADR-041 decision 18).
+func (r *row) lost(s *session, why error) error {
+	now := time.Now()
+	if now.Sub(s.since) >= r.t.Held {
+		r.wait = 0
+	} else {
+		r.losses = append(slices.DeleteFunc(r.losses, func(t time.Time) bool { return now.Sub(t) >= r.t.LossWindow }), now)
+		if len(r.losses) >= r.t.Losses {
+			return r.fail("session", s, why, fmt.Sprintf("the instance of %s lost %d sessions within %v, none of them held: flapping", r.m.ID, len(r.losses), r.t.LossWindow))
+		}
+	}
+	r.log.Warn("the session with a remote instance was lost: its calls fail at once with UNAVAILABLE behind the dispatcher's breaker while the proxy dials again within the reconnect budget",
+		"endpoint", s.endpoint, "budget", r.t.Budget, "error", strconv.Quote(why.Error()))
+	return nil
+}
+
+// reconnect dials again until an activation is ACTIVE, or the budget is exhausted, and
+// then reports the instance and waits for the kernel to unload the proxy (ADR-041
+// decision 18). A lookup that answers ErrNotReady counts as a dial that got no answer,
+// and no report names it (answer G2-Q1).
+func (r *row) reconnect(std context.Context) error {
+	end := time.Now().Add(r.t.Budget)
+	var last *session
+	for time.Now().Before(end) {
+		if !sleep(std, min(jitter(r.wait, r.t.Jitter), time.Until(end))) {
+			return nil
+		}
+		r.wait = min(max(2*r.wait, r.t.FirstWait), r.t.LastWait)
+		s, out, err := r.attempt(std, end, end)
+		switch out {
+		case activated, unloading:
+			return nil
+		case refused:
+			return err
+		case unanswered:
+			last = s
+		case notReady:
+			last = nil
+		}
+	}
+	r.report(std, last, "reconnect")
+	return nil
+}
+
+// report reports the instance that last got no answer to sidecars, with its attempt value,
+// and logs the reason of row 3 of ADR-061 decision 52, naming the step of the handshake;
+// with none, the lookup found no line and nothing is reported. It then waits for the
+// kernel to end the activation, as the check of sidecars refuses the proxy (ADR-041
+// decision 18; answers G2-Q1 and G2-QE).
+func (r *row) report(std context.Context, last *session, step string) {
+	if last != nil {
+		r.side.Report(r.m.ID, last.attempt)
+		r.log.Warn("the handshake with a remote instance got no answer: reported to sidecars, the row waits for the next offer of its endpoint",
+			"step", step, "endpoint", last.endpoint, "attempt", last.attempt,
+			"reason", fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID))
+	} else {
+		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
+	}
 	<-std.Done()
 }
 
@@ -554,4 +627,9 @@ func sleep(std context.Context, d time.Duration) bool {
 	case <-std.Done():
 		return false
 	}
+}
+
+// jitter changes d by up to the part j of it at random (ADR-041 decision 18).
+func jitter(d time.Duration, j float64) time.Duration {
+	return d + time.Duration(float64(d)*j*(2*rand.Float64()-1))
 }
