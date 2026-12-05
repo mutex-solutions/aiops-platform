@@ -2032,6 +2032,12 @@ decisions below continue the numbering of this ADR.
     of the test definition and of the test hook, and the two stubs. The entries
     `grpc-go` and `protobuf-go` both list it as an importer, with ADR-063 decisions 51
     and 64 as its decision. No test code and no fault switch enters a shipped module.
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answer G2-Q11; the
+    addition of that date on group 2 under ADR-041 decision 35 lists the set): the
+    directory is `test/remotewire`. The generated Go of the test definition `probe` is
+    in `test/remotewire/probe/v0`, the Go package `probe`, and the mains of the test
+    plugins are in `test/remotewire/cmd/<name>`. The entries of the register and the
+    rows of U2 name the directory, each in the commit that needs it.
 
 **Edits made with this record.** `00` is edited in the commit that records the answers
 (`08:999`), and that commit makes the edits that the chosen options and the section
@@ -2137,6 +2143,22 @@ stand.
       the packages of their own module, `sdk/remotehost`, the proxy plugin, the check
       runner of `aiopsctl` and the tests of the kernel side. Every other package is
       still refused, tests included.
+
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answer G2-Q16; the
+    addition of that date on group 2 under ADR-041 decision 35 lists the set): the cases
+    that need a real plugin process, the suites through the adapters on the proxy fiber,
+    the cases of identity and of the protocol, and the paths of a callback and of a
+    listener, run in the test files of the main packages of the test plugins in
+    `test/remotewire/cmd/<name>` (decision 56, its note of this date), whose test binary
+    runs itself again as the plugin process. The first bullet of the note of 2026-12-01
+    is read so: the test files of a main package that it admits may also import
+    `plugins/remote`, `kerneltest` and the suites, so that one test binary links the
+    proxy and `sdk/remotehost`, as the cross tests of the kernel side already pair the
+    two. The files of such a package that are not tests keep the admissions of that
+    note, and every other package is still refused. These cases run under `go test -race
+    -short ./...` of `make check`, with no binary built. Cases at the level of a server
+    go to `test/recomposition` through the harness, which `make s1-suites` runs. The row
+    of U2 lands with the code that needs it.
 
 **Edits made with this record.** In this file: this section and the same sentence in the
 status of the S2b part at the head of the file and in the status of the section
