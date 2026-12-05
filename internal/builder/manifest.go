@@ -47,8 +47,9 @@ type Manifest struct {
 // contrib/, the owners reserved to the release pipeline, of a package outside the
 // modules it builds (08:402); the modules are those of the graph with their detected
 // licences, a module of the repository replaced by a directory with no version and no
-// sum (ADR-020 decision 28); serves is plugingen's for the definitions in the graph; the
-// pins are sorted, with the toolchain module's.
+// sum (ADR-020 decision 28); serves is plugingen's for the definitions in the graph, with
+// the protocol majors of sdk/remote where the graph holds its kernel side (remoteMajors);
+// the pins are sorted, with the toolchain module's.
 func (m Manifest) Write() ([]byte, error) {
 	doc := distDoc{DistVersion: 1, Plugins: map[string]distPlugin{}, Bindings: bindingsDoc(m.Release), Packages: []string{},
 		AcceptLicenses: slices.Sorted(slices.Values(m.Accept))}
@@ -105,7 +106,11 @@ func (m Manifest) Write() ([]byte, error) {
 		doc.Pins = append(doc.Pins, distPin{Path: p.Path, Version: p.Version, Sum: p.Sum, GoMod: p.GoMod, Release: p.Release, Unchecked: p.Unchecked})
 	}
 	slices.SortFunc(doc.Pins, func(a, b distPin) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Version, b.Version)) })
-	doc.Serves = plugingen.Serves(defs)
+	majors, err := remoteMajors(m.Graph)
+	if err != nil {
+		return nil, err
+	}
+	doc.Serves = plugingen.Serves(defs, majors...)
 	for id, p := range doc.Plugins {
 		if (p.firstParty || m.Ran[p.Package] != nil) && p.Attestation == "" {
 			p.Attestation = statement(p.man, []byte(p.Manifest), doc.Serves, m.Ran[p.Package])
@@ -119,6 +124,22 @@ func (m Manifest) Write() ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// remoteMajors returns the protocol majors that a binary of graph speaks (ADR-044
+// decision 35): none unless the graph holds the kernel side of the protocol, and then
+// what Majors of the root package of sdk/remote in the graph declares, read from the
+// files of that package. The builder holds no list of its own.
+func remoteMajors(graph []Package) ([]int, error) {
+	const remote = rootModule + "/sdk/remote"
+	if !slices.ContainsFunc(graph, func(p Package) bool { return p.ImportPath == remote+"/kernelside" }) {
+		return nil, nil
+	}
+	i := slices.IndexFunc(graph, func(p Package) bool { return p.ImportPath == remote })
+	if i < 0 {
+		return nil, fmt.Errorf("the graph holds %s/kernelside and not %s, which declares the majors it speaks", remote, remote)
+	}
+	return plugingen.Majors(graph[i].Dir)
 }
 
 // Distribution returns the signed distribution manifest of the binary whose main

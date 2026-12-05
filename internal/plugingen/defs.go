@@ -7,7 +7,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"go/ast"
+	goparser "go/parser"
+	"go/token"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -133,37 +137,93 @@ func bound(b bool) string {
 	return "open"
 }
 
-// Served is one served major of a definition (ADR-060 decision 9).
+// Served is one served major of a definition (ADR-060 decision 9), with the remote
+// mark of its definition.yaml (ADR-044 decision 35).
 type Served struct {
 	Version        string            `yaml:"version"`
 	CompatibleFrom string            `yaml:"compatibleFrom,omitempty"`
 	Deprecated     map[string]string `yaml:"deprecated,omitempty"`
 	Suite          int               `yaml:"suite"`
+	Remote         string            `yaml:"remote"`
 	Classes        map[string]Class  `yaml:"classes"`
 	Hooks          map[string]Hook   `yaml:"hooks,omitempty"`
 }
 
-// ServesData is serves of the signed distribution manifest: the pluginApi the binary
-// serves with the kernel part, and per definition each major it links. The builder
-// writes it from the definitions of the binary's package graph.
+// ServesData is serves of the signed distribution manifest: the pluginApi and the
+// protocol majors the binary serves with the kernel part, and per definition each major
+// it links. The builder writes it from the definitions of the binary's package graph.
 type ServesData struct {
-	PluginAPI   string              `yaml:"pluginApi"`
-	Kernel      KernelPart          `yaml:"kernel"`
-	Definitions map[string][]Served `yaml:"definitions"`
+	PluginAPI      string              `yaml:"pluginApi"`
+	RemoteProtocol []int               `yaml:"remoteProtocol,flow"`
+	Kernel         KernelPart          `yaml:"kernel"`
+	Definitions    map[string][]Served `yaml:"definitions"`
 }
 
 // Serves returns serves for the definitions a binary links, each major once, sorted
-// by major.
-func Serves(defs []Definition) ServesData {
-	s := ServesData{PluginAPI: plugin.APIVersion, Kernel: Kernel(), Definitions: map[string][]Served{}}
+// by major, and the protocol majors it speaks, none for a binary that does not hold the
+// kernel side of the protocol (ADR-044 decisions 35 and 43).
+func Serves(defs []Definition, majors ...int) ServesData {
+	s := ServesData{PluginAPI: plugin.APIVersion, RemoteProtocol: append([]int{}, majors...), Kernel: Kernel(), Definitions: map[string][]Served{}}
 	for _, d := range defs {
 		s.Definitions[d.Name] = append(s.Definitions[d.Name], Served{Version: d.Version, CompatibleFrom: d.CompatibleFrom,
-			Deprecated: d.Deprecated, Suite: d.Suite, Classes: d.Classes, Hooks: d.Hooks})
+			Deprecated: d.Deprecated, Suite: d.Suite, Remote: d.Remote, Classes: d.Classes, Hooks: d.Hooks})
 	}
 	for _, list := range s.Definitions {
 		slices.SortFunc(list, func(a, b Served) int { return cmp.Compare(majorOf(a.Version), majorOf(b.Version)) })
 	}
 	return s
+}
+
+// Majors returns the protocol majors that the root package of the module sdk/remote,
+// in dir, declares: the literal list that its function Majors returns, read from the
+// files of the package, as the writer of serves reads each definition.yaml and runs no
+// code of the graph (ADR-044 decision 35; ADR-048 decision 37). A declaration that is
+// not one return of a list of majors, ascending with none twice, is refused.
+func Majors(dir string) ([]int, error) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		file, err := goparser.ParseFile(token.NewFileSet(), f, nil, goparser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "Majors" {
+				return majorsOf(fn)
+			}
+		}
+	}
+	return nil, fmt.Errorf("%s declares no function Majors of the root package of sdk/remote (ADR-048 decision 37)", dir)
+}
+
+func majorsOf(fn *ast.FuncDecl) ([]int, error) {
+	bad := fmt.Errorf("Majors of sdk/remote is not one return of a literal list of majors, ascending, none twice (ADR-044 decision 35)")
+	if fn.Body == nil || len(fn.Body.List) != 1 {
+		return nil, bad
+	}
+	ret, _ := fn.Body.List[0].(*ast.ReturnStmt)
+	if ret == nil || len(ret.Results) != 1 {
+		return nil, bad
+	}
+	lit, _ := ret.Results[0].(*ast.CompositeLit)
+	if lit == nil {
+		return nil, bad
+	}
+	out := []int{}
+	for _, e := range lit.Elts {
+		b, _ := e.(*ast.BasicLit)
+		if b == nil || b.Kind != token.INT {
+			return nil, bad
+		}
+		n, err := strconv.ParseUint(b.Value, 0, 32)
+		if err != nil || len(out) > 0 && int(n) <= out[len(out)-1] {
+			return nil, bad
+		}
+		out = append(out, int(n))
+	}
+	return out, nil
 }
 
 func majorOf(v string) int {

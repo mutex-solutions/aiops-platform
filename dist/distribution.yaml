@@ -1584,6 +1584,7 @@ bindings:
 acceptLicenses: []
 serves:
   pluginApi: "0.4"
+  remoteProtocol: []
   kernel:
     keys:
       hooks:
@@ -1627,6 +1628,7 @@ serves:
     clock:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           clock:
             provider: open
@@ -1634,6 +1636,7 @@ serves:
     commands:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           commands:
             provider: open
@@ -1641,6 +1644,7 @@ serves:
     composition:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           composition:
             provider: open
@@ -1648,6 +1652,7 @@ serves:
     configrefs:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           configRefsDryRun:
             provider: bound
@@ -1656,6 +1661,7 @@ serves:
       - version: "0.2"
         compatibleFrom: "0.1"
         suite: 2
+        remote: "no"
         classes:
           appExit:
             provider: bound
@@ -1679,6 +1685,7 @@ serves:
       - version: "0.2"
         compatibleFrom: "0.1"
         suite: 1
+        remote: "no"
         classes:
           loader:
             provider: open
@@ -1700,6 +1707,7 @@ serves:
       - version: "0.4"
         compatibleFrom: "0.1"
         suite: 7
+        remote: "no"
         classes:
           operations:
             provider: open
@@ -1708,6 +1716,7 @@ serves:
       - version: "0.2"
         compatibleFrom: "0.1"
         suite: 1
+        remote: "no"
         classes:
           reload:
             provider: open

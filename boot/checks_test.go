@@ -21,10 +21,10 @@ const (
 	echoRegisters = "registers: [{key: echoers, major: 0}]"
 	echoRequires  = `requires: {pluginApi: "0.1", definitions: {echoers: ["0.2"]}}`
 	echoAttested  = `{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}}`
-	servedDefs    = `{echoers: [{version: "0.2", suite: 1, classes: {echoers: {provider: open, consumer: open}}}],
-  toy: [{version: "0.2", compatibleFrom: "0.1", suite: 0, classes: {toy.store: {provider: open, consumer: open}, toy.secret: {provider: open, consumer: signed}},
+	servedDefs    = `{echoers: [{version: "0.2", suite: 1, remote: contrib, classes: {echoers: {provider: open, consumer: open}}}],
+  toy: [{version: "0.2", compatibleFrom: "0.1", suite: 0, remote: "no", classes: {toy.store: {provider: open, consumer: open}, toy.secret: {provider: open, consumer: signed}},
     hooks: {toy/signed: {stages: [default], access: signed, remote: "no"}}}],
-  stable: [{version: "1.3", suite: 2, classes: {stable.k: {provider: open, consumer: open}}}]}`
+  stable: [{version: "1.3", suite: 2, remote: "no", classes: {stable.k: {provider: open, consumer: open}}}]}`
 )
 
 // packManifestText is the manifest of the pack id: no code, feeding echoers.

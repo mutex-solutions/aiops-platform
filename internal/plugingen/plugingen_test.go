@@ -19,7 +19,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mod = "github.com/mutex-solutions/aiops-platform"
@@ -99,47 +98,45 @@ func TestRequires(t *testing.T) {
 // each definition of the repository states it, and remoteProtocol always, [] for a
 // binary that speaks no major.
 func TestServesWritesTheRemoteFields(t *testing.T) {
-	expectfail.Run(t, "Serves drops the remote mark and writes no remoteProtocol", func(t testing.TB) {
-		files, _ := filepath.Glob(filepath.Join("..", "..", "sdk", "def", "*", "v*", "definition.yaml"))
-		test, err := filepath.Glob(filepath.Join("..", "..", "test", "dist", "def", "*", "v*", "definition.yaml"))
-		if files = append(files, test...); err != nil || len(files) < 12 {
-			t.Fatalf("the definitions of the repository: %v %v", files, err)
+	files, _ := filepath.Glob(filepath.Join("..", "..", "sdk", "def", "*", "v*", "definition.yaml"))
+	test, err := filepath.Glob(filepath.Join("..", "..", "test", "dist", "def", "*", "v*", "definition.yaml"))
+	if files = append(files, test...); err != nil || len(files) < 12 {
+		t.Fatalf("the definitions of the repository: %v %v", files, err)
+	}
+	var ds []Definition
+	marks := map[string]string{}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		rel, _ := filepath.Rel(filepath.Join("..", ".."), filepath.Dir(f))
+		var file struct{ Remote string }
+		if err == nil {
+			err = yaml.Unmarshal(src, &file)
 		}
-		var ds []Definition
-		marks := map[string]string{}
-		for _, f := range files {
-			src, err := os.ReadFile(f)
-			rel, _ := filepath.Rel(filepath.Join("..", ".."), filepath.Dir(f))
-			var file struct{ Remote string }
-			if err == nil {
-				err = yaml.Unmarshal(src, &file)
-			}
-			d, perr := ParseDefinition(mod+"/"+filepath.ToSlash(rel), src)
-			if err != nil || perr != nil || file.Remote == "" {
-				t.Fatalf("%s: %v %v, mark %q", f, err, perr, file.Remote)
-			}
-			ds, marks[d.Name] = append(ds, d), file.Remote
+		d, perr := ParseDefinition(mod+"/"+filepath.ToSlash(rel), src)
+		if err != nil || perr != nil || file.Remote == "" {
+			t.Fatalf("%s: %v %v, mark %q", f, err, perr, file.Remote)
 		}
-		out, err := yaml.Marshal(Serves(ds))
-		if err != nil {
-			t.Fatal(err)
+		ds, marks[d.Name] = append(ds, d), file.Remote
+	}
+	out, err := yaml.Marshal(Serves(ds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		RemoteProtocol *[]int                               `yaml:"remoteProtocol"`
+		Definitions    map[string][]struct{ Remote string } `yaml:"definitions"`
+	}
+	if err := yaml.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.RemoteProtocol == nil || len(*got.RemoteProtocol) != 0 || !strings.Contains(string(out), "remoteProtocol: []\n") {
+		t.Errorf("serves of a binary that speaks no major writes no remoteProtocol: []:\n%s", out)
+	}
+	for name, mark := range marks {
+		if len(got.Definitions[name]) != 1 || got.Definitions[name][0].Remote != mark {
+			t.Errorf("serves of %s holds %+v, and its definition.yaml marks it %s", name, got.Definitions[name], mark)
 		}
-		var got struct {
-			RemoteProtocol *[]int                               `yaml:"remoteProtocol"`
-			Definitions    map[string][]struct{ Remote string } `yaml:"definitions"`
-		}
-		if err := yaml.Unmarshal(out, &got); err != nil {
-			t.Fatal(err)
-		}
-		if got.RemoteProtocol == nil || len(*got.RemoteProtocol) != 0 || !strings.Contains(string(out), "remoteProtocol: []\n") {
-			t.Errorf("serves of a binary that speaks no major writes no remoteProtocol: []:\n%s", out)
-		}
-		for name, mark := range marks {
-			if len(got.Definitions[name]) != 1 || got.Definitions[name][0].Remote != mark {
-				t.Errorf("serves of %s holds %+v, and its definition.yaml marks it %s", name, got.Definitions[name], mark)
-			}
-		}
-	})
+	}
 }
 
 // The major is in the import path and the key (00-decisions.md:266), so a key maps

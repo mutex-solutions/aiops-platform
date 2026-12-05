@@ -71,7 +71,7 @@ type remoteFix struct {
 func newRemoteFix(manifest string) *remoteFix {
 	fx := &remoteFix{dist: newTestDist(), patch: enableRemote, runtimes: "remote",
 		binding: DistManifest{Consumers: []Binding{{Key: "remote.gate", Plugins: []string{RemoteID}}}}}
-	fx.dist.definitions = `{toy: [{version: "0.1", suite: 1, classes: {toy.store: {provider: open, consumer: open}},
+	fx.dist.definitions = `{toy: [{version: "0.1", suite: 1, remote: "no", classes: {toy.store: {provider: open, consumer: open}},
   hooks: {toy/told: {stages: [early, late], access: open, remote: "yes"}}}]}`
 	toyReq := `requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`
 	fx.dist.add(manifestText("o/plain"), "")

@@ -224,13 +224,14 @@ func TestBootReadsEveryManifestOfTheRepositoryAsThePluginType(t *testing.T) {
 }
 
 // boot reads serves as Serves writes it into the signed distribution manifest
-// (ADR-060 decisions 9 and 20): the kernel part, and each served major with its
-// compatibleFrom, deprecated, suite revision, classes and hooks.
+// (ADR-060 decisions 9 and 20): the protocol majors, the kernel part, and each served
+// major with its compatibleFrom, deprecated, suite revision, remote mark, classes and
+// hooks (ADR-044 decision 35).
 func TestBootReadsServesAsServesWritesIt(t *testing.T) {
-	ds := append(defs(t), Definition{Name: "notifiers", Major: 0, Version: "0.3", Suite: 2,
+	ds := append(defs(t), Definition{Name: "notifiers", Major: 0, Version: "0.3", Suite: 2, Remote: "callback",
 		Deprecated: map[string]string{"since": "0.4.0", "removeNotBefore": "2027-11-23", "successor": "v1"},
 		Classes:    map[string]Class{"notifiers": {Provider: "bound", Consumer: "signed"}}})
-	want := Serves(ds)
+	want := Serves(ds, 0, 2)
 	out, err := yaml.Marshal(map[string]any{"distVersion": 1, "plugins": map[string]any{}, "modules": []any{}, "packages": []any{},
 		"pins": []any{}, "bindings": map[string]any{}, "acceptLicenses": []any{}, "serves": want})
 	if err != nil {
@@ -241,7 +242,7 @@ func TestBootReadsServesAsServesWritesIt(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	conv := func(sd boot.ServedDefinition) Served {
-		s := Served{Version: sd.Version, CompatibleFrom: sd.CompatibleFrom, Deprecated: sd.Deprecated, Suite: sd.Suite, Classes: map[string]Class{}}
+		s := Served{Version: sd.Version, CompatibleFrom: sd.CompatibleFrom, Deprecated: sd.Deprecated, Suite: sd.Suite, Remote: sd.Remote, Classes: map[string]Class{}}
 		for k, c := range sd.Classes {
 			s.Classes[k] = Class(c)
 		}
@@ -254,7 +255,7 @@ func TestBootReadsServesAsServesWritesIt(t *testing.T) {
 		return s
 	}
 	kernel := conv(d.Serves.Kernel)
-	got := ServesData{PluginAPI: d.Serves.PluginAPI, Kernel: KernelPart{Keys: kernel.Classes, Hooks: kernel.Hooks}, Definitions: map[string][]Served{}}
+	got := ServesData{PluginAPI: d.Serves.PluginAPI, RemoteProtocol: d.Serves.RemoteProtocol, Kernel: KernelPart{Keys: kernel.Classes, Hooks: kernel.Hooks}, Definitions: map[string][]Served{}}
 	for name, list := range d.Serves.Definitions {
 		for _, sd := range list {
 			got.Definitions[name] = append(got.Definitions[name], conv(sd))

@@ -98,13 +98,13 @@ type testDist struct {
 	plugins                                   map[string][2]string
 	modules, packages, bindings, site, accept string
 	definitions                               string // serves.definitions
-	pluginAPI                                 string
+	pluginAPI, protocol                       string // serves.pluginApi and serves.remoteProtocol
 	packageOf                                 func(id string) string
 }
 
 func newTestDist() *testDist {
 	return &testDist{plugins: map[string][2]string{}, modules: "[{path: " + testModule + ", licence: Apache-2.0}]", packages: "[]",
-		bindings: "{}", accept: "[]", definitions: "{}", pluginAPI: "0.1", packageOf: func(id string) string { return testModule + "/" + id }}
+		bindings: "{}", accept: "[]", definitions: "{}", pluginAPI: "0.1", protocol: "[]", packageOf: func(id string) string { return testModule + "/" + id }}
 }
 
 // add adds a plugin with its manifest, attested with no definition but those named.
@@ -135,7 +135,7 @@ func (d *testDist) text() []byte {
 	if d.site != "" {
 		fmt.Fprintf(&b, "site: %s\n", d.site)
 	}
-	fmt.Fprintf(&b, "serves: {pluginApi: %q, kernel: {keys: {}, hooks: {}}, definitions: %s}\n", d.pluginAPI, d.definitions)
+	fmt.Fprintf(&b, "serves: {pluginApi: %q, remoteProtocol: %s, kernel: {keys: {}, hooks: {}}, definitions: %s}\n", d.pluginAPI, d.protocol, d.definitions)
 	return []byte(b.String())
 }
 

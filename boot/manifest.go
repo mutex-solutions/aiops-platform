@@ -501,14 +501,8 @@ func (r *mreader) schema(n *yaml.Node) map[string]any {
 // never empty (ADR-048 decision 12).
 func (r *mreader) requires(n *yaml.Node, runtimes []string) ManifestRequires {
 	f := r.fields(n, "requires", []string{"pluginApi", "remoteProtocol", "definitions"}, "definitions")
-	q := ManifestRequires{PluginAPI: r.word(f["pluginApi"], "requires.pluginApi", func(s string) bool { return s == "" || okMajorMinor(s) })}
-	if pn := f["remoteProtocol"]; pn != nil {
-		q.RemoteProtocol = []int{}
-		for _, c := range r.list(pn, "requires.remoteProtocol") {
-			q.RemoteProtocol = append(q.RemoteProtocol, r.num(c, "requires.remoteProtocol entry"))
-		}
-		r.sorted(pn, "requires.remoteProtocol", len(q.RemoteProtocol), func(i int) bool { return q.RemoteProtocol[i-1] < q.RemoteProtocol[i] })
-	}
+	q := ManifestRequires{PluginAPI: r.word(f["pluginApi"], "requires.pluginApi", func(s string) bool { return s == "" || okMajorMinor(s) }),
+		RemoteProtocol: r.majors(f["remoteProtocol"], "requires.remoteProtocol")}
 	q.Definitions = r.definitions(f["definitions"])
 	if (q.PluginAPI != "") != slices.Contains(runtimes, "inproc") {
 		r.fail(n, "requires states pluginApi exactly when runtimes holds inproc")
@@ -517,6 +511,20 @@ func (r *mreader) requires(n *yaml.Node, runtimes []string) ManifestRequires {
 		r.fail(n, "requires states remoteProtocol exactly when runtimes holds remote, with at least one major")
 	}
 	return q
+}
+
+// majors reads a list of protocol majors, requires.remoteProtocol or
+// serves.remoteProtocol: non-negative, ascending, none twice; nil when n is absent.
+func (r *mreader) majors(n *yaml.Node, what string) []int {
+	if n == nil {
+		return nil
+	}
+	out := []int{}
+	for _, c := range r.list(n, what) {
+		out = append(out, r.num(c, what+" entry"))
+	}
+	r.sorted(n, what, len(out), func(i int) bool { return out[i-1] < out[i] })
+	return out
 }
 
 // definitions reads requires.definitions: its keys are data, definition names.
