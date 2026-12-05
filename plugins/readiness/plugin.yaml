@@ -34,5 +34,5 @@ requires:
   pluginApi: "0.4"
   definitions:
     composition: ["0.1"]
-    launch: ["0.2"]
+    launch: ["0.3"]
     reload: ["0.2"]

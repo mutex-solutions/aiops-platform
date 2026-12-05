@@ -31,5 +31,5 @@ durable: []
 requires:
   pluginApi: "0.4"
   definitions:
-    launch: ["0.2"]
+    launch: ["0.3"]
     operations: ["0.4"]

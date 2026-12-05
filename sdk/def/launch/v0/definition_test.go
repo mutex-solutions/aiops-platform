@@ -10,9 +10,10 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// definition.yaml and the Go declarations agree (ADR-060 decision 7): the six launch
+// definition.yaml and the Go declarations agree (ADR-060 decision 7): the eight launch
 // keys, one class each.
 func TestDefinitionFile(t *testing.T) {
 	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey,
-		launch.CmdlineKey, launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey}})
+		launch.CmdlineKey, launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey,
+		launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}})
 }

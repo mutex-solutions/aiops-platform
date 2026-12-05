@@ -154,6 +154,16 @@ func TestLaunchServices(t *testing.T) {
 	if env, ok := l.cmd.Env(EnvAgentsPaused); ok {
 		t.Fatalf("env %s = %q without the prefix", EnvAgentsPaused, env)
 	}
+	// The streams, the directory and the environment are those that RunOptions holds,
+	// none in this run, as in aiops; Booted is closed once boot has ended.
+	if l.cmd.Stdin() != nil || l.cmd.Stdout() != nil || l.cmd.Stderr() != nil || l.cmd.Dir() != "" || len(l.cmd.Environ()) != 0 {
+		t.Fatalf("cmdline holds streams, a directory or an environment that RunOptions does not")
+	}
+	select {
+	case <-l.ready.Booted():
+	default:
+		t.Fatal("Booted is not closed once the process runs")
+	}
 
 	// catalog
 	ids := []string{}
@@ -316,6 +326,10 @@ func TestLaunchServices(t *testing.T) {
 
 	if code := stopAndWait(t, f, done); code != ExitOK {
 		t.Fatalf("exit %d", code)
+	}
+	// Once the launcher is released, a composition it made is refused too.
+	if _, err := l.profile.Plan(ctx, c, c); !errors.Is(err, kernel.ErrInactive) {
+		t.Fatalf("plan after the release: %v, want ErrInactive", err)
 	}
 }
 

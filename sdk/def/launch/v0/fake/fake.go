@@ -49,6 +49,10 @@ type Launcher struct {
 	AdmitFn   func(context.Context, launch.Composition) (launch.Admission, error)
 	PlanFn    func(context.Context, launch.Composition, launch.Composition) (launch.Plan, error)
 	CommitFn  func(launch.Composition) error // a non-nil error refuses the commit, before the digest is checked
+	// HandshakeFn scripts RemoteHandshake.Entry, and RecheckFn SidecarsRecheck.Recheck
+	// (added at 0.3). A nil HandshakeFn makes no entry, and a nil RecheckFn does nothing.
+	HandshakeFn func(kept []byte) (launch.HandshakeEntry, error)
+	RecheckFn   func() error
 
 	mu     sync.Mutex
 	ready  bool
