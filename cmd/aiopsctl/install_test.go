@@ -183,7 +183,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core]\n", "bundles: [aiops-core, acme/echo-pack]\n", 1),
+	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo-pack]\n", 1),
 		"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
 		if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
 			t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)
