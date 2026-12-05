@@ -171,7 +171,7 @@ func (g *gate) remote(id string) bool {
 	return ok && err == nil
 }
 
-// checks returns the S2a failures of one enabled row whose plugin resolved, on each of
+// checks returns the failures of one enabled row whose plugin resolved, on each of
 // its subjects.
 func (g *gate) checks(r ComposedRow) []RowResult {
 	var out []RowResult
@@ -185,18 +185,22 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 		art = r.Plugin // a row of an installed plugin that no artifact bundle inserted (ADR-020 decision 12)
 	}
 	// A remote artifact is no plugin of the module table and takes no rebuild: it is the
-	// one subject of its rows (08-profiles-roadmap-adrs.md:393; ADR-063 decision 12).
-	var subs []*subject
+	// subject of its rows (08-profiles-roadmap-adrs.md:393; ADR-063 decision 12), and the
+	// code that runs it, the entry of the proxy plugin, is their second subject, for the
+	// module clause and the tie of check 5 and for check 10 (ADR-020 decision 32).
+	var subs, code []*subject
 	switch e, built := g.in.Mods[r.Plugin]; {
 	case built && e.Runs == "" || art != r.Plugin:
 		subs = append(subs, g.subject(r.Plugin, false))
+	case e.Runs != "":
+		code = append(code, g.subject(e.Runs, false))
 	case !g.remote(art):
 		f(CheckTrust, RuleModule, "row %q: plugin %s is not in the module table the binary runs: its module takes a rebuild", r.ID, r.Plugin)
 	}
 	if art != "" {
 		subs = append(subs, g.subject(art, true))
 	}
-	for _, s := range subs {
+	for _, s := range slices.Concat(subs, code) {
 		what := "plugin " + s.id
 		if s.art != nil {
 			what = "the installed artifact " + s.id
@@ -215,7 +219,7 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 		if rank(s.man.Stability) < rank(g.min) {
 			f(CheckStability, RuleStability, "row %q: %s is %s, below the profile's minStability %s", r.ID, what, s.man.Stability, g.min)
 		}
-		if s.art == nil && s.att == nil && art == r.Plugin {
+		if s.art == nil && s.att == nil && art == r.Plugin && s.id == r.Plugin {
 			continue // the install record of the plugin's artifact is its attestation (ADR-020 decision 10)
 		}
 		out = append(out, g.attested(r, s, what)...)

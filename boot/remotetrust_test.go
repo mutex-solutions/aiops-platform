@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -187,14 +185,12 @@ func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 			fx.dist.plugins[RemoteID] = p
 		}, tied, CheckAttestation, "plugin aiops/remote: the attestation names another subject"},
 	} {
-		expectfail.Run(t, "the gate judges a remote row on its artifact alone", func(t testing.TB) {
-			fx := newRemoteFix(remoteText("acme/echo"))
-			c.edit(fx)
-			got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
-			if len(got) != 1 || !strings.Contains(got[0], c.want) {
-				t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
-			}
-		})
+		fx := newRemoteFix(remoteText("acme/echo"))
+		c.edit(fx)
+		got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
+		if len(got) != 1 || !strings.Contains(got[0], c.want) {
+			t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
+		}
 	}
 	// A current manifest whose entries tie admits the row; render reads no tie.
 	fx := newRemoteFix(remoteText("acme/echo"))
