@@ -498,16 +498,15 @@ func refused(s *status.Status, trailer metadata.MD, framed bool) error {
 
 // overrun says whether s is the refusal of a message over limit by a size limit of the
 // transport, in a text of grpc-go v1.82.1, and returns its size: the send limit of the
-// kernel side, or the receive limit of either side, as encoded or once decompressed, where
-// a registered compressor reads one byte past the limit and names no size. A receive limit
-// refuses the message before any code reads it, and gRPC writes that status itself, so
-// sdk/remotehost cannot add the reason bound to it. A peer that sends the same text only
-// fails its own proxy, as a bound does. The texts are no API of grpc-go: the cases of
+// kernel side, or the receive limit of either side, as encoded or once decompressed by a
+// registered compressor, which reads one byte past the limit and names no size. A receive
+// limit refuses the message before any code reads it, and gRPC writes that status itself,
+// so sdk/remotehost cannot add the reason bound to it. A peer that sends the same text
+// only fails its own proxy, as a bound does. The texts are no API of grpc-go: the cases of
 // each, run at the version that the register pins, show a change at a bump.
 func overrun(s *status.Status, limit int) (size int, ok bool) {
 	var l int
-	for _, f := range []string{"grpc: received message larger than max (%d vs. %d)", "trying to send message larger than max (%d vs. %d)",
-		"grpc: message after decompression larger than max (%d vs. %d)"} {
+	for _, f := range []string{"grpc: received message larger than max (%d vs. %d)", "trying to send message larger than max (%d vs. %d)"} {
 		if n, err := fmt.Sscanf(s.Message(), f, &size, &l); n == 2 && err == nil {
 			return size, l == limit && s.Code() == codes.ResourceExhausted
 		}
