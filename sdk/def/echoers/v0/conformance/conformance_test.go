@@ -20,7 +20,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -94,12 +93,10 @@ func TestSuiteRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, err := deftest.Parse(string(src))
-	expectfail.Run(t, "definition.yaml states suite revision 4", func(t testing.TB) {
-		if err != nil || f.Suite != 5 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
-			t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 5 is 5 and 16",
-				f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
-		}
-	})
+	if err != nil || f.Suite != 5 || len(conformance.Obligations) != 5 || len(conformance.Guards) != 16 {
+		t.Errorf("definition.yaml states suite revision %d (%v) for %d obligations and %d guard cases; revision 5 is 5 and 16",
+			f.Suite, err, len(conformance.Obligations), len(conformance.Guards))
+	}
 }
 
 const stubEnv = "ECHOERS_CONFORMANCE_STUB"
@@ -151,20 +148,18 @@ func TestUnguardedDispatcherFailsTheGuardHalf(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestUnguardedDispatcherFailsTheGuardHalf$", "-test.count=1")
 	cmd.Env = append(os.Environ(), unguardedEnv+"=1")
 	out, err := cmd.CombinedOutput()
-	expectfail.Run(t, "the guard half passes guard-cancelled on a dispatcher with no breaker", func(t testing.TB) {
-		if err == nil {
-			t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
-		}
-		var got []string
-		for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-			got = append(got, m[1])
-		}
-		want := []string{"echoers/guard-lease", "echoers/guard-deadline", "echoers/guard-cap", "echoers/guard-breaker", "echoers/guard-fallback",
-			"echoers/guard-cancelled", "echoers/guard-waiter", "echoers/guard-row"}
-		if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], want[1:]) {
-			t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, want[1:], out)
-		}
-	})
+	if err == nil {
+		t.Fatalf("the guard half passed a dispatcher with no guard:\n%s", out)
+	}
+	var got []string
+	for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+		got = append(got, m[1])
+	}
+	want := []string{"echoers/guard-lease", "echoers/guard-deadline", "echoers/guard-cap", "echoers/guard-breaker", "echoers/guard-fallback",
+		"echoers/guard-cancelled", "echoers/guard-waiter", "echoers/guard-row"}
+	if !slices.Equal(got, want) || !slices.Equal(conformance.Guards[len(conformance.Guards)-7:], want[1:]) {
+		t.Fatalf("failure lines name %v, want %v, and the last seven cases of %v are not %v:\n%s", got, want, conformance.Guards, want[1:], out)
+	}
 }
 
 // unguarded provides echoers.Key with a registry per activation that calls
@@ -263,33 +258,31 @@ func TestAFlawedGuardFailsItsCase(t *testing.T) {
 		})
 		return
 	}
-	expectfail.Run(t, "the guard half passes a guard whose cancelled call ends a run of failures", func(t testing.TB) {
-		row := []string{"echoers/guard-cap", "echoers/guard-row"}
-		wants := map[string][]string{sound: nil, countsCancelled: {"echoers/guard-cancelled"}, neverCloses: {"echoers/guard-breaker"},
-			forgivesDeadline: {"echoers/guard-waiter"}, guardPerName: row, guardPerContext: row, capPerName: {"echoers/guard-cap"},
-			countsInFlight: {"echoers/guard-cancelled"}, deadlineIfNone: {"echoers/guard-deadline"},
-			keepsPlace: {"echoers/guard-breaker", "echoers/guard-row"}, countsWithheld: {"echoers/guard-cap"}, restCloses: {"echoers/guard-breaker"},
-			notInARow: {"echoers/guard-row"}, cancelledEnds: {"echoers/guard-cancelled"}}
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		for f, want := range wants {
-			wg.Go(func() {
-				cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
-				cmd.Env = append(os.Environ(), flawEnv+"="+f)
-				out, err := cmd.CombinedOutput()
-				var got []string
-				for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
-					got = append(got, m[1])
-				}
-				mu.Lock()
-				defer mu.Unlock()
-				if (err == nil) != (want == nil) || !slices.Equal(got, want) {
-					t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
-				}
-			})
-		}
-		wg.Wait()
-	})
+	row := []string{"echoers/guard-cap", "echoers/guard-row"}
+	wants := map[string][]string{sound: nil, countsCancelled: {"echoers/guard-cancelled"}, neverCloses: {"echoers/guard-breaker"},
+		forgivesDeadline: {"echoers/guard-waiter"}, guardPerName: row, guardPerContext: row, capPerName: {"echoers/guard-cap"},
+		countsInFlight: {"echoers/guard-cancelled"}, deadlineIfNone: {"echoers/guard-deadline"},
+		keepsPlace: {"echoers/guard-breaker", "echoers/guard-row"}, countsWithheld: {"echoers/guard-cap"}, restCloses: {"echoers/guard-breaker"},
+		notInARow: {"echoers/guard-row"}, cancelledEnds: {"echoers/guard-cancelled"}}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for f, want := range wants {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestAFlawedGuardFailsItsCase$", "-test.count=1")
+			cmd.Env = append(os.Environ(), flawEnv+"="+f)
+			out, err := cmd.CombinedOutput()
+			var got []string
+			for _, m := range failLine.FindAllStringSubmatch(string(out), -1) {
+				got = append(got, m[1])
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if (err == nil) != (want == nil) || !slices.Equal(got, want) {
+				t.Errorf("a guard that is %s: the suite ended with %v and its failure lines name %v, want %v:\n%s", f, err, got, want, out)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // flawed provides echoers.Key with a registry per activation that keeps every rule of

@@ -19,7 +19,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -120,95 +119,93 @@ func standIn(report string) *fstest.MapFile {
 // of the embedded binaries report the echoers suite and the echo scenario passing, as
 // those the release build embeds do (ADR-060 decision 46).
 func TestInstallAndEnableReachARunningProcess(t *testing.T) {
-	expectfail.Test(t, "the suite of echoers is at revision 4, and its stand-in reports revision 5", func(t *testing.T) {
-		bin := harness.Binary(t)
-		p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Install: func(home string) error {
-			return writeFiles(home, map[string]string{
-				"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
-					"    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
-					"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n" +
-					"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
-				// The cli profile of the home meets the required set of the test distribution,
-				// whose required keys toy.spine and toy.store no row of aiops-core provides.
-				"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
-				"bundles/toys/bundle.yaml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n" +
-					"    - {id: store, plugin: aiops-test/toy-provider}\n",
-			})
-		}})
-		if err != nil {
-			t.Fatal(err)
+	bin := harness.Binary(t)
+	p, err := harness.Start(t, bin, harness.Options{Profile: "dev", Context: t.Context(), Install: func(home string) error {
+		return writeFiles(home, map[string]string{
+			"profiles/dev/aiops.patch.yml": "- insert:\n    - {id: state, plugin: aiops-test/test-state, roles: [api]}\n" +
+				"    - {id: spine, plugin: aiops-test/toy-spine, roles: [api], config: {workers: 2}}\n" +
+				"    - {id: store, plugin: aiops-test/toy-provider, roles: [api]}\n" +
+				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n",
+			// The cli profile of the home meets the required set of the test distribution,
+			// whose required keys toy.spine and toy.store no row of aiops-core provides.
+			"profiles/cli/profile.yaml": "bundles: [aiops-core, aiops-cli, toys]\n",
+			"bundles/toys/bundle.yaml": "- insert:\n    - {id: spine, plugin: aiops-test/toy-spine, config: {workers: 2}}\n" +
+				"    - {id: store, plugin: aiops-test/toy-provider}\n",
+		})
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Stop(10 * time.Second); _ = os.RemoveAll(p.Home) })
+	// The phase running can come before a row that the first load leaves LOADING is
+	// ACTIVE, so the wait is for the row that install and enable submit through.
+	running := func(s harness.Snapshot) bool { return s.Running() && s.RowState("reload-socket") == "ACTIVE" }
+	if s, ok := p.Until(time.Minute, running); !ok {
+		t.Fatalf("aiops-test did not run the shipped dev with reload-socket ACTIVE: %+v\n%s", s.State.Rows, p.Output())
+	}
+	work := t.TempDir()
+	if err := writeFiles(work, echoPack); err != nil {
+		t.Fatal(err)
+	}
+	reg := ocitest.New(t, ocitest.Options{})
+	env := map[string]string{"PWD": work, "AIOPS_HOME": p.Home, "AIOPS_KEY_PASSWORD": "test"}
+	tools := standIns
+	var spec string
+	against, err := filepath.Abs(filepath.Join("..", "..", "test", "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"key", "generate", "author"}, {"trust", "add", "author.pub", "--ids", "acme/*"},
+		{"plugin", "pack", "--out", "out"}, {"plugin", "sign", "--key", "author.key", "--out", "out"},
+		{"plugin", "push", reg.Host + "/echo-pack", "--out", "out"}, {"plugin", "gate", "<spec>", "--against", against},
+		{"plugin", "install", "<spec>", "--profile", "dev"},
+		{"plugin", "enable", "echo-pack:hello", "--profile", "dev"}} {
+		if args[2] == "<spec>" {
+			args[2] = spec
 		}
-		t.Cleanup(func() { p.Stop(10 * time.Second); _ = os.RemoveAll(p.Home) })
-		// The phase running can come before a row that the first load leaves LOADING is
-		// ACTIVE, so the wait is for the row that install and enable submit through.
-		running := func(s harness.Snapshot) bool { return s.Running() && s.RowState("reload-socket") == "ACTIVE" }
-		if s, ok := p.Until(time.Minute, running); !ok {
-			t.Fatalf("aiops-test did not run the shipped dev with reload-socket ACTIVE: %+v\n%s", s.State.Rows, p.Output())
+		r := doTest(t, env, tools, args...)
+		if r.code != 0 {
+			t.Fatalf("%q: exit %d, stdout %q; stderr:\n%s\nthe process:\n%s", args, r.code, r.out, r.errOut, p.Output())
 		}
-		work := t.TempDir()
-		if err := writeFiles(work, echoPack); err != nil {
-			t.Fatal(err)
+		t.Logf("aiopsctl %s: stdout %q; stderr:\n%s", strings.Join(args, " "), r.out, r.errOut)
+		if args[1] == "push" {
+			spec = strings.TrimSpace(r.out)
 		}
-		reg := ocitest.New(t, ocitest.Options{})
-		env := map[string]string{"PWD": work, "AIOPS_HOME": p.Home, "AIOPS_KEY_PASSWORD": "test"}
-		tools := standIns
-		var spec string
-		against, err := filepath.Abs(filepath.Join("..", "..", "test", "dist", "distribution.yaml"))
-		if err != nil {
-			t.Fatal(err)
+		if (args[1] == "install" || args[1] == "enable") && (r.out != "" || !strings.Contains(r.errOut, "result passed, generation ")) {
+			t.Errorf("%q answered stdout %q, stderr %q; want the final result passed on stderr", args, r.out, r.errOut)
 		}
-		for _, args := range [][]string{{"key", "generate", "author"}, {"trust", "add", "author.pub", "--ids", "acme/*"},
-			{"plugin", "pack", "--out", "out"}, {"plugin", "sign", "--key", "author.key", "--out", "out"},
-			{"plugin", "push", reg.Host + "/echo-pack", "--out", "out"}, {"plugin", "gate", "<spec>", "--against", against},
-			{"plugin", "install", "<spec>", "--profile", "dev"},
-			{"plugin", "enable", "echo-pack:hello", "--profile", "dev"}} {
-			if args[2] == "<spec>" {
-				args[2] = spec
-			}
-			r := doTest(t, env, tools, args...)
-			if r.code != 0 {
-				t.Fatalf("%q: exit %d, stdout %q; stderr:\n%s\nthe process:\n%s", args, r.code, r.out, r.errOut, p.Output())
-			}
-			t.Logf("aiopsctl %s: stdout %q; stderr:\n%s", strings.Join(args, " "), r.out, r.errOut)
-			if args[1] == "push" {
-				spec = strings.TrimSpace(r.out)
-			}
-			if (args[1] == "install" || args[1] == "enable") && (r.out != "" || !strings.Contains(r.errOut, "result passed, generation ")) {
-				t.Errorf("%q answered stdout %q, stderr %q; want the final result passed on stderr", args, r.out, r.errOut)
-			}
-			if args[1] == "install" && !strings.Contains(r.errOut, "copied the shipped profile dev to profiles/dev/profile.yaml") {
-				t.Errorf("install into dev of a home with no profiles/dev/profile.yaml did not say that it copied the shipped one:\n%s", r.errOut)
-			}
+		if args[1] == "install" && !strings.Contains(r.errOut, "copied the shipped profile dev to profiles/dev/profile.yaml") {
+			t.Errorf("install into dev of a home with no profiles/dev/profile.yaml did not say that it copied the shipped one:\n%s", r.errOut)
 		}
-		_, digest, _ := strings.Cut(spec, "@")
-		dev, err := fs.ReadFile(dist.Shipped(), "profiles/dev/profile.yaml")
-		if err != nil {
-			t.Fatal(err)
+	}
+	_, digest, _ := strings.Cut(spec, "@")
+	dev, err := fs.ReadFile(dist.Shipped(), "profiles/dev/profile.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core]\n", "bundles: [aiops-core, acme/echo-pack]\n", 1),
+		"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
+		if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
+			t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)
 		}
-		for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core]\n", "bundles: [aiops-core, acme/echo-pack]\n", 1),
-			"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
-			if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
-				t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)
-			}
-		}
-		if b, err := os.ReadFile(filepath.Join(p.Home, "profiles", "dev", "plugins.lock")); err != nil || digest == "" ||
-			!strings.Contains(string(b), "{id: acme/echo-pack, digest: "+digest+", content: sha256:") {
-			t.Errorf("plugins.lock of dev: %q, %v; want acme/echo-pack at %s with its content", b, err, digest)
-		}
-		if s, ok := p.Until(30*time.Second, func(s harness.Snapshot) bool { return s.RowState("echo-pack:hello") == "ACTIVE" }); !ok {
-			t.Errorf("the row echo-pack:hello is not ACTIVE in the running process: %+v", s.State.Rows)
-		}
-		bad := t.TempDir()
-		files := map[string]string{"bundle.yaml": strings.Replace(echoPack["bundle.yaml"], "enabled: false", "enabled: false, required: true", 1),
-			"plugin.yaml": strings.Replace(echoPack["plugin.yaml"], "acme/echo-pack", "acme/bad-pack", 1)}
-		if err := writeFiles(bad, files); err != nil {
-			t.Fatal(err)
-		}
-		env["PWD"] = bad
-		if r := doTest(t, env, tools, "plugin", "pack", "--out", "out"); r.code != 1 || !strings.Contains(r.errOut, "check 8") {
-			t.Errorf("pack of a row that sets required: exit %d, stderr %q; want check 8", r.code, r.errOut)
-		}
-	})
+	}
+	if b, err := os.ReadFile(filepath.Join(p.Home, "profiles", "dev", "plugins.lock")); err != nil || digest == "" ||
+		!strings.Contains(string(b), "{id: acme/echo-pack, digest: "+digest+", content: sha256:") {
+		t.Errorf("plugins.lock of dev: %q, %v; want acme/echo-pack at %s with its content", b, err, digest)
+	}
+	if s, ok := p.Until(30*time.Second, func(s harness.Snapshot) bool { return s.RowState("echo-pack:hello") == "ACTIVE" }); !ok {
+		t.Errorf("the row echo-pack:hello is not ACTIVE in the running process: %+v", s.State.Rows)
+	}
+	bad := t.TempDir()
+	files := map[string]string{"bundle.yaml": strings.Replace(echoPack["bundle.yaml"], "enabled: false", "enabled: false, required: true", 1),
+		"plugin.yaml": strings.Replace(echoPack["plugin.yaml"], "acme/echo-pack", "acme/bad-pack", 1)}
+	if err := writeFiles(bad, files); err != nil {
+		t.Fatal(err)
+	}
+	env["PWD"] = bad
+	if r := doTest(t, env, tools, "plugin", "pack", "--out", "out"); r.code != 1 || !strings.Contains(r.errOut, "check 8") {
+		t.Errorf("pack of a row that sets required: exit %d, stderr %q; want check 8", r.code, r.errOut)
+	}
 }
 
 // doTest runs aiopsctl with the module table, the signed manifest and the shipped

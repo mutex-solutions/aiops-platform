@@ -17,8 +17,9 @@
 // activation that registered its names, through nodes of their own: a withheld call or
 // one cancelled in flight is no failure, a failed call gives back its place, a success
 // ends a run of failures, a trial that fails keeps the breaker open, and a caller's later
-// deadline does not lift the dispatcher's. No case reads a limit of the dispatcher: each
-// finds it by calling, and takes a breaker to open after more than one failure in a row.
+// deadline does not lift the dispatcher's. From suite revision 5 a cancelled call ends no
+// run of failures. No case reads a limit of the dispatcher: each finds it by calling, and
+// takes a breaker to open after more than one failure in a row.
 // The two-tenant cases arrive with the tenants definition under a raised suite revision
 // (ADR-060 decision 43).
 //
@@ -363,7 +364,7 @@ var guards = []check{
 	}},
 	{"echoers/guard-cancelled", func(e *env) {
 		held := &echoer{name: "held", entered: make(chan struct{})}
-		e.row("held", held, "a", &echoer{name: "a"})
+		e.row("held", held, "a", &echoer{name: "a", err: errEcho})
 		done, cancel := context.WithCancel(e.t.Context())
 		cancel()
 		for i := 0; i <= breakerBound; i++ {
@@ -376,8 +377,13 @@ var guards = []check{
 				e.fail("call %d that its caller cancelled in flight: Echo(held) = %q, %v; want the echoer's context.Canceled, which opens no breaker either", i+1, r, err)
 			}
 		}
-		if r, err := e.reg.Echo(e.t.Context(), "a", "hi"); r != "a:hi" || err != nil {
-			e.fail("after %d calls that their callers cancelled Echo(a) = %q, %v; want a:hi", 2*breakerBound+2, r, err)
+		for i := 0; ; i++ {
+			if r, err := e.reg.Echo(e.t.Context(), "a", "hi"); i > 0 && r == "hi" && err == nil {
+				break
+			} else if !errors.Is(err, errEcho) || i > breakerBound {
+				e.fail("call %d of a failing echoer, after %d calls that their callers cancelled and with one between each two: Echo(a) = %q, %v; want its error, and the fallback once the breaker opens: a cancelled call opens no breaker and ends no run of failures", i+1, 2*breakerBound+2, r, err)
+			}
+			_, _ = e.reg.Echo(done, "a", "hi")
 		}
 	}},
 	{"echoers/guard-waiter", func(e *env) {
@@ -683,14 +689,6 @@ func (x *echoer) Echo(ctx context.Context, msg string) (string, error) {
 }
 
 // heal makes a failing echoer answer.
-func (x *echoer) heal() {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	x.err = nil
-}
+func (x *echoer) heal() { x.mu.Lock(); defer x.mu.Unlock(); x.err = nil }
 
-func (x *echoer) calls() []string {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	return slices.Clone(x.heard)
-}
+func (x *echoer) calls() []string { x.mu.Lock(); defer x.mu.Unlock(); return slices.Clone(x.heard) }
