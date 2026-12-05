@@ -254,9 +254,9 @@ check:
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt
 	$(KC) lines sdk/kernel 8200
 	$(KC) testctor .
-	@# ADR-044 decisions 32 and 37: the seam of the kernel side of the remote protocol,
-	@# Over, is referenced by its own package and internal/remotesuite alone, tests
-	@# included; the proxy package adds its seam with its first code.
+	@# ADR-044 decisions 32 and 37: each seam of the remote protocol, Over of the kernel
+	@# side and Over of the proxy plugin plugins/remote (its note of 2026-12-05), is
+	@# referenced by its own package and internal/remotesuite alone, tests included.
 	$(KC) seam .
 	$(KC) coverage sdk/kernel/cover.out $(MOD)/sdk/kernel
 	@# ADR-054 decision 13: the import boundary U2 reads the upstream register, and from

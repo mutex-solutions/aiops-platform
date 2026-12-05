@@ -1790,6 +1790,8 @@ packages:
   - github.com/mutex-solutions/aiops-platform/sdk/kernel
   - github.com/mutex-solutions/aiops-platform/sdk/plugin
   - github.com/mutex-solutions/aiops-platform/sdk/remote
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0
   - github.com/mutex-solutions/aiops-platform/sdk/remote/handshake
   - github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside
   - github.com/mutex-solutions/aiops-platform/sdk/remote/v0

@@ -20,9 +20,18 @@
 //     that holds that one registration with the dispatcher, so that an Unregister, or an
 //     entry that a new activation does not take over, unwinds it alone. A dispatcher
 //     guards each activation that registers, so each registration has its own breaker.
-//   - No value that the proxy injects has a wire form of a callback or of a listen
-//     method before the contract of answer G2-Q7 lands, so a callback and a listener
-//     Register that the gate admits are answered unknown.
+//     The kernel lists no child in the ledger of its parent, so each registration is also
+//     a scope of the proxy fiber, labelled as the registration's own effect is, whose
+//     disposer disposes the child: the ledger of the proxy fiber holds the registration,
+//     as the obligations half of a suite has it of the fiber of a contribution. A call of
+//     a registration that is unwound answers kernel.ErrInactive.
+//   - A callback, and a listener Register, that the gate admits are served through the
+//     wire forms of answer G2-Q7 on the value of the key of the definition that it names,
+//     which the caller of New passes as a Callback (answer G2-QA): the key whose name is
+//     that of the definition, as the key probe is that of the definition probe. A listener
+//     is a child fiber, as a registration is, that needs that key and declares the hook at
+//     its stage. A definition with no Callback, a value with no wire form, and a method
+//     that the value does not have are answered unknown.
 //   - The generation of Activate is a label for logs, and the proxy hears no generation
 //     of the composition: it writes the activation id there.
 package proxy
@@ -39,6 +48,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -55,24 +65,39 @@ import (
 )
 
 // Adapter is one entry of the table of the generated adapters (answer G2-Q14): the
-// definition, as Register names it, the key of its registry, and Register, which
-// registers the kernel half of the adapter, made on call and effect, under name with the
-// registry that c injects.
+// definition, as Register names it, the key of its registry, Register, which registers
+// the kernel half of the adapter, made on call and effect, under name with the registry
+// that c injects, and Label, the label of the effect of that registration.
 type Adapter struct {
 	Definition string
 	Key        kernel.AnyKey
 	Register   func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error
+	Label      func(name string) string
+}
+
+// Callback is a definition marked callback that the values of the proxy may serve
+// (answers G2-QA and G2-Q7): its name, as a Callback and a listener Register name it
+// before the @; the Need and the Want of its key, which a uses entry takes; the hooks
+// marked remote that it owns, one HookUse per stage; and Of, which reads the value of the
+// key on the context of a fiber that needs it.
+type Callback struct {
+	Definition string
+	Need, Want kernel.Dep
+	Hooks      []kernel.HookUse
+	Of         func(c *kernel.Context) any
 }
 
 // Options is what the caller of New passes besides the manifest: the dial of the seam,
 // which takes the endpoint that sidecars gave and the files under the home (answers
 // G2-Q4 and G2-QC), the construction data of the kernel side (ADR-041 decision 16), the
-// table of the adapters and the release that Hello.diagnostics carries.
+// table of the adapters, the callbacks that the values may serve and the release that
+// Hello.diagnostics carries.
 type Options struct {
-	Dial     func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
-	Timings  kernelside.Timings
-	Adapters []Adapter
-	Release  string
+	Dial      func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
+	Timings   kernelside.Timings
+	Adapters  []Adapter
+	Callbacks []Callback
+	Release   string
 }
 
 // replica is the first part of each activation id: 16 bytes that the process draws once,
@@ -145,14 +170,26 @@ type session struct {
 	denied            atomic.Pointer[string] // the denial of the gate's verdict
 }
 
-// entry is one registration with a dispatcher: a child fiber, and the session and the
-// effect whose calls it carries, which a later activation takes over.
+// entry is one registration with a dispatcher: a child fiber, the context that holds
+// the registration in it and the scope that disposes it, and the session and the effect
+// whose calls it carries, which a later activation takes over.
 type entry struct {
 	r      *row
 	fiber  *kernel.Fiber
+	held   atomic.Pointer[kernel.Context]
+	scope  *kernel.EffectHandle
 	conn   *kernelside.Conn
 	effect uint64
 	epoch  uint64
+}
+
+// unwind ends the registration of e, its scope and its child fiber, within ctx.
+func (e *entry) unwind(ctx context.Context) {
+	if e.scope != nil {
+		e.scope.RequestWithdraw()
+	}
+	e.fiber.Dispose(ctx)
+	e.fiber.Await(ctx)
 }
 
 func (r *row) apply(c *kernel.Context) error {
@@ -296,13 +333,45 @@ func (r *row) peer(s *session) kernelside.Peer {
 		},
 		Register:   func(_ context.Context, reg *remotev0.Register) error { return r.register(s, reg) },
 		Unregister: func(_ context.Context, effect uint64) error { return r.unregister(s, effect) },
-		Callback: func(_ context.Context, cb *remotev0.Callback) ([]byte, error) {
+		Callback: func(ctx context.Context, cb *remotev0.Callback) ([]byte, error) {
 			if err := r.gate.Callback(cb.Definition); err != nil {
 				return nil, gateStatus(err)
 			}
-			return nil, unknown("no value that the proxy injects has a wire form of a callback of " + cb.Definition)
+			k, ok := r.callback(cb.Definition)
+			srv, _ := of(r.c, k).(remote.CallbackServer)
+			if !ok || srv == nil {
+				return nil, unknown("no value that the proxy injects has a wire form of a callback of " + cb.Definition)
+			}
+			out, err := srv.ServeCallback(ctx, cb.Method, cb.Payload, cb.Handle)
+			if errors.Is(err, errors.ErrUnsupported) {
+				return nil, unknown(cb.Definition + " has no callback " + strconv.Quote(cb.Method))
+			}
+			return out, err
 		},
 	}
+}
+
+// callback is the Callback of the definition that a frame names as name@major.minor.
+func (r *row) callback(definition string) (Callback, bool) {
+	name, _, _ := strings.Cut(definition, "@")
+	i := slices.IndexFunc(r.o.Callbacks, func(k Callback) bool { return k.Definition == name })
+	if i < 0 {
+		return Callback{}, false
+	}
+	return r.o.Callbacks[i], true
+}
+
+// of is the value of the key of k on c, or nil where c does not read it.
+func of(c *kernel.Context, k Callback) (v any) {
+	defer func() {
+		if recover() != nil {
+			v = nil
+		}
+	}()
+	if k.Of == nil {
+		return nil
+	}
+	return k.Of(c)
 }
 
 // gateStatus is the refusal of a denial of the gate's handshake entry, gate-check-9 where
@@ -331,49 +400,85 @@ func (r *row) register(s *session, reg *remotev0.Register) error {
 	if err := r.gate.Register(reg.Definition, l.GetHook(), l.GetStage()); err != nil {
 		return gateStatus(err)
 	}
-	if l != nil {
-		return unknown("no value that the proxy injects has a wire form of the listen method of " + l.Hook)
+	e := &entry{r: r, conn: s.conn, effect: reg.EffectId, epoch: s.id.Epoch}
+	name, label, p, err := r.holder(reg, e)
+	if err != nil {
+		return err
 	}
-	i := slices.IndexFunc(r.o.Adapters, func(a Adapter) bool { return a.Definition == reg.Definition })
-	if i < 0 {
-		return unknown("the proxy holds no kernel half of " + reg.Definition)
-	}
-	name, key := reg.GetContribution().GetName(), reg.Definition+" "+reg.GetContribution().GetName()
+	apply := p.Apply
+	p.Apply = func(c *kernel.Context, cfg any) error { e.held.Store(c); return apply(c, cfg) }
+	key := reg.Definition + " " + name
 	r.mu.Lock()
-	e := r.entries[key]
-	taken := e != nil && e.epoch != s.id.Epoch
+	held := r.entries[key]
+	taken := held != nil && held.epoch != s.id.Epoch
 	if taken {
-		e.conn, e.effect, e.epoch = s.conn, reg.EffectId, s.id.Epoch
+		held.conn, held.effect, held.epoch = s.conn, reg.EffectId, s.id.Epoch
 	}
 	r.mu.Unlock()
 	switch {
 	case taken:
 		return nil
-	case e != nil:
+	case held != nil:
 		return fmt.Errorf("%s: this activation holds a registration of the name %q already", reg.Definition, name)
 	}
-	e = &entry{r: r, conn: s.conn, effect: reg.EffectId, epoch: s.id.Epoch}
-	f, err := r.mount(r.o.Adapters[i], name, e, reg.EffectId)
-	if err != nil {
+	if e.fiber, err = r.mount(p, reg.Definition, name); err != nil {
+		return err
+	}
+	// The setup of the scope runs on the transition lane of the proxy fiber, after its
+	// Apply when the Register comes during Activate, so it is not awaited here.
+	f := e.fiber
+	if e.scope, err = r.c.RequestEffectScope(label, func(sc *kernel.EffectScope) error {
+		return sc.Defer(label, func(ctx context.Context) error { f.Dispose(ctx); return f.Await(ctx) })
+	}); err != nil {
+		f.Dispose(context.Background())
 		return err
 	}
 	r.mu.Lock()
-	e.fiber, r.entries[key] = f, e
+	r.entries[key] = e
 	r.mu.Unlock()
 	return nil
 }
 
-// mount registers e under name, with the effect id of its Register, as a child fiber,
-// and waits for it, within half of
-// Timings.Pong, since the reader of the session waits (kernelside.Peer).
-func (r *row) mount(a Adapter, name string, e *entry, effect uint64) (f *kernel.Fiber, err error) {
+// holder returns the name of what reg registers, a contribution's name or a listener's
+// hook@stage, the label of its effect, and the plugin of the child fiber that holds it for
+// e: the kernel half of the adapter of its definition, registered with the dispatcher, or
+// a listener through the wire form of the listen method of the key that owns the hook
+// (answers G2-Q14 and G2-Q7).
+func (r *row) holder(reg *remotev0.Register, e *entry) (string, string, kernel.Plugin, error) {
+	if l := reg.GetListener(); l != nil {
+		k, ok := r.callback(reg.Definition)
+		i := slices.IndexFunc(k.Hooks, func(u kernel.HookUse) bool { return u.Hook() == l.Hook && u.Stage() == l.Stage })
+		if !ok || i < 0 {
+			return "", "", kernel.Plugin{}, unknown("the proxy holds no hook " + l.Hook + " at the stage " + l.Stage + " of " + reg.Definition)
+		}
+		return l.Hook + "@" + l.Stage, k.Definition + ":" + l.Hook + "/" + l.Stage, kernel.Plugin{Inject: []kernel.Dep{k.Need}, Hooks: k.Hooks[i : i+1], Apply: func(c *kernel.Context, _ any) error {
+			srv, _ := of(c, k).(remote.ListenServer)
+			if srv == nil {
+				return unknown("no value that the proxy injects has a wire form of the listen method of " + l.Hook)
+			}
+			return srv.ServeListen(c, l.Hook, l.Stage, func(ctx context.Context, method string, in, out any) error { return e.Invoke(ctx, 0, method, in, out) })
+		}}, nil
+	}
+	i := slices.IndexFunc(r.o.Adapters, func(a Adapter) bool { return a.Definition == reg.Definition })
+	if i < 0 {
+		return "", "", kernel.Plugin{}, unknown("the proxy holds no kernel half of " + reg.Definition)
+	}
+	a, name := r.o.Adapters[i], reg.GetContribution().GetName()
+	return name, a.Label(name), kernel.Plugin{Inject: []kernel.Dep{kernel.NeedKey(a.Key)},
+		Apply: func(c *kernel.Context, _ any) error { return a.Register(c, name, e, reg.EffectId) }}, nil
+}
+
+// mount mounts p, which holds the registration name of definition, as a child fiber, and
+// waits for it, within half of Timings.Pong, since the reader of the session waits
+// (kernelside.Peer).
+func (r *row) mount(p kernel.Plugin, definition, name string) (f *kernel.Fiber, err error) {
 	defer func() {
 		if recover() != nil { // a mount on an activation that has ended
 			f, err = nil, kernel.ErrInactiveEffect
 		}
 	}()
-	f = r.c.Plugin(kernel.Plugin{ID: r.m.ID + " " + a.Definition + " " + strconv.Quote(name), Inject: []kernel.Dep{kernel.NeedKey(a.Key)},
-		Apply: func(c *kernel.Context, _ any) error { return a.Register(c, name, e, effect) }}, nil)
+	p.ID = r.m.ID + " " + definition + " " + strconv.Quote(name)
+	f = r.c.Plugin(p, nil)
 	ctx, cancel := context.WithTimeout(r.c.Std(), r.t.Pong/2)
 	defer cancel()
 	err = f.Await(ctx)
@@ -390,19 +495,18 @@ func (r *row) mount(a Adapter, name string, e *entry, effect uint64) (f *kernel.
 // unregister unwinds the entry of the effect of s.
 func (r *row) unregister(s *session, effect uint64) error {
 	r.mu.Lock()
-	var f *kernel.Fiber
+	var gone *entry
 	for k, e := range r.entries {
 		if e.conn == s.conn && e.effect == effect {
-			f = e.fiber
+			gone = e
 			delete(r.entries, k)
 		}
 	}
 	r.mu.Unlock()
-	if f != nil {
+	if gone != nil {
 		ctx, cancel := context.WithTimeout(r.c.Std(), r.t.Pong/2)
 		defer cancel()
-		f.Dispose(ctx)
-		f.Await(ctx)
+		gone.unwind(ctx)
 	}
 	return nil
 }
@@ -411,17 +515,19 @@ func (r *row) unregister(s *session, effect uint64) error {
 // register again by Activated (ADR-041 decision 18).
 func (r *row) handover(s *session) {
 	r.mu.Lock()
-	var stale []*kernel.Fiber
+	var stale []*entry
 	for k, e := range r.entries {
 		if e.epoch != s.id.Epoch {
-			stale = append(stale, e.fiber)
+			stale = append(stale, e)
 			delete(r.entries, k)
 		}
 	}
 	r.cur = s
 	r.mu.Unlock()
-	for _, f := range stale {
-		f.Dispose(context.Background())
+	ended, cancel := context.WithCancel(context.Background())
+	cancel() // the unwind is requested and not awaited
+	for _, e := range stale {
+		e.unwind(ended)
 	}
 }
 
@@ -430,6 +536,9 @@ func (r *row) handover(s *session) {
 // that the proxy cancels at its unload (decision 17).
 func (e *entry) Invoke(ctx context.Context, _ uint64, method string, in, out any) error {
 	r := e.r
+	if c := e.held.Load(); c == nil || !live(c) {
+		return kernel.ErrInactive
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	r.mu.Lock()
 	conn, effect, n := e.conn, e.effect, r.call
@@ -442,6 +551,15 @@ func (e *entry) Invoke(ctx context.Context, _ uint64, method string, in, out any
 		cancel()
 	}()
 	return conn.Invoke(ctx, effect, method, in, out)
+}
+
+// live says whether the activation of c has not ended.
+func live(c *kernel.Context) bool {
+	leave, ok := c.Enter()
+	if ok {
+		leave()
+	}
+	return ok
 }
 
 func (r *row) cancelCalls() {

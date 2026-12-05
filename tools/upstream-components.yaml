@@ -127,6 +127,7 @@ entries:
       - {dir: internal/plugingen, decision: ADR-060 decision 41}
       - {dir: internal/vet, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the import analyzer and plugin vet that tools/kernelcheck and aiopsctl share (decision 23) read the register"}
       - {dir: plugins/operations, decision: ADR-060 decision 41}
+      - {dir: plugins/remote, decision: "ADR-044 decision 39; answer G2-Q15 of the owner answers of 2026-12-05 on group 2 (ADR-041 decision 35): Proxy decodes the kept plugin.yaml into the manifest of FromManifest"}
       - {dir: internal/builder, decision: "ADR-060 decision 41: the builder reads the site's dist.yaml and writes the signed distribution manifest"}
       - {dir: internal/packsuite, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the suite binaries that aiopsctl embeds (decision 46) read the rows of a pack's bundle.yaml"}
       - {dir: cmd/aiopsctl, tests: true, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the test files of cmd/aiopsctl, never its other files"}

@@ -21,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -177,20 +176,18 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 // uses the key probe and listens on its hooks builds a value there, and none with the
 // factory of the release, which serves no callback.
 func TestTheProxyOfTheTestDistributionServesProbe(t *testing.T) {
-	expectfail.Run(t, "the factory of plugins/remote is a stand-in that builds no value", func(t testing.TB) {
-		d, err := Distribution()
-		if err != nil || d.Registry.Remote == nil {
-			t.Fatalf("the test distribution has no factory of remote values: %v", err)
-		}
-		kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\n" +
-			"uses:\n  - {key: probe, major: 0, as: need}\nhooks:\n  - {hook: probe/seen, stage: late}\n  - {hook: probe/signed, stage: default}\n")
-		if v, err := d.Registry.Remote(kept); err != nil || v.ID != "acme/probe" {
-			t.Errorf("the value of a manifest that uses probe: %s, %v", v.ID, err)
-		}
-		if _, err := dist.Remote()(kept); err == nil {
-			t.Error("the factory of the release built a value of a manifest that uses probe")
-		}
-	})
+	d, err := Distribution()
+	if err != nil || d.Registry.Remote == nil {
+		t.Fatalf("the test distribution has no factory of remote values: %v", err)
+	}
+	kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\n" +
+		"uses:\n  - {key: probe, major: 0, as: need}\nhooks:\n  - {hook: probe/seen, stage: late}\n  - {hook: probe/signed, stage: default}\n")
+	if v, err := d.Registry.Remote(kept); err != nil || v.ID != "acme/probe" {
+		t.Errorf("the value of a manifest that uses probe: %s, %v", v.ID, err)
+	}
+	if _, err := dist.Remote()(kept); err == nil {
+		t.Error("the factory of the release built a value of a manifest that uses probe")
+	}
 }
 
 // The test distribution ships its own bundles and profiles over the release's, aiops-core

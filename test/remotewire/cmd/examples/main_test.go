@@ -12,7 +12,6 @@ import (
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	stampersconformance "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
 
@@ -35,28 +34,26 @@ func home(t *testing.T, which string) (*proxytest.Home, string, []byte) {
 // names its id and which sidecars-static admits on the line of the instance (ADR-047
 // decision 64), where the suite mounts the recording fake of the registry under it.
 func TestTheObligationsOfEachToyRegistryOnTheProxyFiber(t *testing.T) {
-	expectfail.Test(t, "the factory of plugins/remote is a stand-in, so no proxy fiber runs a suite", func(t *testing.T) {
-		for _, which := range []string{"echoer", "stamper"} {
-			t.Run(which, func(t *testing.T) {
-				h, _, m := home(t, which)
-				mount := func(t *testing.T) (*kernel.Fiber, *kernel.Root) {
-					k := h.Kernel(t)
-					return k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), map[string]any{"name": "remote"}), k.Root
-				}
-				if which == "echoer" {
-					echoersconformance.Run(t, func(t *testing.T) (echoersconformance.Subject, *kernel.Root) {
-						f, root := mount(t)
-						return echoersconformance.Contribution(f), root
-					})
-					return
-				}
-				stampersconformance.Run(t, func(t *testing.T) (stampersconformance.Subject, *kernel.Root) {
+	for _, which := range []string{"echoer", "stamper"} {
+		t.Run(which, func(t *testing.T) {
+			h, _, m := home(t, which)
+			mount := func(t *testing.T) (*kernel.Fiber, *kernel.Root) {
+				k := h.Kernel(t)
+				return k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), map[string]any{"name": "remote"}), k.Root
+			}
+			if which == "echoer" {
+				echoersconformance.Run(t, func(t *testing.T) (echoersconformance.Subject, *kernel.Root) {
 					f, root := mount(t)
-					return stampersconformance.Contribution(f), root
+					return echoersconformance.Contribution(f), root
 				})
+				return
+			}
+			stampersconformance.Run(t, func(t *testing.T) (stampersconformance.Subject, *kernel.Root) {
+				f, root := mount(t)
+				return stampersconformance.Contribution(f), root
 			})
-		}
-	})
+		})
+	}
 }
 
 // A process at the endpoint of an instance with another identity is refused by the dial
@@ -64,21 +61,19 @@ func TestTheObligationsOfEachToyRegistryOnTheProxyFiber(t *testing.T) {
 // 21): with the pin of the id replaced by another certificate, the proxy fails with the
 // reason of row 4 of ADR-061 decision 52, which names the two fingerprints.
 func TestTheProxyRefusesAnInstanceOfAnotherIdentity(t *testing.T) {
-	expectfail.Test(t, "the factory of plugins/remote is a stand-in, so no proxy value dials", func(t *testing.T) {
-		h, id, m := home(t, "echoer")
-		other, err := os.ReadFile(filepath.Join(h.Dir, "remote", "kernel", "cert.pem"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(h.Dir, "remote", "pins", filepath.FromSlash(id), "cert.pem"), other, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		_, ep := echoersfake.New()
-		k := h.Kernel(t, ep)
-		f := k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), nil)
-		k.Want(f, kernel.Failed)
-		if said := k.Snapshot(f).Error; !strings.Contains(said, "is not the pinned instance: expected ") || !strings.Contains(said, ", saw ") {
-			t.Errorf("the reason of the row: %s; want the refusal of another certificate with both fingerprints", said)
-		}
-	})
+	h, id, m := home(t, "echoer")
+	other, err := os.ReadFile(filepath.Join(h.Dir, "remote", "kernel", "cert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.Dir, "remote", "pins", filepath.FromSlash(id), "cert.pem"), other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, ep := echoersfake.New()
+	k := h.Kernel(t, ep)
+	f := k.Root.Plugin(proxytest.Value(t, m, proxytest.Short), nil)
+	k.Want(f, kernel.Failed)
+	if said := k.Snapshot(f).Error; !strings.Contains(said, "is not the pinned instance: expected ") || !strings.Contains(said, ", saw ") {
+		t.Errorf("the reason of the row: %s; want the refusal of another certificate with both fingerprints", said)
+	}
 }

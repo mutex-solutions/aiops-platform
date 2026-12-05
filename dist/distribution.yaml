@@ -1050,14 +1050,18 @@ packages:
   - github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0
   - github.com/mutex-solutions/aiops-platform/sdk/kernel
   - github.com/mutex-solutions/aiops-platform/sdk/plugin
   - github.com/mutex-solutions/aiops-platform/sdk/remote
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0
   - github.com/mutex-solutions/aiops-platform/sdk/remote/handshake
   - github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside
   - github.com/mutex-solutions/aiops-platform/sdk/remote/v0
@@ -1749,6 +1753,14 @@ serves:
           configRefsDryRun:
             provider: bound
             consumer: open
+    echoers:
+      - version: "0.2"
+        suite: 5
+        remote: contrib
+        classes:
+          echoers:
+            provider: open
+            consumer: open
     launch:
       - version: "0.3"
         compatibleFrom: "0.1"
@@ -1834,5 +1846,13 @@ serves:
         remote: "no"
         classes:
           sidecars:
+            provider: open
+            consumer: open
+    stampers:
+      - version: "0.2"
+        suite: 5
+        remote: contrib
+        classes:
+          stampers:
             provider: open
             consumer: open

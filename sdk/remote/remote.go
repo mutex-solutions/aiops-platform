@@ -363,3 +363,26 @@ type Registration struct {
 	Spec        []byte // and its spec, as the definition's proto has it
 	Hook, Stage string // a listener, where Hook is set: its hook and its stage
 }
+
+// CallbackServer and ListenServer are the wire forms through which the proxy serves a
+// callback, and a listener on a hook marked remote, of a definition whose kernel side no
+// release module holds (the owner answers of 2026-12-05 on group 2, answer G2-Q7, under
+// ADR-041 decision 35). Their types are those of the standard library and sdk/kernel, so a
+// provider implements them with no import of this module. The proxy asserts them on the
+// value of the key that it injects, after the checks of decision 13, and answers unknown
+// where that value has none. At S2b only test code implements them.
+
+// CallbackServer is the value of a key marked callback that answers a Callback: the
+// payload of its Result for its method, payload and handle. An error that matches
+// errors.ErrUnsupported names a method that the definition does not have: unknown.
+type CallbackServer interface {
+	ServeCallback(ctx context.Context, method string, payload, handle []byte) ([]byte, error)
+}
+
+// ListenServer is the value of the key that owns a hook marked remote: for a listener
+// Register it puts on the chain of hook at stage, as an effect of c's fiber, a listener
+// that calls the plugin through call with the full name of a call of the definition's
+// service, its request and its reply (decision 14).
+type ListenServer interface {
+	ServeListen(c *kernel.Context, hook, stage string, call func(ctx context.Context, method string, in, out any) error) error
+}

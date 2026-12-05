@@ -68,7 +68,7 @@ var short = kernelside.Timings{Handshake: 800 * time.Millisecond, UpdateConfig: 
 	LastWait: 100 * time.Millisecond, Held: 400 * time.Millisecond, LossWindow: time.Minute}
 
 // adapters is the table of the tests: echoers, through its generated kernel half.
-var adapters = []proxy.Adapter{{Definition: remoteechoers.Definition, Key: echoers.Key,
+var adapters = []proxy.Adapter{{Definition: remoteechoers.Definition, Key: echoers.Key, Label: echoers.Label,
 	Register: func(c *kernel.Context, name string, call remote.Invoker, effect uint64) error {
 		return echoers.Key.Of(c).Register(c, name, remoteechoers.NewEchoer(call, effect))
 	}}}
