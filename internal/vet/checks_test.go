@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -29,7 +31,7 @@ func mainImp(paths ...string) string {
 
 func noList(string, string) ([]string, error) { return nil, nil }
 
-func write(t *testing.T, dir, name, content string) {
+func write(t testing.TB, dir, name, content string) {
 	t.Helper()
 	put(t, dir, map[string]string{name: content})
 }
@@ -57,6 +59,11 @@ func dirs(d ...string) []ImportDir {
 }
 
 func TestImports(t *testing.T) {
+	marks := expectfail.Set{
+		"proxy imports the module sdk/remote":     "U2 refuses the module sdk/remote to every plugin, the proxy plugin among them",
+		"proxy plugin.go imports the kernel side": "U2 refuses the module sdk/remote to every plugin, the proxy plugin among them",
+		"proxy test imports v0 and handshake":     "U2 refuses the module sdk/remote to every plugin, the proxy plugin among them",
+	}
 	for _, tc := range []struct {
 		name, file, src string
 		want            string // substring of the report; empty means pass
@@ -169,6 +176,18 @@ func TestImports(t *testing.T) {
 		{"internal test remotehost", "internal/serve/a_test.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"plugin remotehost", "plugins/a/plugin.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
 		{"plugin remote", "plugins/a/internal/x/x.go", imp(mp + "/sdk/remote/v0"), "a plugin imports"},
+		// The proxy plugin, plugins/remote with its internal package, imports the module
+		// sdk/remote: the root package, v0, handshake, kernelside and the generated adapters
+		// sdk/remote/def/<name>/v<N>, tests included. It never imports sdk/remotehost, and no
+		// other plugin imports either module (ADR-054 decision 57; ADR-063 decisions 9 and 11).
+		{"proxy imports the module sdk/remote", "plugins/remote/internal/proxy/a.go",
+			imp(mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake", mp+"/sdk/remote/kernelside", mp+"/sdk/remote/def/echoers/v0"), ""},
+		{"proxy plugin.go imports the kernel side", "plugins/remote/plugin.go", imp(mp+"/sdk/remote/kernelside", mp+"/sdk/remote/def/stampers/v0"), ""},
+		{"proxy test imports v0 and handshake", "plugins/remote/internal/proxy/a_test.go", imp(mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake"), ""},
+		{"proxy imports remotehost", "plugins/remote/internal/proxy/a.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
+		{"proxy test imports remotehost", "plugins/remote/internal/proxy/a_test.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
+		{"proxy imports another package of sdk/remote", "plugins/remote/internal/proxy/a.go", imp(mp + "/sdk/remote/internal/x"), "a plugin imports"},
+		{"another plugin named remote-x imports sdk/remote", "plugins/remote-x/plugin.go", imp(mp + "/sdk/remote"), "a plugin imports"},
 		{"example remotehost", "examples/a/plugin.go", imp(mp + "/sdk/remotehost"), "an example imports"},
 		{"example test remote", "examples/a/plugin_test.go", imp(mp + "/sdk/remote"), "an example imports"},
 		{"boot remote", "boot/a.go", imp(mp + "/sdk/remote"), "boot imports"},
@@ -230,18 +249,20 @@ func TestImports(t *testing.T) {
 		{"the .claude of the root", ".claude/worktrees/w/internal/x/x.go", imp(mp + "/sdk/remote"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := t.TempDir()
-			write(t, d, tc.file, tc.src)
-			err := Imports(d, testRegister, noList)
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatal(err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("want %q, got %v", tc.want, err)
-			}
-			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-				t.Errorf("report lacks file:line: %v", err)
-			}
+			marks.Run(t, tc.name, func(t testing.TB) {
+				d := t.TempDir()
+				write(t, d, tc.file, tc.src)
+				err := Imports(d, testRegister, noList)
+				switch {
+				case tc.want == "" && err != nil:
+					t.Fatal(err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+					t.Errorf("report lacks file:line: %v", err)
+				}
+			})
 		})
 	}
 }
