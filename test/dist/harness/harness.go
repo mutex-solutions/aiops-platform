@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -80,6 +81,13 @@ func Binary(t testing.TB) string {
 		t.Fatal(buildErr)
 	}
 	return buildBin
+}
+
+// Remote installs the remote test plugin of test/remotewire/cmd/<name> into home for
+// profile and starts its instance as the test's own process (ADR-063 decision 31, its
+// note of 2026-12-05). The stand-in installs nothing.
+func Remote(tb testing.TB, home, profile, name string, bundle []byte, definitions string) error {
+	return errors.New("harness: the install of a remote test plugin is not built")
 }
 
 // Cleanup removes the built binary.
