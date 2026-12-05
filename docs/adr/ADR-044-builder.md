@@ -1318,6 +1318,33 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       the site compiled into its server. A dial that such code makes for itself is held
       by plugin vet and its dial rule, from the step that builds the rule (`07:1405`;
       ADR-062 decision 14), not by this part.
+
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answers G2-Q4,
+    G2-QA, G2-QC and G2-Q7; the addition of that date on group 2 under ADR-041 decision
+    35 records them):
+    - **The seam.** Its two functions are `kernelside.Over(cc, t Timings) *Conn`, which
+      the addition of 2026-11-30 under ADR-041 decision 35 names, and `Over` of the
+      package `plugins/remote`: `func Over(manifest []byte, dial func(ctx
+      context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn,
+      error)) (kernel.Plugin, error)`, with one more parameter, by answer G2-QA, that
+      carries the callback keys and the remote hooks that its values may serve. `Proxy`
+      is `Over` with a dial that calls `kernelside.Dial`, and the runner passes a dial
+      that ignores the endpoint and the files and serves its Unix connection through
+      `kernelside.Over`. The code of the proxy is in `plugins/remote/internal/proxy` and
+      is reached only through `Over`.
+    - **"To choose a connection"** is read as to choose its form: TLS or Unix,
+      authenticated or not (answer G2-QC). The proxy reads the endpoint from `sidecars`
+      and the home, under which `remote/` holds the files of the dial, from `cmdline`
+      (answer G2-Q5), and both reach only the TLS dial, or the dial that the caller of
+      `Over` passes. Neither package holds a dial that works without the identities, as
+      the rule has it.
+    - **The callback definition of S2b.** In a server of the test release the provider
+      of the key of the test definition in `test/dist` gives a value that implements the
+      wire method of the root package of `sdk/remote`, through which the proxy answers
+      its callbacks (answer G2-Q7). The runner passes `Over` the keys and the hooks of
+      each definition that the build serves marked `callback`: the generated test file
+      of the binary hands them to `internal/remotesuite`, and it still references
+      neither function of the seam (answer G2-QA).
 33. **How the binary is run, and who starts the plugin's process.** In ADR-063
     decisions 9, 16, 17, 23, 42, 54 and 57, "the check runner" is `aiopsctl` running
     `plugin check`. Since the suites run in a test binary (decision 31), it is two
@@ -1831,6 +1858,26 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       That function is one of the two of the seam of decision 32 and is under its
       rule: the generated test file does not reference it. The binary reaches the
       proxy through no constructor made for tests.
+
+    Note of 2026-12-05 (the owner answers of 2026-12-05 on group 2, answers G2-Q4,
+    G2-Q12, G2-Q14 and G2-Q15; the addition of that date on group 2 under ADR-041
+    decision 35 records them):
+    - The second exported function of the bullet above is `Over` (decision 32, its note
+      of this date).
+    - `plugins/remote/plugin.go` exports one more function, which takes a `Timings` and,
+      by answer G2-QA, the callback keys and the remote hooks, and returns a factory.
+      `Proxy` is that function with the zero `Timings` (answer G2-Q12). It takes no
+      connection, so it is no function of the seam. `test/dist/dist.go`, which is
+      written by hand and composes the table of the test distribution already, sets
+      `Registry.Remote` to the factory that it returns, with the shorter timings of
+      ADR-041 decision 16 and the key and the hooks of the test definition. The
+      generators still read `Proxy` alone as the factory of a table, so the builder
+      gains no rule, and the check binary keeps `Proxy` and the seam.
+    - `Proxy` decodes the kept `plugin.yaml` into `plugin.Manifest` with
+      `go.yaml.in/yaml/v3` (answer G2-Q15). It hands the kernel half of each generated
+      adapter to its dispatcher through a table written by hand in `plugins/remote`,
+      with one entry per adapter under `sdk/remote/def` and a test that fails on a
+      directory with no entry (answer G2-Q14). `dist.Module` gains no field.
 
 ### Consequences of the S2b part
 
