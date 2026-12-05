@@ -86,8 +86,7 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 
 // checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
 var checkFails = expectfail.Set{
-	"plugins/remote":          "the proxy plugin is a stand-in with no bundle of its own until its T3 of answer G2-Q13",
-	"plugins/sidecars-static": "the row of sidecars-static is a stand-in that fails the suite of sidecars",
+	"plugins/remote": "the proxy plugin is a stand-in with no bundle of its own until its T3 of answer G2-Q13",
 }
 
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
@@ -208,8 +207,7 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 
 // bootFails marks the plugins whose T3 boot fails on this commit (ADR-063 decision 29).
 var bootFails = expectfail.Set{
-	"plugins/remote":          "the T3 of the proxy plugin is the proxy row of a locked remote test plugin (answer G2-Q13), which comes with the proxy",
-	"plugins/sidecars-static": "sidecars-static has no row in t3: the gate detaches the row of the stand-in, whose attestation names no run of the suite of sidecars (check 10)",
+	"plugins/remote": "the T3 of the proxy plugin is the proxy row of a locked remote test plugin (answer G2-Q13), which comes with the proxy",
 }
 
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
@@ -227,7 +225,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	repo := abs(t, filepath.Join("..", ".."))
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
-		"examples/dispatch": "dispatch", "examples/echoer": "echoer", "examples/stamper": "stamper", "examples/caller": "caller"}
+		"plugins/sidecars-static": "sidecars-static", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
+		"examples/stamper": "stamper", "examples/caller": "caller"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
@@ -240,7 +239,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			"profiles/t3/profile.yaml": "bundles: [smoke, t3]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
-				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n",
+				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
+				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n",
 		})
 	}})
 	if err != nil {

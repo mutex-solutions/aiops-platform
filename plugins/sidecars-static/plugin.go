@@ -1,14 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package sidecarsstatic is the row sidecars-static, the provider of the sidecars key
-// on a self-host (ADR-063 decision 39; ADR-047 decisions 61 to 67). This file is a
-// stand-in: its row admits no consumer that names an instance and answers every call
-// with errNotBuilt, so that the tables, the definition lint and the tests committed
-// before the row build.
+// on a self-host (ADR-063 decision 39; ADR-047 decisions 29, 53, 54 and 61 to 67;
+// ADR-041 decisions 18 and 49). It names the endpoint of each shared plugin instance
+// from the endpoint table $AIOPS_HOME/sidecars.json, which aiopsctl writes; it never
+// dials or probes an instance.
+//
+// It reads the home from cmdline and fails its load with none. It keeps no copy of the
+// table: it opens and reads the file at each availability check of sidecars and again
+// at each Endpoint, so a file that a rename replaced is read as the new one, and an
+// absent file is an empty table. It accepts the closed form alone; at an answer whose
+// read finds another form, or no file it can read, no instance is ready, the row stays
+// ACTIVE and logs the path and the fault once for each fault.
+//
+// An instance is ready when the table holds its line and no report holds against the
+// attempt value of that line, or the wait of the report has passed. After a report the
+// row asks for the check again through sidecarsRecheck and offers the endpoint again
+// after 5 s, the wait doubling to 60 s for each report that follows an offer by less
+// than 60 s; a line with another attempt value is ready at once. A name that a check
+// refused for want of a line is held in the same way and checked again 5 s later, the
+// wait doubling to 60 s while the line stays missing. A lookup that finds no line, or a
+// line that is not ready, returns ErrNotReady and asks for the check. The waits run on
+// the clock it injects, from one tracked goroutine.
 package sidecarsstatic
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 
 	clock "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -23,7 +54,12 @@ const ID = "aiops/sidecars-static"
 // Config is the config of the row, which has none (ADR-047 decision 65).
 type Config struct{}
 
-var errNotBuilt = errors.New("sidecars-static: not built")
+// The waits of ADR-041 decision 18, values of this row by its note of 2026-12-05.
+const (
+	firstOffer = 5 * time.Second  // the wait after a report, or after a refusal for want of a line
+	lastOffer  = 60 * time.Second // the longest wait
+	offerReset = 60 * time.Second // a report this long after an offer waits firstOffer again
+)
 
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
@@ -31,14 +67,337 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	Inject: []kernel.Dep{kernel.Need(clock.Key), kernel.Need(launch.CmdlineKey), kernel.Need(launch.SidecarsRecheckKey),
 		kernel.Need(kernel.LoggerKey)},
 	Provides: []kernel.AnyKey{def.Key},
-	Apply: func(c *kernel.Context, _ *Config) error {
-		return def.Key.Provide(c, standIn{}, kernel.Available(func(caller *kernel.Context) bool {
-			return len(kernel.Intercepts[def.Instances](caller, def.Key)) == 0
-		}))
-	},
+	Apply:    apply,
 })
 
-type standIn struct{}
+func apply(c *kernel.Context, _ *Config) error {
+	home, ok := launch.CmdlineKey.Of(c).Flag("home")
+	if !ok || home == "" {
+		return fmt.Errorf("%s: no home (--home or $AIOPS_HOME), so no endpoint table <home>/%s (ADR-047 decision 65)", ID, def.TableFile)
+	}
+	r := &row{act: c, clk: clock.Key.Of(c), ask: launch.SidecarsRecheckKey.Of(c), log: kernel.LoggerKey.Of(c).For(c),
+		path: filepath.Join(home, def.TableFile), holds: map[string]*hold{}, wake: make(chan struct{}, 1)}
+	if err := def.Key.ProvideFor(c, func(caller *kernel.Context) def.Sidecars {
+		return view{r: r, names: names(caller)}
+	}, kernel.Available(func(caller *kernel.Context) bool { return r.admits(names(caller)) })); err != nil {
+		return err
+	}
+	c.Go("sidecars-static offers", r.offers)
+	return nil
+}
 
-func (standIn) Endpoint(string) (def.Endpoint, error) { return def.Endpoint{}, errNotBuilt }
-func (standIn) Report(string, string)                 {}
+// names returns the instances that the consumer caller names in its need.
+func names(caller *kernel.Context) []string {
+	var out []string
+	for _, in := range kernel.Intercepts[def.Instances](caller, def.Key) {
+		out = append(out, in...)
+	}
+	return out
+}
+
+// row is one activation of the row.
+type row struct {
+	act  *kernel.Context
+	clk  clock.Clock
+	ask  launch.SidecarsRecheck
+	log  *slog.Logger
+	path string
+	wake chan struct{} // one slot: the holds changed
+
+	mu    sync.Mutex
+	holds map[string]*hold
+	fault string // the fault of the file logged last; "" after a read with none
+}
+
+// hold is a name that the row holds as not ready: one with a report against attempt,
+// or one that a check refused for want of a line. It offers the name again at until;
+// offered is when it last did, zero before.
+type hold struct {
+	attempt string
+	missing bool
+	wait    time.Duration
+	until   time.Time
+	offered time.Time
+}
+
+// line is a line of the table.
+type line struct{ address, attempt string }
+
+// admits is the availability check of a consumer that names names: each is ready at a
+// read of the table made for this answer.
+func (r *row) admits(names []string) bool {
+	if len(names) == 0 {
+		return true
+	}
+	t, ok := r.read()
+	now := r.clk.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all := ok
+	for _, n := range names {
+		all = r.ready(t, n, now, true) && all
+	}
+	return all
+}
+
+// ready reports whether name is ready in the table t at now, and keeps the holds of
+// name: it drops a hold whose line came back or holds another attempt value, or whose
+// offer was made offerReset ago with no report since, and, at a check, holds a name with
+// no line and doubles its wait once it was offered. r.mu is held.
+func (r *row) ready(t map[string]line, name string, now time.Time, check bool) bool {
+	h := r.holds[name]
+	l, ok := t[name]
+	switch {
+	case t == nil: // a fault: no instance is ready, and no name is held for it
+		return false
+	case !ok && check && (h == nil || !h.missing):
+		r.hold(name, &hold{missing: true, wait: firstOffer, until: now.Add(firstOffer)})
+		r.log.Info("sidecars-static: the table holds no line of the instance, which is checked again on the waits", "instance", name)
+		return false
+	case !ok && check && !h.offered.IsZero():
+		r.hold(name, &hold{missing: true, wait: min(2*h.wait, lastOffer), until: now.Add(min(2*h.wait, lastOffer))})
+		return false
+	case !ok:
+		return false
+	case h == nil:
+		return true
+	case h.missing:
+		delete(r.holds, name)
+		return true
+	case h.attempt != l.attempt || !h.offered.IsZero() && now.Sub(h.offered) >= offerReset:
+		delete(r.holds, name)
+		r.log.Info("sidecars-static: the instance is offered again", "instance", name)
+		return true
+	}
+	return !now.Before(h.until)
+}
+
+// hold keeps h for name and wakes the goroutine of the offers. r.mu is held.
+func (r *row) hold(name string, h *hold) {
+	r.holds[name] = h
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// report holds name against attempt when the table holds a line of name with that
+// attempt value, and reports whether it does.
+func (r *row) report(name, attempt string) bool {
+	t, _ := r.read()
+	if l, ok := t[name]; !ok || l.attempt != attempt {
+		return false
+	}
+	now := r.clk.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wait := firstOffer
+	if h := r.holds[name]; h != nil && !h.missing && h.attempt == attempt && !h.offered.IsZero() && now.Sub(h.offered) < offerReset {
+		wait = min(2*h.wait, lastOffer)
+	}
+	if wait == firstOffer {
+		r.log.Info("sidecars-static: a report holds the instance as not ready", "instance", name, "attempt", attempt)
+	}
+	r.hold(name, &hold{attempt: attempt, wait: wait, until: now.Add(wait)})
+	return true
+}
+
+// offers is the tracked goroutine that offers each held name again at its time: it
+// waits on the clock for the earliest offer that is due, marks each due hold offered and
+// asks for the check, once for all of them.
+func (r *row) offers(ctx context.Context) error {
+	for {
+		var fire <-chan time.Time
+		var stop func() bool
+		if at, ok := r.next(); ok {
+			t, err := r.clk.After(r.act, at.Sub(r.clk.Now()))
+			if err != nil {
+				return nil // the activation is unloading
+			}
+			fire, stop = t.C(), t.Stop
+		}
+		select {
+		case <-ctx.Done():
+			if stop != nil {
+				stop()
+			}
+			return nil
+		case <-r.wake:
+			if stop != nil {
+				stop()
+			}
+		case now := <-fire:
+			if r.offer(now) {
+				r.recheck()
+			}
+		}
+	}
+}
+
+// next returns the earliest time at which a hold that was not offered is due.
+func (r *row) next() (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var at time.Time
+	for _, h := range r.holds {
+		if h.offered.IsZero() && (at.IsZero() || h.until.Before(at)) {
+			at = h.until
+		}
+	}
+	return at, !at.IsZero()
+}
+
+// offer marks each hold that is due at now offered, and reports whether one was.
+func (r *row) offer(now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	due := false
+	for _, h := range r.holds {
+		if h.offered.IsZero() && !now.Before(h.until) {
+			h.offered, due = now, true
+		}
+	}
+	return due
+}
+
+// recheck asks the kernel to run the availability check of sidecars again.
+func (r *row) recheck() {
+	if err := r.ask.Recheck(); err != nil && !errors.Is(err, kernel.ErrInactive) {
+		r.log.Warn("sidecars-static: the check of sidecars was not asked for", "error", err)
+	}
+}
+
+// read opens and reads the table, an absent file as an empty table. A file that it
+// cannot read or that is not the closed form gives nil and false, and its fault is
+// logged once.
+func (r *row) read() (map[string]line, bool) {
+	b, err := os.ReadFile(r.path)
+	var t map[string]line
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		t, err = map[string]line{}, nil
+	case err == nil:
+		t, err = parse(b)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		r.fault = ""
+		return t, true
+	}
+	if f := err.Error(); f != r.fault {
+		r.fault = f
+		r.log.Warn("sidecars-static: the endpoint table is not read, so no instance is ready", "path", r.path, "fault", f)
+	}
+	return nil, false
+}
+
+// parse reads the closed form of the table (ADR-047 decisions 29, 53, 55 and 62): one
+// object with exactly tableVersion, which is 1, and endpoints, each an object with
+// exactly name, which no other line has, address, <host>:<port>, and attempt, 32
+// lower-case hexadecimal digits.
+func parse(b []byte) (map[string]line, error) {
+	var top map[string]json.RawMessage
+	if err := strict(b, &top); err != nil {
+		return nil, err
+	}
+	if len(top) != 2 || top["tableVersion"] == nil || top["endpoints"] == nil {
+		return nil, errors.New("the table is not one object with exactly tableVersion and endpoints")
+	}
+	if v := string(bytes.TrimSpace(top["tableVersion"])); v != "1" {
+		return nil, fmt.Errorf("tableVersion is %.20s, not 1", v)
+	}
+	if e := bytes.TrimSpace(top["endpoints"]); len(e) == 0 || e[0] != '[' {
+		return nil, errors.New("endpoints is not a list")
+	}
+	var es []map[string]string
+	if err := strict(top["endpoints"], &es); err != nil {
+		return nil, fmt.Errorf("endpoints: %w", err)
+	}
+	t := map[string]line{}
+	for i, e := range es {
+		name, hasName := e["name"]
+		address, hasAddress := e["address"]
+		attempt, hasAttempt := e["attempt"]
+		if len(e) != 3 || !hasName || !hasAddress || !hasAttempt || name == "" {
+			return nil, fmt.Errorf("endpoint %d is not an object with exactly name, address and attempt", i+1)
+		}
+		host, port, err := net.SplitHostPort(address)
+		if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("endpoint %d: the address is not <host>:<port>", i+1)
+		}
+		if len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("endpoint %d: the attempt is not 32 lower-case hexadecimal digits", i+1)
+		}
+		if _, dup := t[name]; dup {
+			return nil, fmt.Errorf("endpoint %d: another line has its name", i+1)
+		}
+		t[name] = line{address, attempt}
+	}
+	return t, nil
+}
+
+// strict decodes one JSON value of b into v, with nothing after it.
+func strict(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	if err := d.Decode(v); err != nil {
+		return fmt.Errorf("not JSON of the closed form: %w", err)
+	}
+	if d.More() {
+		return errors.New("more than one JSON value")
+	}
+	return nil
+}
+
+// view is what the row provides to one consumer.
+type view struct {
+	r     *row
+	names []string
+}
+
+func (v view) Endpoint(name string) (def.Endpoint, error) {
+	e, ready, err := v.lookup(name)
+	if err == nil && !ready {
+		v.r.recheck()
+		err = fmt.Errorf("%s: %q: %w", ID, name, def.ErrNotReady)
+	}
+	return e, err
+}
+
+// lookup reads the table again and returns the line of a declared name, and whether it
+// is ready.
+func (v view) lookup(name string) (def.Endpoint, bool, error) {
+	leave, ok := v.r.act.Enter()
+	if !ok {
+		return def.Endpoint{}, false, kernel.ErrInactive
+	}
+	defer leave()
+	if !slices.Contains(v.names, name) {
+		return def.Endpoint{}, false, fmt.Errorf("%s: the consumer did not declare the instance %q in its need", ID, name)
+	}
+	t, _ := v.r.read()
+	now := v.r.clk.Now()
+	v.r.mu.Lock()
+	defer v.r.mu.Unlock()
+	if !v.r.ready(t, name, now, false) {
+		return def.Endpoint{}, false, nil
+	}
+	l := t[name]
+	return def.Endpoint{Address: l.address, Attempt: l.attempt}, true, nil
+}
+
+func (v view) Report(name, attempt string) {
+	if v.hold(name, attempt) {
+		v.r.recheck()
+	}
+}
+
+// hold holds a declared name against attempt, while the activation is live.
+func (v view) hold(name, attempt string) bool {
+	leave, ok := v.r.act.Enter()
+	if !ok {
+		return false
+	}
+	defer leave()
+	return slices.Contains(v.names, name) && v.r.report(name, attempt)
+}

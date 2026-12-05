@@ -22,7 +22,6 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -240,17 +239,6 @@ const (
 // The waits of ADR-041 decision 18, from 5 s doubling to 60 s.
 var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second, 60 * time.Second}
 
-// rowFails marks the cases that fail on this commit (ADR-063 decision 29).
-var rowFails = expectfail.Set{
-	"a line written after the load": "the row of sidecars-static is a stand-in that holds no name and starts no timer",
-	"a missing name":                "the row of sidecars-static is a stand-in that holds no name and starts no timer",
-	"a report":                      "the row of sidecars-static is a stand-in that admits no consumer of an instance",
-	"a replaced attempt":            "the row of sidecars-static is a stand-in that reads no table",
-	"a file not of the closed form": "the row of sidecars-static is a stand-in that reads no table",
-	"no home":                       "the row of sidecars-static is a stand-in that reads no home",
-	"one log line for each":         "the row of sidecars-static is a stand-in that logs nothing",
-}
-
 // The reads, the readiness and the waits of the row (ADR-047 decisions 29, 41, 53, 54
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
@@ -398,7 +386,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rowFails.Run(t, c.name, func(tb testing.TB) { c.run(newRig(tb, c.home)) })
+			c.run(newRig(t, c.home))
 		})
 	}
 }
