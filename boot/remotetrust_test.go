@@ -1,8 +1,12 @@
 package boot
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -149,5 +153,57 @@ func TestARemoteRowWhoseSignerLosesRemoteBuildsNoValue(t *testing.T) {
 	}
 	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
 		t.Fatalf("exit %d, stderr:\n%s", code, r.errb.String())
+	}
+}
+
+// A remote row also runs the code of the proxy, the entry aiops/remote of the module
+// table, so it has two subjects (ADR-020 decision 32, its bullet "The proxy code"): check
+// 5 evaluates the module clause and the module tie on that entry, and check 10 reads its
+// statement in the trusted manifest. A binary whose embedded manifest is not the current
+// distribution denies every remote row with check 5, and so does one whose entry
+// aiops/remote does not tie to the trusted manifest (ADR-020 decision 38), each naming
+// the proxy code; a statement of that entry that names another subject denies the row
+// with check 10. profile render, which holds no module tie, does not evaluate the tie.
+func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
+	tied := func(in *GateInput) { in.Tie, _ = tieModules(*in.Dist, testBuildInfo()) }
+	for _, c := range []struct {
+		name  string
+		edit  func(fx *remoteFix)
+		in    func(in *GateInput)
+		check int
+		want  string // a part of the reason of the one denial of check on echo:e1
+	}{
+		{"an embedded manifest that is not current", func(*remoteFix) {}, func(in *GateInput) {
+			tied(in)
+			in.Trusted = errors.New("the embedded distribution manifest is not the current one")
+		}, CheckTrust, "plugin aiops/remote: every Go module is absent from a trusted distribution manifest"},
+		{"an entry aiops/remote that does not tie", func(*remoteFix) {}, func(in *GateInput) {
+			tied(in)
+			in.Tie[RemoteID] = Tie{Err: errors.New("the binary runs example.test v0.2.0")}
+		}, CheckTrust, "plugin aiops/remote: the binary runs example.test v0.2.0"},
+		{"a statement of the proxy code of another subject", func(fx *remoteFix) {
+			p := fx.dist.plugins[RemoteID]
+			p[1] = attest(manifestText(RemoteID), "")
+			fx.dist.plugins[RemoteID] = p
+		}, tied, CheckAttestation, "plugin aiops/remote: the attestation names another subject"},
+	} {
+		expectfail.Run(t, "the gate judges a remote row on its artifact alone", func(t testing.TB) {
+			fx := newRemoteFix(remoteText("acme/echo"))
+			c.edit(fx)
+			got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
+			if len(got) != 1 || !strings.Contains(got[0], c.want) {
+				t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
+			}
+		})
+	}
+	// A current manifest whose entries tie admits the row; render reads no tie.
+	fx := newRemoteFix(remoteText("acme/echo"))
+	if lines := gateLines(fx.gateWith(t, tied)); len(lines) != 0 {
+		t.Errorf("a current manifest whose entries tie: %q", lines)
+	}
+	g := fx.gateWith(t, func(in *GateInput) { in.Entry, in.Tie = EntryRender, nil })
+	if lines := gateLines(g); len(lines) != 0 || !slices.Contains(g.Slots[CheckTrust-1].Clauses,
+		"tie: no binary runs the module table: boot ties each module to the build information of the binary (ADR-020 decision 12)") {
+		t.Errorf("render: %q, clauses of check 5 %q", lines, g.Slots[CheckTrust-1].Clauses)
 	}
 }
