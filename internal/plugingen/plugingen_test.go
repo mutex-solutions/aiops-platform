@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mod = "github.com/mutex-solutions/aiops-platform"
@@ -161,7 +162,7 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 		t.Errorf("the fakes of echoers@1 = %+v, want the fake of %s alone", got, v1.Path)
 	}
 	src, err := cycleTest(target{ID: "aiops/adapter", Name: "adapter", ImportPath: mod + "/examples/adapter", Accessor: "Plugin"},
-		[]Definition{ds[0], v1}, nil, "nil")
+		[]Definition{ds[0], v1}, nil, "nil", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,13 +175,33 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 	}
 }
 
+// A plugin that injects cmdline reads the home from it, as sidecars-static does, which
+// fails its load with none (ADR-047 decision 65), and every launcher has a home (--home
+// or AIOPS_HOME). So the cycle test of such a plugin gives the fake of launch a home, a
+// directory of the test; the cycle test of any other plugin gives it none.
+func TestTheCycleTestGivesTheLauncherAHome(t *testing.T) {
+	launch := defs(t)[1:2]
+	expectfail.Run(t, "the cycle test gives the fake of launch no home", func(t testing.TB) {
+		const line = `launchFake.Flags = map[string]string{"home": t.TempDir()}`
+		for _, home := range []bool{true, false} {
+			src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, launch, nil, "nil", home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(src), line) != home {
+				t.Errorf("with home %v the cycle test reads:\n%s", home, src)
+			}
+		}
+	})
+}
+
 // The generated cycle test compiles whatever the plugin's package is called: no two
 // imports of the file take one name, a package named cycle or testing included, and
 // the plugin is reached through its own import.
 func TestCycleTestImportNames(t *testing.T) {
 	for _, name := range []string{"cycle", "testing", "echoersfake", "target", "zzplugin"} {
 		tg := target{ID: "test/x", Name: name, ImportPath: mod + "/x/" + name, Accessor: "Plugin"}
-		src, err := cycleTest(tg, defs(t)[:1], nil, "nil")
+		src, err := cycleTest(tg, defs(t)[:1], nil, "nil", false)
 		if err != nil {
 			t.Fatal(err)
 		}

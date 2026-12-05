@@ -108,7 +108,8 @@ func Generate(dir string) (Result, error) {
 	for _, k := range g.Registers {
 		registers = append(registers, k.Key)
 	}
-	if r.Files[CycleFile], err = cycleTest(t, fakes, registers, config); err != nil {
+	home := slices.ContainsFunc(g.Uses, func(u plugin.Use) bool { return u.Key == "cmdline" })
+	if r.Files[CycleFile], err = cycleTest(t, fakes, registers, config, home); err != nil {
 		return Result{}, err
 	}
 	if slices.Contains(m.Scope, "process") {
