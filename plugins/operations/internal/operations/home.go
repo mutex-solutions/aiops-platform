@@ -33,10 +33,11 @@ type Home struct {
 // Change is one path that a write replaces, creates or removes: a file with Data, a
 // directory written whole with Files, or with Remove a path removed.
 type Change struct {
-	Path   string            // the slash path under the home
-	Data   []byte            // the content of a file
-	Files  map[string][]byte // the files of a directory, by name
-	Remove bool              // the path is removed
+	Path     string            // the slash path under the home
+	Data     []byte            // the content of a file
+	Files    map[string][]byte // the files of a directory, by name
+	Remove   bool              // the path is removed
+	Instance bool              // Files is the directory of an instance (ADR-047 decision 43)
 }
 
 // Write is one write of the home.
@@ -307,7 +308,9 @@ func (h Home) snapshot(changes []Change) error {
 }
 
 // apply renames each change into place, in order: a file or a directory is written
-// beside its target and renamed over it.
+// beside its target and renamed over it. The directory of an instance is of mode 0755
+// with files of mode 0644, and the home and each directory above it are set to 0700,
+// its guard on the host (ADR-047 decision 43).
 func (h Home) apply(ctx context.Context, changes []Change, done *Done) error {
 	for _, c := range changes {
 		if err := ctx.Err(); err != nil {
@@ -318,12 +321,18 @@ func (h Home) apply(ctx context.Context, changes []Change, done *Done) error {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
+		for d := c.Path; c.Instance && d != "."; {
+			d = path.Dir(d)
+			if err := os.Chmod(h.path(d), 0o700); err != nil {
+				return err
+			}
+		}
 		tmp := filepath.Join(dir, "."+filepath.Base(dst)+".new")
 		err := os.RemoveAll(tmp)
 		if c.Remove {
 			err = errors.Join(err, os.RemoveAll(dst))
 		} else if err == nil && c.Files != nil {
-			err = writeDir(tmp, c.Files)
+			err = writeDir(tmp, c.Files, c.Instance)
 			if err == nil {
 				err = os.RemoveAll(dst)
 			}
@@ -449,17 +458,22 @@ func progress(snap string, l paths) error {
 	return err
 }
 
-// copyTree copies the file or the directory src to dst, files with mode 0600 and
-// directories with mode 0700.
+// copyTree copies the file or the directory src to dst with the modes of what it
+// copies, a file at least 0600 and a directory at least 0700, so that a restore gives
+// the directory of an instance back as a unit reads it (ADR-047 decision 43).
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		st, err := d.Info()
 		if err != nil {
 			return err
 		}
 		rel, _ := filepath.Rel(src, p)
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o700)
+			return errors.Join(os.MkdirAll(target, 0o700), os.Chmod(target, st.Mode().Perm()|0o700))
 		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", p)
@@ -471,12 +485,16 @@ func copyTree(src, dst string) error {
 		if err == nil {
 			err = writeFile(target, b)
 		}
+		if err == nil {
+			err = os.Chmod(target, st.Mode().Perm()|0o600)
+		}
 		return err
 	})
 }
 
-// writeDir writes files into the new directory dir.
-func writeDir(dir string, files map[string][]byte) error {
+// writeDir writes files into the new directory dir: the directory of an instance with
+// mode 0755 and its files 0644 (ADR-047 decision 43), any other with 0700 and 0600.
+func writeDir(dir string, files map[string][]byte, instance bool) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
@@ -485,7 +503,16 @@ func writeDir(dir string, files map[string][]byte) error {
 		if !filepath.IsLocal(filepath.FromSlash(name)) {
 			return fmt.Errorf("%q is not a path under the directory", name)
 		}
-		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), writeFile(p, data)); err != nil {
+		err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), writeFile(p, data))
+		if err == nil && instance {
+			err = os.Chmod(p, 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if instance {
+		if err := os.Chmod(dir, 0o755); err != nil {
 			return err
 		}
 	}

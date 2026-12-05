@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // remoteTree returns each path under remote/ of home, by slash path, with its mode, and
@@ -116,86 +115,86 @@ func form(t testing.TB, what string, c *x509.Certificate, key []byte, cn, uri st
 // call makes a new pair of the instance. Nothing is written outside the home given, and
 // an id outside the grammar is refused with no path of remote/ written.
 func TestPairMakesTheKeyPairsOfAnInstance(t *testing.T) {
-	expectfail.Run(t, "the one function that makes a pair is not written", func(t testing.TB) {
-		parent := t.TempDir()
-		home := filepath.Join(parent, "home")
-		for _, d := range []string{"", "remote", "remote/instances", "remote/instances/acme"} {
-			if err := os.Mkdir(filepath.Join(home, filepath.FromSlash(d)), 0o700); err != nil || os.Chmod(filepath.Join(home, filepath.FromSlash(d)), 0o755) != nil {
-				t.Fatal(err)
-			}
-		}
-		from := time.Now()
-		if err := operations.Pair(t.Context(), home, "acme/echo"); err != nil {
+	parent := t.TempDir()
+	home := filepath.Join(parent, "home")
+	for _, d := range []string{"", "remote", "remote/instances", "remote/instances/acme"} {
+		if err := os.Mkdir(filepath.Join(home, filepath.FromSlash(d)), 0o700); err != nil || os.Chmod(filepath.Join(home, filepath.FromSlash(d)), 0o755) != nil {
 			t.Fatal(err)
 		}
-		to := time.Now()
-		modes, files := remoteTree(t, home)
-		want := map[string]fs.FileMode{
-			"remote": fs.ModeDir | 0o700, "remote/kernel": fs.ModeDir | 0o700, "remote/kernel/key.pem": 0o600, "remote/kernel/cert.pem": 0o600,
-			"remote/instances": fs.ModeDir | 0o700, "remote/instances/acme": fs.ModeDir | 0o700, "remote/instances/acme/echo": fs.ModeDir | 0o755,
-			"remote/instances/acme/echo/key.pem": 0o644, "remote/instances/acme/echo/cert.pem": 0o644, "remote/instances/acme/echo/kernel.pem": 0o644,
-			"remote/pins": fs.ModeDir | 0o700, "remote/pins/acme": fs.ModeDir | 0o700, "remote/pins/acme/echo": fs.ModeDir | 0o700, "remote/pins/acme/echo/cert.pem": 0o600,
+	}
+	from := time.Now()
+	if err := operations.Pair(t.Context(), home, "acme/echo"); err != nil {
+		t.Fatal(err)
+	}
+	to := time.Now()
+	modes, files := remoteTree(t, home)
+	want := map[string]fs.FileMode{
+		"remote": fs.ModeDir | 0o700, "remote/kernel": fs.ModeDir | 0o700, "remote/kernel/key.pem": 0o600, "remote/kernel/cert.pem": 0o600,
+		"remote/instances": fs.ModeDir | 0o700, "remote/instances/acme": fs.ModeDir | 0o700, "remote/instances/acme/echo": fs.ModeDir | 0o755,
+		"remote/instances/acme/echo/key.pem": 0o644, "remote/instances/acme/echo/cert.pem": 0o644, "remote/instances/acme/echo/kernel.pem": 0o644,
+		"remote/pins": fs.ModeDir | 0o700, "remote/pins/acme": fs.ModeDir | 0o700, "remote/pins/acme/echo": fs.ModeDir | 0o700, "remote/pins/acme/echo/cert.pem": 0o600,
+	}
+	for p, m := range want {
+		if modes[p] != m {
+			t.Errorf("%s: mode %v, want %v", p, modes[p], m)
 		}
-		for p, m := range want {
-			if modes[p] != m {
-				t.Errorf("%s: mode %v, want %v", p, modes[p], m)
-			}
+	}
+	for p := range modes {
+		if _, ok := want[p]; !ok {
+			t.Errorf("%s is written, and no path of the layout", p)
 		}
-		for p := range modes {
-			if _, ok := want[p]; !ok {
-				t.Errorf("%s is written, and no path of the layout", p)
-			}
-		}
-		if st, err := os.Stat(home); err != nil || st.Mode().Perm() != 0o700 {
-			t.Errorf("the home: %v, %v; want mode 0700", st, err)
-		}
-		if names, err := os.ReadDir(parent); err != nil || len(names) != 1 || names[0].Name() != "home" {
-			t.Errorf("beside the home: %v, %v; want the home alone", names, err)
-		}
-		kernel := cert(t, "the kernel's certificate", files["remote/kernel/cert.pem"])
-		form(t, "the kernel's pair", kernel, files["remote/kernel/key.pem"], "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, from, to)
-		inst := cert(t, "the instance's certificate", files["remote/instances/acme/echo/cert.pem"])
-		form(t, "the instance's pair", inst, files["remote/instances/acme/echo/key.pem"], "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, from, to)
-		if !bytes.Equal(files["remote/instances/acme/echo/kernel.pem"], files["remote/kernel/cert.pem"]) || !bytes.Equal(files["remote/pins/acme/echo/cert.pem"], files["remote/instances/acme/echo/cert.pem"]) {
-			t.Errorf("kernel.pem is not the kernel's certificate, or the pin is not the instance's")
-		}
-		if kernel.SerialNumber.Cmp(inst.SerialNumber) == 0 {
-			t.Errorf("the two certificates have one serial, %v", inst.SerialNumber)
-		}
+	}
+	if st, err := os.Stat(home); err != nil {
+		t.Error(err)
+	} else if st.Mode().Perm() != 0o700 {
+		t.Errorf("the home: mode %v, want 0700", st.Mode())
+	}
+	if names, err := os.ReadDir(parent); err != nil || len(names) != 1 || names[0].Name() != "home" {
+		t.Errorf("beside the home: %v, %v; want the home alone", names, err)
+	}
+	kernel := cert(t, "the kernel's certificate", files["remote/kernel/cert.pem"])
+	form(t, "the kernel's pair", kernel, files["remote/kernel/key.pem"], "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, from, to)
+	inst := cert(t, "the instance's certificate", files["remote/instances/acme/echo/cert.pem"])
+	form(t, "the instance's pair", inst, files["remote/instances/acme/echo/key.pem"], "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, from, to)
+	if !bytes.Equal(files["remote/instances/acme/echo/kernel.pem"], files["remote/kernel/cert.pem"]) || !bytes.Equal(files["remote/pins/acme/echo/cert.pem"], files["remote/instances/acme/echo/cert.pem"]) {
+		t.Errorf("kernel.pem is not the kernel's certificate, or the pin is not the instance's")
+	}
+	if kernel.SerialNumber.Cmp(inst.SerialNumber) == 0 {
+		t.Errorf("the two certificates have one serial, %v", inst.SerialNumber)
+	}
 
-		// A later call keeps the kernel's pair and makes a new pair of the instance.
-		for _, id := range []string{"acme/echo", "acme/other-one"} {
-			if err := operations.Pair(t.Context(), home, id); err != nil {
-				t.Fatal(err)
-			}
+	// A later call keeps the kernel's pair and makes a new pair of the instance.
+	for _, id := range []string{"acme/echo", "acme/other-one"} {
+		if err := operations.Pair(t.Context(), home, id); err != nil {
+			t.Fatal(err)
 		}
-		_, again := remoteTree(t, home)
-		kept := files["remote/kernel/cert.pem"]
-		for p, b := range map[string][]byte{"remote/kernel/key.pem": files["remote/kernel/key.pem"], "remote/kernel/cert.pem": kept,
-			"remote/instances/acme/echo/kernel.pem": kept, "remote/instances/acme/other-one/kernel.pem": kept} {
-			if !bytes.Equal(again[p], b) {
-				t.Errorf("%s on a later call is %q, want %q: the kernel's pair is kept", p, again[p], b)
-			}
+	}
+	_, again := remoteTree(t, home)
+	kept := files["remote/kernel/cert.pem"]
+	for p, b := range map[string][]byte{"remote/kernel/key.pem": files["remote/kernel/key.pem"], "remote/kernel/cert.pem": kept,
+		"remote/instances/acme/echo/kernel.pem": kept, "remote/instances/acme/other-one/kernel.pem": kept} {
+		if !bytes.Equal(again[p], b) {
+			t.Errorf("%s on a later call is %q, want %q: the kernel's pair is kept", p, again[p], b)
 		}
-		if bytes.Equal(again["remote/instances/acme/echo/cert.pem"], files["remote/instances/acme/echo/cert.pem"]) ||
-			bytes.Equal(again["remote/instances/acme/echo/key.pem"], files["remote/instances/acme/echo/key.pem"]) ||
-			!bytes.Equal(again["remote/pins/acme/echo/cert.pem"], again["remote/instances/acme/echo/cert.pem"]) {
-			t.Errorf("a later call keeps the instance's pair, or pins another certificate")
-		}
+	}
+	if bytes.Equal(again["remote/instances/acme/echo/cert.pem"], files["remote/instances/acme/echo/cert.pem"]) ||
+		bytes.Equal(again["remote/instances/acme/echo/key.pem"], files["remote/instances/acme/echo/key.pem"]) ||
+		!bytes.Equal(again["remote/pins/acme/echo/cert.pem"], again["remote/instances/acme/echo/cert.pem"]) {
+		t.Errorf("a later call keeps the instance's pair, or pins another certificate")
+	}
 
-		// remote/instances/../../../escape/x is escape/x beside the home.
-		for _, id := range []string{"", "acme", "acme/echo/x", "../../../escape/x", "acme/../echo", "/acme/echo", "acme//echo", "Acme/echo", "acme/echo-", "acme/-echo", "1acme/echo", "acme/e_cho"} {
-			parent := t.TempDir()
-			bad := filepath.Join(parent, "home")
-			if err := operations.Pair(t.Context(), bad, id); err == nil {
-				t.Errorf("the id %q is refused, and Pair returned no error", id)
-			}
-			if modes, _ := remoteTree(t, bad); len(modes) != 0 {
-				t.Errorf("the id %q wrote %v", id, modes)
-			}
-			if names, err := os.ReadDir(parent); err != nil || len(names) > 1 || len(names) == 1 && names[0].Name() != "home" {
-				t.Errorf("the id %q: beside the home %v, %v; want nothing", id, names, err)
-			}
+	// remote/instances/../../../escape/x is escape/x beside the home.
+	for _, id := range []string{"", "acme", "acme/echo/x", "../../../escape/x", "acme/../echo", "/acme/echo", "acme//echo", "Acme/echo", "acme/echo-", "acme/-echo", "1acme/echo", "acme/e_cho"} {
+		parent := t.TempDir()
+		bad := filepath.Join(parent, "home")
+		if err := operations.Pair(t.Context(), bad, id); err == nil {
+			t.Errorf("the id %q is refused, and Pair returned no error", id)
 		}
-	})
+		if modes, _ := remoteTree(t, bad); len(modes) != 0 {
+			t.Errorf("the id %q wrote %v", id, modes)
+		}
+		if names, err := os.ReadDir(parent); err != nil || len(names) > 1 || len(names) == 1 && names[0].Name() != "home" {
+			t.Errorf("the id %q: beside the home %v, %v; want nothing", id, names, err)
+		}
+	}
 }

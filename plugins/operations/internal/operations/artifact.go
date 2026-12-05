@@ -403,9 +403,8 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 // Semantic Versioning 2.0.0 by the expression of semver.org, and a content path
 // outside the rules of ADR-047 decision 3, a control character among them.
 func readable(pm pluginYAML, paths []string) error {
-	kebab := `[a-z][a-z0-9]*(-[a-z0-9]+)*`
 	switch {
-	case !regexp.MustCompile(`^` + kebab + `/` + kebab + `$`).MatchString(pm.ID):
+	case !okID(pm.ID):
 		return fmt.Errorf("%q is not a plugin id <owner>/<name>, each kebab-case", pm.ID)
 	case !regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`).MatchString(pm.Version):
 		return fmt.Errorf("%q is not a version of Semantic Versioning 2.0.0", pm.Version)

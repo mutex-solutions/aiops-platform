@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // modes returns each path under remote/ of the home, by slash path, with its mode and,
@@ -47,25 +45,23 @@ func modes(t testing.TB, h Home) map[string]string {
 // its modes, 0755 with files of mode 0644, so that the unit still reads it (ADR-047
 // decision 43; ADR-061 decision 17).
 func TestARestoredPairKeepsTheModesOfTheInstance(t *testing.T) {
-	expectfail.Run(t, "the one function that makes a pair is not written", func(t testing.TB) {
-		h := Home{Dir: filepath.Join(t.TempDir(), "home")}
-		if err := Pair(t.Context(), h.Dir, "acme/echo"); err != nil {
-			t.Fatal(err)
+	h := Home{Dir: filepath.Join(t.TempDir(), "home")}
+	if err := Pair(t.Context(), h.Dir, "acme/echo"); err != nil {
+		t.Fatal(err)
+	}
+	before := modes(t, h)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.hook = func(stage string) {
+		if stage == "renamed" {
+			cancel()
 		}
-		before := modes(t, h)
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		h.hook = func(stage string) {
-			if stage == "renamed" {
-				cancel()
-			}
-		}
-		_, err := h.Write(ctx, Write{Command: "test", Plan: func() ([]Change, error) { return h.pairs("acme/echo") }})
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("write: %v, want context.Canceled", err)
-		}
-		if after := modes(t, h); !maps.Equal(after, before) {
-			t.Errorf("restored remote/ %v, want %v", after, before)
-		}
-	})
+	}
+	_, err := h.Write(ctx, Write{Command: "test", Plan: func() ([]Change, error) { return h.pairs("acme/echo") }})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("write: %v, want context.Canceled", err)
+	}
+	if after := modes(t, h); !maps.Equal(after, before) {
+		t.Errorf("restored remote/ %v, want %v", after, before)
+	}
 }
