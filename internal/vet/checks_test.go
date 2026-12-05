@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -31,7 +29,7 @@ func mainImp(paths ...string) string {
 
 func noList(string, string) ([]string, error) { return nil, nil }
 
-func write(t testing.TB, dir, name, content string) {
+func write(t *testing.T, dir, name, content string) {
 	t.Helper()
 	put(t, dir, map[string]string{name: content})
 }
@@ -59,12 +57,6 @@ func dirs(d ...string) []ImportDir {
 }
 
 func TestImports(t *testing.T) {
-	marks := expectfail.Set{
-		"wire imports four packages of sdk/remote":           "U2 refuses the remote modules to test/remotewire and to its main packages",
-		"wire test imports v0 and handshake":                 "U2 refuses the remote modules to test/remotewire and to its main packages",
-		"test plugin main imports remotehost and an adapter": "U2 refuses the remote modules to test/remotewire and to its main packages",
-		"test of a test plugin main imports remotehost":      "U2 refuses the remote modules to test/remotewire and to its main packages",
-	}
 	for _, tc := range []struct {
 		name, file, src string
 		want            string // substring of the report; empty means pass
@@ -238,20 +230,18 @@ func TestImports(t *testing.T) {
 		{"the .claude of the root", ".claude/worktrees/w/internal/x/x.go", imp(mp + "/sdk/remote"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				d := t.TempDir()
-				write(t, d, tc.file, tc.src)
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			d := t.TempDir()
+			write(t, d, tc.file, tc.src)
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
 }
