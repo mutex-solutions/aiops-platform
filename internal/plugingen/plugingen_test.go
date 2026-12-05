@@ -19,7 +19,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mod = "github.com/mutex-solutions/aiops-platform"
@@ -181,18 +180,16 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 // directory of the test; the cycle test of any other plugin gives it none.
 func TestTheCycleTestGivesTheLauncherAHome(t *testing.T) {
 	launch := defs(t)[1:2]
-	expectfail.Run(t, "the cycle test gives the fake of launch no home", func(t testing.TB) {
-		const line = `launchFake.Flags = map[string]string{"home": t.TempDir()}`
-		for _, home := range []bool{true, false} {
-			src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, launch, nil, "nil", home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(src), line) != home {
-				t.Errorf("with home %v the cycle test reads:\n%s", home, src)
-			}
+	const line = `launchFake.Flags = map[string]string{"home": t.TempDir()}`
+	for _, home := range []bool{true, false} {
+		src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, launch, nil, "nil", home)
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		if strings.Contains(string(src), line) != home {
+			t.Errorf("with home %v the cycle test reads:\n%s", home, src)
+		}
+	}
 }
 
 // The generated cycle test compiles whatever the plugin's package is called: no two

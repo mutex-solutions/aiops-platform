@@ -13,6 +13,7 @@ import (
 
 func TestCycle(t *testing.T) {
 	launchFake, launchPlugin := launchfake.New()
+	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	cycle.Run(t, zzplugin.Plugin, map[string]any{"maxFileBytes": int64(65536)}, nil,
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 	)

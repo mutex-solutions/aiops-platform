@@ -23,8 +23,9 @@ var GeneratedTests = []string{"TestCycle", "TestTwoTenants"}
 
 // cycleTest writes zz_cycle_test.go: cycle.Run on the plugin with the fake of each
 // definition its Spec injects, the registries it lists and the row config of
-// testdata/cycle.yaml, if any (ADR-060 decision 12). home is set when the Spec injects
-// cmdline; the stand-in writes nothing for it. The plugin is imported as
+// testdata/cycle.yaml, if any (ADR-060 decision 12). When home is set, the Spec injects
+// cmdline, from which a plugin reads the home, and the test gives the fake of launch a
+// home, a directory of the test, as every launcher has one (--home or AIOPS_HOME). The plugin is imported as
 // zzplugin, a name that neither testing, the runner nor a fake, <definition>fake,
 // takes, whatever the plugin's package is called; like the file's name, it marks
 // what plugingen owns, so a hand-written test of the package declares no such name.
@@ -40,6 +41,9 @@ func cycleTest(t target, fakes []Definition, registers []string, config string, 
 	fmt.Fprintf(&b, "\t%q\n)\n\nfunc TestCycle(t *testing.T) {\n", modPath+"/sdk/testkit/cycle")
 	for _, d := range fakes {
 		fmt.Fprintf(&b, "\t%[1]sFake, %[1]sPlugin := %[1]sfake.New()\n", ident(d))
+		if home && d.Name == "launch" {
+			fmt.Fprintf(&b, "\t%sFake.Flags = map[string]string{\"home\": t.TempDir()}\n", ident(d))
+		}
 	}
 	reg := "nil"
 	if len(registers) > 0 {

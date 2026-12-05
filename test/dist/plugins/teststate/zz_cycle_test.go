@@ -19,6 +19,7 @@ func TestCycle(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	compositionFake, compositionPlugin := compositionfake.New()
 	launchFake, launchPlugin := launchfake.New()
+	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	loaderFake, loaderPlugin := loaderfake.New()
 	reloadFake, reloadPlugin := reloadfake.New()
 	cycle.Run(t, zzplugin.New(), nil, nil,
