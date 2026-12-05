@@ -1,0 +1,582 @@
+package kernelside
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log"
+	"log/slog"
+	mathbig "math/big"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	remoteechoers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0"
+	remotestampers "github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+// pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
+// sdk/remote cannot import the function of the operations plugin that makes a pair, so
+// its tests make their own (the owner answers of 2026-12-05 on group 2, answer G2-Q8).
+type pair struct {
+	key  *ecdsa.PrivateKey
+	cert *x509.Certificate
+}
+
+// newPair makes a pair whose certificate names cn and uri and has the extended usage
+// eku, self-signed, or signed by the key of parent when it is given.
+func newPair(t testing.TB, cn, uri string, eku x509.ExtKeyUsage, parent *pair) pair {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, new(mathbig.Int).Lsh(mathbig.NewInt(1), 128))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: cn}, URIs: []*url.URL{u},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{eku},
+		BasicConstraintsValid: true,
+	}
+	issuer, signer := tmpl, key
+	if parent != nil {
+		issuer, signer = parent.cert, parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, issuer, &key.PublicKey, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair{key, cert}
+}
+
+func (p pair) tls() tls.Certificate {
+	return tls.Certificate{Certificate: [][]byte{p.cert.Raw}, PrivateKey: p.key, Leaf: p.cert}
+}
+
+// fingerprint is how a log and a reason name a certificate: the SHA-256 of its DER
+// encoding, the pin of decision 21.
+func (p pair) fingerprint() string {
+	sum := sha256.Sum256(p.cert.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (p pair) certPEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.cert.Raw})
+}
+
+func (p pair) keyPEM(t testing.TB) []byte {
+	der, err := x509.MarshalECPrivateKey(p.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+}
+
+// identities are the pairs of a throwaway home: the kernel's and that of the instance of
+// acme/echo.
+type identities struct{ kernel, instance pair }
+
+func newIdentities(t testing.TB) identities {
+	return identities{
+		kernel:   newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, nil),
+		instance: newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, nil),
+	}
+}
+
+// home lays out a throwaway home as decision 23 does, with the kernel's pair under
+// remote/kernel/ and pin, unless it is nil, as the pin of acme/echo, and returns the
+// Files of a dial of acme/echo from it.
+func home(t testing.TB, kernel pair, pin *pair) Files {
+	t.Helper()
+	dir := t.TempDir()
+	f := Files{Plugin: "acme/echo", Key: filepath.Join(dir, "remote/kernel/key.pem"), Cert: filepath.Join(dir, "remote/kernel/cert.pem"),
+		Pin: filepath.Join(dir, "remote/pins/acme/echo/cert.pem")}
+	rewrite(t, f, kernel, pin)
+	return f
+}
+
+// rewrite writes the kernel's pair and the pin, unless it is nil, at the paths of f.
+func rewrite(t testing.TB, f Files, kernel pair, pin *pair) {
+	t.Helper()
+	files := map[string][]byte{f.Key: kernel.keyPEM(t), f.Cert: kernel.certPEM()}
+	if pin != nil {
+		files[f.Pin] = pin.certPEM()
+	}
+	for path, b := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// instanceTLS is the TLS of an instance that presents own and accepts a dialler only when
+// the certificate that it presents is trusted, with no chain built, as sdk/remotehost does
+// (decision 21).
+func instanceTLS(own, trusted pair) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{own.tls()}, ClientAuth: tls.RequireAnyClientCert,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if !bytes.Equal(raw[0], trusted.cert.Raw) {
+				return errors.New("not the kernel's certificate")
+			}
+			return nil
+		}}
+}
+
+// counting is a listener that counts the connections that it accepts.
+type counting struct {
+	net.Listener
+	n atomic.Int32
+}
+
+func (l *counting) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.n.Add(1)
+	}
+	return c, err
+}
+
+// serveTCP serves p over TLS with cfg, or in plaintext when cfg is nil, on a TCP address
+// of the loopback, and returns that address and its listener.
+func serveTCP(t testing.TB, p *plugin, cfg *tls.Config) (string, *counting) {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &counting{Listener: lis}
+	var opts []grpc.ServerOption
+	if cfg != nil {
+		opts = append(opts, grpc.Creds(credentials.NewTLS(cfg)))
+	}
+	srv := grpc.NewServer(opts...)
+	handshake.RegisterHandshakeServer(srv, p)
+	remotev0.RegisterRemoteServer(srv, p)
+	go srv.Serve(l)
+	t.Cleanup(srv.Stop)
+	return lis.Addr().String(), l
+}
+
+// counted is a plugin of the tests that counts the Hello calls it answers.
+func counted() (*plugin, *atomic.Int32) {
+	n := new(atomic.Int32)
+	return &plugin{hello: func(context.Context, *handshake.Hello) (*handshake.Hello, error) { n.Add(1); return answer(), nil }}, n
+}
+
+// logged has the default logger, which Dial writes to, write to a log that the test reads
+// until the test ends, and then restores it and the output of the package log, which
+// slog.SetDefault changes.
+func logged(t testing.TB) *logs {
+	l, w, flags, old := &logs{}, log.Writer(), log.Flags(), slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(l, nil)))
+	t.Cleanup(func() { slog.SetDefault(old); log.SetOutput(w); log.SetFlags(flags) })
+	return l
+}
+
+// identityRefused says whether err is the refusal of an identity of row 4 of ADR-061
+// decision 52, whose reason is text: UNAUTHENTICATED with no reason of the closed list.
+func identityRefused(err error, text string) bool {
+	var e *remote.Error
+	return errors.As(err, &e) && e.Code == codes.Unauthenticated && e.Reason == "" && e.Message == text
+}
+
+// The TLS dial of ADR-041 decision 28, Dial, with the Files of the owner answers of
+// 2026-12-05 on group 2 (answer G2-Q4, under decision 35), against scripted instances on
+// the loopback whose TLS the test sets. Dial accepts only a host and a port, and an
+// endpoint of any other form, a Unix socket, a unix: target and a URL among them, and a
+// dial without the plugin id or a path of the three files of decision 23, fail with the
+// rule named and no byte sent (ADR-041 decision 37; ADR-044 decision 37 and Q19 (a)).
+// A file of the kernel's pair that is missing fails before any dial, and a missing pin is
+// revoked with no byte sent (decision 26). The pinned instance is accepted, Dial returns
+// only once decision 21 has passed both ways, and the kernel side logs the plugin id and
+// the fingerprint of the instance once, with no key material. Each identity case of row 4
+// of ADR-061 decision 52 is refused before Hello, with the reason that names it, the
+// fingerprints that the kernel expected and saw and the kernel's own, and the
+// fingerprint that the kernel saw in its log: another certificate, one signed by the
+// kernel's key or by the instance's (decisions 21 and 37), one whose URI name is another
+// plugin, a peer that refuses the kernel's certificate, a listener in plaintext and one
+// of TLS 1.2 alone. An endpoint where nothing listens is UNAVAILABLE, and a listener that
+// never answers ends at the handshake bound, the smaller of Timings.Handshake and four
+// fifths of what is left of the deadline of ctx (decision 16): neither is a refusal, but
+// an instance that did not answer (row 3). The pin and the kernel's pair are read at each
+// dial, so files replaced between two dials are used at the second (decisions 26 and 37).
+func TestDial(t *testing.T) {
+	marks := expectfail.Set{
+		"an endpoint that is not a host and a port":     "the TLS dial is not built",
+		"a dial with no plugin id or no path of a file": "the TLS dial is not built",
+		"a file of the kernel's pair that is missing":   "the TLS dial is not built",
+		"no pin":              "the TLS dial is not built",
+		"the pinned instance": "the TLS dial is not built",
+		"another certificate": "the TLS dial is not built",
+		"a certificate signed by the kernel's key":     "the TLS dial is not built",
+		"a certificate signed by the instance's key":   "the TLS dial is not built",
+		"a URI name of another plugin":                 "the TLS dial is not built",
+		"a peer that refuses the kernel's certificate": "the TLS dial is not built",
+		"a listener in plaintext":                      "the TLS dial is not built",
+		"a peer of TLS 1.2 alone":                      "the TLS dial is not built",
+		"an endpoint where nothing listens":            "the TLS dial is not built",
+		"a listener that never answers":                "the TLS dial is not built",
+		"the files of a later dial":                    "the TLS dial is not built",
+	}
+	ids := newIdentities(t)
+	ctx := func(t testing.TB) context.Context { return timeout(t, 10*time.Second) }
+	notPinned := func(expected, saw pair) string {
+		return fmt.Sprintf("the peer at the endpoint of acme/echo is not the pinned instance: expected %s, saw %s", expected.fingerprint(), saw.fingerprint())
+	}
+	// refused runs a dial of acme/echo, whose pin is pin, against an instance that serves
+	// with cfg, and wants the refusal text before Hello and, unless it is empty, seen in
+	// the log of the kernel side.
+	refused := func(t testing.TB, pin pair, cfg *tls.Config, text, seen string) {
+		p, hellos := counted()
+		addr, _ := serveTCP(t, p, cfg)
+		l := logged(t)
+		c, err := Dial(ctx(t), addr, home(t, ids.kernel, &pin), Timings{})
+		if c != nil {
+			c.Close()
+		}
+		if !identityRefused(err, text) || hellos.Load() != 0 {
+			t.Errorf("Dial: %#v after %d Hello calls, want UNAUTHENTICATED with %q and none", err, hellos.Load(), text)
+		}
+		if seen != "" && !strings.Contains(l.String(), seen) {
+			t.Errorf("the log of the kernel side does not name the certificate that it saw, %s:\n%s", seen, l)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(t testing.TB)
+	}{
+		{"an endpoint that is not a host and a port", func(t testing.TB) {
+			dir, err := os.MkdirTemp("", "kd")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			sock := filepath.Join(dir, "s.sock")
+			ul, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unix := &counting{Listener: ul}
+			t.Cleanup(func() { ul.Close() })
+			go func() {
+				for c, err := unix.Accept(); err == nil; c, err = unix.Accept() {
+					c.Close()
+				}
+			}()
+			p, hellos := counted()
+			addr, tcp := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+			_, port, _ := net.SplitHostPort(addr)
+			files := home(t, ids.kernel, &ids.instance)
+			for _, e := range []string{sock, "unix:" + sock, "unix://" + sock, "http://" + addr, "https://" + addr + "/", "dns:///" + addr, addr + "/x", "127.0.0.1", "127.0.0.1:", ":" + port, ""} {
+				if _, err := Dial(ctx(t), e, files, Timings{}); err == nil || !strings.Contains(err.Error(), "is not a host and a port") {
+					t.Errorf("Dial of %q: %v, want an error that names the rule", e, err)
+				}
+			}
+			if n, m, h := unix.n.Load(), tcp.n.Load(), hellos.Load(); n+m+h != 0 {
+				t.Errorf("the dials made %d connections to the socket, %d to the address and %d Hello calls, want none", n, m, h)
+			}
+		}},
+		{"a dial with no plugin id or no path of a file", func(t testing.TB) {
+			addr, tcp := serveTCP(t, &plugin{}, instanceTLS(ids.instance, ids.kernel))
+			full := home(t, ids.kernel, &ids.instance)
+			for _, f := range []func(*Files){func(f *Files) { f.Plugin = "" }, func(f *Files) { f.Key = "" }, func(f *Files) { f.Cert = "" }, func(f *Files) { f.Pin = "" }} {
+				files := full
+				f(&files)
+				if _, err := Dial(ctx(t), addr, files, Timings{}); err == nil || !strings.Contains(err.Error(), "needs the plugin id and the paths of the three files") {
+					t.Errorf("Dial with %+v: %v, want an error that names the rule", files, err)
+				}
+			}
+			if n := tcp.n.Load(); n != 0 {
+				t.Errorf("the dials made %d connections, want none", n)
+			}
+		}},
+		{"a file of the kernel's pair that is missing", func(t testing.TB) {
+			addr, tcp := serveTCP(t, &plugin{}, instanceTLS(ids.instance, ids.kernel))
+			for _, gone := range []func(Files) string{func(f Files) string { return f.Key }, func(f Files) string { return f.Cert }} {
+				files := home(t, ids.kernel, &ids.instance)
+				path := gone(files)
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := Dial(ctx(t), addr, files, Timings{}); err == nil || !strings.Contains(err.Error(), path) {
+					t.Errorf("Dial with no %s: %v, want an error that names it", path, err)
+				}
+			}
+			if n := tcp.n.Load(); n != 0 {
+				t.Errorf("the dials made %d connections, want none", n)
+			}
+		}},
+		{"no pin", func(t testing.TB) {
+			addr, tcp := serveTCP(t, &plugin{}, instanceTLS(ids.instance, ids.kernel))
+			if _, err := Dial(ctx(t), addr, home(t, ids.kernel, nil), Timings{}); !isStatus(err, codes.Unauthenticated, remote.ReasonRevoked) || tcp.n.Load() != 0 {
+				t.Errorf("Dial with no pin: %#v after %d connections, want revoked and none", err, tcp.n.Load())
+			}
+		}},
+		{"the pinned instance", func(t testing.TB) {
+			p, hellos := counted()
+			addr, tcp := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+			l := logged(t)
+			c, err := Dial(ctx(t), addr, home(t, ids.kernel, &ids.instance), Timings{})
+			if err != nil {
+				t.Fatalf("Dial of the pinned instance: %v", err)
+			}
+			t.Cleanup(func() { c.Close() })
+			if n := strings.Count(l.String(), ids.instance.fingerprint()); n != 1 || !strings.Contains(l.String(), "acme/echo") || hellos.Load() != 0 {
+				t.Errorf("%d lines name the fingerprint of the instance, and %d Hello calls before the handshake, want one line that names acme/echo and none:\n%s", n, hellos.Load(), l)
+			}
+			if s := l.String(); strings.Contains(s, "PRIVATE") || strings.Contains(s, string(ids.kernel.keyPEM(t)[40:80])) {
+				t.Errorf("the log holds key material:\n%s", s)
+			}
+			if err := c.Handshake(ctx(t), row(nil)); err != nil || hellos.Load() != 1 || tcp.n.Load() != 1 {
+				t.Errorf("the handshake on the connection of Dial: %v, after %d Hello calls on %d connections, want one on one", err, hellos.Load(), tcp.n.Load())
+			}
+			if strings.Count(l.String(), ids.instance.fingerprint()) != 1 {
+				t.Errorf("the identity is logged again after the handshake:\n%s", l)
+			}
+		}},
+		{"another certificate", func(t testing.TB) {
+			other := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, nil)
+			refused(t, ids.instance, instanceTLS(other, ids.kernel), notPinned(ids.instance, other), other.fingerprint())
+		}},
+		{"a certificate signed by the kernel's key", func(t testing.TB) {
+			byKernel := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, &ids.kernel)
+			refused(t, ids.instance, instanceTLS(byKernel, ids.kernel), notPinned(ids.instance, byKernel), byKernel.fingerprint())
+		}},
+		{"a certificate signed by the instance's key", func(t testing.TB) {
+			byInstance := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, &ids.instance)
+			refused(t, ids.instance, instanceTLS(byInstance, ids.kernel), notPinned(ids.instance, byInstance), byInstance.fingerprint())
+		}},
+		{"a URI name of another plugin", func(t testing.TB) {
+			// The certificate equals the pin, and names another plugin than the row's.
+			another := newPair(t, "acme/other", "aiops://plugin/acme/other", x509.ExtKeyUsageServerAuth, nil)
+			refused(t, another, instanceTLS(another, ids.kernel), notPinned(another, another), another.fingerprint())
+		}},
+		{"a peer that refuses the kernel's certificate", func(t testing.TB) {
+			stale := newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, nil)
+			refused(t, ids.instance, instanceTLS(ids.instance, stale),
+				"the peer at the endpoint of acme/echo refused the kernel's certificate "+ids.kernel.fingerprint(), "")
+		}},
+		{"a listener in plaintext", func(t testing.TB) {
+			refused(t, ids.instance, nil, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
+		}},
+		{"a peer of TLS 1.2 alone", func(t testing.TB) {
+			cfg := instanceTLS(ids.instance, ids.kernel)
+			cfg.MinVersion, cfg.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
+			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
+		}},
+		{"an endpoint where nothing listens", func(t testing.TB) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := lis.Addr().String()
+			lis.Close()
+			if _, err := Dial(ctx(t), addr, home(t, ids.kernel, &ids.instance), Timings{}); !isStatus(err, codes.Unavailable, "") {
+				t.Errorf("Dial where nothing listens: %#v, want UNAVAILABLE, an instance that did not answer", err)
+			}
+		}},
+		{"a listener that never answers", func(t testing.TB) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := &counting{Listener: lis}
+			t.Cleanup(func() { lis.Close() })
+			go func() {
+				var conns []net.Conn
+				for c, err := held.Accept(); err == nil; c, err = held.Accept() {
+					conns = append(conns, c)
+				}
+				for _, c := range conns {
+					c.Close()
+				}
+			}()
+			files := home(t, ids.kernel, &ids.instance)
+			// A bound that the dial does not keep is passed by more than the longest
+			// wait, or ends with the end of ctx, which is no handshake bound.
+			for _, b := range []struct {
+				what      string
+				tm        Timings
+				ctx, most time.Duration
+			}{
+				{"Timings.Handshake", Timings{Handshake: 300 * time.Millisecond}, 10 * time.Second, 5 * time.Second},
+				{"four fifths of the deadline of ctx", Timings{Handshake: 30 * time.Second}, 2 * time.Second, 2 * time.Second},
+			} {
+				start := time.Now()
+				_, err := Dial(timeout(t, b.ctx), lis.Addr().String(), files, b.tm)
+				if took := time.Since(start); !errors.Is(err, errBound) || took >= b.most {
+					t.Errorf("a dial bounded by %s: %v after %v, want the handshake bound", b.what, err, took)
+				}
+			}
+			if n := held.n.Load(); n != 2 {
+				t.Errorf("%d connections, want 2", n)
+			}
+		}},
+		{"the files of a later dial", func(t testing.TB) {
+			next := newIdentities(t)
+			first, _ := serveTCP(t, &plugin{}, instanceTLS(ids.instance, ids.kernel))
+			second, _ := serveTCP(t, &plugin{}, instanceTLS(next.instance, next.kernel))
+			files := home(t, ids.kernel, &ids.instance)
+			c, err := Dial(ctx(t), first, files, Timings{})
+			if err != nil {
+				t.Fatalf("the first dial: %v", err)
+			}
+			c.Close()
+			rewrite(t, files, next.kernel, &next.instance)
+			if c, err = Dial(ctx(t), second, files, Timings{}); err != nil {
+				t.Fatalf("a dial after the pin and the kernel's pair are replaced: %v", err)
+			}
+			c.Close()
+			if _, err := Dial(ctx(t), first, files, Timings{}); !identityRefused(err, notPinned(next.instance, ids.instance)) {
+				t.Errorf("a dial of the instance of the old pin: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+	}
+}
+
+// remotehostTLS starts a plugin process of sdk/remotehost that serves p in the TLS form
+// of decision 23, on a TCP address of the loopback, with the instance's directory dir, and
+// returns that address. Serve reports no address, so the test takes a free port, and
+// another when a process took that one before Serve listened on it.
+func remotehostTLS(t testing.TB, p *crossPlugin, dir string) string {
+	t.Helper()
+	t.Setenv("AIOPS_REMOTE_CREDENTIALS", dir)
+	for range 5 {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := lis.Addr().String()
+		lis.Close()
+		t.Setenv("AIOPS_REMOTE_LISTEN", addr)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- remotehost.Serve(ctx, p.plugin(), "1.2.3", crossManifest, remoteechoers.Adapter, remotestampers.Adapter)
+		}()
+		if err = listening(addr, done); err == nil {
+			t.Cleanup(func() { cancel(); <-done })
+			return addr
+		}
+		cancel()
+		if !strings.Contains(err.Error(), "address already in use") {
+			t.Fatalf("the plugin process: %v", err)
+		}
+	}
+	t.Fatal("the plugin process found no free port")
+	return ""
+}
+
+// listening waits until addr accepts a connection and returns nil then, or the error of
+// Serve once done holds it, or an error after 10 s.
+func listening(addr string, done <-chan error) error {
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		select {
+		case err := <-done:
+			return fmt.Errorf("Serve returned: %v", err)
+		default:
+		}
+		if conn, err := net.Dial("tcp", addr); err == nil {
+			conn.Close()
+			return nil
+		}
+	}
+	return errors.New("it does not listen")
+}
+
+// directory writes the instance's directory of decision 23: the instance's key and
+// certificate, and kernel as the kernel's certificate.
+func directory(t testing.TB, instance, kernel pair) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, b := range map[string][]byte{"key.pem": instance.keyPEM(t), "cert.pem": instance.certPEM(), "kernel.pem": kernel.certPEM()} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// The TLS dial against a plugin process of sdk/remotehost in its TLS form (ADR-041
+// decisions 21, 23 and 37): the pinned instance completes the handshake and serves a call
+// through the adapter of echoers, and an instance whose directory holds another kernel's
+// certificate refuses the kernel, which Dial reports as row 4 of ADR-061 decision 52 with
+// the fingerprint of the kernel's certificate.
+func TestDialRemotehost(t *testing.T) {
+	marks := expectfail.Set{
+		"the pinned instance":                               "the TLS dial is not built",
+		"an instance that refuses the kernel's certificate": "the TLS dial is not built",
+	}
+	ids := newIdentities(t)
+	t.Run("the pinned instance", func(t *testing.T) {
+		addr := remotehostTLS(t, &crossPlugin{}, directory(t, ids.instance, ids.kernel))
+		marks.Run(t, "the pinned instance", func(t testing.TB) {
+			c, err := Dial(timeout(t, 10*time.Second), addr, home(t, ids.kernel, &ids.instance), Timings{})
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			t.Cleanup(func() { c.Close() })
+			regs := make(chan registration, 8)
+			ctx := timeout(t, 10*time.Second)
+			if err := c.Handshake(ctx, accepting(regs)); err != nil {
+				t.Fatalf("the handshake: %v", err)
+			}
+			if err := c.Activate(ctx, "g1", []byte(`{"echoers":["a"],"stampers":[]}`)); err != nil {
+				t.Fatalf("the activation: %v", err)
+			}
+			if out, err := remoteechoers.NewEchoer(c, next(t, regs).effect).Echo(ctx, "x"); err != nil || out != "a: x" {
+				t.Errorf("Echo through the adapter: %q, %v", out, err)
+			}
+		})
+	})
+	t.Run("an instance that refuses the kernel's certificate", func(t *testing.T) {
+		stale := newPair(t, "aiops-kernel", "aiops://kernel", x509.ExtKeyUsageClientAuth, nil)
+		addr := remotehostTLS(t, &crossPlugin{}, directory(t, ids.instance, stale))
+		marks.Run(t, "an instance that refuses the kernel's certificate", func(t testing.TB) {
+			_, err := Dial(timeout(t, 10*time.Second), addr, home(t, ids.kernel, &ids.instance), Timings{})
+			if want := "the peer at the endpoint of acme/echo refused the kernel's certificate " + ids.kernel.fingerprint(); !identityRefused(err, want) {
+				t.Errorf("Dial: %#v, want UNAUTHENTICATED with %q", err, want)
+			}
+		})
+	})
+}
