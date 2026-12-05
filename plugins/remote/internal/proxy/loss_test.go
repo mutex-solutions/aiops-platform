@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package proxy_test
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
+	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+)
+
+// never says whether the states of f never held one of bad.
+func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
+	return !slices.ContainsFunc(w.states(f), func(s kernel.State) bool { return slices.Contains(bad, s) })
+}
+
+// The life of a proxy row after its first session, and of a load that gets no answer: a
+// lost session that comes back inside the reconnect budget, one that does not and its
+// report, a dial at load that gets no answer, a denial and its retry, flapping, a missing
+// Pong, a reconnect with no Activated, a reconnect that gets no session, a revoked pin,
+// ErrNotReady on a reconnect and the config of the next activation (ADR-041 decisions 9,
+// 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
+func TestLoss(t *testing.T) {
+	ctx := context.Background()
+	marks := expectfail.Set{
+		"a session lost and back inside the budget keeps the row ACTIVE": "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"a session that does not come back is reported":                  "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"a dial at load that gets no answer is PENDING":                  "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"flapping":                 "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"a missing Pong is a loss": "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"a reconnect with no Activated fails at its bound":  "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"a reconnect that gets no session is dialled again": "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"ErrNotReady on a reconnect":                        "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+		"the next Activate carries the committed config":    "a lost session, and a dial at load that gets no answer, fail the proxy: it dials again and reports nothing",
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(t testing.TB)
+	}{
+		// A lost session leaves the row ACTIVE: a call fails at once with UNAVAILABLE while no
+		// session holds, the next activation takes over the entry that it registers again,
+		// with the next epoch, and an entry that it does not register again by Activated is
+		// unwound.
+		{"a session lost and back inside the budget keeps the row ACTIVE", func(t testing.TB) {
+			w := newWorld(t)
+			lose, release := make(chan struct{}), make(chan struct{})
+			in := w.serve(&instance{
+				hello: func(ctx context.Context, n int) error {
+					if n == 2 {
+						select {
+						case <-release:
+						case <-ctx.Done():
+						}
+					}
+					return nil
+				},
+				play: func(n int, p *peer) error {
+					if n == 1 {
+						p.activate(nil, func() bool { p.register("echoers@0.2", "a", 1); p.register("echoers@0.2", "b", 2); return true })
+						<-lose
+						return nil
+					}
+					p.activate(nil, func() bool { p.register("echoers@0.2", "a", 7); return true })
+					return p.hold()
+				}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			until(t, "the dispatcher holds a and b", func() bool { return slices.Equal(w.echo.Inventory(), []string{"a", "b"}) })
+			first := next(t, in.opens)
+			a, _ := w.echo.Contribution("a")
+			close(lose)
+			until(t, "a second Hello", func() bool { return in.hellos.Load() >= 2 })
+			call, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			if _, err := a.Echo(call, "hi"); remote.StatusOf(err).Code != codes.Unavailable || time.Since(start) > 500*time.Millisecond {
+				t.Errorf("a call while no session holds: %v after %v, want UNAVAILABLE at once", err, time.Since(start))
+			}
+			close(release)
+			second := next(t, in.opens)
+			until(t, "the dispatcher holds a alone", func() bool { return slices.Equal(w.echo.Inventory(), []string{"a"}) })
+			if again, _ := w.echo.Contribution("a"); again != a {
+				t.Error("the second activation registered a anew; want it to take over the entry")
+			}
+			if r, err := a.Echo(call, "hi"); r != "remote:hi" || err != nil {
+				t.Errorf("Echo after the return: %q, %v", r, err)
+			}
+			if c := next(t, in.echoes); c.effect != "7" || c.activation != idOf(second.GetActivation()) || second.GetActivation().GetEpoch() <= first.GetActivation().GetEpoch() {
+				t.Errorf("the call carried %s and the effect %s, want the next activation %s and 7", c.activation, c.effect, idOf(second.GetActivation()))
+			}
+			if !w.never(f, kernel.Failed, kernel.Pending) || w.state(f) != kernel.Active {
+				t.Errorf("the states %v, want ACTIVE throughout", w.states(f))
+			}
+		}},
+		// A session that does not come back within the budget is reported with the attempt
+		// value that it was dialled with; the row is PENDING, and the log holds the reason of
+		// row 3 of ADR-061 decision 52 and the step.
+		{"a session that does not come back is reported", func(t testing.TB) {
+			w := newWorld(t)
+			lose := make(chan struct{})
+			in := w.serve(&instance{play: func(n int, p *peer) error { p.activate(nil); <-lose; return nil }}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			in.srv.Stop()
+			close(lose)
+			w.want(f, kernel.Pending)
+			if r := w.side.Reports(); !slices.Equal(r, []sidecarsfake.Report{{Name: id, Attempt: "a1"}}) || !w.never(f, kernel.Failed) {
+				t.Errorf("the reports %v and the states %v, want one of a1 and never FAILED", r, w.states(f))
+			}
+			if l := w.logs.String(); !strings.Contains(l, `the instance of acme/echo did not answer: run \"aiopsctl plugin start acme/echo\"`) || !strings.Contains(l, "step=reconnect") {
+				t.Errorf("the log holds no reason of row 3 and no step:\n%s", l)
+			}
+		}},
+		// A dial at load that gets no answer within the handshake wait is reported before
+		// the load deadline, with no error: the row is PENDING and never FAILED, under the
+		// limits of the release with the zero Timings, and under those of the test
+		// distribution with shorter ones (ADR-041 decision 16).
+		{"a dial at load that gets no answer is PENDING", func(t testing.TB) {
+			for _, c := range []struct {
+				load time.Duration
+				tm   kernelside.Timings
+			}{{10 * time.Second, kernelside.Timings{}}, {time.Second, kernelside.Timings{Handshake: 400 * time.Millisecond, FirstWait: 20 * time.Millisecond}}} {
+				w := newWorld(t, kerneltest.WithDeadlines(c.load, 10*time.Second, 10*time.Second))
+				w.timings = c.tm
+				lis, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { lis.Close() })
+				go func() {
+					for {
+						conn, err := lis.Accept()
+						if err != nil {
+							return
+						}
+						t.Cleanup(func() { conn.Close() })
+					}
+				}()
+				w.side.Set(id, lis.Addr().String(), "a2")
+				start := time.Now()
+				f := w.mount(nil)
+				until(t, "a report", func() bool { return len(w.side.Reports()) > 0 })
+				if d := time.Since(start); d >= c.load || w.side.Reports()[0] != (sidecarsfake.Report{Name: id, Attempt: "a2"}) {
+					t.Errorf("under a load deadline of %v the report %v came after %v", c.load, w.side.Reports(), d)
+				}
+				w.want(f, kernel.Pending)
+				if !w.never(f, kernel.Failed) || w.snapshot(f).Error != "" {
+					t.Errorf("the states %v and the error %q, want never FAILED", w.states(f), w.snapshot(f).Error)
+				}
+			}
+		}},
+		// A denial fails the proxy, and the retry of restart-policy dials again, so an
+		// instance that is admitted then is picked up (ADR-041 decision 18).
+		{"a denial is FAILED and a retry recovers it", func(t testing.TB) {
+			w := newWorld(t)
+			var deny atomic.Bool
+			deny.Store(true)
+			w.gate.verdict = func() error {
+				if deny.Load() {
+					return denial{3, "no common major"}
+				}
+				return nil
+			}
+			w.serve(&instance{}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.failed(f)
+			deny.Store(false)
+			if err := f.Update(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+			w.want(f, kernel.Active)
+		}},
+		// A peer that completes the handshake and the activation and closes fails the proxy
+		// as flapping at the eighth such loss within the window; sessions that are held do
+		// not count.
+		{"flapping", func(t testing.TB) {
+			w := newWorld(t)
+			in := w.serve(&instance{play: func(_ int, p *peer) error { p.activate(nil); return nil }}, &w.instance, "a1")
+			f := w.mount(nil)
+			if said := w.failed(f); said != "the instance of acme/echo lost 8 sessions within 1m0s, none of them held: flapping" || in.opened.Load() != 8 {
+				t.Errorf("the reason %q after %d sessions, want flapping after 8", said, in.opened.Load())
+			}
+			w = newWorld(t)
+			w.timings.Held = 100 * time.Millisecond
+			in = w.serve(&instance{play: func(n int, p *peer) error {
+				p.activate(nil)
+				if n > 10 {
+					return p.hold()
+				}
+				time.Sleep(150 * time.Millisecond)
+				return nil
+			}}, &w.instance, "a1")
+			f = w.mount(nil)
+			until(t, "the eleventh session", func() bool { return in.opened.Load() == 11 })
+			w.want(f, kernel.Active)
+			if !w.never(f, kernel.Failed) {
+				t.Errorf("the states %v after 10 held sessions lost, want never FAILED", w.states(f))
+			}
+		}},
+		// A Pong that does not come loses the session, and the proxy dials again.
+		{"a missing Pong is a loss", func(t testing.TB) {
+			w := newWorld(t)
+			in := w.serve(&instance{play: func(n int, p *peer) error {
+				p.silent.Store(n == 1)
+				p.activate(nil)
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			until(t, "the second session", func() bool { return in.opened.Load() == 2 })
+			w.want(f, kernel.Active)
+			if !w.never(f, kernel.Failed, kernel.Pending) {
+				t.Errorf("the states %v, want ACTIVE throughout", w.states(f))
+			}
+		}},
+		// A reconnect whose Activated never comes fails the proxy at the bound of its
+		// activation, the end of the budget.
+		{"a reconnect with no Activated fails at its bound", func(t testing.TB) {
+			w := newWorld(t)
+			var lost atomic.Int64
+			w.serve(&instance{play: func(n int, p *peer) error {
+				if n == 1 {
+					p.activate(nil)
+					lost.Store(time.Now().UnixNano())
+					return nil
+				}
+				p.activate(nil, func() bool { return false })
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			said := w.failed(f)
+			if d := time.Since(time.Unix(0, lost.Load())); said != "the instance of acme/echo sent no Activated by the bound of its activation" || d > short.Budget+time.Second {
+				t.Errorf("the reason %q after %v from the loss, want no Activated within the budget of %v", said, d, short.Budget)
+			}
+		}},
+		// A Hello that the instance's transport refuses with RESOURCE_EXHAUSTED and no reason
+		// is a dial that got no session: the proxy dials again and counts no loss (ADR-041
+		// decisions 61 and 65).
+		{"a reconnect that gets no session is dialled again", func(t testing.TB) {
+			w := newWorld(t)
+			in := w.serve(&instance{
+				hello: func(_ context.Context, n int) error {
+					if n == 2 {
+						return status.Error(codes.ResourceExhausted, "busy")
+					}
+					return nil
+				},
+				play: func(n int, p *peer) error {
+					p.activate(nil)
+					if n == 1 {
+						return nil
+					}
+					return p.hold()
+				}}, &w.instance, "a1")
+			f := w.mount(nil)
+			until(t, "the second session", func() bool { return in.opened.Load() == 2 })
+			w.want(f, kernel.Active)
+			if in.hellos.Load() != 3 || !w.never(f, kernel.Failed, kernel.Pending) {
+				t.Errorf("%d Hello calls and the states %v, want 3 and ACTIVE throughout", in.hellos.Load(), w.states(f))
+			}
+		}},
+		// A pin that is deleted, or replaced, ends the session at the next liveness check with
+		// Bye with revoked, and the proxy fails (ADR-041 decision 26).
+		{"a revoked pin fails the proxy within one Ping", func(t testing.TB) {
+			for _, revoke := range []func(w *world){
+				func(w *world) { os.Remove(filepath.Join(w.home, "remote/pins", id, "cert.pem")) },
+				func(w *world) {
+					w.write("remote/pins/"+id+"/cert.pem", newPair(w.t, "aiops://plugin/"+id, 0).certPEM())
+				},
+			} {
+				w := newWorld(t)
+				byes := make(chan *remotev0.Status, 1)
+				w.serve(&instance{play: func(_ int, p *peer) error { p.activate(nil); byes <- p.bye(); return nil }}, &w.instance, "a1")
+				f := w.mount(nil)
+				w.want(f, kernel.Active)
+				revoke(w)
+				if said := w.failed(f); said != "the pin of acme/echo is absent, or is not the certificate that its session was opened with (revoked)" {
+					t.Errorf("the reason %q, want revoked", said)
+				}
+				if b := next(t, byes); b.GetReason() != remote.ReasonRevoked {
+					t.Errorf("the Bye %v, want revoked", b)
+				}
+			}
+		}},
+		// On a reconnect a lookup that answers ErrNotReady counts as a dial that got no
+		// answer, and no report names it: the row is PENDING once the provider's check
+		// refuses it (answer G2-Q1).
+		{"ErrNotReady on a reconnect", func(t testing.TB) {
+			w := newWorld(t)
+			lose := make(chan struct{})
+			w.serve(&instance{play: func(n int, p *peer) error { p.activate(nil); <-lose; return nil }}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			w.side.Remove(id)
+			close(lose)
+			w.want(f, kernel.Pending)
+			if r := w.side.Reports(); len(r) != 0 || !w.never(f, kernel.Failed) {
+				t.Errorf("the reports %v and the states %v, want none and never FAILED", r, w.states(f))
+			}
+		}},
+		// A ConfigUpdated with an error ends the session, and the Activate of the next
+		// activation carries the committed config (ADR-041 decision 16).
+		{"the next Activate carries the committed config", func(t testing.TB) {
+			w := newWorld(t)
+			acts := make(chan *remotev0.Activate, 2)
+			w.serve(&instance{play: func(n int, p *peer) error {
+				if n == 1 {
+					p.updated.Store(&remotev0.Status{Code: uint32(codes.FailedPrecondition), Message: "no"})
+					acts <- p.activate(nil)
+					p.bye()
+					return nil
+				}
+				acts <- p.activate(nil)
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(map[string]any{"greeting": "hi"})
+			w.want(f, kernel.Active)
+			if _, err := w.root.Batch(ctx, kernel.CommitOp(f, map[string]any{"greeting": "bye"})); err != nil {
+				t.Fatal(err)
+			}
+			if a, b := next(t, acts), next(t, acts); string(a.GetConfig()) != `{"greeting":"hi"}` || string(b.GetConfig()) != `{"greeting":"bye"}` {
+				t.Errorf("the Activates carried %s and %s, want the config of the row, then the committed one", a.GetConfig(), b.GetConfig())
+			}
+			w.want(f, kernel.Active)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+	}
+}
