@@ -11,7 +11,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -19,10 +18,6 @@ import (
 // consumer, the eight launch keys and sidecars, Compose returns one composition, and
 // the recheck notifies sidecars on the root, as boot's does.
 func TestConformance(t *testing.T) {
-	expectfail.Test(t, "the fake of launch provides neither remoteHandshake nor sidecarsRecheck", testConformance)
-}
-
-func testConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
 		l, p := fake.New()
 		l.ProfileName, l.RoleName, l.Argv, l.Flags, l.Environment = s.Profile, s.Role, s.Args, s.Flags, s.Env

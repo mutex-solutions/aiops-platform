@@ -40,6 +40,8 @@ consumers:
   profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops-test/test-state]
   reload: [aiops/reload-socket, aiops-test/test-state]
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key]
+  remoteHandshake: [aiops/remote]
+  sidecarsRecheck: [aiops/sidecars-static]
 sealedHooks:
   internal/status: [aiops/restart-policy, aiops/readiness]
   internal/config: [aiops/config-refs]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package fake is the in-memory launcher of the launch definition: one value that
-// serves all six launch keys, scripted by the test (07-c4-plugin-sdk.md:1410;
+// serves every launch key, scripted by the test (07-c4-plugin-sdk.md:1410;
 // 03-c3-kernel.md:81 "Launch services are definitions with fakes, so reload,
 // readiness and config-refs mount alone in a test"). It imports the standard
 // library, sdk/kernel and its definition only.
@@ -9,6 +9,7 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -74,7 +75,7 @@ var (
 	_ launch.AppExit        = (*Launcher)(nil)
 )
 
-// New returns an empty launcher and the plugin that provides the six launch keys.
+// New returns an empty launcher and the plugin that provides the eight launch keys.
 // Each call returns a new plugin value, which a test lists in the provider binding
 // map to stand for the launcher. Each key serves a value with the methods of its own
 // interface only: Exits is the test's (no side door, 07-c4-plugin-sdk.md §4.3). The
@@ -85,7 +86,7 @@ func New() (*Launcher, kernel.Plugin) {
 	return f, kernel.Define(kernel.Plugin{
 		ID: "aiops/launch-fake",
 		Provides: []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
-			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey},
+			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey},
 		Apply: func(c *kernel.Context, _ any) error {
 			for _, err := range []error{
 				launch.ProfileContextKey.Provide(c, served{f, c.Std()}),
@@ -94,6 +95,8 @@ func New() (*Launcher, kernel.Plugin) {
 				launch.ReadyKey.Provide(c, struct{ launch.Ready }{f}),
 				launch.KillSwitchesKey.Provide(c, struct{ launch.KillSwitches }{f}),
 				launch.AppExitKey.Provide(c, struct{ launch.AppExit }{f}),
+				launch.RemoteHandshakeKey.Provide(c, struct{ launch.RemoteHandshake }{handshake{f}}),
+				launch.SidecarsRecheckKey.Provide(c, recheck{f, c.Std()}),
 			} {
 				if err != nil {
 					return err
@@ -102,6 +105,33 @@ func New() (*Launcher, kernel.Plugin) {
 			return nil
 		},
 	})
+}
+
+// handshake is what an activation provides under remoteHandshake: HandshakeFn.
+type handshake struct{ f *Launcher }
+
+func (h handshake) Entry(kept []byte) (launch.HandshakeEntry, error) {
+	if h.f.HandshakeFn == nil {
+		return nil, errors.New("launch fake: no HandshakeFn, so no handshake entry")
+	}
+	return h.f.HandshakeFn(kept)
+}
+
+// recheck is what an activation provides under sidecarsRecheck: RecheckFn, refused with
+// kernel.ErrInactive once that activation is released, as the launcher's is.
+type recheck struct {
+	f   *Launcher
+	std context.Context
+}
+
+func (r recheck) Recheck() error {
+	if r.std.Err() != nil {
+		return kernel.ErrInactive
+	}
+	if r.f.RecheckFn == nil {
+		return nil
+	}
+	return r.f.RecheckFn()
 }
 
 // served is what an activation provides under profileContext: the profileContext,

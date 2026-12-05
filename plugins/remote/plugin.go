@@ -28,12 +28,13 @@ const ID = "aiops/remote"
 type Config struct{}
 
 // Plugin is the defined value of the proxy plugin, with its fixed needs: sidecars,
-// which tells it the endpoint of the instance, and cmdline, from which it reads the
-// home (ADR-041 decision 35, the addition of 2026-12-05 on group 2). Its entry is the
-// one that the binding lists name.
+// which tells it the endpoint of the instance; cmdline, from which it reads the home
+// (ADR-041 decision 35, the addition of 2026-12-05 on group 2); and remoteHandshake,
+// the handshake entry of the gate, whose one consumer it is (ADR-063 decision 57). Its
+// entry is the one that the binding lists name.
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:     ID,
-	Inject: []kernel.Dep{kernel.Need(sidecars.Key), kernel.Need(launch.CmdlineKey)},
+	Inject: []kernel.Dep{kernel.Need(sidecars.Key), kernel.Need(launch.CmdlineKey), kernel.Need(launch.RemoteHandshakeKey)},
 })
 
 // errNotBuilt is why the stand-in builds no value.

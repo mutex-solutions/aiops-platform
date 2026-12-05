@@ -6,7 +6,7 @@
 // reads no environment, no clock and no process, and does not import the kernel.
 //
 // The run half (run.go, launch.go, convert.go, limits.go) runs a composition on
-// the kernel: the five boot steps, the six launch services, signals, bounded
+// the kernel: the five boot steps, the eight launch services, signals, bounded
 // shutdown and exit codes. It takes every input as a value (RunOptions) and is the
 // only part that imports sdk/kernel and the launch, loader and composition
 // definitions. The package imports nothing from plugins/ or loader/: the loader

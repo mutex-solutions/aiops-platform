@@ -19,6 +19,10 @@ consumers:
   # The command rows that call the operations library, as in the release (ADR-061
   # decision 20).
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key]
+  # The two keys of launch 0.3, as in the release (ADR-063 decision 57; ADR-041
+  # decision 49): no fake of sidecars is on the list of sidecarsRecheck (answer G2-Q2).
+  remoteHandshake: [aiops/remote]
+  sidecarsRecheck: [aiops/sidecars-static]
 sealedHooks:
   internal/status: [aiops/restart-policy, aiops/readiness]
   internal/config: [aiops/config-refs]

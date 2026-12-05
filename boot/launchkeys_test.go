@@ -9,7 +9,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The two consumer-bound keys of launch 0.3, which boot provides (ADR-063 decision 57;
@@ -21,66 +20,64 @@ import (
 // its own (ADR-034, S2b case 11). The entry judges against the plugin.yaml that install
 // kept: its digest is admitted, and another digest is denied with check 3.
 func TestTheGateKeyCarriesTheHandshakeEntryToTheProxyAlone(t *testing.T) {
-	expectfail.Test(t, "boot provides no remoteHandshake", func(t *testing.T) {
-		for name, c := range map[string]struct {
-			own  bool
-			want State
-		}{"a copy of the proxy's value": {false, StateActive}, "a value with an entry of its own": {true, StateFailed}} {
-			t.Run(name, func(t *testing.T) {
-				r := newRemoteRun(t, remoteRunBundle)
-				proxy := r.reg.Modules[RemoteID]
-				defined := proxy.Plugin.(kernel.Plugin)
-				defined.Inject = append(defined.Inject, kernel.Need(launch.RemoteHandshakeKey))
-				proxy.Plugin, proxy.Needs = defined, append(proxy.Needs, launch.RemoteHandshakeKey.Name())
-				r.reg.Modules[RemoteID] = proxy
-				r.dist.Consumers = append(r.dist.Consumers, Binding{Key: launch.RemoteHandshakeKey.Name(), Plugins: []string{RemoteID}})
-				verdicts := make(chan [2]error, 1)
-				r.reg.Remote = func(manifest []byte) (kernel.Plugin, error) {
-					m, err := ReadManifest("plugin.yaml", manifest, ManifestLenient)
+	for name, c := range map[string]struct {
+		own  bool
+		want State
+	}{"a copy of the proxy's value": {false, StateActive}, "a value with an entry of its own": {true, StateFailed}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRemoteRun(t, remoteRunBundle)
+			proxy := r.reg.Modules[RemoteID]
+			defined := proxy.Plugin.(kernel.Plugin)
+			defined.Inject = append(defined.Inject, kernel.Need(launch.RemoteHandshakeKey))
+			proxy.Plugin, proxy.Needs = defined, append(proxy.Needs, launch.RemoteHandshakeKey.Name())
+			r.reg.Modules[RemoteID] = proxy
+			r.dist.Consumers = append(r.dist.Consumers, Binding{Key: launch.RemoteHandshakeKey.Name(), Plugins: []string{RemoteID}})
+			verdicts := make(chan [2]error, 1)
+			r.reg.Remote = func(manifest []byte) (kernel.Plugin, error) {
+				m, err := ReadManifest("plugin.yaml", manifest, ManifestLenient)
+				if err != nil {
+					return kernel.Plugin{}, err
+				}
+				v := defined
+				if c.own {
+					v = kernel.Define(defined)
+				}
+				v.ID = m.ID
+				v.Apply = func(ctx *kernel.Context, _ any) error {
+					e, err := launch.RemoteHandshakeKey.Of(ctx).Entry(manifest)
 					if err != nil {
-						return kernel.Plugin{}, err
+						return err
 					}
-					v := defined
-					if c.own {
-						v = kernel.Define(defined)
+					verdicts <- [2]error{e.Verdict([]uint32{0}, []uint32{0}, digestOf(manifest), nil),
+						e.Verdict([]uint32{0}, []uint32{0}, "sha256:"+hexA, nil)}
+					return nil
+				}
+				return v, nil
+			}
+			r.install()
+			r.trust()
+			done := make(chan int, 1)
+			go func() { done <- Run(t.Context(), r.opt) }()
+			r.waitReady(t, done)
+			if got := rowsByID(r.lastStatus().Rows)["echo:e1"].State; got != c.want {
+				t.Errorf("the row of the remote plugin is %s, want %s; stderr:\n%s", got, c.want, r.errb.String())
+			}
+			if !c.own {
+				select {
+				case v := <-verdicts:
+					var d *HandshakeDenial
+					if v[0] != nil || !errors.As(v[1], &d) || d.GateCheck() != CheckRemoteProto {
+						t.Errorf("the verdict of the kept digest is %v and of another %v; want nil and a denial of check 3", v[0], v[1])
 					}
-					v.ID = m.ID
-					v.Apply = func(ctx *kernel.Context, _ any) error {
-						e, err := launch.RemoteHandshakeKey.Of(ctx).Entry(manifest)
-						if err != nil {
-							return err
-						}
-						verdicts <- [2]error{e.Verdict([]uint32{0}, []uint32{0}, digestOf(manifest), nil),
-							e.Verdict([]uint32{0}, []uint32{0}, "sha256:"+hexA, nil)}
-						return nil
-					}
-					return v, nil
+				case <-time.After(10 * time.Second):
+					t.Error("the value of the remote plugin reached no handshake entry")
 				}
-				r.install()
-				r.trust()
-				done := make(chan int, 1)
-				go func() { done <- Run(t.Context(), r.opt) }()
-				r.waitReady(t, done)
-				if got := rowsByID(r.lastStatus().Rows)["echo:e1"].State; got != c.want {
-					t.Errorf("the row of the remote plugin is %s, want %s; stderr:\n%s", got, c.want, r.errb.String())
-				}
-				if !c.own {
-					select {
-					case v := <-verdicts:
-						var d *HandshakeDenial
-						if v[0] != nil || !errors.As(v[1], &d) || d.GateCheck() != CheckRemoteProto {
-							t.Errorf("the verdict of the kept digest is %v and of another %v; want nil and a denial of check 3", v[0], v[1])
-						}
-					case <-time.After(10 * time.Second):
-						t.Error("the value of the remote plugin reached no handshake entry")
-					}
-				}
-				if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-					t.Errorf("exit %d", code)
-				}
-			})
-		}
-	})
+			}
+			if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+				t.Errorf("exit %d", code)
+			}
+		})
+	}
 }
 
 // sidecarsRun is a run whose module table holds aiops/sidecars-static, which provides
@@ -143,40 +140,38 @@ func (r *sidecarsRun) resolved(t *testing.T) launch.SidecarsRecheck {
 // name in the key table, and only aiops/sidecars-static resolves it: the gate denies
 // another row that needs it (check 7). With no key sidecars in the key table it says so.
 func TestTheRecheckNotifiesSidecarsAlone(t *testing.T) {
-	expectfail.Test(t, "boot provides no sidecarsRecheck", func(t *testing.T) {
-		r := newSidecarsRun(t, "sidecars", "toy.other")
-		done := r.start(t.Context())
-		r.waitReady(t, done)
-		root := <-r.root
-		rc := r.resolved(t)
-		rows := rowsByID(r.lastStatus().Rows)
-		if rows["user-0"].State != StateActive || rows["intruder"].State == StateActive {
-			t.Errorf("the consumer is %s and the intruder %s; want ACTIVE and not ACTIVE", rows["user-0"].State, rows["intruder"].State)
-		}
-		before := map[string]int32{"sidecars": r.checks["sidecars"].Load(), "toy.other": r.checks["toy.other"].Load()}
-		if err := rc.Recheck(); err != nil {
-			t.Fatalf("Recheck = %v", err)
-		}
-		if err := root.Settle(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if s, o := r.checks["sidecars"].Load(), r.checks["toy.other"].Load(); s <= before["sidecars"] || o != before["toy.other"] {
-			t.Errorf("after Recheck the checks of sidecars went from %d to %d and of toy.other from %d to %d; want sidecars alone",
-				before["sidecars"], s, before["toy.other"], o)
-		}
-		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-			t.Errorf("exit %d", code)
-		}
+	r := newSidecarsRun(t, "sidecars", "toy.other")
+	done := r.start(t.Context())
+	r.waitReady(t, done)
+	root := <-r.root
+	rc := r.resolved(t)
+	rows := rowsByID(r.lastStatus().Rows)
+	if rows["user-0"].State != StateActive || rows["intruder"].State == StateActive {
+		t.Errorf("the consumer is %s and the intruder %s; want ACTIVE and not ACTIVE", rows["user-0"].State, rows["intruder"].State)
+	}
+	before := map[string]int32{"sidecars": r.checks["sidecars"].Load(), "toy.other": r.checks["toy.other"].Load()}
+	if err := rc.Recheck(); err != nil {
+		t.Fatalf("Recheck = %v", err)
+	}
+	if err := root.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s, o := r.checks["sidecars"].Load(), r.checks["toy.other"].Load(); s <= before["sidecars"] || o != before["toy.other"] {
+		t.Errorf("after Recheck the checks of sidecars went from %d to %d and of toy.other from %d to %d; want sidecars alone",
+			before["sidecars"], s, before["toy.other"], o)
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Errorf("exit %d", code)
+	}
 
-		r = newSidecarsRun(t, "toy.other")
-		done = r.start(t.Context())
-		r.waitReady(t, done)
-		<-r.root
-		if err := r.resolved(t).Recheck(); err == nil {
-			t.Error("Recheck with no key sidecars in the key table = nil")
-		}
-		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-			t.Errorf("exit %d", code)
-		}
-	})
+	r = newSidecarsRun(t, "toy.other")
+	done = r.start(t.Context())
+	r.waitReady(t, done)
+	<-r.root
+	if err := r.resolved(t).Recheck(); err == nil {
+		t.Error("Recheck with no key sidecars in the key table = nil")
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Errorf("exit %d", code)
+	}
 }

@@ -16,9 +16,10 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// The six launch services of the prepare step (03-c3-kernel.md:63, :360;
-// 07-c4-plugin-sdk.md:1359). Each key is provider-bound to the launcher, which
-// provides it from the root context before any row mounts.
+// The eight launch services of the prepare step (03-c3-kernel.md:63, :360;
+// 07-c4-plugin-sdk.md:1359; from launch 0.3, ADR-063 decision 57 and ADR-041 decision
+// 49). Each key is provider-bound to the launcher, which provides it from the root
+// context before any row mounts.
 
 // ConfigRefsID is the plugin id of config-refs, the row that resolves references.
 const ConfigRefsID = "aiops/config-refs"
@@ -40,7 +41,7 @@ const configRefsReady = "configRefsReady"
 // launch, loader and composition (07-c4-plugin-sdk.md:37), so it names the key.
 const configRefsDryRun = "configRefsDryRun"
 
-// rootKeyNames are the keys that the root provides: the six launch keys and the four
+// rootKeyNames are the keys that the root provides: the eight launch keys and the four
 // built-ins of the kernel. No row provides them and none waits for them: the static
 // graph leaves them out of the needs of a row (builder.needs) and the run-time audit
 // counts them provided.
@@ -48,11 +49,12 @@ func rootKeyNames() []string {
 	return append(launchKeyNames(), kernel.ReflectKey.Name(), kernel.RegistryKey.Name(), kernel.HooksKey.Name(), kernel.LoggerKey.Name())
 }
 
-// launchKeyNames are the six launch keys, which the definition makes provider-bound
+// launchKeyNames are the eight launch keys, which the definition makes provider-bound
 // (to the launcher, which is no row), whatever dist.yaml lists.
 func launchKeyNames() []string {
 	return []string{launch.ProfileContextKey.Name(), launch.CatalogKey.Name(), launch.CmdlineKey.Name(),
-		launch.ReadyKey.Name(), launch.KillSwitchesKey.Name(), launch.AppExitKey.Name()}
+		launch.ReadyKey.Name(), launch.KillSwitchesKey.Name(), launch.AppExitKey.Name(),
+		launch.RemoteHandshakeKey.Name(), launch.SidecarsRecheckKey.Name()}
 }
 
 func isRootKey(name string) bool { return slices.Contains(rootKeyNames(), name) }
@@ -756,6 +758,48 @@ func (s switches) On(name string) bool {
 		return s.TelemetryDisabled
 	}
 	return false
+}
+
+// handshakes is the remoteHandshake service: the handshake entry of each remote row,
+// against the served data of the signed distribution manifest that the process runs
+// (handshake.go; ADR-063 decision 57, its note of 2026-12-05).
+type handshakes struct{ signed Distribution }
+
+var _ launch.RemoteHandshake = handshakes{}
+
+func (h handshakes) Entry(kept []byte) (launch.HandshakeEntry, error) {
+	e, err := NewHandshake(h.signed, kept)
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// sidecarsKey names the key that the recheck notifies. boot imports no definition but
+// launch, loader and composition (07-c4-plugin-sdk.md:37), so it finds the key by its
+// name in the key table, which holds it where a plugin of the module table declares it.
+const sidecarsKey = "sidecars"
+
+// recheck is the sidecarsRecheck service (ADR-041 decision 49): it notifies the key
+// sidecars alone, so the kernel runs the availability check of each of its consumers
+// again. Once the root is closing it refuses with kernel.ErrInactive.
+type recheck struct {
+	root *kernel.Root
+	keys map[string]kernel.AnyKey
+}
+
+var _ launch.SidecarsRecheck = recheck{}
+
+func (r recheck) Recheck() error {
+	ctx := r.root.Context().Std()
+	if ctx.Err() != nil {
+		return kernel.ErrInactive
+	}
+	k, ok := r.keys[sidecarsKey]
+	if !ok {
+		return errors.New("sidecarsRecheck: the key table holds no key sidecars, which no plugin of the module table declares")
+	}
+	return r.root.Notify(ctx, k)
 }
 
 // appExit is the appExit service. A request is not an exit: it is queued for the

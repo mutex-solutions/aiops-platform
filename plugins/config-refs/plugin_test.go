@@ -391,6 +391,7 @@ func boundKernel(t *testing.T, launcher kernel.Plugin, listeners ...kernel.Plugi
 		Providers: kernel.Bindings{
 			launch.ProfileContextKey: {launcher}, launch.CatalogKey: {launcher}, launch.CmdlineKey: {launcher},
 			launch.ReadyKey: {launcher}, launch.KillSwitchesKey: {launcher}, launch.AppExitKey: {launcher},
+			launch.RemoteHandshakeKey: {launcher}, launch.SidecarsRecheckKey: {launcher},
 			configrefs.ReadyKey: {configrefs.Plugin}, refsdef.Key: {configrefs.Plugin},
 		},
 		Consumers: kernel.Bindings{launch.AppExitKey: nil},

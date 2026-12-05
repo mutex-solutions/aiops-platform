@@ -11,7 +11,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The launcher, the provider of the launch keys, passes the launch definition's suite,
@@ -20,10 +19,6 @@ import (
 // profileContext, appExit, remoteHandshake and sidecarsRecheck, and with the key
 // sidecars in the key table; the release is the stop of the process.
 func TestLaunchConformance(t *testing.T) {
-	expectfail.Test(t, "boot provides neither remoteHandshake nor sidecarsRecheck", testLaunchConformance)
-}
-
-func testLaunchConformance(t *testing.T) {
 	envOfSwitch := map[string]string{launch.AgentsPaused: EnvAgentsPaused, launch.TelemetryDisabled: EnvTelemetryDisabled}
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
 		f := newFixture(t, happyBundle, ModuleEntry{ID: s.Consumer.ID, Module: "example.test/conformance", Version: "v0.1.0", Plugin: s.Consumer})

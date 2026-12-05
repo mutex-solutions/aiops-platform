@@ -27,8 +27,9 @@ var errNotBuilt = errors.New("sidecars-static: not built")
 
 // Plugin is the row.
 var Plugin = plugin.Define(plugin.Spec[Config]{
-	ID:       ID,
-	Inject:   []kernel.Dep{kernel.Need(clock.Key), kernel.Need(launch.CmdlineKey), kernel.Need(kernel.LoggerKey)},
+	ID: ID,
+	Inject: []kernel.Dep{kernel.Need(clock.Key), kernel.Need(launch.CmdlineKey), kernel.Need(launch.SidecarsRecheckKey),
+		kernel.Need(kernel.LoggerKey)},
 	Provides: []kernel.AnyKey{def.Key},
 	Apply: func(c *kernel.Context, _ *Config) error {
 		return def.Key.Provide(c, standIn{}, kernel.Available(func(caller *kernel.Context) bool {

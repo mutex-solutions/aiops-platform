@@ -564,8 +564,8 @@ Each key has a provider class and a consumer class (§4.2). The kernel module ch
 
 | Class | Mark in §4.1 | What the SDK does | Count |
 |---|---|---|---|
-| Provider-bound | `P` | `Provide` succeeds only for a module-table entry in the allowed set. One provider; `Isolate` is refused except by the bound provider; `Want` is refused | 37 keys: 6 launch keys, 24 named keys (`harnesses` among them, bound to `agent-runs`), 7 `.Bound` keys |
-| Consumer-bound | `C` | The key resolves only for the entries the manifest lists | 15 keys: `platformSql`, `sqlDriver`, `tokens`, `kek`, `loader`, `reload`, `pluginManager`, `tenantMint`, `credentials`, `durablePurge`, `profileContext`, `appExit`, `operations` and, from S2b, two keys of `launch`: the one that carries the handshake entry of the gate, bound to `aiops/remote` (ADR-063 decision 57), and the one by which a provider of `sidecars` asks for its availability check again, bound to `aiops/sidecars-static` (ADR-041 decision 49) |
+| Provider-bound | `P` | `Provide` succeeds only for a module-table entry in the allowed set. One provider; `Isolate` is refused except by the bound provider; `Want` is refused | 39 keys: 8 launch keys (6 until `launch` 0.3 at S2b), 24 named keys (`harnesses` among them, bound to `agent-runs`), 7 `.Bound` keys |
+| Consumer-bound | `C` | The key resolves only for the entries the manifest lists | 15 keys: `platformSql`, `sqlDriver`, `tokens`, `kek`, `loader`, `reload`, `pluginManager`, `tenantMint`, `credentials`, `durablePurge`, `profileContext`, `appExit`, `operations` and, from S2b, two keys of `launch` 0.3: `remoteHandshake`, which carries the handshake entry of the gate, bound to `aiops/remote` (ADR-063 decision 57), and `sidecarsRecheck`, by which a provider of `sidecars` asks for its availability check again, bound to `aiops/sidecars-static` (ADR-041 decision 49) |
 | Signed | `s` | Injected only by first-party plugins, or by an in-process plugin whose signer `trust.yaml` trusts for that key | 3 keys: `identities`, `approval`, `gateway` |
 | Open | `-` | Any plugin may provide it, isolate it in a subtree or inject it | every other key |
 
@@ -1369,7 +1369,7 @@ A `rules` plugin and `rule-pack-<name>` rows wait for their §7.3 trigger; until
 | `boot` | `Gate` | Admits every row from its manifest: no plugin code has run yet. A denied optional row is detached as disabled and the dump names the unmet check; a denied required row stops boot. |
 | `boot` | `Operator` | A missing or malformed layer, a static graph error (a cycle, two providers in a realm, a broken binding, `isolate` on a bound key) or a refused required row ends boot before any row starts. |
 | `boot` | `Root` | Constructs the kernel module with the two binding maps from the signed distribution manifest. |
-| `boot` | `Launch` | `prepare`: `Provide` on the six launch keys, which are provider-bound to the launcher. Layer 6 is read here into `killSwitches`; config cannot reach it. |
+| `boot` | `Launch` | `prepare`: `Provide` on the launch keys, six and from `launch` 0.3 eight, which are provider-bound to the launcher. Layer 6 is read here into `killSwitches`; config cannot reach it. |
 | `boot` | `loader` | `root.Plugin(loader, tree)`. With `--role`, rows of another role are never mounted, so the role split is a property of the golden dump. |
 | `loader` | `Row` | `c.Plugin(p, cfg)` per row, in no particular order. The config is validated against the derived schema and by `Validate` before `Apply` runs. |
 | `Row` | `Root` | `Key.Of(c)`, `Provide`, registrations and `c.Go`, all as effects. A row whose `Need` has no ACTIVE provider stays PENDING. |

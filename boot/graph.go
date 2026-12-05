@@ -120,7 +120,7 @@ func (b *builder) byKey(id string) bool {
 }
 
 // needs returns the keys a row waits for. The keys of the root are left out: the
-// launcher provides the six launch keys before any row mounts (03-c3-kernel.md:360)
+// launcher provides the eight launch keys before any row mounts (03-c3-kernel.md:360)
 // and the kernel its four built-ins, so no row provides them and none waits for
 // them. A manifest lists them in needs all the same (the loader needs profileContext
 // and catalog, readiness needs logger). A row whose config holds a reference needs

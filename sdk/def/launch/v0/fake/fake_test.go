@@ -17,7 +17,7 @@ import (
 )
 
 var allKeys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
-	launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey}
+	launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
 
 func needAll() []kernel.Dep {
 	var d []kernel.Dep
@@ -264,8 +264,8 @@ func TestUnscriptedComposeAdmitPlanReturnZero(t *testing.T) {
 	}
 }
 
-// The six keys are provider-bound: under kernel.New with binding maps only the
-// listed entry, the launcher, provides them (03-c3-kernel.md:63).
+// The eight keys are provider-bound: under kernel.New with binding maps only the
+// listed entry, the launcher, provides them (03-c3-kernel.md:63; launch 0.3).
 func TestKeysAreProviderBound(t *testing.T) {
 	_, plugin := fake.New()
 	providers := kernel.Bindings{}
@@ -276,12 +276,14 @@ func TestKeysAreProviderBound(t *testing.T) {
 	deftest.Active(t, root.Plugin(plugin, nil))
 
 	rogues := map[string]func(*kernel.Context) error{
-		"profileContext": func(c *kernel.Context) error { return launch.ProfileContextKey.Provide(c, nil) },
-		"catalog":        func(c *kernel.Context) error { return launch.CatalogKey.Provide(c, nil) },
-		"cmdline":        func(c *kernel.Context) error { return launch.CmdlineKey.Provide(c, nil) },
-		"ready":          func(c *kernel.Context) error { return launch.ReadyKey.Provide(c, nil) },
-		"killSwitches":   func(c *kernel.Context) error { return launch.KillSwitchesKey.Provide(c, nil) },
-		"appExit":        func(c *kernel.Context) error { return launch.AppExitKey.Provide(c, nil) },
+		"profileContext":  func(c *kernel.Context) error { return launch.ProfileContextKey.Provide(c, nil) },
+		"catalog":         func(c *kernel.Context) error { return launch.CatalogKey.Provide(c, nil) },
+		"cmdline":         func(c *kernel.Context) error { return launch.CmdlineKey.Provide(c, nil) },
+		"ready":           func(c *kernel.Context) error { return launch.ReadyKey.Provide(c, nil) },
+		"killSwitches":    func(c *kernel.Context) error { return launch.KillSwitchesKey.Provide(c, nil) },
+		"appExit":         func(c *kernel.Context) error { return launch.AppExitKey.Provide(c, nil) },
+		"remoteHandshake": func(c *kernel.Context) error { return launch.RemoteHandshakeKey.Provide(c, nil) },
+		"sidecarsRecheck": func(c *kernel.Context) error { return launch.SidecarsRecheckKey.Provide(c, nil) },
 	}
 	for name, provide := range rogues {
 		t.Run(name, func(t *testing.T) {
@@ -294,27 +296,34 @@ func TestKeysAreProviderBound(t *testing.T) {
 	}
 }
 
-// profileContext and appExit are also consumer-bound: each resolves only for the
-// entries listed for it; the other four launch keys resolve for any entry
-// (03-c3-kernel.md:63).
+// profileContext, appExit, remoteHandshake and sidecarsRecheck are also consumer-bound:
+// each resolves only for the entries listed for it; the other four launch keys resolve
+// for any entry (03-c3-kernel.md:63; launch 0.3).
 func TestProfileContextAndAppExitAreConsumerBound(t *testing.T) {
 	_, plugin := fake.New()
 	providers := kernel.Bindings{}
 	for _, k := range allKeys {
 		providers[k] = []kernel.Plugin{plugin}
 	}
-	listed := deftest.Plugin("aiops/listed", []kernel.Dep{kernel.Need(launch.ProfileContextKey), kernel.Need(launch.AppExitKey)}, nil, nil, func(c *kernel.Context) error {
+	bound := []kernel.AnyKey{launch.ProfileContextKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
+	listed := deftest.Plugin("aiops/listed", []kernel.Dep{kernel.Need(launch.ProfileContextKey), kernel.Need(launch.AppExitKey),
+		kernel.Need(launch.RemoteHandshakeKey), kernel.Need(launch.SidecarsRecheckKey)}, nil, nil, func(c *kernel.Context) error {
 		_ = launch.ProfileContextKey.Of(c).Committed()
 		launch.AppExitKey.Of(c).RequestExit(launch.ExitRequest{Reason: launch.ExitRestoreFail})
-		return nil
+		_ = launch.RemoteHandshakeKey.Of(c)
+		return launch.SidecarsRecheckKey.Of(c).Recheck()
 	})
 	others := deftest.Plugin("aiops/others", needAll()[1:5], nil, nil, func(*kernel.Context) error { return nil })
 
-	root := deftest.Bound(t, deftest.Config(providers, kernel.Bindings{launch.ProfileContextKey: {listed}, launch.AppExitKey: {listed}}))
+	consumers := kernel.Bindings{}
+	for _, k := range bound {
+		consumers[k] = []kernel.Plugin{listed}
+	}
+	root := deftest.Bound(t, deftest.Config(providers, consumers))
 	deftest.Active(t, root.Plugin(plugin, nil))
 	deftest.Active(t, root.Plugin(listed, nil))
 	deftest.Active(t, root.Plugin(others, nil))
-	for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.AppExitKey} {
+	for _, k := range bound {
 		t.Run(k.Name(), func(t *testing.T) {
 			stranger := deftest.Plugin("aiops/stranger", []kernel.Dep{kernel.NeedKey(k)}, nil, nil, func(*kernel.Context) error { return nil })
 			if err := deftest.Failure(t, root.Plugin(stranger, nil)); !errors.Is(err, kernel.ErrBinding) {

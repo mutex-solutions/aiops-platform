@@ -124,12 +124,12 @@ func kernelHooks() []kernel.AnyHook {
 		loaderdef.PatchContext, loaderdef.EntryInit, loaderdef.VolatileUpdate}
 }
 
-// knownKeys are the keys whose definitions boot holds: the six launch keys, the keys of
+// knownKeys are the keys whose definitions boot holds: the eight launch keys, the keys of
 // the loader and composition definitions and the built-in keys of the kernel.
 func knownKeys() []kernel.AnyKey {
 	return []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
-		launch.KillSwitchesKey, launch.AppExitKey, loaderdef.Key, composition.Key, kernel.ReflectKey,
-		kernel.RegistryKey, kernel.HooksKey, kernel.LoggerKey}
+		launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+		loaderdef.Key, composition.Key, kernel.ReflectKey, kernel.RegistryKey, kernel.HooksKey, kernel.LoggerKey}
 }
 
 // Clock is the clock of the launcher's own bounds. It is not the clock key: the
@@ -604,7 +604,7 @@ func (r *run) kernelConfig(cat *catalog, dist DistManifest) (kernel.Config, erro
 	return cfg, errors.Join(errs...)
 }
 
-// prepare provides the six launch services from the root context, which may
+// prepare provides the eight launch services from the root context, which may
 // provide a provider-bound key (07-c4-plugin-sdk.md:1359).
 func (r *run) prepare(pc *profileContext, cat *catalog) error {
 	o := r.o
@@ -616,6 +616,8 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.ReadyKey.Provide(c, r.ready),
 		launch.KillSwitchesKey.Provide(c, switches(ReadKillSwitches(envOf(o.Env)))),
 		launch.AppExitKey.Provide(c, appExit{reqs: r.exits}),
+		launch.RemoteHandshakeKey.Provide(c, handshakes{signed: pc.signed}),
+		launch.SidecarsRecheckKey.Provide(c, recheck{root: r.root, keys: cat.keys}),
 	)
 }
 
@@ -707,7 +709,7 @@ func (r *run) waitUnloads(ctx context.Context) {
 }
 
 // view reads the live tree as the audit wants it: the state of each row by id, and
-// the keys that have an ACTIVE provider in the default realm. The six launch keys
+// the keys that have an ACTIVE provider in the default realm. The eight launch keys
 // are always provided: the launcher provided them before any row mounted.
 func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 	ins, _ := r.root.Inspect(ctx) // an error leaves the view empty, which the audit reports as unmet

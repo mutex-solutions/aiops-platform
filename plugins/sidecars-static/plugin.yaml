@@ -16,6 +16,7 @@ uses:
   - {key: clock, major: 0, as: need}
   - {key: cmdline, major: 0, as: need}
   - {key: logger, major: 0, as: need}
+  - {key: sidecarsRecheck, major: 0, as: need}
 provides:
   - {key: sidecars, major: 0}
 registers: []
