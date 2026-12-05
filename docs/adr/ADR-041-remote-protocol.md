@@ -3,10 +3,10 @@
 - Status: **accepted 2026-11-29, provisional: it is ratified at S5 for the policy
   callbacks and at S4b for one tenant per connection and activations across replicas
   (decision 35). Answers recorded 2026-11-27, 2026-11-28, 2026-11-29, 2026-11-30,
-  2026-12-01, 2026-12-02, 2026-12-03 and 2026-12-04, with the owner's second answers
-  of 2026-11-28; the three runs of decision 38 recorded 2026-11-27, and the two rows of
-  the third run that were left, with the run of the count of decision 56 under load,
-  recorded 2026-11-28. Questions
+  2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04 and 2026-12-05, with the owner's
+  second answers of 2026-11-28; the three runs of decision 38 recorded 2026-11-27, and
+  the two rows of the third run that were left, with the run of the count of decision
+  56 under load, recorded 2026-11-28. Questions
   Q15 to Q29 are answered, Q25 to Q27 by the owner answers of 2026-11-29, and Q28 and
   Q29, the two points that the owner answers of 2026-11-30 on group 1 left, which the
   section "Questions for the owner after the addition of 2026-11-30" put to the
@@ -111,6 +111,10 @@
   of `sdk/remotehost`, are recorded by an eighth dated addition under decision 35, with
   second notes of that date at decisions 10 and 23, and, for the merge gate, by a note
   of that date at ADR-063 decision 30.
+  The owner answers of 2026-12-05, on a `runtime.Goexit` in a method of the error that
+  the code of a plugin returns and on where the snake case of a field's Go name splits,
+  are recorded by a ninth dated addition under decision 35, with notes of that date at
+  two bullets of earlier additions under decision 35.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -1486,7 +1490,8 @@ list against the code and the texts at `bbfd839` shows these facts:
       is declared for the spec of a `Register` while a `Register` takes only a name
       and the contribution (`08:680`). Note of 2026-12-01: the owner answers of
       2026-12-01 on group 1 answer Q29 with (a), and the addition of that date below
-      numbers the fields.
+      numbers the fields. Note of 2026-12-05: answer 2 of the owner answers of
+      2026-12-05 says where that snake case splits, in the addition of that date below.
     - **The generated files and the diagnostics** (answer 1). The generated Go of a
       definition, under `sdk/remote/def/<name>/v<N>` (ADR-063 decision 44), is the Go
       package `<name>`. A generated file is named `*.pb.go` where `protoc-gen-go` writes
@@ -2190,7 +2195,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       ends with its session and is disposed of, as decision 9 has it. Until the change,
       `sdk/remotehost` recovers a panic of that code and not a `runtime.Goexit`, which
       is no panic and which ends the goroutine that runs the code with nothing logged.
-      The change lands after its failing case.
+      The change lands after its failing case. Note of 2026-12-05: answer 1 of the owner
+      answers of 2026-12-05 reads the methods of the error that the plugin's `Apply` or
+      `Decode` or an adapter's `Provide` returns as part of that code, in the addition
+      of that date below.
     - **A panic of the plugin's hand-off** (answer 2; decisions 10 and 31, and answer 5
       of the owner answers of 2026-12-04 on group 1). The kernel of the plugin process
       calls the plugin's hand-off when `Fiber.Commit` commits the config of an
@@ -2247,6 +2255,102 @@ list against the code and the texts at `bbfd839` shows these facts:
     answer G and the withdrawn ceiling of answer 2 among it, in the working record
     `docs/design/s2b-report.md` and in the package documentation of
     `sdk/remote/kernelside` and `sdk/remotehost`.
+
+    Addition of 2026-12-05, the owner answers of 2026-12-05. The branch
+    `s2b/integration`, with group 1 of ADR-063 decision 30, merged into `main` on
+    2026-12-05 under the merge gate of answer G of the second owner answers of
+    2026-12-04 (ADR-063 decision 30, its note of 2026-12-04): the confirmation round on
+    the head of the group 1 line found no finding of high or medium severity, and CI
+    passed on that head. The findings of low severity that the round left are listed in
+    the working record `docs/design/s2b-report.md`, section 4, item (q), and are owed
+    on `s2b/integration` before the exit of S2b, as that note has it. Two of them need
+    a rule that this ADR does not give, and items (r) and (s) of that section put them
+    to the owner: a `runtime.Goexit` in a method of the error that a step's code of the
+    plugin returns, and where the snake case of a field's Go name splits. On 2026-12-05
+    the owner answered each with option (a), the option recommended to the owner. The
+    set is named "the owner answers of 2026-12-05", and its answers are numbered 1 and
+    2, in the order of those two items. This addition records both. Both change code of
+    group 1: answer 1 in `sdk/remotehost`, and answer 2 in the adapter generator. The
+    sets of answers that the eight additions above record stand as those additions
+    record them. This addition adds rules where decisions 1 to 34 and those additions
+    are silent or leave a choice, and it changes no line that they write. Notes of this
+    date at the bullet "The proto of a definition" of the addition of 2026-11-30 and at
+    the bullet of answer 1 of the second owner answers of 2026-12-04 point here. Each
+    change of code lands on `s2b/integration` after a case that fails on its base,
+    before the exit of S2b (ADR-063 decisions 1, 29 and 30).
+    - **A `runtime.Goexit` in a method of the error that the code of a plugin returns**
+      (answer 1; decisions 9 and 10, and answer 1 of the second owner answers of
+      2026-12-04). Answer 1 of that set reads a `runtime.Goexit` in the plugin's `Apply`
+      and `Decode` and in an adapter's `Provide` as a panic of that code. The methods of
+      the error that such code returns are read as part of that code.
+      - `sdk/remotehost` runs that code on a goroutine of its own, its guard, which
+        recovers a panic of the code and reads its `runtime.Goexit`. The guard reads,
+        on that goroutine and before it returns, everything that is later read of the
+        error that the code returns: its text, by its `Error`, and what the host reads
+        of it to give the status of the step, by its `Is`, `As` and `Unwrap`, that is
+        whether it holds a panic that a guard recovered and whether it is
+        `context.Canceled` or `context.DeadlineExceeded`. The guard then hands on, in
+        place of that error, an error that carries those results and calls no method of
+        the plugin's error. So no code of the plugin runs outside the guard: neither the
+        goroutine of the session's changes, which reads the status of the step, nor the
+        load goroutine of the kernel of the plugin process, which reads the text of the
+        error of an `Apply` and of a `Provide`, calls a method of the plugin's error.
+        No code of the kernel changes (ADR-063 decision 3).
+      - A method of that error that panics or calls `runtime.Goexit` is read as a panic
+        of the code that returned the error: `sdk/remotehost` logs it, naming the code,
+        and answers with `INTERNAL` and no reason, the row of decision 10 for a panic,
+        in the `Activated` or the `ConfigUpdated` of the step.
+      - The goroutine of the session's changes disposes of the activation from a
+        deferred call, so the activation is disposed of whatever ends that goroutine,
+        and it ends with its session, as decision 9 has it.
+
+      The handler of a contribution is not in this answer: the generated handler reads
+      the error of the contribution with `remote.ContributionStatus` inside the guard of
+      the call already. Until the change, the goroutine of the session's changes reads
+      the status of the error outside the guard and recovers a panic of its methods but
+      not a `runtime.Goexit`, which ends that goroutine, so neither the step nor a later
+      `Deactivate` gets an answer and the activation stays held after its session ends;
+      and the load goroutine of the kernel reads the text of the error of an `Apply` or
+      a `Provide` outside the guard, so a `runtime.Goexit` in its `Error` ends that
+      goroutine, the `Activate` ends after 20 s with `DEADLINE_EXCEEDED`, the fiber
+      stays LOADING and nothing is logged. The change lands after its failing case.
+    - **Where the snake case of a field's Go name splits** (answer 2; the bullet "The
+      proto of a definition" of the addition of 2026-11-30, its answer 1, and the bullet
+      on Q29 (a) of the addition of 2026-12-01). That bullet names each field of the
+      request and the reply of a method as its Go name in snake case, and does not say
+      where that case splits at a digit or in a run of upper-case letters; the choice
+      fixes the names on the wire of every later definition. The adapter generator
+      gives the snake case of a Go name so: each upper-case letter becomes its
+      lower-case letter, and `_` goes before an upper-case letter that is not the first
+      character of the name and that follows a lower-case letter or a digit, or that
+      follows an upper-case letter and is followed by a lower-case one, the last letter
+      of a run of upper-case letters that a lower-case letter follows. Letters and
+      digits here are those of ASCII, and every other character is kept as it is. So
+      `base64Data` gives `base64_data`, `s3Bucket` `s3_bucket`, `userIDList`
+      `user_id_list` and `HTTPServer` `http_server`, while `runID` stays `run_id`. The
+      camel case that protoc-gen-go gives each such name splits where the Go name
+      splits: the generator library of protoc-gen-go, at the pin of the root module,
+      gives the fields `base64_data`, `s3_bucket`, `user_id_list`, `http_server` and
+      `run_id` the Go names `Base64Data`, `S3Bucket`, `UserIdList`, `HttpServer` and
+      `RunId`. The generator refuses a definition's proto whose field for a Go name is
+      named otherwise, as those bullets have it. The fields `msg`, `body` and `result`
+      of `echoers` and `stampers` take no `_` under either rule, so their protos and
+      their generated code do not change. Until the change, the generator puts `_` only
+      before an upper-case letter that follows a lower-case one, so it gives
+      `base64data`, `s3bucket`, `user_idlist` and `httpserver`, whose camel case by
+      protoc-gen-go, `UserIdlist` and `Httpserver` for the last two, does not start in
+      upper case a word that the Go name starts, and it refuses a proto whose field for
+      `base64Data` is `base64_data`. The change lands after its failing case.
+
+    Made with this addition: the status of this ADR, and notes of this date at the
+    bullet "The proto of a definition" of the addition of 2026-11-30 and at the bullet
+    of answer 1 of the second owner answers of 2026-12-04. No line of `00` changes.
+    Left, on `s2b/integration`, before the exit of S2b: the code of answer 1 in
+    `sdk/remotehost`, with its package documentation, and of answer 2 in the adapter
+    generator, with the cases of `TestCamelIsTheNameOfProtocGenGo` and of the adapter
+    in `tools/adaptergen`, each after its failing case; and the record of the set in the
+    working record `docs/design/s2b-report.md`, at its items (r) and (s) and by a dated
+    note at its entry of section 3 on `runtime.Goexit` in the code of a plugin.
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
