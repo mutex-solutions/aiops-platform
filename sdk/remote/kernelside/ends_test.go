@@ -34,6 +34,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // refuse is the refusal of the plugin's server with code, and with reason in the trailer
@@ -1584,6 +1585,43 @@ func TestOverTheBoundOnceDecompressed(t *testing.T) {
 		if !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || calls.Load() != 1 || c.Err() != nil {
 			t.Errorf("a reply over 4 MiB once decompressed: %#v, %d calls made, the session %v; want bound and the session kept", err, calls.Load(), c.Err())
 		}
+	})
+}
+
+// The kernel side reads as bound only the texts that a size limit of a transport writes
+// on its calls. grpc-go writes "grpc: message after decompression larger than max (N vs.
+// L)" only on a connection dialled with a legacy decompressor, and the connection of the
+// kernel side has none, so a plugin that ends a call or its Hello with that text ends it
+// as with any text of its own: the call with RESOURCE_EXHAUSTED and no reason, and the
+// Hello with a dial that got no session, with no log of a Hello over its bound.
+func TestNoTextOfALegacyDecompressor(t *testing.T) {
+	const text = "grpc: message after decompression larger than max (%d vs. %d)"
+	t.Run("a call", func(t *testing.T) {
+		expectfail.Run(t, "overrun reads the text of a legacy decompressor as bound", func(t testing.TB) {
+			var calls atomic.Int32
+			c := over(t, serving(&calls, func(metadata.MD, *remotev0.Result, grpc.ServerStream) error {
+				return status.Errorf(codes.ResourceExhausted, text, remote.MessageBytes+1, remote.MessageBytes)
+			}), Timings{})
+			if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+			if !isStatus(err, codes.ResourceExhausted, "") || calls.Load() != 1 || c.Err() != nil {
+				t.Errorf("a call that the plugin ends with the text of a legacy decompressor: %v, %d calls made, the session %v; want RESOURCE_EXHAUSTED with no reason and the session kept", err, calls.Load(), c.Err())
+			}
+		})
+	})
+	t.Run("a Hello", func(t *testing.T) {
+		expectfail.Run(t, "the handshake reads the text of a legacy decompressor as a Hello over its bound", func(t testing.TB) {
+			log, l := newLog()
+			c := over(t, &plugin{hello: func(context.Context, *handshake.Hello) (*handshake.Hello, error) {
+				return nil, status.Errorf(codes.ResourceExhausted, text, remote.HelloBytes+1, remote.HelloBytes)
+			}}, Timings{})
+			err := c.Handshake(timeout(t, 5*time.Second), row(log))
+			if !errors.Is(err, ErrNoSession) || isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || strings.Contains(l.String(), "refused the Hello") {
+				t.Errorf("a Hello that the plugin refuses with the text of a legacy decompressor: %v; want a dial that got no session, and no log of a Hello over its bound:\n%s", err, l.String())
+			}
+		})
 	})
 }
 
