@@ -308,6 +308,18 @@ gaps:
     is reported "not evaluated": no profile holds tenants before S4a (ADR-063 decision
     47), and no profile at `plugin check` and `plugin gate --against`. Given no signed
     distribution manifest, both checks are not evaluated, as checks 1 and 2 are.
+    The table gains the row of the remote handshake, the entry point of ADR-063 decision
+    15, run by the proxy inside boot and inside a live generation and by step 5 of
+    `plugin check` (ADR-044 decision 42): its inputs are what the connection brings, the
+    two `Hello` lists, `Identify` and each `Register` and `Callback`, with the
+    `plugin.yaml` that install kept at the digest that the generation pins and the
+    `serves` of the signed manifest; it evaluates every clause of check 3, the common
+    major, the digest and each definition version against `serves`, and the
+    contribution-set clause of check 9 on each registration, listener and callback, and
+    checks `Identify.plugin` on the grammar of the manifest reader (ADR-063 decision 57,
+    its note of 2026-12-05); it leaves the profile clause of check 9, as every entry
+    point does before S4a. A denial's reason holds nothing that the peer sent but
+    numbers and the names of definitions and hooks that the gate finds in its own data.
 18. **The attestation** is a typed statement whose type carries its version (`08:920`).
     It names the subject digest; per definition of `requires`, the version; per
     definition whose suite step 5 ran (question Q20), the suite revision and the halves
