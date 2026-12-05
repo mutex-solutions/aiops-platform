@@ -365,10 +365,12 @@ func servedList(sds []ServedDefinition) string {
 // trust is check 5 for one subject: a plugin of the module table passes through the
 // signer of the trusted manifest, and its module must tie to that manifest (ADR-020
 // decisions 12 and 13); an installed artifact needs its kept files to match the
-// digest and a signer that trust.yaml lists for its id and runtimes, or allowUnsigned
-// (ADR-020 decisions 6 and 8; ADR-047 decision 18), and one with no module whose id is
-// under a reserved owner needs the release key the binary carries as its signer
-// (ADR-048 decision 14).
+// digest and a signer that trust.yaml lists for its id and runtimes, or allowUnsigned,
+// which covers no remote code (ADR-020 decisions 6, 8 and 45; ADR-047 decision 18), and
+// one with no module whose id is under a reserved owner, which no entry of trust.yaml
+// names, needs the release key the binary carries as its signer (ADR-048 decision 14):
+// remote code passes with it (ADR-020 decision 38), and a pack waits for S6a, where the
+// release key signs contrib packs (ADR-020 decision 17).
 func (g *gate) trust(r ComposedRow, s *subject, what string) []RowResult {
 	var out []RowResult
 	f := func(rule Rule, format string, a ...any) {
@@ -393,10 +395,17 @@ func (g *gate) trust(r ComposedRow, s *subject, what string) []RowResult {
 	if rec := a.Record; s.err == nil && (rec.ID != man.ID || rec.Version != man.Version || !slices.Equal(rec.Runtimes, man.Runtimes)) {
 		f(RuleRecord, "the record of %s vouches for %s@%s %v, and the kept manifest is %s@%s %v", a.Digest, rec.ID, rec.Version, rec.Runtimes, man.ID, man.Version, man.Runtimes)
 	}
-	switch owner, _, _ := strings.Cut(s.id, "/"); {
-	case a.Record.Module == nil && (owner == "aiops" || owner == "contrib") && (in.ReleaseKey == "" || a.Record.Signer != in.ReleaseKey):
+	owner, _, _ := strings.Cut(s.id, "/")
+	reserved := a.Record.Module == nil && (owner == "aiops" || owner == "contrib")
+	listed := a.Record.Signer == Unsigned && in.Trust != nil && slices.Contains(in.Trust.AllowUnsigned, s.id)
+	remote := slices.Contains(man.Runtimes, "remote") || slices.Contains(a.Record.Runtimes, "remote")
+	switch {
+	case reserved && (in.ReleaseKey == "" || a.Record.Signer != in.ReleaseKey):
 		f(RuleSigner, "it has no module, its id is under the reserved owner %s, and its signer %s is not the release key the binary carries (ADR-048 decision 14)", owner, a.Record.Signer)
-	case a.Record.Signer == Unsigned && in.Trust != nil && slices.Contains(in.Trust.AllowUnsigned, s.id):
+	case reserved && remote: // signed by the release key, which no entry of trust.yaml can name (ADR-020 decision 38)
+	case listed && remote:
+		f(RuleSigner, "no verified signer is recorded beside %s, and allowUnsigned, which lists %s, does not cover remote code (ADR-020 decision 45)", a.Digest, s.id)
+	case listed:
 	case a.Record.Signer == Unsigned:
 		f(RuleSigner, "no verified signer is recorded beside %s, and allowUnsigned does not list %s", a.Digest, s.id)
 	case len(g.covering(s.id, a.Record.Signer, man.Runtimes)) == 0:

@@ -3,8 +3,6 @@ package boot
 import (
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -45,10 +43,6 @@ func (fx *remoteFix) gateWith(t testing.TB, edit func(in *GateInput)) GateResult
 // install writes them, its record, lock entry, kept files and trust.yaml entry, is
 // admitted with every check evaluated, given the module tie of the binary.
 func TestTheTrustClausesOfARemoteRowAtBoot(t *testing.T) {
-	marks := expectfail.Set{
-		"a record under aiops/ signed by the release key": "the signer clause of check 5 takes no release key for an id that trust.yaml cannot name",
-		"unsigned, and listed by allowUnsigned":           "allowUnsigned admits a remote record that names the signer unsigned",
-	}
 	for _, c := range []struct {
 		name string
 		edit func(fx *remoteFix)
@@ -73,7 +67,7 @@ func TestTheTrustClausesOfARemoteRowAtBoot(t *testing.T) {
 		{"unsigned, and not listed", func(fx *remoteFix) { fx.record("signer: "+keyP256ID, "signer: unsigned") },
 			func(*GateInput) {}, "echo:e1", "allowUnsigned does not list acme/echo"},
 	} {
-		marks.Run(t, c.name, func(t testing.TB) {
+		t.Run(c.name, func(t *testing.T) {
 			fx := newRemoteFix(remoteText("acme/echo"))
 			c.edit(fx)
 			got := slotFails(fx.gateWith(t, c.in), CheckTrust, c.row)
