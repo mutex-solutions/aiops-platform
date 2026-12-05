@@ -56,8 +56,6 @@ func RenderDump(a Admission) string {
 	b.WriteString("\n## gate\n")
 	for _, s := range a.Gate.Slots {
 		switch {
-		case s.Until != "":
-			fmt.Fprintf(&b, "check %d %s: not evaluated until %s\n", s.N, s.Name, s.Until)
 		case !s.Evaluated:
 			fmt.Fprintf(&b, "check %d %s: not evaluated at %s: %s\n", s.N, s.Name, a.Gate.Entry, s.Reason)
 		case len(s.Fails) == 0:

@@ -292,6 +292,22 @@ gaps:
     | `plugin install`, in-process code before the rebuild, and every pack | The artifact and its verified signature; `trust.yaml`; the signed manifest that `dist use` recorded, or with none the release's; the target profile | 1; 2; 4; 5, the signer listed for the id and runtime; 7; 8; 10 | 6 for in-process code: no build list yet. The module clause of 5 for in-process code: when every evaluated clause passes it answers `rebuild-required`, which is not a denial |
     | `plugin install` after `dist use` | As above, with the module table of the recorded distribution | Every clause above, the module clause of 5, and 6 from the detected licences the signed manifest records | None of S2a |
     | Boot and every live generation (`profileContext.Admit`) | The module table and manifests the binary embeds; the signed manifest and the signer and digest that `dist use` recorded (decision 33, ADR-020); `trust.yaml`; `plugins.lock` and what install recorded beside each digest; the composed profile | 1, 2, 4, 5, 6, 7, 8 and 10 on every row | None of S2a |
+
+    Note of 2026-12-05 (ADR-063 decisions 15, 16, 46, 47 and 59): from S2b checks 3 and 9
+    are built, and the words "Checks 3 and 9 are S2b everywhere" above are read as of
+    S2a. Each entry point evaluates them as the table of ADR-063 decision 16 has it.
+    `dist build` evaluates neither: a build list holds no remote code. Every other entry
+    point evaluates the majors clause of check 3, `requires.remoteProtocol` of a remote
+    manifest against `serves.remoteProtocol`, and the contribution-set clause of check 9
+    on the manifest, by the table of ADR-048 decision 39. The digest and registration
+    clauses of check 3 are reported "not evaluated": no connection at `plugin check`,
+    `plugin gate --against` and install; no connection in `profile render`, which dials
+    no instance (ADR-063 decision 59); and at boot and every live generation they are
+    evaluated at the handshake of each enabled remote row, inside the generation that
+    mounts it, while a disabled remote row is not dialled. The profile clause of check 9
+    is reported "not evaluated": no profile holds tenants before S4a (ADR-063 decision
+    47), and no profile at `plugin check` and `plugin gate --against`. Given no signed
+    distribution manifest, both checks are not evaluated, as checks 1 and 2 are.
 18. **The attestation** is a typed statement whose type carries its version (`08:920`).
     It names the subject digest; per definition of `requires`, the version; per
     definition whose suite step 5 ran (question Q20), the suite revision and the halves

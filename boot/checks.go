@@ -11,8 +11,10 @@ import (
 )
 
 // The checks of S2a (ADR-060 decisions 14 to 17): 1, 2, 4, 5, 6 and 10, the signed and
-// fake parts of check 7 and the installed-artifact clause of check 8. Each reads data
-// only: manifests, served data, the statements, the records of install and trust.yaml.
+// fake parts of check 7 and the installed-artifact clause of check 8; and of S2b, the
+// clauses of checks 3 and 9 that need no connection (ADR-063 decisions 15 and 16). Each
+// reads data only: manifests, served data, the statements, the records of install and
+// trust.yaml.
 
 // GateInput is what an entry point of the gate holds (ADR-060 decision 17). A field
 // the entry point does not hold is zero, and the clauses that read it are the ones
@@ -209,6 +211,7 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 			continue
 		}
 		out = append(out, g.versions(r, s, what)...)
+		out = append(out, g.remoteClauses(r, s, what)...)
 		if rank(s.man.Stability) < rank(g.min) {
 			f(CheckStability, RuleStability, "row %q: %s is %s, below the profile's minStability %s", r.ID, what, s.man.Stability, g.min)
 		}
@@ -270,6 +273,69 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 		}
 	}
 	return out
+}
+
+// remoteClauses are the clauses of checks 3 and 9 that need no connection, on a subject
+// whose manifest lists the runtime remote (ADR-063 decisions 16 and 46): the majors of
+// requires.remoteProtocol against those that the distribution serves, and the
+// contribution-set clause by the table of ADR-048 decision 39, which admits a uses entry
+// that registers lists too (ADR-048 decision 46).
+func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult {
+	m := s.man
+	if !slices.Contains(m.Runtimes, "remote") {
+		return nil
+	}
+	var out []RowResult
+	f := func(check int, rule Rule, format string, a ...any) {
+		out = append(out, g.fail(check, r.Row, rule, false, "row %q: %s: "+format, append([]any{r.ID, what}, a...)...))
+	}
+	var served []int
+	if g.in.Dist != nil {
+		served = g.in.Dist.Serves.RemoteProtocol
+	}
+	if !slices.ContainsFunc(m.Requires.RemoteProtocol, func(n int) bool { return slices.Contains(served, n) }) {
+		f(CheckRemoteProto, RuleRemoteMajors, "requires.remoteProtocol %v shares no major with the majors %v that the distribution serves (ADR-063 decision 46)",
+			m.Requires.RemoteProtocol, served)
+	}
+	const c, rule = CheckRemoteScope, RuleContribution
+	for _, k := range m.Provides {
+		f(c, rule, "provides %s: remote code provides no key (07-c4-plugin-sdk.md:1115)", k.Key)
+	}
+	for _, k := range m.Registers {
+		if sd, _ := g.servedKey(k.Key, k.Major); sd.Remote != "contrib" {
+			f(c, rule, "registers %s at major %d, which is no key of a served definition marked contrib (ADR-048 decision 39)", k.Key, k.Major)
+		}
+	}
+	for _, h := range m.Hooks {
+		if !slices.ContainsFunc(servedDefinitions(g.in.Dist), func(sd ServedDefinition) bool { return sd.Hooks[h.Hook].Remote == "yes" }) {
+			f(c, rule, "listens on %s, which serves does not mark remote (ADR-048 decision 39)", h.Hook)
+		}
+	}
+	for _, u := range m.Uses {
+		switch sd, class := g.servedKey(u.Key, u.Major); {
+		case strings.HasSuffix(u.Key, ".Bound"):
+			f(c, rule, "uses %s, a bound view (ADR-048 decision 39)", u.Key)
+		case class.Consumer == "bound" || class.Consumer == "signed":
+			f(c, rule, "uses %s, of the consumer class %s, whatever the mark of its definition (ADR-048 decision 39)", u.Key, class.Consumer)
+		case slices.Contains(m.Registers, ManifestKey{u.Key, u.Major}): // judged as a registration (ADR-048 decision 46)
+		case sd.Remote != "callback":
+			f(c, rule, "uses %s at major %d, which is no key of a served definition marked callback (ADR-048 decision 39)", u.Key, u.Major)
+		}
+	}
+	return out
+}
+
+// servedKey returns the served major that declares key at major, and the class of key
+// there; the zero values for none. The kernel part declares its keys at no major and
+// carries no mark: they belong to pluginApi (ADR-044 decision 35).
+func (g *gate) servedKey(key string, major int) (ServedDefinition, KeyClass) {
+	for _, sd := range servedDefinitions(g.in.Dist) {
+		m, _, versioned := majorMinor(sd.Version)
+		if c, ok := sd.Classes[key]; ok && (!versioned || m == major) {
+			return sd, c
+		}
+	}
+	return ServedDefinition{}, KeyClass{}
 }
 
 // minorServed is the minor rule of check 2 (08-profiles-roadmap-adrs.md:498): the same

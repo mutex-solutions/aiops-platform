@@ -88,6 +88,9 @@ const (
 	// RuleDeprecated: a warning of gate check 2, never a denial: an admitted row uses a
 	// deprecated major (08-profiles-roadmap-adrs.md:510; ADR-060 decision 9).
 	RuleDeprecated Rule = "deprecated-major"
+	// RuleRemoteMajors: gate check 3, a remote manifest whose requires.remoteProtocol
+	// shares no major with the serves of the distribution (ADR-063 decision 46).
+	RuleRemoteMajors Rule = "remote-majors"
 	// RuleStability: gate check 4, a manifest below the profile's minStability.
 	RuleStability Rule = "stability"
 	// RuleModule: gate check 5, a Go module absent from a trusted distribution
@@ -113,6 +116,9 @@ const (
 	// RuleGroupClash: gate check 8, the group of an installed artifact takes the id of a
 	// row composed before it, so none of its rows is inserted (ADR-047 decision 6).
 	RuleGroupClash Rule = "group-clash"
+	// RuleContribution: gate check 9, a remote manifest declares something outside the
+	// contribution set (ADR-048 decisions 39 and 46).
+	RuleContribution Rule = "contribution-set"
 )
 
 // Error is a composition error. It names the file, the line when the YAML

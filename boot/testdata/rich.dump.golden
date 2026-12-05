@@ -57,13 +57,13 @@ key pk: prov
 ## gate
 check 1 Manifest schema and author API: not evaluated at profile render: no signed distribution manifest is given
 check 2 Definition versions: not evaluated at profile render: no signed distribution manifest is given
-check 3 Remote protocol: not evaluated until S2b
+check 3 Remote protocol: not evaluated at profile render: no signed distribution manifest is given
 check 4 Stability: not evaluated at profile render: no signed distribution manifest is given
 check 5 Trust: not evaluated at profile render: no signed distribution manifest is given
 check 6 Licence: not evaluated at profile render: no signed distribution manifest is given
 check 7 Key and hook classes: 2 failed (not evaluated: fake: no signed distribution manifest is given; signed: no signed distribution manifest is given)
 check 8 Layer rules: pass (not evaluated: installed: no signed distribution manifest is given; later: the tenant overlay is S4b, the scope: tenant clause S4a)
-check 9 Remote scope: not evaluated until S2b
+check 9 Remote scope: not evaluated at profile render: no signed distribution manifest is given
 check 10 Attestation: not evaluated at profile render: no signed distribution manifest is given
 
 ## diagnostics

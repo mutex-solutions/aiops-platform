@@ -7,7 +7,6 @@ import (
 	"testing/fstest"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Checks 3 and 9 on remote code (ADR-063 decisions 15, 16, 46 and 47; ADR-048 decisions
@@ -59,58 +58,51 @@ func slotFails(g GateResult, n int, row string) []string {
 // before S4a, and plugin check and plugin gate --against hold no profile (ADR-063
 // decision 47). dist build evaluates neither check: a build list holds no remote code.
 func TestChecks3And9AtEveryEntryPoint(t *testing.T) {
-	expectfail.Run(t, "checks 3 and 9 are not evaluated until S2b", func(t testing.TB) {
-		for _, n := range []int{CheckRemoteProto, CheckRemoteScope} {
-			if s := GateChecks()[n-1]; s.Until != "" || s.Partial != "" {
-				t.Errorf("check %d is %+v, want it built", n, s)
+	entries := []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryRender, EntryBoot}
+	for served, shown := range map[string]string{"[0]": "[0]", "[1, 2]": "[1 2]", "[]": "[]"} {
+		fx := newRemoteFix(remoteText("acme/echo"))
+		fx.dist.protocol = served
+		for _, entry := range entries {
+			g := fx.gateAt(t, entry)
+			got := slotFails(g, CheckRemoteProto, "echo:e1")
+			switch want := "remote-majors: row \"echo:e1\": the installed artifact acme/echo: requires.remoteProtocol [0] shares no major with " +
+				"the majors " + shown + " that the distribution serves"; {
+			case served == "[0]" && len(got) != 0:
+				t.Errorf("%s, serves %s: check 3 denies %q", entry, served, got)
+			case served != "[0]" && (len(got) != 1 || !strings.HasPrefix(got[0], want)):
+				t.Errorf("%s, serves %s: check 3 gives %q, want %q", entry, served, got, want)
+			}
+			s3, s9 := g.Slots[CheckRemoteProto-1], g.Slots[CheckRemoteScope-1]
+			if !s3.Evaluated || !s9.Evaluated {
+				t.Errorf("%s: check 3 %+v, check 9 %+v, want both evaluated", entry, s3, s9)
+				continue
+			}
+			conn := map[Entry]string{EntryRender: "no connection: aiopsctl dials no instance (ADR-063 decision 59)",
+				EntryBoot: "at the handshake of each enabled remote row"}[entry]
+			if conn == "" {
+				conn = "no connection"
+			}
+			profile := "no profile holds tenants before S4a (ADR-063 decision 47)"
+			if entry == EntryCheck || entry == EntryOffline {
+				profile = "no profile"
+			}
+			if len(s3.Clauses) != 2 || !strings.HasPrefix(s3.Clauses[0], "digest: "+conn) || !strings.HasPrefix(s3.Clauses[1], "registrations: "+conn) ||
+				!slices.Equal(s9.Clauses, []string{"profile: " + profile}) {
+				t.Errorf("%s: the clauses of check 3 %q and of check 9 %q", entry, s3.Clauses, s9.Clauses)
 			}
 		}
-		entries := []Entry{EntryCheck, EntryOffline, EntryInstall, EntryInstallUsed, EntryRender, EntryBoot}
-		for served, shown := range map[string]string{"[0]": "[0]", "[1, 2]": "[1 2]", "[]": "[]"} {
-			fx := newRemoteFix(remoteText("acme/echo"))
-			fx.dist.protocol = served
-			for _, entry := range entries {
-				g := fx.gateAt(t, entry)
-				got := slotFails(g, CheckRemoteProto, "echo:e1")
-				switch want := "remote-majors: row \"echo:e1\": the installed artifact acme/echo: requires.remoteProtocol [0] shares no major with " +
-					"the majors " + shown + " that the distribution serves"; {
-				case served == "[0]" && len(got) != 0:
-					t.Errorf("%s, serves %s: check 3 denies %q", entry, served, got)
-				case served != "[0]" && (len(got) != 1 || !strings.HasPrefix(got[0], want)):
-					t.Errorf("%s, serves %s: check 3 gives %q, want %q", entry, served, got, want)
-				}
-				s3, s9 := g.Slots[CheckRemoteProto-1], g.Slots[CheckRemoteScope-1]
-				if !s3.Evaluated || !s9.Evaluated {
-					t.Errorf("%s: check 3 %+v, check 9 %+v, want both evaluated", entry, s3, s9)
-					continue
-				}
-				conn := map[Entry]string{EntryRender: "no connection: aiopsctl dials no instance (ADR-063 decision 59)",
-					EntryBoot: "at the handshake of each enabled remote row"}[entry]
-				if conn == "" {
-					conn = "no connection"
-				}
-				profile := "no profile holds tenants before S4a (ADR-063 decision 47)"
-				if entry == EntryCheck || entry == EntryOffline {
-					profile = "no profile"
-				}
-				if len(s3.Clauses) != 2 || !strings.HasPrefix(s3.Clauses[0], "digest: "+conn) || !strings.HasPrefix(s3.Clauses[1], "registrations: "+conn) ||
-					!slices.Equal(s9.Clauses, []string{"profile: " + profile}) {
-					t.Errorf("%s: the clauses of check 3 %q and of check 9 %q", entry, s3.Clauses, s9.Clauses)
-				}
-			}
+	}
+	// dist build holds no remote code, and says so for both checks.
+	g := GateWith(Composition{}, GateInput{Entry: EntryBuild, Dist: &Distribution{}})
+	for _, n := range []int{CheckRemoteProto, CheckRemoteScope} {
+		if s := g.Slots[n-1]; s.Evaluated || s.Reason != "a build list holds no remote code" {
+			t.Errorf("dist build: check %d %+v", n, s)
 		}
-		// dist build holds no remote code, and says so for both checks.
-		g := GateWith(Composition{}, GateInput{Entry: EntryBuild, Dist: &Distribution{}})
-		for _, n := range []int{CheckRemoteProto, CheckRemoteScope} {
-			if s := g.Slots[n-1]; s.Evaluated || s.Reason != "a build list holds no remote code" {
-				t.Errorf("dist build: check %d %+v", n, s)
-			}
-		}
-		if lines := strings.Join(g.NotEvaluated(), "\n"); !strings.Contains(lines, "check 3 Remote protocol: not evaluated at dist build: a build list holds no remote code") ||
-			!strings.Contains(lines, "check 9 Remote scope: not evaluated at dist build: a build list holds no remote code") {
-			t.Errorf("dist build reports:\n%s", lines)
-		}
-	})
+	}
+	if lines := strings.Join(g.NotEvaluated(), "\n"); !strings.Contains(lines, "check 3 Remote protocol: not evaluated at dist build: a build list holds no remote code") ||
+		!strings.Contains(lines, "check 9 Remote scope: not evaluated at dist build: a build list holds no remote code") {
+		t.Errorf("dist build reports:\n%s", lines)
+	}
 }
 
 // The contribution-set clause of check 9 reads a remote manifest against the marks and
@@ -123,23 +115,6 @@ func TestChecks3And9AtEveryEntryPoint(t *testing.T) {
 // callback, a built-in key of the kernel among them, unless registers lists that key and
 // major (ADR-048 decision 46). as is not read.
 func TestCheck9JudgesTheContributionSet(t *testing.T) {
-	marks := expectfail.Set{
-		"provides":                     "check 9 is not evaluated until S2b",
-		"registers a key marked no":    "check 9 is not evaluated until S2b",
-		"registers a callback key":     "check 9 is not evaluated until S2b",
-		"registers an unserved major":  "check 9 is not evaluated until S2b",
-		"registers an unknown key":     "check 9 is not evaluated until S2b",
-		"a hook not marked remote":     "check 9 is not evaluated until S2b",
-		"a sealed hook of the loader":  "check 9 is not evaluated until S2b",
-		"a hook of the kernel":         "check 9 is not evaluated until S2b",
-		"a bound view":                 "check 9 is not evaluated until S2b",
-		"a consumer-bound key":         "check 9 is not evaluated until S2b",
-		"a signed key":                 "check 9 is not evaluated until S2b",
-		"a key marked no":              "check 9 is not evaluated until S2b",
-		"a contrib key not registered": "check 9 is not evaluated until S2b",
-		"a key of the kernel":          "check 9 is not evaluated until S2b",
-		"a callback at another major":  "check 9 is not evaluated until S2b",
-	}
 	for _, c := range []struct {
 		name string
 		set  []string
@@ -166,7 +141,7 @@ func TestCheck9JudgesTheContributionSet(t *testing.T) {
 		{"a key of the kernel", []string{"uses: [{key: registry, major: 0, as: need}]"}, "uses registry at major 0"},
 		{"a callback at another major", []string{"uses: [{key: probe, major: 1, as: need}]"}, "uses probe at major 1"},
 	} {
-		marks.Run(t, c.name, func(t testing.TB) {
+		t.Run(c.name, func(t *testing.T) {
 			fx := newRemoteFix(remoteText("acme/echo", c.set...))
 			fx.dist.definitions = remoteServes
 			for _, entry := range []Entry{EntryBoot, EntryCheck, EntryRender} {
@@ -188,29 +163,27 @@ func TestToolboxGateJudgesRemoteCode(t *testing.T) {
 	b.extra["clean/profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
 	b.extra["clean/bundles/b/bundle.yaml"] = &fstest.MapFile{Data: []byte(boxBundle)}
 	tb := b.start(t, nil)
-	expectfail.Run(t, "checks 3 and 9 are not evaluated until S2b", func(t testing.TB) {
-		own := []byte("- insert:\n    - {id: echo, plugin: acme/echo, enabled: false, roles: [api]}\n")
-		for _, c := range []struct {
-			name string
-			set  []string
-			want string
-		}{
-			{"another major", []string{"runtimes: [remote]", "requires: {remoteProtocol: [1], definitions: {}}"}, "3 remote-majors"},
-			{"a provided key", []string{"runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}", "provides: [{key: t.k, major: 0}]"}, "9 contribution-set"},
+	own := []byte("- insert:\n    - {id: echo, plugin: acme/echo, enabled: false, roles: [api]}\n")
+	for _, c := range []struct {
+		name string
+		set  []string
+		want string
+	}{
+		{"another major", []string{"runtimes: [remote]", "requires: {remoteProtocol: [1], definitions: {}}"}, "3 remote-majors"},
+		{"a provided key", []string{"runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}", "provides: [{key: t.k, major: 0}]"}, "9 contribution-set"},
+	} {
+		man, _, att, digest := artifact("acme/echo", c.set...)
+		for _, q := range []launch.GateRequest{
+			{Entry: string(EntryCheck), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Signer: "throwaway"},
+			{Entry: string(EntryOffline), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Against: b.opt.Signed},
+			{Entry: string(EntryInstall), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Signer: Unsigned, Home: "/x/clean", Profile: "p"},
 		} {
-			man, _, att, digest := artifact("acme/echo", c.set...)
-			for _, q := range []launch.GateRequest{
-				{Entry: string(EntryCheck), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Signer: "throwaway"},
-				{Entry: string(EntryOffline), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Against: b.opt.Signed},
-				{Entry: string(EntryInstall), Manifest: man, Bundle: own, Attestation: att, Digest: digest, Signer: Unsigned, Home: "/x/clean", Profile: "p"},
-			} {
-				v, err := tb.Gate(t.Context(), q)
-				got := clauseOutcomes(v)
-				if err != nil || got[c.want] != launch.OutcomeDeny || got["3 digest"] != launch.OutcomeNotEvaluated ||
-					got["3 registrations"] != launch.OutcomeNotEvaluated || got["9 profile"] != launch.OutcomeNotEvaluated {
-					t.Errorf("%s at %s: %v, %v; want %s denied and the clauses of a connection and of a profile not evaluated", c.name, q.Entry, got, err, c.want)
-				}
+			v, err := tb.Gate(t.Context(), q)
+			got := clauseOutcomes(v)
+			if err != nil || got[c.want] != launch.OutcomeDeny || got["3 digest"] != launch.OutcomeNotEvaluated ||
+				got["3 registrations"] != launch.OutcomeNotEvaluated || got["9 profile"] != launch.OutcomeNotEvaluated {
+				t.Errorf("%s at %s: %v, %v; want %s denied and the clauses of a connection and of a profile not evaluated", c.name, q.Entry, got, err, c.want)
 			}
 		}
-	})
+	}
 }

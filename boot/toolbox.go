@@ -375,7 +375,7 @@ func verdictOf(g GateResult, mine map[string]bool, rebuild bool) launch.Verdict 
 	}
 	for _, s := range g.Slots {
 		if !s.Evaluated {
-			add(s.N, "", launch.OutcomeNotEvaluated, cmp.Or(s.Reason, reasonNotEvaluated+s.Until))
+			add(s.N, "", launch.OutcomeNotEvaluated, s.Reason)
 			continue
 		}
 		pass := true

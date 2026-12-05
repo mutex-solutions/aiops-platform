@@ -531,25 +531,27 @@ func (fx *gateFix) signedEchoer() {
 // Each entry point evaluates the clauses its inputs decide and reports each other as
 // not evaluated, with the reason (ADR-060 decision 17): the whole check, a clause of
 // it, or, for the signed clause where no signer is recorded, the row it would judge
-// (ADR-020 decision 30, reading 3). Checks 3 and 9 are S2b everywhere. An entry point
-// given no module tie reports the tie clauses of checks 5 and 10 as not evaluated.
+// (ADR-020 decision 30, reading 3). Checks 3 and 9 leave the clauses that need a
+// connection or a profile with tenants, and dist build both whole (ADR-063 decision 16).
+// An entry point given no module tie reports the tie clauses of checks 5 and 10 as not
+// evaluated.
 func TestGateEntryPoints(t *testing.T) {
 	for _, tc := range []struct {
 		entry   Entry
 		noTie   bool
-		skipped []int    // checks not evaluated at all, besides 3 and 9
+		skipped []int    // checks not evaluated at all
 		clauses []string // "<check> <clause>" not evaluated
 		open    []string
 	}{
-		{EntryBuild, true, []int{4, 5, 8, 10}, []string{"7 signed"}, []string{"7 user signed-class open"}},
-		{EntryCheck, false, []int{4, 6}, []string{"5 module", "5 signer", "7 signed"},
+		{EntryBuild, true, []int{3, 4, 5, 8, 9, 10}, []string{"7 signed"}, []string{"7 user signed-class open"}},
+		{EntryCheck, false, []int{4, 6}, []string{"3 digest", "3 registrations", "5 module", "5 signer", "7 signed", "9 profile"},
 			[]string{"5 echoer:e2 signer open", "5 pack:e1 signer open", "7 user signed-class open"}},
-		{EntryOffline, false, []int{4, 5, 6}, []string{"7 signed"}, []string{"7 user signed-class open"}},
-		{EntryInstall, false, []int{6}, []string{"5 module"}, nil},
-		{EntryInstallUsed, false, nil, nil, nil},
-		{EntryInstallUsed, true, nil, []string{"5 tie", "10 tie"}, nil},
-		{EntryBoot, false, nil, nil, nil},
-		{EntryRender, true, nil, []string{"5 tie", "10 tie"}, nil},
+		{EntryOffline, false, []int{4, 5, 6}, []string{"3 digest", "3 registrations", "7 signed", "9 profile"}, []string{"7 user signed-class open"}},
+		{EntryInstall, false, []int{6}, []string{"3 digest", "3 registrations", "5 module", "9 profile"}, nil},
+		{EntryInstallUsed, false, nil, []string{"3 digest", "3 registrations", "9 profile"}, nil},
+		{EntryInstallUsed, true, nil, []string{"3 digest", "3 registrations", "5 tie", "9 profile", "10 tie"}, nil},
+		{EntryBoot, false, nil, []string{"3 digest", "3 registrations", "9 profile"}, nil},
+		{EntryRender, true, nil, []string{"3 digest", "3 registrations", "5 tie", "9 profile", "10 tie"}, nil},
 	} {
 		t.Run(string(tc.entry), func(t *testing.T) {
 			fx := newGateFix()
@@ -563,8 +565,8 @@ func TestGateEntryPoints(t *testing.T) {
 			g := fx.run(t)
 			var clauses []string
 			for _, s := range g.Slots {
-				skipped := s.N == CheckRemoteProto || s.N == CheckRemoteScope || slices.Contains(tc.skipped, s.N)
-				if s.Evaluated == skipped || !s.Evaluated && s.Until == "" && s.Reason == "" {
+				skipped := slices.Contains(tc.skipped, s.N)
+				if s.Evaluated == skipped || !s.Evaluated && s.Reason == "" {
 					t.Errorf("check %d: evaluated %v, reason %q", s.N, s.Evaluated, s.Reason)
 				}
 				for _, c := range s.Clauses {

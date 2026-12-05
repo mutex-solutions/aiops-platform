@@ -814,7 +814,7 @@ func (b *build) gate(manifest []byte) error {
 		return err
 	}
 	g := boot.GateWith(boot.WithLoader(c), boot.GateInput{Entry: boot.EntryBuild, Mods: mods, Bindings: d.Bindings(), Dist: &d, Artifacts: map[string]boot.Artifact{}})
-	fmt.Fprintln(b.progress, "gate: "+strings.Join(g.Report(), "\ngate: ")) // never empty: checks 3 and 9 are S2b
+	fmt.Fprintln(b.progress, "gate: "+strings.Join(g.Report(), "\ngate: ")) // never empty: dist build evaluates neither check 3 nor check 9
 	return g.Denied()
 }
 

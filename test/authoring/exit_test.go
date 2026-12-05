@@ -718,10 +718,12 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 			t.Errorf("plugin install of in-process code: exit %d, stdout %q; want exit 1, rebuild-required and the lines %q", r.code, r.out, lines)
 		}
 		// Install before dist use evaluates every clause of decision 17 but the module
-		// clause of check 5, the licence check, which reads a build list, and the checks of
-		// S2b, and each clause it evaluates passes.
-		if got, want := clauses(r.errOut), []string{"1: pass", "2: pass", "3: not-evaluated", "4: pass", "5: pass", "5 module: not-evaluated",
-			"6: not-evaluated", "7: pass", "8: pass", "9: not-evaluated", "10: pass"}; !slices.Equal(got, want) {
+		// clause of check 5 and the licence check, which reads a build list, and of the
+		// checks of S2b the clauses that need a connection or a profile with tenants
+		// (ADR-063 decision 16), and each clause it evaluates passes.
+		if got, want := clauses(r.errOut), []string{"1: pass", "2: pass", "3: pass", "3 digest: not-evaluated", "3 registrations: not-evaluated",
+			"4: pass", "5: pass", "5 module: not-evaluated", "6: not-evaluated", "7: pass", "8: pass", "9: pass", "9 profile: not-evaluated",
+			"10: pass"}; !slices.Equal(got, want) {
 			t.Errorf("plugin install of in-process code printed the clauses %v; want %v", got, want)
 		}
 		if c := changed(before, tree(t, homeKeeps(home), home, m.work)); len(c) > 0 {
@@ -1142,7 +1144,7 @@ func clauses(out string) []string {
 
 var (
 	installRE = regexp.MustCompile(`^check (\d+)(?: ([a-z-]+))?: (pass|deny|not-evaluated)(?:: |$)`)
-	buildRE   = regexp.MustCompile(`^gate: check (\d+) [^:]+: (pass$|not evaluated until S2b$|not evaluated until a later step|not evaluated on row|not evaluated at dist build)(?:: (?:(signed|fake|installed|signer|module|tie): )?)?`)
+	buildRE   = regexp.MustCompile(`^gate: check (\d+) [^:]+: (pass$|not evaluated until a later step|not evaluated on row|not evaluated at dist build)(?:: (?:(signed|fake|installed|signer|module|tie): )?)?`)
 )
 
 // passed holds dist build, which r is, to each check of ADR-060 decision 22 that it runs

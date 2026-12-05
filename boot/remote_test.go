@@ -71,7 +71,7 @@ type remoteFix struct {
 func newRemoteFix(manifest string) *remoteFix {
 	fx := &remoteFix{dist: newTestDist(), patch: enableRemote, runtimes: "remote",
 		binding: DistManifest{Consumers: []Binding{{Key: "remote.gate", Plugins: []string{RemoteID}}}}}
-	fx.dist.definitions = `{toy: [{version: "0.1", suite: 1, remote: "no", classes: {toy.store: {provider: open, consumer: open}},
+	fx.dist.definitions = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}},
   hooks: {toy/told: {stages: [early, late], access: open, remote: "yes"}}}]}`
 	toyReq := `requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`
 	fx.dist.add(manifestText("o/plain"), "")
@@ -239,11 +239,12 @@ func TestARemoteRowNeedsEachRegistryThatItRegisters(t *testing.T) {
 // The gate judges what a remote row injects under two ids. A consumer-bound key that
 // the manifest uses is judged under the row's own plugin, which no binding names: no
 // manifest takes a key through the bindings of the proxy. A fixed need of the code is
-// judged under the proxy's id (ADR-063 decisions 10 and 41; ADR-048 decision 39).
+// judged under the proxy's id (ADR-063 decisions 10 and 41; ADR-048 decision 39). Check
+// 9 denies such a uses entry too, since its key is of no definition marked callback.
 func TestGateJudgesTheBindingsOfARemoteRowUnderTwoIDs(t *testing.T) {
 	fx := newRemoteFix(remoteText("acme/echo", "uses: [{key: remote.gate, major: 0, as: need}]"))
 	a, _ := fx.admit(t)
-	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false"}) ||
+	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false", "9 echo:e1 contribution-set stop=false"}) ||
 		!strings.Contains(a.Gate.Slots[CheckKeyHookClass-1].Fails[0].Reason, `plugin "acme/echo" is not in its binding ["aiops/remote"]`) {
 		t.Errorf("a manifest that uses the bound key: %q %+v", lines, a.Gate.Slots[CheckKeyHookClass-1].Fails)
 	}

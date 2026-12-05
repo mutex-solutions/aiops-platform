@@ -47,47 +47,44 @@ const (
 // Check numbers of the gate, as in the one gate text
 // (08-profiles-roadmap-adrs.md:497-506).
 const (
-	CheckManifest      = 1
-	CheckDefinitions   = 2
-	CheckRemoteProto   = 3
-	CheckStability     = 4
-	CheckTrust         = 5
-	CheckLicence       = 6
-	CheckKeyHookClass  = 7
-	CheckLayerRules    = 8
-	CheckRemoteScope   = 9
-	CheckAttestation   = 10
-	NumChecks          = 10
-	checkResolve       = 0 // the module table lookup that runs before the ten checks
-	untilS2b           = "S2b"
-	reasonNotEvaluated = "not evaluated until "
+	CheckManifest     = 1
+	CheckDefinitions  = 2
+	CheckRemoteProto  = 3
+	CheckStability    = 4
+	CheckTrust        = 5
+	CheckLicence      = 6
+	CheckKeyHookClass = 7
+	CheckLayerRules   = 8
+	CheckRemoteScope  = 9
+	CheckAttestation  = 10
+	NumChecks         = 10
+	checkResolve      = 0 // the module table lookup that runs before the ten checks
 )
 
-// CheckInfo names one slot. Until is the roadmap step that builds the check, empty
-// once it is built. Partial lists the clauses of a built check that the one gate text
-// marks with a later step.
+// CheckInfo names one slot. Partial lists the clauses of the check that the one gate
+// text marks with a later step.
 type CheckInfo struct {
 	N       int
 	Name    string
-	Until   string
 	Partial string
 }
 
-// GateChecks returns the ten slots in order. Checks 3 and 9 are S2b everywhere, and
-// exemptions S6b (ADR-060 decision 17).
+// GateChecks returns the ten slots in order. Exemptions are S6b (ADR-060 decision 17);
+// checks 3 and 9 are built from S2b, where each entry point names the clauses of them
+// that it does not evaluate (ADR-063 decision 16).
 func GateChecks() []CheckInfo {
 	const exempt = "exemptions (compatibility.yaml) are S6b"
 	return []CheckInfo{
-		{CheckManifest, "Manifest schema and author API", "", exempt},
-		{CheckDefinitions, "Definition versions", "", exempt},
-		{CheckRemoteProto, "Remote protocol", untilS2b, ""},
-		{CheckStability, "Stability", "", exempt},
-		{CheckTrust, "Trust", "", "the index clause is S6a"},
-		{CheckLicence, "Licence", "", ""},
-		{CheckKeyHookClass, "Key and hook classes", "", ""},
-		{CheckLayerRules, "Layer rules", "", "the tenant overlay is S4b, the scope: tenant clause S4a"},
-		{CheckRemoteScope, "Remote scope", untilS2b, ""},
-		{CheckAttestation, "Attestation", "", ""},
+		{CheckManifest, "Manifest schema and author API", exempt},
+		{CheckDefinitions, "Definition versions", exempt},
+		{CheckRemoteProto, "Remote protocol", ""},
+		{CheckStability, "Stability", exempt},
+		{CheckTrust, "Trust", "the index clause is S6a"},
+		{CheckLicence, "Licence", ""},
+		{CheckKeyHookClass, "Key and hook classes", ""},
+		{CheckLayerRules, "Layer rules", "the tenant overlay is S4b, the scope: tenant clause S4a"},
+		{CheckRemoteScope, "Remote scope", ""},
+		{CheckAttestation, "Attestation", ""},
 	}
 }
 
@@ -122,23 +119,37 @@ func notEvaluated(in GateInput) map[string]string {
 		noBinary  = "no binary runs the module table: boot ties each module to the build information of the binary (ADR-020 decision 12)"
 	)
 	if in.Dist == nil {
-		return map[string]string{"1": noDist, "2": noDist, "4": noDist, "5": noDist, "6": noDist, "7 signed": noDist, "7 fake": noDist,
-			"8 installed": noDist, "10": noDist}
+		return map[string]string{"1": noDist, "2": noDist, "3": noDist, "4": noDist, "5": noDist, "6": noDist, "7 signed": noDist, "7 fake": noDist,
+			"8 installed": noDist, "9": noDist, "10": noDist}
 	}
+	// The digest and registration clauses of check 3 need a connection, which only the
+	// handshake of a remote row has, and the profile clause of check 9 a profile that
+	// holds tenants (ADR-063 decisions 16, 47 and 59).
 	out := map[string]string{}
+	conn, tenants := "no connection (ADR-063 decision 16)", "no profile holds tenants before S4a (ADR-063 decision 47)"
 	switch in.Entry {
 	case EntryBuild:
-		out = map[string]string{"4": noProfile, "8": noProfile, "7 signed": noSigner,
+		const noRemote = "a build list holds no remote code"
+		out = map[string]string{"3": noRemote, "4": noProfile, "8": noProfile, "7 signed": noSigner, "9": noRemote,
 			"5":  "the manifest it would read is the build's output, and dist use records its signer",
 			"10": "dist.yaml lists {module, version, sum} and no artifact, so no attestation reaches the builder"}
 	case EntryCheck:
 		out = map[string]string{"4": "no profile", "5 signer": "no trust.yaml", "5 module": "no site distribution",
 			"6": "detected licences belong to a build list (08-profiles-roadmap-adrs.md:1344)", "7 signed": noSigner}
+		tenants = "no profile"
 	case EntryOffline:
 		out = map[string]string{"4": "no profile", "5": "no trust.yaml", "6": "no module source and no build list", "7 signed": noSigner}
+		tenants = "no profile"
 	case EntryInstall:
 		out = map[string]string{"6": "in-process code has no build list yet",
 			"5 module": "in-process code: when every evaluated clause passes, install answers rebuild-required"}
+	case EntryRender:
+		conn = "no connection: aiopsctl dials no instance (ADR-063 decision 59)"
+	case EntryBoot:
+		conn = "at the handshake of each enabled remote row, inside the generation that mounts it; a disabled one is not dialled (ADR-063 decisions 16 and 59)"
+	}
+	if out["3"] == "" {
+		out["3 digest"], out["3 registrations"], out["9 profile"] = conn, conn, tenants
 	}
 	// The module tie of checks 5 and 10 reads the binary's build information, which an
 	// entry point that gives no Tie, profile render among them, does not hold.
@@ -151,7 +162,7 @@ func notEvaluated(in GateInput) map[string]string {
 }
 
 // RowResult is the result of one check on one row. Check is 0 for the module
-// table lookup. Until is set only for StatusNotEvaluated.
+// table lookup.
 type RowResult struct {
 	Check  int
 	Row    string
@@ -159,7 +170,6 @@ type RowResult struct {
 	Rule   Rule
 	Reason string
 	Stop   bool
-	Until  string
 }
 
 // Slot is one of the ten checks with its failures. An evaluated slot lists only its
@@ -213,10 +223,7 @@ func (g GateResult) Result(check int, row string) RowResult {
 	case check >= 1 && check <= NumChecks:
 		s := g.Slots[check-1]
 		if !s.Evaluated {
-			r.Until, r.Reason = s.Until, s.Reason
-			if s.Until != "" {
-				r.Reason = reasonNotEvaluated + s.Until
-			}
+			r.Reason = s.Reason
 			return r
 		}
 		fails = slices.Concat(s.Fails, s.Open)
@@ -258,15 +265,13 @@ func (g GateResult) Denial(row string) (RowResult, bool) {
 
 // NotEvaluated returns a line for each clause that the entry point of g does not
 // evaluate, with the reason, as every entry point reports it (ADR-060 decision 17): a
-// check of a later step, a check or a clause that its inputs do not decide, a row
-// result such a clause would have given, and the clauses that a later step adds.
+// check or a clause that its inputs do not decide, a row result such a clause would
+// have given, and the clauses that a later step adds.
 func (g GateResult) NotEvaluated() []string {
 	var out []string
 	for _, s := range g.Slots {
 		head := fmt.Sprintf("check %d %s: not evaluated", s.N, s.Name)
 		switch {
-		case s.Until != "":
-			out = append(out, head+" until "+s.Until)
 		case !s.Evaluated:
 			out = append(out, fmt.Sprintf("%s at %s: %s", head, g.Entry, s.Reason))
 		case s.Partial != "":
@@ -375,7 +380,7 @@ func GateWith(c Composition, in GateInput) GateResult {
 	for i, info := range GateChecks() {
 		n := strconv.Itoa(info.N)
 		s := Slot{CheckInfo: info, Reason: open[n]}
-		s.Evaluated = info.Until == "" && s.Reason == ""
+		s.Evaluated = s.Reason == ""
 		for _, k := range slices.Sorted(maps.Keys(open)) {
 			if clause, ok := strings.CutPrefix(k, n+" "); ok {
 				s.Clauses = append(s.Clauses, clause+": "+open[k])
