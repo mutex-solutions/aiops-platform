@@ -500,17 +500,25 @@ func toy(e ast.Expr) (string, error) {
 	return "", fmt.Errorf("a type outside the toys' set, context.Context, string and error")
 }
 
-// snake is the proto name of a Go name: runID is run_id.
+// snake is the proto name of a Go name, its snake case (the owner answers of 2026-12-05,
+// answer 2, under ADR-041 decision 35): each upper-case letter is its lower-case letter,
+// with _ before it when it is not the first character and follows a lower-case letter or
+// a digit, or follows an upper-case letter and is followed by a lower-case one, the last
+// letter of a run of upper-case letters. Letters and digits are those of ASCII, and every
+// other byte is kept. So runID is run_id, base64Data base64_data, userIDList user_id_list
+// and HTTPServer http_server.
 func snake(s string) string {
+	in := func(i int, lo, hi byte) bool { return 0 <= i && i < len(s) && lo <= s[i] && s[i] <= hi }
 	var b strings.Builder
-	for i, r := range s {
-		if 'A' <= r && r <= 'Z' {
-			if i > 0 && s[i-1] >= 'a' && s[i-1] <= 'z' {
+	for i := range len(s) {
+		c := s[i]
+		if in(i, 'A', 'Z') {
+			if in(i-1, 'a', 'z') || in(i-1, '0', '9') || in(i-1, 'A', 'Z') && in(i+1, 'a', 'z') {
 				b.WriteByte('_')
 			}
-			r += 'a' - 'A'
+			c += 'a' - 'A'
 		}
-		b.WriteRune(r)
+		b.WriteByte(c)
 	}
 	return b.String()
 }
