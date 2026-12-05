@@ -18,6 +18,7 @@ import (
 	p11 "github.com/mutex-solutions/aiops-platform/plugins/reload"
 	p12 "github.com/mutex-solutions/aiops-platform/plugins/reload-socket"
 	p13 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
 // Modules is the module table of the release, generated from the modules that dist.yaml
@@ -40,4 +41,11 @@ func Modules() []Module {
 		{Plugin: p12.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload-socket")},
 		{Plugin: p13.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
 	}
+}
+
+// Remote is the factory of the module table, which turns the kept plugin.yaml of a locked
+// remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
+// nil for a table that holds none (ADR-044 decision 39).
+func Remote() func(manifest []byte) (kernel.Plugin, error) {
+	return nil
 }

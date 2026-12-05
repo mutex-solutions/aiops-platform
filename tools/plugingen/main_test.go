@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 )
 
@@ -197,4 +199,46 @@ func TestReleaseTableIsGenerated(t *testing.T) {
 	if _, err := table(root, []byte("modules: ["+modPath+"/boot]\n")); err == nil || !strings.Contains(err.Error(), modPath+"/boot declares no plugin") {
 		t.Errorf("a module that declares no plugin: %v", err)
 	}
+}
+
+// The release module table hands on its factory, Proxy of the package that declares
+// aiops/remote, in one function more beside Modules, and nil for a table that holds no
+// aiops/remote. A function of that name in a package of any other id is not read, and a
+// package of aiops/remote that declares none, here one of that form under another name,
+// is refused (ADR-044 decision 39). The packages are written here, so no proxy code is
+// needed.
+func TestTheTableHandsOnItsFactory(t *testing.T) {
+	expectfail.Run(t, "the factory of the table is not read", func(t testing.TB) {
+		clock, err := os.ReadFile(filepath.Join("..", "..", "plugins", "clock", "plugin.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := t.TempDir()
+		const proxy = "\nfunc Proxy(manifest []byte) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
+		for dir, p := range map[string][2]string{"remote": {"aiops/remote", proxy}, "other": {"aiops/other", proxy}, "bare": {"aiops/remote", strings.Replace(proxy, "Proxy", "Build", 1)}} {
+			d := filepath.Join(root, "plugins", dir)
+			man := strings.Replace(string(clock), "id: aiops/clock", "id: "+p[0], 1)
+			code := "package " + dir + "\n\nimport \"" + modPath + "/sdk/kernel\"\n\nvar Plugin kernel.Plugin\n" + p[1]
+			if err := errors.Join(os.MkdirAll(d, 0o755), os.WriteFile(filepath.Join(d, "plugin.yaml"), []byte(man), 0o644),
+				os.WriteFile(filepath.Join(d, "plugin.go"), []byte(code), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input := func(dirs ...string) []byte {
+			for i, d := range dirs {
+				dirs[i] = modPath + "/plugins/" + d
+			}
+			return []byte("modules: [" + strings.Join(dirs, ", ") + "]\n")
+		}
+		const fn = "func Remote() func(manifest []byte) (kernel.Plugin, error) {\n\treturn "
+		if got, err := table(root, input("other", "remote")); err != nil || !bytes.Contains(got, []byte(fn+"p1.Proxy\n}")) {
+			t.Errorf("the table of aiops/remote and of another plugin that declares Proxy: %v\n%s", err, got)
+		}
+		if got, err := table(root, input("other")); err != nil || !bytes.Contains(got, []byte(fn+"nil\n}")) {
+			t.Errorf("a table with no aiops/remote: %v\n%s", err, got)
+		}
+		if _, err := table(root, input("bare")); err == nil || !strings.Contains(err.Error(), modPath+"/plugins/bare declares aiops/remote and no func Proxy") {
+			t.Errorf("aiops/remote with no factory: %v", err)
+		}
+	})
 }

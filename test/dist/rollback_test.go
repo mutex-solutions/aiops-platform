@@ -83,7 +83,7 @@ func TestRollbackRestartsADependantThatFailedInTheGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys, man := d.Registry.Keys, flipManifest(t, flip)
-	if d.Registry, err = dist.Table(append(Modules(), dist.Module{Plugin: flip, Manifest: man})...); err != nil {
+	if d.Registry, err = dist.Table(dist.Remote(), append(Modules(), dist.Module{Plugin: flip, Manifest: man})...); err != nil {
 		t.Fatal(err)
 	}
 	d.Registry.Keys = keys

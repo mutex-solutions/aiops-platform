@@ -14,11 +14,13 @@ import (
 )
 
 // siteGo returns the package site of the scratch module: the module table, plugins,
-// each with the manifest of its module, the release's then the site's, and the signed
-// manifest that both binaries embed (07:1344; ADR-020 decision 12); for the second phase
-// of a release, the release key's id, keyID, with the key and the bundle of the manifest
-// (ADR-020 decision 13). It holds no init and no plugin of its own.
+// each with the manifest of its module, the release's then the site's, with the factory
+// of the table (ADR-044 decision 39), and the signed manifest that both binaries embed
+// (07:1344; ADR-020 decision 12); for the second phase of a release, the release key's
+// id, keyID, with the key and the bundle of the manifest (ADR-020 decision 13). It holds
+// no init and no plugin of its own.
 func siteGo(plugins []tablePlugin, keyID string) []byte {
+	factory := "nil" // a stand-in: the factory of the table is not read yet
 	release := ""
 	if keyID != "" {
 		release = fmt.Sprintf(" = &boot.Release{KeyID: %q, Key: Key, Bundle: Bundle}", keyID)
@@ -39,6 +41,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 %s)
 
 // Signed is the signed distribution manifest of the build.
@@ -65,16 +68,23 @@ func Modules() []dist.Module {
 %s	}
 }
 
-// Load returns the registry, the signed manifest and the release's limits.
+// Remote is the factory of the module table: Proxy of the release's aiops/remote, or nil
+// for a table that holds none.
+func Remote() func(manifest []byte) (kernel.Plugin, error) {
+	return %s
+}
+
+// Load returns the registry, with the factory of the table, the signed manifest and the
+// release's limits.
 func Load() (boot.Registry, []byte, boot.Limits, error) {
 	_, _, lim, err := dist.Load()
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, err
 	}
-	reg, err := dist.Table(Modules()...)
+	reg, err := dist.Table(Remote(), Modules()...)
 	return reg, Signed, lim, err
 }
-`, imports.String(), release, embeds.String(), entries.String())
+`, imports.String(), release, embeds.String(), entries.String(), factory)
 }
 
 // aiopsMain and aiopsctlMain are the two main packages: cmd/aiops and cmd/aiopsctl of

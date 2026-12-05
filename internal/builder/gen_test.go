@@ -3,8 +3,18 @@
 package builder
 
 import (
+	"bytes"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/mod/module"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Both binaries that dist build writes, a release's, a site's and the throwaway one of
@@ -17,4 +27,67 @@ func TestGeneratedMainsShipTheReleaseFiles(t *testing.T) {
 			t.Errorf("the %s that dist build writes embeds no shipped file of the release", name)
 		}
 	}
+}
+
+// The table that dist build writes, of a release and of a site, hands on its factory,
+// Proxy of the package that declares aiops/remote in one of the six release modules, in
+// one function more beside Modules, which the generated Load passes to dist.Table, and
+// nil for a table that holds no such package. A function of that name in a package of
+// any other id, or in a package of a site module, which may claim the id, is not read;
+// and a release's aiops/remote that declares no Proxy, here one of that form under
+// another name, is refused (ADR-044 decision 39). The modules are written here, so no
+// proxy code is needed.
+func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
+	clock, err := os.ReadFile(filepath.Join("..", "..", "plugins", "clock", "plugin.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := t.TempDir()
+	const proxy = "\nfunc Proxy(manifest []byte) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
+	// serve writes the zip of m into the module source, with a plugin package in each
+	// directory of pkgs: its id, and the code that follows its var Plugin.
+	serve := func(m module.Version, pkgs map[string][2]string) string {
+		files := map[string]string{"go.mod": "module " + m.Path + "\n\ngo 1.26.0\n"}
+		for dir, p := range pkgs {
+			files[dir+"/plugin.yaml"] = strings.Replace(string(clock), "id: aiops/clock", "id: "+p[0], 1)
+			files[dir+"/plugin.go"] = "package " + dir + "\n\nimport \"" + rootModule + "/sdk/kernel\"\n\nvar Plugin kernel.Plugin\n" + p[1]
+		}
+		if err := serveModule(m, moduleDir(t, files), source); err != nil {
+			t.Fatal(err)
+		}
+		esc, _ := module.EscapePath(m.Path)
+		return filepath.Join(source, esc, "@v", m.Version+".zip")
+	}
+	release := serve(module.Version{Path: rootModule, Version: "v0.3.0"}, map[string][2]string{"remote": {"aiops/remote", proxy}, "other": {"aiops/other", proxy}})
+	bare := serve(module.Version{Path: rootModule, Version: "v0.4.0"}, map[string][2]string{"remote": {"aiops/remote", strings.Replace(proxy, "Proxy", "Build", 1)}})
+	site := serve(module.Version{Path: "example.test/site", Version: "v0.1.0"}, map[string][2]string{"remote": {"aiops/remote", proxy}, "own": {"acme/own", proxy}})
+	expectfail.Run(t, "the factory of the table is not read", func(t testing.TB) {
+		rel, err := tablePackages(release, rootModule, "v0.3.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, err := tablePackages(site, "example.test/site", "v0.1.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		const fn = "func Remote() func(manifest []byte) (kernel.Plugin, error) {\n\treturn "
+		for _, c := range []struct {
+			name  string
+			table []tablePlugin
+			want  string
+		}{
+			{"the table of a release", rel, "p1.Proxy"},
+			{"the table of a site", slices.Concat(rel, own), "p1.Proxy"},
+			{"the table of a site on a release with no aiops/remote", slices.Concat(rel[:1], own), "nil"},
+		} {
+			src := siteGo(c.table, "")
+			if _, err := parser.ParseFile(token.NewFileSet(), "site.go", src, 0); err != nil ||
+				!bytes.Contains(src, []byte(fn+c.want+"\n}")) || !bytes.Contains(src, []byte("dist.Table(Remote(), Modules()...)")) {
+				t.Errorf("%s: %v\n%s", c.name, err, src)
+			}
+		}
+		if _, err := tablePackages(bare, rootModule, "v0.4.0"); err == nil || !strings.Contains(err.Error(), rootModule+"/remote declares aiops/remote and no func Proxy") {
+			t.Errorf("a release's aiops/remote with no factory: %v", err)
+		}
+	})
 }

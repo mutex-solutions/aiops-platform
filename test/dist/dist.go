@@ -99,7 +99,7 @@ func Modules() []dist.Module {
 
 // Distribution returns what the test binary links.
 func Distribution() (serve.Distribution, error) {
-	reg, err := dist.Table(Modules()...)
+	reg, err := dist.Table(dist.Remote(), Modules()...)
 	if err != nil {
 		return serve.Distribution{}, fmt.Errorf("testdist: %w", err)
 	}

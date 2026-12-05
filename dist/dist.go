@@ -73,9 +73,12 @@ func Manifest(fsys fs.FS, dir string) []byte {
 const ModulePath = "github.com/mutex-solutions/aiops-platform"
 
 // Table builds the module table and the registry around it from a list of modules,
-// each entry under the id of its manifest. The test distribution calls it with this
-// list plus its own.
-func Table(mods ...Module) (boot.Registry, error) {
+// each entry under the id of its manifest, with remote, the factory of the table, as
+// Registry.Remote (ADR-044 decision 39). The test distribution calls it with this list
+// plus its own.
+//
+// A stand-in: it drops remote until the factory of the table is read.
+func Table(remote func(manifest []byte) (kernel.Plugin, error), mods ...Module) (boot.Registry, error) {
 	t := boot.ModuleTable{}
 	var errs []error
 	for _, m := range mods {
@@ -103,14 +106,14 @@ func Table(mods ...Module) (boot.Registry, error) {
 // them, and a file of the home wins over a shipped one.
 func Shipped() fs.FS { return shipped }
 
-// Load returns the registry, the signed distribution manifest and the limits of the
-// release distribution.
+// Load returns the registry, with the factory of the release's table, the signed
+// distribution manifest and the limits of the release distribution.
 func Load() (boot.Registry, []byte, boot.Limits, error) {
 	lim, err := boot.ParseLimits("limits.yaml", limitsYAML)
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, fmt.Errorf("dist: %w", err)
 	}
-	reg, err := Table(Modules()...)
+	reg, err := Table(Remote(), Modules()...)
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, fmt.Errorf("dist: %w", err)
 	}
