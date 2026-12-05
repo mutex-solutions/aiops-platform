@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -59,11 +57,6 @@ func dirs(d ...string) []ImportDir {
 }
 
 func TestImports(t *testing.T) {
-	marks := expectfail.Set{
-		"proxy imports the module sdk/remote":     "U2 refuses the module sdk/remote to every plugin, the proxy plugin among them",
-		"proxy plugin.go imports the kernel side": "U2 refuses the module sdk/remote to every plugin, the proxy plugin among them",
-		"proxy test imports v0 and handshake":     "U2 refuses the module sdk/remote to every plugin, the proxy plugin among them",
-	}
 	for _, tc := range []struct {
 		name, file, src string
 		want            string // substring of the report; empty means pass
@@ -249,20 +242,18 @@ func TestImports(t *testing.T) {
 		{"the .claude of the root", ".claude/worktrees/w/internal/x/x.go", imp(mp + "/sdk/remote"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				d := t.TempDir()
-				write(t, d, tc.file, tc.src)
-				err := Imports(d, testRegister, noList)
-				switch {
-				case tc.want == "" && err != nil:
-					t.Fatal(err)
-				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-					t.Fatalf("want %q, got %v", tc.want, err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.file+":") {
-					t.Errorf("report lacks file:line: %v", err)
-				}
-			})
+			d := t.TempDir()
+			write(t, d, tc.file, tc.src)
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("report lacks file:line: %v", err)
+			}
 		})
 	}
 }

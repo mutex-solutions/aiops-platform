@@ -154,6 +154,11 @@ func isSDKPlugin(p string) bool { return hasPath(p, modPath+"/sdk/plugin") }
 func isRemote(p string) bool    { return hasPath(p, modPath+"/sdk/remote") }
 func isHost(p string) bool      { return hasPath(p, modPath+"/sdk/remotehost") }
 
+// remoteLib says whether p is the root package of sdk/remote, v0, handshake or kernelside.
+func remoteLib(p string) bool {
+	return slices.Contains([]string{"", "/v0", "/handshake", "/kernelside"}, strings.TrimPrefix(p, modPath+"/sdk/remote"))
+}
+
 func isFakePath(p string) bool {
 	if isTestkit(p) {
 		return true
@@ -231,8 +236,12 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 			add("loader imports the standard library, sdk/kernel and sdk/def/{launch,loader,composition} only; nothing from plugins, boot, cmd, test, dist", docBoot)
 		}
 	case hasPath(rel, "plugins") && len(seg) > 2:
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || third || tk) {
-			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only; never another plugin, boot, loader, cmd, test, dist", docPlugin)
+		// The proxy plugin imports the module sdk/remote, the generated adapters among it,
+		// tests included, and never sdk/remotehost (ADR-054 decision 57; ADR-063 decisions 9
+		// and 11).
+		proxy := seg[1] == "remote" && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || proxy || third || tk) {
+			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only, and the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost; never another plugin, boot, loader, cmd, test, dist", docPlugin)
 		}
 	case hasPath(rel, "examples"):
 		// The tests, and the list examples/examples.go that the definition lint reads,
@@ -249,9 +258,8 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// of the tests imports the root package of sdk/remote, v0, handshake and kernelside,
 		// and a main package there, a remote test plugin, also sdk/remotehost and the
 		// generated adapters (decisions 56 and 57, their notes of 2026-12-01 and 2026-12-05).
-		lib := slices.Contains([]string{"", "/v0", "/handshake", "/kernelside"}, strings.TrimPrefix(imp, modPath+"/sdk/remote"))
 		plugin := main && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (lib || plugin)) {
+		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) {
 			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>", docInProc)
 		}
 	}
