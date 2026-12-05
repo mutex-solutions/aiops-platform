@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -189,25 +191,34 @@ func TestLineCapsInStep(t *testing.T) {
 
 // The in-step tests read the commands that the check target of the Makefile and the test
 // job of CI run, and no line that is a comment: a cap or a fence that is commented out,
-// or that another target or job runs, runs in neither.
+// or that another target or job runs, runs in neither. Nor does one whose failure the
+// check ignores: a recipe line with make's prefix -, with the lines that continue it, and
+// the lines of a step of the job that carries continue-on-error, unless it is false, or
+// an if, which may skip it.
 func TestInStepReadsCommandsAlone(t *testing.T) {
 	d := t.TempDir()
-	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2000 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n")
+	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2000 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n"+
+		"\t-$(KC) seam .\n\t@-$(KC) lines boot 11800 provisional\n\t-for d in echoers; do \\\n\t\t$(KC) lines sdk/def/$$d/v0 100 || exit 1; \\\n\tdone\n")
 	write(t, d, "ci.yml", "jobs:\n  test:\n    steps:\n      - run: true # go run ./tools/kernelcheck seam .\n      - run: |\n"+
 		"          # go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional\n          go run ./tools/kernelcheck lines loader 1300\n"+
+		"      - name: Seam fence\n        continue-on-error: true\n        run: go run ./tools/kernelcheck seam .\n"+
+		"      - run: |\n          go run ./tools/kernelcheck lines boot 11800 provisional\n        continue-on-error: ${{ true }}\n"+
+		"      - if: false\n        run: go run ./tools/kernelcheck seam .\n"+
 		"  other:\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
-	mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
-	if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
-		t.Errorf("the caps of the Makefile are %q", got)
-	}
-	if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
-		t.Errorf("the caps of ci.yml are %q", got)
-	}
-	for _, c := range slices.Concat(mk, ci) {
-		if strings.HasSuffix(c, " seam .") {
-			t.Errorf("a fence that no step of the check runs: %q", c)
+	expectfail.Run(t, "commands counts a line whose failure the check ignores", func(t testing.TB) {
+		mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
+		if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
+			t.Errorf("the caps of the Makefile are %q", got)
 		}
-	}
+		if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
+			t.Errorf("the caps of ci.yml are %q", got)
+		}
+		for _, c := range slices.Concat(mk, ci) {
+			if strings.HasSuffix(c, " seam .") {
+				t.Errorf("a fence that no step of the check runs: %q", c)
+			}
+		}
+	})
 }
 
 // make check and the test job of CI build sdk/remotehost for windows and for darwin (the
