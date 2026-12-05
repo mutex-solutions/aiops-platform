@@ -21,6 +21,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -37,6 +38,7 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
+	marks := expectfail.Set{"a dial with no pin fails with revoked": "the reason of a dial that the kernel side refuses holds its text alone, and not its reason"}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -262,6 +264,18 @@ func TestLoss(t *testing.T) {
 				t.Errorf("%d Hello calls and the states %v, want 3 and ACTIVE throughout", in.hellos.Load(), w.states(f))
 			}
 		}},
+		// A dial that finds no pin opens no connection and fails the proxy with the reason
+		// revoked, never as an instance that did not answer (ADR-041 decision 26; ADR-061
+		// decision 52, its bullet on where each identity case falls).
+		{"a dial with no pin fails with revoked", func(t testing.TB) {
+			w := newWorld(t)
+			in := w.serve(&instance{}, &w.instance, "a1")
+			os.Remove(filepath.Join(w.home, "remote/pins", id, "cert.pem"))
+			said := w.failed(w.mount(nil))
+			if !strings.HasPrefix(said, "no pin of acme/echo at ") || !strings.HasSuffix(said, " (revoked)") || in.accepted.Load() != 0 || len(w.side.Reports()) != 0 {
+				t.Errorf("the reason %q after %d connections and the reports %v, want revoked, no connection and no report", said, in.accepted.Load(), w.side.Reports())
+			}
+		}},
 		// A pin that is deleted, or replaced, ends the session at the next liveness check with
 		// Bye with revoked, and the proxy fails (ADR-041 decision 26).
 		{"a revoked pin fails the proxy within one Ping", func(t testing.TB) {
@@ -327,6 +341,6 @@ func TestLoss(t *testing.T) {
 			w.want(f, kernel.Active)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
