@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -122,8 +124,9 @@ func TestShipsTheCLIProfile(t *testing.T) {
 	}
 }
 
-// The release ships the profile dev, which lists aiops-core alone at S2a: the rows of the
-// S1 core plugins and reload-socket (ADR-060 decision 27). reload-socket is a row of
+// The release ships the profile dev, which lists aiops-core first: the rows of the S1
+// core plugins and reload-socket (ADR-060 decision 27), and from S2b the bundle
+// aiops-selfhost after it (TestDevListsAiopsSelfhost). reload-socket is a row of
 // aiops-core with the roles of the reload row it serves, no config and no required mark,
 // so every server profile that lists aiops-core runs it, dev included; the aiops-cli
 // bundle disables it with a bundle-layer patch, so aiopsctl never listens (ADR-062
@@ -154,8 +157,8 @@ func TestAiopsCoreServesTheSocketAndAiopsCLIDisablesIt(t *testing.T) {
 			t.Errorf("row %s of dev is disabled", r.ID)
 		}
 	}
-	if want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness"}; !slices.Equal(ids, want) {
-		t.Fatalf("dev composes %v, want %v", ids, want)
+	if want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness"}; len(ids) < len(want) || !slices.Equal(ids[:len(want)], want) {
+		t.Fatalf("dev composes %v, want %v first", ids, want)
 	}
 	sock, rl := row(core, "reload-socket"), row(core, "reload")
 	if sock.Plugin != "aiops/reload-socket" || !sock.Enabled || sock.Required || !slices.Equal(sock.Roles, rl.Roles) || len(sock.Config.Map) != 0 {
@@ -168,6 +171,50 @@ func TestAiopsCoreServesTheSocketAndAiopsCLIDisablesIt(t *testing.T) {
 	if r := row(cli, "reload-socket"); r.Enabled {
 		t.Fatalf("reload-socket is enabled in the cli profile: %+v", r)
 	}
+}
+
+// The release ships the bundle aiops-selfhost, which holds the one row sidecars-static,
+// the provider of sidecars on a self-host, enabled with no config in every role, and the
+// profile dev lists aiops-core then aiops-selfhost (ADR-063 decisions 22 and 39;
+// 00-decisions.md:292). The cli profile composes no row of it, and aiops-core holds no
+// row of the proxy plugin aiops/remote (ADR-063 decision 41).
+func TestDevListsAiopsSelfhost(t *testing.T) {
+	expectfail.Run(t, "the release ships no bundle aiops-selfhost", func(t testing.TB) {
+		reg, _, _, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := Shipped()
+		ids := func(profile string, home fs.FS) []string {
+			c, _, err := boot.Compose(boot.Sources{Profile: profile, Home: home, Bundles: s}, boot.Options{Modules: reg.Modules})
+			if err != nil {
+				t.Fatalf("profile %s: %v", profile, err)
+			}
+			var out []string
+			for _, r := range c.Rows {
+				out = append(out, r.ID)
+				if r.Plugin == "aiops/remote" {
+					t.Errorf("profile %s composes the row %s of the proxy plugin", profile, r.ID)
+				}
+				if r.ID == "sidecars-static" && (r.Plugin != "aiops/sidecars-static" || !r.Enabled || r.Required ||
+					!slices.Equal(r.Roles, []boot.Role{"api", "edge", "worker"}) || len(r.Config.Map) != 0) {
+					t.Errorf("profile %s: the row sidecars-static is %+v", profile, r.Row)
+				}
+			}
+			return out
+		}
+		alone := fstest.MapFS{"profiles/selfhost/profile.yaml": {Data: []byte("bundles: [aiops-selfhost]\n")}}
+		if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static"}) {
+			t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static alone", got)
+		}
+		want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "sidecars-static"}
+		if got := ids("dev", s); !slices.Equal(got, want) {
+			t.Errorf("dev composes %v, want %v", got, want)
+		}
+		if got := ids("cli", s); slices.Contains(got, "sidecars-static") {
+			t.Errorf("the cli profile composes %v, with the row of aiops-selfhost", got)
+		}
+	})
 }
 
 // Gate check 7 on the release manifest detaches an optional row that the kernel would
