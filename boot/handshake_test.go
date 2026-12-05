@@ -1,0 +1,176 @@
+package boot
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+// The handshake entry of the gate (ADR-063 decisions 15, 16 and 57; ADR-041 decisions 7,
+// 11, 13, 14 and 19): every clause of checks 3 and 9 on what a connection brings, against
+// the served data of the signed distribution manifest and the plugin.yaml that install
+// kept, at the digest that the generation pins.
+
+// handshakeServes adds to remoteServes a second registry marked contrib and a second
+// definition marked callback, which the kept manifest of the tests does not name.
+const handshakeServes = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}},
+    hooks: {toy/told: {stages: [early, late], access: open, remote: "yes"}, toy/quiet: {stages: [default], access: open, remote: "no"}}}],
+  extra: [{version: "0.1", suite: 0, remote: contrib, classes: {extra: {provider: open, consumer: open}}}],
+  probe: [{version: "0.1", suite: 0, remote: callback, classes: {probe: {provider: open, consumer: open}}}],
+  other: [{version: "0.1", suite: 0, remote: callback, classes: {other: {provider: open, consumer: open}}}],
+  plain: [{version: "0.1", suite: 0, remote: "no", classes: {plain: {provider: open, consumer: open}}}],
+  stable: [{version: "1.2", suite: 0, remote: callback, classes: {stable: {provider: open, consumer: open}}}]}`
+
+// handshakeKept is the kept plugin.yaml of the remote row: it registers with toy, listens
+// on toy/told at late and calls back probe and stable.
+func handshakeKept() string {
+	return remoteText("acme/echo", "registers: [{key: toy.store, major: 0}]", "hooks: [{hook: toy/told, stage: late}]",
+		"uses: [{key: probe, major: 0, as: need}, {key: stable, major: 1, as: want}, {key: toy.store, major: 0, as: need}]",
+		`requires: {remoteProtocol: [0], definitions: {probe: ["0.1"], stable: ["1.2"], toy: ["0.1"]}}`)
+}
+
+func newHandshake(t testing.TB) *Handshake {
+	t.Helper()
+	d := newTestDist()
+	d.definitions = handshakeServes
+	dist, err := ReadDistribution("distribution.yaml", d.text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandshake(dist, []byte(handshakeKept()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// denies reports whether err denies with check, whose reason holds want and none of the
+// texts that the peer sent, sent.
+func denies(err error, check int, want string, sent ...string) bool {
+	var d interface{ GateCheck() int }
+	if !errors.As(err, &d) || d.GateCheck() != check || !strings.Contains(err.Error(), want) {
+		return false
+	}
+	for _, s := range sent {
+		if strings.Contains(err.Error(), s) {
+			return false
+		}
+	}
+	return true
+}
+
+// The verdict on the two Hello lists and Identify: no common major is denied by check 3
+// with both lists; a manifest digest other than the SHA-256 of the kept plugin.yaml is
+// denied by check 3, naming the digest of the kept file; and so is each definition
+// version of Identify that serves does not hold, at major 0 the exact minor, at a stable
+// major a served minor at least the one named (07-c4-plugin-sdk.md:1129), and a name
+// that is no definition version. A denial's reason holds nothing that the peer sent but
+// numbers (ADR-061 decisions 52 and 61).
+func TestHandshakeVerdict(t *testing.T) {
+	expectfail.Run(t, "the handshake entry of the gate is a stand-in", func(t testing.TB) {
+		h := newHandshake(t)
+		kept := digestOf([]byte(handshakeKept()))
+		defs := []string{"probe@0.1", "stable@1.0", "toy@0.1"}
+		if err := h.Verdict([]uint32{0}, []uint32{0, 3}, kept, defs); err != nil {
+			t.Errorf("an admitted handshake: %v", err)
+		}
+		if err := h.Verdict([]uint32{0}, []uint32{1, 2}, kept, defs); !denies(err, CheckRemoteProto, "[1 2]") || !strings.Contains(err.Error(), "[0]") {
+			t.Errorf("no common major: %v", err)
+		}
+		other := "sha256:" + strings.Repeat("ab", 32)
+		if err := h.Verdict([]uint32{0}, []uint32{0}, other, defs); !denies(err, CheckRemoteProto, kept, other) {
+			t.Errorf("another digest: %v", err)
+		}
+		for _, c := range []struct{ def, want, sent string }{
+			{"toy@0.2", "toy at 0.2", ""},
+			{"stable@1.3", "stable at 1.3", ""},
+			{"stable@2.0", "stable at 2.0", ""},
+			{"nothere@0.1", "at 0.1", "nothere"},
+			{"toy", "entry 3 of Identify.definitions", "toy"},
+			{"<b>@x.y", "entry 3 of Identify.definitions", "<b>"},
+		} {
+			if err := h.Verdict([]uint32{0}, []uint32{0}, kept, []string{"probe@0.1", "toy@0.1", c.def}); !denies(err, CheckRemoteProto, c.want, c.sent) {
+				t.Errorf("Identify.definitions %q: %v, want check 3 with %q", c.def, err, c.want)
+			}
+		}
+	})
+}
+
+// Each Register is judged against serves and the kept manifest: a definition version
+// that serves does not hold is denied by check 3; a contribution to a registry not marked
+// contrib, or outside registers, and a listener on a hook that the definition named does
+// not own marked remote, or that hooks does not declare at that stage, by check 9. Each
+// callback likewise: an unserved version by check 3, a definition not marked callback or
+// not in uses by check 9 (ADR-041 decision 13).
+func TestHandshakeRegistersAndCallbacks(t *testing.T) {
+	expectfail.Run(t, "the handshake entry of the gate is a stand-in", func(t testing.TB) {
+		h := newHandshake(t)
+		for _, c := range []struct {
+			name                    string
+			definition, hook, stage string
+			check                   int
+			want                    string
+		}{
+			{"a contribution", "toy@0.1", "", "", 0, ""},
+			{"a listener", "toy@0.1", "toy/told", "late", 0, ""},
+			{"an unserved version", "toy@0.3", "", "", CheckRemoteProto, "toy at 0.3"},
+			{"a listener of an unserved version", "toy@0.3", "toy/told", "late", CheckRemoteProto, "toy at 0.3"},
+			{"a registry not marked contrib", "plain@0.1", "", "", CheckRemoteScope, "plain at 0.1, which is not marked contrib"},
+			{"a callback definition", "probe@0.1", "", "", CheckRemoteScope, "probe at 0.1, which is not marked contrib"},
+			{"a registry outside registers", "extra@0.1", "", "", CheckRemoteScope, "registers lists no key of extra at major 0"},
+			{"a hook not marked remote", "toy@0.1", "toy/quiet", "default", CheckRemoteScope, "a hook that toy at 0.1 does not own marked remote"},
+			{"a hook of another definition", "probe@0.1", "toy/told", "late", CheckRemoteScope, "a hook that probe at 0.1 does not own marked remote"},
+			{"a stage that hooks does not declare", "toy@0.1", "toy/told", "early", CheckRemoteScope, "hooks of the kept manifest do not declare it at that stage"},
+		} {
+			err := h.Register(c.definition, c.hook, c.stage)
+			if c.check == 0 && err != nil || c.check != 0 && !denies(err, c.check, c.want) {
+				t.Errorf("%s: %v, want check %d with %q", c.name, err, c.check, c.want)
+			}
+		}
+		if err := h.Register("nothere@0.1", "evil/hook", "x"); !denies(err, CheckRemoteProto, "at 0.1", "nothere", "evil") {
+			t.Errorf("a registration of a definition that serves does not hold: %v", err)
+		}
+		if err := h.Register("toy@0.1", "evil/hook", "late"); !denies(err, CheckRemoteScope, "a hook that toy at 0.1 does not own", "evil") {
+			t.Errorf("a listener on a hook that serves does not hold: %v", err)
+		}
+		for _, c := range []struct {
+			definition string
+			check      int
+			want       string
+		}{
+			{"probe@0.1", 0, ""},
+			{"stable@1.1", 0, ""},
+			{"probe@0.2", CheckRemoteProto, "probe at 0.2"},
+			{"toy@0.1", CheckRemoteScope, "toy at 0.1, which is not marked callback"},
+			{"other@0.1", CheckRemoteScope, "uses lists no key of other at major 0"},
+		} {
+			err := h.Callback(c.definition)
+			if c.check == 0 && err != nil || c.check != 0 && !denies(err, c.check, c.want) {
+				t.Errorf("a callback of %s: %v, want check %d with %q", c.definition, err, c.check, c.want)
+			}
+		}
+	})
+}
+
+// The plugin id of Identify is checked on the grammar of the manifest reader (ADR-041
+// decision 19; ADR-063 decision 57, its note of 2026-12-05), and the error holds nothing
+// of the id. A kept plugin.yaml that does not read makes no entry, so nothing is
+// admitted on it.
+func TestHandshakeChecksThePluginID(t *testing.T) {
+	expectfail.Run(t, "the handshake entry of the gate is a stand-in", func(t testing.TB) {
+		h := newHandshake(t)
+		if err := h.ValidID("acme/echo"); err != nil {
+			t.Errorf("acme/echo: %v", err)
+		}
+		for _, id := range []string{"", "acme", "Acme/echo", "acme/echo/x", "acme/-echo", "acme/ec ho"} {
+			if err := h.ValidID(id); err == nil || id != "" && strings.Contains(err.Error(), id) {
+				t.Errorf("%q: %v", id, err)
+			}
+		}
+		if _, err := NewHandshake(Distribution{}, []byte("id: [")); err == nil {
+			t.Error("a kept plugin.yaml that does not read made an entry")
+		}
+	})
+}
