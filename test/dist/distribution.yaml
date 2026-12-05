@@ -1320,7 +1320,7 @@ plugins:
           clock: ["0.1"]
           launch: ["0.3"]
           sidecars: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"launch":{"version":"0.3"},"sidecars":{"version":"0.1"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"5230f65f8634c84f3b9055c2ef1ee146a36e780d0009257a99dbaf66d176aeca"},"name":"aiops/sidecars-static@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"launch":{"version":"0.3"},"sidecars":{"version":"0.1","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"5230f65f8634c84f3b9055c2ef1ee146a36e780d0009257a99dbaf66d176aeca"},"name":"aiops/sidecars-static@0.1.0"}]}'
 modules:
   - path: github.com/asaskevich/govalidator
     version: v0.0.0-20230301143203-a9d515a09cc2

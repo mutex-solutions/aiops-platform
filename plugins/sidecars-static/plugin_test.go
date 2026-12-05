@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package sidecarsstatic_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sidecarsstatic "github.com/mutex-solutions/aiops-platform/plugins/sidecars-static"
+	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
+	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
+)
+
+// rig is the row mounted on a root of a test with the fakes of clock and launch, over
+// the endpoint table of a throwaway home. The recheck of the fake of launch counts each
+// request of the row and notifies sidecars on the root, as boot's does, and the log of
+// the kernel is kept.
+type rig struct {
+	tb    testing.TB
+	home  string
+	root  *kernel.Root
+	clock *clockfake.Clock
+	row   *kernel.Fiber
+	logs  *logs
+	asked atomic.Int32
+
+	mu    sync.Mutex
+	lines map[string][2]string // the address and the attempt value of each name
+}
+
+// newRig mounts the row, with a home when home is set.
+func newRig(tb testing.TB, home bool) *rig {
+	r := &rig{tb: tb, logs: &logs{}, lines: map[string][2]string{}}
+	r.root = kerneltest.New(tb, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = slog.NewTextHandler(r.logs, nil) }))
+	clk, cp := clockfake.New()
+	l, lp := launchfake.New()
+	if home {
+		r.home = tb.TempDir()
+		l.Flags = map[string]string{"home": r.home}
+	}
+	l.RecheckFn = func() error { r.asked.Add(1); return r.root.Notify(context.Background(), def.Key) }
+	r.clock = clk
+	kerneltest.Mount(r.root, cp, lp)
+	r.row = r.root.Plugin(sidecarsstatic.Plugin, nil)
+	_ = r.row.Await(tb.Context())
+	if home {
+		r.until(r.row, kernel.Active)
+	}
+	return r
+}
+
+// Set writes the line of name and replaces the table by a rename, as aiopsctl does.
+func (r *rig) Set(name, address, attempt string) {
+	r.mu.Lock()
+	r.lines[name] = [2]string{address, attempt}
+	r.mu.Unlock()
+	r.flush()
+}
+
+// Remove deletes the line of name in the same way.
+func (r *rig) Remove(name string) {
+	r.mu.Lock()
+	delete(r.lines, name)
+	r.mu.Unlock()
+	r.flush()
+}
+
+func (r *rig) flush() {
+	type line struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+		Attempt string `json:"attempt"`
+	}
+	r.mu.Lock()
+	t := struct {
+		TableVersion int    `json:"tableVersion"`
+		Endpoints    []line `json:"endpoints"`
+	}{TableVersion: 1, Endpoints: []line{}}
+	for _, n := range slices.Sorted(func(yield func(string) bool) {
+		for n := range r.lines {
+			if !yield(n) {
+				return
+			}
+		}
+	}) {
+		t.Endpoints = append(t.Endpoints, line{n, r.lines[n][0], r.lines[n][1]})
+	}
+	r.mu.Unlock()
+	b, err := json.Marshal(t)
+	if err != nil {
+		r.tb.Fatal(err)
+	}
+	r.raw(string(b))
+}
+
+// raw writes the table file with the content given, by a rename.
+func (r *rig) raw(content string) {
+	tmp := filepath.Join(r.home, def.TableFile+".new")
+	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
+		r.tb.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(r.home, def.TableFile)); err != nil {
+		r.tb.Fatal(err)
+	}
+}
+
+// waiter is a consumer of sidecars; got is what its last Apply resolved.
+type waiter struct {
+	f   *kernel.Fiber
+	got atomic.Pointer[def.Sidecars]
+}
+
+// consumer mounts the consumer id, which names the instances given.
+func (r *rig) consumer(id string, names ...string) *waiter {
+	dep := kernel.Need(def.Key)
+	if len(names) > 0 {
+		dep = kernel.NeedWith(def.Key, def.Instances(names))
+	}
+	w := &waiter{}
+	w.f = r.root.Plugin(kernel.Define(kernel.Plugin{ID: id, Inject: []kernel.Dep{dep}, Apply: func(c *kernel.Context, _ any) error {
+		sc := def.Key.Of(c)
+		w.got.Store(&sc)
+		return nil
+	}}), nil)
+	return w
+}
+
+func (w *waiter) endpoint(name string) (def.Endpoint, error) {
+	if sc := w.got.Load(); sc != nil {
+		return (*sc).Endpoint(name)
+	}
+	return def.Endpoint{}, errors.New("the consumer never applied")
+}
+
+func (w *waiter) report(name, attempt string) {
+	if sc := w.got.Load(); sc != nil {
+		(*sc).Report(name, attempt)
+	}
+}
+
+// notify asks for the availability check of sidecars, as a test does.
+func (r *rig) notify() {
+	if err := r.root.Notify(r.tb.Context(), def.Key); err != nil {
+		r.tb.Fatal(err)
+	}
+}
+
+// until waits until f is in state want, which the row may reach on a goroutine of its
+// own after a move of the clock, and fails the test after a bound.
+func (r *rig) until(f *kernel.Fiber, want kernel.State) {
+	r.tb.Helper()
+	var st kernel.State
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		_ = r.root.Settle(r.tb.Context())
+		if st, _ = f.State(r.tb.Context()); st == want {
+			return
+		}
+	}
+	r.tb.Fatalf("fiber %d is %s, want %s; log:\n%s", f.ID(), st, want, r.logs)
+}
+
+// due waits until the clock holds one timer and it falls due at at, and fails the test
+// after a bound.
+func (r *rig) due(at time.Time) {
+	r.tb.Helper()
+	want := []string{"at " + at.Format(time.RFC3339Nano)}
+	var got []string
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if got = r.clock.Inventory(); len(got) == 1 && strings.HasSuffix(got[0], want[0]) {
+			return
+		}
+	}
+	r.tb.Fatalf("the timers of the clock are %q, want one %s", got, want[0])
+}
+
+// neverFailed wants no event of the kernel to have moved f to FAILED.
+func (r *rig) neverFailed(f *kernel.Fiber) {
+	r.tb.Helper()
+	events, err := r.root.Events(r.tb.Context())
+	if err != nil {
+		r.tb.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Kind == "state" && e.Fiber == f.ID() && e.State == kernel.Failed {
+			r.tb.Errorf("fiber %d was FAILED on the way", f.ID())
+		}
+	}
+}
+
+// logs is the log of the kernel, which the row writes to.
+type logs struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// count is the number of lines of the log that hold every one of parts.
+func (l *logs) count(parts ...string) int {
+	n := 0
+	for _, line := range strings.Split(l.String(), "\n") {
+		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(line, p) }) && line != "" {
+			n++
+		}
+	}
+	return n
+}
+
+const (
+	x, y         = "aiops-test/x", "aiops-test/y"
+	addr1, addr2 = "x.invalid:7443", "x2.invalid:7443"
+	try1, try2   = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+)
+
+// The waits of ADR-041 decision 18, from 5 s doubling to 60 s.
+var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second, 60 * time.Second}
+
+// rowFails marks the cases that fail on this commit (ADR-063 decision 29).
+var rowFails = expectfail.Set{
+	"a line written after the load": "the row of sidecars-static is a stand-in that holds no name and starts no timer",
+	"a missing name":                "the row of sidecars-static is a stand-in that holds no name and starts no timer",
+	"a report":                      "the row of sidecars-static is a stand-in that admits no consumer of an instance",
+	"a replaced attempt":            "the row of sidecars-static is a stand-in that reads no table",
+	"a file not of the closed form": "the row of sidecars-static is a stand-in that reads no table",
+	"no home":                       "the row of sidecars-static is a stand-in that reads no home",
+	"one log line for each":         "the row of sidecars-static is a stand-in that logs nothing",
+}
+
+// The reads, the readiness and the waits of the row (ADR-047 decisions 29, 41, 53, 54
+// and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
+// own, on the fake of clock.
+func TestTheRow(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		home bool
+		run  func(r *rig)
+	}{
+		// Decision 41: an absent file is an empty table, and no fault.
+		{"an absent file", true, func(r *rig) {
+			w, plain := r.consumer("aiops-test/waits", x), r.consumer("aiops-test/plain")
+			r.until(w.f, kernel.Pending)
+			r.until(plain.f, kernel.Active)
+			if r.logs.count("endpoint table") > 0 {
+				r.tb.Errorf("an absent file was logged:\n%s", r.logs)
+			}
+		}},
+		// Decisions 53 and 63: a row that booted with no line of its instance holds the name
+		// and asks for the check 5 s after the refusal, so the line that a later write gives
+		// is answered within one wait, with no command.
+		{"a line written after the load", true, func(r *rig) {
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+			r.Set(x, addr1, try1)
+			r.clock.Advance(waits[0])
+			r.until(w.f, kernel.Active)
+		}},
+		// Decision 63: while the line stays missing the waits double to 60 s.
+		{"a missing name", true, func(r *rig) {
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Pending)
+			for i, wait := range waits {
+				r.due(r.clock.Now().Add(wait))
+				before := r.asked.Load()
+				r.clock.Advance(wait)
+				for end := time.Now().Add(10 * time.Second); r.asked.Load() == before && time.Now().Before(end); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if r.asked.Load() == before {
+					r.tb.Fatalf("wait %d: no check was asked for after %s", i, wait)
+				}
+			}
+			r.until(w.f, kernel.Pending)
+			r.neverFailed(w.f)
+		}},
+		// ADR-041 decision 18: a report holds the instance as not ready, and the row offers it
+		// again 5 s later, the wait doubling to 60 s for each report that follows an offer by
+		// less than 60 s; a report 60 s or more after an offer starts from 5 s again.
+		{"a report", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			for _, wait := range waits {
+				w.report(x, try1)
+				r.until(w.f, kernel.Pending)
+				r.due(r.clock.Now().Add(wait))
+				r.clock.Advance(wait)
+				r.until(w.f, kernel.Active)
+			}
+			r.clock.Advance(60 * time.Second)
+			w.report(x, try1)
+			r.until(w.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+		}},
+		// Decision 54: the row keeps no copy of the table, so the next lookup returns a
+		// replaced attempt value, of the file that a rename put in place after the check.
+		{"a replaced attempt", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			r.Set(x, addr2, try2)
+			if e, err := w.endpoint(x); err != nil || e != (def.Endpoint{Address: addr2, Attempt: try2}) {
+				r.tb.Errorf("Endpoint after the file was replaced = %+v, %v; want %s and %s", e, err, addr2, try2)
+			}
+		}},
+		// Decisions 62 and 66: a file that is not the closed form makes no instance ready;
+		// the row stays ACTIVE, every consumer that names an instance is PENDING and none
+		// FAILED, each fault is logged once with the path, and the repair admits.
+		{"a file not of the closed form", true, func(r *rig) {
+			w, plain := r.consumer("aiops-test/waits", x), r.consumer("aiops-test/plain")
+			r.until(plain.f, kernel.Active)
+			bad := []string{
+				`not a table`,
+				`{"endpoints": []}`,
+				`{"tableVersion": 2, "endpoints": []}`,
+				`{"tableVersion": 1, "endpoints": [], "more": 1}`,
+				`{"tableVersion": 1, "endpoints": [{"name": "` + x + `", "address": "` + addr1 + `"}]}`,
+				`{"tableVersion": 1, "endpoints": [{"name": "` + x + `", "address": "x.invalid", "attempt": "` + try1 + `"}]}`,
+				`{"tableVersion": 1, "endpoints": [{"name": "` + x + `", "address": "` + addr1 + `", "attempt": "ABC"}]}`,
+				`{"tableVersion": 1, "endpoints": [{"name": "` + x + `", "address": "` + addr1 + `", "attempt": "` + try1 + `"}, ` +
+					`{"name": "` + x + `", "address": "` + addr2 + `", "attempt": "` + try2 + `"}]}`,
+			}
+			for _, content := range bad {
+				r.raw(content)
+				r.notify()
+				r.notify()
+				r.until(w.f, kernel.Pending)
+			}
+			if n := r.logs.count("endpoint table", filepath.Join(r.home, def.TableFile)); n != len(bad) {
+				r.tb.Errorf("%d lines of the log name a fault of the table with its path, want %d, one for each fault:\n%s", n, len(bad), r.logs)
+			}
+			r.Set(x, addr1, try1)
+			r.notify()
+			r.until(w.f, kernel.Active)
+			r.until(r.row, kernel.Active)
+			r.neverFailed(w.f)
+			r.neverFailed(r.row)
+		}},
+		// Decision 65: with no home the row fails at its load and names what it lacks.
+		{"no home", false, func(r *rig) {
+			r.until(r.row, kernel.Failed)
+			if err := r.row.Await(r.tb.Context()); err == nil || !strings.Contains(err.Error(), "home") {
+				r.tb.Errorf("the load with no home failed with %v, want an error that names the home", err)
+			}
+		}},
+		// Decision 62: one log line for a report and one for a return, not for each offer or
+		// each report of one series, and one for a name with no line.
+		{"one log line for each", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			for range 2 {
+				w.report(x, try1)
+				r.until(w.f, kernel.Pending)
+				r.clock.Advance(time.Minute)
+				r.until(w.f, kernel.Active)
+			}
+			w.report(x, try1)
+			r.until(w.f, kernel.Pending)
+			r.Set(x, addr1, try2)
+			r.notify()
+			r.until(w.f, kernel.Active)
+			missing := r.consumer("aiops-test/missing", y)
+			r.until(missing.f, kernel.Pending)
+			r.notify()
+			r.notify()
+			for what, n := range map[string]int{"a report holds": r.logs.count("a report holds", x), "offered again": r.logs.count("offered again", x),
+				"holds no line": r.logs.count("holds no line", y)} {
+				if n != 1 {
+					r.tb.Errorf("%d lines of the log say %q, want 1:\n%s", n, what, r.logs)
+				}
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rowFails.Run(t, c.name, func(tb testing.TB) { c.run(newRig(tb, c.home)) })
+		})
+	}
+}
