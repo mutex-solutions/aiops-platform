@@ -8,15 +8,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
 // a workflow file (.yml), runs, one for each line, with make's $$ read as $, the prefixes
 // of a recipe line and the key of a step that runs one removed. A line that is a
 // comment, of make or of the shell, is no command, and neither is the text from an
-// unquoted # that starts a word, which the shell reads as a comment.
+// unquoted # that starts a word, which the shell reads as a comment. Nor is a line whose
+// failure the check ignores: a recipe line with make's prefix -, with the lines that
+// continue it, and the lines of a step that carries continue-on-error, unless it is
+// false, or an if, which may skip it.
 func commands(t testing.TB, file string) []string {
 	t.Helper()
 	b, err := os.ReadFile(file)
@@ -33,17 +34,38 @@ func commands(t testing.TB, file string) []string {
 	if i < 0 {
 		t.Fatalf("%s holds no %q", file, start)
 	}
-	var out []string
+	yml, key := strings.HasSuffix(file, ".yml"), regexp.MustCompile(`^      (- |  )([\w-]+):(.*)`) // a key of a step
+	var out, step []string
+	held, ignored, cont := true, false, false
+	flush := func() {
+		if held {
+			out = append(out, step...)
+		}
+		step, held = nil, true
+	}
 	for _, l := range lines[i+1:] {
 		if !in(l) {
 			break
 		}
-		l = strings.TrimLeft(strings.TrimSpace(l), "@-+")
-		l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: ")
+		if m := key.FindStringSubmatch(l); m != nil && yml {
+			if m[1] == "- " {
+				flush()
+			}
+			held = held && m[2] != "if" && (m[2] != "continue-on-error" || strings.TrimSpace(m[3]) == "false")
+		}
+		p := strings.TrimSpace(l)
+		if !cont && !yml {
+			ignored = strings.Contains(p[:len(p)-len(strings.TrimLeft(p, "@-+"))], "-")
+		}
+		if cont = strings.HasSuffix(p, "\\"); ignored {
+			continue
+		}
+		l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(strings.TrimLeft(p, "@-+")), "- "), "run: ")
 		if l = strings.TrimSpace(strings.ReplaceAll(uncomment(l), "$$", "$")); l != "" {
-			out = append(out, l)
+			step = append(step, l)
 		}
 	}
+	flush()
 	return out
 }
 
@@ -205,20 +227,18 @@ func TestInStepReadsCommandsAlone(t *testing.T) {
 		"      - run: |\n          go run ./tools/kernelcheck lines boot 11800 provisional\n        continue-on-error: ${{ true }}\n"+
 		"      - if: false\n        run: go run ./tools/kernelcheck seam .\n"+
 		"  other:\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
-	expectfail.Run(t, "commands counts a line whose failure the check ignores", func(t testing.TB) {
-		mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
-		if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
-			t.Errorf("the caps of the Makefile are %q", got)
+	mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
+	if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
+		t.Errorf("the caps of the Makefile are %q", got)
+	}
+	if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
+		t.Errorf("the caps of ci.yml are %q", got)
+	}
+	for _, c := range slices.Concat(mk, ci) {
+		if strings.HasSuffix(c, " seam .") {
+			t.Errorf("a fence that no step of the check runs: %q", c)
 		}
-		if got := capsOf(ci, "go run ./tools/kernelcheck"); !slices.Equal(got, []string{"loader 1300"}) {
-			t.Errorf("the caps of ci.yml are %q", got)
-		}
-		for _, c := range slices.Concat(mk, ci) {
-			if strings.HasSuffix(c, " seam .") {
-				t.Errorf("a fence that no step of the check runs: %q", c)
-			}
-		}
-	})
+	}
 }
 
 // make check and the test job of CI build sdk/remotehost for windows and for darwin (the
