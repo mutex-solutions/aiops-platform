@@ -599,9 +599,12 @@ func TestTheRow(t *testing.T) {
 			r.Set(x, addr1, try1)
 			w := r.consumer("aiops-test/waits", x)
 			r.until(w.f, kernel.Active)
-			for range 2 {
+			// The clock moves once the row holds the timer of the offer, at the first wait and
+			// then at the doubled one, as the row sets it after a read of the clock of its own.
+			for i := range 2 {
 				w.report(x, try1)
 				r.until(w.f, kernel.Pending)
+				r.due(r.clock.Now().Add(waits[i]))
 				r.clock.Advance(time.Minute)
 				r.until(w.f, kernel.Active)
 			}
