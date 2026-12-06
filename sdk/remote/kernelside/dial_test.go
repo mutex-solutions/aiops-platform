@@ -21,7 +21,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,6 +38,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -177,7 +180,13 @@ func (l *counting) Accept() (net.Conn, error) {
 // of the loopback, and returns that address and its listener.
 func serveTCP(t testing.TB, p *plugin, cfg *tls.Config) (string, *counting) {
 	t.Helper()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	return serveAt(t, "127.0.0.1:0", p, cfg)
+}
+
+// serveAt is serveTCP on the address at.
+func serveAt(t testing.TB, at string, p *plugin, cfg *tls.Config) (string, *counting) {
+	t.Helper()
+	lis, err := net.Listen("tcp", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +270,11 @@ func TestDial(t *testing.T) {
 			t.Errorf("the log of the kernel side does not name the certificate that it saw, %s:\n%s", seen, l)
 		}
 	}
+	marks := expectfail.Set{
+		"a host that a URL would read otherwise": "hostPort admits a host with ?, # or %, which gRPC reads as a URL",
+		"an IPv6 address with a zone":            "gRPC parses the endpoint as a URL, whose escape the zone breaks",
+		"a peer that asks for no certificate":    "Dial reads the first bytes of an instance that never asked for the kernel's certificate as its acceptance",
+	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -295,6 +309,43 @@ func TestDial(t *testing.T) {
 			if n, m, h := unix.n.Load(), tcp.n.Load(), hellos.Load(); n+m+h != 0 {
 				t.Errorf("the dials made %d connections to the socket, %d to the address and %d Hello calls, want none", n, m, h)
 			}
+		}},
+		// A host that is neither an IP address nor a host name is no host: gRPC would read
+		// the endpoint as a URL, cutting it at ? or # and decoding %XX, and dial another
+		// address than the one checked.
+		{"a host that a URL would read otherwise", func(t testing.TB) {
+			p, hellos := counted()
+			addr, tcp := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+			_, port, _ := net.SplitHostPort(addr)
+			files := home(t, ids.kernel, &ids.instance)
+			for _, e := range []string{"a?b:7443", "a#b:7443", "127.0.0.1?:" + port, "127.0.0.1#:" + port, "127%2e0%2e0%2e1:" + port, "a b:7443"} {
+				if _, err := Dial(ctx(t), e, files, Timings{}); err == nil || !strings.Contains(err.Error(), "is not a host and a port") {
+					t.Errorf("Dial of %q: %v, want an error that names the rule", e, err)
+				}
+			}
+			if m, h := tcp.n.Load(), hellos.Load(); m+h != 0 {
+				t.Errorf("the dials made %d connections and %d Hello calls, want none", m, h)
+			}
+		}},
+		// An IPv6 address with a zone is a host, and the address dialled is the one checked.
+		{"an IPv6 address with a zone", func(t testing.TB) {
+			ifs, err := net.Interfaces()
+			i := slices.IndexFunc(ifs, func(i net.Interface) bool { return i.Flags&net.FlagLoopback != 0 })
+			if err != nil || i < 0 {
+				t.Skip("no loopback interface:", err)
+			}
+			if lis, err := net.Listen("tcp", "[::1]:0"); err != nil {
+				t.Skip("no IPv6 loopback:", err)
+			} else {
+				lis.Close()
+			}
+			addr, tcp := serveAt(t, "[::1]:0", &plugin{}, instanceTLS(ids.instance, ids.kernel))
+			_, port, _ := net.SplitHostPort(addr)
+			c, err := Dial(ctx(t), "[::1%"+ifs[i].Name+"]:"+port, home(t, ids.kernel, &ids.instance), Timings{})
+			if err != nil || tcp.n.Load() != 1 {
+				t.Fatalf("Dial of [::1%%%s]:%s: %v after %d connections, want the pinned instance on one", ifs[i].Name, port, err, tcp.n.Load())
+			}
+			c.Close()
 		}},
 		{"a dial with no plugin id or no path of a file", func(t testing.TB) {
 			addr, tcp := serveTCP(t, &plugin{}, instanceTLS(ids.instance, ids.kernel))
@@ -384,6 +435,13 @@ func TestDial(t *testing.T) {
 			cfg.MinVersion, cfg.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
 			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
 		}},
+		// An instance that asks for no certificate never sees the kernel's, so decision 21
+		// does not pass both ways, whatever it sends then.
+		{"a peer that asks for no certificate", func(t testing.TB) {
+			cfg := instanceTLS(ids.instance, ids.kernel)
+			cfg.ClientAuth, cfg.VerifyPeerCertificate = tls.NoClientCert, nil
+			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
+		}},
 		{"an endpoint where nothing listens", func(t testing.TB) {
 			lis, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
@@ -452,7 +510,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
 
@@ -555,77 +613,110 @@ func TestDialRemotehost(t *testing.T) {
 	})
 }
 
-// At each liveness check a connection of Dial reads the pin again: one that is absent, or
-// is not the certificate that the session was opened with, ends the session with Bye with
-// UNAUTHENTICATED and revoked within one Timings.Ping, whatever the generation did, and
-// the session's error is revoked, not ErrLost, a refusal that fails the proxy (ADR-041
-// decisions 16, 18, 26 and 37, the case on the pin deleted and the pin replaced while a
-// session is open). Until the pin changes the session stays. A connection of Over has no
-// pin, and its liveness check is that of decision 16 alone, which the case "the liveness
-// check" of TestSession holds.
+// A connection of Dial reads the pin again on a cadence of its own, every Timings.Ping,
+// whatever its liveness check waits for: one that is absent, or is not the certificate
+// that the session was opened with, ends the session with Bye with UNAUTHENTICATED and
+// revoked within one Timings.Ping, whatever the generation did, also while the Pong of a
+// slow instance that keeps to the protocol is late, and the session's error is revoked,
+// not ErrLost, a refusal that fails the proxy (ADR-041 decisions 16, 18, 26 and 37, the
+// case on the pin deleted and the pin replaced while a session is open). Until the pin
+// changes the session stays. A connection of Over has no pin, and its liveness check is
+// that of decision 16 alone, which the case "the liveness check" of TestSession holds.
 func TestRevokedAtTheLivenessCheck(t *testing.T) {
 	ids := newIdentities(t)
 	other := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, nil)
+	remove := func(t testing.TB, f Files) {
+		if err := os.Remove(f.Pin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marks := expectfail.Set{"the pin deleted while a Pong is late": "the pin is read at each Ping alone, which comes Timings.Ping after the last Pong"}
 	for _, tc := range []struct {
 		name   string
+		late   time.Duration // how long the instance takes over each Pong
+		tm     Timings
 		change func(t testing.TB, f Files)
 	}{
-		{"the pin deleted", func(t testing.TB, f Files) {
-			if err := os.Remove(f.Pin); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"the pin replaced", func(t testing.TB, f Files) { rewrite(t, f, ids.kernel, &other) }},
+		{"the pin deleted", 0, Timings{Ping: 100 * time.Millisecond}, remove},
+		{"the pin replaced", 0, Timings{Ping: 100 * time.Millisecond}, func(t testing.TB, f Files) { rewrite(t, f, ids.kernel, &other) }},
+		{"the pin deleted while a Pong is late", 900 * time.Millisecond, Timings{Ping: 200 * time.Millisecond, Pong: time.Second}, remove},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			frames := make(chan *remotev0.KernelFrame, 64)
-			p := &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
-				defer close(frames)
-				if _, err := activate(s, ok0); err != nil {
-					return err
-				}
-				for {
-					f, err := s.Recv()
-					if err != nil {
-						return nil
+			marks.Run(t, tc.name, func(t testing.TB) {
+				frames, pinged := make(chan *remotev0.KernelFrame, 64), make(chan struct{}, 1)
+				p := &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+					// The instance goes on reading while it takes its time over a Pong, which
+					// it sends while its session runs.
+					var mu sync.Mutex
+					over := false
+					defer func() { mu.Lock(); over = true; mu.Unlock(); close(frames) }()
+					if _, err := activate(s, ok0); err != nil {
+						return err
 					}
-					if f.GetPing() != nil {
-						s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
-						continue
+					for {
+						f, err := s.Recv()
+						if err != nil {
+							return nil
+						}
+						if f.GetPing() != nil {
+							select {
+							case pinged <- struct{}{}:
+							default:
+							}
+							time.AfterFunc(tc.late, func() {
+								mu.Lock()
+								defer mu.Unlock()
+								if !over {
+									s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+								}
+							})
+							continue
+						}
+						frames <- f
 					}
-					frames <- f
+				})}
+				addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+				files := home(t, ids.kernel, &ids.instance)
+				ctx := timeout(t, 10*time.Second)
+				c, err := Dial(ctx, addr, files, tc.tm)
+				if err != nil {
+					t.Fatal(err)
 				}
-			})}
-			addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
-			files := home(t, ids.kernel, &ids.instance)
-			ctx := timeout(t, 10*time.Second)
-			c, err := Dial(ctx, addr, files, Timings{Ping: 100 * time.Millisecond})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { c.Close() })
-			if err := c.Handshake(ctx, row(nil)); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
-				t.Fatal(err)
-			}
-			if ended(c, 500*time.Millisecond) {
-				t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
-			}
-			tc.change(t, files)
-			if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
-				t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
-			}
-			var bye *remotev0.Bye
-			for _, f := range all(frames) {
-				if b := f.GetBye(); b != nil {
-					bye = b
+				t.Cleanup(func() { c.Close() })
+				if err := c.Handshake(ctx, row(nil)); err != nil {
+					t.Fatal(err)
 				}
-			}
-			if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
-				t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
-			}
+				if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
+					t.Fatal(err)
+				}
+				if ended(c, 500*time.Millisecond) {
+					t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
+				}
+				// The pin changes as a Ping arrives, just after a liveness check, and the
+				// instance then takes its time over the Pong.
+				select {
+				case <-pinged:
+				default:
+				}
+				next(t, pinged)
+				start := time.Now()
+				tc.change(t, files)
+				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
+					t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
+				}
+				if took, most := time.Since(start), tc.tm.Ping+400*time.Millisecond; took > most {
+					t.Errorf("the session ended %v after %s, want within one Timings.Ping of %v and a slack, by %v", took, tc.name, tc.tm.Ping, most)
+				}
+				var bye *remotev0.Bye
+				for _, f := range all(frames) {
+					if b := f.GetBye(); b != nil {
+						bye = b
+					}
+				}
+				if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
+					t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
+				}
+			})
 		})
 	}
 }
