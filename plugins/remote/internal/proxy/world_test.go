@@ -185,6 +185,7 @@ type world struct {
 	kernel   pair
 	instance pair
 	timings  kernelside.Timings
+	dialed   func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
 }
 
 // newWorld makes the world, whose kernel takes opts, with the line of acme/echo unset.
@@ -249,7 +250,11 @@ func (w *world) value() kernel.Plugin {
 	v, err := proxy.New(aiopsremote.Plugin, []byte("the kept plugin.yaml"), manifest(), plugin.ContributionSet{Registries: []kernel.AnyKey{echoers.Key}},
 		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm,
 			Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
-				return kernelside.Dial(ctx, endpoint, files, tm)
+				c, err := kernelside.Dial(ctx, endpoint, files, tm)
+				if err == nil && w.dialed != nil {
+					w.dialed(ctx, c)
+				}
+				return c, err
 			}})
 	if err != nil {
 		w.t.Fatal(err)

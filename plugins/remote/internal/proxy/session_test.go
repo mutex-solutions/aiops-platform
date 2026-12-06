@@ -20,7 +20,9 @@ import (
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
+	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -46,6 +48,10 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 // 6 to 9, 12 to 17, 19, 21, 28 and 59; rows 3 to 5 of ADR-061 decision 52 and its decision
 // 61; answers G2-Q1, G2-Q6, G2-Q14, G2-QD and G2-QE).
 func TestSession(t *testing.T) {
+	marks := expectfail.Set{
+		"the gate refuses a registration or a callback with its check": "a denial of check 9 is refused with FAILED_PRECONDITION",
+		"an unload at the end of a dial closes its connection":         "an attempt that the unload ends before its first step leaves the connection of the dial open",
+	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -111,13 +117,16 @@ func TestSession(t *testing.T) {
 			}
 			until(t, "the dispatcher holds b alone", func() bool { return slices.Equal(w.echo.Inventory(), []string{"b"}) })
 		}},
-		// A Register or a Callback that the gate denies is refused with the check that it
-		// names; a callback and a listener that it admits are answered unknown, since no
-		// value has a wire form yet (answer G2-Q7); the session stays.
+		// A Register, a listener Register or a Callback that the gate denies is refused with
+		// the check that it names, check 9 with PERMISSION_DENIED and check 3 with
+		// FAILED_PRECONDITION (ADR-041 decision 10); a callback and a listener that it admits
+		// are answered unknown, since no value has a wire form yet (answer G2-Q7); the
+		// session stays.
 		{"the gate refuses a registration or a callback with its check", func(t testing.TB) {
 			w := newWorld(t)
 			w.gate.register = func(def string) error {
-				return map[string]error{"stampers@0.2": denial{9, "registers lists no key of stampers"}, "echoers@0.1": denial{3, "echoers@0.1 is not served"}}[def]
+				return map[string]error{"stampers@0.2": denial{9, "registers lists no key of stampers"}, "echoers@0.1": denial{3, "echoers@0.1 is not served"},
+					"probe@0.1": denial{9, "probe/seen is not marked remote"}}[def]
 			}
 			w.gate.callback = func(def string) error {
 				return map[string]error{"probe@0.1": denial{9, "uses lists no key of probe"}, "probe@0.2": denial{3, "probe@0.2 is not served"}}[def]
@@ -127,12 +136,13 @@ func TestSession(t *testing.T) {
 				p.activate(nil)
 				got <- []string{reason(p.register("stampers@0.2", "s", 1)), reason(p.register("echoers@0.1", "e", 2)),
 					reason(callback(p, "probe@0.1")), reason(callback(p, "probe@0.2")), reason(callback(p, "probe@0.3")),
-					reason(listener(p, "probe@0.3", "probe/seen", "early", 3)), reason(p.register("echoers@0.2", "ok", 4))}
+					reason(listener(p, "probe@0.3", "probe/seen", "early", 3)), reason(p.register("echoers@0.2", "ok", 4)),
+					reason(listener(p, "probe@0.1", "probe/seen", "early", 5))}
 				return p.hold()
 			}}, &w.instance, "a1")
 			f := w.mount(nil)
 			w.want(f, kernel.Active)
-			want := []string{"9/gate-check-9", "9/gate-check-3", "9/gate-check-9", "9/gate-check-3", "12/unknown", "12/unknown", "0/"}
+			want := []string{"7/gate-check-9", "9/gate-check-3", "7/gate-check-9", "9/gate-check-3", "12/unknown", "12/unknown", "0/", "7/gate-check-9"}
 			if g := next(t, got); !slices.Equal(g, want) {
 				t.Errorf("the Results: %v, want %v", g, want)
 			}
@@ -384,6 +394,26 @@ func TestSession(t *testing.T) {
 				t.Errorf("the disposer of a remote that ignores Deactivate took %v, want half the dispose deadline of 1 s and no leak", d)
 			}
 		}},
+		// An unload that meets the end of a dial closes the connection that the dial
+		// returned, which no step of the session then uses: the dial returns its connection
+		// only once the activation has ended (ADR-041 decision 17; ADR-063 decision 65).
+		{"an unload at the end of a dial closes its connection", func(t testing.TB) {
+			w := newWorld(t)
+			w.timings.Handshake = 5 * time.Second
+			conns := make(chan *kernelside.Conn, 1)
+			w.dialed = func(ctx context.Context, c *kernelside.Conn) { conns <- c; <-ctx.Done() }
+			in := w.serve(&instance{}, &w.instance, "a1")
+			ctx := context.Background()
+			f := w.mount(nil)
+			c := next(t, conns)
+			f.Dispose(ctx)
+			f.Await(ctx)
+			select {
+			case <-c.Done():
+			case <-time.After(3 * time.Second):
+				t.Errorf("3 s after the proxy was disposed the connection of its dial is open (%v), with %d Hello calls", c.Err(), in.hellos.Load())
+			}
+		}},
 		// A lookup that answers ErrNotReady is an instance that is not answering: the proxy
 		// makes no dial, sends no report, returns no error and waits, and the row is PENDING
 		// once the check of the provider refuses it; a line that comes back inside the
@@ -414,6 +444,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
