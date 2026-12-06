@@ -246,7 +246,6 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
 	marks := expectfail.Set{
-		"an address that the TLS dial refuses": "the row reads a port with strconv.Atoi and no grammar of the host",
 		"a missing name after a repaired file": "a hold that a fault made logs no name with no line after the repair",
 	}
 	for _, c := range []struct {

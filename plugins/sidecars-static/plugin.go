@@ -34,6 +34,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -324,8 +325,7 @@ func parse(b []byte) (map[string]line, error) {
 		if len(e) != 3 || !hasName || !hasAddress || !hasAttempt || name == "" {
 			return nil, fmt.Errorf("endpoint %d is not an object with exactly name, address and attempt", i+1)
 		}
-		host, port, err := net.SplitHostPort(address)
-		if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+		if !hostPort(address) {
 			return nil, fmt.Errorf("endpoint %d: the address is not <host>:<port>", i+1)
 		}
 		if len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
@@ -337,6 +337,19 @@ func parse(b []byte) (map[string]line, error) {
 		t[name] = line{address, attempt}
 	}
 	return t, nil
+}
+
+// hostPort says whether address is a host and a port as the TLS dial, the one dialler of
+// an endpoint, reads them (ADR-041 decision 28): the host an IP address, with its zone
+// where it has one, or a name of letters, digits, '-', '_' and '.', and the port 1 to
+// 65535 in decimal digits. A plugin imports no package of sdk/remote, so this is the
+// grammar of kernelside.hostPort written again.
+func hostPort(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	n, perr := strconv.ParseUint(port, 10, 16)
+	_, notIP := netip.ParseAddr(host)
+	name := host != "" && strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
+	return err == nil && perr == nil && n != 0 && (notIP == nil || name)
 }
 
 // strict decodes one JSON value of b into v, with nothing after it.
