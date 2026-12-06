@@ -630,7 +630,6 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	marks := expectfail.Set{"the pin deleted while a Pong is late": "the pin is read at each Ping alone, which comes Timings.Ping after the last Pong"}
 	for _, tc := range []struct {
 		name   string
 		late   time.Duration // how long the instance takes over each Pong
@@ -642,81 +641,79 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 		{"the pin deleted while a Pong is late", 900 * time.Millisecond, Timings{Ping: 200 * time.Millisecond, Pong: time.Second}, remove},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			marks.Run(t, tc.name, func(t testing.TB) {
-				frames, pinged := make(chan *remotev0.KernelFrame, 64), make(chan struct{}, 1)
-				p := &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
-					// The instance goes on reading while it takes its time over a Pong, which
-					// it sends while its session runs.
-					var mu sync.Mutex
-					over := false
-					defer func() { mu.Lock(); over = true; mu.Unlock(); close(frames) }()
-					if _, err := activate(s, ok0); err != nil {
-						return err
+			frames, pinged := make(chan *remotev0.KernelFrame, 64), make(chan struct{}, 1)
+			p := &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+				// The instance goes on reading while it takes its time over a Pong, which
+				// it sends while its session runs.
+				var mu sync.Mutex
+				over := false
+				defer func() { mu.Lock(); over = true; mu.Unlock(); close(frames) }()
+				if _, err := activate(s, ok0); err != nil {
+					return err
+				}
+				for {
+					f, err := s.Recv()
+					if err != nil {
+						return nil
 					}
-					for {
-						f, err := s.Recv()
-						if err != nil {
-							return nil
+					if f.GetPing() != nil {
+						select {
+						case pinged <- struct{}{}:
+						default:
 						}
-						if f.GetPing() != nil {
-							select {
-							case pinged <- struct{}{}:
-							default:
+						time.AfterFunc(tc.late, func() {
+							mu.Lock()
+							defer mu.Unlock()
+							if !over {
+								s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
 							}
-							time.AfterFunc(tc.late, func() {
-								mu.Lock()
-								defer mu.Unlock()
-								if !over {
-									s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
-								}
-							})
-							continue
-						}
-						frames <- f
+						})
+						continue
 					}
-				})}
-				addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
-				files := home(t, ids.kernel, &ids.instance)
-				ctx := timeout(t, 10*time.Second)
-				c, err := Dial(ctx, addr, files, tc.tm)
-				if err != nil {
-					t.Fatal(err)
+					frames <- f
 				}
-				t.Cleanup(func() { c.Close() })
-				if err := c.Handshake(ctx, row(nil)); err != nil {
-					t.Fatal(err)
+			})}
+			addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+			files := home(t, ids.kernel, &ids.instance)
+			ctx := timeout(t, 10*time.Second)
+			c, err := Dial(ctx, addr, files, tc.tm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			if err := c.Handshake(ctx, row(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			if ended(c, 500*time.Millisecond) {
+				t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
+			}
+			// The pin changes as a Ping arrives, just after a liveness check, and the
+			// instance then takes its time over the Pong.
+			select {
+			case <-pinged:
+			default:
+			}
+			next(t, pinged)
+			start := time.Now()
+			tc.change(t, files)
+			if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
+				t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
+			}
+			if took, most := time.Since(start), tc.tm.Ping+400*time.Millisecond; took > most {
+				t.Errorf("the session ended %v after %s, want within one Timings.Ping of %v and a slack, by %v", took, tc.name, tc.tm.Ping, most)
+			}
+			var bye *remotev0.Bye
+			for _, f := range all(frames) {
+				if b := f.GetBye(); b != nil {
+					bye = b
 				}
-				if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
-					t.Fatal(err)
-				}
-				if ended(c, 500*time.Millisecond) {
-					t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
-				}
-				// The pin changes as a Ping arrives, just after a liveness check, and the
-				// instance then takes its time over the Pong.
-				select {
-				case <-pinged:
-				default:
-				}
-				next(t, pinged)
-				start := time.Now()
-				tc.change(t, files)
-				if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
-					t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
-				}
-				if took, most := time.Since(start), tc.tm.Ping+400*time.Millisecond; took > most {
-					t.Errorf("the session ended %v after %s, want within one Timings.Ping of %v and a slack, by %v", took, tc.name, tc.tm.Ping, most)
-				}
-				var bye *remotev0.Bye
-				for _, f := range all(frames) {
-					if b := f.GetBye(); b != nil {
-						bye = b
-					}
-				}
-				if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
-					t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
-				}
-			})
+			}
+			if bye.GetStatus().GetCode() != uint32(codes.Unauthenticated) || bye.GetStatus().GetReason() != remote.ReasonRevoked {
+				t.Errorf("the Bye that the plugin read: %v, want UNAUTHENTICATED with revoked", bye)
+			}
 		})
 	}
 }
