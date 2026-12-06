@@ -77,6 +77,18 @@ func NewHome(t testing.TB) *Home {
 	return &Home{t: t, Dir: t.TempDir(), lines: map[string][2]string{}, paired: map[string]bool{}, procs: map[string]*os.Process{}, logs: map[string]*logs{}}
 }
 
+// Signal sends sig to the last plugin process of id, as SIGSTOP makes an instance that
+// does not read its stream.
+func (h *Home) Signal(id string, sig os.Signal) {
+	h.t.Helper()
+	h.mu.Lock()
+	p := h.procs[id]
+	h.mu.Unlock()
+	if err := p.Signal(sig); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // Log is the output of the last plugin process of id so far.
 func (h *Home) Log(id string) string {
 	h.mu.Lock()
@@ -189,6 +201,7 @@ func (h *Home) start(id, addr string, env []string) bool {
 	h.mu.Unlock()
 	h.t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = cmd.Process.Signal(syscall.SIGCONT) // one that a case stopped
 		select {
 		case <-child.Done():
 		case <-time.After(20 * time.Second):
