@@ -245,10 +245,8 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
 	marks := expectfail.Set{
-		"a repair after a damaged file":          "a check that reads a fault holds no name, so no wait asks for the next check",
-		"a fault at the offer of a missing name": "a check that reads a fault holds no name, so no wait asks for the next check",
-		"a report after its line left":           "a report asks for the check only when the table holds the line of its attempt",
-		"a report on a damaged file":             "a report asks for the check only when the table holds the line of its attempt",
+		"a report after its line left": "a report asks for the check only when the table holds the line of its attempt",
+		"a report on a damaged file":   "a report asks for the check only when the table holds the line of its attempt",
 	}
 	for _, c := range []struct {
 		name string

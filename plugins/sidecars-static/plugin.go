@@ -18,10 +18,11 @@
 // row asks for the check again through sidecarsRecheck and offers the endpoint again
 // after 5 s, the wait doubling to 60 s for each report that follows an offer by less
 // than 60 s; a line with another attempt value is ready at once. A name that a check
-// refused for want of a line is held in the same way and checked again 5 s later, the
-// wait doubling to 60 s while the line stays missing. A lookup that finds no line, or a
-// line that is not ready, returns ErrNotReady and asks for the check. The waits run on
-// the clock it injects, from one tracked goroutine.
+// refused for want of a line, or for a fault of the file, is held in the same way and
+// checked again 5 s later, the wait doubling to 60 s while the line stays missing or the
+// fault lasts, so a repaired file is answered within a minute. A lookup that finds no
+// line, or a line that is not ready, returns ErrNotReady and asks for the check. The
+// waits run on the clock it injects, from one tracked goroutine.
 package sidecarsstatic
 
 import (
@@ -143,16 +144,18 @@ func (r *row) admits(names []string) bool {
 // ready reports whether name is ready in the table t at now, and keeps the holds of
 // name: it drops a hold whose line came back or holds another attempt value, or whose
 // offer was made offerReset ago with no report since, and, at a check, holds a name with
-// no line and doubles its wait once it was offered. r.mu is held.
+// no line, or one that a fault (t nil) refuses, and doubles its wait once it was offered,
+// so the check after the line is written, or the file repaired, comes within one wait.
+// r.mu is held.
 func (r *row) ready(t map[string]line, name string, now time.Time, check bool) bool {
 	h := r.holds[name]
 	l, ok := t[name]
 	switch {
-	case t == nil: // a fault: no instance is ready, and no name is held for it
-		return false
 	case !ok && check && (h == nil || !h.missing):
 		r.hold(name, &hold{missing: true, wait: firstOffer, until: now.Add(firstOffer)})
-		r.log.Info("sidecars-static: the table holds no line of the instance, which is checked again on the waits", "instance", name)
+		if t != nil { // a fault is logged once, by read
+			r.log.Info("sidecars-static: the table holds no line of the instance, which is checked again on the waits", "instance", name)
+		}
 		return false
 	case !ok && check && !h.offered.IsZero():
 		r.hold(name, &hold{missing: true, wait: min(2*h.wait, lastOffer), until: now.Add(min(2*h.wait, lastOffer))})
