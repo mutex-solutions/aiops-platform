@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -72,9 +71,6 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 // 6 to 9, 12 to 17, 19, 21, 28 and 59; rows 3 to 5 of ADR-061 decision 52 and its decision
 // 61; answers G2-Q1, G2-Q6, G2-Q14, G2-QD and G2-QE).
 func TestSession(t *testing.T) {
-	marks := expectfail.Set{
-		"the kernel's Hello carries the release": "the factories of plugins/remote set no release",
-	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -579,6 +575,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

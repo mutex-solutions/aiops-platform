@@ -19,6 +19,7 @@ package remote
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 
 	"go.yaml.in/yaml/v3"
 
@@ -113,7 +114,21 @@ func build(manifest []byte, dial Dial, served []Callback, t kernelside.Timings) 
 		set.Callbacks = append(set.Callbacks, k.Need, k.Want)
 		set.Hooks = append(set.Hooks, k.Hooks...)
 	}
-	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, Adapters: table, Callbacks: served})
+	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, Adapters: table, Callbacks: served, Release: release()})
+}
+
+// release is the release of the kernel, which the kernel's Hello carries in its
+// diagnostics (ADR-041 decision 2): the version of the module of the release as the
+// build information of the binary records it, "(devel)" for a build in its own tree.
+func release() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, m := range append([]*debug.Module{&bi.Main}, bi.Deps...) {
+			if m.Path == "github.com/mutex-solutions/aiops-platform" {
+				return m.Version
+			}
+		}
+	}
+	return ""
 }
 
 // adapters is the table of the generated adapters, written by hand (answer G2-Q14): one
