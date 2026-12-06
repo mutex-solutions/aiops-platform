@@ -38,7 +38,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -724,43 +723,41 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 // end of the handshake comes within that interval while the handshake bound is under it,
 // 2 s under the 10 s of a release; the case keeps that order.
 func TestRevokedWhileTheHandshakeRuns(t *testing.T) {
-	expectfail.Run(t, "the kernel side reads the pin again only Timings.Ping after the handshake ends", func(t testing.TB) {
-		ids := newIdentities(t)
-		p := &plugin{
-			hello: func(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
-				select {
-				case <-time.After(500 * time.Millisecond):
-				case <-ctx.Done():
-				}
-				return answer(), nil
-			},
-			session: script(identify(), func(s session, _ *remotev0.Open) error {
-				if _, err := activate(s, ok0); err != nil {
-					return err
-				}
-				return drain(s, nil)
-			})}
-		addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
-		files := home(t, ids.kernel, &ids.instance)
-		ctx := timeout(t, 10*time.Second)
-		tm := Timings{Ping: 2 * time.Second}
-		c, err := Dial(ctx, addr, files, tm)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		start := time.Now()
-		if err := os.Remove(files.Pin); err != nil {
-			t.Fatal(err)
-		}
-		if err = c.Handshake(ctx, row(nil)); err == nil {
-			err = c.Activate(ctx, "g1", []byte(`{}`))
-		}
-		if err == nil && ended(c, 5*time.Second) {
-			err = c.Err()
-		}
-		if took := time.Since(start); !isStatus(err, codes.Unauthenticated, remote.ReasonRevoked) || took > tm.Ping {
-			t.Errorf("the pin deleted as the handshake starts: %v after %v, want revoked within one Timings.Ping of %v", err, took, tm.Ping)
-		}
-	})
+	ids := newIdentities(t)
+	p := &plugin{
+		hello: func(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-ctx.Done():
+			}
+			return answer(), nil
+		},
+		session: script(identify(), func(s session, _ *remotev0.Open) error {
+			if _, err := activate(s, ok0); err != nil {
+				return err
+			}
+			return drain(s, nil)
+		})}
+	addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+	files := home(t, ids.kernel, &ids.instance)
+	ctx := timeout(t, 10*time.Second)
+	tm := Timings{Ping: 2 * time.Second}
+	c, err := Dial(ctx, addr, files, tm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	start := time.Now()
+	if err := os.Remove(files.Pin); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Handshake(ctx, row(nil)); err == nil {
+		err = c.Activate(ctx, "g1", []byte(`{}`))
+	}
+	if err == nil && ended(c, 5*time.Second) {
+		err = c.Err()
+	}
+	if took := time.Since(start); !isStatus(err, codes.Unauthenticated, remote.ReasonRevoked) || took > tm.Ping {
+		t.Errorf("the pin deleted as the handshake starts: %v after %v, want revoked within one Timings.Ping of %v", err, took, tm.Ping)
+	}
 }

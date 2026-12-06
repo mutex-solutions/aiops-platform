@@ -181,7 +181,9 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // that the kernel side knows is that status as remote.Status.Err reads it, as Err has it,
 // UNAVAILABLE for an endpoint that cannot be reached, which is no refusal (decisions 10
 // and 18); a Close while it runs, which ends a call in flight, is ErrClosed, as Err has it.
-// Whatever the end, a failed handshake closes the connection. A field of its own
+// On a connection of Dial a pin that is gone or replaced when the handshake passes ends
+// the session with Bye with revoked, which it returns (decision 26). Whatever the end, a
+// failed handshake closes the connection. A field of its own
 // that is not valid UTF-8, which the encoder of the transport would refuse, the release
 // or a feature name, is refused before any send with an error that names the field, and
 // the connection is closed (the owner answers of 2026-12-03 on group 1, under decision
@@ -218,6 +220,13 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	}()
 	bye, err := c.handshake(hctx)
 	returned = true
+	if err == nil {
+		// A pin that went while the handshake ran, after the read of the dial, ends the
+		// session here, as a liveness check would, before any stream opens (decision 26).
+		if st, gone := c.revoked(); gone {
+			err, bye = st.Err(), &st
+		}
+	}
 	switch {
 	case err == nil:
 		go c.ping()

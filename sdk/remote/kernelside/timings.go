@@ -5,9 +5,9 @@
 // Over, and its TLS dial, Dial, take its construction data, Timings. Dial takes also the
 // Files of the owner answers of 2026-12-05 on group 2, a later addition under decision
 // 35: the plugin id and the paths of the kernel's pair and of the pin, which it reads at
-// each dial; and a connection that it makes reads the pin again every liveness interval,
-// Timings.Ping, so that a pin that is deleted or replaced ends the session with revoked
-// (decision 26).
+// each dial; and a connection that it makes reads the pin again as its handshake passes
+// and every liveness interval, Timings.Ping, after, so that a pin that is deleted or
+// replaced ends the session with revoked (decision 26).
 //
 // Where decisions 1 to 34 are silent or leave a choice, it follows the readings of the
 // protocol and the rule on effect ids of the addition of 2026-12-01 under decision 35, and
@@ -86,7 +86,8 @@ type Timings struct {
 	LossWindow time.Duration // within which those sessions are lost
 }
 
-// Resolve returns t with each zero field set to the value that ADR-041 writes.
+// Resolve returns t with each field that is zero, or below zero, set to the value that
+// ADR-041 writes.
 func (t Timings) Resolve() Timings {
 	for _, f := range []struct {
 		v *time.Duration
@@ -97,14 +98,14 @@ func (t Timings) Resolve() Timings {
 		{&t.Budget, 30 * time.Second}, {&t.FirstWait, 250 * time.Millisecond}, {&t.LastWait, 5 * time.Second},
 		{&t.Held, 60 * time.Second}, {&t.LossWindow, 10 * time.Minute},
 	} {
-		if *f.v == 0 {
+		if *f.v <= 0 {
 			*f.v = f.d
 		}
 	}
-	if t.Jitter == 0 {
+	if t.Jitter <= 0 {
 		t.Jitter = 0.2
 	}
-	if t.Losses == 0 {
+	if t.Losses <= 0 {
 		t.Losses = 8
 	}
 	return t
