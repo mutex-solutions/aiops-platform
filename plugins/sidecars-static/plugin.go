@@ -22,7 +22,10 @@
 // checked again 5 s later, the wait doubling to 60 s while the line stays missing or the
 // fault lasts, so a repaired file is answered within a minute. A lookup that finds no
 // line, or a line that is not ready, returns ErrNotReady and asks for the check. The
-// waits run on the clock it injects, from one tracked goroutine.
+// waits run on the clock it injects, from one tracked goroutine, which also says through
+// sidecarsRecheck which instances a report holds until they are offered again, each with
+// the time of its report, so that the launcher names them in the status of their rows
+// (launch 0.4; ADR-041 decision 18, "The report").
 package sidecarsstatic
 
 import (
@@ -34,6 +37,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -112,12 +116,13 @@ type row struct {
 	fault string // the fault of the file logged last; "" after a read with none
 }
 
-// hold is a name that the row holds as not ready: one with a report against attempt,
-// or one that a check refused for want of a line or for a fault of the file; fault says
-// that a fault made it and no line of the log has named the name since. It offers the
-// name again at until; offered is when it last did, zero before.
+// hold is a name that the row holds as not ready: one with a report against attempt at
+// the time at, or one that a check refused for want of a line or for a fault of the
+// file; fault says that a fault made it and no line of the log has named the name since.
+// It offers the name again at until; offered is when it last did, zero before.
 type hold struct {
 	attempt string
+	at      time.Time
 	missing bool
 	fault   bool
 	wait    time.Duration
@@ -178,6 +183,7 @@ func (r *row) ready(t map[string]line, name string, now time.Time, check bool) b
 		return true
 	case h.attempt != l.attempt || !h.offered.IsZero() && now.Sub(h.offered) >= offerReset:
 		delete(r.holds, name)
+		r.poke()
 		r.log.Info("sidecars-static: the instance is offered again", "instance", name)
 		return true
 	}
@@ -187,6 +193,11 @@ func (r *row) ready(t map[string]line, name string, now time.Time, check bool) b
 // hold keeps h for name and wakes the goroutine of the offers. r.mu is held.
 func (r *row) hold(name string, h *hold) {
 	r.holds[name] = h
+	r.poke()
+}
+
+// poke wakes the goroutine of the offers, whose holds changed.
+func (r *row) poke() {
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -210,14 +221,22 @@ func (r *row) report(name, attempt string) {
 	if wait == firstOffer {
 		r.log.Info("sidecars-static: a report holds the instance as not ready", "instance", name, "attempt", attempt)
 	}
-	r.hold(name, &hold{attempt: attempt, wait: wait, until: now.Add(wait)})
+	r.hold(name, &hold{attempt: attempt, at: now, wait: wait, until: now.Add(wait)})
 }
 
 // offers is the tracked goroutine that offers each held name again at its time: it
 // waits on the clock for the earliest offer that is due, marks each due hold offered and
-// asks for the check, once for all of them.
+// asks for the check, once for all of them. Each time the holds change it says which
+// names a report holds that were not offered since, if that changed.
 func (r *row) offers(ctx context.Context) error {
+	said := map[string]time.Time{}
 	for {
+		if held := r.reported(); !maps.EqualFunc(held, said, time.Time.Equal) {
+			if err := r.ask.Reported(held); err != nil && !errors.Is(err, kernel.ErrInactive) {
+				r.log.Warn("sidecars-static: the instances that a report holds were not said to the launcher", "error", err)
+			}
+			said = held
+		}
 		var fire <-chan time.Time
 		var stop func() bool
 		if at, ok := r.next(); ok {
@@ -243,6 +262,20 @@ func (r *row) offers(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// reported returns each name that a report holds and that was not offered since, with
+// the time of the report.
+func (r *row) reported() map[string]time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]time.Time{}
+	for name, h := range r.holds {
+		if !h.missing && h.offered.IsZero() {
+			out[name] = h.at
+		}
+	}
+	return out
 }
 
 // next returns the earliest time at which a hold that was not offered is due.
