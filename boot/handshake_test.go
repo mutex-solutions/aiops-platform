@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The handshake entry of the gate (ADR-063 decisions 15, 16 and 57; ADR-041 decisions 7,
@@ -147,6 +149,33 @@ func TestHandshakeRegistersAndCallbacks(t *testing.T) {
 			t.Errorf("a callback of %s: %v, want check %d with %q", c.definition, err, c.check, c.want)
 		}
 	}
+}
+
+// A listener is judged at the served major of the version that it names, which holds a
+// version that requires.definitions of the kept manifest names, by the minor rule of
+// check 2, as the contribution-set clause reads the mark of a hook at those majors: a
+// listener of a served version that the manifest does not require is denied by check 9,
+// as a contribution or a callback of a major that registers or uses does not list is
+// (ADR-048 decision 39, decided under the owner's delegation of 2026-12-05).
+func TestHandshakeJudgesAListenerAtARequiredVersion(t *testing.T) {
+	expectfail.Run(t, "the handshake admits a listener at any served major that marks its hook", func(t testing.TB) {
+		d := newTestDist()
+		d.definitions = strings.Replace(twoMajors, `remote: "no"`, `remote: "yes"`, 1)
+		dist, err := ReadDistribution("distribution.yaml", d.text())
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := NewHandshake(dist, []byte(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", `requires: {remoteProtocol: [0], definitions: {toy: ["1.0"]}}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Register("toy@1.0", "toy/told", "late"); err != nil {
+			t.Errorf("a listener of the required version: %v", err)
+		}
+		if err := h.Register("toy@0.1", "toy/told", "late"); !denies(err, CheckRemoteScope, "toy at 0.1") {
+			t.Errorf("a listener of a version that the manifest does not require: %v, want check 9", err)
+		}
+	})
 }
 
 // A served major whose definition.yaml carries compatibleFrom admits at major 0 a minor

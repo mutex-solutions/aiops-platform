@@ -27,6 +27,9 @@ const (
 	remoteSchema = `configSchema: {$schema: "https://json-schema.org/draft/2020-12/schema", type: object, properties: {reply: {type: string, x-aiops-volatile: true}}}`
 	remoteBundle = "- insert:\n    - {id: e1, plugin: acme/echo, roles: [api], enabled: false, config: {reply: hi}}\n"
 	enableRemote = "- {id: echo:e1, enabled: true}\n"
+	// remoteToy is the requires of a remote manifest that listens on a hook of toy, which
+	// names the version whose served major marks the hook (ADR-048 decision 39).
+	remoteToy = `requires: {remoteProtocol: [0], definitions: {toy: ["0.1"]}}`
 )
 
 // remoteText is the manifest of the remote plugin id: remote code that requires
@@ -87,6 +90,12 @@ func newRemoteFix(manifest string) *remoteFix {
 	return fx
 }
 
+// attest writes the attestation of the artifact acme/echo with the definitions defs.
+func (fx *remoteFix) attest(defs string) {
+	fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
+		strings.TrimPrefix(fx.digest, "sha256:"), defs, ""))
+}
+
 // admit signs the manifest, makes the home trust it and the signer of the artifact for
 // remote code, and composes and admits the profile as boot does, on the module table
 // that the signed manifest lists.
@@ -127,7 +136,8 @@ func (fx *remoteFix) admit(t testing.TB) (Admission, GateInput) {
 // for what its manifest uses and for the fixed needs of that code, which are judged
 // under the proxy's id, as the binding lists name it (ADR-063 decision 41).
 func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
-	fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", remoteSchema))
+	fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", remoteSchema, remoteToy))
+	fx.attest(`{"toy": {"version": "0.1"}}`)
 	a, in := fx.admit(t)
 	if lines := gateLines(a.Gate); len(lines) != 0 || !a.Gate.Pass || a.Refused() {
 		t.Fatalf("the gate: %q; errors %v", lines, a.Errors)
@@ -163,7 +173,8 @@ func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
 // under the row's own plugin, as the consumer binding clause judges the needs of each.
 func TestARemoteRowListensOnTheHooksOfItsCode(t *testing.T) {
 	fix := func(manifest, hooks string, sealed ...string) *remoteFix {
-		fx := newRemoteFix(remoteText("acme/echo", manifest))
+		fx := newRemoteFix(remoteText("acme/echo", manifest, remoteToy))
+		fx.attest(`{"toy": {"version": "0.1"}}`)
 		fx.dist.add(manifestText(RemoteID, "uses: [{key: remote.gate, major: 0, as: need}, {key: toy.store, major: 0, as: need}]", hooks,
 			`requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1"}}`)
 		if sealed != nil {

@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Checks 3 and 9 on remote code (ADR-063 decisions 15, 16, 46 and 47; ADR-048 decisions
@@ -127,7 +128,7 @@ func TestCheck9JudgesTheContributionSet(t *testing.T) {
 		want string // a part of the reason of the one denial, "" for none
 	}{
 		{"registers a contrib key", []string{"registers: [{key: toy.store, major: 0}]"}, ""},
-		{"listens on a hook marked remote", []string{"hooks: [{hook: toy/told, stage: late}]"}, ""},
+		{"listens on a hook marked remote", []string{"hooks: [{hook: toy/told, stage: late}]", remoteToy}, ""},
 		{"uses a callback key", []string{"uses: [{key: probe, major: 0, as: need}]"}, ""},
 		{"wants a callback key", []string{"uses: [{key: probe, major: 0, as: want}]"}, ""},
 		{"uses a key that it registers", []string{"registers: [{key: toy.store, major: 0}]", "uses: [{key: toy.store, major: 0, as: need}]"}, ""},
@@ -157,6 +158,46 @@ func TestCheck9JudgesTheContributionSet(t *testing.T) {
 					t.Errorf("%s at %s: check 9 gives %q, want %q", c.name, entry, got, c.want)
 				}
 			}
+		})
+	}
+}
+
+// twoMajors serves toy at two majors: 0.1, which marks toy/told remote, and 1.0, which
+// does not.
+const twoMajors = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}},
+    hooks: {toy/told: {stages: [early, late], access: open, remote: "yes"}}},
+  {version: "1.0", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}},
+    hooks: {toy/told: {stages: [early, late], access: open, remote: "no"}}}]}`
+
+// A hooks entry names no major, so the contribution-set clause reads the mark of its hook
+// at each served major that requires.definitions names, by the minor rule of check 2, as
+// the handshake reads it at the major of the version that a listener names: a hook that
+// only a major the manifest does not require marks remote is denied at every entry point
+// (ADR-048 decision 39, decided under the owner's delegation of 2026-12-05).
+func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
+	marks := expectfail.Set{
+		"a major that the manifest does not require marks it": "the clause reads the mark of a hook at any served major",
+		"the manifest requires no version of its definition":  "the clause reads the mark of a hook at any served major",
+	}
+	for _, c := range []struct {
+		name, requires string
+		denied         bool
+	}{
+		{"the required major marks it", `{toy: ["0.1"]}`, false},
+		{"a major that the manifest does not require marks it", `{toy: ["1.0"]}`, true},
+		{"the manifest requires no version of its definition", `{}`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			marks.Run(t, c.name, func(t testing.TB) {
+				fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", "requires: {remoteProtocol: [0], definitions: "+c.requires+"}"))
+				fx.dist.definitions = twoMajors
+				for _, entry := range []Entry{EntryBoot, EntryCheck, EntryRender} {
+					got := slotFails(fx.gateAt(t, entry), CheckRemoteScope, "echo:e1")
+					if c.denied && (len(got) != 1 || !strings.Contains(got[0], "listens on toy/told")) || !c.denied && len(got) != 0 {
+						t.Errorf("%s at %s: check 9 gives %q", c.name, entry, got)
+					}
+				}
+			})
 		})
 	}
 }
