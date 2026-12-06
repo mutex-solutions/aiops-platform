@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,9 +53,17 @@ requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}
 // The table of the generated adapters holds one entry for each directory
 // sdk/remote/def/<name>/v<N> of the module sdk/remote, at a minor of that major, with the
 // key of the registry of the definition and the constructor of its kernel half (answer
-// G2-Q14 of the owner answers of 2026-12-05 on group 2, under ADR-041 decision 35).
+// G2-Q14 of the owner answers of 2026-12-05 on group 2, under ADR-041 decision 35). It
+// reads the tree of the repository, where make check runs it; the release pipeline runs
+// the tests of the plugin in the served root module, which holds no module sdk/remote
+// beside it, since the zip of a module holds no nested module, and there it has nothing
+// to read.
 func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
-	dirs, err := filepath.Glob(filepath.Join("..", "..", "sdk", "remote", "def", "*", "v*"))
+	root := filepath.Join("..", "..", "sdk", "remote")
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("no tree of the module sdk/remote beside the plugin: the tests run in the served root module")
+	}
+	dirs, err := filepath.Glob(filepath.Join(root, "def", "*", "v*"))
 	if err != nil || len(dirs) == 0 {
 		t.Fatalf("no generated adapter under sdk/remote/def: %v", err)
 	}
