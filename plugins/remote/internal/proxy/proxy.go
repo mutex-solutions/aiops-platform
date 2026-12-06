@@ -158,7 +158,8 @@ type row struct {
 	calls   map[uint64]context.CancelFunc // the calls in flight
 	call    uint64
 
-	// The run of the tracked work alone reads and writes these (ADR-041 decision 18).
+	// Apply, and after it the run of the tracked work alone, read and write these (ADR-041
+	// decision 18).
 	wait   time.Duration // the last wait before a dial
 	losses []time.Time   // the sessions lost within LossWindow that were not held
 
