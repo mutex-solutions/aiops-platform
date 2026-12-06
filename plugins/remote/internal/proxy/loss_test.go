@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -41,6 +42,12 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
+	marks := expectfail.Set{
+		"a line whose attempt replaced the reported one is reported":       "after a report the proxy waits on the kernel alone, which the check that admits never ends",
+		"a Register after Activated of a name held two activations before": "a handover forgets the entries that the handover before it still unwinds",
+		"a config over the bound of a frame":                               "the proxy reads the refusal of its own frame over the bound as a bound that the instance passed",
+		"a handshake refused with a code alone fails the proxy":            "the proxy reads a refusal with no reason that it knows as an instance that did not answer",
+	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -556,9 +563,184 @@ func TestLoss(t *testing.T) {
 				}
 			}
 		}},
+		// A report names the attempt that the proxy dialled. Where plugin enable writes a
+		// line with a new attempt between the last lookup and the report, at load or at the
+		// end of a reconnect budget, the provider holds nothing for the reported attempt and
+		// its check admits the proxy again: the proxy looks the endpoint up after its report
+		// and reports the line whose attempt replaced the reported one, so the provider
+		// holds it, its check refuses the proxy, the row is PENDING and never FAILED, and
+		// the next offer loads it (ADR-041 decision 18; decided under the owner's
+		// delegation of 2026-12-05).
+		{"a line whose attempt replaced the reported one is reported", func(t testing.TB) {
+			for _, reconnect := range []bool{false, true} {
+				w := newWorld(t)
+				lose := make(chan struct{})
+				in := w.serve(&instance{play: func(n int, p *peer) error {
+					p.activate(nil)
+					if reconnect && n == 1 {
+						<-lose
+						return nil
+					}
+					return p.hold()
+				}}, &w.instance, "a1")
+				deaf, dialled := hanging(t)
+				dial := "a2"
+				var f *kernel.Fiber
+				if reconnect {
+					// A dial is bounded by the handshake wait too, so with a longer wait than
+					// the budget the dial of the address that does not answer is the last.
+					w.timings.Handshake = 2 * short.Budget
+					f = w.mount(nil)
+					w.want(f, kernel.Active)
+					dial = "a1"
+					w.side.Set(id, deaf, dial)
+					close(lose)
+				} else {
+					w.side.Set(id, deaf, dial)
+					f = w.mount(nil)
+				}
+				until(t, "a dial of the address that does not answer", func() bool { return dialled.Load() > 0 })
+				w.side.Set(id, in.addr, "b3") // plugin enable, before the report
+				w.want(f, kernel.Pending)
+				if r := w.side.Reports(); !slices.Equal(r, []sidecarsfake.Report{{Name: id, Attempt: dial}, {Name: id, Attempt: "b3"}}) {
+					t.Errorf("on a reconnect %v: the reports %v, want %s and then b3", reconnect, r, dial)
+				}
+				w.side.Set(id, in.addr, "c4") // the next offer
+				if err := w.root.Notify(context.Background(), sidecars.Key); err != nil {
+					t.Fatal(err)
+				}
+				w.want(f, kernel.Active)
+				if !w.never(f, kernel.Failed) {
+					t.Errorf("on a reconnect %v: the states %v, want never FAILED", reconnect, w.states(f))
+				}
+			}
+		}},
+		// An entry that a handover unwinds stays awaited by a Register of its definition and
+		// name after a second handover, while its unregistration runs: the third activation
+		// registers after Activated a name that the first held and the second did not
+		// register (ADR-041 decisions 9 and 18). An UpdateConfig on the third session says
+		// that its handover has run, since the proxy forwards a commit on the session of
+		// the last handover.
+		{"a Register after Activated of a name held two activations before", func(t testing.TB) {
+			d := &slow{names: map[string]bool{}, release: make(chan struct{}), leaving: make(chan string, 8)}
+			var once sync.Once
+			let := func() { once.Do(func() { close(d.release) }) }
+			w := buildWith(t, nil, d.plugin(), nil)
+			t.Cleanup(let)
+			lose, third, got := make(chan struct{}), make(chan struct{}), make(chan *remotev0.Status, 1)
+			w.serve(&instance{play: func(n int, p *peer) error {
+				switch n {
+				case 1:
+					p.activate(nil, func() bool { p.register("echoers@0.2", "a", 1); return true })
+					<-lose
+					return nil
+				case 2: // the session ends once its handover unwinds a
+					p.activate(nil)
+					if next(t, d.leaving) != "a" {
+						t.Error("the second handover unwound another name than a")
+					}
+					return nil
+				}
+				p.activate(nil)
+				close(third)
+				if p.await(func(f *remotev0.KernelFrame) bool { return f.GetUpdateConfig() != nil }) == nil {
+					t.Error("no UpdateConfig on the third session")
+				}
+				time.AfterFunc(100*time.Millisecond, let)
+				got <- p.register("echoers@0.2", "a", 1)
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			until(t, "the dispatcher holds a", func() bool { return d.holds("a") })
+			close(lose)
+			next(t, third)
+			if _, err := w.root.Batch(ctx, kernel.CommitOp(f, map[string]any{"greeting": "hi"})); err != nil {
+				t.Fatal(err)
+			}
+			if st := next(t, got); reason(st) != "0/" {
+				t.Errorf("the Register of a after the Activated of the third activation got %s %q, want OK", reason(st), st.GetMessage())
+			}
+			if w.want(f, kernel.Active); !d.holds("a") {
+				t.Error("after the Register the dispatcher holds no a")
+			}
+		}},
+		// A config of the row that a frame of 4 MiB cannot carry fails the proxy with a
+		// reason that names the config, at load and at a commit: the transport of the kernel
+		// side refuses its own Activate or UpdateConfig over the bound, so it is not a bound
+		// that the instance passed (ADR-041 decision 19, its note of 2026-12-01; ADR-061
+		// decision 52).
+		{"a config over the bound of a frame", func(t testing.TB) {
+			big := map[string]any{"greeting": strings.Repeat("x", 5<<20)}
+			for _, commit := range []bool{false, true} {
+				w := newWorld(t)
+				in := w.serve(&instance{}, &w.instance, "a1")
+				var f *kernel.Fiber
+				if commit {
+					f = w.mount(map[string]any{"greeting": "hi"})
+					w.want(f, kernel.Active)
+					if _, err := w.root.Batch(ctx, kernel.CommitOp(f, big)); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					f = w.mount(big)
+				}
+				if said := w.failed(f); !strings.HasPrefix(said, "the config of acme/echo, of 5242") || !strings.HasSuffix(said, " bytes, is larger than a frame of the remote protocol carries, 4 MiB") {
+					t.Errorf("at a commit %v: the reason %q after %d sessions, want the config named", commit, said, in.opened.Load())
+				}
+			}
+		}},
+		// An authenticated instance that refuses the Hello, or the session, with a code that
+		// no instance that does not answer or is busy gives and no reason that the kernel
+		// knows fails the proxy with a reason of row 5 of ADR-061 decision 52 that names the
+		// code, read on the code alone, and is never reported as an instance that did not
+		// answer (ADR-041 decisions 10 and 18; decided under the owner's delegation of
+		// 2026-12-05).
+		{"a handshake refused with a code alone fails the proxy", func(t testing.TB) {
+			for code, named := range map[codes.Code]string{codes.PermissionDenied: "PermissionDenied", codes.InvalidArgument: "InvalidArgument",
+				codes.Unimplemented: "Unimplemented", codes.Internal: "Unknown or Internal"} {
+				for _, at := range []string{"Hello", "session"} {
+					w := newWorld(t)
+					refuse := func() error { return status.Error(code, "refused by the instance") }
+					in := &instance{refuse: refuse}
+					if at == "Hello" {
+						in = &instance{hello: func(context.Context, int) error { return refuse() }}
+					}
+					w.serve(in, &w.instance, "a1")
+					said := w.failed(w.mount(nil))
+					if want := "the instance of acme/echo refused the handshake with the code " + named + " and no reason that the kernel knows"; said != want ||
+						len(w.side.Reports()) != 0 || strings.Contains(w.logs.String(), "did not answer") {
+						t.Errorf("a %s refused with %s: the reason %q and the reports %v, want %q and none", at, code, said, w.side.Reports(), want)
+					}
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
+}
+
+// hanging returns an address of the loopback that accepts each connection and never
+// answers, and the count of the connections that it accepted.
+func hanging(t testing.TB) (string, *atomic.Int32) {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lis.Close() })
+	n := new(atomic.Int32)
+	go func() {
+		for {
+			conn, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			n.Add(1)
+			t.Cleanup(func() { conn.Close() })
+		}
+	}()
+	return lis.Addr().String(), n
 }
 
 // slow is a dispatcher of echoers that holds each name until a case lets its

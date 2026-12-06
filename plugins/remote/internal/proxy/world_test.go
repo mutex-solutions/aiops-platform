@@ -387,10 +387,13 @@ type instance struct {
 	accepted atomic.Int32
 	hellos   atomic.Int32
 	opened   atomic.Int32
-	// hello, unless it is nil, ends the nth Hello call, from 1, with its error; play plays
-	// the nth session, from 1, and returns when the plugin ends it; identify edits the
-	// Identify of each session. A nil play activates with OK and holds the session.
+	// hello, unless it is nil, ends the nth Hello call, from 1, with its error; refuse,
+	// unless it is nil, ends each session with its error before the session reads Open;
+	// play plays the nth session, from 1, and returns when the plugin ends it; identify
+	// edits the Identify of each session. A nil play activates with OK and holds the
+	// session.
 	hello    func(ctx context.Context, n int) error
+	refuse   func() error
 	play     func(n int, p *peer) error
 	identify func(*remotev0.Identify)
 	echo     func(ctx context.Context)       // unless nil, each call of Echo runs it before it answers
@@ -521,6 +524,11 @@ func (in *instance) Hello(ctx context.Context, h *handshake.Hello) (*handshake.H
 }
 
 func (in *instance) Session(s session) error {
+	if in.refuse != nil {
+		if err := in.refuse(); err != nil {
+			return err
+		}
+	}
 	f, err := s.Recv()
 	if err != nil {
 		return err
