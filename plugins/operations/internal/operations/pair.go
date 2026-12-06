@@ -26,9 +26,11 @@ func okID(id string) bool {
 }
 
 // Pair makes the key pairs of the remote plugin id in the home dir, in one write under
-// its lock, and writes nothing outside that home (ADR-041 decision 27).
+// its lock, and writes nothing outside that home (ADR-041 decision 27). Its write waits
+// for the lock as a second writer does, up to two minutes, the default of the row
+// (ADR-061 decision 19).
 func Pair(ctx context.Context, dir, id string) error {
-	h, err := Library{}.home(dir)
+	h, err := Library{LockWait: 2 * time.Minute}.home(dir)
 	if err == nil {
 		_, err = h.Write(ctx, Write{Command: "pair " + id, Plan: func() ([]Change, error) { return h.pairs(id) }})
 	}
