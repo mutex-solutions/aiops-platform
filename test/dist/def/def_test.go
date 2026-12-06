@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
@@ -58,7 +59,10 @@ func class(bound bool) string {
 
 // The definition.yaml of probe marks it callback and declares its two Go hooks, each owned
 // by its key and marked remote, probe/seen of access open and probe/signed of access
-// signed, each with the stages of its Go hook (ADR-063 decision 51 and its notes).
+// signed, each with the stages of its Go hook in their order, the list that probe.go gives
+// kernel.Stages, or the default stage alone where it gives none, as deftest.Agree holds
+// the definitions of sdk/def (ADR-060 decision 7; ADR-063 decision 51 and its notes): a
+// stage left out, one added and another order each fail.
 func TestProbeHooksAgreeWithTheirDefinition(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("probe", "v0", "definition.yaml"))
 	if err != nil {
@@ -68,18 +72,21 @@ func TestProbeHooksAgreeWithTheirDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	access := map[*kernel.Event[string]]string{probe.Seen: "open", probe.Signed: "signed"}
-	if d.Remote != "callback" || len(d.Hooks) != len(access) {
-		t.Errorf("probe is marked %q and declares %d hooks, want callback and %d", d.Remote, len(d.Hooks), len(access))
+	hooks := map[*kernel.Event[string]]struct {
+		access string
+		stages []string
+	}{probe.Seen: {"open", []string{"early", "late"}}, probe.Signed: {"signed", []string{kernel.DefaultStage}}}
+	if d.Remote != "callback" || len(d.Hooks) != len(hooks) {
+		t.Errorf("probe is marked %q and declares %d hooks, want callback and %d", d.Remote, len(d.Hooks), len(hooks))
 	}
-	for hook, want := range access {
+	for hook, want := range hooks {
 		h, ok := d.Hooks[hook.Name()]
-		if !ok || h.Access != want || h.Remote != "yes" || hook.Owner().Name() != probe.Key.Name() || len(h.Stages) == 0 {
-			t.Errorf("hook %s: %+v in definition.yaml, owned by %s; want access %s, marked remote, owned by probe", hook.Name(), h, hook.Owner().Name(), want)
+		if !ok || h.Access != want.access || h.Remote != "yes" || hook.Owner().Name() != probe.Key.Name() || !slices.Equal(h.Stages, want.stages) {
+			t.Errorf("hook %s: %+v in definition.yaml, owned by %s; want access %s, marked remote, owned by probe, with the stages %v", hook.Name(), h, hook.Owner().Name(), want.access, want.stages)
 		}
-		for _, s := range h.Stages {
+		for _, s := range want.stages {
 			if hook.Use(s).Stage() != s {
-				t.Errorf("hook %s: the stage %s of definition.yaml is no stage of its Go hook", hook.Name(), s)
+				t.Errorf("hook %s: the stage %s is no stage of its Go hook", hook.Name(), s)
 			}
 		}
 	}
