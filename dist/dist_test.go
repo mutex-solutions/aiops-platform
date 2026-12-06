@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -482,7 +483,7 @@ func TestReadinessRowKeepsAnUnknownStateAcrossARestart(t *testing.T) {
 
 // Table hands on the factory that it is given as Registry.Remote, the function by which
 // the loader builds the value of a locked remote plugin, and Load gives it the factory of
-// the release's table, Remote (ADR-044 decision 39).
+// the release's table, Remote, and no other function (ADR-044 decision 39).
 func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
 	errFactory := errors.New("the factory of this test")
 	reg, err := Table(func([]byte) (kernel.Plugin, error) { return kernel.Plugin{}, errFactory }, Modules()...)
@@ -492,7 +493,8 @@ func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
 	if _, err := reg.Remote(nil); !errors.Is(err, errFactory) {
 		t.Errorf("Registry.Remote is not the factory that Table was given: %v", err)
 	}
-	if reg, _, _, err := Load(); err != nil || (reg.Remote == nil) != (Remote() == nil) {
-		t.Errorf("Load: a factory %v, the table's %v (%v)", reg.Remote != nil, Remote() != nil, err)
+	reg, _, _, err = Load()
+	if err != nil || reg.Remote == nil || Remote() == nil || reflect.ValueOf(reg.Remote).Pointer() != reflect.ValueOf(Remote()).Pointer() {
+		t.Errorf("Load hands on another factory than the table's Remote (%v)", err)
 	}
 }
