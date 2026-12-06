@@ -12,7 +12,9 @@
 //   - The kernel gives no Apply its load deadline, so the proxy cannot reckon four fifths
 //     of what is left of it (ADR-041 decision 16). At load the handshake wait is
 //     Timings.Handshake from the start of Apply, so the Timings that a distribution
-//     passes fit its limits, as the test distribution passes shorter ones; Activate runs
+//     passes fit its limits, as the test distribution passes shorter ones, and an
+//     attempt has the whole of what is left of it for its dial and its handshake, which
+//     the kernel side ends at four fifths of the deadline that it is given; Activate runs
 //     under the context of the activation, which the kernel ends at its load deadline,
 //     with the end of the reconnect budget as the deadline that the kernel side asks
 //     for. On a reconnect Activate has what is left of the reconnect budget.
@@ -286,7 +288,10 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		return nil, notReady, err
 	}
 	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
-	hctx, cancel := context.WithDeadline(std, until)
+	// The kernel side ends the dial and the handshake at four fifths of what is left of the
+	// deadline of their context, so that deadline puts those four fifths at until.
+	now := time.Now()
+	hctx, cancel := context.WithDeadline(std, now.Add(until.Sub(now)*5/4))
 	defer cancel()
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
 		switch {
