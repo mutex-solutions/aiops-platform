@@ -730,18 +730,33 @@ func (r *row) reconnect(std context.Context) error {
 }
 
 // report reports the instance that last got no answer to sidecars, with its attempt value,
-// and logs the reason of row 3 of ADR-061 decision 52, naming the step of the handshake;
-// with none, the lookup found no line and nothing is reported. It then waits for the
-// kernel to end the activation, as the check of sidecars refuses the proxy (ADR-041
-// decision 18; answers G2-Q1 and G2-QE).
+// and logs the reason of row 3 of ADR-061 decision 52, naming the step of the handshake.
+// With none, the last lookup answered ErrNotReady: the check that it asked for refuses the
+// proxy, or, where the line came back before that check, admits it, so the proxy looks the
+// endpoint up again every Timings.FirstWait and reports the line that comes back, as it
+// reports an instance that did not answer, since its wait or its budget has ended. Either
+// way it then waits for the kernel to end the activation, as the check of sidecars
+// refuses the proxy, and the next offer loads it again (ADR-041 decision 18; answers
+// G2-Q1 and G2-QE; decided under the owner's delegation of 2026-12-05).
 func (r *row) report(std context.Context, last *session, step string) {
-	if last != nil {
+	if last == nil {
+		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
+		for last == nil {
+			if !sleep(std, r.t.FirstWait) {
+				return
+			}
+			if ep, err := r.side.Endpoint(r.m.ID); err == nil {
+				last = &session{endpoint: ep.Address, attempt: ep.Attempt}
+				r.log.Info("the endpoint of a remote instance came back after the last lookup: reported to sidecars, the row waits for its next offer",
+					"step", step, "endpoint", ep.Address, "attempt", ep.Attempt)
+				r.side.Report(r.m.ID, ep.Attempt)
+			}
+		}
+	} else {
 		r.side.Report(r.m.ID, last.attempt)
 		r.log.Warn("the handshake with a remote instance got no answer: reported to sidecars, the row waits for the next offer of its endpoint",
 			"step", step, "endpoint", last.endpoint, "attempt", last.attempt,
 			"reason", fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID))
-	} else {
-		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
 	}
 	<-std.Done()
 }
