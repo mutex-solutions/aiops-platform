@@ -187,7 +187,9 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	// A remote artifact is no plugin of the module table and takes no rebuild: it is the
 	// subject of its rows (08-profiles-roadmap-adrs.md:393; ADR-063 decision 12), and the
 	// code that runs it, the entry of the proxy plugin, is their second subject, for the
-	// module clause and the tie of check 5 and for check 10 (ADR-020 decision 32).
+	// module clause and the tie of check 5 and for check 10 alone (ADR-020 decision 32): its
+	// versions and its stability are no clause of the row, and a manifest of it that does
+	// not read leaves its attestation unjudged, which check 10 says.
 	var subs, code []*subject
 	switch e, built := g.in.Mods[r.Plugin]; {
 	case built && e.Runs == "" || art != r.Plugin:
@@ -200,7 +202,16 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	if art != "" {
 		subs = append(subs, g.subject(art, true))
 	}
-	for _, s := range slices.Concat(subs, code) {
+	for _, s := range code {
+		what := "plugin " + s.id
+		out = append(out, g.trust(r, s, what)...)
+		if s.err != nil {
+			f(CheckAttestation, RuleAttestation, "row %q: %s: its manifest, which its attestation names, does not read: %v", r.ID, what, s.err)
+			continue
+		}
+		out = append(out, g.attested(r, s, what)...)
+	}
+	for _, s := range subs {
 		what := "plugin " + s.id
 		if s.art != nil {
 			what = "the installed artifact " + s.id

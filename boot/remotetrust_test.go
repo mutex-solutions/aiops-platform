@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -169,9 +167,6 @@ func TestARemoteRowWhoseSignerLosesRemoteBuildsNoValue(t *testing.T) {
 // evaluate the tie.
 func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 	tied := func(in *GateInput) { in.Tie, _ = tieModules(*in.Dist, testBuildInfo()) }
-	marks := expectfail.Set{
-		"a manifest of the proxy code that does not read": "boot judges a manifest of the proxy code that does not read with check 1",
-	}
 	for _, c := range []struct {
 		name  string
 		edit  func(fx *remoteFix)
@@ -198,14 +193,12 @@ func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 			fx.dist.plugins[RemoteID] = p
 		}, tied, CheckAttestation, "plugin aiops/remote: its manifest, which its attestation names, does not read: plugin.yaml of aiops/remote"},
 	} {
-		marks.Run(t, c.name, func(t testing.TB) {
-			fx := newRemoteFix(remoteText("acme/echo"))
-			c.edit(fx)
-			got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
-			if len(got) != 1 || !strings.Contains(got[0], c.want) {
-				t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
-			}
-		})
+		fx := newRemoteFix(remoteText("acme/echo"))
+		c.edit(fx)
+		got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
+		if len(got) != 1 || !strings.Contains(got[0], c.want) {
+			t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
+		}
 	}
 	// A current manifest whose entries tie admits the row; render reads no tie.
 	fx := newRemoteFix(remoteText("acme/echo"))
@@ -221,22 +214,20 @@ func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 	// the row's own subject are not run on it: under minStability preview a ga remote row
 	// whose proxy entry is experimental, as plugins/remote/plugin.yaml is, is not denied
 	// by check 4, while an experimental artifact is.
-	expectfail.Run(t, "boot runs checks 1, 2 and 4 on the proxy code of a remote row too", func(t testing.TB) {
-		for _, c := range []struct {
-			artifact string
-			want     []string
-		}{
-			{"ga", nil},
-			{"experimental", []string{`stability: row "echo:e1": the installed artifact acme/echo is experimental, below the profile's minStability preview`}},
-		} {
-			fx := newRemoteFix(remoteText("acme/echo", "stability: "+c.artifact))
-			fx.dist.add(manifestText(RemoteID, "stability: experimental", "uses: [{key: remote.gate, major: 0, as: need}, {key: toy.store, major: 0, as: need}]",
-				`requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1"}}`)
-			fx.home["profiles/p/profile.yaml"].Data = []byte("bundles: [b, acme/echo]\nminStability: preview\n")
-			a, _ := fx.admit(t)
-			if got := slotFails(a.Gate, CheckStability, "echo:e1"); !slices.Equal(got, c.want) {
-				t.Errorf("an artifact of stability %s with an experimental proxy entry under minStability preview: check 4 gives %q, want %q", c.artifact, got, c.want)
-			}
+	for _, c := range []struct {
+		artifact string
+		want     []string
+	}{
+		{"ga", nil},
+		{"experimental", []string{`stability: row "echo:e1": the installed artifact acme/echo is experimental, below the profile's minStability preview`}},
+	} {
+		fx := newRemoteFix(remoteText("acme/echo", "stability: "+c.artifact))
+		fx.dist.add(manifestText(RemoteID, "stability: experimental", "uses: [{key: remote.gate, major: 0, as: need}, {key: toy.store, major: 0, as: need}]",
+			`requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1"}}`)
+		fx.home["profiles/p/profile.yaml"].Data = []byte("bundles: [b, acme/echo]\nminStability: preview\n")
+		a, _ := fx.admit(t)
+		if got := slotFails(a.Gate, CheckStability, "echo:e1"); !slices.Equal(got, c.want) {
+			t.Errorf("an artifact of stability %s with an experimental proxy entry under minStability preview: check 4 gives %q, want %q", c.artifact, got, c.want)
 		}
-	})
+	}
 }
