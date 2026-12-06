@@ -406,7 +406,8 @@ func (c *Conn) id() *remotev0.ActivationId {
 // DEADLINE_EXCEEDED, and a ctx that the caller cancels first is CANCELLED, which matches
 // context.Canceled, in the error and in the Bye alike (decision 10). A broken rule of the
 // plugin while it waits is returned, as a refusal (decision 18), and so is the end of a
-// session whose transport refused the frame, bound for one over 4 MiB (decision 19). A
+// session whose transport refused the frame, bound for one over 4 MiB (decision 19). An
+// Activated that came before an end of the session is read, and Err holds that end. A
 // generation that is not valid UTF-8, which the encoder of the transport would refuse, is
 // refused with an error that names the field, and a ctx with no deadline, which carries
 // no load deadline, with ErrNoDeadline: either way no Activate is sent, the activation is
@@ -434,16 +435,24 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 		}
 		st = missed
 	} else {
+		var f *remotev0.PluginFrame
 		select {
-		case f := <-answer:
-			if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
-				return nil
-			}
+		case f = <-answer:
 		case <-c.claimed:
-			c.wait(by)
-			return c.Err()
+			// The reader hands an Activated on before it ends the session for an end of the
+			// stream that follows it, so one that came is read whichever this step sees first.
+			select {
+			case f = <-answer:
+			default:
+				c.wait(by)
+				return c.Err()
+			}
 		case <-ctx.Done():
+		}
+		if f == nil {
 			st = unanswered(ctx, missed)
+		} else if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
+			return nil
 		}
 	}
 	c.stop(st.Err(), &st, by)

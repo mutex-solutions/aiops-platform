@@ -17,7 +17,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -71,9 +70,6 @@ func TestSession(t *testing.T) {
 		r := slices.Clone(id.Replica)
 		r[15] ^= replica
 		return &remotev0.ActivationId{Replica: r, Epoch: epoch}
-	}
-	marks := expectfail.Set{
-		"an Activated that came before the end of the stream": "Activate picks at random between an Activated that came and the end of the stream after it",
 	}
 	for _, tc := range []struct {
 		name string
@@ -1003,6 +999,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
