@@ -390,17 +390,18 @@ func of(c *kernel.Context, k Callback) (v any) {
 	return k.Of(c)
 }
 
-// gateStatus is the refusal of a denial of the gate's handshake entry, gate-check-9 where
-// it names check 9 and gate-check-3 otherwise (ADR-041 decisions 9 and 13).
+// gateStatus is the refusal of a denial of the gate's handshake entry: PERMISSION_DENIED
+// with gate-check-9 where it names check 9, and FAILED_PRECONDITION with gate-check-3
+// otherwise (ADR-041 decisions 9, 10 and 13).
 func gateStatus(err error) error {
-	reason := remote.ReasonGateCheck3
+	code, reason := codes.FailedPrecondition, remote.ReasonGateCheck3
 	if g, ok := errors.AsType[interface {
 		error
 		GateCheck() int
 	}](err); ok && g.GateCheck() == 9 {
-		reason = remote.ReasonGateCheck9
+		code, reason = codes.PermissionDenied, remote.ReasonGateCheck9
 	}
-	return remote.Status{Code: codes.FailedPrecondition, Reason: reason, Message: err.Error()}.Err()
+	return remote.Status{Code: code, Reason: reason, Message: err.Error()}.Err()
 }
 
 func unknown(msg string) error {
