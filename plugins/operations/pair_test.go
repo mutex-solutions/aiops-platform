@@ -16,10 +16,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // remoteTree returns each path under remote/ of home, by slash path, with its mode, and
@@ -197,4 +199,37 @@ func TestPairMakesTheKeyPairsOfAnInstance(t *testing.T) {
 			t.Errorf("the id %q: beside the home %v, %v; want nothing", id, names, err)
 		}
 	}
+}
+
+// The write of Pair is a write of the home, which a second writer makes once the write
+// lock is free, waiting up to the wait of ADR-061 decision 19, two minutes, the default of
+// the row, and not failing at once: Pair succeeds once another writer releases the lock
+// (ADR-041 decision 23).
+func TestPairWaitsForTheWriteLock(t *testing.T) {
+	expectfail.Run(t, "Pair takes the write lock with no wait", func(t testing.TB) {
+		home := filepath.Join(t.TempDir(), "home")
+		if err := os.Mkdir(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(filepath.Join(home, "write.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		fd := int(f.Fd())
+		if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("4242 install acme/other\n"); err != nil {
+			t.Fatal(err)
+		}
+		defer time.AfterFunc(300*time.Millisecond, func() { _ = syscall.Flock(fd, syscall.LOCK_UN) }).Stop()
+		start := time.Now()
+		if err := operations.Pair(t.Context(), home, "acme/echo"); err != nil || time.Since(start) < 300*time.Millisecond {
+			t.Fatalf("Pair returned %v after %v, want the pairs made once the other writer releases the lock, 300 ms on", err, time.Since(start))
+		}
+		if _, files := remoteTree(t, home); files["remote/pins/acme/echo/cert.pem"] == nil {
+			t.Error("no pin of acme/echo after Pair")
+		}
+	})
 }
