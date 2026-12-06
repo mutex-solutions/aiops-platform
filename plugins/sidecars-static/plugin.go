@@ -226,16 +226,22 @@ func (r *row) report(name, attempt string) {
 
 // offers is the tracked goroutine that offers each held name again at its time: it
 // waits on the clock for the earliest offer that is due, marks each due hold offered and
-// asks for the check, once for all of them. Each time the holds change it says which
-// names a report holds that were not offered since, if that changed.
+// asks for the check, once for all of them. It says which names a report holds that were
+// not offered since when it starts, each time that changes, and, empty, when the
+// activation ends, since what it says is whole at each call (launch 0.4), so neither a
+// restart nor an unload of the row leaves a report named that no longer holds.
 func (r *row) offers(ctx context.Context) error {
-	said := map[string]time.Time{}
+	var said map[string]time.Time // nil until the first call
+	say := func(held map[string]time.Time) {
+		if err := r.ask.Reported(held); err != nil && !errors.Is(err, kernel.ErrInactive) {
+			r.log.Warn("sidecars-static: the instances that a report holds were not said to the launcher", "error", err)
+		}
+		said = held
+	}
+	defer func() { say(map[string]time.Time{}) }()
 	for {
-		if held := r.reported(); !maps.EqualFunc(held, said, time.Time.Equal) {
-			if err := r.ask.Reported(held); err != nil && !errors.Is(err, kernel.ErrInactive) {
-				r.log.Warn("sidecars-static: the instances that a report holds were not said to the launcher", "error", err)
-			}
-			said = held
+		if held := r.reported(); said == nil || !maps.EqualFunc(held, said, time.Time.Equal) {
+			say(held)
 		}
 		var fire <-chan time.Time
 		var stop func() bool
