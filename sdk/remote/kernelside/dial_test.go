@@ -39,7 +39,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -796,60 +795,58 @@ func (c slowly) Read(b []byte) (int, error) {
 // deleted reads revoked within one Timings.Ping, and its connection closes once its Bye
 // is cut at Timings.Pong (ADR-041 decision 26).
 func TestRevokedWhileThePingWaits(t *testing.T) {
-	expectfail.Run(t, "the pin is read on the goroutine that waits to send the Ping", func(t testing.TB) {
-		ids := newIdentities(t)
-		sent := make(chan struct{})
-		p := &plugin{own: func(c net.Conn) net.Conn { return slowly{c} }, session: script(identify(), func(s session, o *remotev0.Open) error {
-			if _, err := activate(s, ok0); err != nil {
+	ids := newIdentities(t)
+	sent := make(chan struct{})
+	p := &plugin{own: func(c net.Conn) net.Conn { return slowly{c} }, session: script(identify(), func(s session, o *remotev0.Open) error {
+		if _, err := activate(s, ok0); err != nil {
+			return err
+		}
+		for n := range uint64(8) {
+			if err := s.Send(callback(o.Activation, n)); err != nil {
 				return err
 			}
-			for n := range uint64(8) {
-				if err := s.Send(callback(o.Activation, n)); err != nil {
-					return err
-				}
+		}
+		close(sent)
+		for { // the plugin reads on, and answers each Ping
+			f, err := s.Recv()
+			if err != nil {
+				return nil
 			}
-			close(sent)
-			for { // the plugin reads on, and answers each Ping
-				f, err := s.Recv()
-				if err != nil {
-					return nil
-				}
-				if f.GetPing() != nil {
-					s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
-				}
+			if f.GetPing() != nil {
+				s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
 			}
-		})}
-		addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
-		files := home(t, ids.kernel, &ids.instance)
-		ctx := timeout(t, 30*time.Second)
-		tm := Timings{Ping: 500 * time.Millisecond, Pong: 3 * time.Second}
-		c, err := Dial(ctx, addr, files, tm)
-		if err != nil {
-			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.Close() })
-		r := row(nil)
-		r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return make([]byte, 3<<20), nil }
-		if err := c.Handshake(ctx, r); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
-			t.Fatal(err)
-		}
-		next(t, sent)
-		time.Sleep(700 * time.Millisecond) // the Ping waits behind the Results
-		start := time.Now()
-		if err := os.Remove(files.Pin); err != nil {
-			t.Fatal(err)
-		}
-		for !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) && time.Since(start) < 15*time.Second {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if took, most := time.Since(start), tm.Ping+300*time.Millisecond; !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || took > most {
-			t.Fatalf("the session read %v %v after its pin was deleted, want revoked within one Timings.Ping of %v and a slack, by %v", c.Err(), took, tm.Ping, most)
-		}
-		if !ended(c, tm.Pong+time.Second) {
-			t.Errorf("the connection was open %v after the session read revoked, want closed once its Bye is cut at Timings.Pong of %v", tm.Pong+time.Second, tm.Pong)
-		}
-	})
+	})}
+	addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+	files := home(t, ids.kernel, &ids.instance)
+	ctx := timeout(t, 30*time.Second)
+	tm := Timings{Ping: 500 * time.Millisecond, Pong: 3 * time.Second}
+	c, err := Dial(ctx, addr, files, tm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	r := row(nil)
+	r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return make([]byte, 3<<20), nil }
+	if err := c.Handshake(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	next(t, sent)
+	time.Sleep(700 * time.Millisecond) // the Ping waits behind the Results
+	start := time.Now()
+	if err := os.Remove(files.Pin); err != nil {
+		t.Fatal(err)
+	}
+	for !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) && time.Since(start) < 15*time.Second {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if took, most := time.Since(start), tm.Ping+300*time.Millisecond; !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || took > most {
+		t.Fatalf("the session read %v %v after its pin was deleted, want revoked within one Timings.Ping of %v and a slack, by %v", c.Err(), took, tm.Ping, most)
+	}
+	if !ended(c, tm.Pong+time.Second) {
+		t.Errorf("the connection was open %v after the session read revoked, want closed once its Bye is cut at Timings.Pong of %v", tm.Pong+time.Second, tm.Pong)
+	}
 }

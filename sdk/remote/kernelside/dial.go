@@ -68,7 +68,11 @@ type Files struct {
 //     the kernel side logs with the rule and the fingerprint that it saw, "... refused the
 //     kernel's certificate <fingerprint>" or "... did not complete the TLS handshake", as a
 //     listener in plaintext, one of TLS 1.2 alone and one that asks for no certificate
-//     do not;
+//     do not. A certificate of the peer that the x509 parser of Go refuses, as one with a
+//     negative serial number, is one that did not complete the TLS handshake: crypto/tls
+//     parses the chain before it calls the comparison, and gives no hook before that, so
+//     no fingerprint is compared or logged, and the error returned, which the proxy logs,
+//     holds the text of the parser;
 //   - an endpoint that cannot be reached is UNAVAILABLE, and a dial that passes the
 //     handshake bound an error that matches context.DeadlineExceeded, an instance that did
 //     not answer, which is no refusal (row 3 of that decision; decision 18); an end of ctx

@@ -222,7 +222,9 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 	returned = true
 	if err == nil {
 		// A pin that went while the handshake ran, after the read of the dial, ends the
-		// session here, as a liveness check would, before any stream opens (decision 26).
+		// session here, as a liveness check would: the session stream has opened and the
+		// verdict has run, and the Bye with revoked comes before any Activate, so no config
+		// of the row reaches the instance (decision 26; ADR-063 decision 23).
 		if st, gone := c.revoked(); gone {
 			err, bye = st.Err(), &st
 		}
