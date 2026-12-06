@@ -73,8 +73,7 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 // 61; answers G2-Q1, G2-Q6, G2-Q14, G2-QD and G2-QE).
 func TestSession(t *testing.T) {
 	marks := expectfail.Set{
-		"an Activated with DEADLINE_EXCEEDED names its code": "an Activated with DEADLINE_EXCEEDED reads as a missed bound",
-		"the kernel's Hello carries the release":             "the factories of plugins/remote set no release",
+		"the kernel's Hello carries the release": "the factories of plugins/remote set no release",
 	}
 	for _, tc := range []struct {
 		name string

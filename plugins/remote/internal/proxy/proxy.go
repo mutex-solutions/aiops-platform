@@ -335,11 +335,12 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		return s, lost, err
 	case fails(err):
 		return s, refused, r.fail("activate", s, err, r.said(s, err))
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) && !time.Now().Before(by):
 		return s, refused, r.fail("activate", s, err, "the instance of "+r.m.ID+" sent no Activated by the bound of its activation")
 	}
-	// An Activated with an error fails the proxy, which says its code alone; the kernel
-	// side reads UNKNOWN and INTERNAL as a text (decision 9).
+	// An Activated with an error fails the proxy, which says its code alone, DEADLINE_EXCEEDED
+	// of the plugin's own before the bound among them; the kernel side reads UNKNOWN and
+	// INTERNAL as a text (decision 9).
 	code := "Unknown or Internal"
 	if e, ok := errors.AsType[*remote.Error](err); ok {
 		code = e.Code.String()
