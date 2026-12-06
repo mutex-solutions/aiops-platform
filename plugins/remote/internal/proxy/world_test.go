@@ -197,6 +197,13 @@ func newWorld(t testing.TB, opts ...kerneltest.Option) *world { return build(t, 
 // lines is nil.
 func build(t testing.TB, lines *lines, opts []kerneltest.Option) *world {
 	t.Helper()
+	return buildWith(t, lines, kernel.Plugin{}, opts)
+}
+
+// buildWith makes the world of build with the dispatcher of echoers that echo provides,
+// or the recording one where echo has no Apply, whose registry w.echo then holds.
+func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest.Option) *world {
+	t.Helper()
 	w := &world{t: t, gate: &gate{}, logs: &logs{}, home: t.TempDir(), timings: short,
 		kernel:   newPair(t, "aiops://kernel", x509.ExtKeyUsageClientAuth),
 		instance: newPair(t, "aiops://plugin/"+id, x509.ExtKeyUsageServerAuth)}
@@ -213,9 +220,10 @@ func build(t testing.TB, lines *lines, opts []kerneltest.Option) *world {
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": w.home}
 	l.HandshakeFn = func([]byte) (launch.HandshakeEntry, error) { return w.gate, nil }
-	echo, ep := echoersfake.New()
-	w.echo = echo
-	kerneltest.Mount(w.root, sp, lp, ep)
+	if echo.Apply == nil {
+		w.echo, echo = echoersfake.New()
+	}
+	kerneltest.Mount(w.root, sp, lp, echo)
 	key, err := x509.MarshalECPrivateKey(w.kernel.key)
 	if err != nil {
 		t.Fatal(err)
@@ -424,7 +432,7 @@ func (w *world) serve(in *instance, own *pair, attempt string) *instance {
 
 // lines is a provider of sidecars that a test moves: its availability check admits while
 // ready holds, and Endpoint answers ErrNotReady until a lookup that ready takes, or else
-// line, with no recheck of its own.
+// line, with no recheck of its own. held, unless it is nil, runs after each report.
 type lines struct {
 	mu      sync.Mutex
 	admit   bool
@@ -432,6 +440,7 @@ type lines struct {
 	line    sidecars.Endpoint
 	lookups int
 	reports int
+	held    func()
 }
 
 func (l *lines) set(admit bool) {
@@ -469,8 +478,12 @@ func (l *lines) Endpoint(string) (sidecars.Endpoint, error) {
 
 func (l *lines) Report(string, string) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.reports++
+	held := l.held
+	l.mu.Unlock()
+	if held != nil {
+		held()
+	}
 }
 
 func (in *instance) Hello(ctx context.Context, h *handshake.Hello) (*handshake.Hello, error) {

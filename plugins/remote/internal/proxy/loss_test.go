@@ -4,6 +4,7 @@ package proxy_test
 
 import (
 	"context"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,12 +18,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -39,6 +42,10 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
+	marks := expectfail.Set{
+		"a Register after Activated of a name that the earlier activation held": "the unwind of an entry that a new activation did not take over is not awaited, so its name still holds the dispatcher",
+		"a line back after the last lookup is reported":                         "after ErrNotReady at its last lookup the proxy waits on the kernel alone, which the check that admits never ends",
+	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -311,7 +318,7 @@ func TestLoss(t *testing.T) {
 			}
 		}},
 		// A reconnect whose Activated never comes fails the proxy at the bound of its
-		// activation, the end of the budget.
+		// activation, the end of the budget, and not before it.
 		{"a reconnect with no Activated fails at its bound", func(t testing.TB) {
 			w := newWorld(t)
 			var lost atomic.Int64
@@ -326,8 +333,9 @@ func TestLoss(t *testing.T) {
 			}}, &w.instance, "a1")
 			f := w.mount(nil)
 			said := w.failed(f)
-			if d := time.Since(time.Unix(0, lost.Load())); said != "the instance of acme/echo sent no Activated by the bound of its activation" || d > short.Budget+time.Second {
-				t.Errorf("the reason %q after %v from the loss, want no Activated within the budget of %v", said, d, short.Budget)
+			if d := time.Since(time.Unix(0, lost.Load())); said != "the instance of acme/echo sent no Activated by the bound of its activation" ||
+				d < short.Budget-300*time.Millisecond || d > short.Budget+time.Second {
+				t.Errorf("the reason %q after %v from the loss, want no Activated at the end of the budget of %v", said, d, short.Budget)
 			}
 		}},
 		// A Hello that the instance's transport refuses with RESOURCE_EXHAUSTED and no reason
@@ -433,7 +441,164 @@ func TestLoss(t *testing.T) {
 			}
 			w.want(f, kernel.Active)
 		}},
+		// The count of flapping holds the losses within LossWindow alone: seven losses that
+		// were not held, then a held session that outlasts the window, then losses again,
+		// fail the proxy at the eighth loss within one window, the sixteenth session, and
+		// not before (ADR-041 decision 18).
+		{"the losses of flapping leave the window", func(t testing.TB) {
+			w := newWorld(t)
+			w.timings.LossWindow = 2 * time.Second
+			in := w.serve(&instance{play: func(n int, p *peer) error {
+				p.activate(nil)
+				if n == 8 {
+					time.Sleep(2500 * time.Millisecond) // held, and past the window
+				}
+				return nil
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			for end := time.Now().Add(15 * time.Second); w.state(f) != kernel.Failed && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			}
+			if said, _, _ := strings.Cut(w.snapshot(f).Error, "\n"); said != "the instance of acme/echo lost 8 sessions within 2s, none of them held: flapping" || in.opened.Load() != 16 {
+				t.Errorf("the reason %q after %d sessions, want flapping after 16: 7 losses, a held session past the window and 8 losses", said, in.opened.Load())
+			}
+		}},
+		// A Register that comes after Activated, for a name that the earlier activation held
+		// and the new one did not register again before Activated, is registered: it waits
+		// for the unwind of the old entry, which holds the name in the dispatcher until its
+		// child fiber is disposed (ADR-041 decisions 9 and 18). The dispatcher of the case
+		// holds a name until the case lets its unregistration end, 100 ms after it starts.
+		{"a Register after Activated of a name that the earlier activation held", func(t testing.TB) {
+			d := &slow{names: map[string]bool{}, release: make(chan struct{}), leaving: make(chan string, 8)}
+			var once sync.Once
+			let := func() { once.Do(func() { close(d.release) }) }
+			w := buildWith(t, nil, d.plugin(), nil)
+			t.Cleanup(let)
+			lose, got := make(chan struct{}), make(chan *remotev0.Status, 1)
+			w.serve(&instance{play: func(n int, p *peer) error {
+				if n == 1 {
+					p.activate(nil, func() bool { p.register("echoers@0.2", "a", 1); return true })
+					<-lose
+					return nil
+				}
+				p.activate(nil)
+				if next(t, d.leaving) != "a" {
+					t.Error("the unwind of another name started")
+				}
+				time.AfterFunc(100*time.Millisecond, let)
+				got <- p.register("echoers@0.2", "a", 1)
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			until(t, "the dispatcher holds a", func() bool { return d.holds("a") })
+			close(lose)
+			if st := next(t, got); reason(st) != "0/" {
+				t.Errorf("the Register after Activated got %s %q, want OK", reason(st), st.GetMessage())
+			}
+			if w.want(f, kernel.Active); !d.holds("a") {
+				t.Error("after the Register the dispatcher holds no a")
+			}
+		}},
+		// A lookup that answers ErrNotReady at the end of the handshake wait at load, or of
+		// the budget on a reconnect, while the check of the provider still admits the proxy,
+		// as when the line came back between that lookup and the check, leaves the row
+		// neither LOADING nor ACTIVE with no session: the proxy looks the endpoint up again
+		// and reports the line that came back, as decision 18 reports an instance that did
+		// not answer, so the provider holds it, its check refuses the proxy, the row is
+		// PENDING and the next offer brings it back (ADR-041 decision 18, decided under the
+		// owner's delegation of 2026-12-05).
+		{"a line back after the last lookup is reported", func(t testing.TB) {
+			for _, reconnect := range []bool{false, true} {
+				var back atomic.Bool
+				l := &lines{admit: true, ready: func(n int) bool { return reconnect && n == 1 || back.Load() }}
+				w := build(t, l, nil)
+				// The provider holds a reported instance and asks for the check, which refuses.
+				l.held = func() { l.set(false); _ = w.root.Notify(context.Background(), sidecars.Key) }
+				lose := make(chan struct{})
+				in := w.serve(&instance{play: func(n int, p *peer) error {
+					p.activate(nil)
+					if reconnect && n == 1 {
+						<-lose
+						return nil
+					}
+					return p.hold()
+				}}, &w.instance, "a1")
+				l.mu.Lock()
+				l.line = sidecars.Endpoint{Address: in.addr, Attempt: "a1"}
+				l.mu.Unlock()
+				f := w.mount(nil)
+				over := short.Handshake // the wait at load, from the mount
+				if reconnect {
+					w.want(f, kernel.Active)
+					close(lose)
+					over = short.Budget // the budget, from the loss
+				}
+				time.Sleep(over + 400*time.Millisecond)
+				if _, reports := l.count(); reports != 0 {
+					t.Fatalf("on a reconnect %v: %d reports while the lookups answered ErrNotReady, want none", reconnect, reports)
+				}
+				back.Store(true)
+				until(t, "a report of the line that came back", func() bool { _, reports := l.count(); return reports == 1 })
+				w.want(f, kernel.Pending)
+				l.set(true) // the next offer
+				if err := w.root.Notify(context.Background(), sidecars.Key); err != nil {
+					t.Fatal(err)
+				}
+				w.want(f, kernel.Active)
+				if !w.never(f, kernel.Failed) {
+					t.Errorf("on a reconnect %v: the states %v, want never FAILED", reconnect, w.states(f))
+				}
+			}
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
+}
+
+// slow is a dispatcher of echoers that holds each name until a case lets its
+// unregistration end, and says on leaving when one starts.
+type slow struct {
+	mu      sync.Mutex
+	names   map[string]bool
+	release chan struct{}
+	leaving chan string
+}
+
+func (d *slow) plugin() kernel.Plugin {
+	return kernel.Define(kernel.Plugin{ID: "test/slow-echoers", Provides: []kernel.AnyKey{echoers.Key}, Apply: func(c *kernel.Context, _ any) error {
+		return echoers.Key.Provide(c, d)
+	}})
+}
+
+func (d *slow) Register(c *kernel.Context, name string, _ echoers.Echoer) error {
+	return c.Effect(echoers.Label(name), func() (kernel.Disposer, error) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.names[name] {
+			return nil, echoers.ErrName
+		}
+		d.names[name] = true
+		return func(context.Context) error {
+			d.leaving <- name
+			<-d.release
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			delete(d.names, name)
+			return nil
+		}, nil
+	})
+}
+
+func (d *slow) Echo(context.Context, string, string) (string, error) { return "", echoers.ErrUnknown }
+
+func (d *slow) Inventory() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Sorted(maps.Keys(d.names))
+}
+
+func (d *slow) holds(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.names[name]
 }

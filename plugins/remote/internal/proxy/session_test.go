@@ -77,6 +77,20 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 		Definition: definition, Kind: &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: hook, Stage: stage}}}}})
 }
 
+// The epochs of the activations of a plugin id go from 1 in the process, up by one at
+// each, whatever the activations of other ids (ADR-041 decision 12). The cases of the
+// package activate acme/echo in an order that make check does not fix, so this one reads
+// the epochs of an id that no case activates, new at each run of the test.
+func TestTheEpochsOfAnIDGoFromOne(t *testing.T) {
+	id := fmt.Sprintf("test/epochs-%d", time.Now().UnixNano())
+	proxy.NextID("acme/echo")
+	for _, want := range []uint64{1, 2, 3} {
+		if got := proxy.NextID(id); got.Epoch != want || got.Replica != proxy.NextID("acme/echo").Replica {
+			t.Errorf("the activation of %s has the epoch %d and the replica %x, want %d and the replica of the process", id, got.Epoch, got.Replica, want)
+		}
+	}
+}
+
 // The session of a proxy row against a running instance: Endpoint, the TLS dial,
 // the handshake with the kept manifest and the gate's entry, Activate with the committed
 // config, the registrations, the refusals of the gate, the reasons of a failure, the
