@@ -22,6 +22,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -47,6 +48,7 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 // 6 to 9, 12 to 17, 19, 21, 28 and 59; rows 3 to 5 of ADR-061 decision 52 and its decision
 // 61; answers G2-Q1, G2-Q6, G2-Q14, G2-QD and G2-QE).
 func TestSession(t *testing.T) {
+	marks := expectfail.Set{"a minor that the gate admits reaches the adapter of its major": "the proxy finds the kernel half of a registration by its exact definition version"}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -144,6 +146,24 @@ func TestSession(t *testing.T) {
 			if w.state(f) != kernel.Active {
 				t.Errorf("the proxy is %s, want ACTIVE", w.state(f))
 			}
+		}},
+		// A Register of another minor of a served major, which the gate admits as it reads
+		// compatibleFrom, reaches the kernel half of the adapter of that major: the table
+		// holds one adapter per major (answer G2-Q14).
+		{"a minor that the gate admits reaches the adapter of its major", func(t testing.TB) {
+			w := newWorld(t)
+			got := make(chan *remotev0.Status, 1)
+			w.serve(&instance{play: func(_ int, p *peer) error {
+				p.activate(nil)
+				got <- p.register("echoers@0.1", "a", 1)
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			if st := next(t, got); reason(st) != "0/" {
+				t.Errorf("a Register of echoers@0.1 got %s, want OK", reason(st))
+			}
+			until(t, "the dispatcher holds a", func() bool { return slices.Equal(w.echo.Inventory(), []string{"a"}) })
 		}},
 		// The epoch of the activation id goes on from the last one across a retry, which
 		// builds the activation again, and a remount, which builds the value again, so a
@@ -439,6 +459,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }

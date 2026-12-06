@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The handshake entry of the gate (ADR-063 decisions 15, 16 and 57; ADR-041 decisions 7,
@@ -146,6 +148,48 @@ func TestHandshakeRegistersAndCallbacks(t *testing.T) {
 			t.Errorf("a callback of %s: %v, want check %d with %q", c.definition, err, c.check, c.want)
 		}
 	}
+}
+
+// A served major whose definition.yaml carries compatibleFrom admits at major 0 a minor
+// from compatibleFrom up to the served one, at the handshake as at check 2: the gate, the
+// attestation and a remote registration need the exact minor unless definition.yaml
+// carries compatibleFrom (07-c4-plugin-sdk.md:552, the minor rule of section 4.1, which
+// 07-c4-plugin-sdk.md:1129 and ADR-041 decision 13 point to). A minor below it or above the
+// served one is denied by check 3.
+func TestHandshakeReadsCompatibleFrom(t *testing.T) {
+	expectfail.Run(t, "the handshake entry judges a minor at major 0 with no compatibleFrom", func(t testing.TB) {
+		d := newTestDist()
+		d.definitions = `{toy: [{version: "0.3", compatibleFrom: "0.2", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}}}],
+  probe: [{version: "0.4", compatibleFrom: "0.2", suite: 0, remote: callback, classes: {probe: {provider: open, consumer: open}}}]}`
+		dist, err := ReadDistribution("distribution.yaml", d.text())
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := remoteText("acme/echo", "registers: [{key: toy.store, major: 0}]", "uses: [{key: probe, major: 0, as: need}]",
+			`requires: {remoteProtocol: [0], definitions: {probe: ["0.2"], toy: ["0.2"]}}`)
+		h, err := NewHandshake(dist, []byte(kept))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Verdict([]uint32{0}, []uint32{0}, digestOf([]byte(kept)), []string{"probe@0.3", "toy@0.2"}); err != nil {
+			t.Errorf("Identify.definitions of minors from compatibleFrom: %v", err)
+		}
+		for _, def := range []string{"toy@0.2", "toy@0.3"} {
+			if err := h.Register(def, "", ""); err != nil {
+				t.Errorf("a registration of %s: %v", def, err)
+			}
+		}
+		for _, def := range []string{"probe@0.2", "probe@0.4"} {
+			if err := h.Callback(def); err != nil {
+				t.Errorf("a callback of %s: %v", def, err)
+			}
+		}
+		for _, def := range []string{"toy@0.1", "toy@0.4"} {
+			if err := h.Register(def, "", ""); !denies(err, CheckRemoteProto, "toy at "+strings.TrimPrefix(def, "toy@")) {
+				t.Errorf("a registration of %s: %v, want check 3", def, err)
+			}
+		}
+	})
 }
 
 // The plugin id of Identify is checked on the grammar of the manifest reader (ADR-041
