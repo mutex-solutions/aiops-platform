@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -38,11 +40,13 @@ func (answering) Listen(*kernel.Context, *kernel.Event[string], string, def.List
 	return nil
 }
 
-// Each hand-written half of probe refuses, before it sends, a string field of its own
-// that is not valid UTF-8, with the error of remote.ValidUTF8, which names the field, as
-// the halves that the adapter generator writes do: the kernel half of a listener makes
-// no call, the kernel side of a callback encodes no reply, and the plugin half of Echo
-// sends no Callback (ADR-041 decision 10, its notes of 2026-12-02 and 2026-12-03).
+// Each of the four hand-written halves of probe refuses, before it sends, a string field
+// of its own that is not valid UTF-8, with the error of remote.ValidUTF8, which names the
+// field, as the halves that the adapter generator writes do: the kernel half of a
+// listener makes no call, the kernel side of a callback encodes no reply, the plugin half
+// of Echo sends no Callback, and the plugin half of a listener sends no reply, so the
+// error of the contribution crosses with UNKNOWN (ADR-041 decision 10, its notes of
+// 2026-12-02 and 2026-12-03).
 func TestTheHalvesRefuseAStringThatIsNotUTF8(t *testing.T) {
 	named := func(t testing.TB, err error, field string) {
 		t.Helper()
@@ -76,6 +80,14 @@ func TestTheHalvesRefuseAStringThatIsNotUTF8(t *testing.T) {
 			named(t, err, "EchoRequest.msg")
 			if s.callbacks != 0 {
 				t.Errorf("%d Callbacks, want none", s.callbacks)
+			}
+		}},
+		{"the plugin half of a listener", func(t testing.TB) {
+			var answers def.Listener = func(context.Context, string) (string, error) { return invalid, nil }
+			reply, err := server{target: func(context.Context, string) (any, error) { return answers, nil }}.Echo(t.Context(), &EchoRequest{Msg: "x"})
+			named(t, err, "EchoReply.result")
+			if reply != nil || status.Code(err) != codes.Unknown {
+				t.Errorf("the reply %v with the code %s, want none and UNKNOWN", reply, status.Code(err))
 			}
 		}},
 	} {
