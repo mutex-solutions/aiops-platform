@@ -231,6 +231,13 @@ func (r *row) apply(c *kernel.Context) error {
 			last = s
 		case notReady:
 			last = nil
+		case lost:
+			// A session lost before Activated was ACTIVE on the wire: it is a loss, and the
+			// dial after it has a handshake wait of its own (ADR-041 decisions 9 and 18).
+			if err := r.lost(s, err); err != nil {
+				return err
+			}
+			last, until = nil, time.Now().Add(r.t.Handshake)
 		}
 		// A refused dial, and a lookup that finds no line, are tried again inside the
 		// handshake wait (ADR-041 decision 18; answer G2-QD).
@@ -251,7 +258,8 @@ type outcome int
 const (
 	activated  outcome = iota // Activated came with no error: the activation is ACTIVE
 	notReady                  // Endpoint answered ErrNotReady, or its provider has gone: no dial
-	unanswered                // the dial or the handshake got no answer, or the session was lost before Activated
+	unanswered                // the dial or the handshake got no answer
+	lost                      // the session ended after Activate with no Activated: a loss
 	refused                   // a refusal that fails the proxy (ADR-041 decision 18)
 	unloading                 // the activation of the proxy ended
 )
@@ -319,7 +327,7 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	case std.Err() != nil:
 		return s, unloading, nil
 	case errors.Is(err, kernelside.ErrLost):
-		return s, unanswered, err
+		return s, lost, err
 	case fails(err):
 		return s, refused, r.fail("activate", s, err, r.said(s, err))
 	case errors.Is(err, context.DeadlineExceeded):
@@ -648,9 +656,10 @@ func (r *row) step(std context.Context, s *session, do func() error) error {
 	return do()
 }
 
-// lost counts the loss of s: a held session sets the wait before a dial back to zero, and
-// the eighth loss within LossWindow of sessions that were not held fails the proxy as
-// flapping (ADR-041 decision 18).
+// lost counts the loss of s, a session that ended with no Deactivate after its Activate,
+// with or without its Activated: a held session sets the wait before a dial back to zero,
+// and the eighth loss within LossWindow of sessions that were not held fails the proxy as
+// flapping (ADR-041 decisions 18 and 37).
 func (r *row) lost(s *session, why error) error {
 	now := time.Now()
 	if now.Sub(s.since) >= r.t.Held {
@@ -669,7 +678,8 @@ func (r *row) lost(s *session, why error) error {
 // reconnect dials again until an activation is ACTIVE, or the budget is exhausted, and
 // then reports the instance and waits for the kernel to unload the proxy (ADR-041
 // decision 18). A lookup that answers ErrNotReady counts as a dial that got no answer,
-// and no report names it (answer G2-Q1).
+// and no report names it (answer G2-Q1). A session lost before Activated is a loss, and
+// the budget runs again from it, since it was ACTIVE on the wire.
 func (r *row) reconnect(std context.Context) error {
 	end := time.Now().Add(r.t.Budget)
 	var last *session
@@ -688,6 +698,11 @@ func (r *row) reconnect(std context.Context) error {
 			last = s
 		case notReady:
 			last = nil
+		case lost:
+			if err := r.lost(s, err); err != nil {
+				return err
+			}
+			last, end = nil, time.Now().Add(r.t.Budget)
 		}
 	}
 	r.report(std, last, "reconnect")

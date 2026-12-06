@@ -23,7 +23,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -40,9 +39,6 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
-	marks := expectfail.Set{
-		"a peer that closes after Activate fails as flapping": "a session lost before Activated reads as an instance that did not answer",
-	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -437,6 +433,6 @@ func TestLoss(t *testing.T) {
 			w.want(f, kernel.Active)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
