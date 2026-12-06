@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,13 +19,36 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	aiopsremote "github.com/mutex-solutions/aiops-platform/plugins/remote"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
+
+// kept is the plugin.yaml of acme/echo that install kept, as the factories of
+// plugins/remote take it.
+const kept = `manifestVersion: "1.0"
+id: acme/echo
+version: 1.2.3
+title: Echo
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [remote]
+uses: []
+provides: []
+registers:
+  - {key: echoers, major: 0}
+hooks: []
+configSchema: {type: object, properties: {greeting: {type: string}}}
+durable: []
+requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}
+`
 
 // idOf is an activation id as the metadata and a log write it.
 func idOf(a *remotev0.ActivationId) string {
@@ -48,6 +72,11 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 // 6 to 9, 12 to 17, 19, 21, 28 and 59; rows 3 to 5 of ADR-061 decision 52 and its decision
 // 61; answers G2-Q1, G2-Q6, G2-Q14, G2-QD and G2-QE).
 func TestSession(t *testing.T) {
+	marks := expectfail.Set{
+		"the handshake at load has the whole of its wait":    "the dial and the handshake at load end at four fifths of the handshake wait",
+		"an Activated with DEADLINE_EXCEEDED names its code": "an Activated with DEADLINE_EXCEEDED reads as a missed bound",
+		"the kernel's Hello carries the release":             "the factories of plugins/remote set no release",
+	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -332,6 +361,57 @@ func TestSession(t *testing.T) {
 				t.Errorf("no Activated: the reason %q", said)
 			}
 		}},
+		// An Activated that carries DEADLINE_EXCEEDED, the plugin's own code, is an Activated
+		// with an error, whose code the reason names, and no missed bound (ADR-041 decision 9).
+		{"an Activated with DEADLINE_EXCEEDED names its code", func(t testing.TB) {
+			w := newWorld(t)
+			w.serve(&instance{play: func(_ int, p *peer) error {
+				p.activate(&remotev0.Status{Code: uint32(codes.DeadlineExceeded), Message: "the plugin's own wait"})
+				return p.hold()
+			}}, &w.instance, "a1")
+			if said := w.failed(w.mount(nil)); said != "the Activated of acme/echo carried an error of the code DeadlineExceeded" {
+				t.Errorf("an Activated with DEADLINE_EXCEEDED: the reason %q", said)
+			}
+		}},
+		// At load the dial and the handshake have the whole of the handshake wait, 2 s with
+		// the Timings of a release, under a load deadline of 10 s, whose four fifths are
+		// longer (ADR-041 decision 16): an instance whose Hello takes 1.7 s is ACTIVE after
+		// one Hello, and nothing is reported.
+		{"the handshake at load has the whole of its wait", func(t testing.TB) {
+			w := newWorld(t, kerneltest.WithDeadlines(10*time.Second, 10*time.Second, 10*time.Second))
+			w.timings = kernelside.Timings{}
+			in := w.serve(&instance{hello: func(ctx context.Context, _ int) error {
+				select {
+				case <-time.After(1700 * time.Millisecond):
+				case <-ctx.Done():
+				}
+				return nil
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			if in.hellos.Load() != 1 || len(w.side.Reports()) != 0 {
+				t.Errorf("%d Hello calls and the reports %v, want 1 and none", in.hellos.Load(), w.side.Reports())
+			}
+		}},
+		// The kernel's Hello carries the release of the kernel in its diagnostics, the version
+		// of the module of the release that the build information of the binary records, from
+		// the value of each factory of plugins/remote (ADR-041 decision 2, and answer 1 of its
+		// addition of 2026-11-30 under decision 35).
+		{"the kernel's Hello carries the release", func(t testing.TB) {
+			bi, _ := debug.ReadBuildInfo()
+			for name, factory := range map[string]func([]byte) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
+				w := newWorld(t)
+				in := w.serve(&instance{}, &w.instance, "a1")
+				v, err := factory([]byte(kept))
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.want(w.root.Plugin(v, nil), kernel.Active)
+				if got := in.heard.Load().GetDiagnostics()["release"]; got == "" || got != bi.Main.Version {
+					t.Errorf("%s: the kernel's Hello carries the release %q, want %q", name, got, bi.Main.Version)
+				}
+			}
+		}},
 		// A commit hands the committed config to the proxy, which forwards it whole as
 		// UpdateConfig; a ConfigUpdated with no error keeps the session, and one with an
 		// error ends it with Bye (ADR-041 decisions 16 and 59; ADR-034 decision 21).
@@ -501,6 +581,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }

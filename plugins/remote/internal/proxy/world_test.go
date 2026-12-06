@@ -361,7 +361,8 @@ type instance struct {
 	hello    func(ctx context.Context, n int) error
 	play     func(n int, p *peer) error
 	identify func(*remotev0.Identify)
-	echo     func(ctx context.Context) // unless nil, each call of Echo runs it before it answers
+	echo     func(ctx context.Context)       // unless nil, each call of Echo runs it before it answers
+	heard    atomic.Pointer[handshake.Hello] // the last Hello of the kernel
 	opens    chan *remotev0.Open
 	echoes   chan echoCall
 	srv      *grpc.Server
@@ -471,7 +472,8 @@ func (l *lines) Report(string, string) {
 	l.reports++
 }
 
-func (in *instance) Hello(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
+func (in *instance) Hello(ctx context.Context, h *handshake.Hello) (*handshake.Hello, error) {
+	in.heard.Store(h)
 	n := int(in.hellos.Add(1))
 	if in.hello != nil {
 		if err := in.hello(ctx, n); err != nil {
