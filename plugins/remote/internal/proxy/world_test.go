@@ -176,17 +176,18 @@ func (l *logs) String() string {
 }
 
 type world struct {
-	t        testing.TB
-	root     *kernel.Root
-	side     *sidecarsfake.Sidecars
-	echo     *echoersfake.Registry
-	gate     *gate
-	logs     *logs
-	home     string
-	kernel   pair
-	instance pair
-	timings  kernelside.Timings
-	dialed   func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
+	t         testing.TB
+	root      *kernel.Root
+	side      *sidecarsfake.Sidecars
+	echo      *echoersfake.Registry
+	gate      *gate
+	logs      *logs
+	home      string
+	kernel    pair
+	instance  pair
+	timings   kernelside.Timings
+	callbacks []proxy.Callback                              // the definitions marked callback that the value may serve
+	dialed    func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
 }
 
 // newWorld makes the world, whose kernel takes opts, with the line of acme/echo unset.
@@ -249,7 +250,7 @@ func (w *world) value() kernel.Plugin {
 	w.t.Helper()
 	tm := w.timings
 	v, err := proxy.New(aiopsremote.Plugin, []byte("the kept plugin.yaml"), manifest(), plugin.ContributionSet{Registries: []kernel.AnyKey{echoers.Key}},
-		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm,
+		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, Callbacks: w.callbacks,
 			Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 				c, err := kernelside.Dial(ctx, endpoint, files, tm)
 				if err == nil && w.dialed != nil {

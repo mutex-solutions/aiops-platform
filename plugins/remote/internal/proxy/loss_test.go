@@ -368,9 +368,10 @@ func TestLoss(t *testing.T) {
 				t.Errorf("the reason %q after %d connections and the reports %v, want revoked, no connection and no report", said, in.accepted.Load(), w.side.Reports())
 			}
 		}},
-		// A pin that is deleted, or replaced, ends the session at the next liveness check with
-		// Bye with revoked, and the proxy fails (ADR-041 decision 26).
-		{"a revoked pin fails the proxy within one Ping", func(t testing.TB) {
+		// A pin that is deleted, or replaced, ends the session at a liveness check with Bye
+		// with revoked, and the proxy fails (ADR-041 decision 26). The bound of one liveness
+		// interval is the kernel side's, which TestRevokedAtTheLivenessCheck holds.
+		{"a revoked pin fails the proxy with revoked", func(t testing.TB) {
 			for _, revoke := range []func(w *world){
 				func(w *world) { os.Remove(filepath.Join(w.home, "remote/pins", id, "cert.pem")) },
 				func(w *world) {

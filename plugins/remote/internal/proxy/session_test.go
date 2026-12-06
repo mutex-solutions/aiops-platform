@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	aiopsremote "github.com/mutex-solutions/aiops-platform/plugins/remote"
+	"github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -54,9 +56,20 @@ func idOf(a *remotev0.ActivationId) string {
 	return hex.EncodeToString(a.GetReplica()) + "/" + strconv.FormatUint(a.GetEpoch(), 10)
 }
 
-func callback(p *peer, definition string) *remotev0.Status {
+func callback(p *peer, definition, method string) *remotev0.Status {
 	return p.result(&remotev0.PluginFrame{Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Activation: p.open.Activation,
-		Definition: definition, Method: "Echo", TimeoutMs: 2000}}})
+		Definition: definition, Method: method, TimeoutMs: 2000}}})
+}
+
+// echoing is a value of a key of a definition marked callback with the wire form of its
+// callbacks: the callback Echo answers its payload, and it has no other.
+type echoing struct{}
+
+func (echoing) ServeCallback(_ context.Context, method string, payload, _ []byte) ([]byte, error) {
+	if method != "Echo" {
+		return nil, fmt.Errorf("no callback %q: %w", method, errors.ErrUnsupported)
+	}
+	return payload, nil
 }
 
 func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.Status {
@@ -154,7 +167,7 @@ func TestSession(t *testing.T) {
 			w.serve(&instance{play: func(_ int, p *peer) error {
 				p.activate(nil)
 				got <- []string{reason(p.register("stampers@0.2", "s", 1)), reason(p.register("echoers@0.1", "e", 2)),
-					reason(callback(p, "probe@0.1")), reason(callback(p, "probe@0.2")), reason(callback(p, "probe@0.3")),
+					reason(callback(p, "probe@0.1", "Echo")), reason(callback(p, "probe@0.2", "Echo")), reason(callback(p, "probe@0.3", "Echo")),
 					reason(listener(p, "probe@0.3", "probe/seen", "early", 3)), reason(p.register("echoers@0.2", "ok", 4)),
 					reason(listener(p, "probe@0.1", "probe/seen", "early", 5))}
 				return p.hold()
@@ -167,6 +180,24 @@ func TestSession(t *testing.T) {
 			}
 			if w.state(f) != kernel.Active {
 				t.Errorf("the proxy is %s, want ACTIVE", w.state(f))
+			}
+		}},
+		// A Callback that the gate admits is served through the wire form of the value of
+		// the key of its definition, and one of a method that the value does not have is
+		// answered unknown, with the session kept (ADR-041 decisions 13 and 37; answer G2-Q7).
+		{"a callback of a method that the value lacks is answered unknown", func(t testing.TB) {
+			w := newWorld(t)
+			w.callbacks = []proxy.Callback{{Definition: "probe", Of: func(*kernel.Context) any { return echoing{} }}}
+			got := make(chan []string, 1)
+			w.serve(&instance{play: func(_ int, p *peer) error {
+				p.activate(nil)
+				got <- []string{reason(callback(p, "probe@0.1", "Nope")), reason(callback(p, "probe@0.1", "Echo"))}
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			if g := next(t, got); !slices.Equal(g, []string{"12/unknown", "0/"}) || w.state(f) != kernel.Active {
+				t.Errorf("the Results %v and the proxy %s, want 12/unknown, then 0/, and ACTIVE", g, w.state(f))
 			}
 		}},
 		// A Register of another minor of a served major, which the gate admits as it reads
