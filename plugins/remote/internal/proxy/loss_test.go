@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -36,11 +37,15 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // The life of a proxy row after its first session, and of a load that gets no answer: a
 // lost session that comes back inside the reconnect budget, one that does not and its
 // report, a dial at load that gets no answer, a denial and its retry, flapping, a missing
-// Pong, a reconnect with no Activated, a reconnect that gets no session, a revoked pin,
-// ErrNotReady on a reconnect and the config of the next activation (ADR-041 decisions 9,
-// 16, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and G2-QE).
+// Pong, a reconnect with no Activated, a reconnect that gets no session, an unload while
+// an UpdateConfig waits, a revoked pin, ErrNotReady on a reconnect and the config of the
+// next activation (ADR-041 decisions 9, 16, 17, 18, 26 and 59; ADR-063 decisions 63 and
+// 66; answers G2-Q1 and G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
+	marks := expectfail.Set{
+		"an unload while an UpdateConfig waits is no loss": "the tracked work reads the session that the unload closed as lost about one time in two",
+	}
 	for _, tc := range []struct {
 		name string
 		run  func(t testing.TB)
@@ -345,9 +350,11 @@ func TestLoss(t *testing.T) {
 		}},
 		// A Hello that the instance's transport refuses with RESOURCE_EXHAUSTED and no reason
 		// is a dial that got no session: the proxy dials again and counts no loss (ADR-041
-		// decisions 61 and 65).
+		// decisions 61 and 65). Flapping is at the second loss, so a loss counted for the
+		// refused Hello beside that of the first session would fail the proxy.
 		{"a reconnect that gets no session is dialled again", func(t testing.TB) {
 			w := newWorld(t)
+			w.timings.Losses = 2
 			in := w.serve(&instance{
 				hello: func(_ context.Context, n int) error {
 					if n == 2 {
@@ -367,6 +374,38 @@ func TestLoss(t *testing.T) {
 			w.want(f, kernel.Active)
 			if in.hellos.Load() != 3 || !w.never(f, kernel.Failed, kernel.Pending) {
 				t.Errorf("%d Hello calls and the states %v, want 3 and ACTIVE throughout", in.hellos.Load(), w.states(f))
+			}
+		}},
+		// The unload closes the session of a step in flight, so an UpdateConfig that gets no
+		// answer ends with a session that the unload closed: no loss, which the proxy neither
+		// logs as a lost session nor counts toward flapping (ADR-041 decisions 17 and 18).
+		// Each of twelve rounds would read the end at random as a loss otherwise.
+		{"an unload while an UpdateConfig waits is no loss", func(t testing.TB) {
+			for i := range 12 {
+				w := newWorld(t)
+				w.timings.UpdateConfig = 5 * time.Second
+				updates := make(chan *remotev0.KernelFrame, 1)
+				w.serve(&instance{play: func(_ int, p *peer) error {
+					p.mute.Store(true)
+					p.activate(nil)
+					updates <- p.await(func(f *remotev0.KernelFrame) bool { return f.GetUpdateConfig() != nil })
+					return p.hold()
+				}}, &w.instance, "a1")
+				f := w.mount(map[string]any{"greeting": "hi"})
+				w.want(f, kernel.Active)
+				if _, err := w.root.Batch(ctx, kernel.CommitOp(f, map[string]any{"greeting": "bye"})); err != nil {
+					t.Fatal(err)
+				}
+				if next(t, updates) == nil {
+					t.Fatal("the instance read no UpdateConfig")
+				}
+				if err := f.Dispose(ctx); err != nil {
+					t.Fatal(err)
+				}
+				f.Await(ctx)
+				if s := w.logs.String(); strings.Contains(s, "the session with a remote instance was lost") {
+					t.Fatalf("round %d: the unload while an UpdateConfig waits logged a lost session:\n%s", i+1, s)
+				}
 			}
 		}},
 		// A dial that finds no pin opens no connection and fails the proxy with the reason
@@ -709,7 +748,7 @@ func TestLoss(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
 

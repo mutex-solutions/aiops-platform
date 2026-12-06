@@ -567,8 +567,8 @@ func (e echoServer) Echo(ctx context.Context, r *remoteechoers.EchoRequest) (*re
 
 // peer is the plugin's end of one session. Its reader answers each Ping with Pong unless
 // silent, each Deactivate with Deactivated unless deaf, and each UpdateConfig with
-// ConfigUpdated and the status updated, and hands every other frame, and those, to
-// frames.
+// ConfigUpdated and the status updated unless mute, and hands every other frame, and
+// those, to frames.
 type peer struct {
 	s       session
 	open    *remotev0.Open
@@ -578,6 +578,7 @@ type peer struct {
 	done    chan struct{}
 	silent  atomic.Bool
 	deaf    atomic.Bool
+	mute    atomic.Bool
 	updated atomic.Pointer[remotev0.Status]
 }
 
@@ -608,6 +609,9 @@ func (p *peer) read() {
 				p.send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Deactivated{Deactivated: &remotev0.Deactivated{Activation: m.Deactivate.Activation}}})
 			}
 		case *remotev0.KernelFrame_UpdateConfig:
+			if p.mute.Load() {
+				break
+			}
 			p.send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_ConfigUpdated{ConfigUpdated: &remotev0.ConfigUpdated{Activation: m.UpdateConfig.Activation, Status: p.updated.Load()}}})
 		}
 		p.frames <- f
