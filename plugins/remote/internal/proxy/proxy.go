@@ -155,6 +155,7 @@ type row struct {
 	mu      sync.Mutex
 	cur     *session                      // the session of the last activation
 	entries map[string]*entry             // the registrations, by definition and name
+	unwound map[string]*entry             // those that the last handover unwinds, until a Register of theirs
 	calls   map[uint64]context.CancelFunc // the calls in flight
 	call    uint64
 
@@ -426,7 +427,10 @@ func unknown(msg string) error {
 // register judges a Register of s on the gate and registers a contribution with the
 // dispatcher of its served version through the table of the adapters, as a child fiber of
 // the proxy, unless an earlier activation holds an entry of its definition and name,
-// which the activation of s takes over (ADR-041 decisions 9 and 18).
+// which the activation of s takes over (ADR-041 decisions 9 and 18). An entry of that
+// definition and name that the activation of s did not take over by Activated leaves the
+// dispatcher first, so that its name, which it holds until its child fiber is disposed,
+// does not refuse the new one.
 func (r *row) register(s *session, reg *remotev0.Register) error {
 	l := reg.GetListener()
 	if err := r.gate.Register(reg.Definition, l.GetHook(), l.GetStage()); err != nil {
@@ -446,6 +450,8 @@ func (r *row) register(s *session, reg *remotev0.Register) error {
 	if taken {
 		held.conn, held.effect, held.epoch = s.conn, reg.EffectId, s.id.Epoch
 	}
+	old := r.unwound[key]
+	delete(r.unwound, key)
 	r.mu.Unlock()
 	switch {
 	case taken:
@@ -453,7 +459,14 @@ func (r *row) register(s *session, reg *remotev0.Register) error {
 	case held != nil:
 		return fmt.Errorf("%s: this activation holds a registration of the name %q already", reg.Definition, name)
 	}
-	if e.fiber, err = r.mount(p, reg.Definition, name); err != nil {
+	// The reader of the session waits, so the unwind and the mount end within half of
+	// Timings.Pong together (kernelside.Peer).
+	ctx, cancel := context.WithTimeout(r.c.Std(), r.t.Pong/2)
+	defer cancel()
+	if old != nil {
+		old.unwind(ctx)
+	}
+	if e.fiber, err = r.mount(ctx, p, reg.Definition, name); err != nil {
 		return err
 	}
 	// The setup of the scope runs on the transition lane of the proxy fiber, after its
@@ -509,9 +522,8 @@ func majorOf(definition string) string {
 }
 
 // mount mounts p, which holds the registration name of definition, as a child fiber, and
-// waits for it, within half of Timings.Pong, since the reader of the session waits
-// (kernelside.Peer).
-func (r *row) mount(p kernel.Plugin, definition, name string) (f *kernel.Fiber, err error) {
+// waits for it within ctx.
+func (r *row) mount(ctx context.Context, p kernel.Plugin, definition, name string) (f *kernel.Fiber, err error) {
 	defer func() {
 		if recover() != nil { // a mount on an activation that has ended
 			f, err = nil, kernel.ErrInactiveEffect
@@ -519,8 +531,6 @@ func (r *row) mount(p kernel.Plugin, definition, name string) (f *kernel.Fiber, 
 	}()
 	p.ID = r.m.ID + " " + definition + " " + strconv.Quote(name)
 	f = r.c.Plugin(p, nil)
-	ctx, cancel := context.WithTimeout(r.c.Std(), r.t.Pong/2)
-	defer cancel()
 	err = f.Await(ctx)
 	if st, serr := f.State(ctx); err == nil && (serr != nil || st != kernel.Active) {
 		err = fmt.Errorf("the registration of %q is %s: %w", name, st, errors.Join(serr, context.DeadlineExceeded))
@@ -552,13 +562,16 @@ func (r *row) unregister(s *session, effect uint64) error {
 }
 
 // handover makes s the current session and unwinds each entry that its activation did not
-// register again by Activated (ADR-041 decision 18).
+// register again by Activated (ADR-041 decision 18), which a Register of its definition
+// and name in that activation waits for (register).
 func (r *row) handover(s *session) {
 	r.mu.Lock()
 	var stale []*entry
+	r.unwound = map[string]*entry{}
 	for k, e := range r.entries {
 		if e.epoch != s.id.Epoch {
 			stale = append(stale, e)
+			r.unwound[k] = e
 			delete(r.entries, k)
 		}
 	}

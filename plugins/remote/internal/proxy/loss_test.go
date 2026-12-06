@@ -43,8 +43,7 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
 	marks := expectfail.Set{
-		"a Register after Activated of a name that the earlier activation held": "the unwind of an entry that a new activation did not take over is not awaited, so its name still holds the dispatcher",
-		"a line back after the last lookup is reported":                         "after ErrNotReady at its last lookup the proxy waits on the kernel alone, which the check that admits never ends",
+		"a line back after the last lookup is reported": "after ErrNotReady at its last lookup the proxy waits on the kernel alone, which the check that admits never ends",
 	}
 	for _, tc := range []struct {
 		name string
