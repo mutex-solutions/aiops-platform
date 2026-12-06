@@ -640,8 +640,6 @@ func (r *row) run(std context.Context) error {
 		r.mu.Unlock()
 		select {
 		case <-std.Done():
-			r.cancelCalls()
-			return nil
 		case <-r.cfg.Changed():
 			if config, err := json.Marshal(r.cfg.Tree()); err == nil {
 				if said := r.oversize(config); said != "" {
@@ -653,6 +651,12 @@ func (r *row) run(std context.Context) error {
 			continue
 		case <-s.conn.Done():
 		}
+		// The unload closes the session of a step in flight, so a session that ends once the
+		// activation has ended is no loss (decision 17).
+		if std.Err() != nil {
+			r.cancelCalls()
+			return nil
+		}
 		why := s.conn.Err()
 		if fails(why) {
 			return r.fail("session", s, why, r.said(s, why))
@@ -662,9 +666,6 @@ func (r *row) run(std context.Context) error {
 		}
 		if err := r.reconnect(std); err != nil {
 			return err
-		}
-		if std.Err() != nil {
-			return nil
 		}
 	}
 }
