@@ -60,19 +60,28 @@ func Main(m *testing.M, main func()) {
 var Short = kernelside.Timings{Handshake: 3 * time.Second, UpdateConfig: time.Second, Ping: 300 * time.Millisecond, Pong: 2 * time.Second,
 	Deactivate: time.Second, Budget: 3 * time.Second, FirstWait: 50 * time.Millisecond, LastWait: 200 * time.Millisecond, Held: 2 * time.Second}
 
-// Home is a throwaway home: the pairs of its instances, which operations.Pair makes, and
-// the endpoint table that sidecars-static reads.
+// Home is a throwaway home: the pairs of its instances, which operations.Pair makes, the
+// endpoint table that sidecars-static reads, and the last plugin process of each id.
 type Home struct {
 	t      testing.TB
 	Dir    string
 	mu     sync.Mutex
 	lines  map[string][2]string // the address and the attempt of each name
 	paired map[string]bool
+	procs  map[string]*os.Process
+	logs   map[string]*logs
 }
 
 // NewHome makes the home, which the test removes.
 func NewHome(t testing.TB) *Home {
-	return &Home{t: t, Dir: t.TempDir(), lines: map[string][2]string{}, paired: map[string]bool{}}
+	return &Home{t: t, Dir: t.TempDir(), lines: map[string][2]string{}, paired: map[string]bool{}, procs: map[string]*os.Process{}, logs: map[string]*logs{}}
+}
+
+// Log is the output of the last plugin process of id so far.
+func (h *Home) Log(id string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.logs[id].String()
 }
 
 // Pair makes the pairs of id in the home once, the kernel's on first need, the
@@ -175,6 +184,9 @@ func (h *Home) start(id, addr string, env []string) bool {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	h.mu.Lock()
+	h.procs[id], h.logs[id] = cmd.Process, out
+	h.mu.Unlock()
 	h.t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {

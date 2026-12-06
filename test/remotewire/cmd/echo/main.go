@@ -14,10 +14,16 @@
 // The config of a row: name, the name that the echoer registers under, echo when it is
 // empty; note and tag, volatile; and hang, a duration for which a disposer of each
 // activation ignores its context, so that the plugin answers no Deactivate within its
-// bound (ADR-063 decision 65).
+// bound (ADR-063 decision 65). Its Validate, which runs on each config that the process
+// is given, at an Activate and at an UpdateConfig, logs a line, so that a case counts the
+// messages that carried a config to the instance.
+//
+// Under IDVar the process is the plugin of that id, with the manifest of that id, so that
+// a case runs the instances of two remote rows (case 4 of the S2b part of ADR-034).
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -33,16 +39,22 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
 )
 
-// ID and version are those of manifest, which Identify carries.
+// ID and version are those of manifest, which Identify carries. IDVar is the variable of
+// the environment that gives the process another plugin id.
 const (
 	ID      = "aiops-test/echo"
 	version = "0.1.0"
+	IDVar   = "AIOPS_TEST_ECHO_ID"
 )
 
-// manifest is the plugin.yaml of the plugin, which Identify names by its digest, whose
-// configSchema marks note and tag volatile, and which a case keeps as install would.
-var manifest = []byte(`manifestVersion: "1.0"
-id: ` + ID + `
+// manifest is the plugin.yaml of the plugin, which Identify names by its digest.
+var manifest = Manifest(ID)
+
+// Manifest is the plugin.yaml of the plugin of id, whose configSchema marks note and tag
+// volatile, and which a case keeps as install would.
+func Manifest(id string) []byte {
+	return []byte(`manifestVersion: "1.0"
+id: ` + id + `
 version: ` + version + `
 title: Echo
 license: Apache-2.0
@@ -71,6 +83,7 @@ configSchema:
 durable: []
 requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}
 `)
+}
 
 // Config is the config of a row.
 type Config struct {
@@ -83,19 +96,25 @@ type Config struct {
 // applies counts the Apply calls of the process.
 var applies atomic.Int64
 
-// Plugin is the echoer.
-var Plugin = plugin.Define(plugin.Spec[Config]{
-	ID:        ID,
-	Inject:    []kernel.Dep{kernel.Need(echoers.Key)},
-	Registers: []kernel.AnyKey{echoers.Key},
-	Apply: func(c *kernel.Context, cfg *Config) error {
-		n := applies.Add(1)
-		if cfg.Hang > 0 {
-			c.Defer("hang", func(context.Context) error { time.Sleep(cfg.Hang); return nil })
-		}
-		return echoers.Key.Of(c).Register(c, cfg.Name, echo{c, cfg, n})
-	},
-})
+// define is the echoer of the plugin id.
+func define(id string) kernel.Plugin {
+	return plugin.Define(plugin.Spec[Config]{
+		ID:        id,
+		Inject:    []kernel.Dep{kernel.Need(echoers.Key)},
+		Registers: []kernel.AnyKey{echoers.Key},
+		Validate: func(cfg *Config) error {
+			fmt.Fprintf(os.Stderr, "echo: a config of %s\n", id)
+			return nil
+		},
+		Apply: func(c *kernel.Context, cfg *Config) error {
+			n := applies.Add(1)
+			if cfg.Hang > 0 {
+				c.Defer("hang", func(context.Context) error { time.Sleep(cfg.Hang); return nil })
+			}
+			return echoers.Key.Of(c).Register(c, cfg.Name, echo{c, cfg, n})
+		},
+	})
+}
 
 // echo answers "<note> <tag> <applies> <msg>" while its fiber is live.
 type echo struct {
@@ -117,12 +136,13 @@ func (e echo) Echo(ctx context.Context, msg string) (string, error) {
 }
 
 func main() {
+	id := cmp.Or(os.Getenv(IDVar), ID)
 	if len(os.Args) == 2 && os.Args[1] == "manifest" { // what a harness keeps as install would
-		os.Stdout.Write(manifest)
+		os.Stdout.Write(Manifest(id))
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := remotehost.Serve(ctx, Plugin, version, manifest, remoteechoers.Adapter)
+	err := remotehost.Serve(ctx, define(id), version, Manifest(id), remoteechoers.Adapter)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "echo:", err)

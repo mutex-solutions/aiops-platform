@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,6 +96,92 @@ func TestTwoCommitsInARowEndWithTheSecond(t *testing.T) {
 			t.Fatalf("a call after the second value returned %q", got)
 		}
 	}
+}
+
+// configs counts the configs that the instance of id logged, one for each message that
+// carried a config to it, an Activate or an UpdateConfig.
+func configs(h *proxytest.Home, id string) int {
+	return strings.Count(h.Log(id), "echo: a config of "+id+"\n")
+}
+
+// Case 4 of the S2b part of ADR-034: another row's commit. With two remote rows, a commit
+// in place of the first sends the instance of the second no message: the instance of the
+// first logs one more config, that of the update, and that of the second none, after a
+// wait in which a message to it would have come.
+func TestACommitOfOneRemoteRowSendsTheOtherInstanceNothing(t *testing.T) {
+	const other = "aiops-test/echo-other"
+	h := running(t)
+	h.Line(other, h.Instance(other, "", IDVar+"="+other), proxytest.Attempt(1))
+	k, f, reg := world(t, h, proxytest.Short, map[string]any{"note": "a", "tag": "t"})
+	g := k.Root.Plugin(proxytest.Value(t, Manifest(other), proxytest.Short), map[string]any{"name": "other", "note": "o", "tag": "t"})
+	k.Want(f, kernel.Active)
+	k.Want(g, kernel.Active)
+	n, m := configs(h, ID), configs(h, other)
+	if err := f.Commit(context.Background(), map[string]any{"note": "b", "tag": "t"}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, reg, "b t 1 x")
+	time.Sleep(time.Second)
+	if n2, m2 := configs(h, ID), configs(h, other); n2 != n+1 || m2 != m {
+		t.Errorf("after the commit of the first row its instance logged %d configs more and that of the second %d, want 1 and 0", n2-n, m2-m)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if r, err := reg.Echo(ctx, "other", "x"); err != nil || r != "o t 1 x" {
+		t.Errorf("the second row answers %q, %v, want %q", r, err, "o t 1 x")
+	}
+}
+
+// Case 5 of the S2b part of ADR-034: a commit that races an activation of the proxy.
+// internal/config holds the first resolve of the activation of the proxy while the commit
+// retains, as kernel test 3 of G13 holds it. Under Q1 (b) (ADR-034 decision 21) that
+// activation resolves again, so the instance ends with the committed config by its
+// Activate: a call returns the committed note, the proxy loaded once and the plugin
+// applied once.
+func TestACommitThatRacesAnActivationOfTheProxyReachesTheInstance(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	hold := kernel.Define(kernel.Plugin{ID: "aiops-test/hold", Hooks: []kernel.HookUse{kernel.InternalConfig.Use(kernel.DefaultStage)},
+		Apply: func(c *kernel.Context, _ any) error {
+			kernel.InternalConfig.On(c, kernel.DefaultStage, func(_ context.Context, raw any, next kernel.Next[any]) (any, error) {
+				if m, ok := raw.(map[string]any); ok && m["note"] == "a" && first.CompareAndSwap(false, true) {
+					close(entered)
+					<-release
+				}
+				return next()
+			})
+			return nil
+		}})
+	reg, rp := echoersfake.New()
+	k := running(t).Kernel(t, rp, hold)
+	f := k.Root.Plugin(proxytest.Value(t, manifest, proxytest.Short), map[string]any{"note": "a", "tag": "t"})
+	<-entered
+	if err := f.Commit(context.Background(), map[string]any{"note": "b", "tag": "t"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	k.Want(f, kernel.Active)
+	until(t, reg, "b t 1 x")
+	if n := k.Loads(f); n != 1 {
+		t.Errorf("the proxy loaded %d times, want once", n)
+	}
+}
+
+// Case 6 of the S2b part of ADR-034: a reload whose context ends after its batch. The
+// commit is a CommitOp of a batch whose context ends once Batch returns, as that of an
+// operation of reload may. Under Q1 (b) the hand-off is made before Batch returns and
+// the proxy forwards it on the context of its own activation, so the instance receives
+// the committed config.
+func TestACommitWhoseContextEndsAfterItsBatchReachesTheInstance(t *testing.T) {
+	k, f, reg := world(t, running(t), proxytest.Short, map[string]any{"note": "a", "tag": "t"})
+	k.Want(f, kernel.Active)
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := k.Root.Batch(ctx, kernel.CommitOp(f, map[string]any{"note": "b", "tag": "t"}))
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, reg, "b t 1 x")
 }
 
 // A remote that ignores Deactivate costs the disposer of the proxy its bound and no more
