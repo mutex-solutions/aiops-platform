@@ -119,7 +119,10 @@ func build(manifest []byte, dial Dial, served []Callback, t kernelside.Timings) 
 
 // release is the release of the kernel, which the kernel's Hello carries in its
 // diagnostics (ADR-041 decision 2): the version of the module of the release as the
-// build information of the binary records it, "(devel)" for a build in its own tree.
+// build information of the binary records it, the main module or a dependency. A build
+// in its own tree that stamps the VCS records a pseudo-version, "(devel)" stands where
+// no VCS information is stamped, as in a test binary or with -buildvcs=false, and it is
+// empty where the build information holds no module of the release.
 func release() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, m := range append([]*debug.Module{&bi.Main}, bi.Deps...) {
