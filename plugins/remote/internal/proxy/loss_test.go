@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -151,6 +153,73 @@ func TestLoss(t *testing.T) {
 				if !w.never(f, kernel.Failed) || w.snapshot(f).Error != "" {
 					t.Errorf("the states %v and the error %q, want never FAILED", w.states(f), w.snapshot(f).Error)
 				}
+			}
+		}},
+		// A refused dial at load is tried again inside the handshake wait: an instance that
+		// starts to listen within it gets one session, the row is ACTIVE and nothing is
+		// reported (ADR-041 decision 18).
+		{"a refused dial at load is tried again within the handshake wait", func(t testing.TB) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := lis.Addr().String()
+			lis.Close()
+			l := &lines{admit: true, ready: func(int) bool { return true }, line: sidecars.Endpoint{Address: addr, Attempt: "a1"}}
+			w := build(t, l, nil)
+			f := w.mount(nil)
+			until(t, "a lookup after a refused dial", func() bool { n, _ := l.count(); return n >= 2 })
+			in := w.serve(&instance{addr: addr}, &w.instance, "a1")
+			w.want(f, kernel.Active)
+			if _, reports := l.count(); reports != 0 || in.opened.Load() != 1 || !w.never(f, kernel.Failed, kernel.Pending) {
+				t.Errorf("%d reports, %d sessions and the states %v, want none, 1 and ACTIVE throughout", reports, in.opened.Load(), w.states(f))
+			}
+		}},
+		// The wait before a dial goes on from the last wait after a loss of a session that
+		// was not held, doubling from FirstWait to LastWait, and returns to zero only after a
+		// held session (ADR-041 decision 18).
+		{"the wait before a dial returns to zero only after a held session", func(t testing.TB) {
+			w := newWorld(t)
+			w.timings.FirstWait, w.timings.LastWait, w.timings.Held, w.timings.Budget = 100*time.Millisecond, 800*time.Millisecond, 300*time.Millisecond, 3*time.Second
+			var mu sync.Mutex
+			var hellos, lost []time.Time
+			in := w.serve(&instance{
+				hello: func(context.Context, int) error {
+					mu.Lock()
+					hellos = append(hellos, time.Now())
+					mu.Unlock()
+					return nil
+				},
+				play: func(n int, p *peer) error {
+					p.activate(nil)
+					switch {
+					case n == 6:
+						time.Sleep(500 * time.Millisecond) // past Timings.Held
+					case n > 6:
+						return p.hold()
+					}
+					mu.Lock()
+					lost = append(lost, time.Now())
+					mu.Unlock()
+					return nil
+				}}, &w.instance, "a1")
+			f := w.mount(nil)
+			until(t, "the seventh session", func() bool { return in.opened.Load() == 7 })
+			mu.Lock()
+			defer mu.Unlock()
+			var gaps []time.Duration // from the loss of each session to the next dial
+			for i := range lost {
+				gaps = append(gaps, hellos[i+1].Sub(lost[i]))
+			}
+			// The waits are 0, 100, 200, 400 and 800 ms, each with a fifth of jitter, and 0
+			// after the held session; a dial adds its own time to each, so the case reads the
+			// least that each grown wait can be, and a bound well under the last for the wait
+			// after the held session.
+			if gaps[2] < 150*time.Millisecond || gaps[3] < 300*time.Millisecond || gaps[4] < 600*time.Millisecond || gaps[5] >= 500*time.Millisecond {
+				t.Errorf("the waits before each dial after a loss %v, want them growing to 800 ms, and back to zero after the held sixth session", gaps)
+			}
+			if !w.never(f, kernel.Failed, kernel.Pending) {
+				t.Errorf("the states %v, want ACTIVE throughout", w.states(f))
 			}
 		}},
 		// A denial fails the proxy, and the retry of restart-policy dials again, so an

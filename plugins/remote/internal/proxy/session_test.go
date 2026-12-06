@@ -5,6 +5,7 @@ package proxy_test
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -406,6 +407,49 @@ func TestSession(t *testing.T) {
 			if d := time.Since(start); !deaf.Load() || d < 400*time.Millisecond || d >= time.Second || w.snapshot(f).Leaked {
 				t.Errorf("the disposer of a remote that ignores Deactivate took %v, want half the dispose deadline of 1 s and no leak", d)
 			}
+		}},
+		// At unload the proxy cancels its calls in flight before it sends Deactivate: a call
+		// that the instance holds returns at once, while the instance does not answer
+		// Deactivate, and the instance sees its call cancelled (ADR-041 decision 17).
+		{"the unload cancels the calls in flight", func(t testing.TB) {
+			w := newWorld(t, kerneltest.WithDeadlines(10*time.Second, 10*time.Second, 10*time.Second))
+			w.timings.Deactivate = 3 * time.Second
+			cancelled := make(chan error, 1)
+			in := w.serve(&instance{echo: func(ctx context.Context) { <-ctx.Done(); cancelled <- ctx.Err() },
+				play: func(_ int, p *peer) error {
+					p.deaf.Store(true)
+					p.activate(nil, func() bool { p.register("echoers@0.2", "a", 1); return true })
+					return p.hold()
+				}}, &w.instance, "a1")
+			ctx := context.Background()
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			until(t, "the dispatcher holds a", func() bool { return slices.Equal(w.echo.Inventory(), []string{"a"}) })
+			a, _ := w.echo.Contribution("a")
+			call, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { _, err := a.Echo(call, "hi"); done <- err }()
+			next(t, in.echoes)
+			start := time.Now()
+			go f.Dispose(ctx)
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Errorf("the call in flight returned no error %v into the unload", time.Since(start))
+				}
+			case <-time.After(2 * time.Second):
+				t.Errorf("2 s into the unload the call in flight has not returned, while Deactivate waits up to 3 s for its answer")
+			}
+			select {
+			case err := <-cancelled:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("the instance saw its call end with %v, want it cancelled", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("the instance did not see its call end")
+			}
+			f.Await(ctx)
 		}},
 		// An unload that meets the end of a dial closes the connection that the dial
 		// returned, which no step of the session then uses: the dial returns its connection

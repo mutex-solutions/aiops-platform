@@ -4,6 +4,7 @@ package proxy_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -360,6 +361,7 @@ type instance struct {
 	hello    func(ctx context.Context, n int) error
 	play     func(n int, p *peer) error
 	identify func(*remotev0.Identify)
+	echo     func(ctx context.Context) // unless nil, each call of Echo runs it before it answers
 	opens    chan *remotev0.Open
 	echoes   chan echoCall
 	srv      *grpc.Server
@@ -383,11 +385,12 @@ func (l counting) Accept() (net.Conn, error) {
 	return c, err
 }
 
-// serve serves in over TLS with the pair own, or in plaintext where own is nil, and sets
-// the line of acme/echo to its address with attempt.
+// serve serves in over TLS with the pair own, or in plaintext where own is nil, on the
+// address of in where it has one, and sets the line of acme/echo to its address with
+// attempt.
 func (w *world) serve(in *instance, own *pair, attempt string) *instance {
 	w.t.Helper()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	lis, err := net.Listen("tcp", cmp.Or(in.addr, "127.0.0.1:0"))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -509,6 +512,9 @@ type echoServer struct{ in *instance }
 func (e echoServer) Echo(ctx context.Context, r *remoteechoers.EchoRequest) (*remoteechoers.EchoReply, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	e.in.echoes <- echoCall{r.GetMsg(), strings.Join(md.Get(remote.MetadataActivation), ","), strings.Join(md.Get(remote.MetadataEffect), ",")}
+	if e.in.echo != nil {
+		e.in.echo(ctx)
+	}
 	return &remoteechoers.EchoReply{Result: "remote:" + r.GetMsg()}, nil
 }
 
