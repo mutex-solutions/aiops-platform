@@ -185,11 +185,11 @@ func (r *row) hold(name string, h *hold) {
 }
 
 // report holds name against attempt when the table holds a line of name with that
-// attempt value, and reports whether it does.
-func (r *row) report(name, attempt string) bool {
+// attempt value.
+func (r *row) report(name, attempt string) {
 	t, _ := r.read()
 	if l, ok := t[name]; !ok || l.attempt != attempt {
-		return false
+		return
 	}
 	now := r.clk.Now()
 	r.mu.Lock()
@@ -202,7 +202,6 @@ func (r *row) report(name, attempt string) bool {
 		r.log.Info("sidecars-static: a report holds the instance as not ready", "instance", name, "attempt", attempt)
 	}
 	r.hold(name, &hold{attempt: attempt, wait: wait, until: now.Add(wait)})
-	return true
 }
 
 // offers is the tracked goroutine that offers each held name again at its time: it
@@ -389,18 +388,26 @@ func (v view) lookup(name string) (def.Endpoint, bool, error) {
 	return def.Endpoint{Address: l.address, Attempt: l.attempt}, true, nil
 }
 
+// Report holds a declared name against attempt where the table holds that line, and asks
+// for the check whatever the table holds, while the activation is live (ADR-041 decision
+// 18), as the check refuses a name whose line left or whose table cannot be read.
 func (v view) Report(name, attempt string) {
 	if v.hold(name, attempt) {
 		v.r.recheck()
 	}
 }
 
-// hold holds a declared name against attempt, while the activation is live.
+// hold holds a declared name against attempt, while the activation is live, and says
+// whether the name is declared and the activation live.
 func (v view) hold(name, attempt string) bool {
 	leave, ok := v.r.act.Enter()
 	if !ok {
 		return false
 	}
 	defer leave()
-	return slices.Contains(v.names, name) && v.r.report(name, attempt)
+	if !slices.Contains(v.names, name) {
+		return false
+	}
+	v.r.report(name, attempt)
+	return true
 }
