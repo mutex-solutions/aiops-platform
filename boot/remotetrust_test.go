@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -161,9 +163,15 @@ func TestARemoteRowWhoseSignerLosesRemoteBuildsNoValue(t *testing.T) {
 // distribution denies every remote row with check 5, and so does one whose entry
 // aiops/remote does not tie to the trusted manifest (ADR-020 decision 38), each naming
 // the proxy code; a statement of that entry that names another subject denies the row
-// with check 10. profile render, which holds no module tie, does not evaluate the tie.
+// with check 10, and so does a manifest of that entry that does not read, which leaves
+// its statement unjudged; the checks of the row's own subjects, 1, 2 and 4 among them,
+// are not run on that entry. profile render, which holds no module tie, does not
+// evaluate the tie.
 func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 	tied := func(in *GateInput) { in.Tie, _ = tieModules(*in.Dist, testBuildInfo()) }
+	marks := expectfail.Set{
+		"a manifest of the proxy code that does not read": "boot judges a manifest of the proxy code that does not read with check 1",
+	}
 	for _, c := range []struct {
 		name  string
 		edit  func(fx *remoteFix)
@@ -184,13 +192,20 @@ func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 			p[1] = attest(manifestText(RemoteID), "")
 			fx.dist.plugins[RemoteID] = p
 		}, tied, CheckAttestation, "plugin aiops/remote: the attestation names another subject"},
+		{"a manifest of the proxy code that does not read", func(fx *remoteFix) {
+			p := fx.dist.plugins[RemoteID]
+			p[0] = strings.Replace(p[0], "id: "+RemoteID, "id: o/other", 1)
+			fx.dist.plugins[RemoteID] = p
+		}, tied, CheckAttestation, "plugin aiops/remote: its manifest, which its attestation names, does not read: plugin.yaml of aiops/remote"},
 	} {
-		fx := newRemoteFix(remoteText("acme/echo"))
-		c.edit(fx)
-		got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
-		if len(got) != 1 || !strings.Contains(got[0], c.want) {
-			t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
-		}
+		marks.Run(t, c.name, func(t testing.TB) {
+			fx := newRemoteFix(remoteText("acme/echo"))
+			c.edit(fx)
+			got := slotFails(fx.gateWith(t, c.in), c.check, "echo:e1")
+			if len(got) != 1 || !strings.Contains(got[0], c.want) {
+				t.Errorf("%s: check %d gives %q, want %q", c.name, c.check, got, c.want)
+			}
+		})
 	}
 	// A current manifest whose entries tie admits the row; render reads no tie.
 	fx := newRemoteFix(remoteText("acme/echo"))
@@ -202,4 +217,26 @@ func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 		"tie: no binary runs the module table: boot ties each module to the build information of the binary (ADR-020 decision 12)") {
 		t.Errorf("render: %q, clauses of check 5 %q", lines, g.Slots[CheckTrust-1].Clauses)
 	}
+	// The entry of the proxy plugin is judged by checks 5 and 10 alone, and the checks of
+	// the row's own subject are not run on it: under minStability preview a ga remote row
+	// whose proxy entry is experimental, as plugins/remote/plugin.yaml is, is not denied
+	// by check 4, while an experimental artifact is.
+	expectfail.Run(t, "boot runs checks 1, 2 and 4 on the proxy code of a remote row too", func(t testing.TB) {
+		for _, c := range []struct {
+			artifact string
+			want     []string
+		}{
+			{"ga", nil},
+			{"experimental", []string{`stability: row "echo:e1": the installed artifact acme/echo is experimental, below the profile's minStability preview`}},
+		} {
+			fx := newRemoteFix(remoteText("acme/echo", "stability: "+c.artifact))
+			fx.dist.add(manifestText(RemoteID, "stability: experimental", "uses: [{key: remote.gate, major: 0, as: need}, {key: toy.store, major: 0, as: need}]",
+				`requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1"}}`)
+			fx.home["profiles/p/profile.yaml"].Data = []byte("bundles: [b, acme/echo]\nminStability: preview\n")
+			a, _ := fx.admit(t)
+			if got := slotFails(a.Gate, CheckStability, "echo:e1"); !slices.Equal(got, c.want) {
+				t.Errorf("an artifact of stability %s with an experimental proxy entry under minStability preview: check 4 gives %q, want %q", c.artifact, got, c.want)
+			}
+		}
+	})
 }
