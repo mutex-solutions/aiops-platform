@@ -9,7 +9,8 @@
 // The config of an activation says what the plugin does in its Apply. With "echo", it
 // calls the callback Echo with that msg under a deadline of 2 s, and fails unless the
 // answer equals "want". With "listen", a list of <hook>@<stage>, it listens on each, and
-// each listener answers the msg of a call with <hook>@<stage>:<msg>.
+// each listener answers the msg of a call with <hook>@<stage>:<msg>, after the duration
+// "late" where it is given, whatever the deadline of the call.
 package main
 
 import (
@@ -85,11 +86,15 @@ func plugin() kernel.Plugin {
 					return fmt.Errorf("the callback Echo answered %q, want %v", answer, m["want"])
 				}
 			}
+			late, _ := time.ParseDuration(fmt.Sprint(m["late"]))
 			listen, _ := m["listen"].([]any)
 			for _, l := range listen {
 				use := fmt.Sprint(l)
 				hook, stage, _ := strings.Cut(use, "@")
-				if err := p.Listen(c, hooks[hook], stage, func(_ context.Context, msg string) (string, error) { return use + ":" + msg, nil }); err != nil {
+				if err := p.Listen(c, hooks[hook], stage, func(_ context.Context, msg string) (string, error) {
+					time.Sleep(late)
+					return use + ":" + msg, nil
+				}); err != nil {
 					return err
 				}
 			}

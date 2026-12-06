@@ -59,7 +59,9 @@ func TestTheProxyServesACallbackThroughTheProvider(t *testing.T) {
 // listener of its stage, each the answer of the plugin to the msg. A dispatch with no
 // deadline makes no call (ADR-041 decision 16): each listener returns the refusal of the
 // kernel side, which the kernel logs as it lets the chain go on, so the dispatch has no
-// answer. Once the proxy is disposed its listeners have left the chains.
+// answer. Once the proxy is disposed its listeners have left the chains: a dispatch calls
+// none of them, so none adds a line that the kernel logs for the error of a listener, as a
+// listener of an ended activation would.
 func TestTheProxyListensOnTheHooksOfProbe(t *testing.T) {
 	k, p := world(t)
 	f := k.Root.Plugin(proxytest.Value(t, manifest, proxytest.Short, probeprovider.Served()),
@@ -79,8 +81,36 @@ func TestTheProxyListensOnTheHooksOfProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Await(ctx)
-	if got, err := p.Dispatch(ctx, probe.Seen, "x"); got != nil || err != nil {
-		t.Errorf("a dispatch once the proxy is disposed: %v, %v; want no listener", got, err)
+	const called = "observer: listener aiops-test/probe "
+	before := strings.Count(k.Logs(), called)
+	if before == 0 {
+		t.Fatalf("the log holds no line of a listener of the proxy, which the dispatch with no deadline gives")
+	}
+	if got, err := p.Dispatch(ctx, probe.Seen, "x"); got != nil || err != nil || strings.Count(k.Logs(), called) != before {
+		t.Errorf("a dispatch once the proxy is disposed: %v, %v, with %d listeners of the proxy called; want none", got, err, strings.Count(k.Logs(), called)-before)
+	}
+}
+
+// A listener of the plugin that answers after the deadline of the dispatch, as a gate
+// dispatches probe/signed, is no answer and never an allow: the proxy's listener returns
+// DEADLINE_EXCEEDED to the owner, which the kernel logs as it lets the chain go on, so the
+// dispatch has no answer, and a gate that denies when no listener answers denies (ADR-041
+// decisions 15 and 37).
+func TestALateListenerOnAGateIsNoAnswer(t *testing.T) {
+	k, p := world(t)
+	f := k.Root.Plugin(proxytest.Value(t, manifest, proxytest.Short, probeprovider.Served()), map[string]any{"listen": []any{"probe/signed@default"}, "late": "1s"})
+	k.Want(f, kernel.Active)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	got, err := p.Dispatch(ctx, probe.Signed, "x")
+	line := ""
+	for _, l := range strings.Split(k.Logs(), "\n") {
+		if strings.HasPrefix(l, `observer: listener aiops-test/probe probe@0.1 "probe/signed@default"`) {
+			line = l
+		}
+	}
+	if got != nil || !strings.Contains(line, "DeadlineExceeded") {
+		t.Errorf("a dispatch whose listener answers after its deadline: %v, %v, and the line of the listener %q; want no answer, and DEADLINE_EXCEEDED", got, err, line)
 	}
 }
 
