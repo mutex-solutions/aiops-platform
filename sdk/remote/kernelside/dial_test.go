@@ -464,14 +464,14 @@ func TestDial(t *testing.T) {
 				}
 			}()
 			files := home(t, ids.kernel, &ids.instance)
-			// A bound that the dial does not keep is passed by more than the longest
-			// wait, or ends with the end of ctx, which is no handshake bound.
+			// A dial that keeps another bound, the 2 s of a release among them, passes
+			// the most of its row, or ends with the end of ctx, which is no handshake bound.
 			for _, b := range []struct {
 				what      string
 				tm        Timings
 				ctx, most time.Duration
 			}{
-				{"Timings.Handshake", Timings{Handshake: 300 * time.Millisecond}, 10 * time.Second, 5 * time.Second},
+				{"Timings.Handshake", Timings{Handshake: 300 * time.Millisecond}, 10 * time.Second, time.Second},
 				{"four fifths of the deadline of ctx", Timings{Handshake: 30 * time.Second}, 2 * time.Second, 2 * time.Second},
 			} {
 				start := time.Now()
@@ -630,9 +630,9 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 		tm     Timings
 		change func(t testing.TB, f Files)
 	}{
-		{"the pin deleted", 0, Timings{Ping: 100 * time.Millisecond}, remove},
-		{"the pin replaced", 0, Timings{Ping: 100 * time.Millisecond}, func(t testing.TB, f Files) { rewrite(t, f, ids.kernel, &other) }},
-		{"the pin deleted while a Pong is late", 900 * time.Millisecond, Timings{Ping: 200 * time.Millisecond, Pong: time.Second}, remove},
+		{"the pin deleted", 0, Timings{Ping: 500 * time.Millisecond}, remove},
+		{"the pin replaced", 0, Timings{Ping: 500 * time.Millisecond}, func(t testing.TB, f Files) { rewrite(t, f, ids.kernel, &other) }},
+		{"the pin deleted while a Pong is late", 900 * time.Millisecond, Timings{Ping: 400 * time.Millisecond, Pong: time.Second}, remove},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			frames, pinged := make(chan *remotev0.KernelFrame, 64), make(chan struct{}, 1)
@@ -681,22 +681,22 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 			if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
 				t.Fatal(err)
 			}
-			if ended(c, 500*time.Millisecond) {
+			// The pin changes as the second Ping arrives, just after the second read of the
+			// pin, and the instance then takes its time over the Pong. The first Ping and the
+			// first read come together, Timings.Ping after the handshake, so a pin read only
+			// every second interval was read just before that Ping too, and is read next
+			// about two intervals on, which the bound below tells apart from one.
+			next(t, pinged)
+			next(t, pinged)
+			if ended(c, 0) {
 				t.Fatalf("the session ended at a liveness check with its pin in place: %v", c.Err())
 			}
-			// The pin changes as a Ping arrives, just after a liveness check, and the
-			// instance then takes its time over the Pong.
-			select {
-			case <-pinged:
-			default:
-			}
-			next(t, pinged)
 			start := time.Now()
 			tc.change(t, files)
 			if !ended(c, 2*time.Second) || !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || errors.Is(c.Err(), ErrLost) {
 				t.Fatalf("after %s the session %v, want it ended with revoked", tc.name, c.Err())
 			}
-			if took, most := time.Since(start), tc.tm.Ping+400*time.Millisecond; took > most {
+			if took, most := time.Since(start), tc.tm.Ping+150*time.Millisecond; took > most {
 				t.Errorf("the session ended %v after %s, want within one Timings.Ping of %v and a slack, by %v", took, tc.name, tc.tm.Ping, most)
 			}
 			var bye *remotev0.Bye
