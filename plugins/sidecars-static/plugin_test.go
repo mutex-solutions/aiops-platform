@@ -22,6 +22,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -243,6 +244,12 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"a repair after a damaged file":          "a check that reads a fault holds no name, so no wait asks for the next check",
+		"a fault at the offer of a missing name": "a check that reads a fault holds no name, so no wait asks for the next check",
+		"a report after its line left":           "a report asks for the check only when the table holds the line of its attempt",
+		"a report on a damaged file":             "a report asks for the check only when the table holds the line of its attempt",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -366,6 +373,59 @@ func TestTheRow(t *testing.T) {
 			r.neverFailed(w.f)
 			r.neverFailed(r.row)
 		}},
+		// Decisions 62, 63 and 66: a check that reads a fault holds each name that it refuses
+		// as one with no line, on the waits, so the repair of a file that was damaged at the
+		// check is answered within one wait, with no command.
+		{"a repair after a damaged file", true, func(r *rig) {
+			r.raw(`not a table`)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+			r.Set(x, addr1, try1)
+			r.clock.Advance(waits[0])
+			r.until(w.f, kernel.Active)
+			if n := r.logs.count("holds no line"); n != 0 {
+				r.tb.Errorf("a fault was logged as a name with no line:\n%s", r.logs)
+			}
+		}},
+		// The same when the waits of a missing name meet a fault: the check of the offer reads
+		// it, and the next wait follows.
+		{"a fault at the offer of a missing name", true, func(r *rig) {
+			r.flush()
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+			r.raw(`not a table`)
+			before := r.asked.Load()
+			r.clock.Advance(waits[0])
+			for end := time.Now().Add(10 * time.Second); r.asked.Load() == before && time.Now().Before(end); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			r.due(r.clock.Now().Add(waits[1]))
+			r.Set(x, addr1, try1)
+			r.clock.Advance(waits[1])
+			r.until(w.f, kernel.Active)
+		}},
+		// ADR-041 decision 18: a report asks for the check whatever the table holds, so a
+		// report after the line of the instance left the table, or after the file was
+		// damaged, leaves the consumer PENDING, as the check refuses it.
+		{"a report after its line left", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			r.Remove(x)
+			w.report(x, try1)
+			r.until(w.f, kernel.Pending)
+		}},
+		{"a report on a damaged file", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			r.raw(`not a table`)
+			w.report(x, try1)
+			r.until(w.f, kernel.Pending)
+			r.neverFailed(w.f)
+		}},
 		// Decision 65: with no home the row fails at its load and names what it lacks.
 		{"no home", false, func(r *rig) {
 			r.until(r.row, kernel.Failed)
@@ -403,7 +463,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }
