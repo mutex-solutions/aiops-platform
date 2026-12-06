@@ -321,9 +321,18 @@ func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult
 			f(c, rule, "registers %s at major %d, which is no key of a served definition marked contrib (ADR-048 decision 39)", k.Key, k.Major)
 		}
 	}
+	// A hooks entry names no major, so the mark of its hook is read at each served major
+	// that holds a version that requires.definitions names, as the handshake reads it at
+	// the major of a listener (decided under the owner's delegation of 2026-12-05).
+	var required []ServedDefinition
+	if g.in.Dist != nil {
+		for name, sds := range g.in.Dist.Serves.Definitions {
+			required = append(required, slices.DeleteFunc(slices.Clone(sds), func(sd ServedDefinition) bool { return !requiredAt(m, name, sd) })...)
+		}
+	}
 	for _, h := range m.Hooks {
-		if !slices.ContainsFunc(servedDefinitions(g.in.Dist), func(sd ServedDefinition) bool { return sd.Hooks[h.Hook].Remote == "yes" }) {
-			f(c, rule, "listens on %s, which serves does not mark remote (ADR-048 decision 39)", h.Hook)
+		if !slices.ContainsFunc(required, func(sd ServedDefinition) bool { return sd.Hooks[h.Hook].Remote == "yes" }) {
+			f(c, rule, "listens on %s, which serves does not mark remote at a version that requires.definitions names (ADR-048 decision 39)", h.Hook)
 		}
 	}
 	for _, u := range m.Uses {
@@ -338,6 +347,12 @@ func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult
 		}
 	}
 	return out
+}
+
+// requiredAt reports whether requires.definitions of m names a version of the definition
+// name that its served major sd holds, by the minor rule of check 2.
+func requiredAt(m Manifest, name string, sd ServedDefinition) bool {
+	return slices.ContainsFunc(m.Requires.Definitions[name], func(v string) bool { return minorServed(v, sd.Version, sd.CompatibleFrom) })
 }
 
 // servedKey returns the served major that declares key at major, and the class of key

@@ -7,7 +7,6 @@ import (
 	"testing/fstest"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Checks 3 and 9 on remote code (ADR-063 decisions 15, 16, 46 and 47; ADR-048 decisions
@@ -175,10 +174,6 @@ const twoMajors = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes: {
 // only a major the manifest does not require marks remote is denied at every entry point
 // (ADR-048 decision 39, decided under the owner's delegation of 2026-12-05).
 func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
-	marks := expectfail.Set{
-		"a major that the manifest does not require marks it": "the clause reads the mark of a hook at any served major",
-		"the manifest requires no version of its definition":  "the clause reads the mark of a hook at any served major",
-	}
 	for _, c := range []struct {
 		name, requires string
 		denied         bool
@@ -188,16 +183,14 @@ func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
 		{"the manifest requires no version of its definition", `{}`, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			marks.Run(t, c.name, func(t testing.TB) {
-				fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", "requires: {remoteProtocol: [0], definitions: "+c.requires+"}"))
-				fx.dist.definitions = twoMajors
-				for _, entry := range []Entry{EntryBoot, EntryCheck, EntryRender} {
-					got := slotFails(fx.gateAt(t, entry), CheckRemoteScope, "echo:e1")
-					if c.denied && (len(got) != 1 || !strings.Contains(got[0], "listens on toy/told")) || !c.denied && len(got) != 0 {
-						t.Errorf("%s at %s: check 9 gives %q", c.name, entry, got)
-					}
+			fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", "requires: {remoteProtocol: [0], definitions: "+c.requires+"}"))
+			fx.dist.definitions = twoMajors
+			for _, entry := range []Entry{EntryBoot, EntryCheck, EntryRender} {
+				got := slotFails(fx.gateAt(t, entry), CheckRemoteScope, "echo:e1")
+				if c.denied && (len(got) != 1 || !strings.Contains(got[0], "listens on toy/told")) || !c.denied && len(got) != 0 {
+					t.Errorf("%s at %s: check 9 gives %q", c.name, entry, got)
 				}
-			})
+			}
 		})
 	}
 }

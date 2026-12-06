@@ -82,8 +82,10 @@ func (h *Handshake) Verdict(kernel, plugin []uint32, digest string, definitions 
 // Register judges a Register of definition, a contribution when hook is empty and else
 // a listener on hook at stage (ADR-041 decisions 13 and 14): its version is served, the
 // served major of a contribution is marked contrib and registers lists a key of it, and a
-// listener is on a hook that the served major owns marked remote and that hooks declares
-// at stage.
+// listener is on a hook that the served major owns marked remote, of a served major that
+// holds a version that requires.definitions names, as the contribution-set clause reads
+// the mark of a hook at those majors (ADR-048 decision 39, decided under the owner's
+// delegation of 2026-12-05), and that hooks declares at stage.
 func (h *Handshake) Register(definition, hook, stage string) error {
 	sd, what, err := h.served(definition)
 	if err != nil {
@@ -98,9 +100,11 @@ func (h *Handshake) Register(definition, hook, stage string) error {
 		}
 		return nil
 	}
-	switch {
+	switch name, _, _ := strings.Cut(definition, "@"); {
 	case sd.Hooks[hook].Remote != "yes":
 		return deny(CheckRemoteScope, "the registration is a listener on a hook that %s does not own marked remote (ADR-041 decision 14)", what)
+	case !requiredAt(h.man, name, sd):
+		return deny(CheckRemoteScope, "the registration is a listener of %s, which requires.definitions of the kept manifest does not name (ADR-048 decision 39)", what)
 	case !slices.Contains(h.man.Hooks, ManifestHook{Hook: hook, Stage: stage}):
 		return deny(CheckRemoteScope, "the registration is a listener on %s, and the hooks of the kept manifest do not declare it at that stage (ADR-020 decision 35)", hook)
 	}
