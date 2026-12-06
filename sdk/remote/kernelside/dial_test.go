@@ -39,6 +39,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -162,16 +163,21 @@ func instanceTLS(own, trusted pair) *tls.Config {
 		}}
 }
 
-// counting is a listener that counts the connections that it accepts.
+// counting is a listener that counts the connections that it accepts, and wraps each
+// with own unless it is nil.
 type counting struct {
 	net.Listener
-	n atomic.Int32
+	n   atomic.Int32
+	own func(net.Conn) net.Conn
 }
 
 func (l *counting) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
 	if err == nil {
 		l.n.Add(1)
+		if l.own != nil {
+			c = l.own(c)
+		}
 	}
 	return c, err
 }
@@ -190,7 +196,7 @@ func serveAt(t testing.TB, at string, p *plugin, cfg *tls.Config) (string, *coun
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &counting{Listener: lis}
+	l := &counting{Listener: lis, own: p.own}
 	var opts []grpc.ServerOption
 	if cfg != nil {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(cfg)))
@@ -728,12 +734,15 @@ func TestRevokedAtTheLivenessCheck(t *testing.T) {
 
 // A pin that is deleted after the read of Dial, while the handshake runs, ends the
 // session within one Timings.Ping of the deletion: the pin is read again as the handshake
-// ends, so the handshake is refused with UNAUTHENTICATED and revoked, as at a liveness
-// check, and no stream opens on that dial (ADR-041 decision 26; ADR-063 decision 23). The
-// end of the handshake comes within that interval while the handshake bound is under it,
-// 2 s under the 10 s of a release; the case keeps that order.
+// ends, after the gate's verdict, so the handshake is refused with UNAUTHENTICATED and
+// revoked, as at a liveness check. The session stream has opened on that dial by then,
+// and the Bye with revoked ends it before any Activate, so no config of the row reaches
+// the instance (ADR-041 decision 26; ADR-063 decision 23). The end of the handshake comes
+// within that interval while the handshake bound is under it, 2 s under the 10 s of a
+// release; the case keeps that order.
 func TestRevokedWhileTheHandshakeRuns(t *testing.T) {
 	ids := newIdentities(t)
+	frames := make(chan *remotev0.KernelFrame, 64)
 	p := &plugin{
 		hello: func(ctx context.Context, _ *handshake.Hello) (*handshake.Hello, error) {
 			select {
@@ -742,12 +751,7 @@ func TestRevokedWhileTheHandshakeRuns(t *testing.T) {
 			}
 			return answer(), nil
 		},
-		session: script(identify(), func(s session, _ *remotev0.Open) error {
-			if _, err := activate(s, ok0); err != nil {
-				return err
-			}
-			return drain(s, nil)
-		})}
+		session: script(identify(), func(s session, _ *remotev0.Open) error { return drain(s, frames) })}
 	addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
 	files := home(t, ids.kernel, &ids.instance)
 	ctx := timeout(t, 10*time.Second)
@@ -770,4 +774,82 @@ func TestRevokedWhileTheHandshakeRuns(t *testing.T) {
 	if took := time.Since(start); !isStatus(err, codes.Unauthenticated, remote.ReasonRevoked) || took > tm.Ping {
 		t.Errorf("the pin deleted as the handshake starts: %v after %v, want revoked within one Timings.Ping of %v", err, took, tm.Ping)
 	}
+	for _, f := range all(frames) {
+		if a := f.GetActivate(); a != nil {
+			t.Errorf("the instance read an Activate after its pin was deleted, with the config %q", a.GetConfig())
+		}
+	}
+}
+
+// slowly is the plugin's end of a connection that reads at about 2.5 MiB/s, 32 KiB at a
+// time, as a plugin that reads its Results slowly and each within Timings.Pong.
+type slowly struct{ net.Conn }
+
+func (c slowly) Read(b []byte) (int, error) {
+	time.Sleep(12500 * time.Microsecond)
+	return c.Conn.Read(b[:min(len(b), 32<<10)])
+}
+
+// The pin is read on a cadence that no wait for the lock of the stream's sends delays. A
+// Ping that waits behind the Results of callbacks, which a plugin that reads slowly takes
+// within Timings.Pong each, does not hold the read of the pin, so a session whose pin is
+// deleted reads revoked within one Timings.Ping, and its connection closes once its Bye
+// is cut at Timings.Pong (ADR-041 decision 26).
+func TestRevokedWhileThePingWaits(t *testing.T) {
+	expectfail.Run(t, "the pin is read on the goroutine that waits to send the Ping", func(t testing.TB) {
+		ids := newIdentities(t)
+		sent := make(chan struct{})
+		p := &plugin{own: func(c net.Conn) net.Conn { return slowly{c} }, session: script(identify(), func(s session, o *remotev0.Open) error {
+			if _, err := activate(s, ok0); err != nil {
+				return err
+			}
+			for n := range uint64(8) {
+				if err := s.Send(callback(o.Activation, n)); err != nil {
+					return err
+				}
+			}
+			close(sent)
+			for { // the plugin reads on, and answers each Ping
+				f, err := s.Recv()
+				if err != nil {
+					return nil
+				}
+				if f.GetPing() != nil {
+					s.Send(&remotev0.PluginFrame{Re: f.Id, Message: &remotev0.PluginFrame_Pong{Pong: &remotev0.Pong{}}})
+				}
+			}
+		})}
+		addr, _ := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+		files := home(t, ids.kernel, &ids.instance)
+		ctx := timeout(t, 30*time.Second)
+		tm := Timings{Ping: 500 * time.Millisecond, Pong: 3 * time.Second}
+		c, err := Dial(ctx, addr, files, tm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		r := row(nil)
+		r.Callback = func(context.Context, *remotev0.Callback) ([]byte, error) { return make([]byte, 3<<20), nil }
+		if err := c.Handshake(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Activate(ctx, "g1", []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		next(t, sent)
+		time.Sleep(700 * time.Millisecond) // the Ping waits behind the Results
+		start := time.Now()
+		if err := os.Remove(files.Pin); err != nil {
+			t.Fatal(err)
+		}
+		for !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) && time.Since(start) < 15*time.Second {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if took, most := time.Since(start), tm.Ping+300*time.Millisecond; !isStatus(c.Err(), codes.Unauthenticated, remote.ReasonRevoked) || took > most {
+			t.Fatalf("the session read %v %v after its pin was deleted, want revoked within one Timings.Ping of %v and a slack, by %v", c.Err(), took, tm.Ping, most)
+		}
+		if !ended(c, tm.Pong+time.Second) {
+			t.Errorf("the connection was open %v after the session read revoked, want closed once its Bye is cut at Timings.Pong of %v", tm.Pong+time.Second, tm.Pong)
+		}
+	})
 }
