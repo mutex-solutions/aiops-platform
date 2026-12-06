@@ -23,6 +23,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -244,6 +245,9 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"bytes after the table and a member named twice": "sidecars-static reads a table with bytes after it, or with a member named twice, as the closed form",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -366,6 +370,42 @@ func TestTheRow(t *testing.T) {
 			r.until(r.row, kernel.Active)
 			r.neverFailed(w.f)
 			r.neverFailed(r.row)
+		}},
+		// Decisions 62 and 66: the closed form is one object with nothing but white space
+		// after it, and no object names a member twice, which encoding/json would read as
+		// its last value. A stray bracket or brace after the table, the start of a second
+		// table after it, and a member named twice at the top or in a line are each a fault,
+		// logged once with the path, at which the instance is not ready.
+		{"bytes after the table and a member named twice", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			line := `{"name": "` + x + `", "address": "` + addr1 + `", "attempt": "` + try1 + `"}`
+			table := `{"tableVersion": 1, "endpoints": [` + line + `]}`
+			bad := []string{
+				table + `]`,
+				table + "\n}",
+				table + "\n]\n" + `{"tableVersion": 1, "endp`,
+				`{"tableVersion": 2, "tableVersion": 1, "endpoints": [` + line + `]}`,
+				`{"tableVersion": 1, "endpoints": [{"name": "` + y + `", ` + line[1:] + `]}`,
+			}
+			for _, content := range bad {
+				r.raw(content)
+				if e, err := w.endpoint(x); !errors.Is(err, def.ErrNotReady) {
+					r.tb.Fatalf("Endpoint on the file %q = %+v, %v; want ErrNotReady", content, e, err)
+				}
+				// The check that the lookup asked for has read the fault once the consumer
+				// is PENDING; a good file, read by the next check, comes between two faults,
+				// so that each is logged and no read of one ends after the repair.
+				r.until(w.f, kernel.Pending)
+				r.Set(x, addr1, try1)
+				r.notify()
+				r.until(w.f, kernel.Active)
+			}
+			if n := r.logs.count("endpoint table", filepath.Join(r.home, def.TableFile)); n != len(bad) {
+				r.tb.Errorf("%d lines of the log name a fault of the table with its path, want %d, one for each fault:\n%s", n, len(bad), r.logs)
+			}
+			r.neverFailed(w.f)
 		}},
 		// Decisions 29, 62 and 66, with the one dialler of the endpoint, the TLS dial of
 		// ADR-041 decision 28: an address is a host, an IP address or a name of letters,
@@ -509,7 +549,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }
