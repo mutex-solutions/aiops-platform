@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -243,6 +245,10 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"an address that the TLS dial refuses": "the row reads a port with strconv.Atoi and no grammar of the host",
+		"a missing name after a repaired file": "a hold that a fault made logs no name with no line after the repair",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -366,6 +372,41 @@ func TestTheRow(t *testing.T) {
 			r.neverFailed(w.f)
 			r.neverFailed(r.row)
 		}},
+		// Decisions 29, 62 and 66, with the one dialler of the endpoint, the TLS dial of
+		// ADR-041 decision 28: an address is a host, an IP address or a name of letters,
+		// digits, '-', '_' and '.', and a port of 1 to 65535 in decimal digits, as that dial
+		// reads it, so a line whose address it refuses is a fault of the closed form: no
+		// instance is ready, the consumer is PENDING and never FAILED, each fault is logged
+		// once with the path, and the repair admits.
+		{"an address that the TLS dial refuses", true, func(r *rig) {
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Pending)
+			path := filepath.Join(r.home, def.TableFile)
+			bad := []string{"x.invalid:+7443", " x.invalid:7443", "x invalid:7443", "x/y:7443"}
+			for i, a := range bad {
+				// The line of x follows i lines of names that sort before it, so the fault of
+				// each address names another line and has a text of its own, which the row
+				// logs once; a check runs after a notification, so the case notifies until
+				// the row has logged the fault.
+				r.mu.Lock()
+				for j := range i {
+					r.lines["aiops-test/a"+strconv.Itoa(j)] = [2]string{addr2, try2}
+				}
+				r.mu.Unlock()
+				r.Set(x, a, try1)
+				for end := time.Now().Add(10 * time.Second); r.logs.count(path, "endpoint "+strconv.Itoa(i+1)+":") == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+					r.notify()
+				}
+				r.until(w.f, kernel.Pending)
+			}
+			if n := r.logs.count("endpoint table", path); n != len(bad) {
+				r.tb.Errorf("%d lines of the log name a fault of the table with its path, want %d, one for each address:\n%s", n, len(bad), r.logs)
+			}
+			r.Set(x, addr1, try1)
+			r.notify()
+			r.until(w.f, kernel.Active)
+			r.neverFailed(w.f)
+		}},
 		// Decisions 62, 63 and 66: a check that reads a fault holds each name that it refuses
 		// as one with no line, on the waits, so the repair of a file that was damaged at the
 		// check is answered within one wait, with no command.
@@ -398,6 +439,23 @@ func TestTheRow(t *testing.T) {
 			r.Set(x, addr1, try1)
 			r.clock.Advance(waits[1])
 			r.until(w.f, kernel.Active)
+		}},
+		// Decision 62: a name that a check refused for a fault of the file, of which the
+		// repaired file holds no line, is logged once as a name with no line, at the first
+		// check that reads the table, and its waits go on.
+		{"a missing name after a repaired file", true, func(r *rig) {
+			r.raw(`not a table`)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+			r.Set(y, addr1, try1)
+			r.clock.Advance(waits[0])
+			r.due(r.clock.Now().Add(waits[1]))
+			r.notify()
+			r.until(w.f, kernel.Pending)
+			if n := r.logs.count("holds no line", x); n != 1 {
+				r.tb.Errorf("%d lines of the log say that the table holds no line of %s, want 1:\n%s", n, x, r.logs)
+			}
 		}},
 		// ADR-041 decision 18: a report asks for the check whatever the table holds, so a
 		// report after the line of the instance left the table, or after the file was
@@ -456,7 +514,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(tb testing.TB) { c.run(newRig(tb, c.home)) })
 		})
 	}
 }
