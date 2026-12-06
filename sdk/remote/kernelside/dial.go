@@ -51,8 +51,9 @@ type Files struct {
 // pair at each call and keeps neither across calls, so files replaced between two dials
 // are used at the second, and the session of the Conn reads the pin again every liveness
 // interval, Timings.Ping (decision 26). It logs to slog.Default the plugin id and the
-// fingerprint of the instance's certificate, once for the connection, and nothing of a
-// key (decisions 21 and 23).
+// fingerprint of the instance's certificate, once for each connection, one that the
+// channel dials again with the same TLS among them, and nothing of a key (decisions 21
+// and 23).
 //
 // Its errors, with no byte sent where the dial fails before it connects:
 //   - an endpoint of any other form than a host and a port, a Unix socket, a target of
@@ -118,7 +119,6 @@ func Dial(ctx context.Context, endpoint string, files Files, t Timings) (*Conn, 
 		cc.Close()
 		return nil, err
 	}
-	slog.Default().Info("kernelside: the identity of a plugin", "plugin", files.Plugin, "fingerprint", fingerprint(pin.Raw))
 	c := Over(cc, t)
 	c.start, c.files, c.pin = start, files, pin.Raw
 	return c, nil
@@ -277,11 +277,12 @@ func (p pinned) Clone() credentials.TransportCredentials {
 	return pinned{p.TransportCredentials.Clone(), p.d}
 }
 
-// first is a connection of Dial whose first read reports its outcome. In TLS 1.3 the
-// handshake of the client ends before the instance has read the kernel's certificate, so
-// the instance's first bytes, its HTTP/2 preface, show that it accepted it, and an alert
-// in their place, which crypto/tls returns as a *net.OpError whose Op is "remote error",
-// that it refused it.
+// first is a connection of Dial whose first read reports its outcome and logs the
+// identity where decision 21 has passed both ways. In TLS 1.3 the handshake of the
+// client ends before the instance has read the kernel's certificate, so the instance's
+// first bytes, its HTTP/2 preface, show that it accepted it, and an alert in their
+// place, which crypto/tls returns as a *net.OpError whose Op is "remote error", that it
+// refused it.
 type first struct {
 	net.Conn
 	d    *dialing
@@ -296,6 +297,7 @@ func (f *first) Read(b []byte) (int, error) {
 		var op *net.OpError
 		switch {
 		case n > 0 || err == nil:
+			slog.Default().Info("kernelside: the identity of a plugin", "plugin", f.d.files.Plugin, "fingerprint", fingerprint(f.d.pin.Raw))
 			f.d.report(nil)
 		case errors.As(err, &op) && op.Op == "remote error":
 			f.d.report(f.d.refused("refused the kernel's certificate " + fingerprint(f.d.kernel)))

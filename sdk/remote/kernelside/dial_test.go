@@ -40,7 +40,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -257,9 +256,6 @@ func identityRefused(err error, text string) bool {
 func TestDial(t *testing.T) {
 	ids := newIdentities(t)
 	ctx := func(t testing.TB) context.Context { return timeout(t, 10*time.Second) }
-	marks := expectfail.Set{
-		"the pinned instance on a connection dialled again": "Dial logs the identity once, for the first connection alone",
-	}
 	notPinned := func(expected, saw pair) string {
 		return fmt.Sprintf("the peer at the endpoint of acme/echo is not the pinned instance: expected %s, saw %s", expected.fingerprint(), saw.fingerprint())
 	}
@@ -571,7 +567,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
