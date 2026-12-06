@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,5 +81,30 @@ func TestTheProxyListensOnTheHooksOfProbe(t *testing.T) {
 	f.Await(ctx)
 	if got, err := p.Dispatch(ctx, probe.Seen, "x"); got != nil || err != nil {
 		t.Errorf("a dispatch once the proxy is disposed: %v, %v; want no listener", got, err)
+	}
+}
+
+// The proxy puts a listener at the stage that its Register names (ADR-041 decision 14):
+// with the plugin listening on probe/seen at late alone, a listener of the test at early
+// gives no answer and runs first, and the dispatch goes on to the plugin's listener at
+// late. The kernel orders the listeners of one stage by the id of their fiber, and the id
+// of the test's listener sorts after that of the proxy's, so a listener of the proxy put
+// at early would answer before the test's listener ran.
+func TestTheProxyPutsAListenerAtItsStage(t *testing.T) {
+	k, p := world(t)
+	f := k.Root.Plugin(proxytest.Value(t, manifest, proxytest.Short, probeprovider.Served()), map[string]any{"listen": []any{"probe/seen@late"}})
+	k.Want(f, kernel.Active)
+	var ran atomic.Bool
+	early := k.Root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/zz-early", Inject: []kernel.Dep{kernel.Need(probe.Key)},
+		Hooks: []kernel.HookUse{probe.Seen.Use("early")},
+		Apply: func(c *kernel.Context, _ any) error {
+			probe.Seen.On(c, "early", func(context.Context, string) (any, error) { ran.Store(true); return nil, nil })
+			return nil
+		}}), nil)
+	k.Want(early, kernel.Active)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if got, err := p.Dispatch(ctx, probe.Seen, "x"); err != nil || got != "probe/seen@late:x" || !ran.Load() {
+		t.Errorf("the dispatch of probe/seen: %v, %v, with the listener of the test at early run %v; want probe/seen@late:x after it", got, err, ran.Load())
 	}
 }
