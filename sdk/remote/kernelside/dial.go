@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -42,8 +43,9 @@ type Files struct {
 // (decision 60). It connects to endpoint, a TCP host and port, over TLS 1.3 with the
 // kernel's pair, and returns the same *Conn as Over once decision 21 has passed both ways:
 // the instance presented the pin of files.Plugin, whose one URI name is
-// aiops://plugin/<id>, and it accepted the kernel's certificate, which TLS 1.3 shows the
-// kernel only by the first bytes that the instance sends after the handshake. Handshake
+// aiops://plugin/<id>, it asked for the kernel's certificate in its handshake, and it
+// accepted it, which TLS 1.3 shows the kernel only by the first bytes that the instance
+// sends after the handshake. Handshake
 // then runs on the Conn, within the same handshake bound of t, which runs from this call
 // (decision 16). It reads the pin and the kernel's pair at each call and keeps neither
 // across calls, so files replaced between two dials are used at the second, and the
@@ -63,7 +65,8 @@ type Files struct {
 //     <id> is not the pinned instance: expected <fingerprint>, saw <fingerprint>", which
 //     the kernel side logs with the rule and the fingerprint that it saw, "... refused the
 //     kernel's certificate <fingerprint>" or "... did not complete the TLS handshake", as a
-//     listener in plaintext or of TLS 1.2 alone does not;
+//     listener in plaintext, one of TLS 1.2 alone and one that asks for no certificate
+//     do not;
 //   - an endpoint that cannot be reached is UNAVAILABLE, and a dial that passes the
 //     handshake bound an error that matches context.DeadlineExceeded, an instance that did
 //     not answer, which is no refusal (row 3 of that decision; decision 18); an end of ctx
@@ -86,8 +89,10 @@ func Dial(ctx context.Context, endpoint string, files Files, t Timings) (*Conn, 
 	}
 	d := &dialing{files: files, endpoint: endpoint, pin: pin, kernel: own.Certificate[0], outcome: make(chan error, 1)}
 	// No chain is built: verify compares the certificate that the instance presents with
-	// the pin (decision 20).
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{own}, InsecureSkipVerify: true, VerifyPeerCertificate: d.verify}
+	// the pin (decision 20). The kernel's pair goes to an instance that asks for it, and
+	// the ask is counted.
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyPeerCertificate: d.verify,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { d.asked.Add(1); return &own, nil }}
 	cc, err := grpc.NewClient("passthrough:///"+endpoint, grpc.WithTransportCredentials(pinned{credentials.NewTLS(cfg), d}), grpc.WithContextDialer(d.dial))
 	if err != nil {
 		return nil, fmt.Errorf("kernelside: %w", err)
@@ -173,7 +178,8 @@ type dialing struct {
 	files    Files
 	endpoint string
 	pin      *x509.Certificate
-	kernel   []byte // the kernel's certificate
+	kernel   []byte       // the kernel's certificate
+	asked    atomic.Int32 // the handshakes in which the instance asked for it
 	outcome  chan error
 }
 
@@ -229,16 +235,22 @@ func (d *dialing) verify(raw [][]byte, _ [][]*x509.Certificate) error {
 }
 
 // pinned is the TLS of Dial, whose handshake and first read report the outcome of the
-// connection.
+// connection. A handshake in which the instance asked for no certificate showed it no
+// kernel, so decision 21 has not passed both ways, whatever the instance sends then.
 type pinned struct {
 	credentials.TransportCredentials
 	d *dialing
 }
 
 func (p pinned) ClientHandshake(ctx context.Context, authority string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	asked := p.d.asked.Load()
 	conn, info, err := p.TransportCredentials.ClientHandshake(ctx, authority, raw)
 	var seen notPinned
 	switch {
+	case err == nil && p.d.asked.Load() == asked:
+		conn.Close()
+		err = errors.New("kernelside: the instance asked for no certificate")
+		p.d.report(p.d.refused("did not complete the TLS handshake"))
 	case err == nil:
 		return &first{Conn: conn, d: p.d, read: make(chan struct{})}, info, nil
 	case errors.As(err, &seen):

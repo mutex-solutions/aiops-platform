@@ -273,7 +273,6 @@ func TestDial(t *testing.T) {
 	marks := expectfail.Set{
 		"a host that a URL would read otherwise": "hostPort admits a host with ?, # or %, which gRPC reads as a URL",
 		"an IPv6 address with a zone":            "gRPC parses the endpoint as a URL, whose escape the zone breaks",
-		"a peer that asks for no certificate":    "Dial reads the first bytes of an instance that never asked for the kernel's certificate as its acceptance",
 	}
 	for _, tc := range []struct {
 		name string
