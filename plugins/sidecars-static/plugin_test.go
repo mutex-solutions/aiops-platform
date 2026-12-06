@@ -337,6 +337,12 @@ func TestTheRow(t *testing.T) {
 			w.report(x, try1)
 			r.until(w.f, kernel.Pending)
 			r.reported(map[string]time.Time{x: at})
+			// A lookup of the instance that the report holds is not ready, and asks for the
+			// check (decision 62).
+			asked := r.asked.Load()
+			if e, err := w.endpoint(x); !errors.Is(err, def.ErrNotReady) || r.asked.Load() == asked {
+				r.tb.Errorf("Endpoint(%s) while a report holds it = %+v, %v, with %d checks asked for; want ErrNotReady and one more", x, e, err, r.asked.Load()-asked)
+			}
 			r.due(at.Add(waits[0]))
 			r.clock.Advance(waits[0])
 			r.until(w.f, kernel.Active)

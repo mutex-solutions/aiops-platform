@@ -1352,7 +1352,7 @@ plugins:
           clock: ["0.1"]
           launch: ["0.4"]
           sidecars: ["0.1"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"launch":{"version":"0.4"},"sidecars":{"version":"0.1","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"43a4bd429dbf7cae4594d82bb995d8dd1fcaaf0b4d0a450f4e9b5b7c909b0254"},"name":"aiops/sidecars-static@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"launch":{"version":"0.4"},"sidecars":{"version":"0.1","suite":2,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"43a4bd429dbf7cae4594d82bb995d8dd1fcaaf0b4d0a450f4e9b5b7c909b0254"},"name":"aiops/sidecars-static@0.1.0"}]}'
 modules:
   - path: github.com/asaskevich/govalidator
     version: v0.0.0-20230301143203-a9d515a09cc2
@@ -2618,7 +2618,7 @@ serves:
             remote: "no"
     sidecars:
       - version: "0.1"
-        suite: 1
+        suite: 2
         remote: "no"
         classes:
           sidecars:

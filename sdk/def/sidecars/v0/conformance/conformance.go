@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package conformance is the suite of the sidecars definition, revision 1: what every
+// Package conformance is the suite of the sidecars definition, revision 2: what every
 // provider of sidecars.Key and the fake must do (07-c4-plugin-sdk.md §8.2, T2 "every
 // provider and the fake behave the same"). It holds the eight cases of ADR-047
 // decision 61 and of the note of 2026-12-05 at decision 67, each named by its number
-// there. The obligations half holds a provider to whom it admits and what it answers:
+// there; revision 2 has case 6 hold a name that a report holds as not ready at a lookup
+// as well as one whose line left (decision 62; the note of 2026-12-06 at decision 67). The obligations half holds a provider to whom it admits and what it answers:
 // cases 1, 2, 3, 5 and 8. The guard half holds it to what it refuses and to its
 // release: cases 4, 6 and 7. Each obligation has an id, the first word of its case's
 // name.
@@ -142,6 +143,10 @@ func Run(t *testing.T, mount Mount) {
 			u.is(w, kernel.Active)
 			if e, err := w.endpoint(b); err == nil || e != (sidecars.Endpoint{}) {
 				t.Errorf("Endpoint(%s), which the consumer did not declare, = %+v, %v; want a refusal", b, e, err)
+			}
+			w.report(a, try1)
+			if e, err := w.endpoint(a); !errors.Is(err, sidecars.ErrNotReady) || e != (sidecars.Endpoint{}) {
+				t.Errorf("Endpoint(%s) after a report on its attempt = %+v, %v; want ErrNotReady", a, e, err)
 			}
 			u.lines.Remove(a)
 			if e, err := w.endpoint(a); !errors.Is(err, sidecars.ErrNotReady) || e != (sidecars.Endpoint{}) {
