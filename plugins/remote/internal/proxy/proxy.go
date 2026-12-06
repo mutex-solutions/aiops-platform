@@ -133,7 +133,7 @@ func New(defined kernel.Plugin, kept []byte, m plugin.Manifest, set plugin.Contr
 	defined.Inject[i] = kernel.NeedWith(sidecars.Key, sidecars.Instances{m.ID})
 	t := o.Timings.Resolve()
 	return plugin.FromManifest(defined, m, set, func(c *kernel.Context, m plugin.Manifest, cfg *plugin.ManifestConfig) error {
-		r := &row{o: o, t: t, m: m, kept: kept, cfg: cfg, entries: map[string]*entry{}, calls: map[uint64]context.CancelFunc{}}
+		r := &row{o: o, t: t, m: m, kept: kept, cfg: cfg, entries: map[string]*entry{}, unwound: map[string]*entry{}, calls: map[uint64]context.CancelFunc{}}
 		return r.apply(c)
 	})
 }
@@ -155,7 +155,7 @@ type row struct {
 	mu      sync.Mutex
 	cur     *session                      // the session of the last activation
 	entries map[string]*entry             // the registrations, by definition and name
-	unwound map[string]*entry             // those that the last handover unwinds, until a Register of theirs
+	unwound map[string]*entry             // those that a handover unwinds, until a Register of theirs or the end of the row
 	calls   map[uint64]context.CancelFunc // the calls in flight
 	call    uint64
 
@@ -563,11 +563,12 @@ func (r *row) unregister(s *session, effect uint64) error {
 
 // handover makes s the current session and unwinds each entry that its activation did not
 // register again by Activated (ADR-041 decision 18), which a Register of its definition
-// and name in that activation waits for (register).
+// and name in that activation, or in a later one, waits for (register): the entries that
+// an earlier handover still unwinds are kept. An entry stays until a Register of its key
+// takes it, at most one for each name that the instance registered, and goes with the row.
 func (r *row) handover(s *session) {
 	r.mu.Lock()
 	var stale []*entry
-	r.unwound = map[string]*entry{}
 	for k, e := range r.entries {
 		if e.epoch != s.id.Epoch {
 			stale = append(stale, e)
