@@ -46,13 +46,13 @@ type Files struct {
 // the instance presented the pin of files.Plugin, whose one URI name is
 // aiops://plugin/<id>, it asked for the kernel's certificate in its handshake, and it
 // accepted it, which TLS 1.3 shows the kernel only by the first bytes that the instance
-// sends after the handshake. Handshake
-// then runs on the Conn, within the same handshake bound of t, which runs from this call
-// (decision 16). It reads the pin and the kernel's pair at each call and keeps neither
-// across calls, so files replaced between two dials are used at the second, and the
-// session of the Conn reads the pin again at each liveness check (decision 26). It logs
-// to slog.Default the plugin id and the fingerprint of the instance's certificate, once
-// for the connection, and nothing of a key (decisions 21 and 23).
+// sends after the handshake. Handshake then runs on the Conn, within the same handshake
+// bound of t, which runs from this call (decision 16). It reads the pin and the kernel's
+// pair at each call and keeps neither across calls, so files replaced between two dials
+// are used at the second, and the session of the Conn reads the pin again every liveness
+// interval, Timings.Ping (decision 26). It logs to slog.Default the plugin id and the
+// fingerprint of the instance's certificate, once for the connection, and nothing of a
+// key (decisions 21 and 23).
 //
 // Its errors, with no byte sent where the dial fails before it connects:
 //   - an endpoint of any other form than a host and a port, a Unix socket, a target of
@@ -120,7 +120,7 @@ func Dial(ctx context.Context, endpoint string, files Files, t Timings) (*Conn, 
 	return c, nil
 }
 
-// revoked reads the pin of a connection of Dial again, at a liveness check, and returns
+// revoked reads the pin of a connection of Dial again, every liveness interval, and returns
 // the status of the Bye that ends its session where the pin is absent, or is not the
 // certificate that the session was opened with (decision 26). A connection of Over has no
 // pin.

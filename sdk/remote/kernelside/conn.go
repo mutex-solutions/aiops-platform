@@ -116,8 +116,8 @@ type Conn struct {
 	start time.Time
 	p     Peer
 	// files and pin are those of a connection of Dial: the paths that it read and the pin
-	// that the session was opened with, which each liveness check reads again (revoked). A
-	// connection of Over has neither.
+	// that the session was opened with, which the session reads again every liveness
+	// interval (revoked). A connection of Over has neither.
 	files Files
 	pin   []byte
 
