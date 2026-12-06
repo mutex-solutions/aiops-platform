@@ -476,13 +476,21 @@ func (r *row) holder(reg *remotev0.Register, e *entry) (string, string, kernel.P
 			return srv.ServeListen(c, l.Hook, l.Stage, func(ctx context.Context, method string, in, out any) error { return e.Invoke(ctx, 0, method, in, out) })
 		}}, nil
 	}
-	i := slices.IndexFunc(r.o.Adapters, func(a Adapter) bool { return a.Definition == reg.Definition })
+	// The table holds one adapter per major, and the gate has judged the minor (check 3).
+	i := slices.IndexFunc(r.o.Adapters, func(a Adapter) bool { return majorOf(a.Definition) == majorOf(reg.Definition) })
 	if i < 0 {
 		return "", "", kernel.Plugin{}, unknown("the proxy holds no kernel half of " + reg.Definition)
 	}
 	a, name := r.o.Adapters[i], reg.GetContribution().GetName()
 	return name, a.Label(name), kernel.Plugin{Inject: []kernel.Dep{kernel.NeedKey(a.Key)},
 		Apply: func(c *kernel.Context, _ any) error { return a.Register(c, name, e, reg.EffectId) }}, nil
+}
+
+// majorOf is the name and the major of a definition version name@major.minor.
+func majorOf(definition string) string {
+	name, version, _ := strings.Cut(definition, "@")
+	major, _, _ := strings.Cut(version, ".")
+	return name + "@" + major
 }
 
 // mount mounts p, which holds the registration name of definition, as a child fiber, and

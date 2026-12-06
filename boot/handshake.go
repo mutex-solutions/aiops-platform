@@ -123,10 +123,11 @@ func (h *Handshake) Callback(definition string) error {
 }
 
 // served returns the served major that holds def, name@major.minor, by the minor rule of
-// a registration, the exact minor at major 0 and at a stable major a served minor at
-// least the one named (07-c4-plugin-sdk.md:1129), and def as the entry names it from its
-// own data: the name only where serves holds it, and the version as numbers. The error
-// says why none does, in those words.
+// section 4.1 that 07-c4-plugin-sdk.md:1129 points to, as check 2 reads it: at major 0
+// the exact minor, or one from the compatibleFrom of the served major up to the served
+// minor (07-c4-plugin-sdk.md:552), and at a stable major a served minor at least the one
+// named; and def as the entry names it from its own data: the name only where serves
+// holds it, and the version as numbers. The error says why none does, in those words.
 func (h *Handshake) served(def string) (ServedDefinition, string, error) {
 	name, version, _ := strings.Cut(def, "@")
 	major, minor, ok := majorMinor(version)
@@ -139,7 +140,7 @@ func (h *Handshake) served(def string) (ServedDefinition, string, error) {
 		what = fmt.Sprintf("%s at %d.%d", name, major, minor)
 	}
 	for _, sd := range sds {
-		if minorServed(version, sd.Version, "") {
+		if minorServed(version, sd.Version, sd.CompatibleFrom) {
 			return sd, what, nil
 		}
 	}
