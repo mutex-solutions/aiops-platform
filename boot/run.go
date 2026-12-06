@@ -307,6 +307,7 @@ type run struct {
 	moved    chan struct{}          // pinged at each change of state, for waitUnloads
 	reader   atomic.Pointer[reader]
 	failed   atomic.Pointer[sync.Map] // the fibers boot's observer saw FAILED, by id, each with whether an ACTIVE followed, while boot runs; nil after
+	held     held                     // what the provider of sidecars holds after a report
 	onEvent  func(kernel.LedgerEvent) // a seam of the tests: runs first in boot's observer
 }
 
@@ -617,7 +618,7 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.KillSwitchesKey.Provide(c, switches(ReadKillSwitches(envOf(o.Env)))),
 		launch.AppExitKey.Provide(c, appExit{reqs: r.exits}),
 		launch.RemoteHandshakeKey.Provide(c, handshakes{signed: pc.signed}),
-		launch.SidecarsRecheckKey.Provide(c, recheck{root: r.root, keys: cat.keys}),
+		launch.SidecarsRecheckKey.Provide(c, recheck{root: r.root, keys: cat.keys, held: &r.held}),
 	)
 }
 
@@ -743,6 +744,7 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 			_ = r.root.AwaitObservers(actx) // an overflow or the bound leaves what boot's observer saw
 			cancel()
 		}
+		v.Held = r.held.reported(g.Rows)
 		var again composition.Generation
 		for _, row := range g.Rows {
 			v.Rows[row.ID] = State(row.State)

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -783,10 +785,34 @@ const sidecarsKey = "sidecars"
 
 // recheck is the sidecarsRecheck service (ADR-041 decision 49): it notifies the key
 // sidecars alone, so the kernel runs the availability check of each of its consumers
-// again. Once the root is closing it refuses with kernel.ErrInactive.
+// again, and keeps in held the instances that the provider holds after a report. Once
+// the root is closing it refuses with kernel.ErrInactive.
 type recheck struct {
 	root *kernel.Root
 	keys map[string]kernel.AnyKey
+	held *held
+}
+
+// held is what the provider of sidecars last said that it holds after a report: each
+// instance with the time of its report, which the status names among what the row of
+// that instance waits for (ADR-041 decision 18, "The report", its note of 2026-12-06).
+type held struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+// reported returns, by row of g, what the row waits for of what held holds: the key, the
+// instance, the row's plugin, and the time of its report.
+func (h *held) reported(rows []composition.Row) map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string]string{}
+	for _, row := range rows {
+		if at, ok := h.at[row.Plugin]; ok {
+			out[row.ID] = sidecarsKey + ": " + row.Plugin + " reported at " + at.UTC().Format(time.RFC3339)
+		}
+	}
+	return out
 }
 
 var _ launch.SidecarsRecheck = recheck{}
@@ -803,12 +829,14 @@ func (r recheck) Recheck() error {
 	return r.root.Notify(ctx, k)
 }
 
-// Reported is a stand-in that keeps nothing of what the provider holds after a report;
-// once the root is closing it refuses with kernel.ErrInactive.
-func (r recheck) Reported(map[string]time.Time) error {
+// Reported keeps what the provider holds after a report, in place of what it said last.
+func (r recheck) Reported(at map[string]time.Time) error {
 	if r.root.Context().Std().Err() != nil {
 		return kernel.ErrInactive
 	}
+	r.held.mu.Lock()
+	defer r.held.mu.Unlock()
+	r.held.at = maps.Clone(at)
 	return nil
 }
 

@@ -40,6 +40,10 @@ const (
 type StateView struct {
 	Rows      map[string]State
 	Providers map[string]bool
+	// Held is, by row, what a row that is not ACTIVE waits for beside its keys: the
+	// instance that the provider of sidecars holds after a report, with the time of the
+	// report (ADR-041 decision 18, "The report").
+	Held map[string]string
 }
 
 // RequiredSet is the required set of one process: the ids of the required
@@ -288,7 +292,8 @@ func stateName(s State) string {
 	return string(s)
 }
 
-// waiting returns the keys of a row that have no ACTIVE provider, sorted.
+// waiting returns the keys of a row that have no ACTIVE provider, sorted, and, for a row
+// that is not ACTIVE, what it waits for of v.Held.
 func waiting(g Graph, v StateView, id string) []string {
 	var ks []string
 	for _, k := range g.needs[id] {
@@ -297,11 +302,13 @@ func waiting(g Graph, v StateView, id string) []string {
 		}
 	}
 	sort.Strings(ks)
+	if h := v.Held[id]; h != "" && v.Rows[id] != StateActive {
+		ks = append(ks, h)
+	}
 	return ks
 }
 
-// waitsFor returns " and waits for k1, k2" for the keys of a row that have no
-// ACTIVE provider, or "".
+// waitsFor returns " and waits for k1, k2" for what a row waits for, or "".
 func waitsFor(g Graph, v StateView, id string) string {
 	ks := waiting(g, v, id)
 	if len(ks) == 0 {
