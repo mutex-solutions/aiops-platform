@@ -32,8 +32,11 @@ type Listener func(ctx context.Context, msg string) (string, error)
 // manifest takes no consumer-bound key (ADR-063 decision 10).
 var Key = kernel.NewKey[Probe]("probe", 0)
 
+// SeenStages are the stages of Seen in chain order, which its definition.yaml lists.
+var SeenStages = []string{"early", "late"}
+
 // The two hooks of probe, which the provider of Key dispatches.
 var (
-	Seen   = kernel.NewEvent[string]("probe/seen", kernel.OwnedBy(Key), kernel.Stages("early", "late"))
+	Seen   = kernel.NewEvent[string]("probe/seen", kernel.OwnedBy(Key), kernel.Stages(SeenStages...))
 	Signed = kernel.NewEvent[string]("probe/signed", kernel.OwnedBy(Key))
 )
