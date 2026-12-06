@@ -106,10 +106,14 @@ func TestLoss(t *testing.T) {
 		{"a session that does not come back is reported", func(t testing.TB) {
 			w := newWorld(t)
 			lose := make(chan struct{})
-			in := w.serve(&instance{play: func(n int, p *peer) error { p.activate(nil); <-lose; return nil }}, &w.instance, "a1")
+			w.serve(&instance{play: func(n int, p *peer) error { p.activate(nil); <-lose; return nil }}, &w.instance, "a1")
 			f := w.mount(nil)
 			w.want(f, kernel.Active)
-			in.srv.Stop()
+			// The instance is gone: its line, with its attempt value, names an address where
+			// nothing listens, which is held for the whole case so that no test beside it
+			// takes the port.
+			addr, _ := absent(t)
+			w.side.Set(id, addr, "a1")
 			close(lose)
 			w.want(f, kernel.Pending)
 			if r := w.side.Reports(); !slices.Equal(r, []sidecarsfake.Report{{Name: id, Attempt: "a1"}}) || !w.never(f, kernel.Failed) {
@@ -161,16 +165,12 @@ func TestLoss(t *testing.T) {
 		// starts to listen within it gets one session, the row is ACTIVE and nothing is
 		// reported (ADR-041 decision 18).
 		{"a refused dial at load is tried again within the handshake wait", func(t testing.TB) {
-			lis, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := lis.Addr().String()
-			lis.Close()
+			addr, free := absent(t)
 			l := &lines{admit: true, ready: func(int) bool { return true }, line: sidecars.Endpoint{Address: addr, Attempt: "a1"}}
 			w := build(t, l, nil)
 			f := w.mount(nil)
 			until(t, "a lookup after a refused dial", func() bool { n, _ := l.count(); return n >= 2 })
+			free()
 			in := w.serve(&instance{addr: addr}, &w.instance, "a1")
 			w.want(f, kernel.Active)
 			if _, reports := l.count(); reports != 0 || in.opened.Load() != 1 || !w.never(f, kernel.Failed, kernel.Pending) {

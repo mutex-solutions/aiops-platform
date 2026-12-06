@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -232,6 +233,28 @@ func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest
 	w.write("remote/kernel/cert.pem", w.kernel.certPEM())
 	w.write("remote/pins/"+id+"/cert.pem", w.instance.certPEM())
 	return w
+}
+
+// absent returns an address of the loopback where nothing listens, held by a socket that
+// is bound to it and does not listen until free runs or the test ends, so that a dial
+// there is refused and no other process takes the port meanwhile.
+func absent(t testing.TB) (addr string, free func()) {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	free = func() { once.Do(func() { syscall.Close(fd) }) }
+	t.Cleanup(free)
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", sa.(*syscall.SockaddrInet4).Port), free
 }
 
 // write writes a file of the home.

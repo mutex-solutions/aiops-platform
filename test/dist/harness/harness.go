@@ -176,10 +176,16 @@ func startRemote(tb testing.TB, bin, creds, addr string) bool {
 	if err != nil {
 		tb.Fatal(err)
 	}
+	listened := false
 	tb.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case <-child.Done():
+			// One that listened ends with no error on SIGTERM: exit status 66 of the race
+			// detector, or 1 of an error of Serve, fails the test.
+			if err := child.Err(); listened && err != nil {
+				tb.Errorf("the remote instance at %s ended with %v", addr, err)
+			}
 		case <-time.After(10 * time.Second):
 			child.Kill()
 		}
@@ -195,6 +201,7 @@ func startRemote(tb testing.TB, bin, creds, addr string) bool {
 		}
 		if c, err := net.Dial("tcp", addr); err == nil {
 			c.Close()
+			listened = true
 			return true
 		}
 	}

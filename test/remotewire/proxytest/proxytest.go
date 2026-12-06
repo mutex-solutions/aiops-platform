@@ -158,6 +158,29 @@ func Port(t testing.TB) string {
 	return l.Addr().String()
 }
 
+// Absent returns an address of the loopback where nothing listens, held by a socket that
+// is bound to it and does not listen until free runs or the test ends: a dial there is
+// refused, and no other process, a listener of a test that runs beside this one among
+// them, takes the port meanwhile, as one may take a port that Port gave back.
+func Absent(t testing.TB) (addr string, free func()) {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	free = func() { once.Do(func() { syscall.Close(fd) }) }
+	t.Cleanup(free)
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", sa.(*syscall.SockaddrInet4).Port), free
+}
+
 // Instance makes the pairs of id in the home where Pair has not, and starts the test
 // binary again as its plugin process, with env, in the TLS form on addr, or on a free
 // port of the loopback where addr is empty, and returns the address once it listens. The
@@ -180,7 +203,9 @@ func (h *Home) Instance(id, addr string, env ...string) string {
 }
 
 // start starts the plugin process of id on addr, and reports whether it listens within
-// 20 s; one that ends first, as when another process took the port, does not.
+// 20 s; one that ends first, as when another process took the port, does not. A process
+// that listened and then ends with an error at the end of the test, exit status 66 of the
+// race detector or 1 of an error of Serve at SIGTERM, fails the test.
 func (h *Home) start(id, addr string, env []string) bool {
 	out := &logs{}
 	cmd := proc.Command(context.Background(), os.Args[0], "-test.run=^$")
@@ -199,11 +224,15 @@ func (h *Home) start(id, addr string, env []string) bool {
 	h.mu.Lock()
 	h.procs[id], h.logs[id] = cmd.Process, out
 	h.mu.Unlock()
+	listened := false
 	h.t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		_ = cmd.Process.Signal(syscall.SIGCONT) // one that a case stopped
 		select {
 		case <-child.Done():
+			if err := child.Err(); listened && err != nil {
+				h.t.Errorf("the plugin process of %s ended with %v", id, err)
+			}
 		case <-time.After(20 * time.Second):
 			child.Kill()
 			h.t.Errorf("the plugin process of %s did not stop on SIGTERM", id)
@@ -220,6 +249,7 @@ func (h *Home) start(id, addr string, env []string) bool {
 		}
 		if c, err := net.Dial("tcp", addr); err == nil {
 			c.Close()
+			listened = true
 			return true
 		}
 	}

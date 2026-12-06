@@ -272,14 +272,16 @@ func pending(t *testing.T, k *proxytest.Kernel, f *kernel.Fiber, n int) {
 // next offer once the instance answers, with no command: nothing listens at the address
 // of the line when the proxy loads, so it reports the instance and is unloaded, PENDING;
 // the instance then starts at that address, and 5 s on the clock later sidecars-static
-// offers the line again and the proxy loads and is ACTIVE.
+// offers the line again and the proxy loads and is ACTIVE. The address is held until the
+// instance starts, so that no other process takes it while the case wants nothing there.
 func TestAReportedInstanceIsActiveAgainAtTheNextOffer(t *testing.T) {
 	h := proxytest.NewHome(t)
 	h.Pair(ID)
-	addr := proxytest.Port(t)
+	addr, free := proxytest.Absent(t)
 	h.Line(ID, addr, proxytest.Attempt(1))
 	k, f, _ := world(t, h, proxytest.Short, nil)
 	pending(t, k, f, 1)
+	free()
 	h.Instance(ID, addr)
 	k.Clock.Advance(5 * time.Second)
 	k.Want(f, kernel.Active)
@@ -290,11 +292,13 @@ func TestAReportedInstanceIsActiveAgainAtTheNextOffer(t *testing.T) {
 
 // An instance that stays absent costs at most one load a minute once the wait has grown,
 // with one log line for each report: the offers come 5 s, 10 s, 20 s, 40 s and 60 s after
-// each report, and then every 60 s, and the proxy loads once at each.
+// each report, and then every 60 s, and the proxy loads once at each. The address of the
+// line is held for the whole case, so that no other process takes it.
 func TestAnAbsentInstanceCostsOneLoadAMinute(t *testing.T) {
 	h := proxytest.NewHome(t)
 	h.Pair(ID)
-	h.Line(ID, proxytest.Port(t), proxytest.Attempt(1))
+	addr, _ := proxytest.Absent(t)
+	h.Line(ID, addr, proxytest.Attempt(1))
 	tm := proxytest.Short
 	tm.Handshake = 500 * time.Millisecond // no dial is answered
 	k, f, _ := world(t, h, tm, nil)

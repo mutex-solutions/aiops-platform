@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -437,12 +438,21 @@ func TestDial(t *testing.T) {
 			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
 		}},
 		{"an endpoint where nothing listens", func(t testing.TB) {
-			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			// A socket bound to the port that does not listen holds it, so that no other
+			// process takes it before the dial.
+			fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			addr := lis.Addr().String()
-			lis.Close()
+			t.Cleanup(func() { syscall.Close(fd) })
+			if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+				t.Fatal(err)
+			}
+			sa, err := syscall.Getsockname(fd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := fmt.Sprintf("127.0.0.1:%d", sa.(*syscall.SockaddrInet4).Port)
 			if _, err := Dial(ctx(t), addr, home(t, ids.kernel, &ids.instance), Timings{}); !isStatus(err, codes.Unavailable, "") {
 				t.Errorf("Dial where nothing listens: %#v, want UNAVAILABLE, an instance that did not answer", err)
 			}
