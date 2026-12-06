@@ -97,14 +97,14 @@ func attest(manifest string, definitions string) string {
 type testDist struct {
 	plugins                                   map[string][2]string
 	modules, packages, bindings, site, accept string
-	definitions                               string // serves.definitions
+	definitions, kernel                       string // serves.definitions and serves.kernel
 	pluginAPI, protocol                       string // serves.pluginApi and serves.remoteProtocol
 	packageOf                                 func(id string) string
 }
 
 func newTestDist() *testDist {
 	return &testDist{plugins: map[string][2]string{}, modules: "[{path: " + testModule + ", licence: Apache-2.0}]", packages: "[]",
-		bindings: "{}", accept: "[]", definitions: "{}", pluginAPI: "0.1", protocol: "[0]", packageOf: func(id string) string { return testModule + "/" + id }}
+		bindings: "{}", accept: "[]", definitions: "{}", kernel: "{keys: {}, hooks: {}}", pluginAPI: "0.1", protocol: "[0]", packageOf: func(id string) string { return testModule + "/" + id }}
 }
 
 // add adds a plugin with its manifest, attested with no definition but those named.
@@ -135,7 +135,7 @@ func (d *testDist) text() []byte {
 	if d.site != "" {
 		fmt.Fprintf(&b, "site: %s\n", d.site)
 	}
-	fmt.Fprintf(&b, "serves: {pluginApi: %q, remoteProtocol: %s, kernel: {keys: {}, hooks: {}}, definitions: %s}\n", d.pluginAPI, d.protocol, d.definitions)
+	fmt.Fprintf(&b, "serves: {pluginApi: %q, remoteProtocol: %s, kernel: %s, definitions: %s}\n", d.pluginAPI, d.protocol, d.kernel, d.definitions)
 	return []byte(b.String())
 }
 

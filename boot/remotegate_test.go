@@ -25,6 +25,12 @@ const remoteServes = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes
   loader: [{version: "0.1", suite: 0, remote: "no", classes: {loader: {provider: open, consumer: bound}},
     hooks: {loader/volatile-update: {stages: [default], access: sealed, remote: "no"}}}]}`
 
+// remoteKernel is a kernel part of serves as the writer gives it (ADR-044 decision 35):
+// logger, an open key, and registry, a bound one, with no mark and at no major, and
+// internal/plugin, a hook of the kernel that is not marked remote.
+const remoteKernel = `{keys: {logger: {provider: open, consumer: open}, registry: {provider: open, consumer: bound}},
+    hooks: {internal/plugin: {stages: [default], access: sealed, remote: "no"}}}`
+
 // gateAt admits the remote fixture at boot and runs the gate at entry on what boot read.
 func (fx *remoteFix) gateAt(t testing.TB, entry Entry) GateResult {
 	t.Helper()
@@ -138,12 +144,13 @@ func TestCheck9JudgesTheContributionSet(t *testing.T) {
 		{"a signed key", []string{"uses: [{key: probe.vouched, major: 0, as: want}]"}, "uses probe.vouched, of the consumer class signed"},
 		{"a key marked no", []string{"uses: [{key: plain, major: 0, as: need}]"}, "uses plain at major 0"},
 		{"a contrib key not registered", []string{"uses: [{key: toy.store, major: 0, as: need}]"}, "uses toy.store at major 0"},
-		{"a key of the kernel", []string{"uses: [{key: registry, major: 0, as: need}]"}, "uses registry at major 0"},
+		{"a key of the kernel", []string{"uses: [{key: registry, major: 0, as: need}]"}, "uses registry, of the consumer class bound"},
+		{"an open key of the kernel", []string{"uses: [{key: logger, major: 0, as: need}]"}, "uses logger at major 0"},
 		{"a callback at another major", []string{"uses: [{key: probe, major: 1, as: need}]"}, "uses probe at major 1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fx := newRemoteFix(remoteText("acme/echo", c.set...))
-			fx.dist.definitions = remoteServes
+			fx.dist.definitions, fx.dist.kernel = remoteServes, remoteKernel
 			for _, entry := range []Entry{EntryBoot, EntryCheck, EntryRender} {
 				got := slotFails(fx.gateAt(t, entry), CheckRemoteScope, "echo:e1")
 				if c.want == "" && len(got) != 0 || c.want != "" && (len(got) != 1 || !strings.HasPrefix(got[0], "contribution-set: ") || !strings.Contains(got[0], c.want)) {
