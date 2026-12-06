@@ -31,6 +31,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -39,6 +40,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -240,13 +242,14 @@ func identityRefused(err error, text string) bool {
 // A file of the kernel's pair that is missing fails before any dial, and a missing pin is
 // revoked with no byte sent (decision 26). The pinned instance is accepted, Dial returns
 // only once decision 21 has passed both ways, and the kernel side logs the plugin id and
-// the fingerprint of the instance once, with no key material. Each identity case of row 4
-// of ADR-061 decision 52 is refused before Hello, with the reason that names it, the
-// fingerprints that the kernel expected and saw and the kernel's own, and the
-// fingerprint that the kernel saw in its log: another certificate, one signed by the
-// kernel's key or by the instance's (decisions 21 and 37), one whose URI name is another
-// plugin, a peer that refuses the kernel's certificate, a listener in plaintext and one
-// of TLS 1.2 alone. An endpoint where nothing listens is UNAVAILABLE, and a listener that
+// the fingerprint of the instance once for each connection, one that the channel dials
+// again among them, with no key material. Each identity case of row 4 of ADR-061
+// decision 52 is refused before Hello, with the reason that names it, the fingerprints
+// that the kernel expected and saw and the kernel's own, and the fingerprint that the
+// kernel saw in its log: another certificate, one signed by the kernel's key or by the
+// instance's (decisions 21 and 37), one whose URI name is another plugin, a peer that
+// refuses the kernel's certificate, a listener in plaintext, one of TLS 1.2 alone, and a
+// certificate that the x509 parser of Go refuses, whose text the log holds. An endpoint where nothing listens is UNAVAILABLE, and a listener that
 // never answers ends at the handshake bound, the smaller of Timings.Handshake and four
 // fifths of what is left of the deadline of ctx (decision 16): neither is a refusal, but
 // an instance that did not answer (row 3). The pin and the kernel's pair are read at each
@@ -254,6 +257,10 @@ func identityRefused(err error, text string) bool {
 func TestDial(t *testing.T) {
 	ids := newIdentities(t)
 	ctx := func(t testing.TB) context.Context { return timeout(t, 10*time.Second) }
+	marks := expectfail.Set{
+		"the pinned instance on a connection dialled again": "Dial logs the identity once, for the first connection alone",
+		"a certificate that the x509 parser refuses":        "no line holds the text of the parser, which the handshake error alone carries",
+	}
 	notPinned := func(expected, saw pair) string {
 		return fmt.Sprintf("the peer at the endpoint of acme/echo is not the pinned instance: expected %s, saw %s", expected.fingerprint(), saw.fingerprint())
 	}
@@ -405,6 +412,30 @@ func TestDial(t *testing.T) {
 				t.Errorf("the identity is logged again after the handshake:\n%s", l)
 			}
 		}},
+		// The channel of a connection of Dial dials again on its own, with the TLS of Dial, so
+		// the identity is logged for each connection that passes decision 21 both ways, the
+		// one that carries the Hello and the session too, and not for the first alone.
+		{"the pinned instance on a connection dialled again", func(t testing.TB) {
+			p, hellos := counted()
+			accepted := make(chan net.Conn, 4)
+			p.own = func(c net.Conn) net.Conn { accepted <- c; return c }
+			addr, tcp := serveTCP(t, p, instanceTLS(ids.instance, ids.kernel))
+			l := logged(t)
+			c, err := Dial(ctx(t), addr, home(t, ids.kernel, &ids.instance), Timings{})
+			if err != nil {
+				t.Fatalf("Dial of the pinned instance: %v", err)
+			}
+			t.Cleanup(func() { c.Close() })
+			next(t, accepted).Close() // the instance closes the connection that Dial returned on
+			for end := time.Now().Add(5 * time.Second); c.cc.GetState() == connectivity.Ready && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			}
+			if err := c.Handshake(ctx(t), row(nil)); err != nil || hellos.Load() != 1 || tcp.n.Load() != 2 {
+				t.Fatalf("the handshake after the first connection closed: %v, after %d Hello calls on %d connections, want one on the second", err, hellos.Load(), tcp.n.Load())
+			}
+			if n := strings.Count(l.String(), ids.instance.fingerprint()); n != 2 {
+				t.Errorf("%d lines name the fingerprint of the instance after two connections, want one for each:\n%s", n, l)
+			}
+		}},
 		{"another certificate", func(t testing.TB) {
 			other := newPair(t, "acme/echo", "aiops://plugin/acme/echo", x509.ExtKeyUsageServerAuth, nil)
 			refused(t, ids.instance, instanceTLS(other, ids.kernel), notPinned(ids.instance, other), other.fingerprint())
@@ -429,6 +460,28 @@ func TestDial(t *testing.T) {
 		}},
 		{"a listener in plaintext", func(t testing.TB) {
 			refused(t, ids.instance, nil, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
+		}},
+		// A certificate of the peer that the x509 parser of Go refuses, as one whose URI name
+		// does not parse, fails the TLS handshake before the comparison of decision 21: it is
+		// one that did not complete the TLS handshake, and the kernel side logs the text of
+		// the parser, the one record of why (decision 54).
+		{"a certificate that the x509 parser refuses", func(t testing.TB) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl := &x509.Certificate{SerialNumber: mathbig.NewInt(1), URIs: []*url.URL{{Scheme: "aiops", Host: "bad host"}},
+				NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+			der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := x509.ParseCertificate(der); err == nil {
+				t.Fatal("the parser reads the certificate of the case")
+			}
+			cfg := instanceTLS(ids.instance, ids.kernel)
+			cfg.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}
+			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "x509: cannot parse URI")
 		}},
 		{"a peer of TLS 1.2 alone", func(t testing.TB) {
 			cfg := instanceTLS(ids.instance, ids.kernel)
@@ -519,7 +572,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
 

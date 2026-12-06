@@ -205,6 +205,18 @@ func timeout(t testing.TB, d time.Duration) context.Context {
 	return ctx
 }
 
+// heldUntil is a context whose Done returns once ended is closed: a step that reads it
+// in its wait reaches that wait only then, as a step that load holds after its send.
+type heldUntil struct {
+	context.Context
+	ended <-chan struct{}
+}
+
+func (h heldUntil) Done() <-chan struct{} {
+	<-h.ended
+	return h.Context.Done()
+}
+
 // isStatus says whether err is a status of the kernel side with code and reason.
 func isStatus(err error, code codes.Code, reason string) bool {
 	var e *remote.Error
