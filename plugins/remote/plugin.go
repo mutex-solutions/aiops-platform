@@ -7,11 +7,13 @@
 // is in no shipped bundle. It is the first consumer of sidecars (ADR-063 decision 39).
 //
 // Its seam is Over, which takes the dial of its connections from its caller, as
-// kernelside.Over does (ADR-044 decision 32): Proxy, the factory of the module table,
-// and Factory, which the test distribution calls with shorter Timings, are Over with
-// kernelside.Dial, and the check runner passes a dial of its own (the owner answers of
-// 2026-12-05 on group 2, answers G2-Q4, G2-Q12 and G2-QA, under ADR-041 decision 35).
-// The logic is in plugins/remote/internal/proxy, which Over alone reaches.
+// kernelside.Over does (ADR-044 decision 32), and the check runner passes a dial of its
+// own. Proxy, the factory of the module table, and Factory, which the test distribution
+// calls with shorter Timings, build the same value with kernelside.Dial and take no
+// connection (the owner answers of 2026-12-05 on group 2, answers G2-Q4, G2-Q12 and
+// G2-QA, under ADR-041 decision 35). The logic is in plugins/remote/internal/proxy, which
+// the three reach through one builder: Over with the Timings of a release, and Factory
+// with those it is given, which Over does not take.
 package remote
 
 import (
