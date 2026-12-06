@@ -50,7 +50,6 @@ func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.
 func TestSession(t *testing.T) {
 	marks := expectfail.Set{
 		"the gate refuses a registration or a callback with its check": "a denial of check 9 is refused with FAILED_PRECONDITION",
-		"an unload at the end of a dial closes its connection":         "an attempt that the unload ends before its first step leaves the connection of the dial open",
 	}
 	for _, tc := range []struct {
 		name string

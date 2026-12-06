@@ -257,8 +257,15 @@ const (
 )
 
 // attempt makes one activation: Endpoint, the dial and the handshake by until, the end of
-// the handshake wait, and Activate by by (ADR-041 decisions 6 to 9, 16 and 28).
-func (r *row) attempt(std context.Context, until, by time.Time) (*session, outcome, error) {
+// the handshake wait, and Activate by by (ADR-041 decisions 6 to 9, 16 and 28). An attempt
+// that the unload ends closes the connection of its dial, which the dial may return after
+// the activation has ended and which no step then uses (decision 17).
+func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out outcome, _ error) {
+	defer func() {
+		if out == unloading && s != nil && s.conn != nil {
+			s.conn.Close()
+		}
+	}()
 	config, err := json.Marshal(r.cfg.Tree())
 	if err != nil {
 		return &session{}, refused, r.fail("activate", &session{}, err, "the config of "+r.m.ID+" is not JSON")
@@ -270,7 +277,7 @@ func (r *row) attempt(std context.Context, until, by time.Time) (*session, outco
 	case err != nil:
 		return nil, notReady, err
 	}
-	s := &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
+	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
 	hctx, cancel := context.WithDeadline(std, until)
 	defer cancel()
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
@@ -621,7 +628,8 @@ func (r *row) run(std context.Context) error {
 // unsent would otherwise hold the drain of the proxy fiber past its deadline (ADR-041
 // decision 17; ADR-034, the S2b part, case 7); the disposer then finds the session ended
 // and sends no Deactivate. The mark is set before the check of std, and the unload reads
-// it after std ends, so a step that starts as the unload begins is closed or not run.
+// it after std ends, so a step that starts as the unload begins is closed or not run; an
+// attempt that a step not run ends closes its connection itself.
 func (r *row) step(std context.Context, s *session, do func() error) error {
 	r.stepping.Store(s)
 	defer r.stepping.Store(nil)
