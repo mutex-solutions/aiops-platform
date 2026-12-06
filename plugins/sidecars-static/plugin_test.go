@@ -24,6 +24,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -193,6 +194,20 @@ func (r *rig) reported(want map[string]time.Time) {
 	r.tb.Fatalf("the row last said that it holds %v after a report, want %v", got, want)
 }
 
+// holding writes the line of name, mounts a consumer of it, reports the line and waits
+// until the row has said that it holds name since the report, and returns the consumer.
+func (r *rig) holding(name string) *waiter {
+	r.tb.Helper()
+	r.Set(name, addr1, try1)
+	w := r.consumer("aiops-test/waits", name)
+	r.until(w.f, kernel.Active)
+	at := r.clock.Now()
+	w.report(name, try1)
+	r.until(w.f, kernel.Pending)
+	r.reported(map[string]time.Time{name: at})
+	return w
+}
+
 // due waits until the clock holds one timer and it falls due at at, and fails the test
 // after a bound.
 func (r *rig) due(at time.Time) {
@@ -263,6 +278,10 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"a restart of the row while a report holds": "a new activation of sidecars-static says nothing while it holds nothing",
+		"an unload of the row while a report holds": "sidecars-static says nothing at the end of its activation",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -346,6 +365,28 @@ func TestTheRow(t *testing.T) {
 			r.due(at.Add(waits[0]))
 			r.clock.Advance(waits[0])
 			r.until(w.f, kernel.Active)
+			r.reported(map[string]time.Time{})
+		}},
+		// Launch 0.4: what the row says is whole at each call, so an activation of the row
+		// says that it holds nothing when it starts and when it ends, and the launcher names
+		// no report that a restart or an unload of the row left behind (ADR-041 decision 18,
+		// its note of 2026-12-06; the eleventh addition under decision 35).
+		{"a restart of the row while a report holds", true, func(r *rig) {
+			w := r.holding(x)
+			if err := r.row.Update(r.tb.Context(), nil); err != nil {
+				r.tb.Fatal(err)
+			}
+			r.until(w.f, kernel.Active) // the new activation holds nothing
+			r.reported(map[string]time.Time{})
+		}},
+		{"an unload of the row while a report holds", true, func(r *rig) {
+			r.holding(x)
+			if err := r.row.Dispose(r.tb.Context()); err != nil {
+				r.tb.Fatal(err)
+			}
+			if err := r.row.Await(r.tb.Context()); err != nil {
+				r.tb.Fatal(err)
+			}
 			r.reported(map[string]time.Time{})
 		}},
 		// ADR-041 decision 18: a report holds only against the attempt value that it names,
@@ -587,7 +628,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }
