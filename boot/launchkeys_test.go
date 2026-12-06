@@ -3,12 +3,14 @@ package boot
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The two consumer-bound keys of launch 0.3, which boot provides (ADR-063 decision 57;
@@ -83,12 +85,15 @@ func TestTheGateKeyCarriesTheHandshakeEntryToTheProxyAlone(t *testing.T) {
 // sidecarsRun is a run whose module table holds aiops/sidecars-static, which provides
 // the keys provides with an availability check that counts its calls and keeps the value
 // of sidecarsRecheck that it resolves, a consumer of each of those keys, user-0 of the
-// first, and t/intruder, which needs sidecarsRecheck.
+// first, and t/intruder, which needs sidecarsRecheck. Where held is set before the start,
+// the provider says through Reported that it holds those instances after a report, and
+// its check refuses every consumer.
 type sidecarsRun struct {
 	*fixture
 	checks  map[string]*atomic.Int32
 	recheck chan launch.SidecarsRecheck
 	root    chan *kernel.Root
+	held    map[string]time.Time
 }
 
 func newSidecarsRun(t *testing.T, provides ...string) *sidecarsRun {
@@ -101,11 +106,15 @@ func newSidecarsRun(t *testing.T, provides ...string) *sidecarsRun {
 	static := kernel.Define(kernel.Plugin{ID: "aiops/sidecars-static", Provides: keys,
 		Inject: []kernel.Dep{kernel.Need(launch.SidecarsRecheckKey)},
 		Apply: func(c *kernel.Context, _ any) error {
-			r.recheck <- launch.SidecarsRecheckKey.Of(c)
+			rc := launch.SidecarsRecheckKey.Of(c)
+			r.recheck <- rc
 			var errs []error
+			if r.held != nil {
+				errs = append(errs, rc.Reported(r.held))
+			}
 			for _, k := range keys {
 				n := r.checks[k.Name()]
-				errs = append(errs, k.(kernel.Key[string]).Provide(c, k.Name(), kernel.Available(func(*kernel.Context) bool { n.Add(1); return true })))
+				errs = append(errs, k.(kernel.Key[string]).Provide(c, k.Name(), kernel.Available(func(*kernel.Context) bool { n.Add(1); return r.held == nil })))
 			}
 			return errors.Join(errs...)
 		}})
@@ -174,4 +183,28 @@ func TestTheRecheckNotifiesSidecarsAlone(t *testing.T) {
 	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
 		t.Errorf("exit %d", code)
 	}
+}
+
+// After a report the row of the instance that the provider of sidecars holds is PENDING
+// and says what it waits for: the key, the instance and the time of the report, which
+// the provider gives through Reported (ADR-041 decisions 18, "The report", and 37). The
+// instance of a remote row is its plugin id (ADR-047 decision 64), so the provider of
+// the case holds t/user-0, the plugin of the row user-0, and its check refuses it.
+func TestAReportedInstanceIsNamedInTheStatusOfItsRow(t *testing.T) {
+	expectfail.Test(t, "boot keeps nothing of what the provider of sidecars holds after a report", func(t *testing.T) {
+		r := newSidecarsRun(t, "sidecars")
+		at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+		r.held = map[string]time.Time{"t/user-0": at}
+		done := r.start(t.Context())
+		r.waitReady(t, done)
+		<-r.root
+		r.resolved(t)
+		want := "sidecars: t/user-0 reported at 2026-12-06T10:00:00Z"
+		if row := rowsByID(r.lastStatus().Rows)["user-0"]; row.State != StatePending || !slices.Equal(row.WaitsFor, []string{want}) {
+			t.Errorf("the row user-0 is %s and waits for %q; want PENDING and %q", row.State, row.WaitsFor, want)
+		}
+		if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+			t.Errorf("exit %d", code)
+		}
+	})
 }

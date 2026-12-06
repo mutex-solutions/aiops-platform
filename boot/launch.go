@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -800,6 +801,15 @@ func (r recheck) Recheck() error {
 		return errors.New("sidecarsRecheck: the key table holds no key sidecars, which no plugin of the module table declares")
 	}
 	return r.root.Notify(ctx, k)
+}
+
+// Reported is a stand-in that keeps nothing of what the provider holds after a report;
+// once the root is closing it refuses with kernel.ErrInactive.
+func (r recheck) Reported(map[string]time.Time) error {
+	if r.root.Context().Std().Err() != nil {
+		return kernel.ErrInactive
+	}
+	return nil
 }
 
 // appExit is the appExit service. A request is not an exit: it is queued for the

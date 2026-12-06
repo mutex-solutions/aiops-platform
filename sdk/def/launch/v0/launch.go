@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -44,10 +45,11 @@ var (
 	// of it, and the release manifest lists aiops/remote as its one consumer (ADR-063
 	// decision 57, its note of 2026-12-05).
 	RemoteHandshakeKey = kernel.NewKey[RemoteHandshake]("remoteHandshake", 0, kernel.ProviderBound(), kernel.ConsumerBound())
-	// SidecarsRecheckKey: provider-bound and consumer-bound (added at 0.3). It carries one
-	// call, by which a provider of sidecars asks the kernel to run the availability check
-	// of sidecars again, and the release manifest lists aiops/sidecars-static as its one
-	// consumer (ADR-041 decision 49, its note of 2026-12-05).
+	// SidecarsRecheckKey: provider-bound and consumer-bound (added at 0.3). It carries the
+	// call by which a provider of sidecars asks the kernel to run the availability check
+	// of sidecars again and, from 0.4, the one by which it says which instances it holds
+	// after a report, and the release manifest lists aiops/sidecars-static as its one
+	// consumer (ADR-041 decisions 18 and 49, their notes of 2026-12-05 and 2026-12-06).
 	SidecarsRecheckKey = kernel.NewKey[SidecarsRecheck]("sidecarsRecheck", 0, kernel.ProviderBound(), kernel.ConsumerBound())
 )
 
@@ -397,6 +399,13 @@ type SidecarsRecheck interface {
 	// each consumer of sidecars again. It returns an error that matches
 	// kernel.ErrInactive once the launcher is released.
 	Recheck() error
+	// Reported says which instances the provider holds as not ready after a report, each
+	// with the time of that report on the provider's clock, whole at each call: an
+	// instance that has left the map is held no longer. The launcher names each, with that
+	// time, among what a row whose plugin is that instance waits for, as a remote row's
+	// is (added at 0.4; ADR-041 decision 18, "The report", its note of 2026-12-06). It
+	// returns an error that matches kernel.ErrInactive once the launcher is released.
+	Reported(held map[string]time.Time) error
 }
 
 // AppExit is the appExit service: request a process exit, with the code of a command

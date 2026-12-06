@@ -5,12 +5,13 @@
 // "every provider and the fake behave the same"). The obligations half holds a
 // launcher to the services as the setup describes the process, the two keys of 0.3
 // among them (suite revision 3): an entry of the gate is made only of a kept file that
-// reads, and the recheck runs the availability check of sidecars again. The guard half
+// reads, and the recheck runs the availability check of sidecars again; and, from 0.4
+// (suite revision 4), it takes the instances held after a report. The guard half
 // holds it to what it refuses, its release and its method sets: Commit and
 // RequiredOf refuse a composition it did not compose; after the launcher's release
 // the consumer it served is released, a read of any of the six keys fails with
 // kernel.ErrInactive, and so does every method with an error result of the
-// profileContext and the recheck kept from before (07-c4-plugin-sdk.md:518), while an exit request
+// profileContext and the recheck kept from before, Reported among them (07-c4-plugin-sdk.md:518), while an exit request
 // still returns at once; no provided value has a method outside its interface. Each
 // obligation has an id, the first word of its case's name. The package imports the
 // standard library, sdk/kernel and definitions only.
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -285,6 +287,15 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
+		rec.Run(t, "launch.O13 sidecarsRecheck takes the instances held after a report", func(t *testing.T) {
+			u := use(t, mount)
+			for _, held := range []map[string]time.Time{{"conformance/held": time.Unix(1_800_000_000, 0)}, {}} {
+				if err := u.rc.Reported(held); err != nil {
+					t.Errorf("Reported(%v) = %v, want nil", held, err)
+				}
+			}
+		})
+
 		rec.Run(t, "launch.O9 Booted is closed once the launcher has booted", func(t *testing.T) {
 			rd := use(t, mount).rd
 			select {
@@ -334,6 +345,9 @@ func Run(t *testing.T, mount Mount) {
 			u.ex.RequestExit(launch.ExitRequest{Reason: launch.ExitGaveUp, Detail: "after release"}) // returns at once
 			if err := u.rc.Recheck(); !errors.Is(err, kernel.ErrInactive) {
 				t.Errorf("Recheck after release = %v, want ErrInactive", err)
+			}
+			if err := u.rc.Reported(map[string]time.Time{}); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Reported after release = %v, want ErrInactive", err)
 			}
 			for _, read := range []func(){
 				func() { launch.ProfileContextKey.Of(u.c) }, func() { launch.CatalogKey.Of(u.c) },

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,13 +24,15 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 // rig is the row mounted on a root of a test with the fakes of clock and launch, over
 // the endpoint table of a throwaway home. The recheck of the fake of launch counts each
-// request of the row and notifies sidecars on the root, as boot's does, and the log of
-// the kernel is kept.
+// request of the row and notifies sidecars on the root, as boot's does, and keeps the
+// instances that the row last said it holds after a report; the log of the kernel is
+// kept.
 type rig struct {
 	tb    testing.TB
 	home  string
@@ -38,6 +41,7 @@ type rig struct {
 	row   *kernel.Fiber
 	logs  *logs
 	asked atomic.Int32
+	held  atomic.Pointer[map[string]time.Time]
 
 	mu    sync.Mutex
 	lines map[string][2]string // the address and the attempt value of each name
@@ -54,6 +58,7 @@ func newRig(tb testing.TB, home bool) *rig {
 		l.Flags = map[string]string{"home": r.home}
 	}
 	l.RecheckFn = func() error { r.asked.Add(1); return r.root.Notify(context.Background(), def.Key) }
+	l.ReportedFn = func(held map[string]time.Time) { r.held.Store(&held) }
 	r.clock = clk
 	kerneltest.Mount(r.root, cp, lp)
 	r.row = r.root.Plugin(sidecarsstatic.Plugin, nil)
@@ -174,6 +179,21 @@ func (r *rig) until(f *kernel.Fiber, want kernel.State) {
 	r.tb.Fatalf("fiber %d is %s, want %s; log:\n%s", f.ID(), st, want, r.logs)
 }
 
+// reported waits until the row has last said that it holds want after a report, and
+// fails the test after a bound.
+func (r *rig) reported(want map[string]time.Time) {
+	r.tb.Helper()
+	var got map[string]time.Time
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if p := r.held.Load(); p != nil {
+			if got = *p; maps.EqualFunc(got, want, time.Time.Equal) {
+				return
+			}
+		}
+	}
+	r.tb.Fatalf("the row last said that it holds %v after a report, want %v", got, want)
+}
+
 // due waits until the clock holds one timer and it falls due at at, and fails the test
 // after a bound.
 func (r *rig) due(at time.Time) {
@@ -244,6 +264,9 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"a report is said to the launcher until its offer": "sidecars-static says nothing of what it holds after a report",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -305,6 +328,23 @@ func TestTheRow(t *testing.T) {
 			w.report(x, try1)
 			r.until(w.f, kernel.Pending)
 			r.due(r.clock.Now().Add(waits[0]))
+		}},
+		// ADR-041 decision 18, "The report": the row says through Reported which instances a
+		// report holds, each with the time of the report on its clock, and an instance
+		// leaves that set once it is offered again, so the launcher names it in the status
+		// of its row while the hold lasts (its note of 2026-12-06).
+		{"a report is said to the launcher until its offer", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			w := r.consumer("aiops-test/waits", x)
+			r.until(w.f, kernel.Active)
+			at := r.clock.Now()
+			w.report(x, try1)
+			r.until(w.f, kernel.Pending)
+			r.reported(map[string]time.Time{x: at})
+			r.due(at.Add(waits[0]))
+			r.clock.Advance(waits[0])
+			r.until(w.f, kernel.Active)
+			r.reported(map[string]time.Time{})
 		}},
 		// ADR-041 decision 18: a report holds only against the attempt value that it names,
 		// so a report on another attempt value, as a late one on an attempt that a plugin
@@ -545,7 +585,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }

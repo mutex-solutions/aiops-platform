@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -52,8 +54,11 @@ type Launcher struct {
 	CommitFn  func(launch.Composition) error // a non-nil error refuses the commit, before the digest is checked
 	// HandshakeFn scripts RemoteHandshake.Entry, and RecheckFn SidecarsRecheck.Recheck
 	// (added at 0.3). A nil HandshakeFn makes no entry, and a nil RecheckFn does nothing.
+	// ReportedFn takes each call of SidecarsRecheck.Reported (added at 0.4), and a nil one
+	// does nothing.
 	HandshakeFn func(kept []byte) (launch.HandshakeEntry, error)
 	RecheckFn   func() error
+	ReportedFn  func(held map[string]time.Time)
 
 	mu     sync.Mutex
 	ready  bool
@@ -117,8 +122,9 @@ func (h handshake) Entry(kept []byte) (launch.HandshakeEntry, error) {
 	return h.f.HandshakeFn(kept)
 }
 
-// recheck is what an activation provides under sidecarsRecheck: RecheckFn, refused with
-// kernel.ErrInactive once that activation is released, as the launcher's is.
+// recheck is what an activation provides under sidecarsRecheck: RecheckFn and
+// ReportedFn, refused with kernel.ErrInactive once that activation is released, as the
+// launcher's are.
 type recheck struct {
 	f   *Launcher
 	std context.Context
@@ -132,6 +138,16 @@ func (r recheck) Recheck() error {
 		return nil
 	}
 	return r.f.RecheckFn()
+}
+
+func (r recheck) Reported(held map[string]time.Time) error {
+	if r.std.Err() != nil {
+		return kernel.ErrInactive
+	}
+	if r.f.ReportedFn != nil {
+		r.f.ReportedFn(maps.Clone(held))
+	}
+	return nil
 }
 
 // served is what an activation provides under profileContext: the profileContext,
