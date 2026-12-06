@@ -259,7 +259,6 @@ func TestDial(t *testing.T) {
 	ctx := func(t testing.TB) context.Context { return timeout(t, 10*time.Second) }
 	marks := expectfail.Set{
 		"the pinned instance on a connection dialled again": "Dial logs the identity once, for the first connection alone",
-		"a certificate that the x509 parser refuses":        "no line holds the text of the parser, which the handshake error alone carries",
 	}
 	notPinned := func(expected, saw pair) string {
 		return fmt.Sprintf("the peer at the endpoint of acme/echo is not the pinned instance: expected %s, saw %s", expected.fingerprint(), saw.fingerprint())

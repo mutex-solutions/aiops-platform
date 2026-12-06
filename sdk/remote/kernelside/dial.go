@@ -71,8 +71,8 @@ type Files struct {
 //     do not. A certificate of the peer that the x509 parser of Go refuses, as one with a
 //     negative serial number, is one that did not complete the TLS handshake: crypto/tls
 //     parses the chain before it calls the comparison, and gives no hook before that, so
-//     no fingerprint is compared or logged, and the error returned, which the proxy logs,
-//     holds the text of the parser;
+//     no fingerprint is compared or logged, and the kernel side logs the plugin id, the
+//     endpoint and the error of that handshake, which holds the text of the parser;
 //   - an endpoint that cannot be reached is UNAVAILABLE, and a dial that passes the
 //     handshake bound an error that matches context.DeadlineExceeded, an instance that did
 //     not answer, which is no refusal (row 3 of that decision; decision 18); an end of ctx
@@ -267,6 +267,7 @@ func (p pinned) ClientHandshake(ctx context.Context, authority string, raw net.C
 	case errors.As(err, &seen):
 		p.d.report(p.d.refused("is not the pinned instance: expected " + fingerprint(p.d.pin.Raw) + ", saw " + string(seen)))
 	case ctx.Err() == nil:
+		slog.Default().Warn("kernelside: the TLS handshake with the peer at the endpoint of a plugin failed", "plugin", p.d.files.Plugin, "endpoint", p.d.endpoint, "error", err.Error())
 		p.d.report(p.d.refused("did not complete the TLS handshake"))
 	}
 	return nil, nil, err
