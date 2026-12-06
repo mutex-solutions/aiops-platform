@@ -23,7 +23,6 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -245,9 +244,6 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
-	marks := expectfail.Set{
-		"bytes after the table and a member named twice": "sidecars-static reads a table with bytes after it, or with a member named twice, as the closed form",
-	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -549,7 +545,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
+			c.run(newRig(t, c.home))
 		})
 	}
 }

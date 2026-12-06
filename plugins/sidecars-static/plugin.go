@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -359,16 +360,53 @@ func hostPort(address string) bool {
 	return err == nil && perr == nil && n != 0 && (notIP == nil || name)
 }
 
-// strict decodes one JSON value of b into v, with nothing after it.
+// strict decodes one JSON value of b into v, with nothing but white space after it, and
+// refuses an object of b that names a member twice, whose last value v would hold.
 func strict(b []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(b))
 	if err := d.Decode(v); err != nil {
 		return fmt.Errorf("not JSON of the closed form: %w", err)
 	}
-	if d.More() {
-		return errors.New("more than one JSON value")
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("bytes after the JSON value")
 	}
-	return nil
+	return once(b)
+}
+
+// once refuses a member name given twice in one object of b, a JSON value: it walks the
+// tokens with one set of names for each object that is open, and none for a list.
+func once(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	var open []map[string]bool
+	name := false // the next token of the innermost object is a member name
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if s, ok := tok.(string); ok && name {
+			if open[len(open)-1][s] {
+				return errors.New("an object names a member twice")
+			}
+			open[len(open)-1][s], name = true, false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			open, name = append(open, map[string]bool{}), true
+			continue
+		case json.Delim('['):
+			open, name = append(open, nil), false
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+		}
+		// A value has ended: an object that holds it reads a member name next.
+		name = len(open) > 0 && open[len(open)-1] != nil
+	}
 }
 
 // view is what the row provides to one consumer.
