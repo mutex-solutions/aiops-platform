@@ -30,8 +30,8 @@ import (
 // rig is the row mounted on a root of a test with the fakes of clock and launch, over
 // the endpoint table of a throwaway home. The recheck of the fake of launch counts each
 // request of the row and notifies sidecars on the root, as boot's does, and keeps the
-// instances that the row last said it holds after a report; the log of the kernel is
-// kept.
+// instances that the row last said it holds after a report, but loses the next thing
+// said while drop is set; the log of the kernel is kept.
 type rig struct {
 	tb    testing.TB
 	home  string
@@ -41,6 +41,7 @@ type rig struct {
 	logs  *logs
 	asked atomic.Int32
 	held  atomic.Pointer[map[string]time.Time]
+	drop  atomic.Bool
 
 	mu    sync.Mutex
 	lines map[string][2]string // the address and the attempt value of each name
@@ -57,7 +58,11 @@ func newRig(tb testing.TB, home bool) *rig {
 		l.Flags = map[string]string{"home": r.home}
 	}
 	l.RecheckFn = func() error { r.asked.Add(1); return r.root.Notify(context.Background(), def.Key) }
-	l.ReportedFn = func(held map[string]time.Time) { r.held.Store(&held) }
+	l.ReportedFn = func(held map[string]time.Time) {
+		if !r.drop.CompareAndSwap(true, false) {
+			r.held.Store(&held)
+		}
+	}
 	r.clock = clk
 	kerneltest.Mount(r.root, cp, lp)
 	r.row = r.root.Plugin(sidecarsstatic.Plugin, nil)
@@ -372,6 +377,18 @@ func TestTheRow(t *testing.T) {
 				r.tb.Fatal(err)
 			}
 			r.until(w.f, kernel.Active) // the new activation holds nothing
+			r.reported(map[string]time.Time{})
+		}},
+		// The start of an activation says that it holds nothing by itself, so a restart at
+		// which the launcher does not hear the end of the old activation leaves no report
+		// named either.
+		{"a restart whose old activation ends unheard", true, func(r *rig) {
+			w := r.holding(x)
+			r.drop.Store(true) // the first thing said from the restart on
+			if err := r.row.Update(r.tb.Context(), nil); err != nil {
+				r.tb.Fatal(err)
+			}
+			r.until(w.f, kernel.Active)
 			r.reported(map[string]time.Time{})
 		}},
 		{"an unload of the row while a report holds", true, func(r *rig) {
