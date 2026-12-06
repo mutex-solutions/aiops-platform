@@ -120,6 +120,11 @@
   tenth dated addition under decision 35, with notes of that date at decisions 16, 18
   and 49, at two bullets of the addition of 2026-11-30 and after the list "Left" of the
   section "Reading of the records of the owner answers of 2026-11-29, and acceptance".
+  The three points that the review rounds of group 2 put to the owner, on the release
+  in the kernel's `Hello`, an `ErrNotReady` at the last lookup and the instance and the
+  time of a report in the status of a row, are decided under the owner's delegation of
+  2026-12-05 and recorded by an eleventh dated addition under decision 35, of
+  2026-12-06, with notes of that date at decisions 2, 18 and 49.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -303,6 +308,9 @@ list against the code and the texts at `bbfd839` shows these facts:
    and never read for a decision (`07:1136`; ADR-063 decision 6). A `Hello` whose kind
    is not the other side's is refused: the kernel closes the connection and the plugin
    answers the call with the status `protocol` of decision 10.
+   Note of 2026-12-06, decided under the owner's delegation of 2026-12-05 (the eleventh
+   addition under decision 35): the kernel's `release` is the version of the module of
+   the release that the build information of the binary records.
 3. **The kernel picks the major, and the plugin learns it from the call that follows.**
    The kernel picks the highest major that both lists hold (`07:1127`). The major is the
    proto package (`07:1126`), so the full name of the session call of decision 4 holds
@@ -879,6 +887,15 @@ list against the code and the texts at `bbfd839` shows these facts:
     there. On a reconnect it counts as a dial that got no answer inside the budget. The
     waits of *What clears a report* are values of `sidecars-static` and not of the
     kernel side.
+
+    Note of 2026-12-06, decided under the owner's delegation of 2026-12-05 (the eleventh
+    addition under decision 35): after the handshake wait at load, or the budget on a
+    reconnect, an `ErrNotReady` at the last lookup ends as *The report* ends: the proxy
+    looks the endpoint up again every `Timings.FirstWait` and reports a line that comes
+    back, so the row is PENDING and the next offer loads it again. The row that a report
+    leaves PENDING says what it waits for through the status: the provider of
+    `sidecars` says through the key of decision 49 which instances it holds after a
+    report, each with the time of the report, and the launcher names them.
 19. **The bounds on what a peer may send.** The peer of the kernel is third-party code,
     so each bound is checked by the receiver before the content is used (ADR-063
     decisions 28 and 34).
@@ -2579,6 +2596,72 @@ list against the code and the texts at `bbfd839` shows these facts:
     that adds the two keys; the importer lines of the register, the rows of U2 and the
     entry of the fence, each with the code that needs it; and the record of the set in
     the working record `docs/design/s2b-report.md`, on `s2b/integration`.
+
+    Addition of 2026-12-06, decided under the owner's delegation of 2026-12-05. On
+    2026-12-05 the owner delegated every decision until the first community release:
+    where no text decides, the option that keeps every written requirement whole is
+    taken, built and recorded in the ADR that it touches, with its alternatives. The
+    review rounds of group 2 of ADR-063 decision 30 put three points to the owner that
+    no text decides, and each is decided so here. Each governs code of group 2, built
+    after its failing case (ADR-063 decision 29), and this record is made with that
+    code, before it merges (ADR-063 decisions 2 and 33).
+    - **The release in the kernel's `Hello`** (decision 2; the bullet "The generated
+      files and the diagnostics" of the addition of 2026-11-30). The kernel's `Hello`
+      carries the release of the kernel, which a plugin sends empty, and no text said
+      where the proxy reads it. Decided: from the build. `Proxy`, `Factory` and `Over`
+      of `plugins/remote` pass as the release the version of the module
+      `github.com/mutex-solutions/aiops-platform` that the build information of the
+      binary records, the main module or a dependency: the version of a release, a
+      pseudo-version for a build in its own tree that stamps the VCS, `(devel)` where no
+      VCS information is stamped, as in a test binary, and empty where the build
+      information holds no module of the release. The diagnostics stay logged and read
+      for no decision. Not chosen: the version of the signed release manifest, which the
+      proxy does not hold and which a key of `launch` would have to carry; and a
+      constant written at release time, which a build in its own tree would not keep
+      true.
+    - **An `ErrNotReady` at the last lookup** (decision 18; answers G2-Q1 and G2-QD of
+      the addition of 2026-12-05). By those answers the proxy waits after `ErrNotReady`
+      and looks the endpoint up again inside the handshake wait alone. A check of the
+      provider that still admits the proxy, as when the line came back between the last
+      lookup and that check, then left the row LOADING until the load deadline failed
+      it, or ACTIVE with no session and every call UNAVAILABLE. Decided: such a row ends
+      as *The report* ends. After the handshake wait at load, or the budget on a
+      reconnect, when the last lookup answered `ErrNotReady`, the proxy looks the
+      endpoint up again every `Timings.FirstWait` while its activation lives and
+      reports the line that comes back, with one line of its log. The provider holds
+      that instance and asks for the check, which refuses the proxy; the kernel unloads
+      it, the row is PENDING, and the next offer loads it again. While the line stays
+      missing, the check that the lookup asked for refuses the proxy first and nothing
+      is reported, as answer G2-Q1 has it. Not chosen: a dial of the line that comes
+      back, past the wait or the budget that decisions 16 and 18 bound; and a recorded
+      limit that leaves the row LOADING or ACTIVE, which breaks "its consumer is PENDING
+      and never FAILED" of `03:113` and the PENDING of *The report*.
+    - **The instance and the time of a report in the status of the row** (decision 18,
+      *The report*; decision 37, the case of a session that does not return). The
+      status names the keys of a row that have no ACTIVE provider, and `sidecars-static`
+      is ACTIVE and refuses the proxy, so a row that a report left PENDING said that it
+      waited for nothing. Decided: the provider says what it holds, and the launcher
+      names it. `launch` goes to 0.4, `compatibleFrom` 0.1, suite revision 4:
+      `SidecarsRecheck`, the service of the key of decision 49, gains `Reported(held
+      map[string]time.Time) error`, by which the provider of `sidecars` says which
+      instances it holds after a report, each with the time of the report on its clock,
+      whole at each call. `sidecars-static` says so whenever its holds change, a report
+      being held until its offer. `boot` keeps the last call, and a row that is not
+      ACTIVE and whose plugin is such an instance, as the instance of a remote row is its
+      plugin id (decision 64 of the S2b part of ADR-047), waits, beside its keys, for
+      `sidecars: <instance> reported at <time>`, the time in RFC 3339 and UTC. The rows
+      of the status and the warning of the audit publish it where they publish what a
+      row waits for, at settle and at each committed generation. Not chosen: a reason
+      that a refused availability check carries, an ADR-034 addition inside the cap of
+      the kernel (ADR-063 decision 3), since no production line of `sdk/kernel` changes
+      in group 2; a method of boot's value of the key beyond its interface, a side door
+      (`07:516`); and a dated reading by which the row says nothing while the log carries
+      the instance, which leaves the words of decision 18 unmet.
+
+    Made with this addition: the status of this ADR; notes of this date at decisions 2,
+    18 and 49, and at decision 67 of the S2b part of ADR-047. Left: the record of the
+    decisions in the working record `docs/design/s2b-report.md`.
+
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
@@ -3345,6 +3428,10 @@ answers of 2026-11-28" records the answers as decisions 54 to 60, and each of de
     check through the test kernel, with `Root.Notify` of `sidecars` on the root of
     `kerneltest`, whose binding maps are off (ADR-047 decision 67, its note of that
     date). The count of consumer-bound keys stays 15.
+    Note of 2026-12-06, decided under the owner's delegation of 2026-12-05 (the eleventh
+    addition under decision 35): the key carries a second call from `launch` 0.4,
+    `Reported`, by which the provider says which instances it holds after a report. The
+    key, its one consumer and the counts do not change.
 
 50. **`plugin start` makes the new pair of an instance after a revocation, on every
     target** (Q11 (a)). With no pin it makes the pair, writes the files and the pin, and
