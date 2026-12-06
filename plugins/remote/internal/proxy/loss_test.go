@@ -179,10 +179,12 @@ func TestLoss(t *testing.T) {
 		}},
 		// The wait before a dial goes on from the last wait after a loss of a session that
 		// was not held, doubling from FirstWait to LastWait, and returns to zero only after a
-		// held session (ADR-041 decision 18).
+		// held session (ADR-041 decision 18). A session is held from its Activate, so Held
+		// stays well above the round trip of an Activate under -race and load, which counts
+		// a session that closes at its Activated as held otherwise.
 		{"the wait before a dial returns to zero only after a held session", func(t testing.TB) {
 			w := newWorld(t)
-			w.timings.FirstWait, w.timings.LastWait, w.timings.Held, w.timings.Budget = 100*time.Millisecond, 800*time.Millisecond, 300*time.Millisecond, 3*time.Second
+			w.timings.FirstWait, w.timings.LastWait, w.timings.Held, w.timings.Budget = 100*time.Millisecond, 800*time.Millisecond, 1500*time.Millisecond, 3*time.Second
 			var mu sync.Mutex
 			var hellos, lost []time.Time
 			in := w.serve(&instance{
@@ -196,7 +198,7 @@ func TestLoss(t *testing.T) {
 					p.activate(nil)
 					switch {
 					case n == 6:
-						time.Sleep(500 * time.Millisecond) // past Timings.Held
+						time.Sleep(1700 * time.Millisecond) // past Timings.Held
 					case n > 6:
 						return p.hold()
 					}
@@ -206,7 +208,12 @@ func TestLoss(t *testing.T) {
 					return nil
 				}}, &w.instance, "a1")
 			f := w.mount(nil)
-			until(t, "the seventh session", func() bool { return in.opened.Load() == 7 })
+			// The waits and the held session take about 3.2 s, and each dial its own time.
+			for end := time.Now().Add(20 * time.Second); in.opened.Load() < 7; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("after 20 s %d sessions, want 7", in.opened.Load())
+				}
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			var gaps []time.Duration // from the loss of each session to the next dial
@@ -247,9 +254,11 @@ func TestLoss(t *testing.T) {
 		}},
 		// A peer that completes the handshake and the activation and closes fails the proxy
 		// as flapping at the eighth such loss within the window; sessions that are held do
-		// not count.
+		// not count. Held stays well above the round trip of an Activate under load, as in
+		// the case of the wait after a held session.
 		{"flapping", func(t testing.TB) {
 			w := newWorld(t)
+			w.timings.Held = 2 * time.Second
 			in := w.serve(&instance{play: func(_ int, p *peer) error { p.activate(nil); return nil }}, &w.instance, "a1")
 			f := w.mount(nil)
 			if said := w.failed(f); said != "the instance of acme/echo lost 8 sessions within 1m0s, none of them held: flapping" || in.opened.Load() != 8 {
@@ -280,6 +289,7 @@ func TestLoss(t *testing.T) {
 		{"a peer that closes after Activate fails as flapping", func(t testing.TB) {
 			for _, reconnect := range []bool{false, true} {
 				w := newWorld(t)
+				w.timings.Held = 2 * time.Second
 				in := w.serve(&instance{play: func(n int, p *peer) error {
 					if reconnect && n == 1 {
 						p.activate(nil)
@@ -439,21 +449,22 @@ func TestLoss(t *testing.T) {
 		// The count of flapping holds the losses within LossWindow alone: seven losses that
 		// were not held, then a held session that outlasts the window, then losses again,
 		// fail the proxy at the eighth loss within one window, the sixteenth session, and
-		// not before (ADR-041 decision 18).
+		// not before (ADR-041 decision 18). Held stays well above the round trip of an
+		// Activate under load, and the window well above eight sessions that close at once.
 		{"the losses of flapping leave the window", func(t testing.TB) {
 			w := newWorld(t)
-			w.timings.LossWindow = 2 * time.Second
+			w.timings.Held, w.timings.LossWindow = 1500*time.Millisecond, 4*time.Second
 			in := w.serve(&instance{play: func(n int, p *peer) error {
 				p.activate(nil)
 				if n == 8 {
-					time.Sleep(2500 * time.Millisecond) // held, and past the window
+					time.Sleep(4500 * time.Millisecond) // held, and past the window
 				}
 				return nil
 			}}, &w.instance, "a1")
 			f := w.mount(nil)
-			for end := time.Now().Add(15 * time.Second); w.state(f) != kernel.Failed && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			for end := time.Now().Add(30 * time.Second); w.state(f) != kernel.Failed && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 			}
-			if said, _, _ := strings.Cut(w.snapshot(f).Error, "\n"); said != "the instance of acme/echo lost 8 sessions within 2s, none of them held: flapping" || in.opened.Load() != 16 {
+			if said, _, _ := strings.Cut(w.snapshot(f).Error, "\n"); said != "the instance of acme/echo lost 8 sessions within 4s, none of them held: flapping" || in.opened.Load() != 16 {
 				t.Errorf("the reason %q after %d sessions, want flapping after 16: 7 losses, a held session past the window and 8 losses", said, in.opened.Load())
 			}
 		}},
