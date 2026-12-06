@@ -56,6 +56,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
@@ -323,6 +324,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 			return s, unloading, nil
 		case fails(err):
 			return s, refused, r.fail("handshake", s, err, r.said(s, err))
+		}
+		if code, ok := declined(err); ok {
+			return s, refused, r.fail("handshake", s, err, "the instance of "+r.m.ID+" refused the handshake with the code "+code+" and no reason that the kernel knows")
 		}
 		return s, unanswered, err
 	}
@@ -797,6 +801,40 @@ func fails(err error) bool {
 	e, ok := errors.AsType[*remote.Error](err)
 	return ok && (e.Code == codes.Internal || slices.Contains([]string{remote.ReasonInactiveEffect, remote.ReasonInactive, remote.ReasonGateCheck9,
 		remote.ReasonGateCheck3, remote.ReasonBound, remote.ReasonUnknown, remote.ReasonProtocol, remote.ReasonRevoked}, e.Reason))
+}
+
+// declined is the code of the status with which the instance refused the Hello or the
+// session of a handshake with no reason that the kernel side knows, and says whether it is
+// a refusal. Dial has authenticated the instance, so any code but those after which the
+// proxy dials again, of an instance that does not answer or is busy, UNAVAILABLE,
+// DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED, or of a call that the proxy cancelled, is read
+// on its code alone, as decision 10 has a receiver with no reason act, and fails the proxy
+// with a reason of row 5 of ADR-061 decision 52, never the row 3 of an instance that did
+// not answer (ADR-041 decisions 10 and 18; decided under the owner's delegation of
+// 2026-12-05). The kernel side reads UNKNOWN and INTERNAL as a text, so neither is told
+// from the other, and a session that the instance refuses as a lost session that holds
+// the status of its stream.
+func declined(err error) (string, bool) {
+	code := codes.Unknown
+	switch e, read := errors.AsType[*remote.Error](err); {
+	case errors.Is(err, kernelside.ErrNoSession), errors.Is(err, kernelside.ErrClosed), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "", false
+	case errors.Is(err, kernelside.ErrLost):
+		st, ok := status.FromError(err)
+		if !ok {
+			return "", false
+		}
+		code = st.Code()
+	case read:
+		code = e.Code
+	}
+	switch code {
+	case codes.OK, codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted, codes.Canceled:
+		return "", false
+	case codes.Unknown, codes.Internal:
+		return "Unknown or Internal", true
+	}
+	return code.String(), true
 }
 
 // said is the reason of a refusal that ended a handshake or a session of s, err, in words
