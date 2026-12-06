@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -55,8 +56,9 @@ type Files struct {
 //
 // Its errors, with no byte sent where the dial fails before it connects:
 //   - an endpoint of any other form than a host and a port, a Unix socket, a target of
-//     gRPC with a scheme and a URL among them, and files without the plugin id or a path,
-//     fail with the rule named (decision 28; ADR-044 decision 37, with Q19 (a));
+//     gRPC with a scheme, a URL and a host that is neither an IP address nor a name among
+//     them, and files without the plugin id or a path, fail with the rule named (decision
+//     28; ADR-044 decision 37, with Q19 (a));
 //   - a missing pin is UNAUTHENTICATED with the reason revoked (decision 26), and a file
 //     of the kernel's pair that cannot be read, or a pin that holds no certificate, fails
 //     with its path;
@@ -93,7 +95,7 @@ func Dial(ctx context.Context, endpoint string, files Files, t Timings) (*Conn, 
 	// the ask is counted.
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyPeerCertificate: d.verify,
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { d.asked.Add(1); return &own, nil }}
-	cc, err := grpc.NewClient("passthrough:///"+endpoint, grpc.WithTransportCredentials(pinned{credentials.NewTLS(cfg), d}), grpc.WithContextDialer(d.dial))
+	cc, err := grpc.NewClient("passthrough:///instance", grpc.WithTransportCredentials(pinned{credentials.NewTLS(cfg), d}), grpc.WithContextDialer(d.dial))
 	if err != nil {
 		return nil, fmt.Errorf("kernelside: %w", err)
 	}
@@ -138,10 +140,14 @@ func (c *Conn) revoked() (remote.Status, bool) {
 }
 
 // hostPort holds endpoint to the one form of the TLS dial, a host and a port (decision
-// 28). Its dialler dials TCP alone, whatever the host names.
+// 28): the host is an IP address, with its zone where it has one, or a name of letters,
+// digits, '-', '_' and '.'. Its dialler dials TCP alone, at endpoint as checked here.
 func hostPort(endpoint string) error {
 	host, port, err := net.SplitHostPort(endpoint)
-	if n, perr := strconv.ParseUint(port, 10, 16); err != nil || perr != nil || n == 0 || host == "" || strings.Contains(host, "/") {
+	n, perr := strconv.ParseUint(port, 10, 16)
+	_, notIP := netip.ParseAddr(host)
+	name := host != "" && strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
+	if err != nil || perr != nil || n == 0 || notIP != nil && !name {
 		return fmt.Errorf("kernelside: the endpoint %q is not a host and a port, the one form of the TLS dial (ADR-041 decision 28)", endpoint)
 	}
 	return nil
@@ -196,10 +202,11 @@ func (d *dialing) refused(what string) error {
 	return remote.Status{Code: codes.Unauthenticated, Message: "the peer at the endpoint of " + d.files.Plugin + " " + what}.Err()
 }
 
-// dial makes the TCP connection of the dial: an endpoint that cannot be reached is
-// UNAVAILABLE.
-func (d *dialing) dial(ctx context.Context, addr string) (net.Conn, error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+// dial makes the TCP connection of the dial, to the endpoint that hostPort checked, which
+// gRPC, whose target is a fixed name, never reads as a URL: an endpoint that cannot be
+// reached is UNAVAILABLE.
+func (d *dialing) dial(ctx context.Context, _ string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", d.endpoint)
 	if err != nil && ctx.Err() == nil {
 		d.report(remote.Status{Code: codes.Unavailable, Message: err.Error()}.Err())
 	}

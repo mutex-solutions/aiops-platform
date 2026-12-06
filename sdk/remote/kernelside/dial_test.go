@@ -38,7 +38,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -269,10 +268,6 @@ func TestDial(t *testing.T) {
 		if seen != "" && !strings.Contains(l.String(), seen) {
 			t.Errorf("the log of the kernel side does not name the certificate that it saw, %s:\n%s", seen, l)
 		}
-	}
-	marks := expectfail.Set{
-		"a host that a URL would read otherwise": "hostPort admits a host with ?, # or %, which gRPC reads as a URL",
-		"an IPv6 address with a zone":            "gRPC parses the endpoint as a URL, whose escape the zone breaks",
 	}
 	for _, tc := range []struct {
 		name string
@@ -509,7 +504,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
