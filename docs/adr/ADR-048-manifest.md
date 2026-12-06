@@ -1455,6 +1455,29 @@ Reading the sources against each other and against the code at `bbfd839` shows:
 | `hooks` | The hook of an entry is not marked `remote: yes` in `serves`. A hook of the kernel never is (`internal/plugingen/defs.go:124`) | `07:1116`; `boot/distribution.go:105-109` |
 | `uses` | An entry names a `<key>.Bound` view; or its key has the consumer class `bound` or `signed` in `serves`, whatever the mark of its definition; or its key, at its major, is not a key of a served definition marked `remote: callback`. For a key of the third kind that `registers` also lists, question Q8 | `08:391`; ADR-063 decisions 10, 28, 41 and 46 |
 
+Note of 2026-12-07 at decision 39, decided under the owner's delegation of 2026-12-05:
+the row of `hooks` names no major, since a hooks entry carries none. As built, the clause
+admitted an entry where any served major marks its hook `remote: yes`, while the
+handshake entry reads the mark of the one served major that a listener names. The fifth
+confirmation round of group 2 of ADR-063 decision 30 showed the two apart: with `toy`
+served at 0.1, which marks `toy/told` remote, and at 1.0, which does not, install,
+`plugin check` and boot admitted a manifest that requires `toy` 1.0 alone and listens on
+`toy/told`, which the handshake then denied at 1.0, and the handshake admitted a listener
+at 0.1, a version that the manifest never requires and that checks 2 and 10 never judged.
+No definition is served at two majors at S2b. Decided, by the option that keeps every
+written requirement whole: the row of `hooks` reads the mark of the hook of an entry at
+the served majors that hold a version that `requires.definitions` names, by the minor
+rule of check 2, so an entry whose definition `requires` does not name is denied; and the
+handshake entry denies with check 9 a listener of a served major that holds no such
+version, as it denies a contribution or a callback of a major that `registers` or `uses`
+does not list. The generator lists in `requires.definitions` the definition of each hook
+of the manifest (`internal/plugingen/defs.go`), so no manifest that it writes changes
+verdict. Not chosen: the reading as built, which leaves admission and the handshake on two
+sets of marks; the row of `hooks` at the required majors alone, which still admits at the
+handshake a listener of a version that no check judged; and a mark wanted at every
+required major, which denies a manifest that listens at the one of its required majors
+that marks the hook.
+
 #### What is read from S2b
 
 40. **Decisions 1 and 16 are read with the notes below.** No line of either moves, since
