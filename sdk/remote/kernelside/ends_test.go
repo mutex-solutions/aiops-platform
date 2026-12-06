@@ -1643,9 +1643,9 @@ type httpMessage struct {
 }
 
 // overHTTP2 serves a plugin that answers the Hello call with hello, and then the status
-// OK, and the session with session, which it then holds open until the kernel ends it, over
-// HTTP/2 in plaintext with no library of gRPC, and returns the kernel side over a
-// connection to it.
+// OK, and the session with session once it has read the kernel's Open, which it then holds
+// open until the kernel ends it, over HTTP/2 in plaintext with no library of gRPC, and
+// returns the kernel side over a connection to it.
 func overHTTP2(t testing.TB, hello, session httpMessage) *Conn {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
@@ -1656,6 +1656,13 @@ func overHTTP2(t testing.TB, hello, session httpMessage) *Conn {
 		if call {
 			m = hello
 			io.Copy(io.Discard, r.Body)
+		} else if head := make([]byte, 5); len(m.body) > 0 {
+			// The kernel's Open first, as a plugin that keeps the protocol reads it before it
+			// answers it: an Identify that the reader reads before Open is sent is an answer
+			// that no request waits for.
+			if _, err := io.ReadFull(r.Body, head); err == nil {
+				io.CopyN(io.Discard, r.Body, int64(binary.BigEndian.Uint32(head[1:])))
+			}
 		}
 		w.Header().Set("Content-Type", "application/grpc")
 		w.Header().Set("Trailer", "Grpc-Status")
