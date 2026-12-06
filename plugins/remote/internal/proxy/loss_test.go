@@ -43,7 +43,6 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
 	marks := expectfail.Set{
-		"a config over the bound of a frame":                    "the proxy reads the refusal of its own frame over the bound as a bound that the instance passed",
 		"a handshake refused with a code alone fails the proxy": "the proxy reads a refusal with no reason that it knows as an instance that did not answer",
 	}
 	for _, tc := range []struct {

@@ -282,6 +282,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	if err != nil {
 		return &session{}, refused, r.fail("activate", &session{}, err, "the config of "+r.m.ID+" is not JSON")
 	}
+	if said := r.oversize(config); said != "" {
+		return &session{}, refused, r.fail("activate", &session{}, errors.New(said), said)
+	}
 	ep, err := r.side.Endpoint(r.m.ID)
 	switch {
 	case std.Err() != nil:
@@ -637,6 +640,9 @@ func (r *row) run(std context.Context) error {
 			return nil
 		case <-r.cfg.Changed():
 			if config, err := json.Marshal(r.cfg.Tree()); err == nil {
+				if said := r.oversize(config); said != "" {
+					return r.fail("update config", s, errors.New(said), said)
+				}
 				// An error or no answer ends the session as lost.
 				r.step(std, s, func() error { return s.conn.UpdateConfig(std, config) })
 			}
@@ -835,6 +841,24 @@ func (r *row) fail(step string, s *session, why error, said string) error {
 	r.log.Error("the handshake or the session with a remote instance failed: the proxy fails", "step", step, "endpoint", s.endpoint,
 		"reason", said, "error", strconv.Quote(why.Error()))
 	return failure{said, why}
+}
+
+// frameRest is more than a frame of the kernel adds to the config that it carries: the id
+// and the re of the frame, the tag and the length of its message, the activation id and
+// the generation of an Activate, and the tag and the length of the config, 118 bytes at
+// most.
+const frameRest = 128
+
+// oversize is the refusal of config, the row's config, where it leaves no room in a frame
+// for the rest of the Activate or the UpdateConfig that carries it, or "". The transport
+// of the kernel side refuses its own frame over the bound with bound, which the proxy
+// would read as a bound that the instance passed, row 5 of ADR-061 decision 52, so the
+// proxy fails first, naming the config (ADR-041 decision 19, its note of 2026-12-01).
+func (r *row) oversize(config []byte) string {
+	if len(config) <= remote.MessageBytes-frameRest {
+		return ""
+	}
+	return fmt.Sprintf("the config of %s, of %d bytes, is larger than a frame of the remote protocol carries, 4 MiB", r.m.ID, len(config))
 }
 
 // sleep waits d, and says whether the activation is still live.
