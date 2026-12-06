@@ -112,11 +112,13 @@ type row struct {
 }
 
 // hold is a name that the row holds as not ready: one with a report against attempt,
-// or one that a check refused for want of a line. It offers the name again at until;
-// offered is when it last did, zero before.
+// or one that a check refused for want of a line or for a fault of the file; fault says
+// that a fault made it and no line of the log has named the name since. It offers the
+// name again at until; offered is when it last did, zero before.
 type hold struct {
 	attempt string
 	missing bool
+	fault   bool
 	wait    time.Duration
 	until   time.Time
 	offered time.Time
@@ -151,15 +153,20 @@ func (r *row) admits(names []string) bool {
 func (r *row) ready(t map[string]line, name string, now time.Time, check bool) bool {
 	h := r.holds[name]
 	l, ok := t[name]
+	// A name with no line is logged once, at the first check that reads a table; a fault
+	// is logged once, by read.
+	if !ok && check && t != nil && (h == nil || !h.missing || h.fault) {
+		r.log.Info("sidecars-static: the table holds no line of the instance, which is checked again on the waits", "instance", name)
+		if h != nil {
+			h.fault = false
+		}
+	}
 	switch {
 	case !ok && check && (h == nil || !h.missing):
-		r.hold(name, &hold{missing: true, wait: firstOffer, until: now.Add(firstOffer)})
-		if t != nil { // a fault is logged once, by read
-			r.log.Info("sidecars-static: the table holds no line of the instance, which is checked again on the waits", "instance", name)
-		}
+		r.hold(name, &hold{missing: true, fault: t == nil, wait: firstOffer, until: now.Add(firstOffer)})
 		return false
 	case !ok && check && !h.offered.IsZero():
-		r.hold(name, &hold{missing: true, wait: min(2*h.wait, lastOffer), until: now.Add(min(2*h.wait, lastOffer))})
+		r.hold(name, &hold{missing: true, fault: h.fault, wait: min(2*h.wait, lastOffer), until: now.Add(min(2*h.wait, lastOffer))})
 		return false
 	case !ok:
 		return false
