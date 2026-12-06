@@ -11,7 +11,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	def "github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0"
 )
 
@@ -45,11 +44,6 @@ func (answering) Listen(*kernel.Context, *kernel.Event[string], string, def.List
 // no call, the kernel side of a callback encodes no reply, and the plugin half of Echo
 // sends no Callback (ADR-041 decision 10, its notes of 2026-12-02 and 2026-12-03).
 func TestTheHalvesRefuseAStringThatIsNotUTF8(t *testing.T) {
-	marks := expectfail.Set{
-		"the kernel half of a listener":   "the kernel half of a listener calls with no check of its request",
-		"the kernel side of a callback":   "the kernel side of a callback encodes its reply with no check",
-		"the plugin half of the callback": "the plugin half of Echo encodes its request with no check",
-	}
 	named := func(t testing.TB, err error, field string) {
 		t.Helper()
 		if err == nil || !strings.Contains(err.Error(), "the field aiops.test.probe.v0."+field+" is not valid UTF-8") {
@@ -85,6 +79,6 @@ func TestTheHalvesRefuseAStringThatIsNotUTF8(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }

@@ -50,9 +50,14 @@ func (adapter) Serve(r grpc.ServiceRegistrar, target func(context.Context, strin
 type client struct{ s remote.Session }
 
 // Echo sends the Callback Echo with the encoded request, whose timeout is what is left of
-// the deadline of ctx, and returns the result of the reply that its Result carries.
+// the deadline of ctx, and returns the result of the reply that its Result carries. A msg
+// that is not valid UTF-8 is the error of remote.ValidUTF8, with no Callback.
 func (c client) Echo(ctx context.Context, msg string) (string, error) {
-	in, err := proto.Marshal(&EchoRequest{Msg: msg})
+	req := &EchoRequest{Msg: msg}
+	if err := remote.ValidUTF8(req); err != nil {
+		return "", err
+	}
+	in, err := proto.Marshal(req)
 	if err != nil {
 		return "", err
 	}
