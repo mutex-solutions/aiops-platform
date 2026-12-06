@@ -13,7 +13,6 @@ import (
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
 
@@ -195,45 +194,43 @@ func TestACommitWhoseContextEndsAfterItsBatchReachesTheInstance(t *testing.T) {
 // asks for it, ends the proxy inside the bound of its disposer (07:1196; ADR-041 decision
 // 17).
 func TestAnInstanceThatDoesNotReadItsStreamHoldsUpNothingElse(t *testing.T) {
-	expectfail.Test(t, "the proxy waits for the send of an update at its unload, so the drain of its fiber passes its deadline", func(t *testing.T) {
-		h := running(t)
-		tm := proxytest.Short
-		tm.UpdateConfig, tm.Pong = time.Minute, time.Minute
-		k, f, _ := world(t, h, tm, map[string]any{"note": "a", "tag": "t"})
-		k.Want(f, kernel.Active)
-		h.Signal(ID, syscall.SIGSTOP)
-		start := time.Now()
-		if err := f.Commit(context.Background(), map[string]any{"note": strings.Repeat("n", 1<<20), "tag": "t"}); err != nil {
-			t.Fatal(err)
+	h := running(t)
+	tm := proxytest.Short
+	tm.UpdateConfig, tm.Pong = time.Minute, time.Minute
+	k, f, _ := world(t, h, tm, map[string]any{"note": "a", "tag": "t"})
+	k.Want(f, kernel.Active)
+	h.Signal(ID, syscall.SIGSTOP)
+	start := time.Now()
+	if err := f.Commit(context.Background(), map[string]any{"note": strings.Repeat("n", 1<<20), "tag": "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("the commit returned after %v, want at once", took)
+	}
+	other := k.Root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/other",
+		Decode: func(raw any) (any, error) { return raw, nil }, Apply: func(*kernel.Context, any) error { return nil }}), "a")
+	k.Want(other, kernel.Active)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := k.Root.Batch(ctx, kernel.UpdateOpWith(other, "b")); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); k.Loads(other) != 2 || k.State(other) != kernel.Active; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the plan of the other row did not apply: it loaded %d times and is %s", k.Loads(other), k.State(other))
 		}
-		if took := time.Since(start); took > time.Second {
-			t.Errorf("the commit returned after %v, want at once", took)
-		}
-		other := k.Root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/other",
-			Decode: func(raw any) (any, error) { return raw, nil }, Apply: func(*kernel.Context, any) error { return nil }}), "a")
-		k.Want(other, kernel.Active)
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := k.Root.Batch(ctx, kernel.UpdateOpWith(other, "b")); err != nil {
-			t.Fatal(err)
-		}
-		for end := time.Now().Add(10 * time.Second); k.Loads(other) != 2 || k.State(other) != kernel.Active; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("the plan of the other row did not apply: it loaded %d times and is %s", k.Loads(other), k.State(other))
-			}
-		}
-		if st := k.State(f); st != kernel.Active || strings.Contains(k.Logs(), "was lost") {
-			t.Fatalf("the proxy is %s, or lost its session, while its update was unsent", st)
-		}
-		start = time.Now()
-		if err := f.Dispose(ctx); err != nil {
-			t.Fatal(err)
-		}
-		f.Await(ctx)
-		if took, st := time.Since(start), k.State(f); st != kernel.Disposed || took > tm.Deactivate+2*time.Second {
-			t.Errorf("the proxy is %s after %v, want DISPOSED within the bound of its disposer, %v", st, took, tm.Deactivate)
-		}
-	})
+	}
+	if st := k.State(f); st != kernel.Active || strings.Contains(k.Logs(), "was lost") {
+		t.Fatalf("the proxy is %s, or lost its session, while its update was unsent", st)
+	}
+	start = time.Now()
+	if err := f.Dispose(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.Await(ctx)
+	if took, st := time.Since(start), k.State(f); st != kernel.Disposed || took > tm.Deactivate+2*time.Second {
+		t.Errorf("the proxy is %s after %v, want DISPOSED within the bound of its disposer, %v", st, took, tm.Deactivate)
+	}
 }
 
 // A remote that ignores Deactivate costs the disposer of the proxy its bound and no more

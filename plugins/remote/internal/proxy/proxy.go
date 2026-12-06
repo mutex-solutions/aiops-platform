@@ -159,6 +159,8 @@ type row struct {
 	// The run of the tracked work alone reads and writes these (ADR-041 decision 18).
 	wait   time.Duration // the last wait before a dial
 	losses []time.Time   // the sessions lost within LossWindow that were not held
+
+	stepping atomic.Pointer[session] // the session of a step in flight, which the unload closes
 }
 
 // session is one connection and its activation.
@@ -205,6 +207,13 @@ func (r *row) apply(c *kernel.Context) error {
 	r.files = kernelside.Files{Plugin: r.m.ID, Key: filepath.Join(home, "remote", "kernel", "key.pem"),
 		Cert: filepath.Join(home, "remote", "kernel", "cert.pem"), Pin: filepath.Join(home, "remote", "pins", filepath.FromSlash(r.m.ID), "cert.pem")}
 	c.Defer("remote session", r.dispose)
+	c.Go("remote unload", func(std context.Context) error {
+		<-std.Done()
+		if s := r.stepping.Load(); s != nil {
+			s.conn.Close()
+		}
+		return nil
+	})
 	std, start := c.Std(), time.Now()
 	until := start.Add(r.t.Handshake)
 	var last *session
@@ -283,7 +292,7 @@ func (r *row) attempt(std context.Context, until, by time.Time) (*session, outco
 		}
 		return s, refused, r.fail("dial", s, err, said)
 	}
-	if err := s.conn.Handshake(hctx, r.peer(s)); err != nil {
+	if err := r.step(std, s, func() error { return s.conn.Handshake(hctx, r.peer(s)) }); err != nil {
 		switch {
 		case std.Err() != nil:
 			return s, unloading, nil
@@ -295,7 +304,7 @@ func (r *row) attempt(std context.Context, until, by time.Time) (*session, outco
 	actx, cancel := context.WithDeadline(std, by)
 	defer cancel()
 	s.since = time.Now()
-	err = s.conn.Activate(actx, s.id.String(), config)
+	err = r.step(std, s, func() error { return s.conn.Activate(actx, s.id.String(), config) })
 	switch {
 	case err == nil:
 		r.handover(s)
@@ -583,7 +592,8 @@ func (r *row) run(std context.Context) error {
 			return nil
 		case <-r.cfg.Changed():
 			if config, err := json.Marshal(r.cfg.Tree()); err == nil {
-				s.conn.UpdateConfig(std, config) // an error or no answer ends the session as lost
+				// An error or no answer ends the session as lost.
+				r.step(std, s, func() error { return s.conn.UpdateConfig(std, config) })
 			}
 			continue
 		case <-s.conn.Done():
@@ -602,6 +612,23 @@ func (r *row) run(std context.Context) error {
 			return nil
 		}
 	}
+}
+
+// step runs do, a step of the session of s, unless the activation of the proxy has ended,
+// with s marked as the session of a step in flight, which the tracked work "remote unload"
+// closes at the unload. The kernel side cuts the send of a frame at the deadline of its
+// step or at Timings.Pong alone, so a frame that an instance that does not read holds
+// unsent would otherwise hold the drain of the proxy fiber past its deadline (ADR-041
+// decision 17; ADR-034, the S2b part, case 7); the disposer then finds the session ended
+// and sends no Deactivate. The mark is set before the check of std, and the unload reads
+// it after std ends, so a step that starts as the unload begins is closed or not run.
+func (r *row) step(std context.Context, s *session, do func() error) error {
+	r.stepping.Store(s)
+	defer r.stepping.Store(nil)
+	if err := std.Err(); err != nil {
+		return err
+	}
+	return do()
 }
 
 // lost counts the loss of s: a held session sets the wait before a dial back to zero, and
