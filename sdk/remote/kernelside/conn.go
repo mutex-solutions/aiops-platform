@@ -183,7 +183,8 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // and 18); a Close while it runs, which ends a call in flight, is ErrClosed, as Err has it.
 // On a connection of Dial a pin that is gone or replaced when the handshake passes ends
 // the session with Bye with revoked, which it returns (decision 26). Whatever the end, a
-// failed handshake closes the connection. A field of its own
+// failed handshake closes the connection, within Timings.Pong of the bound where the Bye
+// of the bound follows (stop). A field of its own
 // that is not valid UTF-8, which the encoder of the transport would refuse, the release
 // or a feature name, is refused before any send with an error that names the field, and
 // the connection is closed (the owner answers of 2026-12-03 on group 1, under decision
@@ -592,13 +593,24 @@ func (c *Conn) Err() error { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
 func (c *Conn) Close() error { c.stop(ErrClosed, nil, time.Time{}); return nil }
 
 // stop is end for a caller of the kernel side, which returns once the connection is
-// closed, also where the session already ends.
+// closed, also where the session already ends. The Bye of a step whose bound, by, has
+// passed goes as broken sends its own, within Timings.Pong on a goroutine of its own,
+// so that it is not cut at once (decisions 10 and 17): stop returns at once, with the
+// session ended, and the connection closes once the plugin has ended its side, or
+// Timings.Pong after the bound.
 func (c *Conn) stop(why error, bye *remote.Status, by time.Time) {
-	if re, ok := c.claim(why); ok {
+	re, ok := c.claim(why)
+	c.mu.Lock()
+	late := ok && bye != nil && c.stream != nil && !time.Now().Before(by)
+	c.mu.Unlock()
+	switch {
+	case late:
+		go c.finish(re, bye, time.Now().Add(c.t.Pong))
+	case ok:
 		c.finish(re, bye, by)
-		return
+	default:
+		c.wait(by)
 	}
-	c.wait(by)
 }
 
 // wait returns once a session that another caller ends has closed its connection, and

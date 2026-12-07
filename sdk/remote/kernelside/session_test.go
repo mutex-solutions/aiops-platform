@@ -17,7 +17,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -71,9 +70,6 @@ func TestSession(t *testing.T) {
 		r := slices.Clone(id.Replica)
 		r[15] ^= replica
 		return &remotev0.ActivationId{Replica: r, Epoch: epoch}
-	}
-	marks := expectfail.Set{
-		"the Bye of a step whose bound has passed": "the Bye of a step whose bound has passed is cut at once, and reaches the plugin only where its send wins",
 	}
 	for _, tc := range []struct {
 		name string
@@ -216,12 +212,12 @@ func TestSession(t *testing.T) {
 			}
 		}},
 		// An Identify that does not come within the handshake bound fails the handshake
-		// (decision 16).
+		// (decision 16), and the connection closes once the plugin has read the Bye.
 		{"an Identify that does not come", func(t testing.TB) {
 			c := over(t, &plugin{session: func(s session) error { return drain(s, nil) }}, Timings{Handshake: 300 * time.Millisecond})
 			start := time.Now()
 			err := c.Handshake(context.Background(), row(nil))
-			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took < 250*time.Millisecond || took > 2*time.Second || !closed(c) {
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took < 250*time.Millisecond || took > 2*time.Second || !ended(c, time.Second) {
 				t.Errorf("an Identify that does not come: %v after %v; want the bound of 300ms passed, closed", err, took)
 			}
 		}},
@@ -918,8 +914,9 @@ func TestSession(t *testing.T) {
 			}
 		}},
 		// Deactivate waits for Deactivated no longer than the smaller of Timings.Deactivate
-		// and half the dispose deadline, and closes whether or not the answer came; Bye is
-		// the last frame of the kernel (decisions 8, 16 and 17).
+		// and half the dispose deadline, and closes whether or not the answer came, once the
+		// plugin has read the Bye where no answer came; Bye is the last frame of the kernel
+		// (decisions 8, 16 and 17).
 		{"Deactivate", func(t testing.TB) {
 			for _, tc := range []struct {
 				what           string
@@ -955,7 +952,7 @@ func TestSession(t *testing.T) {
 				start := time.Now()
 				err := c.Deactivate(timeout(t, tc.dispose))
 				took := time.Since(start)
-				if (err == nil) != tc.answers || (!tc.answers && !errors.Is(err, context.DeadlineExceeded)) || took < tc.least || took > tc.longest || !closed(c) || !errors.Is(c.Err(), ErrClosed) {
+				if (err == nil) != tc.answers || (!tc.answers && !errors.Is(err, context.DeadlineExceeded)) || took < tc.least || took > tc.longest || !ended(c, time.Second) || !errors.Is(c.Err(), ErrClosed) {
 					t.Errorf("%s: %v after %v, the session %v; want the end within [%v, %v] and closed", tc.what, err, took, c.Err(), tc.least, tc.longest)
 				}
 				// A plugin that ignores Deactivate gets Bye if it is still read at the bound.
@@ -1069,6 +1066,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
