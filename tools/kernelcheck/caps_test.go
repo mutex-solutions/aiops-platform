@@ -191,7 +191,7 @@ var caps = []string{
 // directory is not in the tree holds nothing, so only these may have one, and each leaves
 // the list in the commit that lands it: a package that moves does not leave its cap
 // behind, and a package is under its cap from its first commit (ADR-063 decision 36).
-var added = []string{"internal/remotesuite"}
+var added []string
 
 // make check and the test job of CI run the same line caps, those of caps (the Makefile:
 // "Keep the two in step"), and the directory of each is in the tree unless it is a

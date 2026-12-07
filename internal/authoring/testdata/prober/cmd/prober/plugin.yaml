@@ -1,0 +1,21 @@
+# A remote fixture of the cases of Suite in the runtime remote: it uses the key of the
+# test definition probe, marked callback in the test distribution, and calls it in its
+# Apply. cmd/prober/plugin.yaml is a copy, which its main embeds.
+manifestVersion: "1.0"
+id: acme/prober
+version: 0.1.0
+title: Prober
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [remote]
+entrypoint: ./prober
+uses:
+  - {key: probe, major: 0, as: need}
+provides: []
+registers: []
+hooks: []
+configSchema: {}
+durable: []
+requires: {remoteProtocol: [0], definitions: {probe: ["0.1"]}}

@@ -454,8 +454,12 @@ func recorded(dir, name string) []string {
 }
 
 // Suite runs step 4, with no definition, or step 5 on the definitions of q: in the
-// author's module for Go code, and from the embedded binaries for a pack.
+// author's module for Go code, and from the embedded binaries for a pack; in the runtime
+// remote through the binary that drives a remote process (remote).
 func (t Tools) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
+	if q.Runtime == "remote" {
+		return t.remote(ctx, q)
+	}
 	if !hasGo(q.Dir) {
 		var rep launch.SuiteReport
 		for _, name := range slices.Sorted(maps.Keys(q.Definitions)) {
