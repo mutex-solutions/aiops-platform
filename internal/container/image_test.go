@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Image of the toolbox (ADR-047 decisions 24 and 41; G3-D16, G3-D36 and
@@ -30,17 +29,6 @@ import (
 // Docker Engine 29.10.0 and the server Podman Engine 6.1.3 at API 1.44 that its socket
 // reports; the runtime cases build examples/echoer-remote on the pinned runtime of make
 // remote-runtime.
-
-var imageFails = expectfail.Set{
-	"the context":                    "lane A3: Image is not built",
-	"no module":                      "lane A3: Image is not built",
-	"an index":                       "lane A3: Image is not built",
-	"no docker":                      "lane A3: Image is not built",
-	"no daemon":                      "lane A3: Image is not built",
-	"Podman":                         "lane A3: Image is not built",
-	"one image manifest":             "lane A3: Image is not built",
-	"the same image beside artifact": "lane A3: Image is not built",
-}
 
 // The servers that docker version --format {{json .Server}} printed, in the fields that
 // Image reads.
@@ -107,8 +95,6 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-const imageManifest = "application/vnd.oci.image.manifest.v1+json"
-
 // layout writes an OCI image layout into dir, as a build exports it, whose index.json
 // names one manifest of the media type mediaType, and returns its digest.
 func layout(dir, mediaType string) string {
@@ -165,7 +151,7 @@ func plugin(t testing.TB) string {
 // the runtime with no attestation, returns the layout with its one image manifest, and
 // leaves no context.
 func TestImage(t *testing.T) {
-	imageFails.Run(t, "the context", func(t testing.TB) {
+	t.Run("the context", func(t *testing.T) {
 		dir, out := plugin(t), filepath.Join(t.TempDir(), "image")
 		f := &fake{server: dockerServer, gomod: filepath.Join(filepath.Dir(dir), "go.mod")}
 		l, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: out})
@@ -197,7 +183,7 @@ func TestImage(t *testing.T) {
 			t.Errorf("the build context %s is left: %v", ctx, err)
 		}
 	})
-	imageFails.Run(t, "no module", func(t testing.TB) {
+	t.Run("no module", func(t *testing.T) {
 		f := &fake{server: dockerServer, gomod: os.DevNull}
 		if _, err := (Runtime{Exec: f.exec}).Image(t.Context(), launch.ImageRequest{Dir: plugin(t), Out: filepath.Join(t.TempDir(), "image")}); err != nil {
 			t.Fatal(err)
@@ -206,7 +192,7 @@ func TestImage(t *testing.T) {
 			t.Errorf("a plugin directory in no Go module compiled %+v and gave the context %q; want no compile", f.calls, f.context)
 		}
 	})
-	imageFails.Run(t, "an index", func(t testing.TB) {
+	t.Run("an index", func(t *testing.T) {
 		f := &fake{server: dockerServer, gomod: os.DevNull, index: "application/vnd.oci.image.index.v1+json"}
 		_, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: plugin(t), Out: filepath.Join(t.TempDir(), "image")})
 		if err == nil || !strings.Contains(err.Error(), "application/vnd.oci.image.index.v1+json") || errors.Is(err, launch.ErrNoRuntime) {
@@ -222,21 +208,21 @@ func TestImageWithNoRuntime(t *testing.T) {
 	q := func(t testing.TB) launch.ImageRequest {
 		return launch.ImageRequest{Dir: plugin(t), Out: filepath.Join(t.TempDir(), "image")}
 	}
-	imageFails.Run(t, "no docker", func(t testing.TB) {
+	t.Run("no docker", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		_, err := Runtime{}.Image(t.Context(), q(t))
 		if !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker: ") {
 			t.Errorf("Image under a PATH with no docker: %v; want ErrNoRuntime, 'no container runtime: docker: <error>'", err)
 		}
 	})
-	imageFails.Run(t, "no daemon", func(t testing.TB) {
+	t.Run("no daemon", func(t *testing.T) {
 		f := &fake{}
 		_, err := Runtime{Exec: f.exec}.Image(t.Context(), q(t))
 		if !errors.Is(err, launch.ErrNoRuntime) || !strings.Contains(err.Error(), "no container runtime: docker: exit status 1: Cannot connect") {
 			t.Errorf("Image with an engine that does not answer: %v; want ErrNoRuntime naming docker and its error", err)
 		}
 	})
-	imageFails.Run(t, "Podman", func(t testing.TB) {
+	t.Run("Podman", func(t *testing.T) {
 		f := &fake{server: podmanServer, gomod: os.DevNull, build: errors.New("exit status 1: " + buildxOCI)}
 		_, err := Runtime{Exec: f.exec}.Image(t.Context(), q(t))
 		if !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker buildx: ") || !strings.Contains(err.Error(), buildxOCI) {
@@ -307,73 +293,69 @@ func files(t testing.TB, l launch.ImageLayout) map[string][]byte {
 func TestRemoteRuntimeImage(t *testing.T) {
 	var echoer []byte
 	t.Run("one image manifest", func(t *testing.T) {
-		imageFails.Run(t, "one image manifest", func(t testing.TB) {
-			remoteRuntime(t)
-			dir, err := filepath.Abs(filepath.Join("..", "..", "examples", "echoer-remote"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			out := filepath.Join(t.TempDir(), "image")
-			l, err := Runtime{}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: out})
-			if err != nil || l.Layout != out || !strings.HasPrefix(l.Platform, "linux/") {
-				t.Fatalf("Image of %s = %+v, %v", dir, l, err)
-			}
-			var index struct {
-				Manifests []struct{ MediaType, Digest string }
-			}
-			b, err := os.ReadFile(filepath.Join(out, "index.json"))
-			if err == nil {
-				err = json.Unmarshal(b, &index)
-			}
-			if err != nil || len(index.Manifests) != 1 || index.Manifests[0].MediaType != imageManifest || index.Manifests[0].Digest != l.Digest {
-				t.Fatalf("index.json of the build names %+v (%v); want the one image manifest %s", index.Manifests, err, l.Digest)
-			}
-			got := files(t, l)
-			if echoer = got["echoer-remote"]; len(got) != 1 || !bytes.HasPrefix(echoer, []byte("\x7fELF")) {
-				t.Errorf("the image holds %d files; want the one static binary echoer-remote", len(got))
-			}
-		})
+		remoteRuntime(t)
+		dir, err := filepath.Abs(filepath.Join("..", "..", "examples", "echoer-remote"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "image")
+		l, err := Runtime{}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: out})
+		if err != nil || l.Layout != out || !strings.HasPrefix(l.Platform, "linux/") {
+			t.Fatalf("Image of %s = %+v, %v", dir, l, err)
+		}
+		var index struct {
+			Manifests []struct{ MediaType, Digest string }
+		}
+		b, err := os.ReadFile(filepath.Join(out, "index.json"))
+		if err == nil {
+			err = json.Unmarshal(b, &index)
+		}
+		if err != nil || len(index.Manifests) != 1 || index.Manifests[0].MediaType != imageManifest || index.Manifests[0].Digest != l.Digest {
+			t.Fatalf("index.json of the build names %+v (%v); want the one image manifest %s", index.Manifests, err, l.Digest)
+		}
+		got := files(t, l)
+		if echoer = got["echoer-remote"]; len(got) != 1 || !bytes.HasPrefix(echoer, []byte("\x7fELF")) {
+			t.Errorf("the image holds %d files; want the one static binary echoer-remote", len(got))
+		}
 	})
 	t.Run("the same image beside artifact", func(t *testing.T) {
-		imageFails.Run(t, "the same image beside artifact", func(t testing.TB) {
-			remoteRuntime(t)
-			if echoer == nil {
-				t.Fatal("no binary of echoer-remote was built")
+		remoteRuntime(t)
+		if echoer == nil {
+			t.Fatal("no binary of echoer-remote was built")
+		}
+		manifest, err := os.ReadFile(filepath.Join("..", "..", "examples", "echoer-remote", "plugin.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A context copied whole into the image, outside any Go module, so that what
+		// the context holds is what the image holds.
+		dir := t.TempDir()
+		write := func(files map[string]string) {
+			for name, data := range files {
+				p := filepath.Join(dir, filepath.FromSlash(name))
+				if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(data), 0o755)); err != nil {
+					t.Fatal(err)
+				}
 			}
-			manifest, err := os.ReadFile(filepath.Join("..", "..", "examples", "echoer-remote", "plugin.yaml"))
+		}
+		write(map[string]string{"plugin.yaml": string(manifest), "Containerfile": "FROM scratch\nCOPY . /\n", "echoer-remote": string(echoer)})
+		build := func() map[string][]byte {
+			l, err := Runtime{}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: filepath.Join(t.TempDir(), "image")})
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A context copied whole into the image, outside any Go module, so that what
-			// the context holds is what the image holds.
-			dir := t.TempDir()
-			write := func(files map[string]string) {
-				for name, data := range files {
-					p := filepath.Join(dir, filepath.FromSlash(name))
-					if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(data), 0o755)); err != nil {
-						t.Fatal(err)
-					}
-				}
+			return files(t, l)
+		}
+		without := build()
+		write(map[string]string{"artifact/oci-layout": "{}", "artifact/index.json": "{}", "cache/sub/oci-layout": "{}", "cache/sub/blob": "x"})
+		with := build()
+		if len(without) != 3 || len(with) != len(without) {
+			t.Fatalf("the image holds %d files without artifact/ and %d with it; want the 3 of the context both times", len(without), len(with))
+		}
+		for name, b := range without {
+			if !bytes.Equal(with[name], b) {
+				t.Errorf("%s differs between the two builds", name)
 			}
-			write(map[string]string{"plugin.yaml": string(manifest), "Containerfile": "FROM scratch\nCOPY . /\n", "echoer-remote": string(echoer)})
-			build := func() map[string][]byte {
-				l, err := Runtime{}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: filepath.Join(t.TempDir(), "image")})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return files(t, l)
-			}
-			without := build()
-			write(map[string]string{"artifact/oci-layout": "{}", "artifact/index.json": "{}", "cache/sub/oci-layout": "{}", "cache/sub/blob": "x"})
-			with := build()
-			if len(without) != 3 || len(with) != len(without) {
-				t.Fatalf("the image holds %d files without artifact/ and %d with it; want the 3 of the context both times", len(without), len(with))
-			}
-			for name, b := range without {
-				if !bytes.Equal(with[name], b) {
-					t.Errorf("%s differs between the two builds", name)
-				}
-			}
-		})
+		}
 	})
 }

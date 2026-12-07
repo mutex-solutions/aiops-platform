@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -410,21 +408,19 @@ func TestImportsServerClosureLinksNoToolbox(t *testing.T) {
 // server process builds an image, starts or stops a unit or changes a network (ADR-047
 // decision 38).
 func TestImportsServerClosureLinksNoContainer(t *testing.T) {
-	expectfail.Run(t, "lane A3: internal/container is not on the toolbox list", func(t testing.TB) {
-		d := t.TempDir()
-		write(t, d, "cmd/aiops/main.go", "package main\n")
-		write(t, d, "cmd/aiopsctl/main.go", "package main\n")
-		deps := func(m map[string][]string) ListDeps {
-			return func(_, pkg string) ([]string, error) { return m[pkg], nil }
-		}
-		if err := Imports(d, testRegister, deps(map[string][]string{"./cmd/aiopsctl": {mp + "/internal/container"}})); err != nil {
-			t.Fatalf("internal/container in aiopsctl: %v", err)
-		}
-		err := Imports(d, testRegister, deps(map[string][]string{"./cmd/aiops": {"fmt", mp + "/internal/container"}}))
-		if err == nil || !strings.Contains(err.Error(), "cmd/aiops: dependency closure contains "+mp+"/internal/container: no part of the toolbox in a server binary") {
-			t.Errorf("aiops links internal/container: %v", err)
-		}
-	})
+	d := t.TempDir()
+	write(t, d, "cmd/aiops/main.go", "package main\n")
+	write(t, d, "cmd/aiopsctl/main.go", "package main\n")
+	deps := func(m map[string][]string) ListDeps {
+		return func(_, pkg string) ([]string, error) { return m[pkg], nil }
+	}
+	if err := Imports(d, testRegister, deps(map[string][]string{"./cmd/aiopsctl": {mp + "/internal/container"}})); err != nil {
+		t.Fatalf("internal/container in aiopsctl: %v", err)
+	}
+	err := Imports(d, testRegister, deps(map[string][]string{"./cmd/aiops": {"fmt", mp + "/internal/container"}}))
+	if err == nil || !strings.Contains(err.Error(), "cmd/aiops: dependency closure contains "+mp+"/internal/container: no part of the toolbox in a server binary") {
+		t.Errorf("aiops links internal/container: %v", err)
+	}
 }
 
 // The module zip of golang.org/x/mod is the toolbox's (ADR-044, Consequences; the

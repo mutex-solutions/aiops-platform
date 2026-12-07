@@ -39,6 +39,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/internal/vet"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -104,8 +105,10 @@ func (Tools) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error
 	return launch.UnitReport{}, errNotBuilt
 }
 
-func (Tools) Image(context.Context, launch.ImageRequest) (launch.ImageLayout, error) {
-	return launch.ImageLayout{}, errNotBuilt
+// Image builds the plugin image of a plugin directory on the container runtime at hand,
+// through internal/container (ADR-047 decision 24).
+func (Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
+	return container.Runtime{}.Image(ctx, q)
 }
 
 func (Tools) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {
