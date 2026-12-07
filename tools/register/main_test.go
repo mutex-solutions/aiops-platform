@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -118,6 +120,23 @@ func TestBasePasses(t *testing.T) {
 	if got := run(t, ship, in); len(got) != 0 {
 		t.Fatalf("U7 failed a baked-in tool with its ship entry:\n%s", strings.Join(got, "\n"))
 	}
+}
+
+// ADR-054 decision 48 (Q13 (a)), and its note at decision 3: role is not required of an
+// entry whose modes are only tool, none or user-installs, since nothing of the project
+// ships or deploys such a program; the check follows with the first such entry, the
+// container runtime of lane X3. A process of another mode still needs one.
+func TestNoRoleForAProgramThatNothingDeploys(t *testing.T) {
+	expectfail.Run(t, "lane X3 lifts the role of a program of the modes tool and user-installs with its first entry", func(t testing.TB) {
+		src := strings.Replace(base, "modes: [tool]", "modes: [tool, user-installs]", 1)
+		if got := run(t, src, baseInputs()); len(got) != 0 {
+			t.Errorf("U7 fails a process of the modes tool and user-installs with no role:\n%s", strings.Join(got, "\n"))
+		}
+		src = strings.Replace(base, "modes: [tool]", "modes: [tool, pull]", 1)
+		if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "tool: role is required") }) {
+			t.Errorf("U7 passes a process of the mode pull with no role: %q", got)
+		}
+	})
 }
 
 // U7 reads the module graph of each Go module of the repository (ADR-054 decision 28):
