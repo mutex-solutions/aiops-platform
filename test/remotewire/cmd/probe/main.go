@@ -43,6 +43,7 @@ publisher: {id: aiops-test}
 stability: experimental
 scope: [process]
 runtimes: [remote]
+entrypoint: ./probe
 uses:
   - {key: probe, major: 0, as: need}
 provides: []

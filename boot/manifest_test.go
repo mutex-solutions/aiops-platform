@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // fullManifest uses every field of schema 1.0 (ADR-048 decisions 4 to 12), a ${ that
@@ -24,6 +22,7 @@ support: {url: https://example.org/issues, email: help@example.org}
 stability: preview
 scope: [process, tenant]
 runtimes: [inproc, remote]
+entrypoint: ./notifier-webhook --mode=a
 capabilities:
   network: ["config:/endpoint/u~1rl", example.org, "hooks.example.org:8443"]
   secrets: [webhook-url]
@@ -72,6 +71,7 @@ func fullValue() Manifest {
 		Source:      "https://example.org/src",
 		Support:     &ManifestSupport{URL: "https://example.org/issues", Email: "help@example.org"},
 		Stability:   "preview", Scope: []string{"process", "tenant"}, Runtimes: []string{"inproc", "remote"},
+		Entrypoint: "./notifier-webhook --mode=a",
 		Capabilities: &ManifestCapabilities{Network: []string{"config:/endpoint/u~1rl", "example.org", "hooks.example.org:8443"},
 			Secrets: []string{"webhook-url"}},
 		Integrates: []ManifestIntegration{
@@ -447,17 +447,6 @@ requires:
 	}
 }
 
-// remoteFieldMarks marks the cases of check 1 on the fields of remote code (ADR-063
-// decision 29).
-var remoteFieldMarks = expectfail.Set{
-	"entrypoint":                    "lane G3: the reader of a manifest takes no entrypoint",
-	"an id segment over 128 bytes":  "lane G3: the reader bounds no segment of an id",
-	"instantiable without inproc":   "lane G3: the reader admits instantiable without inproc",
-	"inproc with remote":            "lane G3: check 1 denies no manifest that lists inproc and remote",
-	"admitted at every entry point": "lane G3: the reader of a manifest takes no entrypoint",
-	"the toolbox reads entrypoint":  "lane G3: the reader of a manifest takes no entrypoint",
-}
-
 // withEntrypoint writes entrypoint: e on the line after runtimes of the manifest m, or
 // in the place of the entrypoint that m holds.
 func withEntrypoint(m, e string) string {
@@ -478,10 +467,11 @@ func withEntrypoint(m, e string) string {
 // holds them in both modes, so check 1 denies a breach at every entry point.
 func TestReadManifestRemoteFields(t *testing.T) {
 	remote := manifestText("acme/echo", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}")
+	none := manifestText("acme/echo", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}", "entrypoint: -")
 	words := func(n, size int) string {
 		return strings.TrimSpace(strings.Repeat("./"+strings.Repeat("a", size-2)+" ", n))
 	}
-	remoteFieldMarks.Run(t, "entrypoint", func(t testing.TB) {
+	t.Run("entrypoint", func(t *testing.T) {
 		for _, e := range []string{"./echo-remote", `"python -m acme_echo"`, `"/bin/echo -m=x a:b_c.d"`, `"9lives"`, `"` + words(16, 128) + `"`} {
 			for _, mode := range modes {
 				m, err := ReadManifest("plugin.yaml", []byte(withEntrypoint(remote, e)), mode)
@@ -491,9 +481,9 @@ func TestReadManifestRemoteFields(t *testing.T) {
 			}
 		}
 		for name, src := range map[string]string{
-			"remote with none":        remote,
+			"remote with none":        none,
 			"inproc with one":         withEntrypoint(manifestText("acme/echo"), "./echo"),
-			"written before runtimes": strings.Replace(remote, "scope: [process]\n", "entrypoint: ./echo-remote\nscope: [process]\n", 1),
+			"written before runtimes": strings.Replace(none, "scope: [process]\n", "entrypoint: ./echo-remote\nscope: [process]\n", 1),
 			"empty":                   withEntrypoint(remote, `""`),
 			"a leading space":         withEntrypoint(remote, `" ./x"`),
 			"a trailing space":        withEntrypoint(remote, `"./x "`),
@@ -517,7 +507,7 @@ func TestReadManifestRemoteFields(t *testing.T) {
 			}
 		}
 	})
-	remoteFieldMarks.Run(t, "an id segment over 128 bytes", func(t testing.TB) {
+	t.Run("an id segment over 128 bytes", func(t *testing.T) {
 		long := strings.Repeat("a", 129)
 		for _, id := range []string{"acme/" + long, long + "/echo"} {
 			if _, err := ReadManifest("plugin.yaml", []byte(manifestText(id)), ManifestLenient); err == nil || !strings.Contains(err.Error(), "128 bytes") {
@@ -528,7 +518,7 @@ func TestReadManifestRemoteFields(t *testing.T) {
 			t.Errorf("a segment of 128 bytes: %v", err)
 		}
 	})
-	remoteFieldMarks.Run(t, "instantiable without inproc", func(t testing.TB) {
+	t.Run("instantiable without inproc", func(t *testing.T) {
 		src := withEntrypoint(manifestText("aiops/inst", "instantiable: true", "registers: [{key: echoers, major: 0}]", "runtimes: [remote]",
 			"requires: {remoteProtocol: [0], definitions: {}}"), "./inst")
 		for _, mode := range modes {

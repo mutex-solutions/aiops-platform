@@ -508,12 +508,10 @@ func TestToolboxReadManifest(t *testing.T) {
 	}
 	// Step 1 of plugin check reads entrypoint, which the summary carries (ADR-048 decision
 	// 43; G3-D5).
-	remoteFieldMarks.Run(t, "the toolbox reads entrypoint", func(t testing.TB) {
-		s, ds, err := tb.ReadManifest(ctx, launch.ManifestRequest{Dir: "/x/remote"})
-		if err != nil || len(ds) != 0 || s.Entrypoint != "./echo-remote --mode=a" || !slices.Equal(s.Runtimes, []string{"remote"}) {
-			t.Errorf("ReadManifest of remote code = %+v, %+v, %v", s, ds, err)
-		}
-	})
+	s, ds, err = tb.ReadManifest(ctx, launch.ManifestRequest{Dir: "/x/remote"})
+	if err != nil || len(ds) != 0 || s.Entrypoint != "./echo-remote --mode=a" || !slices.Equal(s.Runtimes, []string{"remote"}) {
+		t.Errorf("ReadManifest of remote code = %+v, %+v, %v", s, ds, err)
+	}
 }
 
 // The lints of step 1 of plugin check on the data that aiopsctl hands in (ADR-061

@@ -917,7 +917,10 @@ func TestGateTakesAnArtifactForRemoteCodeByItsInstallAndNotByItsRuntimes(t *test
 			}
 		}
 	}
-	if want := []string{"5 echo:e1 module stop=false"}; !slices.Equal(lines["inproc"], want) || !slices.Equal(lines["dual"], want) {
-		t.Errorf("the row disabled: the manifest of inproc alone gives %q and the one of both runtimes %q, want %q for each", lines["inproc"], lines["dual"], want)
+	// The manifest of both runtimes is denied by check 1 too, which denies the pair until a
+	// step serves it (ADR-048 decision 45).
+	want := []string{"5 echo:e1 module stop=false"}
+	if dual := slices.Concat([]string{"1 echo:e1 author-api stop=false"}, want); !slices.Equal(lines["inproc"], want) || !slices.Equal(lines["dual"], dual) {
+		t.Errorf("the row disabled: the manifest of inproc alone gives %q and the one of both runtimes %q, want %q and %q", lines["inproc"], lines["dual"], want, dual)
 	}
 }

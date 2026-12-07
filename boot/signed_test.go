@@ -27,9 +27,11 @@ const testModule = "example.test"
 
 // manifestText writes a plugin.yaml of schema 1.0 for id: in-process code at 0.1.0,
 // stability ga, that requires the author API 0.1 and no definition. Each of set is
-// "<field>: <value>" and replaces that field; a value of "-" drops the field.
+// "<field>: <value>" and replaces that field; a value of "-" drops the field. Runtimes
+// that hold remote bring the entrypoint ./<name> after them, as the schema has it
+// (ADR-048 decision 43), unless set gives one or drops it.
 func manifestText(id string, set ...string) string {
-	owner, _, _ := strings.Cut(id, "/")
+	owner, name, _ := strings.Cut(id, "/")
 	fields := []string{"manifestVersion: \"1.0\"", "id: " + id, "version: 0.1.0", "title: t", "license: Apache-2.0",
 		"publisher: {id: " + owner + "}", "stability: ga", "scope: [process]", "runtimes: [inproc]", "uses: []", "provides: []",
 		"registers: []", "hooks: []", "configSchema: {}", "durable: []", "requires: {pluginApi: \"0.1\", definitions: {}}"}
@@ -37,13 +39,18 @@ func manifestText(id string, set ...string) string {
 		k, v, _ := strings.Cut(s, ": ")
 		i := slices.IndexFunc(fields, func(f string) bool { return strings.HasPrefix(f, k+": ") })
 		switch {
-		case i < 0:
+		case i < 0 && v != "-":
 			fields = append(fields, s)
+		case i < 0:
 		case v == "-":
 			fields = slices.Delete(fields, i, i+1)
 		default:
 			fields[i] = s
 		}
+	}
+	i := slices.IndexFunc(fields, func(f string) bool { return strings.HasPrefix(f, "runtimes: ") })
+	if i >= 0 && strings.Contains(fields[i], "remote") && !slices.ContainsFunc(set, func(s string) bool { return strings.HasPrefix(s, "entrypoint: ") }) {
+		fields = slices.Insert(fields, i+1, "entrypoint: ./"+name)
 	}
 	return strings.Join(fields, "\n") + "\n"
 }

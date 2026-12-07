@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -92,10 +93,25 @@ func asJSON(t *testing.T, v any) any {
 
 var readModes = []boot.ManifestMode{boot.ManifestLenient, boot.ManifestStrict}
 
+// bootJSON is asJSON of what boot read, without Entrypoint, which plugin.Manifest does
+// not carry (G3-D5).
+func bootJSON(t *testing.T, m boot.Manifest) any {
+	v := asJSON(t, m)
+	delete(v.(map[string]any), "Entrypoint")
+	return v
+}
+
 // boot's types name every field and inner field of plugin.Manifest, in order, with
-// the same Go types.
+// the same Go types, and Entrypoint beside them: entrypoint is hand-written, plugingen
+// does not write it, and plugin.Manifest does not carry it (ADR-048 decision 43, its
+// note of 2026-12-07; G3-D5).
 func TestBootReadsTheFieldsOfThePluginType(t *testing.T) {
 	b, p := shape(reflect.TypeFor[boot.Manifest](), ""), shape(reflect.TypeFor[plugin.Manifest](), "")
+	if i := slices.Index(b, ".Entrypoint string"); i < 0 || b[i-1] != ".Runtimes[] string" {
+		t.Errorf("boot.Manifest holds no Entrypoint after Runtimes:\n%s", strings.Join(b, "\n"))
+	} else {
+		b = slices.Delete(b, i, i+1)
+	}
 	if !slices.Equal(b, p) {
 		t.Fatalf("boot.Manifest\n%s\nplugin.Manifest\n%s", strings.Join(b, "\n"), strings.Join(p, "\n"))
 	}
@@ -142,12 +158,18 @@ func TestBootReadsEveryFieldAsThePluginTypeWritesIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if slices.Contains(m.Runtimes, "remote") { // the hand-written entrypoint, which plugin.Manifest does not carry
+			src = []byte(strings.Replace(string(src), "\ncapabilities:", "\nentrypoint: ./notifier\ncapabilities:", 1))
+		}
 		for _, mode := range readModes {
 			got, err := boot.ReadManifest("plugin.yaml", src, mode)
 			if err != nil {
 				t.Fatalf("%s, mode %d: %v\n%s", m.ID, mode, err, src)
 			}
-			if a, b := asJSON(t, got), asJSON(t, m); !reflect.DeepEqual(a, b) {
+			if got.Entrypoint != map[bool]string{true: "./notifier"}[slices.Contains(m.Runtimes, "remote")] {
+				t.Errorf("%s, mode %d: entrypoint %q", m.ID, mode, got.Entrypoint)
+			}
+			if a, b := bootJSON(t, got), asJSON(t, m); !reflect.DeepEqual(a, b) {
 				t.Errorf("%s, mode %d: boot reads\n%v\nplugingen wrote\n%v", m.ID, mode, a, b)
 			}
 		}
@@ -196,7 +218,9 @@ func TestBootReadsEveryManifestOfTheRepositoryAsThePluginType(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		dec := yaml.NewDecoder(bytes.NewReader(src))
+		// The plugin type reads every field but the hand-written entrypoint, which it does
+		// not carry (G3-D5).
+		dec := yaml.NewDecoder(bytes.NewReader(regexp.MustCompile(`(?m)^entrypoint: .*\n`).ReplaceAll(src, nil)))
 		dec.KnownFields(true)
 		var want plugin.Manifest
 		if err := dec.Decode(&want); err != nil {
@@ -207,7 +231,7 @@ func TestBootReadsEveryManifestOfTheRepositoryAsThePluginType(t *testing.T) {
 			got, err := boot.ReadManifest(p, src, mode)
 			if err != nil {
 				t.Errorf("mode %d: %v", mode, err)
-			} else if a, b := asJSON(t, got), asJSON(t, want); !reflect.DeepEqual(a, b) {
+			} else if a, b := bootJSON(t, got), asJSON(t, want); !reflect.DeepEqual(a, b) {
 				t.Errorf("%s, mode %d: boot reads\n%v\nthe plugin type reads\n%v", p, mode, a, b)
 			} else if s := got.Summary(); !sameSummary(s, want) {
 				t.Errorf("%s, mode %d: the summary of the toolbox is %+v", p, mode, s)

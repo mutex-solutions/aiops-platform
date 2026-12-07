@@ -180,7 +180,7 @@ func TestTheProxyOfTheTestDistributionServesProbe(t *testing.T) {
 	if err != nil || d.Registry.Remote == nil {
 		t.Fatalf("the test distribution has no factory of remote values: %v", err)
 	}
-	kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\n" +
+	kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\nentrypoint: ./probe\n" +
 		"uses:\n  - {key: probe, major: 0, as: need}\nhooks:\n  - {hook: probe/seen, stage: late}\n  - {hook: probe/signed, stage: default}\n")
 	if v, err := d.Registry.Remote(kept); err != nil || v.ID != "acme/probe" {
 		t.Errorf("the value of a manifest that uses probe: %s, %v", v.ID, err)

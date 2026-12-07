@@ -204,11 +204,8 @@ func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
 // (08-profiles-roadmap-adrs.md:501).
 func TestCheck1ReadsTheFieldsOfRemoteCode(t *testing.T) {
 	entries := []Entry{EntryCheck, EntryOffline, EntryInstall, EntryRender, EntryBoot}
-	remoteFieldMarks.Run(t, "admitted at every entry point", func(t testing.TB) {
+	t.Run("admitted at every entry point", func(t *testing.T) {
 		m := withEntrypoint(remoteText("acme/echo"), "./echo-remote")
-		if _, err := ReadManifest("plugin.yaml", []byte(m), ManifestLenient); err != nil {
-			t.Fatalf("the remote manifest does not read: %v", err) // the fixture would panic on it
-		}
 		for _, entry := range entries {
 			fx := newRemoteFix(m)
 			if got := slotFails(fx.gateAt(t, entry), CheckManifest, "echo:e1"); len(got) != 0 {
@@ -216,7 +213,7 @@ func TestCheck1ReadsTheFieldsOfRemoteCode(t *testing.T) {
 			}
 		}
 	})
-	remoteFieldMarks.Run(t, "inproc with remote", func(t testing.TB) {
+	t.Run("inproc with remote", func(t *testing.T) {
 		dual := withEntrypoint(manifestText("o/plain", "runtimes: [inproc, remote]", `requires: {pluginApi: "0.1", remoteProtocol: [0], definitions: {}}`), "./plain")
 		for _, mode := range modes {
 			if _, err := ReadManifest("plugin.yaml", []byte(dual), mode); err != nil {

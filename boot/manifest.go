@@ -59,9 +59,13 @@ type Manifest struct {
 	Stability       string   // experimental, preview or ga
 	Scope           []string // a set of process and tenant
 	Runtimes        []string // a set of inproc, remote and wasm; empty for a pack with no code
-	Capabilities    *ManifestCapabilities
-	Integrates      []ManifestIntegration
-	Instantiable    bool
+	// Entrypoint is the command that starts the process of remote code, present exactly
+	// when Runtimes holds remote (ADR-048 decisions 28 and 43). It is hand-written, and
+	// plugin.Manifest, whose fields the other fields of Manifest are, does not carry it.
+	Entrypoint   string
+	Capabilities *ManifestCapabilities
+	Integrates   []ManifestIntegration
+	Instantiable bool
 	// The generated half. A pack with no code carries Requires alone.
 	Uses         []ManifestUse
 	Provides     []ManifestKey
@@ -115,10 +119,11 @@ type ManifestRequires struct {
 }
 
 // manifestFields returns the fields of schema 1.0 in order: the hand-written half,
-// then the seven generated fields with requires last (ADR-048 decision 1).
+// entrypoint after runtimes (ADR-048 decision 43), then the seven generated fields with
+// requires last (ADR-048 decision 1).
 func manifestFields() []string {
 	return []string{"manifestVersion", "id", "version", "title", "description", "license",
-		"publisher", "source", "support", "stability", "scope", "runtimes", "capabilities", "integrates",
+		"publisher", "source", "support", "stability", "scope", "runtimes", "entrypoint", "capabilities", "integrates",
 		"instantiable", "uses", "provides", "registers", "hooks", "configSchema", "durable", "requires"}
 }
 
@@ -155,6 +160,9 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 	f := r.fields(root, "a manifest", manifestFields(),
 		"id", "version", "title", "license", "publisher", "stability", "scope", "runtimes", "requires")
 
+	if owner, name, _ := strings.Cut(r.str(f["id"], "id"), "/"); len(owner) > 128 || len(name) > 128 {
+		r.fail(f["id"], "id: each segment holds at most 128 bytes (ADR-048 decision 29)")
+	}
 	m.ID = r.word(f["id"], "id", okManifestID)
 	owner, _, _ := strings.Cut(m.ID, "/")
 	m.Version = r.word(f["version"], "version", okSemver)
@@ -186,6 +194,11 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 		r.fail(f["scope"], "scope holds process, tenant or both")
 	}
 	m.Runtimes = r.set(f["runtimes"], "runtimes", oneOf("inproc", "remote", "wasm"))
+	m.Entrypoint = r.str(f["entrypoint"], "entrypoint")
+	if n := f["entrypoint"]; n != nil && r.err == nil && !okEntrypoint(m.Entrypoint) {
+		r.fail(n, "entrypoint is not at most 16 words of at most 128 bytes, separated by single spaces, each of ASCII letters, digits and _ . / - : =, "+
+			"the first beginning with a letter, a digit, . or / (ADR-048 decision 28)")
+	}
 	if n := f["capabilities"]; n != nil {
 		cf := r.fields(n, "capabilities", []string{"network", "secrets"})
 		m.Capabilities = &ManifestCapabilities{Network: r.set(cf["network"], "capabilities.network", okNetwork),
@@ -206,7 +219,7 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 	// A pack with no code carries requires alone; code carries all seven (ADR-048
 	// decision 13).
 	pack := len(m.Runtimes) == 0
-	for _, g := range manifestFields()[15:21] {
+	for _, g := range manifestFields()[16:22] {
 		if pack && f[g] != nil {
 			r.fail(f[g], "a pack with no code carries no %s", g)
 		} else if !pack && f[g] == nil {
@@ -232,7 +245,16 @@ func ReadManifest(file string, data []byte, mode ManifestMode) (Manifest, error)
 		}
 	}
 	m.Requires = r.requires(f["requires"], m.Runtimes)
+	switch n, rt := f["entrypoint"], f["runtimes"]; {
+	case (n != nil) != slices.Contains(m.Runtimes, "remote"):
+		r.fail(cmp.Or(n, root), "entrypoint is present exactly when runtimes holds remote (ADR-048 decision 43)")
+	case n != nil && (n.Line < rt.Line || n.Line == rt.Line && n.Column < rt.Column):
+		r.fail(n, "entrypoint is written after runtimes (ADR-048 decision 43)")
+	}
 
+	if m.Instantiable && !slices.Contains(m.Runtimes, "inproc") {
+		r.fail(f["instantiable"], "instantiable: true is valid only on a manifest whose runtimes holds inproc (ADR-048 decision 39)")
+	}
 	if m.Instantiable && (owner != "aiops" || len(m.Registers) == 0 || len(m.Provides)+len(m.Hooks)+len(m.Durable) > 0) {
 		r.fail(f["instantiable"], "instantiable: true marks a plugin of the owner aiops that registers contributions and nothing else")
 	}
@@ -591,10 +613,26 @@ func okKebab(s string) bool {
 	return regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`).MatchString(s)
 }
 
-// okManifestID reports whether s is "<owner>/<name>", each segment kebab-case.
+// okManifestID reports whether s is "<owner>/<name>", each segment kebab-case of at most
+// 128 bytes (ADR-048 decision 29).
 func okManifestID(s string) bool {
 	owner, name, ok := strings.Cut(s, "/")
-	return ok && okKebab(owner) && okKebab(name)
+	return ok && okKebab(owner) && okKebab(name) && len(owner) <= 128 && len(name) <= 128
+}
+
+// okEntrypoint reports whether s is in the closed grammar of entrypoint (ADR-048
+// decision 28): at most 16 words of at most 128 bytes, separated by single spaces, each
+// of ASCII letters, digits and _ . / - : =, the first beginning with a letter, a digit, .
+// or /. No shell reads it, and no reader expands, quotes or joins a word.
+func okEntrypoint(s string) bool {
+	const alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	words := strings.Split(s, " ")
+	for _, w := range words {
+		if w == "" || len(w) > 128 || strings.Trim(w, alnum+"_./-:=") != "" {
+			return false
+		}
+	}
+	return len(words) <= 16 && strings.ContainsRune(alnum+"./", rune(s[0]))
 }
 
 // okNetwork reports whether s is a network capability: config: and a JSON Pointer,

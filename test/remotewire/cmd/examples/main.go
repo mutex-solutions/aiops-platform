@@ -42,6 +42,7 @@ publisher: {id: aiops}
 stability: experimental
 scope: [process]
 runtimes: [remote]
+entrypoint: ./examples
 uses: []
 provides: []
 registers:

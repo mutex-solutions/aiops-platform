@@ -283,6 +283,9 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 	if slices.Contains(s.man.Runtimes, "wasm") {
 		f(CheckManifest, RuleAuthorAPI, "runtimes lists wasm, a runtime this schema version does not serve (ADR-060 decision 58)")
 	}
+	if slices.Contains(s.man.Runtimes, "inproc") && slices.Contains(s.man.Runtimes, "remote") {
+		f(CheckManifest, RuleAuthorAPI, "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)")
+	}
 	if q.PluginAPI != "" && !minorServed(q.PluginAPI, serves.PluginAPI, "") {
 		f(CheckManifest, RuleAuthorAPI, "requires.pluginApi %s is not the author API %s that the distribution serves", q.PluginAPI, serves.PluginAPI)
 	}

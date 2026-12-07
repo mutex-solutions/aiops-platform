@@ -442,7 +442,7 @@ func (t *toolbox) ReadManifest(ctx context.Context, q launch.ManifestRequest) (l
 	return m.Summary(), ds, nil
 }
 
-// Summary returns the six fields of m that the toolbox's ReadManifest hands out.
+// Summary returns the seven fields of m that the toolbox's ReadManifest hands out.
 func (m Manifest) Summary() launch.ManifestSummary {
 	keys := func(ks []ManifestKey) []string {
 		var out []string
@@ -452,7 +452,7 @@ func (m Manifest) Summary() launch.ManifestSummary {
 		return out
 	}
 	return launch.ManifestSummary{ID: m.ID, Version: m.Version, Runtimes: m.Runtimes, Provides: keys(m.Provides),
-		Registers: keys(m.Registers), Definitions: m.Requires.Definitions}
+		Registers: keys(m.Registers), Definitions: m.Requires.Definitions, Entrypoint: m.Entrypoint}
 }
 
 // Shipped returns the files that the binary embeds, by path.

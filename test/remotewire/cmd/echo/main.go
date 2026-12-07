@@ -62,6 +62,7 @@ publisher: {id: aiops-test}
 stability: experimental
 scope: [process]
 runtimes: [remote]
+entrypoint: ./echo
 uses: []
 provides: []
 registers:
