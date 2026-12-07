@@ -54,10 +54,12 @@ func rootSnapshot(t *testing.T, r *Root, f *Fiber) FiberSnapshot {
 // the instance, and the provider holds it as not ready and asks for the check again,
 // as sidecars-static does through the key of launch that boot provides with
 // Root.Notify. A LOADING consumer reports from its Apply and waits for the kernel to
-// end the load, returning no error; an ACTIVE one reports from its tracked work and
-// stops. Each ends PENDING, never FAILED, with its registrations unwound, no error
-// and no target epoch: it waits for the check of the key. When the provider offers
-// the instance again, the next notification loads it again, with no command.
+// end the load, returning no error; an ACTIVE one reports from its tracked work, once
+// the test has seen it ACTIVE, and stops. Each ends PENDING, never FAILED, with its
+// registrations unwound, no error and no target epoch: it waits for the check of the
+// key. Its states show ACTIVE before the first PENDING only where it was ACTIVE. When
+// the provider offers the instance again, the next notification loads it again, with
+// no command.
 func TestNotifiedRefusalEndsALoadingOrActiveConsumerPending(t *testing.T) {
 	for _, loading := range []bool{true, false} {
 		name := map[bool]string{true: "loading", false: "active"}[loading]
@@ -72,7 +74,7 @@ func TestNotifiedRefusalEndsALoadingOrActiveConsumerPending(t *testing.T) {
 			want(t, provider, Active)
 			report := func() error { ready.Store(false); return r.Notify(context.Background(), key) }
 			var applied, unwound atomic.Int32
-			reported, stds := make(chan error, 1), make(chan context.Context, 1)
+			reported, stds, active := make(chan error, 1), make(chan context.Context, 1), make(chan struct{})
 			consumer := r.Plugin(plug("p/remote", []Dep{Need(key)}, nil, func(c *Context) error {
 				c.Defer("registrations", func(context.Context) error { unwound.Add(1); return nil })
 				if applied.Add(1) > 1 {
@@ -85,12 +87,21 @@ func TestNotifiedRefusalEndsALoadingOrActiveConsumerPending(t *testing.T) {
 					return nil
 				}
 				c.Go("session", func(std context.Context) error {
+					select { // the report of an ACTIVE consumer, once the test has seen it ACTIVE
+					case <-active:
+					case <-std.Done():
+						return nil
+					}
 					reported <- report()
 					<-std.Done()
 					return nil
 				})
 				return nil
 			}), nil)
+			if !loading {
+				want(t, consumer, Active)
+				close(active)
+			}
 			if err := trackedWait(t, ctx, reported); err != nil {
 				t.Fatalf("notify from the consumer: %v", err)
 			}
@@ -116,8 +127,9 @@ func TestNotifiedRefusalEndsALoadingOrActiveConsumerPending(t *testing.T) {
 			if n := applied.Load(); n != 2 {
 				t.Errorf("the consumer applied %d times, want 2", n)
 			}
-			if states := stateEvents(t, r, consumer.ID()); slices.Contains(states, Failed) || !slices.Contains(states, Pending) {
-				t.Errorf("the consumer's states are %v, want PENDING and never FAILED", states)
+			states := stateEvents(t, r, consumer.ID())
+			if first := slices.Index(states, Pending); slices.Contains(states, Failed) || first < 0 || slices.Contains(states[:first], Active) == loading {
+				t.Errorf("the consumer's states are %v, want PENDING, never FAILED, and ACTIVE before the first PENDING only where the refusal found the consumer ACTIVE", states)
 			}
 		})
 	}
