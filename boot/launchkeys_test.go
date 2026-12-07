@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,13 +87,14 @@ func TestTheGateKeyCarriesTheHandshakeEntryToTheProxyAlone(t *testing.T) {
 // of sidecarsRecheck that it resolves, a consumer of each of those keys, user-0 of the
 // first, and t/intruder, which needs sidecarsRecheck. Where held is set before the start,
 // the provider says through Reported that it holds those instances after a report, and
-// its check refuses every consumer.
+// then, where then is set, that it holds those, and its check refuses every consumer.
 type sidecarsRun struct {
 	*fixture
 	checks  map[string]*atomic.Int32
 	recheck chan launch.SidecarsRecheck
 	root    chan *kernel.Root
 	held    map[string]time.Time
+	then    map[string]time.Time
 }
 
 func newSidecarsRun(t *testing.T, provides ...string) *sidecarsRun {
@@ -110,6 +112,9 @@ func newSidecarsRun(t *testing.T, provides ...string) *sidecarsRun {
 			var errs []error
 			if r.held != nil {
 				errs = append(errs, rc.Reported(r.held))
+			}
+			if r.then != nil {
+				errs = append(errs, rc.Reported(r.then))
 			}
 			for _, k := range keys {
 				n := r.checks[k.Name()]
@@ -188,20 +193,35 @@ func TestTheRecheckNotifiesSidecarsAlone(t *testing.T) {
 // and says what it waits for: the key, the instance and the time of the report, which
 // the provider gives through Reported (ADR-041 decisions 18, "The report", and 37). The
 // instance of a remote row is its plugin id (ADR-047 decision 64), so the provider of
-// the case holds t/user-0, the plugin of the row user-0, and its check refuses it.
+// the case holds t/user-0, the plugin of the row user-0, and its check refuses it. What
+// the provider says is whole at each call (launch 0.4), so an instance that has left
+// what it said last is named no longer, while the check still refuses the row.
 func TestAReportedInstanceIsNamedInTheStatusOfItsRow(t *testing.T) {
-	r := newSidecarsRun(t, "sidecars")
 	at := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	r.held = map[string]time.Time{"t/user-0": at}
-	done := r.start(t.Context())
-	r.waitReady(t, done)
-	<-r.root
-	r.resolved(t)
-	want := "sidecars: t/user-0 reported at 2026-12-06T10:00:00Z"
-	if row := rowsByID(r.lastStatus().Rows)["user-0"]; row.State != StatePending || !slices.Equal(row.WaitsFor, []string{want}) {
-		t.Errorf("the row user-0 is %s and waits for %q; want PENDING and %q", row.State, row.WaitsFor, want)
-	}
-	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
-		t.Errorf("exit %d", code)
+	for _, c := range []struct {
+		name string
+		then map[string]time.Time
+		want bool // the status names the report
+	}{
+		{"a report", nil, true},
+		{"a report and then none", map[string]time.Time{}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newSidecarsRun(t, "sidecars")
+			r.held, r.then = map[string]time.Time{"t/user-0": at}, c.then
+			done := r.start(t.Context())
+			r.waitReady(t, done)
+			<-r.root
+			r.resolved(t)
+			want := []string{"sidecars: t/user-0 reported at 2026-12-06T10:00:00Z"}
+			row := rowsByID(r.lastStatus().Rows)["user-0"]
+			named := slices.ContainsFunc(row.WaitsFor, func(s string) bool { return strings.Contains(s, "reported at") })
+			if row.State != StatePending || named != c.want || c.want && !slices.Equal(row.WaitsFor, want) {
+				t.Errorf("the row user-0 is %s and waits for %q; want PENDING, and %q named %v", row.State, row.WaitsFor, want[0], c.want)
+			}
+			if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+				t.Errorf("exit %d", code)
+			}
+		})
 	}
 }

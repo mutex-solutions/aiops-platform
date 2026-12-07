@@ -116,7 +116,8 @@ func TestChecks3And9AtEveryEntryPoint(t *testing.T) {
 // provides entry; a registers entry whose key, at its major, is no key of a served
 // definition marked contrib; a hooks entry on a hook that serves does not mark remote, a
 // sealed hook of the loader and a hook of the kernel among them (ADR-034, its S2b part,
-// case 12); and a uses entry that names a bound view, whose key has the consumer class
+// case 12), each of a definition that requires.definitions names, as a generated
+// manifest lists the definition of each of its hooks; and a uses entry that names a bound view, whose key has the consumer class
 // bound or signed, or whose key, at its major, is no key of a definition marked
 // callback, a built-in key of the kernel among them, unless registers lists that key and
 // major (ADR-048 decision 46). as is not read.
@@ -136,8 +137,9 @@ func TestCheck9JudgesTheContributionSet(t *testing.T) {
 		{"registers a callback key", []string{"registers: [{key: probe, major: 0}]"}, "registers probe at major 0"},
 		{"registers an unserved major", []string{"registers: [{key: toy.store, major: 1}]"}, "registers toy.store at major 1"},
 		{"registers an unknown key", []string{"registers: [{key: nowhere, major: 0}]"}, "registers nowhere at major 0"},
-		{"a hook not marked remote", []string{"hooks: [{hook: toy/quiet, stage: default}]"}, "listens on toy/quiet"},
-		{"a sealed hook of the loader", []string{"hooks: [{hook: loader/volatile-update, stage: default}]"}, "listens on loader/volatile-update"},
+		{"a hook not marked remote", []string{"hooks: [{hook: toy/quiet, stage: default}]", remoteToy}, "listens on toy/quiet"},
+		{"a sealed hook of the loader", []string{"hooks: [{hook: loader/volatile-update, stage: default}]",
+			`requires: {remoteProtocol: [0], definitions: {loader: ["0.1"]}}`}, "listens on loader/volatile-update"},
 		{"a hook of the kernel", []string{"hooks: [{hook: internal/plugin, stage: default}]"}, "listens on internal/plugin"},
 		{"a bound view", []string{"uses: [{key: probe.Bound, major: 0, as: need}]"}, "uses probe.Bound, a bound view"},
 		{"a consumer-bound key", []string{"uses: [{key: probe.held, major: 0, as: need}]"}, "uses probe.held, of the consumer class bound"},
