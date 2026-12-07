@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -57,13 +58,47 @@ func remoteSummary() launch.ManifestSummary {
 
 // remoteBox is installBox whose Image writes a plugin image of the directory into the
 // layout asked, as the build of the container runtime exports it, or answers imageErr;
-// it keeps each request of Image and of Suite.
+// it keeps each request of Image and of Suite. ReadManifest answers the summary of remote
+// code under the id that plugin.yaml names; Shipped holds the profiles dev, ops and cli;
+// Release carries releaseKey as the release key of the binary; and with runtimes the gate
+// denies check 10 at plugin install where the statement names no runtime remote, as
+// boot's gate does (ADR-020 decision 42).
 type remoteBox struct {
 	installBox
-	imageErr error
-	mu       sync.Mutex
-	images   []launch.ImageRequest
-	suites   []launch.SuiteRequest
+	imageErr   error
+	releaseKey []byte
+	runtimes   bool
+	mu         sync.Mutex
+	images     []launch.ImageRequest
+	suites     []launch.SuiteRequest
+}
+
+func (b *remoteBox) ReadManifest(ctx context.Context, q launch.ManifestRequest) (launch.ManifestSummary, []launch.Diagnostic, error) {
+	sum, ds, err := b.packBox.ReadManifest(ctx, q)
+	f, _ := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml"))
+	if m := regexp.MustCompile(`(?m)^id: (\S+)$`).FindSubmatch(f); m != nil {
+		sum.ID = string(m[1])
+	}
+	return sum, ds, err
+}
+
+func (*remoteBox) Shipped(context.Context) (map[string][]byte, error) {
+	return map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n"), "profiles/ops/profile.yaml": []byte("bundles: [aiops-core]\n"),
+		"profiles/cli/profile.yaml": []byte("bundles: [aiops-core, aiops-cli]\n")}, nil
+}
+
+func (b *remoteBox) Release(ctx context.Context, against string) (launch.Release, error) {
+	r, err := b.packBox.Release(ctx, against)
+	r.Key = b.releaseKey
+	return r, err
+}
+
+func (b *remoteBox) Gate(ctx context.Context, q launch.GateRequest) (launch.Verdict, error) {
+	v, err := b.packBox.Gate(ctx, q)
+	if b.runtimes && q.Entry == "plugin install" && !strings.Contains(string(q.Attestation), `"runtimes":["remote"]`) {
+		v.Clauses = append(v.Clauses, launch.Clause{Check: 10, Outcome: launch.OutcomeDeny, Reason: "the statement names no runtime remote"})
+	}
+	return v, err
 }
 
 func newRemoteBox() *remoteBox {

@@ -9,19 +9,24 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations"
+	ops "github.com/mutex-solutions/aiops-platform/plugins/operations/internal/operations"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -71,8 +76,20 @@ func TestRemoteConformance(t *testing.T) {
 // check does.
 func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	home := filepath.Join(t.TempDir(), "home")
-	if s.Result != nil || s.Socket != "" {
-		home = serve(t, s.Result, s.Socket)
+	served := s.Result != nil || s.Socket != ""
+	if served {
+		home = shortHome(t)
+	}
+	reg := ocitest.New(t, ocitest.Options{})
+	for name, manifest := range s.Images {
+		image(reg, name, "dist", manifest)
+	}
+	tools := &launchfake.Tools{}
+	if len(s.Remote) > 0 {
+		remote(t, s, home, reg)
+	}
+	if served {
+		serve(t, home, s.Result, s.Socket)
 	}
 	if s.Interrupted {
 		interrupted(t, home)
@@ -82,7 +99,6 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	}
 	root := kerneltest.New(t)
 	l, lp := launchfake.New()
-	tools := &launchfake.Tools{}
 	l.Box = box{Tools: tools, s: s}
 	kerneltest.Mount(root, lp)
 	f := root.Plugin(operations.Plugin, map[string]any{"lockWait": s.LockWait.String()})
@@ -91,10 +107,6 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	}
 	if st, err := f.State(t.Context()); err != nil || st != kernel.Active {
 		t.Fatalf("the operations row is %v, %v", st, err)
-	}
-	reg := ocitest.New(t, ocitest.Options{})
-	for name, manifest := range s.Images {
-		image(reg, name, "dist", manifest)
 	}
 	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host,
 		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s) }, Units: func() []string { return units(tools) }}
@@ -256,22 +268,17 @@ func (box) Release(context.Context, string) (launch.Release, error) {
 // socket with the result queued, then res (ADR-062 decisions 6 and 9), or as socket
 // says (conformance.Setup), and returns it. The home is under the system's temporary
 // directory, so its socket path stays under the 107 bytes of Linux.
-func serve(t *testing.T, res *reload.WireResult, socket string) string {
+func serve(t *testing.T, home string, res *reload.WireResult, socket string) {
 	t.Helper()
-	home, err := os.MkdirTemp("", "ops-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	run := filepath.Join(home, reload.RunDir)
-	if err := os.Mkdir(run, 0o700); err != nil {
+	if err := os.MkdirAll(run, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(run, reload.StatusFile), reload.Line(reload.ProcessStatus{Phase: "running", Profile: "dev"}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if socket == def.ReasonNoAnswer { // no socket answers
-		return home
+		return
 	}
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(run, reload.SocketFile), Net: "unix"})
 	if err != nil {
@@ -308,7 +315,139 @@ func serve(t *testing.T, res *reload.WireResult, socket string) string {
 			_ = c.Close()
 		}
 	}()
+}
+
+// shortHome returns a new directory under the system's temporary directory for a home
+// whose socket a case serves, so that its socket path stays under the 107 bytes of Linux.
+func shortHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("", "ops-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	return home
+}
+
+// signer is the key pair that signs the remote artifacts of the cases, made once per
+// process: the password of a private key is stretched with scrypt, which takes seconds
+// under the race detector.
+var signer struct {
+	sync.Once
+	key, pub []byte
+	err      error
+}
+
+// remote writes into home the remote artifacts of s through the code of install, as
+// install leaves them (ADR-047 decision 35): each packed from conformance.RemotePlugin
+// under its id with the image that Image writes, signed with the key of signer, which
+// trust.yaml lists for its owner and the runtime remote, pushed to reg and installed into
+// each profile of its Profiles; its row enabled in each profile of Enabled; and then the
+// unit files, the line of the endpoint table or the pin that a No field takes away, and
+// a unit file one byte off what install renders where Tampered.
+func remote(t *testing.T, s conformance.Setup, home string, reg *ocitest.Registry) {
+	t.Helper()
+	b := box{Tools: &launchfake.Tools{}, s: s}
+	b.s.Plugin.Summary = conformance.EchoRemote
+	lib := ops.Library{LockWait: time.Minute, Box: b}
+	c := def.Caller{Env: func(n string) (string, bool) { return "the cases' password", n == def.KeyPasswordVar }}
+	signer.Do(func() {
+		dir, err := os.MkdirTemp("", "ops-key-")
+		if err == nil {
+			defer os.RemoveAll(dir)
+			_, err = lib.GenerateKey(t.Context(), def.KeyRequest{Caller: c, Prefix: filepath.Join(dir, "signer")})
+		}
+		if err == nil {
+			signer.key, err = os.ReadFile(filepath.Join(dir, "signer.key"))
+		}
+		if err == nil {
+			signer.pub, err = os.ReadFile(filepath.Join(dir, "signer.pub"))
+		}
+		signer.err = err
+	})
+	keys := t.TempDir()
+	if err := errors.Join(signer.err, os.WriteFile(filepath.Join(keys, "signer.key"), signer.key, 0o600), os.WriteFile(filepath.Join(keys, "signer.pub"), signer.pub, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]bool{}
+	for _, id := range slices.Sorted(maps.Keys(s.Remote)) {
+		r := s.Remote[id]
+		owner, name, _ := strings.Cut(id, "/")
+		if !owners[owner] {
+			owners[owner] = true
+			if _, err := lib.AddTrust(t.Context(), def.TrustRequest{Caller: c, Home: home, KeyFile: filepath.Join(keys, "signer.pub"), IDs: []string{owner + "/*"}, Runtimes: []string{"remote"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dir, out := filepath.Join(t.TempDir(), name), filepath.Join(t.TempDir(), "artifact")
+		for f, data := range conformance.RemotePlugin {
+			if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, f), []byte(strings.ReplaceAll(string(data), conformance.EchoRemote.ID, id)), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := lib.Pack(t.Context(), def.PackRequest{Caller: c, Dir: dir, Out: out}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib.Sign(t.Context(), def.SignRequest{Caller: c, Out: out, Key: filepath.Join(keys, "signer.key")}); err != nil {
+			t.Fatal(err)
+		}
+		pushed, err := lib.Push(t.Context(), def.PushRequest{Caller: c, Out: out, Registry: reg.Host + "/" + name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range r.Profiles {
+			if _, err := lib.Install(t.Context(), def.InstallRequest{Caller: c, Home: home, Profile: p, Spec: pushed.Spec}); err != nil {
+				t.Fatalf("install of %s into %s: %v", id, p, err)
+			}
+		}
+		for _, p := range r.Enabled {
+			row := strings.Replace(conformance.RemoteRow, "echo-remote", name, 1)
+			if _, err := lib.Enable(t.Context(), def.RowRequest{Caller: c, Home: home, Profile: p, Row: row}); err != nil {
+				t.Fatalf("enable of %s in %s: %v", row, p, err)
+			}
+		}
+		units := filepath.Join(home, "remote", "units", owner, name)
+		switch {
+		case r.NoUnit:
+			err = os.RemoveAll(units)
+		case r.Tampered:
+			var f *os.File
+			if f, err = os.OpenFile(filepath.Join(units, "compose.yaml"), os.O_APPEND|os.O_WRONLY, 0); err == nil {
+				_, err = f.WriteString("#")
+				err = errors.Join(err, f.Close())
+			}
+		}
+		if r.NoPin {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(home, "remote", "pins", owner, name)))
+		}
+		if r.NoEndpoint {
+			err = errors.Join(err, withoutLine(filepath.Join(home, "sidecars.json"), id))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// withoutLine writes the endpoint table at p again without the line of the id.
+func withoutLine(p, id string) error {
+	var table struct {
+		TableVersion int              `json:"tableVersion"`
+		Endpoints    []map[string]any `json:"endpoints"`
+	}
+	b, err := os.ReadFile(p)
+	if err == nil {
+		err = json.Unmarshal(b, &table)
+	}
+	if err != nil {
+		return err
+	}
+	table.Endpoints = slices.DeleteFunc(table.Endpoints, func(l map[string]any) bool { return l["name"] == id })
+	b, err = json.Marshal(table)
+	if err == nil {
+		err = os.WriteFile(p, b, 0o600)
+	}
+	return err
 }
 
 func mkhome(t *testing.T, home string) {
