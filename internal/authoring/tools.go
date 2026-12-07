@@ -96,6 +96,22 @@ func (t Tools) Build(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 	return launch.Built{Image: r.Image, Manifest: r.Manifest, Aiopsctl: r.Aiopsctl}, err
 }
 
+// errNotBuilt is the answer of each part of launch 0.5 that reaches a container runtime
+// until aiopsctl builds it (ADR-061 decision 47).
+var errNotBuilt = errors.New("this part of the toolbox of aiopsctl is not built yet")
+
+func (Tools) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
+	return launch.UnitReport{}, errNotBuilt
+}
+
+func (Tools) Image(context.Context, launch.ImageRequest) (launch.ImageLayout, error) {
+	return launch.ImageLayout{}, errNotBuilt
+}
+
+func (Tools) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {
+	return launch.BootState{}, errNotBuilt
+}
+
 // New returns the Tools of this binary: the SDK version it was built with, and no
 // suite binary, which the launcher of a release's aiopsctl hands in.
 func New() Tools {

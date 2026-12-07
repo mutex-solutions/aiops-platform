@@ -33,6 +33,6 @@ durable: []
 requires:
   pluginApi: "0.4"
   definitions:
-    launch: ["0.4"]
+    launch: ["0.5"]
     loader: ["0.2"]
     reload: ["0.2"]

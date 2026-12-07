@@ -301,6 +301,38 @@ func (notCarried) Release(context.Context, string) (launch.Release, error) {
 	return launch.Release{}, launch.ErrNotCarried
 }
 
+// Tools stands for the parts of the toolbox that reach a container runtime, for a test
+// that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47).
+type Tools struct {
+	launch.NoTools
+	NoRuntime        bool
+	Kernel           string
+	FromNone         bool
+	Running, Systemd []string
+	Images           map[string]string
+	Refusals         map[string]launch.UnitRefusal
+	Fails            map[string]error
+	Layout           launch.ImageLayout
+	Rows             []launch.RowWait
+}
+
+var errNotBuilt = errors.New("launch fake: not built")
+
+func (*Tools) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
+	return launch.UnitReport{}, errNotBuilt
+}
+
+func (*Tools) Image(context.Context, launch.ImageRequest) (launch.ImageLayout, error) {
+	return launch.ImageLayout{}, errNotBuilt
+}
+
+func (*Tools) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {
+	return launch.BootState{}, errNotBuilt
+}
+
+// Calls stands for the calls that the parts recorded.
+func (*Tools) Calls() []string { return nil }
+
 // Required is RequiredOf(Current).
 func (f *Launcher) Required() launch.RequiredSet { return f.requiredOf(f.Committed()) }
 

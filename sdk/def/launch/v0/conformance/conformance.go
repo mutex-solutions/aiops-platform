@@ -6,7 +6,9 @@
 // launcher to the services as the setup describes the process, the two keys of 0.3
 // among them (suite revision 3): an entry of the gate is made only of a kept file that
 // reads, and the recheck runs the availability check of sidecars again; and, from 0.4
-// (suite revision 4), it takes the instances held after a report. The guard half
+// (suite revision 4), it takes the instances held after a report; from 0.5 (suite
+// revision 5) the parts of 0.5 that reach a container runtime, and Suite of the runtime
+// remote, answer ErrNotCarried where it carries no Tools. The guard half
 // holds it to what it refuses, its release and its method sets: Commit and
 // RequiredOf refuse a composition it did not compose; after the launcher's release
 // the consumer it served is released, a read of any of the six keys fails with
@@ -292,6 +294,19 @@ func Run(t *testing.T, mount Mount) {
 			for _, held := range []map[string]time.Time{{"conformance/held": time.Unix(1_800_000_000, 0)}, {}} {
 				if err := u.rc.Reported(held); err != nil {
 					t.Errorf("Reported(%v) = %v, want nil", held, err)
+				}
+			}
+		})
+
+		rec.Run(t, "launch.O14 the parts that reach a container runtime answer ErrNotCarried where the launcher carries none", func(t *testing.T) {
+			tb, ctx := toolbox(t, use(t, mount).pc), t.Context()
+			_, errUnit := tb.Unit(ctx, launch.UnitRequest{Home: "/conformance/home", ID: "conformance/x", Action: "state"})
+			_, errImage := tb.Image(ctx, launch.ImageRequest{Dir: "/conformance/plugin", Out: "/conformance/out"})
+			_, errBoot := tb.Boot(ctx, launch.BootRequest{Action: "state", Home: "/conformance/home"})
+			_, errSuite := tb.Suite(ctx, launch.SuiteRequest{Dir: "/conformance/plugin", Runtime: "remote"})
+			for name, err := range map[string]error{"Unit": errUnit, "Image": errImage, "Boot": errBoot, "Suite of the runtime remote": errSuite} {
+				if !errors.Is(err, launch.ErrNotCarried) {
+					t.Errorf("%s = %v, want ErrNotCarried", name, err)
 				}
 			}
 		})

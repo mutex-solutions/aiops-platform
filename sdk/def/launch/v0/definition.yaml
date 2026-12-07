@@ -16,8 +16,15 @@
 # instances it holds after a report, which the launcher names in the status of their
 # rows (ADR-041 decision 18, its note of 2026-12-06). compatibleFrom stays 0.1. Suite
 # revision 4: the case of that call.
+# 0.5 adds to Tools the parts that reach the container runtime, Unit, Image and Boot,
+# with the typed refusal of Unit's start; to SuiteRequest the remote form, Runtime,
+# Against, Image, RunnerImage, Home and ID; TemplateRequest.Runtime;
+# ManifestSummary.Entrypoint; and the errors ErrNoRuntime, ErrNoImage and ErrNoRun
+# (ADR-061 decision 47 and its note of 2026-12-07; ADR-044 decision 33; G3-D2, G3-D4,
+# G3-D5, G3-D37, G3-D39). compatibleFrom stays 0.1. Suite revision 5: the case of the
+# parts where the launcher carries none.
 key: launch
-version: "0.4"
+version: "0.5"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}
@@ -30,4 +37,4 @@ class:
   sidecarsRecheck: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 4
+suite: 5
