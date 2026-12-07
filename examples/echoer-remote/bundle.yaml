@@ -1,0 +1,6 @@
+# The row of example/echoer-remote as an artifact carries it: one row of its own
+# plugin, disabled, the one row of the bundle of remote code (ADR-047 decision 27).
+# Once the plugin is installed and started, aiopsctl plugin enable
+# echoer-remote:echoer-remote enables it.
+- insert:
+    - {id: echoer-remote, plugin: example/echoer-remote, roles: [api, worker], enabled: false}

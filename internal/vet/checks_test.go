@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mp = modPath
@@ -260,13 +258,6 @@ func TestImports(t *testing.T) {
 	}
 }
 
-// exampleMarks marks the rows of U2 that admit the main of a remote example (ADR-063
-// decision 29).
-var exampleMarks = expectfail.Set{
-	"a remote example main imports remotehost and an adapter": "lane G3: U2 admits no main of a remote example under examples/",
-	"a test of a remote example main imports remotehost":      "lane G3: U2 admits no main of a remote example under examples/",
-}
-
 // The main package of a remote example, examples/<name>/cmd/<name>/, imports
 // sdk/remotehost and the generated adapter sdk/remote/def/<name>/v<N> of the registry
 // that it serves, as a main of test/remotewire does, its tests included (07-c4-plugin-sdk.md
@@ -289,7 +280,7 @@ func TestImportsOfARemoteExample(t *testing.T) {
 		{"a remote example main imports internal", "examples/x-remote/cmd/x-remote/main.go", mainImp(mp + "/internal/runfile"), "an example imports"},
 		{"a main at the root of an example imports remotehost", "examples/x-remote/main.go", mainImp(mp + "/sdk/remotehost"), "an example imports"},
 	} {
-		check := func(t testing.TB) {
+		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
 			err := Imports(d, testRegister, noList)
@@ -299,8 +290,7 @@ func TestImportsOfARemoteExample(t *testing.T) {
 			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
-		}
-		t.Run(tc.name, func(t *testing.T) { exampleMarks.Run(t, tc.name, check) })
+		})
 	}
 }
 

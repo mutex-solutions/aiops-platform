@@ -85,7 +85,9 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 }
 
 // checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
-var checkFails = expectfail.Set{}
+var checkFails = expectfail.Set{
+	"examples/echoer-remote": "lane T3: T3 lifts the refusal of remote code at check and reads its step 3",
+}
 
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
 // built in the repository, on a home that trusts it with a throwaway key, runs plugin
@@ -204,7 +206,9 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 }
 
 // bootFails marks the plugins whose T3 boot fails on this commit (ADR-063 decision 29).
-var bootFails = expectfail.Set{}
+var bootFails = expectfail.Set{
+	"examples/echoer-remote": "lane A3: test/trusted.RemoteRow boots it through the code of install",
+}
 
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
 // T3): the test binary, which links every plugin of plugins/ and examples/, boots on a

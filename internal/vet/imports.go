@@ -245,11 +245,14 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		}
 	case hasPath(rel, "examples"):
 		// The tests, and the list examples/examples.go that the definition lint reads,
-		// may also import the other examples.
+		// may also import the other examples. The main package of a remote example,
+		// examples/<name>/cmd/<name>/, also imports sdk/remotehost and the generated
+		// adapters, its tests included (07 §1.1 and its note of 2026-12-01; G3-D15).
 		own := len(seg) > 2 && hasPath(imp, modPath+"/examples/"+seg[1])
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || tk) {
-			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
+		remote := main && len(seg) > 4 && seg[2] == "cmd" && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || remote || tk) {
+			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go, and the main package of a remote example at cmd/<name>/ also sdk/remotehost and sdk/remote/def/<name>/v<N>); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
 		}
 	default:
 		// Every package outside the two remote modules is in-process code: cmd/,

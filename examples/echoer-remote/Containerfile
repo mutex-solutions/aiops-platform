@@ -1,0 +1,7 @@
+# The image of example/echoer-remote: no base image and no build stage. The toolbox
+# compiles ./cmd/echoer-remote as one static binary into the build context, at the first
+# word of entrypoint, and this file copies it to the working directory of the image
+# (ADR-061 decision 51; ADR-047 decision 24; G3-D16).
+FROM scratch
+COPY echoer-remote /echoer-remote
+WORKDIR /
