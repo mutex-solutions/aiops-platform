@@ -33,6 +33,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -56,18 +58,38 @@ type Result struct {
 
 // Generate reads the plugin package in dir and returns its plugin.yaml with the
 // generated half rewritten and the generated tests. dir holds the hand-written half
-// in plugin.yaml.
+// in plugin.yaml, whose runtimes say which field of requires names what the plugin
+// speaks: pluginApi exactly when they hold inproc, and remoteProtocol exactly when they
+// hold remote, the majors that Majors of the root package of sdk/remote gives in the
+// plugin's own build list (ADR-048 decisions 12 and 37).
 func Generate(dir string) (Result, error) {
+	src, srcErr := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	hand := struct{ Runtimes []string }{[]string{"inproc"}} // until the hand-written half is written
+	if srcErr == nil {
+		if err := yaml.Unmarshal(src, &hand); err != nil {
+			return Result{}, fmt.Errorf("%s/plugin.yaml: %w", dir, err)
+		}
+	}
+	remote := slices.Contains(hand.Runtimes, "remote")
 	t, err := readTarget(dir)
+	if err == nil && remote {
+		if _, lerr := goCmd(t.Dir, "list", "-m", remoteModule); lerr != nil {
+			err = fmt.Errorf("%s: runtimes lists remote, and the build list of the plugin lacks the module %s, whose Majors gives requires.remoteProtocol (ADR-048 decision 37): %w",
+				t.ImportPath, remoteModule, lerr)
+		}
+	}
 	if err != nil {
 		return Result{}, err
 	}
-	g, err := runDriver(&t)
+	g, err := runDriver(&t, remote)
 	if err == nil {
 		err = configExamples(dir, &g)
 	}
 	if err != nil {
 		return Result{}, err
+	}
+	if !slices.Contains(hand.Runtimes, "inproc") {
+		g.Requires.PluginAPI = ""
 	}
 	defs, err := definitions(t)
 	if err != nil {
@@ -80,9 +102,8 @@ func Generate(dir string) (Result, error) {
 	if err := fakesProvide(fakes, g.Provides); err != nil {
 		return Result{}, fmt.Errorf("%s: %w", t.ID, err)
 	}
-	src, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
-	if err != nil {
-		return Result{}, fmt.Errorf("%s: write the hand-written half of plugin.yaml first: %w", t.ID, err)
+	if srcErr != nil {
+		return Result{}, fmt.Errorf("%s: write the hand-written half of plugin.yaml first: %w", t.ID, srcErr)
 	}
 	r := Result{Generated: g, Files: map[string][]byte{}}
 	if r.Manifest, err = Rewrite(src, g); err != nil {
@@ -280,15 +301,56 @@ func reservedOwner(id, module string) error {
 	return nil
 }
 
+// remoteModule is the module of the remote protocol, whose root package declares the
+// majors that a build speaks (ADR-048 decision 37).
+const remoteModule = modPath + "/sdk/remote"
+
+// driver is the program that prints what plugin.Generate reads from the value of the
+// package importPath, given by accessor, and with remote what Majors of the root
+// package of sdk/remote returns in the build; without remote it imports no package of
+// that module (ADR-048 decision 37).
+func driver(importPath, accessor string, remote bool) string {
+	imp, majors := "", "nil"
+	if remote {
+		imp, majors = fmt.Sprintf("\n\tremote %q", remoteModule), "remote.Majors()"
+	}
+	return fmt.Sprintf(`package main
+
+import (
+	"encoding/json"
+	"os"
+
+	target %q
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"%s
+)
+
+func main() {
+	p := target.%s
+	g, err := plugin.Generate(p)
+	if err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	var majors []uint32 = %s
+	_ = json.NewEncoder(os.Stdout).Encode(struct {
+		ID        string
+		Generated plugin.Generated
+		Majors    []uint32
+	}{p.ID, g, majors})
+}
+`, importPath, imp, accessor, majors)
+}
+
 // runDriver builds and runs the driver of t in an overlay and returns what
-// plugin.Generate reads from the plugin's value. It sets t.ID.
-func runDriver(t *target) (plugin.Generated, error) {
+// plugin.Generate reads from the plugin's value, with requires.remoteProtocol, sorted,
+// when remote. It sets t.ID.
+func runDriver(t *target, remote bool) (plugin.Generated, error) {
 	tmp, err := os.MkdirTemp("", "plugingen-")
 	if err != nil {
 		return plugin.Generated{}, err
 	}
 	defer os.RemoveAll(tmp)
-	main := driver(t.ImportPath, t.Accessor, false)
+	main := driver(t.ImportPath, t.Accessor, remote)
 	mainFile := filepath.Join(tmp, "main.go")
 	virtual := filepath.Join(t.Dir, "zz_plugingen", "main.go")
 	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: mainFile}})
@@ -305,6 +367,7 @@ func runDriver(t *target) (plugin.Generated, error) {
 	var res struct {
 		ID        string
 		Generated plugin.Generated
+		Majors    []int
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	dec.UseNumber()
@@ -313,37 +376,10 @@ func runDriver(t *target) (plugin.Generated, error) {
 	}
 	exact(res.Generated.ConfigSchema)
 	t.ID = res.ID
-	return res.Generated, nil
-}
-
-// driver is the program that prints what plugin.Generate reads from the value of the
-// package importPath, given by accessor. remote is read by no line yet: a stand-in of
-// the driver that also prints the majors of sdk/remote (lane G3).
-func driver(importPath, accessor string, remote bool) string {
-	_ = remote
-	return fmt.Sprintf(`package main
-
-import (
-	"encoding/json"
-	"os"
-
-	target %q
-	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-)
-
-func main() {
-	p := target.%s
-	g, err := plugin.Generate(p)
-	if err != nil {
-		os.Stderr.WriteString(err.Error() + "\n")
-		os.Exit(1)
+	if remote {
+		res.Generated.Requires.RemoteProtocol = slices.Sorted(slices.Values(res.Majors))
 	}
-	_ = json.NewEncoder(os.Stdout).Encode(struct {
-		ID        string
-		Generated plugin.Generated
-	}{p.ID, g})
-}
-`, importPath, accessor)
+	return res.Generated, nil
 }
 
 // exact turns each json.Number in v into an int64 when it is one and a float64

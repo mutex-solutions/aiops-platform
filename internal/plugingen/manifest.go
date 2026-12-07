@@ -84,8 +84,8 @@ func Rewrite(src []byte, g plugin.Generated) ([]byte, error) {
 }
 
 // generatedNodes encodes g as key and value nodes: each entry of a set in flow style
-// on its own line, configSchema as a block mapping, the versions of requires in flow
-// style.
+// on its own line, configSchema as a block mapping, the versions and the protocol majors
+// of requires in flow style.
 func generatedNodes(g plugin.Generated) ([]*yaml.Node, error) {
 	values := []any{g.Uses, g.Provides, g.Registers, g.Hooks, g.ConfigSchema, g.Durable, g.Requires}
 	var out []*yaml.Node
@@ -101,10 +101,13 @@ func generatedNodes(g plugin.Generated) ([]*yaml.Node, error) {
 		}
 		if generatedFields[i] == "requires" {
 			for j := 0; j+1 < len(n.Content); j += 2 {
-				if n.Content[j].Value == "definitions" {
+				switch n.Content[j].Value {
+				case "definitions":
 					for _, list := range n.Content[j+1].Content {
 						list.Style = yaml.FlowStyle
 					}
+				case "remoteProtocol":
+					n.Content[j+1].Style = yaml.FlowStyle
 				}
 			}
 		}
