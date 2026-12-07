@@ -374,7 +374,8 @@ func TestSession(t *testing.T) {
 // An error whose Error, As, Is or Unwrap panics, as the Error of a typed nil pointer that
 // reads a field does, panics where guard reads it, on the goroutine of the code of the
 // plugin that returned it (the owner answers of 2026-12-05, answer 1): the error of the
-// plugin's Apply, of its Decode under UpdateConfig and of an adapter's Provide. The panic
+// plugin's Apply, of its Decode under UpdateConfig and of an adapter's Provide, and an
+// error of Apply whose As, Is or Unwrap panics (s2b-report §4 (ae) 6). The panic
 // is recovered there and logged with its value and its stack, and Activated or
 // ConfigUpdated carries the row of decision 10 for a panic,
 // INTERNAL with no reason, which fails the proxy as any error does; the process goes on,
@@ -388,6 +389,8 @@ func TestErrorPanic(t *testing.T) {
 		switch name {
 		case "Apply":
 			h.plugin = kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error { return none }})
+		case "As", "Is", "Unwrap":
+			h.plugin = kernel.Define(kernel.Plugin{ID: "acme/echo", Apply: func(*kernel.Context, any) error { return methodError(name) }})
 		case "Decode":
 			decode := func(raw any) (any, error) {
 				if raw.(map[string]any)["note"] == "x" {
@@ -406,17 +409,21 @@ func TestErrorPanic(t *testing.T) {
 		if name == "Decode" {
 			st = k.update(actID, `{"note":"x"}`, nil).GetStatus()
 		}
-		fmt.Printf("%s: %v; logged: %v\n", name, statusIs(st, codes.Internal, "") && st.GetMessage() != "",
-			count(k.s.log.String(), "nil pointer dereference", "(*fieldError).Error") == 1)
+		words := []string{"nil pointer dereference", "(*fieldError).Error"}
+		if name == "As" || name == "Is" || name == "Unwrap" {
+			words = []string{"the code of the plugin panicked", "the " + name + " of the error panics", "methodError." + name}
+		}
+		fmt.Printf("%s: %v; logged: %v\n", name, statusIs(st, codes.Internal, "") && st.GetMessage() != "", count(k.s.log.String(), words...) == 1)
 		k.ping()
 		return
 	}
-	for _, name := range []string{"Apply", "Decode", "Provide"} {
+	for _, c := range [][2]string{{"Apply", "Apply whose Error"}, {"Decode", "Decode whose Error"}, {"Provide", "Provide whose Error"},
+		{"As", "Apply whose As"}, {"Is", "Apply whose Is"}, {"Unwrap", "Apply whose Unwrap"}} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestErrorPanic$", "-test.count=1")
-		cmd.Env = append(os.Environ(), child+"="+name)
+		cmd.Env = append(os.Environ(), child+"="+c[0])
 		out, err := cmd.CombinedOutput()
-		if want := name + ": true; logged: true"; err != nil || !strings.Contains(string(out), want) {
-			t.Errorf("an error of %s whose Error panics: %v, want %q in\n%s", name, err, want, out)
+		if want := c[0] + ": true; logged: true"; err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("an error of %s panics: %v, want %q in\n%s", c[1], err, want, out)
 		}
 	}
 }
@@ -809,6 +816,24 @@ func (panicProvider) Provide(*kernel.Context, remote.Session) error {
 type fieldError struct{ msg string }
 
 func (e *fieldError) Error() string { return e.msg }
+
+// methodError is an error whose method that it names panics: As, Is or Unwrap. Its
+// other methods match nothing and wrap nothing.
+type methodError string
+
+func (e methodError) Error() string { return "an error whose " + string(e) + " panics" }
+
+func (e methodError) As(any) bool { e.panics("As"); return false }
+
+func (e methodError) Is(error) bool { e.panics("Is"); return false }
+
+func (e methodError) Unwrap() error { e.panics("Unwrap"); return nil }
+
+func (e methodError) panics(method string) {
+	if string(e) == method {
+		panic("the " + method + " of the error panics")
+	}
+}
 
 // nilProvider is a definition adapter whose Provide returns a typed nil *fieldError.
 type nilProvider struct{ definition }
