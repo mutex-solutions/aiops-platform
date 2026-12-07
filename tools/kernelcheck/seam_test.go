@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -65,9 +63,6 @@ func TestSeam(t *testing.T) {
 func TestSeamOfTheProxy(t *testing.T) {
 	const imp = "import \"" + mp + "/plugins/remote\"\n"
 	const link = "package main\n\nimport _ \"unsafe\"\n\n//go:linkname newProxy " + mp
-	marks := expectfail.Set{
-		"a go:linkname into the internal package of the proxy": "linksInto matches the package of the seam alone, and no package below it",
-	}
 	for _, tc := range []struct {
 		name, file, src string
 		fail            bool
@@ -82,14 +77,12 @@ func TestSeamOfTheProxy(t *testing.T) {
 		{"a go:linkname into the internal package of the proxy", "cmd/aiopsctl/link.go", link + "/plugins/remote/internal/proxy.New\nfunc newProxy()\n", true},
 		{"a go:linkname to a look-alike package below", "cmd/aiopsctl/link.go", link + "/plugins/remotex/internal/proxy.New\nfunc newProxy()\n", false},
 	} {
-		marks.Run(t, tc.name, func(t testing.TB) {
-			d := t.TempDir()
-			write(t, d, "plugins/remote/plugin.go", "package remote\n")
-			write(t, d, tc.file, tc.src)
-			if err := checkSeams(d); (err != nil) != tc.fail {
-				t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
-			}
-		})
+		d := t.TempDir()
+		write(t, d, "plugins/remote/plugin.go", "package remote\n")
+		write(t, d, tc.file, tc.src)
+		if err := checkSeams(d); (err != nil) != tc.fail {
+			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
 	}
 }
 
