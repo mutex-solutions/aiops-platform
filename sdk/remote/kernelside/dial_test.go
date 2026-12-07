@@ -40,6 +40,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -259,12 +260,11 @@ func TestDial(t *testing.T) {
 	notPinned := func(expected, saw pair) string {
 		return fmt.Sprintf("the peer at the endpoint of acme/echo is not the pinned instance: expected %s, saw %s", expected.fingerprint(), saw.fingerprint())
 	}
-	// refused runs a dial of acme/echo, whose pin is pin, against an instance that serves
-	// with cfg, and wants the refusal text before Hello and, unless it is empty, seen in
-	// the log of the kernel side.
-	refused := func(t testing.TB, pin pair, cfg *tls.Config, text, seen string) {
-		p, hellos := counted()
-		addr, _ := serveTCP(t, p, cfg)
+	// refusedAt runs a dial of acme/echo, whose pin is pin, against an instance at addr
+	// whose Hello calls hellos counts, and wants the refusal text before Hello, a line of
+	// the log of the kernel side that warns of the refusal with the plugin id and the
+	// endpoint, and, unless it is empty, seen in that log (decision 21).
+	refusedAt := func(t testing.TB, addr string, hellos *atomic.Int32, pin pair, text, seen string) {
 		l := logged(t)
 		c, err := Dial(ctx(t), addr, home(t, ids.kernel, &pin), Timings{})
 		if c != nil {
@@ -273,9 +273,25 @@ func TestDial(t *testing.T) {
 		if !identityRefused(err, text) || hellos.Load() != 0 {
 			t.Errorf("Dial: %#v after %d Hello calls, want UNAUTHENTICATED with %q and none", err, hellos.Load(), text)
 		}
+		if !slices.ContainsFunc(strings.Split(l.String(), "\n"), func(s string) bool {
+			return strings.Contains(s, "level=WARN") && strings.Contains(s, "plugin=acme/echo") && strings.Contains(s, "endpoint="+addr)
+		}) {
+			t.Errorf("the log of the kernel side holds no line that warns of the refusal with the plugin id and the endpoint %s:\n%s", addr, l)
+		}
 		if seen != "" && !strings.Contains(l.String(), seen) {
 			t.Errorf("the log of the kernel side does not name the certificate that it saw, %s:\n%s", seen, l)
 		}
+	}
+	// refused is refusedAt against an instance that serves with cfg.
+	refused := func(t testing.TB, pin pair, cfg *tls.Config, text, seen string) {
+		p, hellos := counted()
+		addr, _ := serveTCP(t, p, cfg)
+		refusedAt(t, addr, hellos, pin, text, seen)
+	}
+	marks := expectfail.Set{
+		"a peer that refuses the kernel's certificate": "the kernel side logs no line for the refusals of row 4 that pinned and first report",
+		"a peer that asks for no certificate":          "the kernel side logs no line for the refusals of row 4 that pinned and first report",
+		"a peer that closes before its first bytes":    "the kernel side logs no line for the refusals of row 4 that pinned and first report",
 	}
 	for _, tc := range []struct {
 		name string
@@ -499,6 +515,25 @@ func TestDial(t *testing.T) {
 			cfg.ClientAuth, cfg.VerifyPeerCertificate = tls.NoClientCert, nil
 			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
 		}},
+		// An instance that completes the TLS handshake and closes the connection with no
+		// alert before its first bytes has not shown that it accepted the kernel's
+		// certificate, so it did not complete the TLS handshake.
+		{"a peer that closes before its first bytes", func(t testing.TB) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { lis.Close() })
+			cfg := instanceTLS(ids.instance, ids.kernel)
+			cfg.NextProtos = []string{"h2"} // the protocol that gRPC asks for
+			go func() {
+				for raw, err := lis.Accept(); err == nil; raw, err = lis.Accept() {
+					tls.Server(raw, cfg).Handshake()
+					raw.Close()
+				}
+			}()
+			refusedAt(t, lis.Addr().String(), new(atomic.Int32), ids.instance, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
+		}},
 		{"an endpoint where nothing listens", func(t testing.TB) {
 			// A socket bound to the port that does not listen holds it, so that no other
 			// process takes it before the dial.
@@ -576,7 +611,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
 
