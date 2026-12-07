@@ -24,6 +24,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -226,6 +227,52 @@ func (r *rig) due(at time.Time) {
 	r.tb.Fatalf("the timers of the clock are %q, want one %s", got, want[0])
 }
 
+// across holds the line of x by a second report, so that its wait is 10 s, has gone make
+// the line unreadable and asks for the check, and wants the report kept: said to the
+// launcher while the line is gone, holding x once its line is back with the attempt of
+// the report until the wait of the report has passed, and doubled at the next report.
+func (r *rig) across(gone func()) {
+	r.tb.Helper()
+	r.Set(x, addr1, try1)
+	w := r.consumer("aiops-test/waits", x)
+	r.until(w.f, kernel.Active)
+	w.report(x, try1)
+	r.until(w.f, kernel.Pending)
+	r.due(r.clock.Now().Add(waits[0]))
+	r.clock.Advance(waits[0])
+	r.until(w.f, kernel.Active)
+	at := r.clock.Now()
+	w.report(x, try1)
+	r.until(w.f, kernel.Pending)
+	r.due(at.Add(waits[1]))
+	said := func(when string) {
+		r.tb.Helper()
+		if p := r.held.Load(); p == nil || !maps.EqualFunc(*p, map[string]time.Time{x: at}, time.Time.Equal) {
+			r.tb.Errorf("%s the row last said that it holds %v after a report, want %s at %v", when, p, x, at)
+		}
+	}
+	gone()
+	r.notify()
+	r.due(at.Add(waits[0])) // the check of the name with no line comes first
+	said("while the line is gone")
+	r.Set(x, addr1, try1)
+	r.notify()
+	if err := r.root.Settle(r.tb.Context()); err != nil {
+		r.tb.Fatal(err)
+	}
+	if st, _ := w.f.State(r.tb.Context()); st != kernel.Pending {
+		r.tb.Fatalf("the line back with the attempt of the report before its wait has passed: the consumer is %s, want PENDING", st)
+	}
+	r.due(at.Add(waits[1]))
+	said("once the line is back")
+	r.clock.Advance(waits[1])
+	r.until(w.f, kernel.Active)
+	r.reported(map[string]time.Time{})
+	w.report(x, try1)
+	r.until(w.f, kernel.Pending)
+	r.due(r.clock.Now().Add(waits[2]))
+}
+
 // neverFailed wants no event of the kernel to have moved f to FAILED.
 func (r *rig) neverFailed(f *kernel.Fiber) {
 	r.tb.Helper()
@@ -282,6 +329,11 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"a report across a damaged file":                           "a check that reads a fault drops the report that holds the name",
+		"a report across a line that leaves and comes back":        "a check that finds no line drops the report that holds the name",
+		"a lookup in the drain of a consumer that a check refused": "a lookup that finds the line drops the hold of the check and its offer",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -603,6 +655,68 @@ func TestTheRow(t *testing.T) {
 			r.until(w.f, kernel.Pending)
 			r.neverFailed(w.f)
 		}},
+		// ADR-041 decision 18, "What clears a report": a line with another attempt value, or
+		// an offer with no report for 60 s, and nothing else, so a check that finds no line
+		// of a name that a report holds, or that reads a fault, keeps the report, its time
+		// and its wait (ADR-047 decision 62; launch 0.4).
+		{"a report across a damaged file", true, func(r *rig) { r.across(func() { r.raw(`not a table`) }) }},
+		{"a report across a line that leaves and comes back", true, func(r *rig) { r.across(func() { r.Remove(x) }) }},
+		// Decisions 63 and 66: a lookup leaves a name that a check held for want of a line, or
+		// for a fault, to the check that the offer of the hold asks for, so a consumer that
+		// the check refused and that looks the name up as it drains, after the repair, is
+		// admitted within one wait.
+		{"a lookup in the drain of a consumer that a check refused", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			repaired, looked := make(chan struct{}), make(chan error, 1)
+			f := r.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/waits", Inject: []kernel.Dep{kernel.NeedWith(def.Key, def.Instances{x})},
+				Apply: func(c *kernel.Context, _ any) error {
+					sc := def.Key.Of(c)
+					c.Go("looks up as it drains", func(ctx context.Context) error {
+						<-ctx.Done()
+						<-repaired
+						_, err := sc.Endpoint(x)
+						select {
+						case looked <- err:
+						default:
+						}
+						return nil
+					})
+					return nil
+				}}), nil)
+			r.until(f, kernel.Active)
+			r.raw(`not a table`)
+			at := r.clock.Now()
+			r.notify()
+			r.due(at.Add(waits[0]))
+			r.Set(x, addr1, try1)
+			close(repaired)
+			select {
+			case err := <-looked:
+				if err != nil {
+					r.tb.Fatalf("the lookup in the drain after the repair: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				r.tb.Fatal("the consumer made no lookup in its drain")
+			}
+			r.until(f, kernel.Pending)
+			r.clock.Advance(waits[0])
+			r.until(f, kernel.Active)
+		}},
+		// Decision 61: Report of a name that the consumer did not declare is refused, so no
+		// consumer holds back the instance of another.
+		{"a report of a name that the consumer did not declare", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			r.Set(y, addr2, try2)
+			wx, wy := r.consumer("aiops-test/x", x), r.consumer("aiops-test/y", y)
+			r.until(wx.f, kernel.Active)
+			r.until(wy.f, kernel.Active)
+			wx.report(y, try2)
+			r.notify()
+			if e, err := wy.endpoint(y); err != nil || e != (def.Endpoint{Address: addr2, Attempt: try2}) {
+				r.tb.Errorf("Endpoint(%s) of its consumer after a report of it by another = %+v, %v; want %s and %s", y, e, err, addr2, try2)
+			}
+			r.until(wy.f, kernel.Active)
+		}},
 		// Decision 65: with no home the row fails at its load and names what it lacks.
 		{"no home", false, func(r *rig) {
 			r.until(r.row, kernel.Failed)
@@ -643,7 +757,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }
