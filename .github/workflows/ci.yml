@@ -181,14 +181,18 @@ jobs:
         # each contrib definition, every sdk/remote/def/<name>/v<N> in the tree. A
         # generated file counts against no cap and is listed apart (decision 53), where
         # its line names it with generated=<pattern> as a file that a parity check
-        # writes again, as the lines of the module sdk/remote do.
+        # writes again, as the lines of the module sdk/remote do. The note of 2026-12-07
+        # at decision 36 gives the operations library's internal package 7,600 lines
+        # (6,200 until then), and two rows: internal/container, the toolbox package that
+        # runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
+        # the renderer of the unit files, 700.
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
           go run ./tools/kernelcheck lines internal/builder 4400 provisional
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 6200 provisional
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7600 provisional
           go run ./tools/kernelcheck lines internal/vet 1300
           go run ./tools/kernelcheck lines internal/packsuite 800 provisional
           go run ./tools/kernelcheck lines internal/authoring 1500 provisional
@@ -199,6 +203,8 @@ jobs:
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 150 provisional
           go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
+          go run ./tools/kernelcheck lines internal/container 1600 provisional
+          go run ./tools/kernelcheck lines plugins/operations/internal/unit 700 provisional
           go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
           go run ./tools/kernelcheck lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
@@ -304,13 +310,14 @@ jobs:
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
-        # fixed at the S2a exit.
+        # fixed at the S2a exit; the suite of launch has 600 lines, provisional, by the
+        # note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/clock/v0/conformance 200
           go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 200
           go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 300
           go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 500
+          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 600 provisional
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
@@ -328,11 +335,12 @@ jobs:
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, with their provisional caps of S2b (ADR-063
-        # decision 36).
+        # decision 36); the suite has 1,900 lines by the note of 2026-12-07 at decision
+        # 36 (1,600 until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1600 provisional
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1900 provisional
       - name: plugin check and T3 boot of every plugin
         # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
         # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the

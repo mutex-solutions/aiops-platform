@@ -208,9 +208,10 @@ check:
 	$(KC) lines internal/builder 4400 provisional
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
-	@# decision 16), each.
+	@# decision 16), each. The internal package has 7,600 lines by the note of 2026-12-07
+	@# at ADR-063 decision 36 (6,200 until then).
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 6200 provisional
+	$(KC) lines plugins/operations/internal/operations 7600 provisional
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300
@@ -236,8 +237,13 @@ check:
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
 	@# a Go file anywhere else below it refused; the generated handshake; the messages of
 	@# aiops.remote.v0; and the generated Go of each contrib definition, in the loop over
-	@# sdk/remote/def/*/v* below. Their generated files are listed apart.
+	@# sdk/remote/def/*/v* below. Their generated files are listed apart. The note of
+	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
+	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
+	@# the renderer of the unit files, 700.
 	$(KC) lines internal/remotesuite 800 provisional
+	$(KC) lines internal/container 1600 provisional
+	$(KC) lines plugins/operations/internal/unit 700 provisional
 	$(KC) lines sdk/remotehost 2000 provisional
 	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
@@ -306,11 +312,14 @@ check:
 	for p in sdk/remote/def/*/v*; do \
 		$(KC) lines $$p 100 provisional generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
+	@# ADR-060 decision 35: the suite of each other definition, a package of its own, at
+	@# the cap fixed at the S2a exit; the suite of launch has 600 lines, provisional, by
+	@# the note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 200
 	$(KC) lines sdk/def/configrefs/v0/conformance 300
 	$(KC) lines sdk/def/reload/v0/conformance 200
-	$(KC) lines sdk/def/launch/v0/conformance 500
+	$(KC) lines sdk/def/launch/v0/conformance 600 provisional
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
 	@# suite; the cli row and each command row. command-plugin has its provisional cap of
 	@# S2b (ADR-063 decision 36).
@@ -324,10 +333,11 @@ check:
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
-	@# at their provisional caps of S2b.
+	@# at their provisional caps of S2b; the suite has 1,900 lines by the note of
+	@# 2026-12-07 at decision 36 (1,600 until then).
 	$(KC) lines sdk/def/operations/v0 1100 provisional fake conformance
 	$(KC) lines sdk/def/operations/v0/fake 1500 provisional
-	$(KC) lines sdk/def/operations/v0/conformance 1600 provisional
+	$(KC) lines sdk/def/operations/v0/conformance 1900 provisional
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race
