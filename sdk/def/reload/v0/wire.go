@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -312,14 +313,15 @@ func DecodeReply(line []byte) (Reply, error) {
 	return r, nil
 }
 
-// unmarshal reads one JSON object, its line ending included, and nothing after it.
+// unmarshal reads one JSON object, its line ending included, and nothing after it: the
+// decoder must end at io.EOF, since json.Decoder.More says no more at a ']' or a '}'.
 func unmarshal(line []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(line))
 	if err := d.Decode(v); err != nil {
 		return err
 	}
-	if d.More() {
-		return errors.New("reload: more than one JSON value on a line")
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("reload: bytes after the JSON object of a line")
 	}
 	return nil
 }
