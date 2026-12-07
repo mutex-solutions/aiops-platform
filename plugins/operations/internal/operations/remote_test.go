@@ -21,7 +21,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -30,20 +29,6 @@ import (
 // annotation, the image in the layout under image-<hex> and the SBOM of the image;
 // plugin push sends the image before the artifact; plugin inspect prints the image
 // reference with no image fetched; and install holds the layer to its closed form.
-
-var artifactFails = expectfail.Set{
-	"pack":                     "lane A3: Pack of remote code is refused",
-	"no Containerfile":         "lane A3: Pack of remote code is refused",
-	"no runtime":               "lane A3: Pack of remote code is refused",
-	"push":                     "lane A3: Pack of remote code is refused",
-	"inspect":                  "lane A3: Pack of remote code is refused",
-	"gate on a local path":     "lane A3: Pack of remote code is refused",
-	"no image layer":           "lane A3: install reads no image layer",
-	"an image layer of a pack": "lane A3: install reads no image layer",
-	"a fourth member":          "lane A3: install reads no image layer",
-	"another media type":       "lane A3: install reads no image layer",
-	"another annotation":       "lane A3: install reads no image layer",
-}
 
 const remoteManifest = `manifestVersion: "1.0"
 id: acme/echo-remote
@@ -166,7 +151,6 @@ func imageOfLayout(t *testing.T, out string) (ocispec.Descriptor, ocispec.Manife
 // blobs in the layout; and the statement names the runtime remote, in which step 5 ran.
 func TestPackOfRemoteCode(t *testing.T) {
 	t.Run("pack", func(t *testing.T) {
-		artifactFails.Case(t)
 		b := newRemoteBox()
 		out := packRemote(t, Library{Box: b})
 		desc, m, blob := layout(t, out)
@@ -224,7 +208,6 @@ func TestPackOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("no Containerfile", func(t *testing.T) {
-		artifactFails.Case(t)
 		files := map[string]string{"plugin.yaml": remotePlugin["plugin.yaml"], "bundle.yaml": remotePlugin["bundle.yaml"]}
 		out := filepath.Join(t.TempDir(), "artifact")
 		b := newRemoteBox()
@@ -234,7 +217,6 @@ func TestPackOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("no runtime", func(t *testing.T) {
-		artifactFails.Case(t)
 		out := filepath.Join(t.TempDir(), "artifact")
 		b := newRemoteBox()
 		b.imageErr = fmt.Errorf("%w: docker: exec: \"docker\": executable file not found in $PATH", launch.ErrNoRuntime)
@@ -251,7 +233,6 @@ func TestPackOfRemoteCode(t *testing.T) {
 // for a local path, and fetches neither image.json nor the image.
 func TestPushAndInspectOfRemoteCode(t *testing.T) {
 	t.Run("push", func(t *testing.T) {
-		artifactFails.Case(t)
 		l := Library{Box: newRemoteBox()}
 		out := packRemote(t, l)
 		img, _ := imageOfLayout(t, out)
@@ -283,7 +264,6 @@ func TestPushAndInspectOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("inspect", func(t *testing.T) {
-		artifactFails.Case(t)
 		l := Library{Box: newRemoteBox()}
 		out := packRemote(t, l)
 		img, _ := imageOfLayout(t, out)
@@ -320,7 +300,6 @@ func cmpFirst(have, i int) int {
 // (ADR-047 decision 42).
 func TestGateOfRemoteCodeOnALocalPath(t *testing.T) {
 	t.Run("gate on a local path", func(t *testing.T) {
-		artifactFails.Case(t)
 		b := newRemoteBox()
 		l := Library{Box: b}
 		out := packRemote(t, l)
@@ -349,7 +328,7 @@ func handRemote(t *testing.T, l Library, home string, runtimes []string, layers 
 	out := filepath.Join(t.TempDir(), "artifact")
 	d, raw, err := manifestOf(artifactType, nil, nil, layers)
 	if err == nil {
-		err = writeLayout(t.Context(), out, d, raw, layers, "0.1.0", def.Statement("acme/echo-remote", "0.1.0", d.Digest.Encoded(), nil, nil, nil, runtimes...))
+		err = writeLayout(t.Context(), out, d, raw, layers, "0.1.0", def.Statement("acme/echo-remote", "0.1.0", d.Digest.Encoded(), nil, nil, nil, runtimes...), nil)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +369,6 @@ func TestInstallHoldsTheImageLayerToItsForm(t *testing.T) {
 		{"another annotation", []string{"remote"}, []blob{imageLayer(good, "sha256:"+strings.Repeat("cd", 32))}, "aiops.plugin.image.digest"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			artifactFails.Case(t)
 			l := Library{Box: newRemoteBox(), LockWait: time.Second}
 			home := filepath.Join(t.TempDir(), "home")
 			out := handRemote(t, l, home, c.runtimes, c.layers...)

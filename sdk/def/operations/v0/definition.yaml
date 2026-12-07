@@ -27,10 +27,13 @@
 # verify; Inspected.Image; Change.Unit; Home.Remote; and BuildRequest.Repository of
 # plugin smoke (ADR-061 decisions 46, 70 and 71; G3-D3). compatibleFrom stays 0.1.
 # Suite revision 8 adds the cases of those three decisions.
+# Suite revision 9 moves into Run the case of plugin inspect of remote code, O39, which
+# the operations row passes once pack writes the image layer (ADR-047 decisions 23 and
+# 25; lane A3 of group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 8
+suite: 9

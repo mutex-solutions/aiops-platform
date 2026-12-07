@@ -55,7 +55,6 @@ var remoteFails = expectfail.Set{
 	"operations.O36 plugin new refuses a remote form of a registry with no remote contribution, a runtime outside its flag and Python in process, and writes nothing": "lane T3: New reads no runtime",
 	"operations.O37 plugin check of remote code with no container runtime reports step 7 not run and names it, with no attestation, and a check 9 denial fails it":    "lane T3: Check refuses remote code",
 	"operations.O38 plugin verify of remote code with no container runtime runs neither the step image nor suites, and does not pass":                                 "lane V3: Verify of remote code is not built",
-	"operations.O39 plugin inspect of remote code answers the image reference by digest":                                                                              "lane A3: Pack of remote code is refused",
 	"operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox":                            "lane V3: Smoke of remote code is not built",
 }
 

@@ -300,16 +300,6 @@ func RunRemote(t *testing.T, mount Mount) {
 		}
 	})
 
-	t.Run("operations.O39 plugin inspect of remote code answers the image reference by digest", func(t *testing.T) {
-		u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
-		u.s.Runtime(Runtime{})
-		spec := u.remote(true)
-		in, err := u.ops.Inspect(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: spec})
-		if repo := u.s.Registry + "/echo-remote"; err != nil || in.ID != id || !slices.Equal(in.Runtimes, []string{"remote"}) || !strings.HasPrefix(in.Image, repo+"@sha256:") {
-			t.Errorf("inspect %s = %+v, %v; want the image %s@sha256:<digest>", spec, in, err, repo)
-		}
-	})
-
 	t.Run("operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox", func(t *testing.T) {
 		u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
 		u.s.Runtime(Runtime{Kernel: "kernel"})

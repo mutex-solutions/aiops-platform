@@ -4,6 +4,7 @@ package operations
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -398,9 +399,15 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	// Remote code runs its suites in the runtime remote, the one that the statement then
+	// names (ADR-020 decision 42).
+	runtime := ""
+	if slices.Contains(c.sum.Runtimes, "remote") {
+		runtime = "remote"
+	}
 	ran := func() {
 		if c.code {
-			c.runtimes = []string{"inproc"}
+			c.runtimes = []string{cmp.Or(runtime, "inproc")}
 		}
 	}
 	if len(suited) == 0 {
@@ -408,7 +415,7 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 		return def.StepNotApplicable, nil, nil
 	}
 	rep, err := c.l.Box.Suite(c.ctx, launch.SuiteRequest{Dir: c.r.Dir, Definitions: suited, Halves: []string{"obligations"},
-		Fixtures: filepath.Join(c.r.Dir, "fixtures")})
+		Fixtures: filepath.Join(c.r.Dir, "fixtures"), Runtime: runtime})
 	if err != nil {
 		return "", nil, err
 	}

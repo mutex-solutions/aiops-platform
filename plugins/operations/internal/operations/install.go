@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -113,6 +114,9 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
 		Plan: func() ([]Change, error) {
 			if a, err = verified(ctx, h, src, d); err == nil {
+				a.image, err = imageOf(ctx, src, a)
+			}
+			if err == nil {
 				a.mod, err = moduleOf(ctx, src, a)
 			}
 			if err != nil {
@@ -329,6 +333,44 @@ func moduleOf(ctx context.Context, src source, a trusted) (*launch.Module, error
 		return nil, refused("the module layer of %s: %v", a.ID, err)
 	}
 	return &mod, nil
+}
+
+// imageOf holds the layer image.json of the artifact a to ADR-047 decision 23 and returns
+// the digest of the image manifest that it names, "" for code that does not list remote:
+// the layer is present exactly when the manifest lists remote, it is one JSON object of
+// exactly mediaType, the image manifest's, digest and size, read under the bound of
+// plugin.yaml, and its annotation aiops.plugin.image.digest is that digest.
+func imageOf(ctx context.Context, src source, a trusted) (string, error) {
+	l, remote, id := layer(a.m, layerImage), slices.Contains(a.Runtimes, "remote"), a.ID+"@"+a.Version
+	switch {
+	case l == nil && !remote:
+		return "", nil
+	case l == nil:
+		return "", refused("%s lists the runtime remote and carries no layer image.json (ADR-047 decision 23)", id)
+	case !remote:
+		return "", refused("%s carries the layer image.json and does not list the runtime remote (ADR-047 decision 23)", id)
+	}
+	var ref struct {
+		MediaType, Digest *string
+		Size              *int64
+	}
+	b, err := fetch(ctx, src, *l)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err == nil {
+		err = dec.Decode(&ref)
+	}
+	if err == nil && dec.More() {
+		err = errors.New("more than one value")
+	}
+	switch {
+	case err != nil || ref.MediaType == nil || ref.Digest == nil || ref.Size == nil || *ref.MediaType != ocispec.MediaTypeImageManifest ||
+		!regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(*ref.Digest) || *ref.Size <= 0:
+		return "", refused("the layer image.json of %s is not one object of exactly mediaType %s, digest and size (ADR-047 decision 23): %s %v", id, ocispec.MediaTypeImageManifest, b, err)
+	case l.Annotations[imageDigestKey] != *ref.Digest:
+		return "", refused("the annotation %s of the layer image.json of %s is %q, and the layer names %s (ADR-047 decision 23)", imageDigestKey, id, l.Annotations[imageDigestKey], *ref.Digest)
+	}
+	return *ref.Digest, nil
 }
 
 // fetchLayer returns the layer of mediaType of m, nil for none.

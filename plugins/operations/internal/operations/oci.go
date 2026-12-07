@@ -145,7 +145,7 @@ func resolve(ctx context.Context, r *remote.Repository) (ocispec.Descriptor, err
 // digest that the signed manifest records.
 func fetch(ctx context.Context, src content.Fetcher, d ocispec.Descriptor) ([]byte, error) {
 	limit := int64(maxBlob)
-	if slices.Contains([]string{layerManifest, layerBundle, bundleType, def.DistributionLayer, ocispec.MediaTypeImageManifest}, d.MediaType) {
+	if slices.Contains([]string{layerManifest, layerBundle, layerImage, bundleType, def.DistributionLayer, ocispec.MediaTypeImageManifest}, d.MediaType) {
 		limit = maxFile
 	}
 	if d.Size > limit {

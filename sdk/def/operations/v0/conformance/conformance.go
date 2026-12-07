@@ -817,6 +817,16 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("install of beta/connector-x into dev, which holds acme/connector-x: %v; want ErrRefused naming acme/connector-x, and nothing written", err)
 			}
 		})
+
+		rec.Run(t, "operations.O39 plugin inspect of remote code answers the image reference by digest", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{})
+			spec := u.remote(true)
+			in, err := u.ops.Inspect(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: spec})
+			if repo := u.s.Registry + "/echo-remote"; err != nil || in.ID != EchoRemote.ID || !slices.Equal(in.Runtimes, []string{"remote"}) || !strings.HasPrefix(in.Image, repo+"@sha256:") {
+				t.Errorf("inspect %s = %+v, %v; want the image %s@sha256:<digest>", spec, in, err, repo)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
