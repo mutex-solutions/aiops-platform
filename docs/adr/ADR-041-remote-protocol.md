@@ -130,6 +130,10 @@
   and the read of the pin as the handshake ends, are decided under the same delegation
   and recorded by a twelfth dated addition under decision 35, of 2026-12-07, with notes
   of that date at decisions 10, 18 and 26.
+  The bound of a run of `plugin verify` of remote code, which ADR-020 decision 34 makes
+  this ADR's, is decided under the same delegation with the plan of group 3 of ADR-063
+  decision 30 and recorded by a thirteenth dated addition under decision 35, of
+  2026-12-07.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -2750,6 +2754,23 @@ list against the code and the texts at `bbfd839` shows these facts:
 
     Made with this addition: the status of this ADR; notes of this date at decisions
     10, 18 and 26. Left: the record of the decisions in the working record
+    `docs/design/s2b-report.md`.
+
+    Addition of 2026-12-07, the second of that date, decided under the owner's
+    delegation of 2026-12-05 (G3-D28 of the plan of group 3 of ADR-063 decision 30).
+    ADR-020 decision 34 bounds a run of `plugin verify` of remote code, "the handshake by
+    its deadline, and the step as a whole by a time after which the container is
+    stopped and the step fails", and makes the bounds this ADR's. No text gave the
+    figure of the step.
+    - **The bound of a run of `plugin verify`.** Decided: the handshake keeps its
+      deadline (decisions 16 and 52), and the step `suites` is bounded by a fixed 10
+      minutes in the code of `Suite`, after which the runner container and the
+      container under check are stopped and removed and the step fails, with the reason
+      that the bound passed. No flag sets it at S2b. Not chosen: a flag of the bound,
+      which the form of the command in ADR-061 decision 54 does not have.
+
+    Made with this addition: the status of this ADR; the note of this date at ADR-061
+    decision 54. Left: the record of the decision in the working record
     `docs/design/s2b-report.md`.
 
 36. **Not fixed by this ADR.**

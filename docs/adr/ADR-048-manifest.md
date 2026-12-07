@@ -1802,6 +1802,13 @@ decision of the S2b part leaves a point to a question, the decision here settles
     by step 4 (decision 28). The table of decision 4 is read with decision 28, and the
     install paragraph of decision 16 (ADR-048:437-441) with decision 40. With this answer
     the owner accepted the amendment of plugin record §4 and §14.
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D5 of the
+    plan of group 3 of ADR-063 decision 30): the operations library reads `entrypoint`
+    through `Toolbox.ReadManifest`, whose `launch.ManifestSummary` gains the field
+    `Entrypoint` in `launch` 0.5 (ADR-061 decision 47, its note of this date).
+    `sdk/plugin.Manifest` does not change, since `entrypoint` is hand-written and
+    `plugingen` does not write it, so `pluginApi` is not raised. Not chosen: the field in
+    `plugin.Manifest`, which raises `pluginApi`.
 
 44. **`@contributes` takes the key from the base class** (Q6 (a)). The generated module
     of a definition holds one base class per registry key of the definition, each

@@ -2097,6 +2097,54 @@ such runs can be made; none was made for this text.
         and what it prints for it; and what the rendering of ADR-047 decision 32 for
         Podman, which by the answer to question Q23 of that part is found and run
         before that part is accepted, changes in the words above.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D13,
+      with G3-D12 and G3-D39, of the plan of group 3 of ADR-063 decision 30). It fixes
+      what the note of the second set of 2026-11-28 above leaves, before `Start` merges.
+      - **The words of the other refusals.** Each exits 1, is in the form of the fourth
+        row of the table, holds first-party words alone and nothing that the artifact
+        or the runtime supplied but names and numbers, and ends with what the run did,
+        as that note has it:
+
+        ```text
+        the instance of <id> runs as the uid <uid> on the host, which is <root|the site user's>: the instance that this run started was stopped
+        two running containers bind <home>/run: <a>, <b>: nothing was started
+        the container runtime does not report <point> of <object>: <what the run did>
+        refused: <id> is denied with check 5: <reason>: nothing was started
+        ```
+
+        The last is the refusal of ADR-020 decision 46, made before anything starts.
+        On Podman each point of ADR-047 decision 68 that a network of the unit name
+        fails is named as that point, in the form of the three refusals of a network
+        above; rootful Podman is refused by name with the text of `ErrNoRuntime`, `no
+        container runtime: podman: rootful Podman runs no unit of remote code`; and the
+        check of the image of ADR-047 decision 73 names both references where they
+        differ.
+      - **The order.** Step 1 is `state` of `Unit`, and a host with no container
+        runtime ends there with nothing written. The write phase, under the lock,
+        evaluates check 5 first (ADR-020 decision 46), then compares the unit file
+        with the render byte for byte, then writes what the home lacks: the pair and
+        the pin, the line of the endpoint table, then the label of ADR-047 decision 56
+        on the directory of the instance, after its files, and the closed directories
+        of ADR-047 decision 30. The run phase is `start` of `Unit`, which makes the
+        checks of ADR-047 decision 36 before its attach and returns
+        `launch.UnitRefusal`, the point, the object and what the run did with no text,
+        which the command words with the lines above and those of the note of the
+        second set (ADR-047 decision 38, its note of this date). Step 4 reads the
+        digest back.
+      - **The line of the label**, among the lines of the write phase, one per path
+        that the phase labels: `<path>: labelled container_file_t`. A write or a read
+        back of the label that fails starts nothing and names the path and the error.
+      - **The kernel line on the host.** Where no kernel container of the home runs,
+        the line gains the sentence that ADR-047 decision 44 asks for: `no kernel
+        container of <home> runs on this container runtime: run "aiopsctl plugin start
+        <id>" again once it runs; a kernel that runs on the host does not reach the
+        network of a unit`.
+      - **The line of the wait** is printed on Docker alone, after the attach that
+        takes the kernel container out of the no-network mode, which `start` of `Unit`
+        reports. On Podman no attach leaves that mode and the command does not wait
+        (ADR-047 decisions 69 and 72), so no such line is printed there.
+      Not chosen: the words fixed in the cases of `fixtures/commands/` alone, with no
+      note, which leaves unmade the dated note that this decision makes due.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
     the version that `main` holds when the change merges, with `compatibleFrom: "0.1"`
@@ -2272,6 +2320,70 @@ such runs can be made; none was made for this text.
       after it. Each change is additive, `compatibleFrom: "0.1"` is kept in both, and
       nothing in this part needs the two to share a number.
     - The tables of decision 21 gain each part and each form above.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D2,
+      G3-D6, G3-D10, G3-D37, G3-D39, G3-D40 and G3-D42 of the plan of group 3 of
+      ADR-063 decision 30).
+      - **The minor.** Group 2 merged first and took `launch` 0.3 and 0.4, the second
+        for `SidecarsRecheck.Reported` (ADR-041 decision 18, its note of 2026-12-06).
+        By "the minor after it" the parts of this decision arrive in one minor, 0.5,
+        with `compatibleFrom: "0.1"` and suite revision 5: `Unit`, `Image` and `Boot`;
+        the fields `Runtime`, `Against`, `Image`, `RunnerImage`, `Home` and `ID` of
+        `SuiteRequest`; `TemplateRequest.Runtime`; `ManifestSummary.Entrypoint`; and
+        the errors `ErrNoRuntime`, `ErrNoImage` and `ErrNoRun`. The plan of the group
+        named that minor 0.4, after a 0.3 of group 2; the number follows the rule of
+        this bullet, and nothing else of the plan changes with it. Not chosen: two
+        minors, with the fields of `plugin verify` later, which regenerate every
+        manifest that names `launch` twice; and the parts folded into a minor of group
+        2, which merged first.
+      - **The programs on Podman.** On every runtime `aiopsctl` runs `docker` and
+        `docker compose` against the socket of the invocation. Where the server
+        reports the component `Podman Engine`, it also runs `podman`, for the reads of
+        ADR-047 decision 68, the connect of its decision 69, the image of its decision
+        73 and the kernel network of `Boot` below. Not chosen: `podman` and `podman
+        compose` alone, which no run holds and which change the one program on Docker;
+        and `docker` alone, which cannot read the fields of decision 68 or
+        `ImageDigest` with `RepoDigests`, which are Podman's own.
+      - **The text of the three errors.** `no container runtime: <program>: <error>`
+        and the reasons of decisions 84 and 85 name the program, and the part in
+        `internal/container`, the toolbox package that runs the runtime, adds that
+        name. No file under `sdk/` names `docker`, `podman` or another name of the
+        register entries of the runtime (ADR-054 decision 52); the fields of `Unit` for
+        Podman take neutral names. Not chosen: `sdk/def/operations` as a place of the
+        entry, against ADR-054 decision 52.
+      - **`Unit` reports in `state` and checks in `start`.** `state` reports the facts
+        of ADR-047 decision 38, with the fields of its decision 68 on Podman, and
+        judges nothing. `start` reads a network of the unit name that exists, runs the
+        fragment or the service manager, makes the checks of ADR-047 decision 36 on the
+        network and the container (the digest, the user, the one bind, the uid that the
+        host sees, the members), and attaches the kernel container only when they
+        pass. A failed check returns `launch.UnitRefusal`: the point, the object and
+        what the run did, with no text; the command words it (decision 45, its note of
+        this date). `start` also reports whether its attach left the no-network mode,
+        so the wait of decision 45 is made on Docker alone. Not chosen: `Unit` reporting
+        alone, with the library judging the facts after `start`, the option C-5 (a) of
+        the review of the plan, under which the attach happens inside `start` before
+        any check, against ADR-047 decision 36; and a fifth action `attach`, against
+        the four actions of this decision.
+      - **`Boot` takes an action**, as `Unit` does. `start` pulls the image of a
+        release by digest and boots the profile in the container form of ADR-047
+        decision 15; `state` reads `run/status.json`; `stop` stops and removes the
+        container and what `start` made. `BootRequest` and `BootState` are types of the
+        minor. On Docker the kernel container starts with no network. On Podman `start`
+        first creates the network `aiops-kernel-<hash>` of ADR-047 decision 69 for the
+        throwaway home and starts the kernel container on it, and `stop` removes it, so
+        step 5 of decision 55 can attach it. Not chosen: one call that boots, reads and
+        removes, with `Start` called from a second goroutine, which races on when the
+        container exists; and `Boot` attaching the kernel itself, which moves the attach
+        out of `Unit`.
+      - **`Image` runs `docker buildx` alone.** Where `buildx` cannot build against the
+        socket of the invocation, as against Podman's compatible API, it returns
+        `ErrNoRuntime` naming `docker buildx` and its error, so an author on Podman
+        alone cannot pack. Not chosen: `podman build` and `podman save` as a second
+        build program; and a refusal of `pack` and `smoke` on Podman by name.
+      - **`Generate`'s Python form** and the program `aiops-sdk` are group 4's (ADR-063
+        decision 30, its note of this date). Group 3 builds no form of `Generate`, and
+        `GenerateRequest` gains no type. Not chosen: that form built in group 3 against
+        a stand-in program, whose command line no text fixes (decision 59).
 
 #### The systemd target, and the stop of a unit
 
@@ -2310,6 +2422,24 @@ such runs can be made; none was made for this text.
       service manager answers whether it holds a unit of a name and whether that unit
       is active, and starts and stops it by name. The job of ADR-063 decision 50 that
       runs the systemd unit proves each, with the cases of decision 58.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D30 and
+      G3-D10 of the plan of group 3 of ADR-063 decision 30). `Unit` asks the service
+      manager through `systemctl show`, `start`, `stop` and `restart` of the unit name,
+      and on Podman reads the runtime with `podman` as decision 47 has it (its note of
+      this date). For the rootless Podman of the site user, root copies `podman/<unit
+      name>.service` into the manager's own directory as `<unit name>.service` and
+      turns lingering on with `loginctl enable-linger <site user>` (ADR-047 decisions
+      70 and 71). A rule of the policy of the service manager by which the site user
+      may start, stop and restart `remote-plugin-*.service`, and a rule of the sudo
+      policy narrow enough for the steps of root alone (the install of the unit file
+      into the manager's directory, `systemctl daemon-reload`, `systemctl enable --now`
+      and `loginctl enable-linger`), are an operator's setup, which no file of the
+      project installs on a host. The systemd job of ADR-063 decision 50 writes both,
+      so that its test runs as the site user in one process, and the refusal path of
+      this decision, exit 1 with the printed command, keeps its case. Not chosen:
+      `aiopsctl` or the test run as root, which defeats the checks of the uid; and a
+      test split into phases with the steps of root made by the recipe between them,
+      which splits the test and its count.
 
 49. **`plugin disable` and `plugin remove` stop the unit after the change is kept, and
     outside the lock.**
@@ -2476,6 +2606,39 @@ such runs can be made; none was made for this text.
       at S2b (`07:66` R8; `ADR-063:822-825`). The name and the format of the build file
       are the S2b part of ADR-047 (ADR-063 decision 61; `ADR-063:826-827`). The
       templates write each in the form that those parts fix.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D17,
+      G3-D35 and G3-D36 of the plan of group 3 of ADR-063 decision 30).
+      - **The manifest and the version that the `main` passes to `Serve`.** `plugin.go`
+        of the plugin package embeds `plugin.yaml` in an exported variable, under the
+        marker `//kernelcheck:allow-var` with its reason, and `cmd/<name>/main.go`
+        passes it to `remotehost.Serve(ctx, plugin, version, manifest, adapter)` with
+        the version that the template writes from `plugin.yaml` as a constant; `plugin
+        check` and `Identify` catch a drift. The `main` ends its context on a
+        termination signal with `signal.NotifyContext`, exits 1 when `Serve` returns an
+        error, and holds nothing else. No file `manifest.go` is written, since step 3
+        refuses every Go file at the root of a plugin but `plugin.go` (`07:34`). Not
+        chosen: a `manifest.go` at the root, which step 3 refuses; a copy of
+        `plugin.yaml` beside the `main`, which drifts; and a read of `plugin.yaml` at
+        run time, which an image that holds the binary alone cannot serve.
+      - **Step 3 on a remote Go plugin.** For a manifest whose `runtimes` holds
+        `remote`, step 3 admits the `main` package at `cmd/<name>/`, where `./<name>`
+        is the first word of `entrypoint`, with its imports of `sdk/remotehost` and
+        `sdk/remote/def/<name>/v<N>`, and in that `main` alone `signal.NotifyContext`
+        and `os.Exit`. Every other rule of plugin vet reads it as plugin code. A `cmd/`
+        directory of an in-process manifest, a `main` at another path and those imports
+        outside the `main` stay refused (`07:34`, its note of this date). The refusal of
+        `signal.Notify` at `07:480` concerns `Apply`, which runs again in a shared
+        process; the `main` is a process entry of its own. Not chosen: the `main` under
+        `internal/cmd/<name>`, against the table above; and step 3 skipped for remote
+        code.
+      - **"A plugin directory that holds a `go.mod`"**, under "Who compiles the Go
+        binary", is read as a plugin directory inside a Go module, which `go env GOMOD`
+        run from that directory finds. `./cmd/<name>` is resolved from the plugin
+        directory, for `Suite` and for `Image` alike, so a remote example of the root
+        module, as `examples/echoer-remote`, and the test plugins of group 2 compile
+        with no `go.mod` of their own. Not chosen: a `go.mod` of the example's own,
+        which adds a module to those of ADR-063 decision 43; and a prebuilt binary in
+        the tree, which the repository refuses.
 
 #### The refusals of `plugin enable`
 
@@ -2563,6 +2726,17 @@ such runs can be made; none was made for this text.
     Where no process runs the profile, nothing dials, and what `plugin enable` of a
     remote row then does is the reading of question Q16. Every other outcome of a
     submission keeps the table of decision 17.
+
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D13 of
+    the plan of group 3 of ADR-063 decision 30). ADR-020 decision 40 asks this part for
+    the text of a check 5 or check 10 denial of a remote row, which says that its unit
+    may still run (ADR-020 decision 32), and no line held it. At boot, in a live
+    generation and in `profile render`, such a denial ends, after the denial with its
+    check, with the clause `its unit may still run: run "aiopsctl plugin disable
+    <row>"`, written by first-party code alone. The rule above holds: the reason holds
+    no word that the artifact or the peer supplied, and a row is printed through the
+    function that quotes a control character. Not chosen: the words fixed in cases
+    alone, with no note.
 
 #### `plugin check` without a container runtime
 
@@ -2705,6 +2879,29 @@ such runs can be made; none was made for this text.
       the command exits 1 in each case. `plugin verify` of remote code then needs a
       container runtime and a home that names a reference of a registry that the runtime
       holds.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D28 and
+      G3-D38 of the plan of group 3 of ADR-063 decision 30).
+      - **An artifact with no verified signature.** ADR-020 decision 45 is accepted:
+        `allowUnsigned` covers no artifact whose manifest lists `remote`. The bullet "An
+        artifact with no verified signature" is read with it. Such an artifact is
+        refused with check 5 before any step, as a signature that fails is under
+        "Before the steps": nothing is fetched but `plugin.yaml`, nothing runs, no step
+        is printed and the command exits 1.
+      - **The bound.** The handshake is bounded by its deadline (ADR-041 decisions 16
+        and 52), and the step `suites` by a fixed 10 minutes in the code of `Suite`,
+        after which the containers of the run are stopped and removed and the step
+        fails, with the reason that the bound passed. No flag sets it at S2b, so the
+        form of the command stays as written. ADR-041 records the figure by an addition
+        of this date under its decision 35, since ADR-020 decision 34 makes the bounds
+        ADR-041's. Not chosen: a flag of the bound, which the form above does not have.
+      - **A runtime that already holds the unit name.** The unit name is a function of
+        the id alone (ADR-047 decision 46). Before it starts anything, `Verify` reads
+        that name through `state` of `Unit`. Where the runtime holds a container or a
+        network of that name, the step `suites` is `not-run` with a reason that names
+        the object, nothing is started, stopped or removed, and the command exits 1.
+        Not chosen: a unit name of the run's own, which changes the renderer of install
+        and needs the owner (ADR-063 decision 33); and no decision, under which the
+        fragment could stop or replace the container of a site.
 
 55. **`plugin smoke <dir> --against <release>` of remote code attaches the plugin's
     image to the released image** (`07:1583`). The points that `07:1583` leaves open for
@@ -2911,6 +3108,48 @@ such runs can be made; none was made for this text.
     - the Helm entry of a unit: with `deploy/helm` (ADR-063 decision 50);
     - how `plugin-manager` stops a unit from S6a, where `Unit` is not carried: the ADR
       of S6a (decision 32).
+
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D26 of
+    the plan of group 3 of ADR-063 decision 30, with G3-D6, G3-D16 and G3-D36). By
+    decision 69 each row of the first table is closed before the code of its point
+    merges. Each row marked "open" is closed here, and each row "proposed there" is read
+    with the text that the owner accepted:
+    - the credential after a revocation: `plugin start` makes the new pair on every
+      target, under the write lock, through the one pair function (ADR-041 decisions 27
+      and 50; ADR-063 decision 30, its note of 2026-12-05), and `plugin enable` refuses
+      before it submits (decision 52); the S2b part of ADR-047, accepted on 2026-11-30,
+      counts `plugin start` among the writers of the home (its decision 60);
+    - the files of the unit, the endpoint table, the credentials and the unit name:
+      ADR-047 decisions 28, 29, 31, 46, 70 and 71;
+    - the file that pins the image: the kept `artifact.json` holds the digest of the
+      image in the annotation of the layer `image.json` (ADR-047 decision 23), and
+      `Start` reads it there;
+    - the network, the kernel container and a kernel on the host: ADR-047 decisions 32,
+      33, 44, 45, 68 and 69;
+    - the build file, the build context and the place of the binary: `Containerfile`
+      (ADR-047 decision 24); `Image` copies the plugin directory, without `artifact/`
+      and without any directory that holds an `oci-layout` file, into a temporary
+      context and writes the static binary of `./cmd/<name>` there at the first word of
+      `entrypoint`, so nothing is written into the author's directory and no second
+      context is passed (ADR-047 decision 24, its note of this date);
+    - a local-path spec: `plugin install` and `plugin verify` of remote code refuse it
+      and name `plugin push` (ADR-047 decision 42);
+    - `entrypoint`, its grammar and its compile: ADR-048 decisions 28 and 43, with the
+      reading of decision 51, its note of this date, of a plugin directory inside a Go
+      module;
+    - the command that the fixture wraps, the deadline and the reasons: ADR-041
+      decisions 33 and 52, and decisions 52 and 61 here;
+    - the command line of `aiops-sdk manifest`: open, and group 4's with the Python SDK
+      and its template (ADR-063 decision 30, its note of this date);
+    - the dial of the check runner to the container of `plugin verify`: the one TLS dial
+      of ADR-041 decisions 28 and 60, from the runner container of decision 76 (ADR-041
+      decisions 64 and 66);
+    - the binary that drives a remote process: `suites/runtime-remote.test` (ADR-044
+      decisions 41 and 44);
+    - what `plugin verify` compares with the attestation and an unsigned remote
+      artifact: ADR-020 decisions 42 and 45, and decision 54, its note of this date;
+    - when `sidecars-static` reads the endpoint table: ADR-047 decisions 54 and 62.
+    Not chosen: the rows left as written, against decision 69.
 
 ### Consequences of the S2b part
 
@@ -4541,6 +4780,20 @@ the S2b part changes (decision 69).
       `container_file_t`, at the level `s0`, on both directories when it makes them and
       before it writes into them (decision 83). The three questions that the note above
       names are answered, and the decision stands with these readings.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D14 and
+      G3-D38 of the plan of group 3 of ADR-063 decision 30).
+      - **Rootful Podman**, which the answers of 2026-11-29 on the S2b part of ADR-047
+        ask this decision to gain (the section after decision 79). No network of
+        ADR-047 decision 32 exists there (its decision 68), so the step `suites` is
+        `not-run` under `ErrNoRuntime`, with `no container runtime: podman: rootful
+        Podman runs no unit of remote code`, nothing is started, and the command exits
+        1. Not chosen: a failed step, since a step that cannot run is `not-run`
+        (decisions 54 and 81); and a plain internal network, which weakens ADR-047
+        decisions 32 and 36.
+      - **A runtime that already holds the unit name.** The run reads the name first and
+        starts nothing, and that container and that network are left untouched
+        (decision 54, its note of this date). "Removal" above removes only what the run
+        made.
 
 77. **Decisions 16, 19 and 30 are read with the text below.** "Edits on acceptance of
     the additions" names an edit in each of the three. They lie above lines of this ADR

@@ -962,6 +962,22 @@ gaps:
       names the step of the handshake, so that the cells of the row "Remote unreachable
       or handshake mismatch" of the failure matrix hold as written (answer G2-QE;
       decision 20).
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D6 of the
+    plan of group 3; the plan and its review decide the rest of the group under the same
+    delegation, and the working record `docs/design/s2b-report.md` lists each decision
+    with its options). Of the deliverables that the notes above move into group 3, group
+    3 builds the output `requires.remoteProtocol` of `plugingen` with `plugin check
+    --write` and the remote Go form of the template (the note of 2026-11-30), and the
+    clauses of the gate that read the content of the artifact (the note of 2026-12-05):
+    check 1 on a remote manifest, the one-row clause of check 8 and the runtimes clause
+    of check 10. It builds the remote path of `plugin check` for every language, in
+    which `Suite` starts any `entrypoint` and step 7 may be `not run`, with
+    `NewRequest.Runtime` and `TemplateRequest.Runtime`. `--lang python` stays refused as
+    at S2a. The Python template, the Python form of `Generate` through `aiops-sdk
+    manifest`, and `aiops-sdk` with its register entries are group 4's; the cells of the
+    failure matrix and the exit test stay group 5's. Not chosen: a Python form of
+    `Generate` built in group 3 against a stand-in program, whose command line no text
+    fixes (ADR-061 decision 59).
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3
@@ -978,6 +994,23 @@ gaps:
     instance. `TestBootOfEachPluginsRow` maps `plugins/remote` to that row, so the rule
     holds for `aiops/remote` with no exemption. Until the code of the proxy value lands,
     that case stays marked as decision 29 has it.
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D15 of
+    the plan of group 3 of decision 30). The remote Go example that the rules run in
+    group 3 is `examples/echoer-remote`, with the id `example/echoer-remote` under an
+    owner that is not reserved, since reading 5 of ADR-020 decision 43 refuses every
+    remote artifact under `aiops/` or `contrib/` at install and at `plugin verify` at
+    S2b. It is the remote Go form of the template of `echoers` with its stubs filled
+    from `examples/echoer`; it is in no module table, in no shipped bundle and not in
+    `examples.Plugins()`, and it compiles in the root module with no `go.mod` of its
+    own (ADR-061 decision 51, its note of this date). It lands with the last commits of
+    the lane of the gate of group 3, before the lanes of the artifact, the runner and
+    the unit, which all need it. `plugin check`, the T3 boot, and `plugin pack`,
+    `push`, `install`, `start`, `verify` and `smoke` run on it, and each of its cases
+    carries the mark of decision 29 until the code that it needs lands. Not chosen: the
+    example in the first commits of the lane of the artifact, which the lane of the
+    runner would lack; the example in the last commit of the lane of the check, which
+    the lane of the unit needs before; an id under `aiops/`, which nothing installs at
+    S2b; and no example, against this decision and ADR-044 decision 37.
 32. **Branch, commits, report.** S2b work lands on the branch `s2b/integration` and
     reaches `main` by merge. Commits follow Conventional Commits. Nothing is published
     outside the private repository: the exit's registry, module proxy, package
@@ -1157,6 +1190,22 @@ gaps:
     with its internal package `plugins/remote/internal/proxy` (answer G2-Q11) and
     stands. The root package of `sdk/remote` measures 365 lines of its 400 at `7bf48e9`;
     answer G2-Q7 may need room there, and growth past 400 needs the owner's word.
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D1 of the
+    plan of group 3 of decision 30). The table gains two rows, each with a provisional
+    cap, enforced from the package's first commit and settled at the S2b exit under the
+    rule above: `internal/container`, the toolbox package that runs the container
+    runtime through one seam and that the import check keeps out of every server binary
+    (ADR-047 decision 38), 1,600 lines; and `plugins/operations/internal/unit`, the pure
+    renderer of the unit files (ADR-047 decision 31, its note of this date), 700. Three
+    caps grow: the operations library, `plugins/operations/internal/operations`, from
+    6,200 to 7,600 lines, provisional; the suite of the operations definition from 1,600
+    to 1,900, provisional; and the suite of `launch`, fixed at 500 at the S2a exit, to
+    600, provisional. `internal/authoring` and the fake of the operations definition
+    keep 1,500, and `internal/vet` keeps 1,300, fixed. The Makefile, `ci.yml` and the
+    caps list of `tools/kernelcheck` change together, before the code that needs the
+    room. Not chosen: no new package, with the library at 7,800, `internal/authoring` at
+    2,600, the fake at 1,900 and the suite at 2,200; and every cap held, with the code
+    compressed, which stalls the group.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|
@@ -1166,8 +1215,11 @@ gaps:
 | `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional |
 | `internal/plugingen` | 970 | 1,100 | 1,400, provisional |
 | `internal/builder` | 3,497 | 3,900 | 4,400, provisional |
-| `plugins/operations/internal/operations` | 4,430 | 4,900 | 6,200, provisional |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,600, provisional |
+| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) |
+| `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) |
+| the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional |
+| `internal/container` (note of 2026-12-07) | new | | 1,600, provisional |
 | `plugins/command-plugin` | 466 | 600 | 800, provisional |
 | `internal/authoring` | 827 | 1,000 | 1,500, provisional |
 | `internal/packsuite` | 310 | 400 | 800, provisional |
@@ -1241,6 +1293,42 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     and refuses every platform other than `linux/amd64`, the one archive that was read.
     The half of the check over the generated Python is group 4's (decision 30, its note
     of this date).
+
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D8,
+    G3-D9, G3-D18 and G3-D25 of the plan of group 3 of decision 30).
+    - **The cases that need a container runtime** are Go tests named `TestRemote*`, in
+      `cmd/aiopsctl/runtime_test.go` and in `internal/container`, and
+      `TestSystemdUnits*`, in `cmd/aiopsctl/systemd_test.go`. Each skips under `-short`
+      and without the variable `AIOPS_REMOTE_RUNTIME`, so `make check` runs none and
+      needs no container runtime (ADR-061 decision 62). The targets `remote-runtime`
+      and `systemd-units` set the variable, build with `-race`, and fail on a `--- SKIP`,
+      on a race report and on a count of top-level passes other than what `go test
+      -list` lists over the same packages, so no count is edited by hand. The package
+      list of `remote-runtime` names only packages that exist: `./cmd/aiopsctl` from the
+      first commit of the target, and `./internal/container` from the commit that adds
+      that package.
+    - **The job of the systemd unit** of decision 50 runs both units in the pinned image
+      of Fedora Cloud Base 45 under QEMU on `ubuntu-24.04`, with KVM where `/dev/kvm`
+      exists and the emulation of QEMU otherwise: the machine of the runs of ADR-047,
+      with systemd 262 as its first process and SELinux enforcing, so the job also holds
+      the label of ADR-047 decision 56. If neither form runs the units within the bound
+      of the job, the work stops and the owner is asked (decisions 33 and 50).
+    - **The switch of ADR-061 decision 62** is the variable
+      `AIOPS_PLUGIN_CHECK_RUNTIME=required`, read by `TestPluginCheckOnEveryPlugin` and
+      by the case of the remote template, under which a step named in `NotRun` fails.
+      The step of the `test` job that runs `plugin check` sets it, after a step that
+      starts the pinned runtime, and so does `remote-runtime`.
+    - **`plugin verify` and `plugin smoke` on a real runtime** run in `remote-runtime`,
+      on the `aiopsctl` of the test release (ADR-044 decision 34) and on the artifact of
+      `examples/echoer-remote`, and one case of both on Podman runs in `systemd-units`.
+      Group 5 runs the exit's own artifacts later.
+    Not chosen: targets gated by `-short` alone; the cases inside `make check`; a
+    privileged Fedora container with systemd as its first process for Podman, beside the
+    unit for Docker on the runner; the Podman 4.9.3 of Ubuntu 24.04, another version than
+    the one run; another name of the switch, as `AIOPS_PLUGIN_CHECK_ALL_STEPS=1`, or a
+    flag of `plugin check`, which ADR-061 decision 62 rules out; and the cases of
+    `plugin verify` and `plugin smoke` on the `aiopsctl` of the repository, which embeds
+    no suite binary, or in the exit of group 5 alone, too late for decision 29.
 
 ## Consequences
 
@@ -2153,7 +2241,13 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     the site user, and the systemd job runs both. It starts each on a runner whose init
     is systemd, the unit for Podman with lingering on for the site user, and asserts of
     each what steps C2 and C3 assert of the fragment. The rule of this decision on a job
-    that cannot run a unit holds for each.
+    that cannot run a unit holds for each. Note of 2026-12-07, decided under the owner's
+    delegation of 2026-12-05 (G3-D9 of the plan of group 3 of decision 30): the runner
+    whose init is systemd is the pinned image of Fedora Cloud Base 45 under QEMU on the
+    CI runner, with KVM where `/dev/kvm` exists and the emulation of QEMU otherwise, the
+    machine of the runs of ADR-047, in which both units run (decision 37, its note of
+    this date). Not chosen: a privileged container with systemd as its first process,
+    and the Podman of the runner's own distribution, another version than the one run.
 
 51. **The callback path and the remote listener path are built at S2b on a test
     definition** (Q14 (a)). S2b proves them on a test definition marked `callback` and a

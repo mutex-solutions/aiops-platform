@@ -1257,6 +1257,28 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       `pack` and `push` and by no other command, so the bounds that the library sets on
       a blob it reads into memory do not bind them
       (`plugins/operations/internal/operations/oci.go:46-47`).
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D16 and
+      G3-D40 of the plan of group 3 of ADR-063 decision 30).
+      - **The build context.** `Image` copies the plugin directory, without `artifact/`
+        and without any directory that holds an `oci-layout` file, into a temporary
+        directory, writes the static binary of `./cmd/<name>` there at the path of the
+        first word of `entrypoint`, and builds from that directory as the one context.
+        It compiles `./cmd/<name>` from the plugin directory, inside whatever Go module
+        holds it (ADR-061 decision 51, its note of this date), with `CGO_ENABLED=0`,
+        `GOOS=linux`, the architecture of the runtime, `-trimpath` and
+        `-tags=grpcnotrace`. "The build writes the binary at that path" of ADR-048
+        decision 28 is read as the path inside the context, and nothing is written into
+        the author's directory. Not chosen: a second build context, which the bullet
+        "The inputs of the build" refuses; and the binary compiled into the plugin
+        directory, which `plugin check` without `--write` may not write (ADR-061
+        decision 51).
+      - **On Podman.** The build command is `docker buildx build` with
+        `--provenance=false` and `--output type=oci`. Where `buildx` cannot build against
+        the socket of the invocation, as against Podman's compatible API, `Image`
+        returns `ErrNoRuntime` naming `docker buildx` and its error: that runtime does
+        not take the same commands, in the words of the second bullet. Not chosen:
+        `podman build` and `podman save` as a second build program; and a refusal of
+        `plugin pack` and `plugin smoke` on Podman by name.
 
 25. **What each command does with the image.** This adds to decision 2.
     - `plugin push` copies the image manifest and every blob it names to the repository
@@ -1557,6 +1579,73 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       signed artifact pins; the repository is the operator's, through the spec.
     - **A local-path spec** names no repository. What install of remote code does with
       one is question Q8.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D19 of
+      the plan of group 3 of ADR-063 decision 30; ADR-048 decisions 30 and 41).
+      - **The renderer and its encoders.** One pure renderer,
+        `plugins/operations/internal/unit`, renders the three files from the three
+        inputs of ADR-063 decision 25 and the uid and the gid of the site user, for
+        install, for the byte comparison of `plugin start` and for the throwaway home of
+        `plugin verify` (ADR-061 decision 65). It gives the unit name of decision 46 and
+        refuses the uid 65532 (decision 30). `compose.yaml` is written by the encoder of
+        `go.yaml.in/yaml/v3` from a fixed structure, and each systemd unit by an encoder
+        of systemd's syntax written for it; no value is spliced into a text.
+      - **The recorded forms.** The fragment is in the form of row 7 of decision 39: a
+        top-level `name` equal to the unit name, so that the ids `a/x` and `b/x` never
+        share a Compose project, which otherwise takes the base name of the directory;
+        one service with `container_name` the unit name, the image by digest, `user:
+        "65532:65532"`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`,
+        the two variables of ADR-041 decision 23, one read-only bind in the long form
+        with `create_host_path: false` and no label option, no port and no restart
+        policy; and one network named by the unit name, with the driver `bridge`,
+        `internal: true`, `enable_ipv6: false` and the two options of the gateway mode.
+        `<unit name>.service` for Docker and `podman/<unit name>.service` for the
+        rootless Podman of the site user are in the forms of rows N-UNIT and P4-UNIT,
+        with the bind in the `--mount` form, no label option and never `Z`, and in the
+        unit for Podman the check of decision 68 in the place of the gateway mode. The
+        command lines name bare programs, which systemd resolves by its search path.
+      - **The entrypoint** (ADR-048 decision 30). The first word is the value of the
+        entrypoint of the container: `entrypoint: [<first>]` in the fragment and
+        `--entrypoint <first>` on a command line. The later words are its command:
+        `command: [...]` in the fragment, and after the image reference on a command
+        line. No word of the `ENTRYPOINT` or the `CMD` of the image runs.
+      - **What each target reads inside a value** (ADR-048 decision 41), read in the
+        sources at the pins:
+        - Compose v5.8.1, through `compose-go` v2.17.0 (`template/template.go`): every
+          string of the file is interpolated, `$NAME` and `${NAME}` with the forms
+          `:-`, `-`, `:?`, `?`, `:+` and `+`, and `$$` is a literal `$`; the reader of
+          YAML removes the quoting of YAML.
+        - systemd 262 (`man/systemd.syntax.xml`, "Quoting"; `man/systemd.service.xml`,
+          "Command lines"; the specifiers of `systemd.unit(5)`): a line that ends in
+          `\` is joined to the next, and a line that starts with `#` or `;` is a
+          comment; in a command line `"` and `'` wrap a word and are removed, `\` starts
+          a C-style escape, `%` starts a specifier and `%%` is a literal `%`, `$NAME`
+          and `${NAME}` are substituted and `$$` is a literal `$`, a word that is `;`
+          alone is written `\;`, and the first word may carry the prefixes `@`, `-`,
+          `:`, `+`, `!` and `|`.
+        - The command line of `docker` 29.10.0 (`opts/mount.go`;
+          `cli/command/container/run.go` and `opts.go`): the value of `--mount` is read
+          as one record of `encoding/csv`, in which `,` separates the fields, `"` quotes
+          a field and `""` is a quote inside it, and each field is cut at its first `=`;
+          the parse of flags stops at the image reference (`SetInterspersed(false)`), so
+          each later word is an argument of the process, read as written; and
+          `--entrypoint` takes one word as written.
+        - The command line of `podman` 6.1.3 (`pkg/specgenutilexternal/mount.go`;
+          `pkg/specgenutil/volumes.go` and `specgen.go`;
+          `cmd/podman/containers/run.go`): the value of `--mount` is read as
+          `encoding/csv` and each field is cut at `=`; the parse of flags stops at the
+          image reference; and `--entrypoint` is read as a JSON array of strings where
+          it parses as one, and as one word otherwise.
+
+        The grammar of ADR-048 decision 28 holds none of `$`, `%`, `"`, `'`, `\`, `,`,
+        `;`, `#`, `[` or white space inside a word, and its first word starts with a
+        letter, a digit, `.` or `/`, so it carries no prefix of systemd and parses as no
+        JSON array. `:` and `=` are read by none of the four where a word stands. The
+        segments of the id hold none of them either. A value that is not of the
+        grammar, as the path of the home, is written by the encoder of each target with
+        each such character escaped in the target's own syntax.
+      Not chosen: the renderer inside the operations library, which install, `plugin
+      start` and `plugin verify` would then share untested alone; and `text/template`
+      with spliced values, against ADR-063 decision 25.
 
 #### The network
 
@@ -1819,6 +1908,12 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     - The kernel container keeps no attachment to the network of a plugin that is
       disabled or removed. A kernel container that the operator replaces starts with no
       attachment at all and gains each by `plugin start` (decision 33).
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D13 of
+      the plan of group 3 of ADR-063 decision 30). The line by which `disable` and
+      `remove` say so on the systemd target, where the container that they stopped was
+      not made by the fragment, is `the copy of <unit name>.service that root installed
+      stays enabled in the service manager`. Not chosen: the words fixed in cases
+      alone, with no note.
 
 38. **The parts of the toolbox that reach the container runtime.** The minor that
     `launch` gains at S2b adds two parts to `Tools`
@@ -1845,6 +1940,26 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       with no detach.
     - No server process builds an image, starts or stops a unit or changes a network,
       whoever consumes `operations` there (`08:447`, `:1293`).
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D39 and
+      G3-D10 of the plan of group 3 of ADR-063 decision 30). `state` of `Unit` reports
+      facts and judges nothing: of the container its image reference and digest, on
+      Podman `ImageDigest` with `RepoDigests` (decision 73), its user, its binds, the uid
+      of its first process as the host sees it, its networks, its published ports and
+      its address; of the network whether it is internal, whether the host holds an
+      address in it or on Podman the fields of decision 68, and its members; and the
+      kernel containers that its read-write bind of `<home>/run` finds, and whether one
+      is attached. `start` of `Unit` makes the checks of decision 36 itself, in the
+      order of decision 33, before its attach: a network of the unit name that exists
+      is read first (decision 50), then the fragment or the service manager runs, then
+      the network and the container are checked, and only then is the kernel container
+      attached. A failed check returns `launch.UnitRefusal`, which carries the point,
+      the object and what the run did and no text, and the command words it (ADR-061
+      decision 45, its note of this date). So "before it attaches the kernel container"
+      of decision 36 holds, and a refusal leaves the kernel container unattached. The
+      programs that `Unit` runs are those of ADR-061 decision 47, its note of this
+      date. Not chosen: `Unit` reporting alone, with the library judging the facts
+      after `start`, under which the attach happens before any check; and a fifth
+      action of `Unit`, against the four actions of ADR-061 decision 47.
 
 39. **What was read of the container runtime, and what a run has to show.** No program
     below is pinned by the project, and none has a register entry
@@ -2327,6 +2442,11 @@ here settles it.
     defers part of a written view. Every line that draws or words the host form gains
     "for a kernel that runs as a container; for a kernel on the host from S7": `02:295`,
     `02:313`, `02:336`, `07:1854` and `08:1293`. This settles decision 34.
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D13 of
+    the plan of group 3 of ADR-063 decision 30): `plugin start` says it in the line that
+    it prints where no kernel container of the home runs, which gains the clause `a
+    kernel that runs on the host does not reach the network of a unit` (ADR-061
+    decision 45, its note of this date).
 
 45. **`plugin start` detaches the kernel container from the no-network mode, once, and
     then attaches it to the network of the instance** (Q11 (a), on its condition).
@@ -3389,6 +3509,35 @@ the owner has not chosen, it chooses nothing.
       point.
     - Options (b) and (c) are not chosen: no template writes `Z`, and no unit is
       refused for the confinement of its runtime.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D12 of
+      the plan of group 3 of ADR-063 decision 30). It fixes the points of the list "Not
+      fixed by the answer" and of the note of 2026-11-28 above.
+      - **Detection.** The host has SELinux where selinuxfs is mounted at
+        `/sys/fs/selinux`, read by `statfs` and its magic number, so an empty directory
+        of that name does not count.
+      - **The call.** `aiopsctl` writes the label with `syscall.Setxattr` on
+        `security.selinux`, and runs no program for it: the current context of each
+        path with the type `container_file_t` and the level `s0`, as row P5-LABEL wrote
+        it.
+      - **The order and the read-back.** The files are labelled first, then the
+        directory, and then every label is read back with `syscall.Getxattr`, so a run
+        that is cut off leaves what the next read-back finds.
+      - **A refusal.** A write that is refused, or a label that reads back otherwise,
+        fails the command and names the path and the error: install restores its
+        snapshot, and `plugin start` starts nothing. `plugin start` labels in its write
+        phase, under the lock, after the files, and prints `<path>: labelled
+        container_file_t` for each path that it labels (ADR-061 decision 45, its note
+        of this date).
+      - **The other writers.** `plugin renew-kernel` labels the `kernel.pem` that it
+        writes into the directory of each instance in the same way, and `Suite` labels
+        its two directories (ADR-061 decision 83).
+      - **The test.** The cases of the operations library and of `internal/container`
+        run through a seam of the two calls, and the systemd job of ADR-063 decision
+        50, on its machine with SELinux enforcing, holds the label on a host. The helper
+        exists twice, in the operations library and in `internal/container`, since
+        neither package may import the other, and each copy has its own case.
+      Not chosen: `chcon` through `Tools`, a program run for a write of the home; and
+      the label on the directory alone, which leaves its files unread.
 
 57. **The shared label is accepted everywhere** (Q21 (a)). On a host with SELinux the
     files of the home carry a label that every container of the host may read: the
@@ -4529,6 +4678,19 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
     - Options (b), (c) and (d) are not chosen: the operator removes no throwaway
       network, `plugin start` creates no kernel container, and units on Podman stay in
       S2b.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D11 and
+      G3-D40 of the plan of group 3 of ADR-063 decision 30). It fixes the two points of
+      the list "Not fixed by the answer". The network of the kernel container of a home
+      on Podman is `aiops-kernel-` followed by the first 16 hexadecimal digits of the
+      SHA-256 of the absolute path of the home, so two homes never share it (decision
+      33). Where `plugin start` on Podman finds no kernel container of the home, it
+      prints the step by which the operator makes that network, `podman network create
+      --internal aiops-kernel-<hash>`, with the hash written out. `Boot` of `plugin
+      smoke` on Podman creates the network of that name for its throwaway home, starts
+      the kernel container on it and removes it at `stop` (ADR-061 decision 47, its note
+      of this date), so step 5 of ADR-061 decision 55 can connect it. Not chosen: a name
+      that the operator chooses, kept in a file of the home, which adds a file; and one
+      name for every home, which two homes on one host would share.
 
 70. **Install renders two systemd units for every id** (Q31 (b)).
     - Install renders into `remote/units/<plugin id>/` the compose fragment
