@@ -21,6 +21,7 @@ import (
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var update = flag.Bool("update", false, "append to testdata/wire-v1.golden the forms of version 1 it lacks")
@@ -301,4 +302,20 @@ func TestWireDecodersRefuseWhatIsNotOneLine(t *testing.T) {
 			t.Errorf("DecodeReply(%q) = nil error", bad)
 		}
 	}
+}
+
+// A line is one JSON object and nothing after it but its line ending: a stray ] or }
+// after the object, and what follows it, is refused, a second object among them
+// (s2b-report §4 (aa), owed beside finding 1 of the third confirmation round of group 2).
+func TestWireDecodersRefuseBytesAfterTheObject(t *testing.T) {
+	expectfail.Run(t, "unmarshal asks json.Decoder.More, which says no more at a ] or a }", func(t testing.TB) {
+		for _, after := range []string{"]", "}", "] x", "}x", "]" + `{"v":1}`, "}" + `{"v":1}`} {
+			if _, err := reload.DecodeRequest([]byte(`{"v":1,"op":"await","id":3}` + after + "\n")); err == nil {
+				t.Errorf("DecodeRequest of a request and %q = nil error", after)
+			}
+			if _, err := reload.DecodeReply([]byte(`{"v":1,"error":{"text":"x","causes":[]}}` + after + "\n")); err == nil {
+				t.Errorf("DecodeReply of a reply and %q = nil error", after)
+			}
+		}
+	})
 }
