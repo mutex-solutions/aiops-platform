@@ -17,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -70,6 +71,9 @@ func TestSession(t *testing.T) {
 		r := slices.Clone(id.Replica)
 		r[15] ^= replica
 		return &remotev0.ActivationId{Replica: r, Epoch: epoch}
+	}
+	marks := expectfail.Set{
+		"a refused Identify, then the end of the stream": "the handshake picks at random between an Identify that came and the end of the stream after it",
 	}
 	for _, tc := range []struct {
 		name string
@@ -289,6 +293,42 @@ func TestSession(t *testing.T) {
 					err := c.Activate(heldUntil{timeout(t, 5*time.Second), c.Done()}, "g1", []byte(`{}`))
 					if want := st.GetMessage(); want == "" && err != nil || want != "" && (!isStatus(err, codes.FailedPrecondition, "") || !strings.HasSuffix(err.Error(), ": "+want)) {
 						t.Fatalf("round %d: an Activated with %q, then the end of the stream: %v, want the Activated read", i+1, want, err)
+					}
+				}
+			}
+		}},
+		// The reader hands an Identify on before it ends the session for an end of the
+		// stream that follows it, so an Identify that the kernel side refuses, and that the
+		// plugin follows at once with the end of the stream, is read as that refusal and not
+		// as a lost session: one over a bound, one unlike the kept manifest and one that the
+		// verdict denies (decisions 6, 7, 18 and 19). A stats handler of the kernel's
+		// connection holds the step that sends Open, once Open is written, until the session
+		// has ended, so the handshake reaches its wait only then, and each of sixteen rounds
+		// would read the end at random were the Identify not read first.
+		{"a refused Identify, then the end of the stream", func(t testing.TB) {
+			for _, tc := range []struct {
+				what   string
+				id     func(*remotev0.Identify)
+				denied bool
+				code   codes.Code
+				reason string
+			}{
+				{"an Identify over a bound", func(id *remotev0.Identify) { id.Version = strings.Repeat("1", 65) }, false, codes.ResourceExhausted, remote.ReasonBound},
+				{"an Identify unlike the kept manifest", func(id *remotev0.Identify) { id.Plugin = "acme/other" }, false, codes.InvalidArgument, remote.ReasonProtocol},
+				{"an Identify that the verdict denies", func(*remotev0.Identify) {}, true, codes.FailedPrecondition, remote.ReasonGateCheck3},
+			} {
+				for i := range 16 {
+					id := identify()
+					tc.id(id)
+					var c *Conn
+					c = over(t, &plugin{session: script(id, func(session, *remotev0.Open) error { return nil })}, Timings{},
+						grpc.WithStatsHandler(heldAfterOpen{func() <-chan struct{} { return c.claimed }}))
+					p := row(nil)
+					if tc.denied {
+						p.Verdict = func(context.Context, Identity) error { return errors.New("denied") }
+					}
+					if err := c.Handshake(timeout(t, 5*time.Second), p); !isStatus(err, tc.code, tc.reason) || errors.Is(err, ErrLost) {
+						t.Fatalf("%s, round %d, then the end of the stream: %v, want %v with %s", tc.what, i+1, err, tc.code, tc.reason)
 					}
 				}
 			}
@@ -1066,6 +1106,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
