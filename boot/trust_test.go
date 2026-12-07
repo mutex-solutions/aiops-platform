@@ -4,9 +4,12 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const hexA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -91,6 +94,40 @@ func TestReadAttestation(t *testing.T) {
 	if _, err := ReadAttestation("a.json", make([]byte, MaxFileBytes+1)); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("too large: %v", err)
 	}
+}
+
+// runtimesMarks marks the cases of the runtimes of a statement (ADR-063 decision 29).
+var runtimesMarks = expectfail.Set{
+	"the reader takes the runtimes":    "lane G3: the reader of a statement takes no runtimes",
+	"a statement with no list":         "lane G3: check 10 reads no runtimes of a statement",
+	"a list that lacks the runtime":    "lane G3: check 10 reads no runtimes of a statement",
+	"an artifact with no list":         "lane G3: check 10 reads no runtimes of a statement",
+	"a remote artifact with no list":   "lane G3: check 10 reads no runtimes of a statement",
+	"a remote artifact listing inproc": "lane G3: check 10 reads no runtimes of a statement",
+}
+
+// The predicate names, in runtimes, the runtimes in which step 5 ran the suites that the
+// statement names: a set of inproc and remote, written sorted, each once (ADR-020
+// decision 42). A statement of a pack carries none.
+func TestReadAttestationReadsTheRuntimes(t *testing.T) {
+	runtimesMarks.Run(t, "the reader takes the runtimes", func(t testing.TB) {
+		for list, want := range map[string][]string{`["inproc"]`: {"inproc"}, `["remote"]`: {"remote"}, `["inproc", "remote"]`: {"inproc", "remote"}, "": nil} {
+			src := statement
+			if list != "" {
+				src = strings.Replace(statement, `"level": "later"`, `"level": "later", "runtimes": `+list, 1)
+			}
+			got, err := ReadAttestation("attestation.json", []byte(src))
+			if err != nil || !slices.Equal(got.Runtimes, want) {
+				t.Errorf("runtimes %s: %v, read %q", list, err, got.Runtimes)
+			}
+		}
+		for _, list := range []string{`["remote", "inproc"]`, `["inproc", "inproc"]`, `["wasm"]`, `[""]`, `"inproc"`} {
+			src := strings.Replace(statement, `"level": "later"`, `"level": "later", "runtimes": `+list, 1)
+			if _, err := ReadAttestation("attestation.json", []byte(src)); err == nil || !strings.Contains(err.Error(), "runtimes") && !strings.Contains(err.Error(), "not a statement") {
+				t.Errorf("runtimes %s: %v", list, err)
+			}
+		}
+	})
 }
 
 // keyP256 is an ECDSA P-256 public key as key generate writes it, and keyP256ID its

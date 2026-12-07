@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 )
 
@@ -112,6 +113,32 @@ func TestASuiteThatFailsAttestsNothing(t *testing.T) {
 	if ran, err := suitesRan(t.Context(), Go{Dir: filepath.Join("..", "..")}, io.Discard, "", []Package{pkg}); err == nil || !strings.Contains(err.Error(), "a suite that fails") {
 		t.Errorf("suitesRan = %v, %v; want the failure of the test", ran, err)
 	}
+}
+
+// runtimesMark marks the case of the runtimes that the builder writes (ADR-063 decision
+// 29).
+var runtimesMark = expectfail.Set{"the builder writes inproc": "lane G3: the builder writes no runtimes into a statement"}
+
+// The statement that the builder writes for an entry of a module table names the runtime
+// inproc, in which the suites ran on its package, the entry aiops/remote of the proxy
+// code included (ADR-020 decisions 32 and 42).
+func TestTheStatementOfAnEntryNamesInproc(t *testing.T) {
+	runtimesMark.Run(t, "the builder writes inproc", func(t testing.TB) {
+		for _, dir := range []string{"remote", "clock"} {
+			src, err := os.ReadFile(filepath.Join("..", "..", "plugins", dir, "plugin.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := boot.ReadManifest(dir, src, boot.ManifestStrict)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := boot.ReadAttestation(dir, []byte(statement(m, src, plugingen.ServesData{}, nil)))
+			if err != nil || !slices.Equal(st.Runtimes, []string{"inproc"}) {
+				t.Errorf("the statement of %s names the runtimes %q (%v), want [inproc]", m.ID, st.Runtimes, err)
+			}
+		}
+	})
 }
 
 // What a site build adds, boot reads: the site's entries apart from the release's

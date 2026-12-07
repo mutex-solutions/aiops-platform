@@ -13,6 +13,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -242,6 +243,42 @@ func TestPackOfCodeNamesWhatDidNotRun(t *testing.T) {
 		!strings.Contains(string(blob(refs[0].Layers[0])), `"notRun":["TestTenants"]`) {
 		t.Errorf("the attestation that pack recorded does not name TestTenants as not run")
 	}
+}
+
+// runtimesMark marks the case of the runtimes of a packed statement (ADR-063 decision 29).
+var runtimesMark = expectfail.Set{"pack writes the runtimes": "lane G3: plugin pack writes no runtimes into a statement"}
+
+// The statement that plugin check signs and plugin pack records names the runtimes in
+// which step 5 ran its suites: inproc for in-process code, the one runtime in which
+// Suite runs here; and a pack's statement names none (ADR-020 decision 42).
+func TestPackWritesTheRuntimesInWhichStep5Ran(t *testing.T) {
+	runtimesMark.Run(t, "pack writes the runtimes", func(tb testing.TB) {
+		sum := packSummary()
+		sum.Runtimes = []string{"inproc"}
+		b := &packBox{sum: sum, suite: &launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Halves: []string{"obligations"}}}},
+			mod: launch.Module{Path: "example.test/echo", Sum: echoSum}}
+		l := Library{Box: checkBox{b}}
+		dir := pluginDir(t, map[string]string{"plugin.yaml": strings.Replace(packManifest, "runtimes: []", "runtimes: [inproc]", 1),
+			"bundle.yaml": "[]\n", "go.mod": "module example.test/echo\n\ngo 1.26\n", "echo.go": "package echo\n"})
+		r, err := l.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir})
+		if err != nil || !strings.Contains(string(r.Attestation), `"runtimes":["inproc"]`) {
+			tb.Errorf("Check of in-process code = %v, %s, %v; want an attestation that names the runtime inproc", steps(r), r.Attestation, err)
+		}
+		out := filepath.Join(t.TempDir(), "artifact")
+		if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: dir, Out: out}); err != nil {
+			tb.Fatal(err)
+		}
+		desc, _, blob := layout(t, out)
+		if refs := layoutReferrers(t, out, desc, "application/vnd.in-toto+json"); len(refs) != 1 ||
+			!strings.Contains(string(blob(refs[0].Layers[0])), `"runtimes":["inproc"]`) {
+			tb.Errorf("the attestation that pack recorded does not name the runtime inproc")
+		}
+		p := &connectorBox{sum: launch.ManifestSummary{ID: "acme/connector-x", Version: "0.1.0", Definitions: map[string][]string{"echoers": {"0.2"}}}}
+		r, err = (Library{Box: p}).Check(t.Context(), def.CheckRequest{Dir: connector(t, p)})
+		if err != nil || r.Attestation == nil || strings.Contains(string(r.Attestation), "runtimes") {
+			tb.Errorf("Check of a pack = %v, %s, %v; want an attestation that names no runtime", steps(r), r.Attestation, err)
+		}
+	})
 }
 
 // Step 5 fails on a suite with a case that skipped and names each such case: the suite

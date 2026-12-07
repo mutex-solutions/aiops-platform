@@ -109,7 +109,7 @@ func (fx *gateFix) reserve(id string) {
 
 // run composes the profile, whose bundles are b and each installed artifact's, and runs
 // the gate on it.
-func (fx *gateFix) run(t *testing.T) GateResult {
+func (fx *gateFix) run(t testing.TB) GateResult {
 	t.Helper()
 	home := fstest.MapFS{"bundles/b/bundle.yaml": {Data: []byte(fx.bundles["b"])}}
 	ids := slices.Sorted(maps.Keys(fx.arts))
@@ -459,6 +459,82 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 			for _, f := range slices.Concat(g.Slots[CheckTrust-1].Fails, g.Slots[CheckAttestation-1].Fails) {
 				if !strings.Contains(f.Reason, "row ") && !strings.Contains(f.Row, "/") { // an artifact none of whose rows was inserted
 					t.Errorf("reason %q names no row", f.Reason)
+				}
+			}
+		})
+	}
+}
+
+// withRuntimes adds the runtimes in which the suites ran, the JSON list list, to the
+// predicate of the statement st.
+func withRuntimes(st, list string) string {
+	return strings.TrimSuffix(st, "}}") + `, "runtimes": ` + list + "}}"
+}
+
+// Check 10 holds the runtimes in which the suites of a statement ran to the runtimes
+// that the manifest of its subject lists (ADR-020 decision 42): a statement with no list,
+// and one whose list lacks a runtime of the manifest, are denied at plugin install, plugin
+// gate --against, profile render and boot, on a plugin of the module table, an installed
+// in-process artifact and a remote artifact alike. A pack's statement carries none.
+func TestCheck10ReadsTheRuntimesOfAStatement(t *testing.T) {
+	entries := []Entry{EntryInstall, EntryOffline, EntryRender, EntryBoot}
+	for _, c := range []struct {
+		name string
+		edit func(fx *gateFix)
+		row  string // the row that check 10 denies, "" for none
+	}{
+		{"the runtimes of the manifest", func(fx *gateFix) {
+			m := manifestText("o/plain")
+			fx.dist.plugins["o/plain"] = [2]string{m, withRuntimes(attest(m, ""), `["inproc"]`)}
+			fx.art("acme/echoer", func(a *Artifact) {
+				a.Record.Attestation = []byte(withRuntimes(statementOf("acme/echoer@0.1.0", hexB, echoAttested, ""), `["inproc"]`))
+			})
+		}, ""},
+		{"a statement with no list", func(fx *gateFix) {
+			m := manifestText("o/plain")
+			fx.dist.plugins["o/plain"] = [2]string{m, attest(m, "")}
+		}, "plain"},
+		{"a list that lacks the runtime", func(fx *gateFix) {
+			m := manifestText("o/plain")
+			fx.dist.plugins["o/plain"] = [2]string{m, withRuntimes(attest(m, ""), `["remote"]`)}
+		}, "plain"},
+		{"an artifact with no list", func(fx *gateFix) {
+			fx.art("acme/echoer", func(a *Artifact) {
+				a.Record.Attestation = []byte(statementOf("acme/echoer@0.1.0", hexB, echoAttested, ""))
+			})
+		}, "echoer:e2"},
+	} {
+		runtimesMarks.Run(t, c.name, func(tb testing.TB) {
+			for _, entry := range entries {
+				fx := newGateFix()
+				fx.in.Entry = entry
+				c.edit(fx)
+				g := fx.run(tb)
+				for _, row := range []string{"plain", "echoer:e2", "pack:e1"} {
+					r := g.Result(CheckAttestation, row)
+					if denied := r.Status == StatusFail; denied != (row == c.row) || denied && !strings.Contains(r.Reason, "ADR-020 decision 42") {
+						tb.Errorf("%s at %s: check 10 on %s gives %+v", c.name, entry, row, r)
+					}
+				}
+			}
+		})
+	}
+	for _, c := range []struct {
+		name, list string
+		denied     bool
+	}{{"a remote artifact listing remote", `["remote"]`, false}, {"a remote artifact with no list", "", true},
+		{"a remote artifact listing inproc", `["inproc"]`, true}} {
+		runtimesMarks.Run(t, c.name, func(tb testing.TB) {
+			for _, entry := range entries {
+				fx := newRemoteFix(remoteText("acme/echo"))
+				st := statementOf("acme/echo@0.1.0", strings.TrimPrefix(fx.digest, "sha256:"), "{}", "")
+				if c.list != "" {
+					st = withRuntimes(st, c.list)
+				}
+				fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(st)
+				got := slotFails(fx.gateAt(tb, entry), CheckAttestation, "echo:e1")
+				if c.denied != (len(got) == 1 && strings.Contains(got[0], "ADR-020 decision 42")) || !c.denied && len(got) > 0 {
+					tb.Errorf("%s at %s: check 10 gives %q", c.name, entry, got)
 				}
 			}
 		})

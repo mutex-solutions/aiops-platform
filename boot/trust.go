@@ -51,6 +51,7 @@ type Attestation struct {
 	Definitions  map[string]AttestedDefinition
 	Scenario     *AttestedScenario
 	NotRun       []string
+	Runtimes     []string
 }
 
 // AttestedDefinition is one entry of definitions. Suite is nil for a definition the
