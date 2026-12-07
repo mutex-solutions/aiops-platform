@@ -134,6 +134,11 @@
   how the proxy registers each accepted contribution, is decided under the same
   delegation and recorded by a dated addition under decision 35 of 2026-12-07 on the
   breaker of a remote row, with a note of that date at decision 9.
+  The two points that the fixes of the lows owed before the exit of S2b met, the `Bye`
+  of a step whose bound has passed and a second report of an attempt before its offer,
+  are decided under the same delegation and recorded by a dated addition under
+  decision 35 of 2026-12-07 on the lows of the exit, with notes of that date at
+  readings 2 and 9 of the addition of 2026-12-01 and at decision 18.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -929,6 +934,13 @@ list against the code and the texts at `bbfd839` shows these facts:
     report, so such a row is PENDING too. A refusal of the `Hello` or of the session
     with a code alone, by the note of this date at decision 10, fails the proxy and is
     never reported as an instance that did not answer.
+
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (the addition
+    of that date under decision 35 on the lows of the exit): in *What clears a report*,
+    a report of the attempt that a report holds, made before the offer of that hold,
+    keeps that hold with its time and its wait, asks for the check and logs nothing. So
+    the wait doubles once for the reports that follow one offer, whatever the number of
+    consumers that report it.
 19. **The bounds on what a peer may send.** The peer of the kernel is third-party code,
     so each bound is checked by the receiver before the content is used (ADR-063
     decisions 28 and 34).
@@ -1732,7 +1744,13 @@ list against the code and the texts at `bbfd839` shows these facts:
          session: the handshake bound, the deadline of the activation, the wait of the
          disposer (decision 17), or 2 s more after an `UpdateConfig` that failed. It
          then closes the connection. After a timeout or a loss the `Bye` may never
-         arrive.
+         arrive. Note of 2026-12-07, decided under the owner's delegation of
+         2026-12-05 (the addition of that date under decision 35 on the lows of the
+         exit): after a step whose bound has passed, the `Bye` goes on a goroutine of
+         its own and the kernel waits for the plugin to close its side no longer than
+         `Timings.Pong` from the moment the step ends the session, at its bound. The
+         step returns then, with the session ended, and the connection closes once the
+         plugin has closed its side, or `Timings.Pong` after that moment.
       3. *Frames out of order.* `sdk/remotehost` answers a kernel frame out of order
          with `protocol` and keeps the session: a second `Open` gets a `Result`; an
          `Activate` before `Open`, a second `Activate`, or one with another activation
@@ -1775,7 +1793,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       9. *Frame writes.* Each frame that the kernel writes is cut at the first of the
          deadline of its step and `Timings.Pong`, 5 s. A plugin that reads nothing for
          5 s is gone: the kernel side cancels the stream and the session is lost, with
-         the reconnect budget (decision 18).
+         the reconnect budget (decision 18). Note of 2026-12-07, decided under the
+         owner's delegation of 2026-12-05 (the same addition): the `Bye` of a step
+         whose bound has passed is cut `Timings.Pong` after the step ends the session,
+         not at the bound, which has passed when it is written.
       10. *One connection per session.* The kernel side ties the session to the
           connection of its `Hello` by the two addresses of the transport. A known
           ceiling: a new connection on the same pair of addresses passes, and two
@@ -2799,6 +2820,51 @@ list against the code and the texts at `bbfd839` shows these facts:
     Made with this addition: the status of this ADR; a note of this date at decision 9;
     and the record of the decision in the working record `docs/design/s2b-report.md`
     §4 (w).
+
+    Addition of 2026-12-07, the lows of the exit, decided under the owner's delegation
+    of 2026-12-05. The fixes of two lows owed before the exit of S2b
+    (`docs/design/s2b-report.md` §4 (x) and (ae) 2) meet a choice that no text decides,
+    and each is decided here by the option that keeps every written requirement whole.
+    Each governs code built after its failing case (ADR-063 decision 29), and this
+    record is made with that code, before it merges (ADR-063 decisions 2 and 33).
+    - **The `Bye` of a step whose bound has passed** (decisions 10, 16 and 17; readings
+      2 and 9 of the addition of 2026-12-01). A handshake past its bound, `Activate`
+      with no `Activated` by the deadline of its context and `Deactivate` with no
+      `Deactivated` by its bound end the session with a `Bye` and that bound. Reading 9
+      cuts the frame of that `Bye` at the bound, which has passed, so the cut fired at
+      once and the `Bye` reached the plugin only where its send won that race, while
+      decisions 10 and 17 have it sent. Decided: the `Bye` of a step whose bound has
+      passed goes as the `Bye` of a broken rule that no step waits on goes (reading 1
+      of the second addition of 2026-12-01): on a goroutine of its own, cut
+      `Timings.Pong` after the step ends the session, and the kernel waits for the
+      plugin to close its side no longer than that. The step returns at its bound with
+      the session ended, so the bounds of decision 16 and the dispose deadline of
+      decision 17 hold as before; the connection closes once the plugin has closed its
+      side, or `Timings.Pong` after the step. A handshake that passed its bound before
+      any session opened sends no `Bye` and closes the connection at once, as before.
+      Not chosen: the step waiting up to `Timings.Pong` past its own bound for the
+      `Bye`, which breaks the bounds of decision 16 and the disposer that returns
+      inside the dispose deadline of decision 17; and the `Bye` cut at the bound, as
+      built, which leaves the `Bye` that decisions 10 and 17 send to a race.
+    - **A second report of an attempt before its offer** (decision 18, *What clears a
+      report*). The wait doubles "for each report that follows an offer by less than
+      60 s", and the provider logs a report once, not each offer. No text says what a
+      report of the attempt that a report holds does when it comes before the offer of
+      that hold, as where two consumers of one instance report it. As built, it started
+      the wait again at 5 s and logged the report again, so the report of a second
+      consumer 1 s after the offer of a wait that the first had doubled to 10 s set it
+      back to 5 s. Decided: such a report keeps the hold, with its time and its wait,
+      asks for the check and logs nothing, so the wait doubles once for the reports
+      that follow one offer, and the time that the row says to the launcher stays that
+      of the first report. Not chosen: the wait started again at 5 s, as built, which
+      shortens a doubled wait and logs one report twice, against the doubling and the
+      one log line of decision 18; and a wait that doubles at each report, so that the
+      reports of two consumers after one offer give 20 s, which ties the wait to the
+      number of consumers and not to the offers that found the instance absent.
+
+    Made with this addition: the status of this ADR; notes of this date at readings 2
+    and 9 of the addition of 2026-12-01 and at decision 18; and the record of the
+    decisions in the working record `docs/design/s2b-report.md` §4 (x) and (ae) 2.
 
 36. **Not fixed by this ADR.**
 
