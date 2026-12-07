@@ -84,6 +84,31 @@ type Config struct {
 	Socket string
 	// Built is what dist build answers.
 	Built launch.Built
+	// Remote are the remote artifacts that every home holds, by plugin id, and Runtime
+	// what the container runtime answers until SetRuntime (added at 0.5).
+	Remote  map[string]Remote
+	Runtime Runtime
+}
+
+// Remote is a remote artifact that every home holds, as install of remote code leaves it:
+// installed into each profile of Profiles, its row enabled in each of Enabled, with its
+// unit, its line of the endpoint table and its pin, but what a No field removes; with
+// Tampered its unit file differs from what install renders.
+type Remote struct {
+	Profiles, Enabled         []string
+	NoUnit, NoEndpoint, NoPin bool
+	Tampered                  bool
+}
+
+// Runtime is what the container runtime answers: None, that the host has none; Kernel,
+// the kernel container of the home, "" for none; Running, the plugin ids whose unit
+// runs; Systemd, those whose target is systemd; and that a stop, or the start of a
+// restart, fails.
+type Runtime struct {
+	None                    bool
+	Kernel                  string
+	Running, Systemd        []string
+	StopFails, RestartFails bool
 }
 
 // Fake is the in-memory engine.
@@ -145,6 +170,22 @@ func NewWith(cfg Config) (*Fake, kernel.Plugin) {
 
 // Inventory lists nothing: the definition takes no registration (ADR-060 decision 12).
 func (f *Fake) Inventory() []string { return nil }
+
+// SetRuntime stands for what the container runtime answers from then on.
+func (f *Fake) SetRuntime(Runtime) {}
+
+// Units stands for the actions of the container runtime so far.
+func (f *Fake) Units() []string { return nil }
+
+var errNotBuilt = fmt.Errorf("operations fake: not built")
+
+func (s served) Start(context.Context, operations.StartRequest) (operations.Started, error) {
+	return do(s, "Start", func() (operations.Started, error) { return operations.Started{}, errNotBuilt })
+}
+
+func (s served) RenewKernel(context.Context, operations.RenewKernelRequest) (operations.Renewed, error) {
+	return do(s, "RenewKernel", func() (operations.Renewed, error) { return operations.Renewed{}, errNotBuilt })
+}
 
 // Calls returns the methods called, in order.
 func (f *Fake) Calls() []string {

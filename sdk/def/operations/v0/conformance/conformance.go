@@ -13,8 +13,10 @@
 // toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
-// refuses once released, with no side door. Each case has an id, the first word of its
-// name. The package imports the standard library, sdk/kernel and definitions only.
+// refuses once released, with no side door; at suite revision 8, Start and RenewKernel
+// of 0.5 among them. RunRemote holds the cases of remote code of 0.5, which join Run as
+// the operations row passes them. Each case has an id, the first word of its name. The
+// package imports the standard library, sdk/kernel and definitions only.
 package conformance
 
 import (
@@ -87,6 +89,31 @@ type Setup struct {
 	Socket string
 	// Built is what the toolbox's builder answers for dist build. use sets the suite's.
 	Built launch.Built
+	// Remote are the remote artifacts that the home holds, by plugin id, with the pair of
+	// the kernel (suite revision 8).
+	Remote map[string]Remote
+}
+
+// Remote is a remote artifact of the home of a case, as install of remote code leaves it
+// (ADR-047 decision 35): installed into each profile of Profiles, with its row enabled
+// in each of Enabled, its unit, its line of the endpoint table and its pin, but for what
+// a No field removes; Tampered makes its unit file one byte off what install renders.
+type Remote struct {
+	Profiles, Enabled         []string
+	NoUnit, NoEndpoint, NoPin bool
+	Tampered                  bool
+}
+
+// Runtime is what the container runtime answers to a subject, the toolbox of the row and
+// the config of the fake (suite revision 8): None, that the host has none; Kernel, the
+// kernel container of the home, "" for none; Running, the plugin ids whose unit runs;
+// Systemd, those whose target is systemd; and that a stop, or the start of a restart,
+// fails.
+type Runtime struct {
+	None                    bool
+	Kernel                  string
+	Running, Systemd        []string
+	StopFails, RestartFails bool
 }
 
 // Built is what the builder of the suite builds, and the rows that plugin smoke boots:
@@ -130,17 +157,35 @@ var Template = map[string][]byte{"plugin.go": []byte("package echo\n"), "interna
 var Echo = launch.ManifestSummary{ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"inproc"},
 	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}}
 
+// EchoRemote is the remote plugin of the suite, acme/echo-remote, which contributes to
+// echoers as remote code (suite revision 8); RemoteRow is its row once installed, and
+// RemotePlugin its plugin directory, by path.
+var EchoRemote = launch.ManifestSummary{ID: "acme/echo-remote", Version: "0.1.0", Runtimes: []string{"remote"},
+	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}, Entrypoint: "./echo-remote"}
+
+const RemoteRow = "echo-remote:echo"
+
+var RemotePlugin = map[string][]byte{
+	"plugin.yaml": []byte("manifestVersion: \"1.0\"\nid: acme/echo-remote\nversion: 0.1.0\ntitle: Acme remote echoer\nlicense: Apache-2.0\n" +
+		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: [remote]\nentrypoint: ./echo-remote\n" +
+		"requires: {definitions: {echoers: [\"0.2\"]}}\n"),
+	"bundle.yaml":   []byte("- insert: [{id: echo, plugin: acme/echo-remote, enabled: false}]\n"),
+	"Containerfile": []byte("FROM scratch\nCOPY echo-remote /echo-remote\nWORKDIR /\n"),
+}
+
 // Shipped are the shipped profiles of the suite, cli, dev and ops, which renders no row.
 var Shipped = map[string][]byte{"profiles/cli/profile.yaml": []byte("bundles: [aiops-core, aiops-cli]\n"),
 	"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n"), "profiles/ops/profile.yaml": []byte("bundles: [aiops-core]\n")}
 
 // Rendered is what the toolbox of the suite renders: cli with one departure from the
 // release bindings and one dump, and dev with a required row, the one provider of a
-// bound key, the row of the pack and a warning, which refuses nothing.
+// bound key, the row of the pack, from suite revision 8 the row of the remote plugin,
+// and a warning, which refuses nothing.
 var Rendered = map[string]launch.Rendered{"cli": {Departures: []string{"the site adds consumers of appExit: acme/x"},
 	Dumps: map[string]string{"--dump": "the dump of cli\n"}, Distribution: "sha256:ab"},
 	"dev": {Composition: launch.Composition{Rows: []launch.Row{{ID: "loader", Plugin: "aiops/loader", Required: true},
-		{ID: "store", Plugin: "acme/store"}, {ID: Row, Plugin: "aiops/echoer", Origin: "acme/connector-x"}}},
+		{ID: "store", Plugin: "acme/store"}, {ID: Row, Plugin: "aiops/echoer", Origin: "acme/connector-x"},
+		{ID: RemoteRow, Plugin: EchoRemote.ID, Origin: EchoRemote.ID}}},
 		Keys:        []launch.KeyProviders{{Name: "toy.policy", Provider: "bound", Consumer: "open", Rows: []string{"store"}}},
 		Diagnostics: []launch.Diagnostic{{Check: "compose", File: "profiles/dev/aiops.patch.yml", Line: 1, Text: "a departure of no effect", Warning: true}}}}
 
@@ -158,6 +203,12 @@ type Subject struct {
 	Home     string        // the home of the case, absolute; it exists only where Setup asks for a state
 	Dir      string        // an existing directory outside the home, for key files
 	Registry string        // the host of a registry that holds the images of Setup
+	// Runtime sets what the container runtime answers from then on: the zero Runtime,
+	// with no kernel container and no unit running, until a case sets one. Units returns
+	// the actions of the toolbox's Unit so far, in order, each "<action> <plugin id>"
+	// (suite revision 8).
+	Runtime func(Runtime)
+	Units   func() []string
 }
 
 // Mount mounts a provider of operations.Key on a root of its own, its home in the
@@ -858,6 +909,9 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Build"] = u.ops.Build(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), Builder: "local"}})
 			_, calls["Smoke"] = u.ops.Smoke(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: u.s.Dir,
 				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: u.s.Dir, Builder: "local"}})
+			// Suite revision 8: the methods of 0.5.
+			_, calls["Start"] = u.ops.Start(ctx, operations.StartRequest{Caller: c, Home: u.s.Home, ID: EchoRemote.ID})
+			_, calls["RenewKernel"] = u.ops.RenewKernel(ctx, operations.RenewKernelRequest{Caller: c, Home: u.s.Home})
 			for name, err := range calls {
 				if !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("%s after release: %v, want ErrInactive", name, err)

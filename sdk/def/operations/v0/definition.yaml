@@ -21,10 +21,16 @@
 # adds the case of an install of an artifact of the name of one the profile holds under
 # another owner, which is refused and writes nothing (ADR-047 decision 17; owner answer
 # of 2026-11-26).
+# 0.5 adds Start and RenewKernel, plugin start and plugin renew-kernel; the errors
+# ErrNotStopped and ErrNotRestarted; NewRequest.Runtime; the outcome not run of a step of
+# plugin check with CheckReport.NotRun; the step image and the outcome not-run of plugin
+# verify; Inspected.Image; Change.Unit; Home.Remote; and BuildRequest.Repository of
+# plugin smoke (ADR-061 decisions 46, 70 and 71; G3-D3). compatibleFrom stays 0.1.
+# Suite revision 8 adds the cases of those three decisions.
 key: operations
-version: "0.4"
+version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 7
+suite: 8

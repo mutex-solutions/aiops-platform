@@ -163,3 +163,11 @@ func (s served) Disable(ctx context.Context, r def.RowRequest) (def.Change, erro
 func (s served) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, error) {
 	return call(s, ctx, r, ops.Library.Remove)
 }
+
+func (s served) Start(ctx context.Context, r def.StartRequest) (def.Started, error) {
+	return call(s, ctx, r, ops.Library.Start)
+}
+
+func (s served) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def.Renewed, error) {
+	return call(s, ctx, r, ops.Library.RenewKernel)
+}

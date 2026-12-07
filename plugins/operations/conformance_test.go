@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
@@ -36,6 +38,34 @@ import (
 // toolbox answering as the Setup says, and a registry inside the test that holds the
 // images of the Setup.
 func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
+
+// remoteFails marks the cases of remote code of operations 0.5 that the row fails, each
+// with the lane of group 3 of ADR-063 decision 30 whose code makes it pass, and which
+// then moves it into Run (ADR-063 decision 29).
+var remoteFails = expectfail.Set{
+	"operations.O28 Home reads what the home holds of each remote plugin and the fingerprint of the kernel":                                                           "lane A3: install of remote code, whose files Home.Remote reads, is not built",
+	"operations.O29 plugin start refuses an id with no unit, a unit that install does not render, no runtime and no home, and writes and starts nothing":              "lane U3: Start is not built",
+	"operations.O30 plugin start runs the unit and attaches the kernel container once, and a second start starts nothing":                                             "lane U3: Start is not built",
+	"operations.O31 plugin start writes a pin and an endpoint that the home lacks under the lock, and restarts an instance that ran":                                  "lane U3: Start is not built",
+	"operations.O32 plugin enable of a remote row whose endpoint or pin the home lacks is refused, and writes and submits nothing":                                    "lane U3: the refusals of Enable of a remote row are not built",
+	"operations.O33 plugin disable of the last enabled row of a remote plugin deletes its pin, submits, and then stops its unit":                                      "lane U3: the stop of Disable is not built",
+	"operations.O34 plugin remove of a remote plugin stops its unit before it deletes its files, and leaves a unit that another profile enables":                      "lane U3: the stop of Remove is not built",
+	"operations.O35 plugin renew-kernel makes a new kernel pair, restarts each unit that runs and changes no pin":                                                     "lane U3: RenewKernel is not built",
+	"operations.O36 plugin new refuses a remote form of a registry with no remote contribution, a runtime outside its flag and Python in process, and writes nothing": "lane T3: New reads no runtime",
+	"operations.O37 plugin check of remote code with no container runtime reports step 7 not run and names it, with no attestation, and a check 9 denial fails it":    "lane T3: Check refuses remote code",
+	"operations.O38 plugin verify of remote code with no container runtime runs neither the step image nor suites, and does not pass":                                 "lane V3: Verify of remote code is not built",
+	"operations.O39 plugin inspect of remote code answers the image reference by digest":                                                                              "lane A3: Pack of remote code is refused",
+	"operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox":                            "lane V3: Smoke of remote code is not built",
+}
+
+// The row runs the cases of remote code of 0.5 apart from Run, which its statement
+// attests, until each passes and joins Run.
+func TestRemoteConformance(t *testing.T) {
+	conformance.RunRemote(t, func(t *testing.T, s conformance.Setup) conformance.Subject {
+		remoteFails.Case(t)
+		return MountOperations(t, s)
+	})
+}
 
 // MountOperations mounts the operations row on a root of its own for the suite of operations, as step 5 of plugin
 // check does.
@@ -52,7 +82,8 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	}
 	root := kerneltest.New(t)
 	l, lp := launchfake.New()
-	l.Box = box{s: s}
+	tools := &launchfake.Tools{}
+	l.Box = box{Tools: tools, s: s}
 	kerneltest.Mount(root, lp)
 	f := root.Plugin(operations.Plugin, map[string]any{"lockWait": s.LockWait.String()})
 	if err := f.Await(t.Context()); err != nil {
@@ -65,7 +96,35 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	for name, manifest := range s.Images {
 		image(reg, name, "dist", manifest)
 	}
-	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host}
+	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host,
+		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s) }, Units: func() []string { return units(tools) }}
+}
+
+// runtime is the launch fake's toolbox that answers as r: a kernel container in the
+// no-network mode until its first attach, as on Docker, and the stop of every remote
+// plugin of s, or the start of each unit that runs, failing where r says.
+func runtime(r conformance.Runtime, s conformance.Setup) launchfake.Tools {
+	fails := map[string]error{}
+	for id := range s.Remote {
+		if r.StopFails {
+			fails["stop "+id] = fmt.Errorf("the stop of %s fails", id)
+		}
+		if r.RestartFails && slices.Contains(r.Running, id) {
+			fails["start "+id] = fmt.Errorf("the start of %s fails", id)
+		}
+	}
+	return launchfake.Tools{NoRuntime: r.None, Kernel: r.Kernel, FromNone: true, Running: r.Running, Systemd: r.Systemd, Fails: fails}
+}
+
+// units returns the calls of Unit of tools, each "<action> <plugin id>".
+func units(tools *launchfake.Tools) []string {
+	var out []string
+	for _, c := range tools.Calls() {
+		if u, ok := strings.CutPrefix(c, "Unit "); ok {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // image pushes an image to the repository name under tag, with its distribution
@@ -82,8 +141,8 @@ func image(reg *ocitest.Registry, name, tag string, manifest []byte) ocitest.Des
 // they land, and the module zip answers a module of the plugin directory, as that of
 // aiopsctl does.
 type box struct {
-	launch.NoTools
-	s conformance.Setup
+	*launchfake.Tools // Unit, Image and Boot, as the subject's Runtime sets them
+	s                 conformance.Setup
 }
 
 // Build answers what the Setup says the builder built.

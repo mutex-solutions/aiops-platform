@@ -46,6 +46,14 @@ var (
 	// result, or a process that did not answer. The Change says what is kept or
 	// restored, and aiopsctl exits 1 (ADR-061 decision 17).
 	ErrSubmission = errors.New("operations: the submission does not show the change")
+	// ErrNotStopped is a Disable or a Remove of remote code that kept its change and did
+	// not stop the unit: Change.Unit says why, and the command that stops it (added at
+	// 0.5; ADR-061 decision 49).
+	ErrNotStopped = errors.New("operations: the unit is not stopped")
+	// ErrNotRestarted is a RenewKernel that kept the new pair of the kernel and did not
+	// restart a unit that ran: Renewed.Units says which, why, and the command that
+	// restarts it (added at 0.5; ADR-061 decisions 70 and 73).
+	ErrNotRestarted = errors.New("operations: a unit is not restarted")
 )
 
 // The names of the environment that the library reads through Caller.Env only.
@@ -90,6 +98,25 @@ type Home struct {
 	Bundles []string
 	Enabled map[string]bool
 	Locked  []Locked
+	// Remote is what the home holds of remote code (added at 0.5; ADR-061 decisions 46
+	// and 70), which the suite reads in place of the files (decision 18).
+	Remote Remote
+}
+
+// Remote is what a home holds of remote code: the SHA-256 fingerprint of the kernel's
+// certificate in remote/kernel/, "" for none, and by installed remote plugin id what the
+// home holds of its unit, its endpoint and its credential; nil for none.
+type Remote struct {
+	Kernel string
+	IDs    map[string]RemoteID
+}
+
+// RemoteID is what a home holds of one remote plugin id: whether remote/units/<id>/
+// holds its unit files, its line of the endpoint table, "" for none, and the SHA-256
+// fingerprint of the certificate that its pin holds, "" for none.
+type RemoteID struct {
+	Unit          bool
+	Endpoint, Pin string
 }
 
 // Locked is one entry of plugins.lock: a plugin id, the digest of its artifact and
@@ -166,6 +193,10 @@ const (
 type BuildRequest struct {
 	Caller
 	launch.BuildRequest
+	// Repository is where plugin smoke of remote code pushes its throwaway artifact,
+	// <registry>/<repository> with no tag and no digest; it is not read for in-process
+	// code (added at 0.5; ADR-061 decision 71).
+	Repository string
 }
 
 // SignDistRequest is dist sign: the distribution manifest of Image signed with the
@@ -230,13 +261,15 @@ type SpecRequest struct {
 // only (ADR-060 decision 58, reading 2): the digest of its OCI manifest, its id,
 // version and runtimes, each row of its bundle and the paths of its content. Signer is
 // "": inspect verifies no signer, and install verifies the signature over Digest
-// (ADR-047 decision 2).
+// (ADR-047 decision 2). Image is the image reference by digest of remote code, "" for
+// other code (added at 0.5; ADR-061 decision 56).
 type Inspected struct {
 	Digest, ID, Version string
 	Runtimes            []string
 	Rows                []Row
 	Content             []string
 	Signer              string
+	Image               string
 }
 
 // Row is one row that a bundle inserts: its id, plugin and config.
@@ -255,7 +288,9 @@ type Verified struct {
 }
 
 // VerifyStep is one step of plugin verify with its outcome, pass, fail or not-built,
-// and why.
+// and why. From 0.5 remote code has the step image between attestation and suites, and
+// a step that cannot run for want of a container runtime or of the kernel image is
+// not-run (ADR-061 decisions 54, 81 and 84).
 type VerifyStep struct{ Name, Outcome, Reason string }
 
 // NewRequest is plugin new (ADR-060 decision 24): the template of Registry, a registry
@@ -263,7 +298,8 @@ type VerifyStep struct{ Name, Outcome, Reason string }
 // not exist or is empty. Contrib writes the owner contrib. For Connector, Against is the
 // signed manifest of the release whose instantiable plugins the pack's rows take, ""
 // for the one this binary embeds, and Plugins, when set, names the plugins whose rows
-// it writes (ADR-047 decision 12).
+// it writes (ADR-047 decision 12). Runtime is inproc or remote, the default of the
+// language where empty (added at 0.5; ADR-061 decision 50).
 type NewRequest struct {
 	Caller
 	Registry, ID, Lang string
@@ -271,6 +307,7 @@ type NewRequest struct {
 	Against            string
 	Plugins            []string
 	Dir                string
+	Runtime            string
 }
 
 // Connector is the Registry of NewRequest that writes a connector pack.
@@ -293,6 +330,10 @@ const (
 	StepFail          = "fail"
 	StepNotApplicable = "not applicable"
 	StepSkipped       = "skipped" // a step after a failed one: the check stops at the first
+	// StepNotRun is step 7 of remote code where Image answers launch.ErrNoRuntime: the
+	// gate read the manifest and the bundle, and nothing was packed (added at 0.5;
+	// ADR-061 decision 53).
+	StepNotRun = "not run"
 )
 
 // Steps are the names of the steps of plugin check, step n at n-1
@@ -311,10 +352,13 @@ type Step struct {
 // CheckReport is what plugin check found: the eight steps in order, and the
 // attestation it would sign, an in-toto Statement v1 of the conformance predicate
 // (ADR-020 decision 9), which is nil unless every step passed or does not apply. plugin
-// pack records the same statement, with the subject of the artifact it packs.
+// pack records the same statement, with the subject of the artifact it packs. NotRun
+// names, by number, the steps that are StepNotRun, which Passed does not read: a caller
+// that must not pass without them reads both (added at 0.5; ADR-061 decision 53).
 type CheckReport struct {
 	Steps       []Step
 	Attestation []byte
+	NotRun      []int
 }
 
 // AttestationType is the predicate type of the conformance attestation (ADR-020
@@ -417,6 +461,61 @@ type Change struct {
 	// of the module, plugins: with its module, version and sum (08:397, :401).
 	Verdict   launch.Verdict
 	DistLines []string
+	// Disable and Remove of remote code: what they did to its unit, the zero value where
+	// they reached none (added at 0.5; ADR-061 decision 49).
+	Unit UnitDone
+}
+
+// UnitDone is what a method did to the unit of a remote plugin id (added at 0.5; ADR-061
+// decisions 49 and 70): its outcome; for one that failed, why and the command that does
+// it; and the image reference by digest and the target of a unit that it restarted.
+type UnitDone struct {
+	ID, Outcome, Reason, Command string
+	Image, Target                string
+}
+
+// The outcomes of a unit (added at 0.5).
+const (
+	UnitStopped      = "stopped"       // Disable or Remove stopped it
+	UnitNotRunning   = "not-running"   // it did not run, and nothing was stopped or restarted
+	UnitLeft         = "left"          // an enabled row of another profile names the plugin: its pin and its unit stay
+	UnitNotStopped   = "not-stopped"   // the change is kept and the unit runs: ErrNotStopped
+	UnitRestarted    = "restarted"     // RenewKernel restarted it on the new pair
+	UnitNotRestarted = "not-restarted" // the new pair is kept and the unit runs on the old one: ErrNotRestarted
+)
+
+// StartRequest is plugin start: the plugin id ID of a remote artifact installed in Home
+// (added at 0.5; ADR-061 decisions 45 and 46).
+type StartRequest struct {
+	Caller
+	Home, ID string
+}
+
+// Started is what plugin start did: Outcome is started, restarted, where the write phase
+// made a new pair while the instance ran, or running, where it ran and was left; Image is
+// the image reference by digest of the running container; Target compose or systemd
+// (ADR-061 decision 48); Kernel attached, already-attached or none, with KernelContainer
+// the name of the kernel container; and Change what the write phase wrote.
+type Started struct {
+	ID, Outcome, Image, Target string
+	Kernel, KernelContainer    string
+	Change                     Change
+}
+
+// RenewKernelRequest is plugin renew-kernel of the home Home (added at 0.5; ADR-061
+// decisions 70 and 72).
+type RenewKernelRequest struct {
+	Caller
+	Home string
+}
+
+// Renewed is what plugin renew-kernel did: the SHA-256 fingerprint of the new
+// certificate of the kernel, what it did to the unit of each installed remote plugin id,
+// sorted by id, and what its write phase wrote.
+type Renewed struct {
+	Fingerprint string
+	Units       []UnitDone
+	Change      Change
 }
 
 // Outcome is the outcome of the submission that ends every write of the home
@@ -516,7 +615,10 @@ type Operations interface {
 	Install(ctx context.Context, r InstallRequest) (Change, error)
 	// Enable and Disable write the row's enabled departure into the profile layer,
 	// keep it only when the changed profile renders, and submit. Disable refuses what
-	// CannotDisable refuses.
+	// CannotDisable refuses. From 0.5, Enable of a remote row refuses where the home
+	// lacks its endpoint or its pin, and Disable and Remove of the last enabled row of a
+	// remote plugin delete its pin before the submission and stop its unit once the
+	// change is kept (ADR-061 decisions 49 and 52).
 	Enable(ctx context.Context, r RowRequest) (Change, error)
 	Disable(ctx context.Context, r RowRequest) (Change, error)
 	// Remove detaches the artifact's bundle and its lock entry, keeps the departures of
@@ -533,4 +635,15 @@ type Operations interface {
 	// step is a report, not an error. It writes no home, and the author's directory only
 	// with Write.
 	Check(ctx context.Context, r CheckRequest) (CheckReport, error)
+	// Start is plugin start (added at 0.5). It reads the state of the unit, writes what
+	// the home lacks of the id under the lock, and with no lock starts the unit and
+	// attaches the kernel container through the toolbox's Unit (ADR-061 decisions 45 and
+	// 46). It refuses an id for which the home holds no unit, or whose unit differs from
+	// what install renders, and writes nothing then.
+	Start(ctx context.Context, r StartRequest) (Started, error)
+	// RenewKernel is plugin renew-kernel (added at 0.5). It makes a new pair of the
+	// kernel under the lock, writes it with kernel.pem of every instance, and with no
+	// lock restarts each unit that runs (ADR-061 decisions 70 and 73). It refuses a home
+	// with no kernel pair and writes nothing then.
+	RenewKernel(ctx context.Context, r RenewKernelRequest) (Renewed, error)
 }

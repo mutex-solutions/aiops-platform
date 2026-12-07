@@ -237,3 +237,17 @@ func create(p string, data []byte, mode os.FileMode) error {
 func recordYAML(kind, digest, signer string) []byte {
 	return fmt.Appendf(nil, "kind: %s\ndigest: %s\nsigner: %s\n", kind, digest, signer)
 }
+
+// errNotBuilt is the answer of the methods of operations 0.5 until the library builds
+// them (ADR-061 decisions 45 and 70).
+var errNotBuilt = errors.New("operations: this method of operations 0.5 is not built yet")
+
+// Start is plugin start, which is not built yet.
+func (Library) Start(context.Context, def.StartRequest) (def.Started, error) {
+	return def.Started{}, errNotBuilt
+}
+
+// RenewKernel is plugin renew-kernel, which is not built yet.
+func (Library) RenewKernel(context.Context, def.RenewKernelRequest) (def.Renewed, error) {
+	return def.Renewed{}, errNotBuilt
+}
