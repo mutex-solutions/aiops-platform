@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit files of a remote plugin (ADR-047 decisions 30 to 32, 46 and 57, the note of
@@ -23,16 +21,6 @@ import (
 // the goldens again.
 
 var update = flag.Bool("update", false, "write the goldens of testdata/ again")
-
-var unitFails = expectfail.Set{
-	"the unit name":                        "lane A3: the renderer is not built",
-	"echo-remote":                          "lane A3: the renderer is not built",
-	"a home of every character":            "lane A3: the renderer is not built",
-	"the words of entrypoint":              "lane A3: the renderer is not built",
-	"a credential directory and TCP":       "lane A3: the renderer is not built",
-	"the uid 65532":                        "lane A3: the renderer is not built",
-	"two owners give two Compose projects": "lane A3: the renderer is not built",
-}
 
 const image = "registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab"
 
@@ -44,7 +32,6 @@ func input(id, entrypoint, instance string) Input {
 // that join to one string still give two names, and a cut that ends in a hyphen drops it.
 func TestName(t *testing.T) {
 	t.Run("the unit name", func(t *testing.T) {
-		unitFails.Case(t)
 		if got := Name("acme/echo-remote"); got != "remote-plugin-acme--echo-remote-1076b3611030feea" {
 			t.Errorf("Name(acme/echo-remote) = %q", got)
 		}
@@ -71,7 +58,6 @@ func TestRenderGoldens(t *testing.T) {
 		"a home of every character": input("acme/echo-remote", "./echo-remote serve --port=7443", `/site/a b,c"d$e%f\g'h;i#j/remote/instances/acme/echo-remote`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			unitFails.Case(t)
 			files, err := Render(in)
 			if err != nil {
 				t.Fatal(err)
@@ -130,7 +116,6 @@ func execStart(t *testing.T, b []byte) string {
 // 30), and nothing of the image's ENTRYPOINT or CMD runs before the words.
 func TestRenderEntrypoint(t *testing.T) {
 	t.Run("the words of entrypoint", func(t *testing.T) {
-		unitFails.Case(t)
 		one, err := Render(input("acme/x", "./x", "/site/aiops/remote/instances/acme/x"))
 		if err != nil {
 			t.Fatal(err)
@@ -165,7 +150,6 @@ func yamlEqual(a, b any) bool {
 // decisions 31, 56 and 57). The uid 65532 of the site user is refused, naming both.
 func TestRenderGivesNoMore(t *testing.T) {
 	t.Run("a credential directory and TCP", func(t *testing.T) {
-		unitFails.Case(t)
 		files, err := Render(input("acme/x", "./x", "/site/aiops/remote/instances/acme/x"))
 		if err != nil {
 			t.Fatal(err)
@@ -193,7 +177,6 @@ func TestRenderGivesNoMore(t *testing.T) {
 		}
 	})
 	t.Run("the uid 65532", func(t *testing.T) {
-		unitFails.Case(t)
 		in := input("acme/x", "./x", "/site/aiops/remote/instances/acme/x")
 		in.UID = 65532
 		if files, err := Render(in); err == nil || files != nil || !strings.Contains(err.Error(), "65532") {
@@ -207,7 +190,6 @@ func TestRenderGivesNoMore(t *testing.T) {
 // 31).
 func TestTwoOwnersTwoProjects(t *testing.T) {
 	t.Run("two owners give two Compose projects", func(t *testing.T) {
-		unitFails.Case(t)
 		var names []string
 		for _, id := range []string{"a/x", "b/x"} {
 			files, err := Render(input(id, "./x", "/site/aiops/remote/instances/"+id))
