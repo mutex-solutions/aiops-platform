@@ -176,7 +176,8 @@ func Over(cc *grpc.ClientConn, t Timings) *Conn {
 // an end of ctx before it is an error that matches the error of ctx. A refusal, and a
 // broken rule of the plugin while it runs, is a *remote.Error that names its reason; a
 // dial that got no session matches ErrNoSession; a session that the plugin ends while it
-// runs, with no refusal, matches ErrLost; and a Hello call, or the opening of the
+// runs, with no refusal, matches ErrLost, but for an Identify that came before that end,
+// which is checked and judged as ever; and a Hello call, or the opening of the
 // session, that the transport ends with any code but RESOURCE_EXHAUSTED and no reason
 // that the kernel side knows is that status as remote.Status.Err reads it, as Err has it,
 // UNAVAILABLE for an endpoint that cannot be reached, which is no refusal (decisions 10
@@ -299,18 +300,24 @@ func (c *Conn) handshake(ctx context.Context) (*remote.Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	var id *remotev0.Identify
+	var f *remotev0.PluginFrame
 	select {
-	case f := <-identify:
-		id = f.GetIdentify()
-		c.mu.Lock()
-		c.re = f.Id
-		c.mu.Unlock()
+	case f = <-identify:
 	case <-c.claimed:
-		return nil, c.Err()
+		// The reader hands an Identify on before it ends the session for an end of the
+		// stream that follows it, so one that came is read, and its refusal is why.
+		select {
+		case f = <-identify:
+		default:
+			return nil, c.Err()
+		}
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	id := f.GetIdentify()
+	c.mu.Lock()
+	c.re = f.Id
+	c.mu.Unlock()
 	valid := c.call(ctx, "Peer.ValidID", func() error { return c.p.ValidID(id.Plugin) })
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
