@@ -24,6 +24,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -386,6 +387,9 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"a second report before the offer": "a second report before the offer sets the wait back to 5 s and logs again",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -780,6 +784,42 @@ func TestTheRow(t *testing.T) {
 			}
 			r.until(wy.f, kernel.Active)
 		}},
+		// ADR-041 decision 18: the wait doubles once for the reports that follow one offer, so
+		// a report of the attempt that a report holds, made before the offer of that hold, as
+		// the second consumer of one instance makes it, keeps the doubled wait, and the
+		// provider logs the report once.
+		{"a second report before the offer", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			a, b := r.consumer("aiops-test/a", x), r.consumer("aiops-test/b", x)
+			r.until(a.f, kernel.Active)
+			r.until(b.f, kernel.Active)
+			a.report(x, try1)
+			r.until(b.f, kernel.Pending)
+			r.due(r.clock.Now().Add(waits[0]))
+			r.clock.Advance(waits[0])
+			r.until(a.f, kernel.Active)
+			r.until(b.f, kernel.Active)
+			at := r.clock.Now()
+			a.report(x, try1)
+			r.until(b.f, kernel.Pending)
+			r.due(at.Add(waits[1]))
+			r.clock.Advance(time.Second)
+			b.report(x, try1)
+			if n := r.logs.count("a report holds", x); n != 1 {
+				r.tb.Errorf("%d lines of the log say that a report holds %s, want 1:\n%s", n, x, r.logs)
+			}
+			r.clock.Advance(waits[0])
+			if err := r.root.Settle(r.tb.Context()); err != nil {
+				r.tb.Fatal(err)
+			}
+			if st, _ := a.f.State(r.tb.Context()); st != kernel.Pending {
+				r.tb.Errorf("%s after the offer, before the doubled wait has passed: the consumer is %s, want PENDING", waits[0]+time.Second, st)
+			}
+			r.due(at.Add(waits[1]))
+			r.clock.Advance(waits[1] - waits[0] - time.Second)
+			r.until(a.f, kernel.Active)
+			r.until(b.f, kernel.Active)
+		}},
 		// Decision 65: with no home the row fails at its load and names what it lacks.
 		{"no home", false, func(r *rig) {
 			r.until(r.row, kernel.Failed)
@@ -820,7 +860,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }
