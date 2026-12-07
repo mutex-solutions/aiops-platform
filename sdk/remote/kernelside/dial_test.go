@@ -587,6 +587,11 @@ func TestDial(t *testing.T) {
 func remotehostTLS(t testing.TB, p *crossPlugin, dir string) string {
 	t.Helper()
 	t.Setenv("AIOPS_REMOTE_CREDENTIALS", dir)
+	cert, err := os.ReadFile(filepath.Join(dir, "cert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := pem.Decode(cert)
 	for range 5 {
 		lis, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -600,7 +605,7 @@ func remotehostTLS(t testing.TB, p *crossPlugin, dir string) string {
 		go func() {
 			done <- remotehost.Serve(ctx, p.plugin(), "1.2.3", crossManifest, remoteechoers.Adapter, remotestampers.Adapter)
 		}()
-		if err = listening(addr, done); err == nil {
+		if err = listening(addr, b.Bytes, done); err == nil {
 			t.Cleanup(func() { cancel(); <-done })
 			return addr
 		}
@@ -613,17 +618,27 @@ func remotehostTLS(t testing.TB, p *crossPlugin, dir string) string {
 	return ""
 }
 
-// listening waits until addr accepts a connection and returns nil then, or the error of
-// Serve once done holds it, or an error after 10 s.
-func listening(addr string, done <-chan error) error {
+// listening waits until a TLS dial at addr meets cert, the DER certificate with which
+// Serve listens, and returns nil then, or the error of Serve once done holds it, or an
+// error after 10 s. No other process holds that certificate, so a listener of another
+// process that took the port before Serve did is not read as Serve, whose bind then
+// fails.
+func listening(addr string, cert []byte, done <-chan error) error {
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		select {
 		case err := <-done:
 			return fmt.Errorf("Serve returned: %v", err)
 		default:
 		}
-		if conn, err := net.Dial("tcp", addr); err == nil {
+		met := false
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			met = len(raw) > 0 && bytes.Equal(raw[0], cert)
+			return nil
+		}}
+		if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, cfg); err == nil {
 			conn.Close()
+		}
+		if met {
 			return nil
 		}
 	}

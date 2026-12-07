@@ -183,8 +183,10 @@ func Absent(t testing.TB) (addr string, free func()) {
 
 // Instance makes the pairs of id in the home where Pair has not, and starts the test
 // binary again as its plugin process, with env, in the TLS form on addr, or on a free
-// port of the loopback where addr is empty, and returns the address once it listens. The
-// process ends with the test, which logs its output when it fails.
+// port of the loopback where addr is empty, and returns the address once it listens. A
+// port that another process takes before the plugin process binds it is followed by
+// another, up to three ports. The process ends with the test, which logs its output when
+// it fails.
 func (h *Home) Instance(id, addr string, env ...string) string {
 	h.t.Helper()
 	h.Pair(id)
@@ -203,10 +205,17 @@ func (h *Home) Instance(id, addr string, env ...string) string {
 }
 
 // start starts the plugin process of id on addr, and reports whether it listens within
-// 20 s; one that ends first, as when another process took the port, does not. A process
-// that listened and then ends with an error at the end of the test, exit status 66 of the
-// race detector or 1 of an error of Serve at SIGTERM, fails the test.
+// 20 s: a TLS dial at addr meets the instance's certificate, which no other process
+// holds. One that ends first, as when another process took the port, does not, and
+// neither does a listener of another process at addr. A process that listened and then
+// ends with an error at the end of the test, exit status 66 of the race detector or 1 of
+// an error of Serve at SIGTERM, fails the test.
 func (h *Home) start(id, addr string, env []string) bool {
+	creds := filepath.Join(h.Dir, "remote", "instances", filepath.FromSlash(id))
+	cert, err := os.ReadFile(filepath.Join(creds, "cert.pem"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
 	out := &logs{}
 	cmd := proc.Command(context.Background(), os.Args[0], "-test.run=^$")
 	for _, e := range os.Environ() {
@@ -214,8 +223,7 @@ func (h *Home) start(id, addr string, env []string) bool {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
-	cmd.Env = append(append(cmd.Env, AsPlugin+"=1", "AIOPS_REMOTE_LISTEN="+addr,
-		"AIOPS_REMOTE_CREDENTIALS="+filepath.Join(h.Dir, "remote", "instances", filepath.FromSlash(id))), env...)
+	cmd.Env = append(append(cmd.Env, AsPlugin+"=1", "AIOPS_REMOTE_LISTEN="+addr, "AIOPS_REMOTE_CREDENTIALS="+creds), env...)
 	cmd.Stdout, cmd.Stderr = out, out
 	child, err := proc.Start(cmd)
 	if err != nil {
@@ -241,20 +249,10 @@ func (h *Home) start(id, addr string, env []string) bool {
 			h.t.Logf("the log of the plugin process of %s:\n%s", id, out)
 		}
 	})
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		select {
-		case <-child.Done():
-			return false
-		default:
-		}
-		if c, err := net.Dial("tcp", addr); err == nil {
-			c.Close()
-			listened = true
-			return true
-		}
+	if listened = child.Listening(addr, cert, 20*time.Second); !listened {
+		child.Kill()
 	}
-	child.Kill()
-	return false
+	return listened
 }
 
 // logs is a log that a test reads.

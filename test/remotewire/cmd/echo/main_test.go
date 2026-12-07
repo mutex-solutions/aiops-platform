@@ -16,7 +16,6 @@ import (
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
 
@@ -350,23 +349,21 @@ func (f fatal) Fatalf(format string, a ...any) { f.text <- fmt.Sprintf(format, a
 // bind the address and ends, so Instance tries another port where it took one, and fails
 // on an address given to it.
 func TestAListenerOfAnotherProcessIsNotTheInstance(t *testing.T) {
-	expectfail.Run(t, "the readiness dial of proxytest takes any listener at the address for the plugin process", func(t testing.TB) {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for c, err := l.Accept(); err == nil; c, err = l.Accept() {
+			c.Close()
 		}
-		t.Cleanup(func() { l.Close() })
-		go func() {
-			for c, err := l.Accept(); err == nil; c, err = l.Accept() {
-				c.Close()
-			}
-		}()
-		text := make(chan string, 1)
-		h := proxytest.NewHome(fatal{t, text})
-		h.Pair(ID)
-		go func() { text <- "Instance returned " + h.Instance(ID, l.Addr().String()) }()
-		if got, want := <-text, "does not listen on "+l.Addr().String(); !strings.Contains(got, want) {
-			t.Errorf("%s with a listener of the test at the address, want a failure that says that the plugin process %s", got, want)
-		}
-	})
+	}()
+	text := make(chan string, 1)
+	h := proxytest.NewHome(fatal{t, text})
+	h.Pair(ID)
+	go func() { text <- "Instance returned " + h.Instance(ID, l.Addr().String()) }()
+	if got, want := <-text, "does not listen on "+l.Addr().String(); !strings.Contains(got, want) {
+		t.Errorf("%s with a listener of the test at the address, want a failure that says that the plugin process %s", got, want)
+	}
 }

@@ -14,7 +14,12 @@
 package proc
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"net"
 	"os/exec"
 	"runtime"
 	"time"
@@ -73,6 +78,39 @@ func (c *Child) Done() <-chan struct{} { return c.done }
 
 // Err is the result of Wait. Valid after Done.
 func (c *Child) Err() error { return c.err }
+
+// Listening waits up to d until a TLS dial at addr meets cert, the PEM certificate with
+// which the child serves, and reports whether one did; a child that ends first does not.
+// No other process holds that certificate, so a listener of another process at addr, as
+// one that took a port that the test gave back before the child bound it, is not read as
+// the child, which cannot bind addr and ends.
+func (c *Child) Listening(addr string, cert []byte, d time.Duration) bool {
+	b, _ := pem.Decode(cert)
+	if b == nil {
+		return false
+	}
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		select {
+		case <-c.done:
+			return false
+		default:
+		}
+		met := false
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			met = len(raw) > 0 && bytes.Equal(raw[0], b.Bytes)
+			return nil
+		}}
+		// The dial presents no certificate of its own, so the child refuses it once it has
+		// shown its certificate.
+		if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, cfg); err == nil {
+			conn.Close()
+		}
+		if met {
+			return true
+		}
+	}
+	return false
+}
 
 // Kill kills the child's whole process group and waits until it is reaped.
 func (c *Child) Kill() {

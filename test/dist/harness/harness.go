@@ -165,9 +165,15 @@ func yamlID(manifest []byte, id *string) error {
 }
 
 // startRemote starts the main bin with the instance's directory creds on addr, and
-// reports whether it listens within 20 s; one that ends first, as when another process
-// took the port, does not.
+// reports whether it listens within 20 s: a TLS dial at addr meets the instance's
+// certificate, which no other process holds. One that ends first, as when another
+// process took the port, does not, and neither does a listener of another process at
+// addr.
 func startRemote(tb testing.TB, bin, creds, addr string) bool {
+	cert, err := os.ReadFile(filepath.Join(creds, "cert.pem"))
+	if err != nil {
+		tb.Fatal(err)
+	}
 	out := &syncBuf{}
 	cmd := proc.Command(context.Background(), bin)
 	cmd.Env = append(os.Environ(), "AIOPS_REMOTE_LISTEN="+addr, "AIOPS_REMOTE_CREDENTIALS="+creds)
@@ -193,20 +199,10 @@ func startRemote(tb testing.TB, bin, creds, addr string) bool {
 			tb.Logf("the output of the remote instance at %s:\n%s", addr, out)
 		}
 	})
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(PollInterval) {
-		select {
-		case <-child.Done():
-			return false
-		default:
-		}
-		if c, err := net.Dial("tcp", addr); err == nil {
-			c.Close()
-			listened = true
-			return true
-		}
+	if listened = child.Listening(addr, cert, 20*time.Second); !listened {
+		child.Kill()
 	}
-	child.Kill()
-	return false
+	return listened
 }
 
 // Cleanup removes the built binary.
