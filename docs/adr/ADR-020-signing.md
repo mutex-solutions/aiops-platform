@@ -1789,12 +1789,236 @@ What the code holds at `bbfd839`:
   review of this part runs those claims there, names the runtime and its version, and
   adds the result to this section before question Q15 is answered; a claim that the run
   contradicts is corrected first. This text was written without that run.
+  Note of 2026-12-07 (G3-D29 of the plan of group 3 of ADR-063 decision 30, decided
+  under the owner's delegation of 2026-12-05): the run that reading 3 of decision 43
+  waits for is made, on rootful Docker 29.10.0 and on the rootless Podman 6.1.3 of a
+  site user, before the code of the fence is written, and recorded below in "Run of the
+  fence of `plugin verify`, recorded 2026-12-07", with each runtime, its version and the
+  result. Each claim of the reading holds on both runtimes as the run made it, and the
+  run contradicts none.
 - **Tests.** No test of decision 38 exists at `bbfd839`, and neither does the test
   definition of ADR-063 decision 51 or a hook of it.
 - **Statements held elsewhere.** Question Q14 (b) assumes that no statement was
   distributed outside the repository. `08:1349` (L14) and ADR-063 decision 32 forbid
   publication; they are rules, and no evidence of what was copied.
 - **Licences.** None was read for this part ("Licences" above).
+
+#### Run of the fence of `plugin verify`, recorded 2026-12-07
+
+Note of 2026-12-07. The run that reading 3 of decision 43 waits for was made on that
+date on the tree of `aae9209`, before the code of the fence is written: before the
+renderer of the unit files and the part `Unit` of group 3 of ADR-063 decision 30, which
+start the container under check (G3-D29 of the plan of that group, decided under the
+owner's delegation of 2026-12-05). It ran in one throwaway virtual machine, the machine
+of the runs of ADR-047 decisions 59 and 69 and of ADR-061 decision 79, built again the
+same way from the same image, on rootful Docker 29.10.0 and on the rootless Podman 6.1.3
+of the site user, with the stand-ins of the run of ADR-061 decision 79. The run committed
+nothing and edited no file of the repository. The machine, with every container,
+network, image, registry, user and file of the run in it, was shut down and removed with
+its disk; nothing was made on the container runtime of the local machine; and what is
+left there is what the builds of the stand-ins put into the build cache of Go. A row
+"holds" when the run showed what its second column asks, "fails" when it showed
+otherwise, and "not run" where nothing ran; nothing is inferred for what was not run.
+Rows FD are the run on Docker, rows FP the run on Podman, and rows F the machine and
+what was not run.
+
+**Each claim of reading 3 holds on both runtimes, and the run contradicts none.** The
+container under check ran from a fragment rendered in the form that the unit template of
+install writes (the note of 2026-12-07 at ADR-047 decision 31), by the digest of its
+image, which the runtime pulled by that digest from a registry. It ran as the user
+`65532:65532`, which the host saw as 65532 on Docker and as a subordinate id of the site
+user on Podman, never as root or as the site user; with no capability, no gain of
+privilege, one read-only bind, the directory of the instance in a throwaway home, and no
+published port. It had no route out: it reached no public address, no address of the
+machine, no other network and not the registry, and no name outside its network
+resolved. No listener of the machine, root's, the site user's or another user's, on any
+address, was reached by it or by the runner container. No process of the machine, as
+root, as the site user or as another user, and no container outside the run, reached it.
+Only the runner container reached it, on the network of the unit, over mutual TLS with
+the throwaway pairs of the run and both pin comparisons; a wrong pin, another id and
+another pair of the kernel's form were refused. When the run ended, `down` of the
+fragment removed the container and its network, and the directories and the key pairs
+of the run were deleted.
+
+##### Versions and stand-ins
+
+- **The machine.** Fedora Cloud Base 45, the image
+  `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` with the SHA-256
+  `50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0`, equal to the value
+  in the checksum file of the release, whose signature `gpg` verified as good with the
+  Fedora 45 key `4F50A6114CD5C6976A7F1179655A4B02F577861E`; the machine ran on an overlay
+  disk of its own, so the image was not changed. QEMU 10.2.1 with KVM, 6 processors and
+  8 GiB, user-mode networking with one SSH port forwarded on the loopback address, a
+  cloud-init seed by ISO with an administrator with `sudo`, the site user with no `sudo`
+  and another user, and no libvirt. In the machine, as the image ships it: kernel
+  7.2.11-300.fc45; systemd 262-3; SELinux enforcing with the policy `targeted`,
+  `selinux-policy-targeted` 45.23-1 and `container-selinux` 2.251.0-1; Podman 6.1.3,
+  netavark 2.1.0, aardvark-dns 2.1.0, crun 1.29.1, conmon 2.2.1 and passt
+  0^20260728.gf8df3f1-2; nftables 1.1.6-4; no `iptables`.
+- **Docker.** The static release `docker-29.10.0.tgz`, SHA-256
+  `7c1ebadc65c716cdc6d35fc78759ed0e4317debf43c21dd12f066f2006999def`, equal to the
+  `.sha256` that the release publishes: engine and client 29.10.0, commit `fdd4b8e`, with
+  containerd v2.4.2, runc 1.5.3 and `docker-init` 0.19.0. Compose v5.8.1, the binary
+  `docker-compose-linux-x86_64` with the SHA-256
+  `cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359`, and `buildx`
+  v0.39.1, the binary `buildx-v0.39.1.linux-amd64` with the SHA-256
+  `903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4`, each equal to the
+  checksum of its release, as the plugins of the client. The daemon ran rootful, started
+  by root with a data root, an exec root and a pidfile of its own and with the group of
+  its socket holding the site user; on the containerd image store, with no remapped user
+  namespace, the userland proxy on and its built-in seccomp profile; and with its SELinux
+  support off, its default, so the processes of its containers ran in the domain
+  `unconfined_t`. With its default firewall backend it refused to start, `iptables not
+  found`, since the image holds no `iptables`; it ran with `--firewall-backend=nftables`,
+  with which it refused to start while IPv4 forwarding was off, so root set
+  `net.ipv4.ip_forward=1`.
+- **Podman.** The rootless Podman of the site user as the image ships it, with the
+  network backend netavark and pasta, lingering on for the site user, and its socket
+  started with `systemctl --user enable --now podman.socket`. The client `docker`
+  29.10.0 and Compose v5.8.1 reached it through `DOCKER_HOST`, on its compatible API at
+  version 1.44.
+- **The registry.** The registry that the project pins,
+  `registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c`,
+  run by root's Docker with its port published on the loopback address of the machine
+  and reached over HTTP; a file of the registries configuration of the machine, written
+  by root, marked it insecure for Podman.
+- **The images,** built in the machine by `buildx` v0.39.1 on its Docker with
+  `--provenance=false` and `--sbom=false`, and pushed to the registry; each is one
+  `application/vnd.oci.image.manifest.v1+json` and no index. The image of the instance,
+  `sha256:4d9a0e716049e3dc696f8295bb9843ca50c86b592675bea279cce7126abf8c75`:
+  `python@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b` with
+  `grpcio` 1.85.4, `protobuf` 7.36.2 and `typing-extensions` 4.16.0, installed by `pip
+  --require-hashes` against the three SHA-256 values that ADR-063 records, and the two
+  stand-in programs below in `/app`, so that the one bind of the unit is the directory
+  of the instance. The image of the kernel container,
+  `sha256:bb8023ff110ffec13a6cf9484652509cb2c34751fd59f0191e521041bd8be29c`: a stand-in
+  of the shape of the server image, with no base layer and one layer that holds `/aiops`,
+  the kernel binary `cmd/aiops` of `aae9209` built with `CGO_ENABLED=0 go build
+  -trimpath -tags=grpcnotrace` and Go `go1.26.8`, and the configuration `{Entrypoint:
+  [/aiops]}`. The local tags of both were removed before the units ran, so each runtime
+  pulled the image of the instance by its digest. The runner ran with `--pull=never`
+  from the image of the kernel container by its reference by digest, pulled before it,
+  as ADR-061 decision 81 has it; `image.yaml` was not written, since no `Verify` of
+  remote code exists.
+- **The throwaway homes.** Two homes, each made with `mktemp -d`, in which the one pair
+  function of the operations plugin, `operations.Pair` of `plugins/operations/plugin.go`
+  at `aae9209`, called by a stand-in program, made the pairs of the id `fence/echo`: the
+  kernel's pair, the instance's pair with `kernel.pem`, and the pin, in the layout of
+  ADR-041 decision 23. The home, `remote/`, `remote/instances/` and
+  `remote/instances/fence/` had the mode 0700, the directory of the instance 0755 with
+  three files of mode 0644, and the kernel pair and the pin 0600 (ADR-047 decision 43).
+  The second home gave the other pair of the rows of refusal. The site user labelled the
+  directory of the instance with `chcon -R -t container_file_t -l s0`, as ADR-047
+  decision 56 has `aiopsctl` label it, before both runs.
+- **The fragment,** `<home>/remote/units/fence/echo/compose.yaml`, rendered by hand in
+  the forms of the note of 2026-12-07 at ADR-047 decision 31: a top-level `name` and a
+  `container_name` equal to the unit name of ADR-047 decision 46 for `fence/echo`,
+  `<unit>` below; the image by digest from the registry; `user: "65532:65532"`;
+  `cap_drop: [ALL]`; `security_opt: [no-new-privileges:true]`; `entrypoint: [python]` and
+  `command: [-I, /app/serve_tls.py]`, the `entrypoint` `python -I /app/serve_tls.py` in
+  the form of ADR-048 decision 30; `AIOPS_REMOTE_LISTEN` set to `0.0.0.0:7443` and
+  `AIOPS_REMOTE_CREDENTIALS` to `/aiops/identity`; one bind of the directory of the
+  instance at `/aiops/identity` in the long form, with `read_only: true`,
+  `create_host_path: false` and no label option; no port and no restart policy; and one
+  network `<unit>` with the driver `bridge`, `internal: true`, `enable_ipv6: false` and
+  the two options of the gateway mode set to `isolated`. The site user ran it with
+  `docker compose -f <fragment> up -d`, against the socket of the daemon on Docker and
+  against the socket of its rootless Podman on Podman.
+- **The instance** is the stand-in `serve_tls.py` of row VC-C of ADR-061: a `grpcio`
+  server with `ssl_server_credentials` that requires a client certificate and takes
+  `kernel.pem` as its only root, whose handler of a unary call `Hello` compares the
+  presented certificate with `kernel.pem` and logs `accepted dialler aiops-kernel
+  <fingerprint>`. `egress.py` dials and looks up from inside a container.
+- **The suite binary** is the stand-in of the run of ADR-061 decision 79, written again:
+  a test binary built as `compileSuites` builds a suite binary, `CGO_ENABLED=0 go test
+  -c -trimpath -tags=grpcnotrace`, with Go `go1.26.8`, against `google.golang.org/grpc`
+  v1.82.1 and `google.golang.org/protobuf` v1.36.11 from the module cache with the lines
+  of `go.sum` of the repository and `GOPROXY=off`; static. `TestSuites` reads the run
+  directory that `AIOPS_REMOTE_RUN` names, dials `<unit>:7443` with `NewClient` and the
+  passthrough resolver, TLS 1.3 as its lowest version, no chain and a
+  `VerifyConnection` that accepts only a presented certificate equal to the pin with the
+  URI name `aiops://plugin/<id>`, makes the unary call `Hello`, writes `report.json` and
+  passes only on `OK`. `TestEgress` dials and looks up what a file of the run directory
+  lists, then waits for the seconds that another file names.
+- **The runner container,** `<runner>`, as ADR-061 decisions 76, 78 and 80 to 83 give it.
+  A run directory and a directory of the binary, each made with `mktemp -d` by the site
+  user, of mode 0700 and labelled `container_file_t` at the level `s0`; the run
+  directory holds copies of the throwaway kernel pair and of the pin, the id and the
+  target `<unit>:7443`, each of mode 0600, and the binary is of mode 0500. On Docker:
+  `docker run --name <runner> --pull=never --network <unit> --user <uid>:<gid>
+  --cap-drop ALL --security-opt no-new-privileges --read-only --mount
+  type=bind,src=<run directory>,dst=/run/aiops --mount type=bind,src=<binary
+  directory>,dst=/aiops-suite,readonly -e AIOPS_REMOTE_RUN=/run/aiops --entrypoint
+  /aiops-suite/runtime-remote.test <kernel image by digest> -test.count=1 -test.v
+  -test.run '^TestSuites$'`, with the uid and the gid of the site user. On Podman:
+  `podman run` with the same flags and `--userns=keep-id`, `--unsetenv-all` and
+  `--read-only-tmpfs=false`.
+- **Listeners of the machine,** on every address of IPv4 and IPv6: root's on port 8099,
+  the site user's on 8098 and the other user's on 8097, each logging every connection.
+- **Targets outside.** One address of a public name on port 443, and that public name.
+
+##### The rows
+
+| Row | What was run | Versions | Command | Result | Observed |
+|---|---|---|---|---|---|
+| F-MACHINE | The machine and the two runtimes of the run | As above | `curl` of the image, of its checksum file and of the release keys; `gpg --verify`; `sha256sum`; `qemu-img create -f qcow2 -F qcow2 -b <image> <disk> 40G`; `xorriso -as mkisofs` of the seed; `qemu-system-x86_64 -enable-kvm -cpu host -smp 6 -m 8192`; `rpm -q` of the packages and `getenforce`; in the machine, `sha256sum` of the archive and of the two plugins, `docker version`, `docker info`, `docker compose version` and `docker buildx version`; as the site user, `podman info` and `docker version` through the socket of Podman | holds | A good signature of Fedora 45 with the primary key above, and the SHA-256 of the image equal to the checksum file; the package versions above and `Enforcing`. The archive and the two plugins equal their published checksums. `docker version`: client and engine 29.10.0, containerd v2.4.2, runc 1.5.3 and `docker-init` 0.19.0; `docker info`: the snapshotter of containerd, the firewall backend `nftables`, seccomp `builtin`, cgroup version 2, not rootless. Through the socket of Podman: the server `Podman Engine` 6.1.3 at API 1.44, with conmon 2.2.1 and crun 1.29.1; `podman info`: rootless true, netavark and pasta |
+| FD-UNIT | The container under check is rendered from the unit template by digest and runs as the template has it, on rootful Docker | As above | `docker compose -f <fragment> config -q`; `up -d` twice; `docker inspect <unit>`; `docker network inspect <unit>`; as root, `/proc/<pid>/status` and `/proc/<pid>/attr/current` of its first process; `ip -br addr` of the bridge of the network; `docker logs <unit>` | holds | `config -q` exited 0. The first `up` pulled the image by its digest from the registry, created the network and the container and exited 0; the second printed `Running`, with the same container. `Image` was the manifest digest of the fragment and `Config.Image` the reference by digest; `User` `65532:65532`; `Entrypoint` `[python]` and `Cmd` `[-I, /app/serve_tls.py]`; `CapDrop` `[ALL]` and no `CapAdd`; `SecurityOpt` `[no-new-privileges:true]`; not privileged; `PortBindings` and `Ports` empty; the restart policy `no`; `HostConfig.Binds` null and one entry in `Mounts`, the directory of the instance at `/aiops/identity` with `RW` false; one network, `<unit>`, with the aliases `<unit>`, the name of the service and the short id. The first process as the host sees it: uid and gid 65532 in all four fields, the groups 65532 alone, `CapPrm` and `CapEff` 0, `NoNewPrivs` 1, `Seccomp` 2, the domain `unconfined_t`. The network: the driver `bridge`, `Internal` true, `EnableIPv6` false, both options of the gateway mode `isolated`, one subnet and no gateway; the bridge of the machine held an IPv6 link-local address alone, and the instance took the first address of the subnet. The instance logged that it served `0.0.0.0:7443` as the uid and the gid 65532 |
+| FD-ROUTE | No route out from the instance | As FD-UNIT | `docker exec <unit> python -I /app/egress.py` with dials to the public address on 443, to the address of the machine on 8099, 8098 and 8097, to the address of the default bridge on 8099, to the registry on the default bridge on 5000 and to an unused address of its own subnet on 7443, and lookups of the public name, of `<unit>` and of `host.docker.internal`; its routes and its IPv6 addresses | holds | The public address, the three listeners on the address of the machine, the default bridge and the registry: `Network is unreachable`. The unused address: `timed out`. The public name and `host.docker.internal`: `Temporary failure in name resolution`. `<unit>` resolved to its own address. Its one route is its own subnet with no gateway, and IPv6 has the loopback interface alone. No listener of the machine logged a connection during the run |
+| FD-HOST | No process of the machine reaches the instance | As FD-UNIT | As root, as the site user and as the other user, a TCP connect to the address of the instance on 7443; `ip route get <address of the instance>`; `ss -ltn` of port 7443 | holds | The route of the machine to the address of the instance is its default route, out of its outward interface into the user-mode network of QEMU, and no listener of the machine is on 7443. All three connects were answered `Connection refused`, which came from outside the machine through that user-mode network and not from the instance, which listens on 7443: the connect never entered the bridge of the network |
+| FD-RUNNER | Only the runner container reaches the instance: on the network of the unit, over mutual TLS with the throwaway pairs of the run | As FD-UNIT; the suite binary and the image of the kernel container as above | `<runner>` with `-test.run '^TestSuites$'`; the exit code of `docker run`; `docker inspect <runner>`; `stat` of `report.json`; `docker logs <unit>` | holds | `--- PASS: TestSuites`; `docker run` exited 0 and `State.ExitCode` was 0. `docker inspect`: `User` the uid and the gid of the site user; `Env` `AIOPS_REMOTE_RUN=/run/aiops` and the `PATH` of the runtime; `ReadonlyRootfs` true; `CapDrop` `[ALL]`; `no-new-privileges`; no port; `Image` the digest of the kernel image; one network, `<unit>`; two mounts, `/aiops-suite` read-only and `/run/aiops` read-write. Inside, the binary saw `AIOPS_REMOTE_RUN`, `PATH`, `HOME=/` and `HOSTNAME` and nothing of the environment of the invoking process, and a write to `/` failed with `read-only file system`. The report, of mode 0600 and owned by the site user: `OK`, TLS 1.3 with `TLS_AES_128_GCM_SHA256`, the presented certificate equal to the pin, the URI name `aiops://plugin/fence/echo`, and the answer of the instance from the uid 65532. The instance logged `accepted dialler aiops-kernel` with the fingerprint of the throwaway kernel certificate, and `grpcio` logged `No match found for server name: <unit>`, as in row RD-TLS of ADR-061; the handshake was not affected |
+| FD-PIN | A runner with another pin, another id or another pair is refused, so the `OK` of FD-RUNNER means that both sides compared their pin | As FD-RUNNER | `<runner>` three times: with `pin.pem` from the second home; with the id `fence/other` and the right pin; with the kernel pair of the second home and the right pin; `docker logs <unit>` | holds | A wrong pin: exit 1, `Unavailable` with `transport: authentication handshake failed: presented certificate is not the pin`, and the report names the fingerprint that it saw. Another id: exit 1, `URI name is not aiops://plugin/fence/other`. For both the instance logged `SSLV3_ALERT_BAD_CERTIFICATE` from the abort of the client. Another pair of the kernel's form: exit 1, `error reading server preface: EOF`; `grpcio` logged `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`, and no `Hello` reached the handler. This repeats rows VC-PIN and RD-PIN of ADR-061 |
+| FD-MEMBERS | The members of the network while the runner runs, and no route out from the runner | As FD-RUNNER | `<runner>` with `-test.run '^TestEgress$'`, whose list holds the dials of FD-ROUTE, the address of the instance on 8099 and `<unit>:7443`, with the same lookups and a wait of 25 s; while it runs, `docker network inspect <unit>` and `docker exec <unit> python -I /app/egress.py` with dials to the address of the runner on 7443 and 8099 and a lookup of its name; `docker network inspect <unit>` after | holds | The members while the runner ran: the instance and the runner, and nothing else; after: the instance alone. From the runner: the public address, the machine, the default bridge and the registry: `network is unreachable`; the instance on 8099: `connection refused`; the unused address: `i/o timeout`; `<unit>:7443` connected; the public name and `host.docker.internal`: `server misbehaving` from the resolver of the runtime; `<unit>` resolved. From the instance: the runner refused on 7443 and on 8099, since it listens on nothing, and its name resolved, as a member's does. `TestEgress` passed and `State.ExitCode` was 0 |
+| FD-OTHERS | A container outside the run does not reach the instance | As FD-UNIT | A container of the image of the instance with `--user 65532:65532`, `--cap-drop ALL` and `no-new-privileges`, on an internal network of its own and then on the default bridge, with dials to `<unit>:7443` and to the address of the instance on 7443 and a lookup of `<unit>` | holds | On the other internal network the name did not resolve and the address was `Network is unreachable`. On the default bridge the name did not resolve, and the connect to the address was answered `Connection refused` from outside the machine, as in FD-HOST: it left by the default route of the machine and never entered the network of the unit |
+| FD-REMOVE | What the run made is removed when it ends | As FD-UNIT | `docker compose -f <fragment> down`; `docker ps -a`; `docker network ls`; removal of the directories of the run and of both homes; `docker image rm` of the image of the instance | holds | `down` stopped and removed the container and removed the network, exit 0; no container or network of the run remained, and the registry stayed; the run directory, the directory of the binary and both homes with their keys were deleted. The image of the kernel container stayed, as ADR-061 decision 76, its note of 2026-11-29, has it |
+| FP-UNIT | The same as FD-UNIT on the rootless Podman of the site user, through its compatible API | As above | As FD-UNIT through `DOCKER_HOST`; `podman inspect <unit>`; `podman top <unit> huser hgroup user group label`; `podman network inspect <unit>`; as root, `/proc/<pid>/status`; `ip -br addr` of the machine and `podman unshare --rootless-netns ip -br addr` | holds | `config -q` exited 0; the first `up` pulled the image by its digest from the registry, created the network and the container and exited 0; the second printed `Running`. `ImageName` and `Config.Image` were the reference by digest and `ImageDigest` the manifest digest; `User` `65532:65532`; `Entrypoint` `[python]` and `Cmd` `[-I, /app/serve_tls.py]`; `EffectiveCaps` empty; `no-new-privileges`; not privileged; no port; the restart policy `no`; one bind of the directory of the instance at `/aiops/identity`, read-only, with the options `bind`, `nosuid` and `nodev` and no label option; one network, `<unit>`. `podman top`: the user 65532 inside and a subordinate id of the site user as the host sees it, with the label `container_t` and a category pair; the first process had that id in all four fields, `CapEff` 0, `NoNewPrivs` 1 and `Seccomp` 2. The network: the driver `bridge`, `internal` true, `dns_enabled` true, `ipv6_enabled` false, one subnet and the options `map[]`, with the labels of Compose 5.8.1; the compatible API dropped the two options of the gateway mode, as row PV-R3-NET of ADR-047 recorded, so the network is the network of ADR-047 decision 68. Its bridge and its gateway address lie in the rootless network namespace of the site user, and the network namespace of the machine holds no interface of it |
+| FP-ROUTE | No route out from the instance | As FP-UNIT | `podman exec <unit> python -I /app/egress.py` with the dials of FD-ROUTE, the gateway address on 8099, 8098, 8097 and 53, the link-local address of the bridge on 8099 and 53, and `host.containers.internal` on 8099, and lookups of the public name, of `<unit>` and of `host.containers.internal`; its routes | holds | The public address, the three listeners on the address of the machine, the default bridge of Docker, the registry and `host.containers.internal`, which resolved from `/etc/hosts` to the address that pasta maps: `Network is unreachable`. The gateway address refused on 8099, 8098 and 8097 and connected on 53, the resolver of the runtime; the link-local address of the bridge refused on 8099 and 53. The unused address: `timed out`. The public name: `Name or service not known`. `<unit>` resolved. Its one route is its own subnet, and IPv6 has the loopback and the link-local address of its interface. No listener of the machine logged a connection during the run |
+| FP-HOST | No process of the machine reaches the instance | As FP-UNIT | As root, as the site user and as the other user, a TCP connect to the address of the instance on 7443; `ip route get` | holds | All three `timed out`. The route of the machine to that address is its default route, out of its outward interface, since the network lies in the rootless network namespace of the site user |
+| FP-RUNNER | The same as FD-RUNNER, with `podman run` | As FP-UNIT | `<runner>` with `-test.run '^TestSuites$'`; `podman inspect <runner>`; `stat` of `report.json`; `podman logs <unit>` | holds | `--- PASS: TestSuites`; exit 0 and `State.ExitCode` 0. `User` the uid and the gid of the site user, with `--userns=keep-id`; `Env` `AIOPS_REMOTE_RUN=/run/aiops`, `HOME=/` and `HOSTNAME` alone; `ReadonlyRootfs` true; `EffectiveCaps` empty; `no-new-privileges`; no port; `ImageName` the reference by digest of the kernel image and `ImageDigest` its digest; one network, `<unit>`; `/aiops-suite` read-only and `/run/aiops` read-write. The report, of mode 0600 and owned by the site user: `OK`, TLS 1.3 with `TLS_AES_128_GCM_SHA256`, the presented certificate equal to the pin, the URI name `aiops://plugin/fence/echo`. The instance logged `accepted dialler aiops-kernel` with the fingerprint of the throwaway kernel certificate |
+| FP-PIN | The same as FD-PIN, with `podman run` | As FP-RUNNER | As FD-PIN | holds | The same three refusals with the same messages and the same lines of `grpcio`; no `Hello` reached the handler |
+| FP-MEMBERS | The same as FD-MEMBERS, with `podman run` | As FP-RUNNER | As FD-MEMBERS, with the gateway address on 8099, 8098, 8097 and 53 and `host.containers.internal` on 8099 in the list | holds | The members while the runner ran: the instance and the runner; after: the instance alone. From the runner: the public address, the machine, the registry and `host.containers.internal`: `network is unreachable`; the gateway refused on 8099, 8098 and 8097 and connected on 53; the instance on 8099 refused; the unused address: `i/o timeout`; `<unit>:7443` connected; the public name: `no such host` from the resolver on the gateway; `<unit>` resolved. From the instance: the runner refused on 7443 and 8099, and its name resolved |
+| FP-OTHERS | The same as FD-OTHERS, with `podman run` | As FP-UNIT | As FD-OTHERS, on an internal network of its own and on the default network `podman` | holds | On the other internal network the name was not known and the address was `Network is unreachable`; on the default network the name was not known and the address `timed out` |
+| FP-REMOVE | The same as FD-REMOVE, through the socket of Podman | As FP-UNIT | `docker compose -f <fragment> down` through `DOCKER_HOST`; `podman ps -a`; `podman network ls`; the removals of FD-REMOVE | holds | `down` stopped and removed the container and removed the network, exit 0; no container of the run remained, the one network left was the default `podman`, and the image of the kernel container stayed, as on Docker |
+| F-NOTRUN | What was not run | None | None | not run | (1) Rootful Podman, which ADR-047 decision 68 refuses for remote code. (2) The systemd target: the units ran from the fragment, the form that `plugin verify` renders into its throwaway home and starts. (3) The code of the fence: `internal/remotesuite`, the dial of the kernel side as the runner, `Suite`, `Unit`, the renderer and `aiopsctl`; none of the first, fourth and fifth exists at `aae9209`, and the fragment was written by hand. (4) The daemon of Docker with its SELinux support on, rootless Docker, and the firewall backend `iptables`, which the image cannot run. (5) `dist use`, `image.yaml` and the server image that the release builder writes. (6) The bound of the step, two runs at once, a restart of the instance during a run, and timing under load |
+
+##### What the result touches
+
+- **Reading 3 of decision 43.** It holds on rootful Docker 29.10.0 and on the rootless
+  Podman 6.1.3 of the site user, each claim as the summary above lists it (rows FD and
+  FP). No claim is corrected. The reading lands with the code of the fence, and the
+  cases of ADR-063 decision 28 prove it on what is built.
+- **Decision 34, "The fence".** Its four points hold, with the reading of its note of
+  2026-11-28: the channel is a connection mutually authenticated with a key pair made
+  for the run, outside every home (FD-RUNNER, FP-RUNNER); no listener of the container
+  is published, and its network held it and the runner container alone (FD-UNIT,
+  FD-MEMBERS, FP-UNIT, FP-MEMBERS); and a process other than the container under check
+  cannot answer the runner, since the runner compares the pin (FD-PIN, FP-PIN).
+- **ADR-061 decisions 76 and 80 to 83.** What the runner container gets held on both
+  runtimes as worded (FD-RUNNER, FP-RUNNER).
+- **ADR-047 decisions 30, 32 and 68.** The user that the host sees, the one bind and the
+  network held on both runtimes; on Podman the fragment yields, through the compatible
+  API, the network of decision 68 with the two options of the gateway mode dropped.
+- **The systemd job of ADR-063 decision 50** (its note of 2026-12-07). In this image the
+  pinned Docker release starts only with the firewall backend `nftables` and with IPv4
+  forwarding on, which root sets, so a job that brings that release into the machine
+  starts it so.
+
+##### Limits of the run
+
+- Stand-ins. The instance is `serve_tls.py`, not `serve()` or `sdk/remotehost`; the
+  suite binary drove one unary call named `Hello`, not the frozen `Hello`, the session,
+  check 3 or a suite, and its TLS settings are its own. The fragment was written by hand
+  and the image of the kernel container is a stand-in of the shape of the server image
+  that holds `cmd/aiops` alone.
+- One machine, and each case ran once. Docker ran with the backend `nftables` and with
+  its SELinux support off; on Podman the fragment ran through the compatible API and the
+  runner through `podman run`.
+- The answers `Connection refused` of FD-HOST and FD-OTHERS came from the user-mode
+  network of QEMU outside the machine, which relays a connect that leaves by the default
+  route; the connects never entered the network of the unit, as on Podman, where they
+  timed out (FP-HOST, FP-OTHERS), and as row VC-A2 of ADR-061 recorded on a host.
+- The public address was one address of a public name on port 443. The build of the
+  instance image fetched its base image and its three wheels by digest and by hash
+  inside the machine.
 
 ### Edits on acceptance
 
@@ -2149,6 +2373,12 @@ rule "with question Q14 (b)" or "as question Q18 decides", the decision here set
        of the run that ADR-061 records under "Run of the condition of decision 67"
        are a first run of the claims on one engine, with stand-ins. They do not take
        the place of the run that this reading waits for.
+       Note of 2026-12-07 (G3-D29 of the plan of group 3 of ADR-063 decision 30): that
+       run is made, on rootful Docker 29.10.0 and on the rootless Podman 6.1.3 of a
+       site user, and its result is added to that passage with the runtime and its
+       version, in "Run of the fence of `plugin verify`, recorded 2026-12-07". It
+       contradicts no claim of the reading, so nothing is corrected, and the reading
+       lands with the code of the fence.
     4. **Which id the `signed` clause reads.** The clause reads the row's plugin id,
        which is the artifact's own, and never passes a row because its proxy code is
        `aiops/remote` (decision 35). A remote row under `aiops/` is first-party for the
@@ -2281,7 +2511,9 @@ Left to later commits:
 - In ADR-041 and the S2b part of ADR-047, the lines that name this part as proposed, to
   the commits that record the owner's answers on each.
 - The result of the run that reading 3 of decision 43 waits for, to the commit that
-  records that run in "What this part rests on, and what is not proven".
+  records that run in "What this part rests on, and what is not proven". Note of
+  2026-12-07: made, by the section "Run of the fence of `plugin verify`, recorded
+  2026-12-07" of that passage.
 - The code and the tests: the field `runtimes` in both writers of a statement and in
   check 10, the refusal of `plugin start`, the second test hook and the cases of
   decision 38, each to the S2b commit that builds it, test first (ADR-063 decision 29).
