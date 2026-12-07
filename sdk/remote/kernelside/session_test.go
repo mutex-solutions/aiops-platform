@@ -17,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 var ok0 = &remotev0.Status{} // OK
@@ -70,6 +71,9 @@ func TestSession(t *testing.T) {
 		r := slices.Clone(id.Replica)
 		r[15] ^= replica
 		return &remotev0.ActivationId{Replica: r, Epoch: epoch}
+	}
+	marks := expectfail.Set{
+		"the Bye of a step whose bound has passed": "the Bye of a step whose bound has passed is cut at once, and reaches the plugin only where its send wins",
 	}
 	for _, tc := range []struct {
 		name string
@@ -289,6 +293,72 @@ func TestSession(t *testing.T) {
 					err := c.Activate(heldUntil{timeout(t, 5*time.Second), c.Done()}, "g1", []byte(`{}`))
 					if want := st.GetMessage(); want == "" && err != nil || want != "" && (!isStatus(err, codes.FailedPrecondition, "") || !strings.HasSuffix(err.Error(), ": "+want)) {
 						t.Fatalf("round %d: an Activated with %q, then the end of the stream: %v, want the Activated read", i+1, want, err)
+					}
+				}
+			}
+		}},
+		// A step whose bound has passed ends the session with its Bye, which the plugin gets
+		// within Timings.Pong of that bound: no Identify within the handshake bound, no
+		// Activated within the load deadline and no Deactivated within the bound of
+		// Deactivate (decisions 10, 16 and 17; reading 1 of the addition of 2026-12-01 under
+		// decision 35). The plugin reads the frames of the kernel only once the step has
+		// returned, so a Bye cut at the bound never reaches it in any of sixteen rounds.
+		{"the Bye of a step whose bound has passed", func(t testing.TB) {
+			shake := func(c *Conn) error { return c.Handshake(timeout(t, 5*time.Second), row(nil)) }
+			for _, step := range []struct {
+				what string
+				tm   Timings
+				// until reads the frames of the kernel up to the request that gets no answer.
+				until func(s session) error
+				run   func(c *Conn) error
+				bye   codes.Code
+			}{
+				{"no Identify within the handshake bound", Timings{Handshake: 100 * time.Millisecond},
+					func(s session) error { _, err := s.Recv(); return err },
+					func(c *Conn) error { return c.Handshake(context.Background(), row(nil)) }, codes.DeadlineExceeded},
+				{"no Activated within the load deadline", Timings{},
+					script(identify(), func(s session, _ *remotev0.Open) error { _, err := s.Recv(); return err }),
+					func(c *Conn) error {
+						if err := shake(c); err != nil {
+							return err
+						}
+						return c.Activate(timeout(t, 100*time.Millisecond), "g1", []byte(`{}`))
+					}, codes.DeadlineExceeded},
+				{"no Deactivated within its bound", Timings{Deactivate: 100 * time.Millisecond},
+					script(identify(), func(s session, _ *remotev0.Open) error {
+						if _, err := activate(s, ok0); err != nil {
+							return err
+						}
+						_, err := s.Recv()
+						return err
+					}),
+					func(c *Conn) error {
+						if err := shake(c); err != nil {
+							return err
+						}
+						if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+							return err
+						}
+						return c.Deactivate(timeout(t, 5*time.Second))
+					}, codes.OK},
+			} {
+				for i := range 16 {
+					var reached atomic.Bool // the plugin read the request
+					returned, frames := make(chan struct{}), make(chan *remotev0.KernelFrame, 8)
+					c := over(t, &plugin{session: func(s session) error {
+						if err := step.until(s); err != nil {
+							close(frames)
+							return err
+						}
+						reached.Store(true)
+						<-returned
+						return drain(s, frames)
+					}}, step.tm)
+					err := step.run(c)
+					close(returned)
+					got := all(frames)
+					if reached.Load() && (!errors.Is(err, context.DeadlineExceeded) || len(got) != 1 || got[0].GetBye() == nil || got[0].GetBye().GetStatus().GetCode() != uint32(step.bye)) {
+						t.Fatalf("%s, round %d: %v, then the frames %v; want the bound passed and its Bye with %v", step.what, i+1, err, got, step.bye)
 					}
 				}
 			}
@@ -999,6 +1069,6 @@ func TestSession(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
+		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
 	}
 }
