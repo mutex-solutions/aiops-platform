@@ -58,12 +58,12 @@ type world struct {
 // an absolute path) and the live layer last, and waits for it to say it is ready.
 func boot(t *testing.T, patches ...string) *world {
 	t.Helper()
-	return bootInstalled(t, nil, patches...)
+	return bootInstalled(t, harness.Options{}, patches...)
 }
 
-// bootInstalled is boot on a home into which install has written more before the
-// process starts (harness.Options.Install).
-func bootInstalled(t *testing.T, install func(home string) error, patches ...string) *world {
+// bootInstalled is boot with the options opts, as on a home into which opts.Install has
+// written more before the process starts.
+func bootInstalled(t *testing.T, opts harness.Options, patches ...string) *world {
 	t.Helper()
 	bin := harness.Binary(t)
 	dir := t.TempDir()
@@ -71,7 +71,7 @@ func bootInstalled(t *testing.T, install func(home string) error, patches ...str
 	if err := os.WriteFile(w.live, []byte(liveBase), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := harness.Options{Context: t.Context(), Install: install}
+	opts.Context = t.Context()
 	for _, f := range patches {
 		if !filepath.IsAbs(f) {
 			f = harness.PatchFile(f)
@@ -418,7 +418,7 @@ func TestDisablingARevokedRowUnmountsIt(t *testing.T) {
 		}
 		return err
 	}
-	w := bootInstalled(t, install, "unsigned-row.optional.yml")
+	w := bootInstalled(t, harness.Options{Install: install}, "unsigned-row.optional.yml")
 	if s, ok := w.p.Until(budget, func(s harness.Snapshot) bool { return s.RowState(row) == "ACTIVE" }); !ok {
 		t.Fatalf("the signed row is not ACTIVE at boot: %+v", s.State.Rows)
 	}

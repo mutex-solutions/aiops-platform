@@ -17,9 +17,9 @@ import (
 // definitions that own the hooks of its plugins, with the stages of each hook in chain
 // order (ADR-060 decision 7). A key they do not declare is bound where dist.yaml lists
 // who may hold it.
-const s1Served = `{approval: [{version: "0.1", suite: 1, classes: {approval: {provider: bound, consumer: open}},
+const s1Served = `{approval: [{version: "0.1", suite: 1, remote: "no", classes: {approval: {provider: bound, consumer: open}},
     hooks: {approval/gates: {stages: [early, policy], access: sealed, remote: "no"}}}],
-  tool: [{version: "0.1", suite: 1, classes: {tools: {provider: open, consumer: open}},
+  tool: [{version: "0.1", suite: 1, remote: "no", classes: {tools: {provider: open, consumer: open}},
     hooks: {tool/call: {stages: [default], access: open, remote: "no"}}}]}`
 
 // s1Signed assembles the signed distribution manifest of the fixture, which go test

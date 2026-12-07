@@ -384,9 +384,10 @@ func checkTestCtor(root string) error {
 }
 
 // seams are the seams of ADR-044 decision 32, each the directory of a package that takes
-// its connection from its caller and the exported function that does. The proxy package
-// adds its function with its first code, in group 2 of ADR-063 decision 30.
-var seams = []struct{ dir, name string }{{"sdk/remote/kernelside", "Over"}}
+// its connection from its caller and the exported function that does: Over of the kernel
+// side and Over of the proxy plugin (its note of 2026-12-05; the owner answers of
+// 2026-12-05 on group 2, answer G2-Q4, under ADR-041 decision 35).
+var seams = []struct{ dir, name string }{{"sdk/remote/kernelside", "Over"}, {"plugins/remote", "Over"}}
 
 // checkSeams fails when a .go file, tests included, references a seam outside the
 // directory of the seam's package and internal/remotesuite (ADR-044 decisions 32 and 37).

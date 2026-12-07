@@ -13,10 +13,11 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// The launcher, the provider of the six launch keys, passes the launch definition's
-// suite, as its fake does (T2, 07-c4-plugin-sdk.md §8.2). Each case boots the toy
-// distribution with the suite's consumer in the module table and among the consumers
-// of profileContext and appExit; the release is the stop of the process.
+// The launcher, the provider of the launch keys, passes the launch definition's suite,
+// as its fake does (T2, 07-c4-plugin-sdk.md §8.2). Each case boots the toy distribution
+// with the suite's consumer in the module table and among the consumers of
+// profileContext, appExit, remoteHandshake and sidecarsRecheck, and with the key
+// sidecars in the key table; the release is the stop of the process.
 func TestLaunchConformance(t *testing.T) {
 	envOfSwitch := map[string]string{launch.AgentsPaused: EnvAgentsPaused, launch.TelemetryDisabled: EnvTelemetryDisabled}
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
@@ -24,7 +25,10 @@ func TestLaunchConformance(t *testing.T) {
 		f.dist.Consumers = []Binding{
 			{Key: launch.ProfileContextKey.Name(), Plugins: []string{LoaderID, s.Consumer.ID}},
 			{Key: launch.AppExitKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.RemoteHandshakeKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.SidecarsRecheckKey.Name(), Plugins: []string{s.Consumer.ID}},
 		}
+		f.reg.Keys[s.Sidecars.Name()] = s.Sidecars
 		f.files["profiles/"+s.Profile+"/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
 		f.opt.Profile, f.opt.Role, f.opt.Args, f.opt.Flags = s.Profile, s.Role, s.Args, s.Flags
 		env := map[string]string{}

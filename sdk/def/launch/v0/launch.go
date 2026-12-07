@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -16,10 +17,12 @@ import (
 // or the candidate disables, removes or mounts config-refs again (ADR-059 decision 16).
 var ErrRefsUnchecked = errors.New("launch: the references of the candidate cannot be checked")
 
-// The six launch keys. Each is provider-bound, so only the module-table entry
-// that the distribution manifest lists, the launcher, may provide it
-// (03-c3-kernel.md:63; 07-c4-plugin-sdk.md:555, :1359). The names and the major
-// are fixed by 03-c3-kernel.md:63.
+// The launch keys: the six of 03-c3-kernel.md:63 and, from 0.3, the two consumer-bound
+// keys of S2b. Each is provider-bound, so only the module-table entry that the
+// distribution manifest lists, the launcher, may provide it (03-c3-kernel.md:63;
+// 07-c4-plugin-sdk.md:555, :1359). The names and the major of the six are fixed by
+// 03-c3-kernel.md:63; each of the two is named with the minor that adds it (ADR-063
+// decision 57; ADR-041 decision 49).
 var (
 	// ProfileContextKey: class PC, provider-bound and consumer-bound
 	// (03-c3-kernel.md:63; 07-c4-plugin-sdk.md:557): Commit sets what the tree runs,
@@ -37,6 +40,17 @@ var (
 	// AppExitKey: class PC, provider-bound and consumer-bound
 	// (03-c3-kernel.md:63; 07-c4-plugin-sdk.md:557).
 	AppExitKey = kernel.NewKey[AppExit]("appExit", 0, kernel.ProviderBound(), kernel.ConsumerBound())
+	// RemoteHandshakeKey: provider-bound and consumer-bound (added at 0.3). It carries the
+	// handshake entry of the gate and nothing else, the check of the plugin id read as part
+	// of it, and the release manifest lists aiops/remote as its one consumer (ADR-063
+	// decision 57, its note of 2026-12-05).
+	RemoteHandshakeKey = kernel.NewKey[RemoteHandshake]("remoteHandshake", 0, kernel.ProviderBound(), kernel.ConsumerBound())
+	// SidecarsRecheckKey: provider-bound and consumer-bound (added at 0.3). It carries the
+	// call by which a provider of sidecars asks the kernel to run the availability check
+	// of sidecars again and, from 0.4, the one by which it says which instances it holds
+	// after a report, and the release manifest lists aiops/sidecars-static as its one
+	// consumer (ADR-041 decisions 18 and 49, their notes of 2026-12-05 and 2026-12-06).
+	SidecarsRecheckKey = kernel.NewKey[SidecarsRecheck]("sidecarsRecheck", 0, kernel.ProviderBound(), kernel.ConsumerBound())
 )
 
 // Digest is the digest over a composed tree (08-profiles-roadmap-adrs.md:184),
@@ -348,6 +362,50 @@ type ExitRequest struct {
 	Reason ExitReason
 	Detail string // free text for the log, for example the key or fiber
 	Code   int
+}
+
+// RemoteHandshake is the remoteHandshake service (added at 0.3): the handshake entry of
+// the gate, which the proxy plugin reaches through it, since a plugin imports no boot
+// (ADR-063 decisions 16 and 57; ADR-041 decision 35, the addition of 2026-12-05 on group
+// 2). boot provides it from its own code, in a server and in the check binary.
+type RemoteHandshake interface {
+	// Entry returns the handshake entry of the remote row whose plugin.yaml install kept,
+	// kept: the bytes that the factory of the module table was given. A kept file that the
+	// manifest reader does not read makes no entry.
+	Entry(kept []byte) (HandshakeEntry, error)
+}
+
+// HandshakeEntry is the handshake entry on one remote row: every clause of checks 3 and
+// 9 on what a connection to its instance brings, and the check of Identify.plugin on the
+// grammar of the manifest reader (ADR-063 decision 57, its note of 2026-12-05). A denial
+// has a method GateCheck() int that names check 3 or check 9, and its text holds nothing
+// that the peer sent but numbers (ADR-061 decisions 52 and 61).
+type HandshakeEntry interface {
+	// ValidID checks Identify.plugin on the grammar of the manifest reader.
+	ValidID(id string) error
+	// Verdict judges the majors of the two Hello messages and Identify: its manifest
+	// digest and its definition versions, each name@major.minor.
+	Verdict(kernelMajors, pluginMajors []uint32, digest string, definitions []string) error
+	// Register judges a Register of definition: a contribution when hook is empty, and
+	// else a listener on hook at stage.
+	Register(definition, hook, stage string) error
+	// Callback judges a Callback of definition.
+	Callback(definition string) error
+}
+
+// SidecarsRecheck is the sidecarsRecheck service (added at 0.3; ADR-041 decision 49).
+type SidecarsRecheck interface {
+	// Recheck notifies the key sidecars alone: the kernel runs the availability check of
+	// each consumer of sidecars again. It returns an error that matches
+	// kernel.ErrInactive once the launcher is released.
+	Recheck() error
+	// Reported says which instances the provider holds as not ready after a report, each
+	// with the time of that report on the provider's clock, whole at each call: an
+	// instance that has left the map is held no longer. The launcher names each, with that
+	// time, among what a row whose plugin is that instance waits for, as a remote row's
+	// is (added at 0.4; ADR-041 decision 18, "The report", its note of 2026-12-06). It
+	// returns an error that matches kernel.ErrInactive once the launcher is released.
+	Reported(held map[string]time.Time) error
 }
 
 // AppExit is the appExit service: request a process exit, with the code of a command

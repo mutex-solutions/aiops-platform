@@ -70,7 +70,8 @@ func TestGateAtDistBuild(t *testing.T) {
 	if err != nil && strings.Contains(err.Error(), "toy-provider by") {
 		t.Errorf("toy-provider is denied: %v", err)
 	}
-	for _, want := range []string{"gate: check 3 Remote protocol: not evaluated until S2b\n",
+	for _, want := range []string{"gate: check 3 Remote protocol: not evaluated at dist build: a build list holds no remote code\n",
+		"gate: check 9 Remote scope: not evaluated at dist build: a build list holds no remote code\n",
 		"gate: check 4 Stability: not evaluated at dist build: no profile is composed\n",
 		"gate: check 5 Trust: not evaluated at dist build: the manifest it would read is the build's output",
 		"gate: check 7 Key and hook classes: not evaluated at dist build: signed: no signer is recorded",

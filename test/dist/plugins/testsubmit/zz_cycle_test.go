@@ -16,6 +16,7 @@ import (
 func TestCycle(t *testing.T) {
 	clockFake, clockPlugin := clockfake.New()
 	launchFake, launchPlugin := launchfake.New()
+	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	reloadFake, reloadPlugin := reloadfake.New()
 	cycle.Run(t, zzplugin.New(), map[string]any{"dir": "testdata/run"}, nil,
 		cycle.Fake{Plugin: clockPlugin, Inventory: clockFake.Inventory},

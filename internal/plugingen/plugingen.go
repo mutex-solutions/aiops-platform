@@ -108,7 +108,8 @@ func Generate(dir string) (Result, error) {
 	for _, k := range g.Registers {
 		registers = append(registers, k.Key)
 	}
-	if r.Files[CycleFile], err = cycleTest(t, fakes, registers, config); err != nil {
+	home := slices.ContainsFunc(g.Uses, func(u plugin.Use) bool { return u.Key == "cmdline" })
+	if r.Files[CycleFile], err = cycleTest(t, fakes, registers, config, home); err != nil {
 		return Result{}, err
 	}
 	if slices.Contains(m.Scope, "process") {
@@ -251,6 +252,17 @@ func Accessor(have string, file *ast.File) string {
 		}
 	}
 	return have
+}
+
+// Factory reports whether a file of a plugin package declares the factory of the module
+// table, a package-level func Proxy with one parameter and two results, func(manifest
+// []byte) (kernel.Plugin, error); the generators of a table read it only from the
+// package that declares aiops/remote in a release module (ADR-044 decision 39).
+func Factory(file *ast.File) bool {
+	return slices.ContainsFunc(file.Decls, func(d ast.Decl) bool {
+		f, ok := d.(*ast.FuncDecl)
+		return ok && f.Recv == nil && f.Name.Name == "Proxy" && f.Type.Params.NumFields() == 1 && f.Type.Results.NumFields() == 2
+	})
 }
 
 // reservedOwner is the clause of step 1 of plugin check on the reserved owners,

@@ -863,7 +863,7 @@ func TestBindingMaps(t *testing.T) {
 		Apply: func(c *kernel.Context, _ any) error { _ = def.Key.Of(c); return nil }})
 	rl := reload.New()
 	providers := kernel.Bindings{launch.ProfileContextKey: {lp}, launch.CatalogKey: {lp}, launch.CmdlineKey: {lp},
-		launch.ReadyKey: {lp}, launch.KillSwitchesKey: {lp}, launch.AppExitKey: {lp}}
+		launch.ReadyKey: {lp}, launch.KillSwitchesKey: {lp}, launch.AppExitKey: {lp}, launch.RemoteHandshakeKey: {lp}, launch.SidecarsRecheckKey: {lp}}
 	consumers := kernel.Bindings{loader.Key: {rl}, def.Key: {submitter}, launch.ProfileContextKey: {rl}, launch.AppExitKey: nil}
 	root := bound(t, providers, consumers)
 	active(t, root.Plugin(lp, nil))

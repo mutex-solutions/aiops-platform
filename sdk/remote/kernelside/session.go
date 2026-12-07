@@ -336,30 +336,59 @@ func (c *Conn) callback(f *remotev0.PluginFrame, cb *remotev0.Callback) {
 	}()
 }
 
-// ping sends a Ping every Timings.Ping and ends the session as lost when its Pong does
-// not come within Timings.Pong (decision 16).
+// ping sends a Ping Timings.Ping after the last Pong and ends the session as lost when
+// its Pong does not come within Timings.Pong (decision 16). On a connection of Dial it
+// starts watch, which reads the pin.
 func (c *Conn) ping() {
+	if c.pin != nil {
+		go c.watch()
+	}
+	next, pong := time.After(c.t.Ping), (<-chan time.Time)(nil) // pong is set while a Ping waits
 	for {
 		select {
 		case <-c.done:
 			return
-		case <-time.After(c.t.Ping):
-		}
-		select {
+		case <-next:
+			select {
+			case <-c.pong:
+			default:
+			}
+			if c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}}, time.Time{}) != nil {
+				return
+			}
+			next, pong = nil, time.After(c.t.Pong)
 		case <-c.pong:
-		default:
-		}
-		if c.send(&remotev0.KernelFrame{Message: &remotev0.KernelFrame_Ping{Ping: &remotev0.Ping{}}}, time.Time{}) != nil {
-			return
-		}
-		select {
-		case <-c.done:
-			return
-		case <-c.pong:
-		case <-time.After(c.t.Pong):
+			if pong != nil {
+				next, pong = time.After(c.t.Ping), nil
+			}
+		case <-pong:
 			msg := fmt.Sprintf("no Pong within %v", c.t.Pong)
 			c.end(fmt.Errorf("%w: %s", ErrLost, msg), &remote.Status{Code: codes.Unavailable, Message: msg}, time.Time{})
 			return
+		}
+	}
+}
+
+// watch reads the pin of a connection of Dial again every Timings.Ping, on a goroutine of
+// its own, so that neither a wait for a Pong nor a Ping that waits for the lock of the
+// stream's sends, behind the Results of callbacks, delays it. A pin that is absent, or
+// that is not the certificate that the session was opened with, ends the session with Bye
+// with UNAUTHENTICATED and revoked, a refusal that fails the proxy, within one liveness
+// interval (decisions 18 and 26): the session is marked revoked at once, so Err reads it
+// and the calls fail with UNAVAILABLE, and the Bye, which waits for that lock too, is cut
+// at Timings.Pong, after which the connection closes.
+func (c *Conn) watch() {
+	pin := time.NewTicker(c.t.Ping)
+	defer pin.Stop()
+	for {
+		select {
+		case <-c.done:
+			return
+		case <-pin.C:
+			if st, ok := c.revoked(); ok {
+				c.end(st.Err(), &st, time.Now().Add(c.t.Pong))
+				return
+			}
 		}
 	}
 }
@@ -377,7 +406,8 @@ func (c *Conn) id() *remotev0.ActivationId {
 // DEADLINE_EXCEEDED, and a ctx that the caller cancels first is CANCELLED, which matches
 // context.Canceled, in the error and in the Bye alike (decision 10). A broken rule of the
 // plugin while it waits is returned, as a refusal (decision 18), and so is the end of a
-// session whose transport refused the frame, bound for one over 4 MiB (decision 19). A
+// session whose transport refused the frame, bound for one over 4 MiB (decision 19). An
+// Activated that came before an end of the session is read, and Err holds that end. A
 // generation that is not valid UTF-8, which the encoder of the transport would refuse, is
 // refused with an error that names the field, and a ctx with no deadline, which carries
 // no load deadline, with ErrNoDeadline: either way no Activate is sent, the activation is
@@ -405,16 +435,24 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 		}
 		st = missed
 	} else {
+		var f *remotev0.PluginFrame
 		select {
-		case f := <-answer:
-			if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
-				return nil
-			}
+		case f = <-answer:
 		case <-c.claimed:
-			c.wait(by)
-			return c.Err()
+			// The reader hands an Activated on before it ends the session for an end of the
+			// stream that follows it, so one that came is read whichever this step sees first.
+			select {
+			case f = <-answer:
+			default:
+				c.wait(by)
+				return c.Err()
+			}
 		case <-ctx.Done():
+		}
+		if f == nil {
 			st = unanswered(ctx, missed)
+		} else if st = unwire(f.GetActivated().GetStatus()); st.Code == codes.OK {
+			return nil
 		}
 	}
 	c.stop(st.Err(), &st, by)

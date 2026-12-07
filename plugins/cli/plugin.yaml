@@ -33,4 +33,4 @@ requires:
   definitions:
     commands: ["0.1"]
     composition: ["0.1"]
-    launch: ["0.2"]
+    launch: ["0.4"]

@@ -13,8 +13,9 @@
 // Install writes what plugin install keeps and records of an in-process artifact, in
 // the format that boot reads (boot.ReadKept), by hand: until plugin install lands its
 // Sigstore bundles (signature.sigstore.json and attestation.sigstore.json) are
-// placeholders that say so, and boot verifies no signature. It is test code: no
-// shipped distribution links it.
+// placeholders that say so, and boot verifies no signature. InstallRemote writes the
+// same of a remote artifact that no install made, with its lock entry (ADR-020 decision
+// 32). It is test code: no shipped distribution links it.
 package trusted
 
 import (
@@ -29,6 +30,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,7 +279,19 @@ type Artifact struct {
 // repository's root module by its path, as the signed manifest of a build inside the
 // repository lists it (ADR-020 decision 28). In-process code has no entry in
 // plugins.lock.
-func Install(home string, a Artifact) error {
+func Install(home string, a Artifact) error { return install(home, "", a) }
+
+// InstallRemote writes into home, once per home and after Write, what plugin install
+// keeps and records of the remote artifact a, as Install does of an in-process one, and
+// its lock entry in profiles/<profile>/plugins.lock, by the digest of artifact.json
+// (ADR-020 decision 32; ADR-063 decisions 12 and 31, the note of 2026-12-05 at the
+// latter): the record names the runtime remote and no module, and trust.yaml lists its
+// throwaway signer for the id and the runtime remote. The pairs of the instance are the
+// one function's, operations.Pair, which the caller runs (ADR-041 decision 27).
+func InstallRemote(home, profile string, a Artifact) error { return install(home, profile, a) }
+
+// install is Install, and with a profile InstallRemote.
+func install(home, profile string, a Artifact) error {
 	m, err := boot.ReadManifest("plugin.yaml", a.Manifest, boot.ManifestLenient)
 	if err != nil {
 		return err
@@ -305,12 +319,19 @@ func Install(home string, a Artifact) error {
 		return err
 	}
 	dir, kept := "verified/"+strings.Replace(d, ":", "-", 1), "bundles/"+m.ID
-	return write(home, map[string][]byte{
+	runtime, module := "inproc", "module: {path: github.com/mutex-solutions/aiops-platform}\n"
+	files := map[string][]byte{}
+	if profile != "" {
+		runtime, module = "remote", ""
+		files["profiles/"+profile+"/plugins.lock"] = fmt.Appendf(nil, "lockVersion: 1\nartifacts:\n  - {id: %s, digest: %s}\n", m.ID, d)
+	}
+	maps.Copy(files, map[string][]byte{
 		kept + "/artifact.json": art, kept + "/plugin.yaml": a.Manifest, kept + "/bundle.yaml": a.Bundle,
-		dir + "/record.yaml": fmt.Appendf(nil, "kind: artifact\ndigest: %s\nsigner: %s\nid: %s\nversion: %s\nruntimes: [inproc]\nmodule: {path: github.com/mutex-solutions/aiops-platform}\n",
-			d, signer, m.ID, m.Version),
+		dir + "/record.yaml": fmt.Appendf(nil, "kind: artifact\ndigest: %s\nsigner: %s\nid: %s\nversion: %s\nruntimes: [%s]\n%s",
+			d, signer, m.ID, m.Version, runtime, module),
 		dir + "/attestation.json":        []byte(statement(m, subject, a.Definitions)),
 		dir + "/signature.sigstore.json": placeholder, dir + "/attestation.sigstore.json": placeholder,
-		"trust.yaml": fmt.Appendf(trust, "signers:\n  - key: |\n      %s\n    ids: [%s]\n    runtimes: [inproc]\n", pub, m.ID),
+		"trust.yaml": fmt.Appendf(trust, "signers:\n  - key: |\n      %s\n    ids: [%s]\n    runtimes: [%s]\n", pub, m.ID, runtime),
 	})
+	return write(home, files)
 }

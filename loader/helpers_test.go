@@ -134,7 +134,8 @@ func newFx(t *testing.T, o fxOpt) *fx {
 			ArchiveLimit: 256, EventWindow: 256, ObserverQueue: 256, OwnerInbox: 256, TerminalLimit: 256,
 			Providers: kernel.Bindings{}, Consumers: kernel.Bindings{def.Key: append([]kernel.Plugin{consumer}, o.consumers...)},
 			Listeners: map[kernel.AnyHook][]kernel.Plugin{def.PatchContext: o.listeners, def.EntryInit: o.listeners, def.VolatileUpdate: o.listeners}}
-		for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey} {
+		for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey,
+			launch.RemoteHandshakeKey, launch.SidecarsRecheckKey} {
 			cfg.Providers[k] = []kernel.Plugin{lp}
 		}
 		cfg.Consumers[launch.AppExitKey] = []kernel.Plugin{lp}

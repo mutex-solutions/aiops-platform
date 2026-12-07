@@ -7,8 +7,17 @@
 # ExitCommand) and the toolbox of ADR-061 decisions 21 and 33 (ProfileContext.Toolbox),
 # so a plugin built for 0.1 is admitted. Suite revision 2: the suite adds the cases of
 # those services inside the minor (ADR-060 decision 10).
+# 0.3 adds the two consumer-bound keys of S2b, each provided by boot: remoteHandshake,
+# which carries the handshake entry of the gate with the check of the plugin id, and
+# sidecarsRecheck, which carries one call that notifies sidecars alone (ADR-063 decision
+# 57 and ADR-041 decision 49, their notes of 2026-12-05). compatibleFrom stays 0.1.
+# Suite revision 3: the cases of the two keys.
+# 0.4 adds SidecarsRecheck.Reported, by which the provider of sidecars says which
+# instances it holds after a report, which the launcher names in the status of their
+# rows (ADR-041 decision 18, its note of 2026-12-06). compatibleFrom stays 0.1. Suite
+# revision 4: the case of that call.
 key: launch
-version: "0.2"
+version: "0.4"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}
@@ -17,6 +26,8 @@ class:
   ready: {provider: bound, consumer: open}
   killSwitches: {provider: bound, consumer: open}
   appExit: {provider: bound, consumer: bound}
+  remoteHandshake: {provider: bound, consumer: bound}
+  sidecarsRecheck: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 2
+suite: 4

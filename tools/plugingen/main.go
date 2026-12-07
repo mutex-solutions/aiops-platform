@@ -3,10 +3,10 @@
 // argument is a directory searched for plugin.yaml files, outside testdata and
 // hidden directories; each directory that holds one is a Go plugin. An argument that
 // holds dist/dist.yaml is the repository root: the release module table dist/modules.go,
-// generated from the modules dist.yaml lists (table), and the signed distribution
-// manifest of each binary built in it (distributions), which the builder writes from its
-// build (builder.Distribution), are checked, or written, too, and the release's serves
-// names no definition outside sdk/def (servesOnlySDK).
+// generated from the modules dist.yaml lists, with the factory of the table (table), and
+// the signed distribution manifest of each binary built in it (distributions), which the
+// builder writes from its build (builder.Distribution), are checked, or written, too, and
+// the release's serves names no definition outside sdk/def (servesOnlySDK).
 //
 //	go run ./tools/plugingen .                        # parity of every plugin and manifest
 //	go run ./tools/plugingen --write plugins/clock     # write one plugin's files
@@ -121,18 +121,21 @@ func parity(file string, want []byte, write bool) error {
 // table returns dist/modules.go, the release module table generated from the modules
 // that the release input lists (ADR-060 decision 20): one dist.Module per package, its
 // value by what the package declares, var Plugin or func New(), and its manifest from the
-// root package, which embeds the plugin.yaml of each.
+// root package, which embeds the plugin.yaml of each; and the factory of the table,
+// Proxy of the package that declares aiops/remote, or nil (ADR-044 decision 39). Every
+// package that the input lists is of the root module, a release module.
 func table(root string, input []byte) ([]byte, error) {
 	d, err := boot.ParseDist("dist.yaml", input)
 	if err != nil {
 		return nil, err
 	}
+	factory := "nil"
 	var imports, entries strings.Builder
 	for i, pkg := range d.Modules {
 		rel, ok := strings.CutPrefix(pkg, modPath+"/")
 		dir := filepath.Join(root, filepath.FromSlash(rel))
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		accessor := ""
+		accessor, proxy := "", false
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {
 				continue
@@ -141,10 +144,17 @@ func table(root string, input []byte) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			accessor = plugingen.Accessor(accessor, file)
+			accessor, proxy = plugingen.Accessor(accessor, file), proxy || plugingen.Factory(file)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err != nil || accessor == "" || !ok {
+		man, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+		if err != nil || accessor == "" || !ok {
 			return nil, fmt.Errorf("dist.yaml lists %[1]s, and %[1]s declares no plugin of the root module: a plugin.yaml beside var Plugin or func New()", pkg)
+		}
+		if m, _ := boot.ReadManifest(pkg+"/plugin.yaml", man, boot.ManifestLenient); m.ID == boot.RemoteID {
+			if !proxy {
+				return nil, fmt.Errorf("%s declares %s and no func Proxy, the factory of the module table (ADR-044 decision 39)", pkg, boot.RemoteID)
+			}
+			factory = fmt.Sprintf("p%d.Proxy", i)
 		}
 		fmt.Fprintf(&imports, "\tp%d %q\n", i, pkg)
 		fmt.Fprintf(&entries, "\t\t{Plugin: p%d.%s, Manifest: Manifest(aiops.Manifests, %q)},\n", i, accessor, rel)
@@ -155,6 +165,7 @@ package dist
 
 import (
 	aiops %q
+	"%s/sdk/kernel"
 %s)
 
 // Modules is the module table of the release, generated from the modules that dist.yaml
@@ -164,7 +175,14 @@ func Modules() []Module {
 	return []Module{
 %s	}
 }
-`, modPath, imports.String(), entries.String()))
+
+// Remote is the factory of the module table, which turns the kept plugin.yaml of a locked
+// remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
+// nil for a table that holds none (ADR-044 decision 39).
+func Remote() func(manifest []byte) (kernel.Plugin, error) {
+	return %s
+}
+`, modPath, modPath, imports.String(), entries.String(), factory))
 }
 
 // servesOnlySDK fails when the signed manifest of a release links a package of the

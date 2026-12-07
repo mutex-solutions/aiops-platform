@@ -15,6 +15,7 @@ import (
 func TestCycle(t *testing.T) {
 	compositionFake, compositionPlugin := compositionfake.New()
 	launchFake, launchPlugin := launchfake.New()
+	launchFake.Flags = map[string]string{"home": t.TempDir()}
 	cycle.Run(t, zzplugin.Plugin, nil, nil,
 		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},

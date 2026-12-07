@@ -25,7 +25,8 @@ import (
 // serve.Distribution.Shipped (ADR-060 decision 27). On a home that trusts its signed
 // manifest and holds no profile, --profile dev boots the shipped dev: each row of
 // aiops-core is ACTIVE, reload-socket included, which listens on the socket of the home
-// (ADR-062 decision 2). A file of the home wins over the shipped one: a dev of the home
+// (ADR-062 decision 2), and so is sidecars-static of aiops-selfhost, on a home with no
+// endpoint table (ADR-063 decision 39; ADR-047 decision 29). A file of the home wins over the shipped one: a dev of the home
 // that lists a bundle nothing ships is refused, naming it.
 func TestBootsTheShippedDevProfile(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "aiops")
@@ -89,7 +90,7 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"clock", "config-refs", "loader", "readiness", "reload", "reload-socket", "restart-policy"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
+	if want := []string{"clock", "config-refs", "loader", "readiness", "reload", "reload-socket", "restart-policy", "sidecars-static"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
 		t.Fatalf("dev on a home with no profile: %+v; want each of %v ACTIVE\n%s", st, want, output())
 	}
 	if serr != nil || werr != nil {

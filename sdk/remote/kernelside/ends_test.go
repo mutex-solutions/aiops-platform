@@ -1530,6 +1530,105 @@ func TestFormsThatTheTransportRefuses(t *testing.T) {
 	}
 }
 
+// A message over its bound only once decompressed ends as it does when sent plain, with
+// bound: a Hello over 4,096 bytes refuses the Hello, which the log names with the peer,
+// the bound and the size, a first or a later frame over 4 MiB ends the session, and a
+// reply over 4 MiB ends its call, and the session stays (decision 19 and its note of
+// 2026-12-01). The receive limit of the kernel's transport refuses such a message after
+// it decompresses it, with a text of gRPC of its own. A plugin that speaks HTTP/2 with no
+// library of gRPC sends the Hello and the frames, and the server of a plugin compresses
+// the reply; the gzip of gRPC is registered in this binary, as any package of the kernel
+// process may register it.
+func TestOverTheBoundOnceDecompressed(t *testing.T) {
+	h := answer()
+	h.Diagnostics["sdk"] = strings.Repeat("zebra", remote.HelloBytes)
+	large, _ := proto.Marshal(h)
+	plain, _ := proto.Marshal(answer())
+	identified, _ := proto.Marshal(&remotev0.PluginFrame{Id: 1, Re: 1, Message: &remotev0.PluginFrame_Identify{Identify: identify()}})
+	callback, _ := proto.Marshal(&remotev0.PluginFrame{Id: 2, Message: &remotev0.PluginFrame_Callback{Callback: &remotev0.Callback{Payload: make([]byte, remote.MessageBytes)}}})
+	for _, tc := range []struct {
+		name           string
+		hello, session httpMessage
+	}{
+		{"a Hello", httpMessage{"gzip", grpcFrame(1, gzipped(large))}, httpMessage{}},
+		{"a first frame", httpMessage{"", grpcFrame(0, plain)}, httpMessage{"gzip", grpcFrame(1, gzipped(callback))}},
+		{"a later frame", httpMessage{"", grpcFrame(0, plain)}, httpMessage{"gzip", append(grpcFrame(0, identified), grpcFrame(1, gzipped(callback))...)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, l := newLog()
+			c := overHTTP2(t, tc.hello, tc.session)
+			err := c.Handshake(timeout(t, 5*time.Second), row(log))
+			if tc.name == "a later frame" && err == nil {
+				next(t, c.Done())
+			}
+			if !isStatus(c.Err(), codes.ResourceExhausted, remote.ReasonBound) || (err != nil || tc.name != "a later frame") && !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) {
+				t.Errorf("%s over its bound once decompressed: %v, the session %v; want bound for both", tc.name, err, c.Err())
+			}
+			if s := l.String(); tc.name == "a Hello" && (!strings.Contains(s, "acme/echo") || !strings.Contains(s, "4096 bytes") || !strings.Contains(s, "size=") || strings.Contains(s, "zebra")) {
+				t.Errorf("the log of a Hello over its bound once decompressed, want the peer, the bound and the size and nothing of the content:\n%s", s)
+			}
+		})
+	}
+	t.Run("a reply", func(t *testing.T) {
+		var calls atomic.Int32
+		c := over(t, serving(&calls, func(_ metadata.MD, _ *remotev0.Result, s grpc.ServerStream) error {
+			if err := grpc.SetSendCompressor(s.Context(), "gzip"); err != nil {
+				return err
+			}
+			return s.SendMsg(&remotev0.Result{Payload: make([]byte, remote.MessageBytes)})
+		}), Timings{})
+		if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+			t.Fatal(err)
+		}
+		err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+		if !isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || calls.Load() != 1 || c.Err() != nil {
+			t.Errorf("a reply over 4 MiB once decompressed: %#v, %d calls made, the session %v; want bound and the session kept", err, calls.Load(), c.Err())
+		}
+	})
+}
+
+// The kernel side reads as bound only the texts that a size limit of a transport writes
+// on its calls. grpc-go writes "grpc: message after decompression larger than max (N vs.
+// L)" only on a connection dialled with a legacy decompressor, and the connection of the
+// kernel side has none, so a plugin that ends a call or its Hello with that text ends it
+// as with any text of its own: the call with RESOURCE_EXHAUSTED and no reason, and the
+// Hello with a dial that got no session, with no log of a Hello over its bound.
+func TestNoTextOfALegacyDecompressor(t *testing.T) {
+	const text = "grpc: message after decompression larger than max (%d vs. %d)"
+	t.Run("a call", func(t *testing.T) {
+		var calls atomic.Int32
+		c := over(t, serving(&calls, func(metadata.MD, *remotev0.Result, grpc.ServerStream) error {
+			return status.Errorf(codes.ResourceExhausted, text, remote.MessageBytes+1, remote.MessageBytes)
+		}), Timings{})
+		if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+			t.Fatal(err)
+		}
+		err := c.Invoke(timeout(t, 5*time.Second), 1, echo, &remotev0.Result{}, new(remotev0.Result))
+		if !isStatus(err, codes.ResourceExhausted, "") || calls.Load() != 1 || c.Err() != nil {
+			t.Errorf("a call that the plugin ends with the text of a legacy decompressor: %v, %d calls made, the session %v; want RESOURCE_EXHAUSTED with no reason and the session kept", err, calls.Load(), c.Err())
+		}
+	})
+	t.Run("a Hello", func(t *testing.T) {
+		log, l := newLog()
+		c := over(t, &plugin{hello: func(context.Context, *handshake.Hello) (*handshake.Hello, error) {
+			return nil, status.Errorf(codes.ResourceExhausted, text, remote.HelloBytes+1, remote.HelloBytes)
+		}}, Timings{})
+		err := c.Handshake(timeout(t, 5*time.Second), row(log))
+		if !errors.Is(err, ErrNoSession) || isStatus(err, codes.ResourceExhausted, remote.ReasonBound) || strings.Contains(l.String(), "refused the Hello") {
+			t.Errorf("a Hello that the plugin refuses with the text of a legacy decompressor: %v; want a dial that got no session, and no log of a Hello over its bound:\n%s", err, l.String())
+		}
+	})
+}
+
+// gzipped is b compressed with gzip, as the gzip of gRPC compresses a message.
+func gzipped(b []byte) []byte {
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write(b)
+	w.Close()
+	return gz.Bytes()
+}
+
 // grpcFrame is a message of gRPC as the wire carries it: its payload format, the length of
 // payload in four bytes, big-endian, and payload.
 func grpcFrame(format byte, payload []byte) []byte {
@@ -1544,9 +1643,9 @@ type httpMessage struct {
 }
 
 // overHTTP2 serves a plugin that answers the Hello call with hello, and then the status
-// OK, and the session with session, which it then holds open until the kernel ends it, over
-// HTTP/2 in plaintext with no library of gRPC, and returns the kernel side over a
-// connection to it.
+// OK, and the session with session once it has read the kernel's Open, which it then holds
+// open until the kernel ends it, over HTTP/2 in plaintext with no library of gRPC, and
+// returns the kernel side over a connection to it.
 func overHTTP2(t testing.TB, hello, session httpMessage) *Conn {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
@@ -1557,6 +1656,13 @@ func overHTTP2(t testing.TB, hello, session httpMessage) *Conn {
 		if call {
 			m = hello
 			io.Copy(io.Discard, r.Body)
+		} else if head := make([]byte, 5); len(m.body) > 0 {
+			// The kernel's Open first, as a plugin that keeps the protocol reads it before it
+			// answers it: an Identify that the reader reads before Open is sent is an answer
+			// that no request waits for.
+			if _, err := io.ReadFull(r.Body, head); err == nil {
+				io.CopyN(io.Discard, r.Body, int64(binary.BigEndian.Uint32(head[1:])))
+			}
 		}
 		w.Header().Set("Content-Type", "application/grpc")
 		w.Header().Set("Trailer", "Grpc-Status")

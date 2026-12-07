@@ -1,0 +1,6 @@
+# The rows of aiops/remote as an artifact carries them: none (ADR-060 decision 19). The
+# proxy plugin has no row of its own: each locked remote plugin is a row of its own id,
+# whose value the proxy builds (ADR-063 decisions 10, 12 and 41). Step 7 of plugin check
+# packs this empty bundle, and the T3 of the plugin is the proxy row of a locked remote
+# test plugin (ADR-063 decision 31, its note of 2026-12-05).
+[]

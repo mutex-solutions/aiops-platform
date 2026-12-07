@@ -226,10 +226,12 @@ check:
 	$(KC) lines sdk/testkit/expectfail 150 provisional
 	@# ADR-063 decision 36: the packages that S2b adds, each under its provisional cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
-	@# table gives 1,500 lines each to the kernel side of the protocol and to the adapter
-	@# generator, whose directories the addition of 2026-11-30 under ADR-041 decision 35
-	@# names, and to the proxy plugin with its internal package, whose directory no
-	@# accepted decision names yet: its line arrives with its first commit. The note of
+	@# kernel side of the protocol and the adapter generator, whose directories the
+	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 1,900 and 1,600 lines
+	@# by the note of 2026-12-05 at decision 36 (1,500 each until then). The proxy plugin
+	@# with its internal package, plugins/remote and plugins/remote/internal/proxy, which
+	@# that note and ADR-044 decision 39 name, has 1,500 from its first commit, its
+	@# internal package counted with it. The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
 	@# a Go file anywhere else below it refused; the generated handshake; the messages of
@@ -240,20 +242,21 @@ check:
 	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
-	$(KC) lines sdk/remote/kernelside 1500 provisional
-	$(KC) lines tools/adaptergen 1500 provisional
+	$(KC) lines sdk/remote/kernelside 1900 provisional
+	$(KC) lines tools/adaptergen 1600 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
 	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional
 	$(KC) lines plugins/sidecars-static 1000 provisional
+	$(KC) lines plugins/remote:plugins/remote/internal/proxy 1500 provisional internal
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt
 	$(KC) lines sdk/kernel 8200
 	$(KC) testctor .
-	@# ADR-044 decisions 32 and 37: the seam of the kernel side of the remote protocol,
-	@# Over, is referenced by its own package and internal/remotesuite alone, tests
-	@# included; the proxy package adds its seam with its first code.
+	@# ADR-044 decisions 32 and 37: each seam of the remote protocol, Over of the kernel
+	@# side and Over of the proxy plugin plugins/remote (its note of 2026-12-05), is
+	@# referenced by its own package and internal/remotesuite alone, tests included.
 	$(KC) seam .
 	$(KC) coverage sdk/kernel/cover.out $(MOD)/sdk/kernel
 	@# ADR-054 decision 13: the import boundary U2 reads the upstream register, and from

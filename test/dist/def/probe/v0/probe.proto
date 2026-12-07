@@ -1,0 +1,21 @@
+// The wire form of the test definition probe (ADR-063 decision 51; ADR-041 decisions 13
+// and 14): one service, Probe, with one unary call, Echo. A plugin calls Echo of the
+// kernel as a Callback, whose payload is an EchoRequest and whose answer is an EchoReply,
+// and the kernel calls Echo of the plugin for a listener on probe/seen or probe/signed,
+// on the registration that the call names. The adapter generator writes its Go under
+// test/remotewire/probe/v0. The file imports nothing and carries no option.
+syntax = "proto3";
+
+package aiops.test.probe.v0;
+
+service Probe {
+  rpc Echo(EchoRequest) returns (EchoReply);
+}
+
+message EchoRequest {
+  string msg = 1;
+}
+
+message EchoReply {
+  string result = 1;
+}

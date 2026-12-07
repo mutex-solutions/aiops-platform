@@ -41,7 +41,7 @@ func distributions() []plugin {
 	ps = append(ps, examples.Plugins()...)
 	out := []plugin{{id: "the launcher",
 		provides: names(launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
-			launch.KillSwitchesKey, launch.AppExitKey),
+			launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey),
 		consumes: names(configrefs.Key)}}
 	for _, p := range ps {
 		q := plugin{id: p.ID, provides: names(p.Provides...)}

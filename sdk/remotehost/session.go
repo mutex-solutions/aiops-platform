@@ -92,17 +92,19 @@ type session struct {
 // that the reader goes on answering Ping while the plugin's Apply runs. When the session
 // ends its activation ends with it, with or without a Deactivate (decision 9): the end
 // of the reader ends the wait of a step of Activate or UpdateConfig, whose code of the
-// plugin may never return, so the changes drain and the activation is disposed of.
+// plugin may never return, so the changes drain and the activation is disposed of, from a
+// deferred call, whatever ends that goroutine (the owner answers of 2026-12-05, answer 1,
+// under ADR-041 decision 35).
 func (ss *session) serve() error {
 	ctx, end := context.WithCancel(ss.s.Context())
 	ss.ctx = ctx
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer ss.dispose()
 		for f := range ss.work {
 			ss.change(f)
 		}
-		ss.dispose()
 	}()
 	err := ss.read()
 	end()
@@ -214,7 +216,7 @@ func (ss *session) activate(m *remotev0.Activate) remote.Status {
 		p := h.providers[i]
 		what := "the adapter of " + ad.Definition()
 		p.Apply = func(c *kernel.Context, _ any) error {
-			return h.guard("the Provide of "+what, func() error { return ad.Provide(c, a) })
+			return h.guard("the Provide of "+what, func() error { return read(ad.Provide(c, a)) })
 		}
 		f := realm.Plugin(p, nil)
 		a.fibers = append(a.fibers, f)
@@ -264,7 +266,7 @@ func (ss *session) update(m *remotev0.UpdateConfig) remote.Status {
 				ss.h.log.Error("the code of the plugin panicked", "in", "the plugin's hand-off", "panic", fmt.Sprint(p.Value))
 				return panicked("the plugin's hand-off")
 			}
-			return err
+			return read(err)
 		})
 	}()
 	select {
@@ -322,18 +324,18 @@ func exact(v any) any {
 
 // guarded is the plugin whose Apply and Decode run under guard, the same entry, so that a
 // panic of either is answered INTERNAL (the owner answers of 2026-12-04 on group 1, under
-// ADR-041 decision 35). Its hand-off, which the kernel of the process calls, is read
-// where update commits.
+// ADR-041 decision 35), and the error of each is read there (read). Its hand-off, which
+// the kernel of the process calls, is read where update commits.
 func (h *host) guarded() kernel.Plugin {
 	p := h.plugin
 	if apply := p.Apply; apply != nil {
 		p.Apply = func(c *kernel.Context, cfg any) error {
-			return h.guard("the plugin's Apply", func() error { return apply(c, cfg) })
+			return h.guard("the plugin's Apply", func() error { return read(apply(c, cfg)) })
 		}
 	}
 	if decode := p.Decode; decode != nil {
 		p.Decode = func(raw any) (v any, err error) {
-			err = h.guard("the plugin's Decode", func() (err error) { v, err = decode(raw); return err })
+			err = h.guard("the plugin's Decode", func() (err error) { v, err = decode(raw); return read(err) })
 			return v, err
 		}
 	}
@@ -373,6 +375,42 @@ type panicked string
 
 func (p panicked) Error() string { return string(p) + " panicked" }
 
+// read is err, the error of a step's code of the plugin, the plugin's Apply or Decode, an
+// adapter's Provide or the commit of the plugin's hand-off, as guard reads it on the
+// goroutine of that code: its text, and what status reads of it, whether it holds a
+// panicked and whether it is context.Canceled or context.DeadlineExceeded, in an error
+// that calls no method of err. So no code of the plugin runs outside guard: neither the
+// goroutine of the session's changes, which reads the status of the step, nor the kernel
+// of the process, which reads the text of the error of an Apply and of a Provide, calls a
+// method of err, and one that panics or calls runtime.Goexit is read by guard as a panic
+// of the code that returned err (the owner answers of 2026-12-05, answer 1, under ADR-041
+// decision 35).
+func read(err error) error {
+	if err == nil {
+		return nil
+	}
+	r := &readErr{text: err.Error()}
+	var p panicked
+	if errors.As(err, &p) {
+		r.holds = append(r.holds, p)
+	}
+	for _, c := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, c) {
+			r.holds = append(r.holds, c)
+		}
+	}
+	return r
+}
+
+// readErr is an error that read read: its text, and the errors that it holds.
+type readErr struct {
+	text  string
+	holds []error
+}
+
+func (r *readErr) Error() string   { return r.text }
+func (r *readErr) Unwrap() []error { return r.holds }
+
 // status is the status that err, the error of the activation of the fiber of what or of
 // its commit within ctx, crosses as in Activated or ConfigUpdated, read on the goroutine
 // of the session's changes: the plugin's own error, UNKNOWN with the whole text of err,
@@ -386,6 +424,8 @@ func (p panicked) Error() string { return string(p) + " panicked" }
 // carries as it carries any error. The process goes on, as the kernel side goes on after
 // such a panic of the error of a hook of its caller. An error that holds a panicked, a
 // panic of the code of the plugin that guard recovered, is INTERNAL with no reason too.
+// The error of a step's code of the plugin reaches status as guard read it (read), so its
+// methods have run, and panicked or called runtime.Goexit, inside guard.
 func (h *host) status(ctx context.Context, what string, err error) (st remote.Status) {
 	defer func() {
 		if v := recover(); v != nil {

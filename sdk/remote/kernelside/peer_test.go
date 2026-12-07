@@ -31,14 +31,16 @@ type session = grpc.BidiStreamingServer[remotev0.KernelFrame, remotev0.PluginFra
 // definition, served over a connection of the transport in memory. A nil hello answers
 // the Hello of a plugin that speaks the majors of the module; a nil session answers Open
 // with the Identify of the kept manifest and reads to the end of the stream. server
-// holds options of its server, as a window of the transport of a fixed size, and kernel,
-// unless it is nil, wraps the kernel's end of the connection.
+// holds options of its server, as a window of the transport of a fixed size; kernel,
+// unless it is nil, wraps the kernel's end of the connection, and own, unless it is nil,
+// the plugin's end of each connection that serveAt accepts.
 type plugin struct {
 	hello   func(context.Context, *handshake.Hello) (*handshake.Hello, error)
 	session func(session) error
 	call    func(method string, s grpc.ServerStream) error
 	server  []grpc.ServerOption
 	kernel  func(net.Conn) net.Conn
+	own     func(net.Conn) net.Conn
 }
 
 func (p *plugin) Hello(ctx context.Context, h *handshake.Hello) (*handshake.Hello, error) {
@@ -201,6 +203,18 @@ func timeout(t testing.TB, d time.Duration) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// heldUntil is a context whose Done returns once ended is closed: a step that reads it
+// in its wait reaches that wait only then, as a step that load holds after its send.
+type heldUntil struct {
+	context.Context
+	ended <-chan struct{}
+}
+
+func (h heldUntil) Done() <-chan struct{} {
+	<-h.ended
+	return h.Context.Done()
 }
 
 // isStatus says whether err is a status of the kernel side with code and reason.

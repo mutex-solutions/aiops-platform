@@ -356,6 +356,7 @@ func bound(t *testing.T, launcher, reader kernel.Plugin, listeners ...kernel.Plu
 		Providers: kernel.Bindings{
 			launch.ProfileContextKey: {launcher}, launch.CatalogKey: {launcher}, launch.CmdlineKey: {launcher},
 			launch.ReadyKey: {launcher}, launch.KillSwitchesKey: {launcher}, launch.AppExitKey: {launcher},
+			launch.RemoteHandshakeKey: {launcher}, launch.SidecarsRecheckKey: {launcher},
 		},
 		Consumers: kernel.Bindings{launch.ProfileContextKey: {reader}, launch.AppExitKey: nil},
 		Listeners: map[kernel.AnyHook][]kernel.Plugin{kernel.InternalStatus: listeners},

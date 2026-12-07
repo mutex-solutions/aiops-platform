@@ -270,6 +270,29 @@ func TestSession(t *testing.T) {
 				t.Errorf("no Activated within the load deadline of 300ms: %v after %v; want the deadline passed and the end of the session", err, took)
 			}
 		}},
+		// The reader hands an answer on before it ends the session at the end of the stream
+		// that follows it, so an Activated that came is read, OK or with an error, also where
+		// the step of Activate reaches its wait only once the session has ended, as load
+		// holds it after its send (decision 9). The context of each Activate holds the step
+		// there by its Done until the session has ended, and each of sixteen rounds would
+		// read the end at random were the Activated not read first.
+		{"an Activated that came before the end of the stream", func(t testing.TB) {
+			for _, st := range []*remotev0.Status{ok0, {Code: uint32(codes.FailedPrecondition), Message: "apply failed"}} {
+				for i := range 16 {
+					c := over(t, &plugin{session: script(identify(), func(s session, _ *remotev0.Open) error {
+						_, err := activate(s, st)
+						return err // the stream ends at once after the Activated
+					})}, Timings{})
+					if err := c.Handshake(timeout(t, 5*time.Second), row(nil)); err != nil {
+						t.Fatal(err)
+					}
+					err := c.Activate(heldUntil{timeout(t, 5*time.Second), c.Done()}, "g1", []byte(`{}`))
+					if want := st.GetMessage(); want == "" && err != nil || want != "" && (!isStatus(err, codes.FailedPrecondition, "") || !strings.HasSuffix(err.Error(), ": "+want)) {
+						t.Fatalf("round %d: an Activated with %q, then the end of the stream: %v, want the Activated read", i+1, want, err)
+					}
+				}
+			}
+		}},
 		// A generation that is not valid UTF-8 is refused before the send, with an error
 		// that names the field: no Activate is sent, the activation is not ACTIVE on the
 		// wire, and the session stays, so a Deactivate after it sends the Bye alone

@@ -3,9 +3,12 @@
 package dist
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -44,12 +47,12 @@ func TestLoadHoldsTheCoreRowsAndTheirBindings(t *testing.T) {
 	man := bindings(t, signed)
 	for _, id := range []string{"aiops/loader", "aiops/clock", "aiops/config-refs", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy",
 		"aiops/cli", "aiops/command-profile", "aiops/command-plugin", "aiops/command-trust", "aiops/command-dist", "aiops/command-key",
-		"aiops/operations"} {
+		"aiops/operations", "aiops/remote", "aiops/sidecars-static"} {
 		if _, ok := reg.Modules[id]; !ok {
 			t.Errorf("%s is missing from the module table", id)
 		}
 	}
-	if len(reg.Modules) != 14 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
+	if len(reg.Modules) != 16 || reg.LoaderConfig == nil || len(reg.Hooks) != 3 {
 		t.Fatalf("%d modules, %d hooks", len(reg.Modules), len(reg.Hooks))
 	}
 	if !slices.Equal(man.RequiredRows, []string{"loader", "readiness", "reload", "restart-policy"}) || !slices.Equal(man.RequiredKeys, []string{"clock"}) {
@@ -121,8 +124,9 @@ func TestShipsTheCLIProfile(t *testing.T) {
 	}
 }
 
-// The release ships the profile dev, which lists aiops-core alone at S2a: the rows of the
-// S1 core plugins and reload-socket (ADR-060 decision 27). reload-socket is a row of
+// The release ships the profile dev, which lists aiops-core first: the rows of the S1
+// core plugins and reload-socket (ADR-060 decision 27), and from S2b the bundle
+// aiops-selfhost after it (TestDevListsAiopsSelfhost). reload-socket is a row of
 // aiops-core with the roles of the reload row it serves, no config and no required mark,
 // so every server profile that lists aiops-core runs it, dev included; the aiops-cli
 // bundle disables it with a bundle-layer patch, so aiopsctl never listens (ADR-062
@@ -153,8 +157,8 @@ func TestAiopsCoreServesTheSocketAndAiopsCLIDisablesIt(t *testing.T) {
 			t.Errorf("row %s of dev is disabled", r.ID)
 		}
 	}
-	if want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness"}; !slices.Equal(ids, want) {
-		t.Fatalf("dev composes %v, want %v", ids, want)
+	if want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness"}; len(ids) < len(want) || !slices.Equal(ids[:len(want)], want) {
+		t.Fatalf("dev composes %v, want %v first", ids, want)
 	}
 	sock, rl := row(core, "reload-socket"), row(core, "reload")
 	if sock.Plugin != "aiops/reload-socket" || !sock.Enabled || sock.Required || !slices.Equal(sock.Roles, rl.Roles) || len(sock.Config.Map) != 0 {
@@ -166,6 +170,48 @@ func TestAiopsCoreServesTheSocketAndAiopsCLIDisablesIt(t *testing.T) {
 	}
 	if r := row(cli, "reload-socket"); r.Enabled {
 		t.Fatalf("reload-socket is enabled in the cli profile: %+v", r)
+	}
+}
+
+// The release ships the bundle aiops-selfhost, which holds the one row sidecars-static,
+// the provider of sidecars on a self-host, enabled with no config in every role, and the
+// profile dev lists aiops-core then aiops-selfhost (ADR-063 decisions 22 and 39;
+// 00-decisions.md:292). The cli profile composes no row of it, and aiops-core holds no
+// row of the proxy plugin aiops/remote (ADR-063 decision 41).
+func TestDevListsAiopsSelfhost(t *testing.T) {
+	reg, _, _, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Shipped()
+	ids := func(profile string, home fs.FS) []string {
+		c, _, err := boot.Compose(boot.Sources{Profile: profile, Home: home, Bundles: s}, boot.Options{Modules: reg.Modules})
+		if err != nil {
+			t.Fatalf("profile %s: %v", profile, err)
+		}
+		var out []string
+		for _, r := range c.Rows {
+			out = append(out, r.ID)
+			if r.Plugin == "aiops/remote" {
+				t.Errorf("profile %s composes the row %s of the proxy plugin", profile, r.ID)
+			}
+			if r.ID == "sidecars-static" && (r.Plugin != "aiops/sidecars-static" || !r.Enabled || r.Required ||
+				!slices.Equal(r.Roles, []boot.Role{"api", "edge", "worker"}) || len(r.Config.Map) != 0) {
+				t.Errorf("profile %s: the row sidecars-static is %+v", profile, r.Row)
+			}
+		}
+		return out
+	}
+	alone := fstest.MapFS{"profiles/selfhost/profile.yaml": {Data: []byte("bundles: [aiops-selfhost]\n")}}
+	if got := ids("selfhost", alone); !slices.Equal(got, []string{"sidecars-static"}) {
+		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static alone", got)
+	}
+	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "sidecars-static"}
+	if got := ids("dev", s); !slices.Equal(got, want) {
+		t.Errorf("dev composes %v, want %v", got, want)
+	}
+	if got := ids("cli", s); slices.Contains(got, "sidecars-static") {
+		t.Errorf("the cli profile composes %v, with the row of aiops-selfhost", got)
 	}
 }
 
@@ -385,7 +431,7 @@ func TestEntryReadsTheManifest(t *testing.T) {
 	if _, err := m.Entry(); err == nil || !strings.Contains(err.Error(), "aiops/loader") {
 		t.Fatalf("Entry of a broken manifest: %v", err)
 	}
-	if _, err := Table(m); err == nil {
+	if _, err := Table(nil, m); err == nil {
 		t.Fatal("Table took a broken manifest")
 	}
 }
@@ -432,5 +478,23 @@ func TestReadinessRowKeepsAnUnknownStateAcrossARestart(t *testing.T) {
 	}
 	if applied(2) {
 		t.Fatal("ready after a restart of the row, with the state of the tree unknown")
+	}
+}
+
+// Table hands on the factory that it is given as Registry.Remote, the function by which
+// the loader builds the value of a locked remote plugin, and Load gives it the factory of
+// the release's table, Remote, and no other function (ADR-044 decision 39).
+func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
+	errFactory := errors.New("the factory of this test")
+	reg, err := Table(func([]byte) (kernel.Plugin, error) { return kernel.Plugin{}, errFactory }, Modules()...)
+	if err != nil || reg.Remote == nil {
+		t.Fatalf("Table gives a registry with no factory (%v)", err)
+	}
+	if _, err := reg.Remote(nil); !errors.Is(err, errFactory) {
+		t.Errorf("Registry.Remote is not the factory that Table was given: %v", err)
+	}
+	reg, _, _, err = Load()
+	if err != nil || reg.Remote == nil || Remote() == nil || reflect.ValueOf(reg.Remote).Pointer() != reflect.ValueOf(Remote()).Pointer() {
+		t.Errorf("Load hands on another factory than the table's Remote (%v)", err)
 	}
 }

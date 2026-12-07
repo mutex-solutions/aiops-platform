@@ -462,9 +462,9 @@ func (x *exit) author(m *machine) authored {
 			t.Errorf("module.json names the sum %s, and the module zip of the author's directory is %s", mod.Sum, a.sum)
 		}
 		st := attestationOf(t, out, art)
-		if want := map[string]any{"version": "0.2", "suite": 4.0, "halves": []any{"obligations"}}; !jsonEqual(st.Predicate.Definitions["echoers"], want) ||
+		if want := map[string]any{"version": "0.2", "suite": 5.0, "halves": []any{"obligations"}}; !jsonEqual(st.Predicate.Definitions["echoers"], want) ||
 			st.Subject != art.Digest.Encoded() || st.Name != "acme/echo@0.1.0" || !slices.Contains(st.Predicate.NotRun, "TestTwoTenants") {
-			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.2 with suite revision 4 and the obligations half, and TestTwoTenants not run",
+			t.Errorf("the attestation %+v; want acme/echo@0.1.0 at %s, echoers at 0.2 with suite revision 5 and the obligations half, and TestTwoTenants not run",
 				st, art.Digest.Encoded())
 		}
 		a.spec = strings.TrimSpace(m.must(a.dir, "aiopsctl", "plugin", "push", x.reg+"/acme/echo", "--out", out).out)
@@ -718,10 +718,12 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 			t.Errorf("plugin install of in-process code: exit %d, stdout %q; want exit 1, rebuild-required and the lines %q", r.code, r.out, lines)
 		}
 		// Install before dist use evaluates every clause of decision 17 but the module
-		// clause of check 5, the licence check, which reads a build list, and the checks of
-		// S2b, and each clause it evaluates passes.
-		if got, want := clauses(r.errOut), []string{"1: pass", "2: pass", "3: not-evaluated", "4: pass", "5: pass", "5 module: not-evaluated",
-			"6: not-evaluated", "7: pass", "8: pass", "9: not-evaluated", "10: pass"}; !slices.Equal(got, want) {
+		// clause of check 5 and the licence check, which reads a build list, and of the
+		// checks of S2b the clauses that need a connection or a profile with tenants
+		// (ADR-063 decision 16), and each clause it evaluates passes.
+		if got, want := clauses(r.errOut), []string{"1: pass", "2: pass", "3: pass", "3 digest: not-evaluated", "3 registrations: not-evaluated",
+			"4: pass", "5: pass", "5 module: not-evaluated", "6: not-evaluated", "7: pass", "8: pass", "9: pass", "9 profile: not-evaluated",
+			"10: pass"}; !slices.Equal(got, want) {
 			t.Errorf("plugin install of in-process code printed the clauses %v; want %v", got, want)
 		}
 		if c := changed(before, tree(t, homeKeeps(home), home, m.work)); len(c) > 0 {
@@ -790,7 +792,7 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core]\n", "bundles: [aiops-core, acme/echo]\n", 1); got != want {
+		if got, want := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo]\n", 1); got != want {
 			t.Errorf("profiles/dev/profile.yaml of the home is %q; want %q", got, want)
 		}
 		if b := read(t, filepath.Join(home, "bundles", "acme", "echo", "bundle.yaml")); !strings.Contains(b, "enabled: false") {
@@ -869,7 +871,7 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		if got := read(t, filepath.Join(home, "content", "globex", "connector-echo", "README.md")); got != read(t, filepath.Join("testdata", "pack", "content", "README.md")) {
 			t.Errorf("the content install unpacked is %q", got)
 		}
-		if got := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, acme/echo, "+packID+"]\n") {
+		if got := read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-selfhost, acme/echo, "+packID+"]\n") {
 			t.Errorf("profiles/dev/profile.yaml is %q; want the pack's bundle appended", got)
 		}
 		if b := read(t, filepath.Join(home, "bundles", "globex", "connector-echo", "bundle.yaml")); strings.Contains(b, "enabled: true") || !strings.Contains(b, "enabled: false") {
@@ -930,9 +932,9 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		}
 	})
 	// C6: the composition holds no policy row and no tenant row: its rows are those of
-	// aiops-core, of the site's profile layer and of the two artifacts, none of a policy
-	// definition, and each plugin's manifest in the signed manifest of the site has the
-	// scope process alone.
+	// aiops-core and aiops-selfhost, of the site's profile layer and of the two
+	// artifacts, none of a policy definition, and each plugin's manifest in the signed
+	// manifest of the site has the scope process alone.
 	t.Run("C6", func(t *testing.T) {
 		m.t = t
 		s := state(t, func(s teststate.State) bool { return true })
@@ -952,7 +954,7 @@ func (x *exit) cleanMachine(m *machine, author, packer *machine, a authored, hom
 		}
 		slices.Sort(plugins)
 		want := []string{"acme/echo", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/example-caller", "aiops/example-dispatch",
-			"aiops/example-echoer", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy"}
+			"aiops/example-echoer", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/sidecars-static"}
 		if !slices.Equal(plugins, want) {
 			t.Errorf("the composition's rows are of %v; want %v", plugins, want)
 		}
@@ -1142,7 +1144,7 @@ func clauses(out string) []string {
 
 var (
 	installRE = regexp.MustCompile(`^check (\d+)(?: ([a-z-]+))?: (pass|deny|not-evaluated)(?:: |$)`)
-	buildRE   = regexp.MustCompile(`^gate: check (\d+) [^:]+: (pass$|not evaluated until S2b$|not evaluated until a later step|not evaluated on row|not evaluated at dist build)(?:: (?:(signed|fake|installed|signer|module|tie): )?)?`)
+	buildRE   = regexp.MustCompile(`^gate: check (\d+) [^:]+: (pass$|not evaluated until a later step|not evaluated on row|not evaluated at dist build)(?:: (?:(signed|fake|installed|signer|module|tie): )?)?`)
 )
 
 // passed holds dist build, which r is, to each check of ADR-060 decision 22 that it runs

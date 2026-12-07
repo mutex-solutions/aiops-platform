@@ -4428,6 +4428,20 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
       factory of the suite asks in the same way. The gate never mounts a fake, and the
       count of consumer-bound keys stays 15.
 
+    Note of 2026-12-06, on the third confirmation round of group 2 (ADR-063 decision 30)
+    and the decisions of that date under the owner's delegation of 2026-12-05 (the
+    eleventh addition under ADR-041 decision 35):
+    - Case 6 reads, at a lookup, an instance that a report holds as not ready, as
+      decision 62 has it, besides one whose line left. The suite adds that test inside
+      the minor, so its revision is 2 (ADR-060 decision 10), and the attestation of
+      `sidecars-static` names it.
+    - `sidecars-static` says through `Reported` of `sidecarsRecheck`, from `launch` 0.4,
+      which instances a report holds until they are offered again, each with the time
+      of the report on its clock, and the launcher names each in the status of the row
+      whose plugin is that instance (ADR-041 decision 18, *The report*).
+    - The closed form of decision 62 is read as one JSON object with nothing but white
+      space after it, in which no object names a member twice.
+
 68. **On Podman the network of a unit is the rootless reading** (Q29 (a)).
     - **The network.** On Podman the network of a unit is the network that `podman
       network create --internal <unit name>` makes on the rootless Podman of the site

@@ -2,10 +2,16 @@
 
 // Package kernelside is the kernel side of the remote protocol (ADR-063 decision 9), in
 // the directory that the addition of 2026-11-30 under ADR-041 decision 35 names. Its seam,
-// Over, and the TLS dial of group 2, Dial, take its construction data, Timings. Where
-// decisions 1 to 34 are silent or leave a choice, it follows the readings of the protocol
-// and the rule on effect ids of the addition of 2026-12-01 under decision 35, and the
-// second owner answers of 2026-12-01 on group 1, a later addition under that decision: a
+// Over, and its TLS dial, Dial, take its construction data, Timings. Dial takes also the
+// Files of the owner answers of 2026-12-05 on group 2, a later addition under decision
+// 35: the plugin id and the paths of the kernel's pair and of the pin, which it reads at
+// each dial; and a connection that it makes reads the pin again as its handshake passes
+// and every liveness interval, Timings.Ping, after, so that a pin that is deleted or
+// replaced ends the session with revoked (decision 26).
+//
+// Where decisions 1 to 34 are silent or leave a choice, it follows the readings of the
+// protocol and the rule on effect ids of the addition of 2026-12-01 under decision 35, and
+// the second owner answers of 2026-12-01 on group 1, a later addition under that decision: a
 // panic of a hook of its caller, Peer.Register, Peer.Unregister or Peer.Callback, or of
 // the methods of the error that it returns, is recovered on the goroutine of the kernel
 // side that runs it, logged with its value and its stack, and ends the session as a
@@ -56,11 +62,13 @@ package kernelside
 import "time"
 
 // Timings is the construction data of the kernel side (ADR-041 decision 16, its last
-// bullet): the values of the table of decision 16 that the ADR gives and those of
-// decision 18, in one value whose zero value is the values written there, since a field
-// left zero takes its written value (Resolve). The proxy of a release passes the zero
-// value; the proxy of the test distribution and the tests pass shorter values. No file,
-// row config or key sets them.
+// bullet): the values of the table of decision 16 that the ADR gives and the reconnect
+// values of decision 18, in one value whose zero value is the values written there, since
+// a field left zero takes its written value (Resolve). The waits after which a provider of
+// sidecars offers an endpoint again are values of that provider, sidecars-static, and not
+// of the kernel side (the owner answers of 2026-12-05 on group 2, answer G2-QB, under
+// decision 35). The proxy of a release passes the zero value; the proxy of the test
+// distribution and the tests pass shorter values. No file, row config or key sets them.
 type Timings struct {
 	// Decision 16.
 	Handshake    time.Duration // the dial, the TLS handshake, Hello, Open, Identify and the gate's verdict
@@ -76,12 +84,10 @@ type Timings struct {
 	Held       time.Duration // the time ACTIVE on the wire after which a session is held
 	Losses     int           // the sessions lost, none of them held, that fail the proxy with flapping
 	LossWindow time.Duration // within which those sessions are lost
-	FirstOffer time.Duration // the wait before the provider offers a reported endpoint again, doubling
-	LastOffer  time.Duration // the longest wait before an offer
-	OfferReset time.Duration // a report that follows an offer by this or more starts from FirstOffer
 }
 
-// Resolve returns t with each zero field set to the value that ADR-041 writes.
+// Resolve returns t with each field that is zero, or below zero, set to the value that
+// ADR-041 writes.
 func (t Timings) Resolve() Timings {
 	for _, f := range []struct {
 		v *time.Duration
@@ -91,16 +97,15 @@ func (t Timings) Resolve() Timings {
 		{&t.Pong, 5 * time.Second}, {&t.Deactivate, 2 * time.Second},
 		{&t.Budget, 30 * time.Second}, {&t.FirstWait, 250 * time.Millisecond}, {&t.LastWait, 5 * time.Second},
 		{&t.Held, 60 * time.Second}, {&t.LossWindow, 10 * time.Minute},
-		{&t.FirstOffer, 5 * time.Second}, {&t.LastOffer, 60 * time.Second}, {&t.OfferReset, 60 * time.Second},
 	} {
-		if *f.v == 0 {
+		if *f.v <= 0 {
 			*f.v = f.d
 		}
 	}
-	if t.Jitter == 0 {
+	if t.Jitter <= 0 {
 		t.Jitter = 0.2
 	}
-	if t.Losses == 0 {
+	if t.Losses <= 0 {
 		t.Losses = 8
 	}
 	return t

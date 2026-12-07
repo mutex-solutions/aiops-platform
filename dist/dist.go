@@ -8,9 +8,10 @@
 // the builder's input: the module list, the bindings and the required set of the
 // release (ADR-060 decision 20); go run ./tools/plugingen --write . generates from it
 // the module table, Modules in modules.go, each plugin with its manifest, which the root
-// package embeds, and writes distribution.yaml from it and from the binary's package
-// graph; make check fails when either differs. There is no init() registry: Table
-// builds the table when called, from the list in Modules.
+// package embeds, with the factory of the table, Remote, and writes distribution.yaml
+// from it and from the binary's package graph; make check fails when either differs.
+// There is no init() registry: Table builds the table when called, from the list in
+// Modules.
 //
 // This package, like cmd/aiops, must never import a test plugin, a fake or
 // sdk/testkit (07-c4-plugin-sdk.md:47, :564). test/dist is the separate
@@ -35,8 +36,9 @@ var signed []byte
 //go:embed limits.yaml
 var limitsYAML []byte
 
-// shipped holds the bundles and the profiles of the release: aiops-core, aiops-cli and the
-// profiles dev and cli (ADR-060 decision 27; ADR-061 decision 29).
+// shipped holds the bundles and the profiles of the release: aiops-core, aiops-cli, from
+// S2b aiops-selfhost, and the profiles dev and cli (ADR-060 decision 27; ADR-061 decision
+// 29; ADR-063 decision 39).
 //
 //go:embed all:bundles all:profiles
 var shipped embed.FS
@@ -73,9 +75,10 @@ func Manifest(fsys fs.FS, dir string) []byte {
 const ModulePath = "github.com/mutex-solutions/aiops-platform"
 
 // Table builds the module table and the registry around it from a list of modules,
-// each entry under the id of its manifest. The test distribution calls it with this
-// list plus its own.
-func Table(mods ...Module) (boot.Registry, error) {
+// each entry under the id of its manifest, with remote, the factory of the table, as
+// Registry.Remote (ADR-044 decision 39). The test distribution calls it with this list
+// plus its own.
+func Table(remote func(manifest []byte) (kernel.Plugin, error), mods ...Module) (boot.Registry, error) {
 	t := boot.ModuleTable{}
 	var errs []error
 	for _, m := range mods {
@@ -95,6 +98,7 @@ func Table(mods ...Module) (boot.Registry, error) {
 		LoaderConfig: func(rows []loaderdef.EntrySpec, batch boot.BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any {
 			return loader.Config{Rows: rows, Batch: batch, Plugins: plugins, Remote: remote}
 		},
+		Remote: remote,
 	}, nil
 }
 
@@ -103,14 +107,14 @@ func Table(mods ...Module) (boot.Registry, error) {
 // them, and a file of the home wins over a shipped one.
 func Shipped() fs.FS { return shipped }
 
-// Load returns the registry, the signed distribution manifest and the limits of the
-// release distribution.
+// Load returns the registry, with the factory of the release's table, the signed
+// distribution manifest and the limits of the release distribution.
 func Load() (boot.Registry, []byte, boot.Limits, error) {
 	lim, err := boot.ParseLimits("limits.yaml", limitsYAML)
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, fmt.Errorf("dist: %w", err)
 	}
-	reg, err := Table(Modules()...)
+	reg, err := Table(Remote(), Modules()...)
 	if err != nil {
 		return boot.Registry{}, nil, boot.Limits{}, fmt.Errorf("dist: %w", err)
 	}

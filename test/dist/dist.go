@@ -18,11 +18,13 @@ import (
 	"io/fs"
 	"strings"
 	"testing/fstest"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	"github.com/mutex-solutions/aiops-platform/examples"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	aiopsremote "github.com/mutex-solutions/aiops-platform/plugins/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/dist/def"
 	badconfig "github.com/mutex-solutions/aiops-platform/test/dist/plugins/bad-config"
@@ -30,6 +32,7 @@ import (
 	foreignattestation "github.com/mutex-solutions/aiops-platform/test/dist/plugins/foreign-attestation"
 	leakygoroutine "github.com/mutex-solutions/aiops-platform/test/dist/plugins/leaky-goroutine"
 	panicapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/panic-apply"
+	probeprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/probe-provider"
 	rogueprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-provider"
 	slowapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/slow-apply"
 	slowdispose "github.com/mutex-solutions/aiops-platform/test/dist/plugins/slow-dispose"
@@ -89,6 +92,7 @@ func Modules() []dist.Module {
 		m(foreignattestation.New(), "foreign-attestation"),
 		m(teststate.New(), "teststate"),
 		m(testsubmit.New(), "testsubmit"),
+		m(probeprovider.New(), "probe-provider"),
 	)
 	for _, p := range examples.Plugins() {
 		_, name, _ := strings.Cut(p.ID, "/example-")
@@ -97,9 +101,18 @@ func Modules() []dist.Module {
 	return mods
 }
 
-// Distribution returns what the test binary links.
+// timings are the Timings of the proxy of the test distribution, shorter than those of a
+// release so that they fit its limits.yaml, a load deadline and a dispose deadline of 1 s
+// each (ADR-041 decision 16; the owner answers of 2026-12-05 on group 2, answer G2-Q12).
+var timings = aiopsremote.Timings{Handshake: 700 * time.Millisecond, UpdateConfig: 500 * time.Millisecond, Ping: time.Second,
+	Pong: time.Second, Deactivate: 400 * time.Millisecond, Budget: 5 * time.Second, FirstWait: 50 * time.Millisecond,
+	LastWait: 500 * time.Millisecond, Held: 5 * time.Second}
+
+// Distribution returns what the test binary links: the table of Modules, whose proxy is
+// the factory of plugins/remote with the timings above, which may serve the test
+// definition probe through its provider (answers G2-Q12 and G2-QA).
 func Distribution() (serve.Distribution, error) {
-	reg, err := dist.Table(Modules()...)
+	reg, err := dist.Table(aiopsremote.Factory(timings, []aiopsremote.Callback{probeprovider.Served()}), Modules()...)
 	if err != nil {
 		return serve.Distribution{}, fmt.Errorf("testdist: %w", err)
 	}

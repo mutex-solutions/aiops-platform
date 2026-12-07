@@ -22,9 +22,14 @@ func imp(paths ...string) string {
 	return s + ")\n"
 }
 
+// mainImp is imp in a main package.
+func mainImp(paths ...string) string {
+	return strings.Replace(imp(paths...), "package p", "package main", 1)
+}
+
 func noList(string, string) ([]string, error) { return nil, nil }
 
-func write(t *testing.T, dir, name, content string) {
+func write(t testing.TB, dir, name, content string) {
 	t.Helper()
 	put(t, dir, map[string]string{name: content})
 }
@@ -164,6 +169,18 @@ func TestImports(t *testing.T) {
 		{"internal test remotehost", "internal/serve/a_test.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"plugin remotehost", "plugins/a/plugin.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
 		{"plugin remote", "plugins/a/internal/x/x.go", imp(mp + "/sdk/remote/v0"), "a plugin imports"},
+		// The proxy plugin, plugins/remote with its internal package, imports the module
+		// sdk/remote: the root package, v0, handshake, kernelside and the generated adapters
+		// sdk/remote/def/<name>/v<N>, tests included. It never imports sdk/remotehost, and no
+		// other plugin imports either module (ADR-054 decision 57; ADR-063 decisions 9 and 11).
+		{"proxy imports the module sdk/remote", "plugins/remote/internal/proxy/a.go",
+			imp(mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake", mp+"/sdk/remote/kernelside", mp+"/sdk/remote/def/echoers/v0"), ""},
+		{"proxy plugin.go imports the kernel side", "plugins/remote/plugin.go", imp(mp+"/sdk/remote/kernelside", mp+"/sdk/remote/def/stampers/v0"), ""},
+		{"proxy test imports v0 and handshake", "plugins/remote/internal/proxy/a_test.go", imp(mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake"), ""},
+		{"proxy imports remotehost", "plugins/remote/internal/proxy/a.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
+		{"proxy test imports remotehost", "plugins/remote/internal/proxy/a_test.go", imp(mp + "/sdk/remotehost"), "a plugin imports"},
+		{"proxy imports another package of sdk/remote", "plugins/remote/internal/proxy/a.go", imp(mp + "/sdk/remote/internal/x"), "a plugin imports"},
+		{"another plugin named remote-x imports sdk/remote", "plugins/remote-x/plugin.go", imp(mp + "/sdk/remote"), "a plugin imports"},
 		{"example remotehost", "examples/a/plugin.go", imp(mp + "/sdk/remotehost"), "an example imports"},
 		{"example test remote", "examples/a/plugin_test.go", imp(mp + "/sdk/remote"), "an example imports"},
 		{"boot remote", "boot/a.go", imp(mp + "/sdk/remote"), "boot imports"},
@@ -182,6 +199,25 @@ func TestImports(t *testing.T) {
 		{"sdk/gate remotehost", "sdk/gate/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"sdk/entity test remote", "sdk/entity/x_test.go", imp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
 		{"sdk/testkit remotehost", "sdk/testkit/x/x.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		// The wire directory of the tests, test/remotewire, imports the root package of
+		// sdk/remote, v0, handshake and kernelside, for the plugin halves of the test
+		// definition and a scripted kernel; a main package there, a remote test plugin, also
+		// sdk/remotehost and the generated adapters, and its tests the proxy plugin,
+		// kerneltest and the suites, which they may import already (ADR-054 decisions 56 and
+		// 57, their notes of 2026-12-01 and 2026-12-05). A package of it that is not a main,
+		// a main elsewhere under test/ and any other package of the two modules stay refused.
+		{"wire imports four packages of sdk/remote", "test/remotewire/probe/v0/a.go",
+			imp(mp+"/sdk/remote", mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake", mp+"/sdk/remote/kernelside"), ""},
+		{"wire test imports v0 and handshake", "test/remotewire/x/x_test.go", imp(mp+"/sdk/remote/v0", mp+"/sdk/remote/handshake"), ""},
+		{"test plugin main imports remotehost and an adapter", "test/remotewire/cmd/x/main.go", mainImp(mp+"/sdk/remotehost", mp+"/sdk/remote/def/echoers/v0", mp+"/sdk/remote"), ""},
+		{"test of a test plugin main imports remotehost", "test/remotewire/cmd/x/main_test.go", mainImp(mp+"/sdk/remotehost", mp+"/sdk/remote/v0"), ""},
+		{"test of a test plugin main imports the proxy, kerneltest and a suite", "test/remotewire/cmd/x/main_test.go",
+			mainImp(mp+"/plugins/remote", mp+"/sdk/testkit/kerneltest", mp+"/sdk/def/echoers/v0/conformance"), ""},
+		{"wire package that is not a main imports remotehost", "test/remotewire/probe/v0/a.go", imp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"wire test that is not a main imports an adapter", "test/remotewire/x/x_test.go", imp(mp + "/sdk/remote/def/echoers/v0"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"wire imports another package of sdk/remote", "test/remotewire/x/x.go", imp(mp + "/sdk/remote/internal/x"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"main outside the wire directory imports remotehost", "test/dist/cmd/x/main.go", mainImp(mp + "/sdk/remotehost"), "imports neither sdk/remote nor sdk/remotehost"},
+		{"main outside the wire directory imports the root package", "test/x/main.go", mainImp(mp + "/sdk/remote"), "imports neither sdk/remote nor sdk/remotehost"},
 		// A package under testdata is built once a file imports it, and no walk of make
 		// check reads it, so an import of one would carry code past every row, the fence
 		// of the seam and the report of the marks: the kernel side would link

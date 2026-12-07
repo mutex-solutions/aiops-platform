@@ -372,10 +372,11 @@ func TestSession(t *testing.T) {
 }
 
 // An error whose Error, As, Is or Unwrap panics, as the Error of a typed nil pointer that
-// reads a field does, panics where its status is read on the goroutine of the
-// session's changes: the error of the plugin's Apply, of its Decode under UpdateConfig and
-// of an adapter's Provide. The panic is recovered there and logged with its value and its
-// stack, and Activated or ConfigUpdated carries the row of decision 10 for a panic,
+// reads a field does, panics where guard reads it, on the goroutine of the code of the
+// plugin that returned it (the owner answers of 2026-12-05, answer 1): the error of the
+// plugin's Apply, of its Decode under UpdateConfig and of an adapter's Provide. The panic
+// is recovered there and logged with its value and its stack, and Activated or
+// ConfigUpdated carries the row of decision 10 for a panic,
 // INTERNAL with no reason, which fails the proxy as any error does; the process goes on,
 // and the session answers Ping, as the plugin's kernel goes on in the kernel process. Each
 // case runs in a process of its own, which such a panic would end.
@@ -569,28 +570,48 @@ func TestCodePanic(t *testing.T) {
 // session's changes survives it: a Deactivate after the Activated is answered, and so is
 // an UpdateConfig after the ConfigUpdated. The answer is awaited for 5 s, half the load
 // deadline of the process, which a step whose code ended with nothing to say waits for.
+// The methods of the error that the plugin's Apply or Decode or an adapter's Provide
+// returns are read as part of that code (the owner answers of 2026-12-05, answer 1): an
+// error whose Error or Unwrap calls runtime.Goexit is read as a runtime.Goexit of the code
+// that returned it.
 func TestCodeGoexit(t *testing.T) {
 	boom := func(cfg any) bool { return cfg.(map[string]any)["note"] == "boom" }
-	for _, tc := range []struct{ name, what, frame string }{
-		{"Apply", "the plugin's Apply", "TestCodeGoexit"},
-		{"Decode at Activate", "the plugin's Decode", "TestCodeGoexit"},
-		{"Decode under UpdateConfig", "the plugin's Decode", "TestCodeGoexit"},
-		{"Provide", "the Provide of the adapter of echoers@0.2", "goexitProvider.Provide"},
-		{"the hand-off", "the plugin's hand-off", "TestCodeGoexit"},
-		{"the handler", "the contribution of " + remoteechoers.Echoer_Echo_FullMethodName, "remotehost.reply("},
+	for _, tc := range []struct {
+		name, what, frame string
+		err               error // returned in place of the runtime.Goexit of the code
+	}{
+		{"Apply", "the plugin's Apply", "TestCodeGoexit", nil},
+		{"Decode at Activate", "the plugin's Decode", "TestCodeGoexit", nil},
+		{"Decode under UpdateConfig", "the plugin's Decode", "TestCodeGoexit", nil},
+		{"Provide", "the Provide of the adapter of echoers@0.2", "goexitProvider.Provide", nil},
+		{"the hand-off", "the plugin's hand-off", "TestCodeGoexit", nil},
+		{"the handler", "the contribution of " + remoteechoers.Echoer_Echo_FullMethodName, "remotehost.reply(", nil},
+		{"Apply, an error whose Error calls it", "the plugin's Apply", "goexitError.Error", goexitError{}},
+		{"Apply, an error whose Unwrap calls it", "the plugin's Apply", "goexitError.Unwrap", goexitError{"refused"}},
+		{"Decode at Activate, an error whose Error calls it", "the plugin's Decode", "goexitError.Error", goexitError{}},
+		{"Decode under UpdateConfig, an error whose Error calls it", "the plugin's Decode", "goexitError.Error", goexitError{}},
+		{"Provide, an error whose Error calls it", "the Provide of the adapter of echoers@0.2", "goexitError.Error", goexitError{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := kernel.Plugin{ID: "acme/echo", Apply: func(_ *kernel.Context, cfg any) error {
-				if tc.name == "Apply" && boom(cfg) {
+			code, _, _ := strings.Cut(tc.name, ",")
+			// exit calls runtime.Goexit, or returns the error of the case.
+			exit := func() error {
+				if tc.err == nil {
 					runtime.Goexit()
+				}
+				return tc.err
+			}
+			p := kernel.Plugin{ID: "acme/echo", Apply: func(_ *kernel.Context, cfg any) error {
+				if code == "Apply" && boom(cfg) {
+					return exit()
 				}
 				return nil
 			}}
-			if strings.HasPrefix(tc.name, "Decode") {
+			if strings.HasPrefix(code, "Decode") {
 				p.Decode = func(raw any) (any, error) {
 					if boom(raw) {
-						runtime.Goexit()
+						return nil, exit()
 					}
 					return raw, nil
 				}
@@ -600,8 +621,8 @@ func TestCodeGoexit(t *testing.T) {
 					runtime.Goexit()
 				}
 			}), version: "1.2.3", manifest: volatileManifest}
-			if tc.name == "Provide" {
-				h.adapters = []remote.Adapter{goexitProvider{"echoers@0.2"}}
+			if code == "Provide" {
+				h.adapters = []remote.Adapter{goexitProvider{"echoers@0.2", tc.err}}
 			}
 			if tc.name == "the handler" {
 				h = &host{plugin: (&contributor{}).plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{remoteechoers.Adapter, remotestampers.Adapter}}
@@ -623,7 +644,7 @@ func TestCodeGoexit(t *testing.T) {
 			}
 			var step func() (*remotev0.Status, bool)
 			var after *remotev0.KernelFrame
-			switch tc.name {
+			switch code {
 			case "the handler":
 				k.activateUser(`{"echoers":["a"],"stampers":[]}`, ok)
 				step = func() (*remotev0.Status, bool) {
@@ -667,10 +688,32 @@ func TestCodeGoexit(t *testing.T) {
 	}
 }
 
-// goexitProvider is a definition adapter whose Provide calls runtime.Goexit.
-type goexitProvider struct{ definition }
+// goexitProvider is a definition adapter whose Provide calls runtime.Goexit, or returns
+// its error when it has one.
+type goexitProvider struct {
+	definition
+	err error
+}
 
-func (goexitProvider) Provide(*kernel.Context, remote.Session) error {
+func (p goexitProvider) Provide(*kernel.Context, remote.Session) error {
+	if p.err == nil {
+		runtime.Goexit()
+	}
+	return p.err
+}
+
+// goexitError is an error whose Error calls runtime.Goexit, or, with a text, whose Unwrap
+// does.
+type goexitError struct{ text string }
+
+func (e goexitError) Error() string {
+	if e.text == "" {
+		runtime.Goexit()
+	}
+	return e.text
+}
+
+func (e goexitError) Unwrap() error {
 	runtime.Goexit()
 	return nil
 }

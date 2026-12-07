@@ -11,8 +11,10 @@ import (
 )
 
 // The checks of S2a (ADR-060 decisions 14 to 17): 1, 2, 4, 5, 6 and 10, the signed and
-// fake parts of check 7 and the installed-artifact clause of check 8. Each reads data
-// only: manifests, served data, the statements, the records of install and trust.yaml.
+// fake parts of check 7 and the installed-artifact clause of check 8; and of S2b, the
+// clauses of checks 3 and 9 that need no connection (ADR-063 decisions 15 and 16). Each
+// reads data only: manifests, served data, the statements, the records of install and
+// trust.yaml.
 
 // GateInput is what an entry point of the gate holds (ADR-060 decision 17). A field
 // the entry point does not hold is zero, and the clauses that read it are the ones
@@ -169,7 +171,7 @@ func (g *gate) remote(id string) bool {
 	return ok && err == nil
 }
 
-// checks returns the S2a failures of one enabled row whose plugin resolved, on each of
+// checks returns the failures of one enabled row whose plugin resolved, on each of
 // its subjects.
 func (g *gate) checks(r ComposedRow) []RowResult {
 	var out []RowResult
@@ -183,16 +185,31 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 		art = r.Plugin // a row of an installed plugin that no artifact bundle inserted (ADR-020 decision 12)
 	}
 	// A remote artifact is no plugin of the module table and takes no rebuild: it is the
-	// one subject of its rows (08-profiles-roadmap-adrs.md:393; ADR-063 decision 12).
-	var subs []*subject
+	// subject of its rows (08-profiles-roadmap-adrs.md:393; ADR-063 decision 12), and the
+	// code that runs it, the entry of the proxy plugin, is their second subject, for the
+	// module clause and the tie of check 5 and for check 10 alone (ADR-020 decision 32): its
+	// versions and its stability are no clause of the row, and a manifest of it that does
+	// not read leaves its attestation unjudged, which check 10 says.
+	var subs, code []*subject
 	switch e, built := g.in.Mods[r.Plugin]; {
 	case built && e.Runs == "" || art != r.Plugin:
 		subs = append(subs, g.subject(r.Plugin, false))
+	case e.Runs != "":
+		code = append(code, g.subject(e.Runs, false))
 	case !g.remote(art):
 		f(CheckTrust, RuleModule, "row %q: plugin %s is not in the module table the binary runs: its module takes a rebuild", r.ID, r.Plugin)
 	}
 	if art != "" {
 		subs = append(subs, g.subject(art, true))
+	}
+	for _, s := range code {
+		what := "plugin " + s.id
+		out = append(out, g.trust(r, s, what)...)
+		if s.err != nil {
+			f(CheckAttestation, RuleAttestation, "row %q: %s: its manifest, which its attestation names, does not read: %v", r.ID, what, s.err)
+			continue
+		}
+		out = append(out, g.attested(r, s, what)...)
 	}
 	for _, s := range subs {
 		what := "plugin " + s.id
@@ -209,10 +226,11 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 			continue
 		}
 		out = append(out, g.versions(r, s, what)...)
+		out = append(out, g.remoteClauses(r, s, what)...)
 		if rank(s.man.Stability) < rank(g.min) {
 			f(CheckStability, RuleStability, "row %q: %s is %s, below the profile's minStability %s", r.ID, what, s.man.Stability, g.min)
 		}
-		if s.art == nil && s.att == nil && art == r.Plugin {
+		if s.art == nil && s.att == nil && art == r.Plugin && s.id == r.Plugin {
 			continue // the install record of the plugin's artifact is its attestation (ADR-020 decision 10)
 		}
 		out = append(out, g.attested(r, s, what)...)
@@ -272,6 +290,84 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 	return out
 }
 
+// remoteClauses are the clauses of checks 3 and 9 that need no connection, on a subject
+// whose manifest lists the runtime remote (ADR-063 decisions 16 and 46): the majors of
+// requires.remoteProtocol against those that the distribution serves, and the
+// contribution-set clause by the table of ADR-048 decision 39, which admits a uses entry
+// that registers lists too (ADR-048 decision 46).
+func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult {
+	m := s.man
+	if !slices.Contains(m.Runtimes, "remote") {
+		return nil
+	}
+	var out []RowResult
+	f := func(check int, rule Rule, format string, a ...any) {
+		out = append(out, g.fail(check, r.Row, rule, false, "row %q: %s: "+format, append([]any{r.ID, what}, a...)...))
+	}
+	var served []int
+	if g.in.Dist != nil {
+		served = g.in.Dist.Serves.RemoteProtocol
+	}
+	if !slices.ContainsFunc(m.Requires.RemoteProtocol, func(n int) bool { return slices.Contains(served, n) }) {
+		f(CheckRemoteProto, RuleRemoteMajors, "requires.remoteProtocol %v shares no major with the majors %v that the distribution serves (ADR-063 decision 46)",
+			m.Requires.RemoteProtocol, served)
+	}
+	const c, rule = CheckRemoteScope, RuleContribution
+	for _, k := range m.Provides {
+		f(c, rule, "provides %s: remote code provides no key (07-c4-plugin-sdk.md:1115)", k.Key)
+	}
+	for _, k := range m.Registers {
+		if sd, _ := g.servedKey(k.Key, k.Major); sd.Remote != "contrib" {
+			f(c, rule, "registers %s at major %d, which is no key of a served definition marked contrib (ADR-048 decision 39)", k.Key, k.Major)
+		}
+	}
+	// A hooks entry names no major, so the mark of its hook is read at each served major
+	// that holds a version that requires.definitions names, as the handshake reads it at
+	// the major of a listener (decided under the owner's delegation of 2026-12-05).
+	var required []ServedDefinition
+	if g.in.Dist != nil {
+		for name, sds := range g.in.Dist.Serves.Definitions {
+			required = append(required, slices.DeleteFunc(slices.Clone(sds), func(sd ServedDefinition) bool { return !requiredAt(m, name, sd) })...)
+		}
+	}
+	for _, h := range m.Hooks {
+		if !slices.ContainsFunc(required, func(sd ServedDefinition) bool { return sd.Hooks[h.Hook].Remote == "yes" }) {
+			f(c, rule, "listens on %s, which serves does not mark remote at a version that requires.definitions names (ADR-048 decision 39)", h.Hook)
+		}
+	}
+	for _, u := range m.Uses {
+		switch sd, class := g.servedKey(u.Key, u.Major); {
+		case strings.HasSuffix(u.Key, ".Bound"):
+			f(c, rule, "uses %s, a bound view (ADR-048 decision 39)", u.Key)
+		case class.Consumer == "bound" || class.Consumer == "signed":
+			f(c, rule, "uses %s, of the consumer class %s, whatever the mark of its definition (ADR-048 decision 39)", u.Key, class.Consumer)
+		case slices.Contains(m.Registers, ManifestKey{u.Key, u.Major}): // judged as a registration (ADR-048 decision 46)
+		case sd.Remote != "callback":
+			f(c, rule, "uses %s at major %d, which is no key of a served definition marked callback (ADR-048 decision 39)", u.Key, u.Major)
+		}
+	}
+	return out
+}
+
+// requiredAt reports whether requires.definitions of m names a version of the definition
+// name that its served major sd holds, by the minor rule of check 2.
+func requiredAt(m Manifest, name string, sd ServedDefinition) bool {
+	return slices.ContainsFunc(m.Requires.Definitions[name], func(v string) bool { return minorServed(v, sd.Version, sd.CompatibleFrom) })
+}
+
+// servedKey returns the served major that declares key at major, and the class of key
+// there; the zero values for none. The kernel part declares its keys at no major and
+// carries no mark: they belong to pluginApi (ADR-044 decision 35).
+func (g *gate) servedKey(key string, major int) (ServedDefinition, KeyClass) {
+	for _, sd := range servedDefinitions(g.in.Dist) {
+		m, _, versioned := majorMinor(sd.Version)
+		if c, ok := sd.Classes[key]; ok && (!versioned || m == major) {
+			return sd, c
+		}
+	}
+	return ServedDefinition{}, KeyClass{}
+}
+
 // minorServed is the minor rule of check 2 (08-profiles-roadmap-adrs.md:498): the same
 // major; on a stable major a served minor at least the one needed; at major 0 the same
 // minor, or one from compatibleFrom up to the served minor.
@@ -299,10 +395,12 @@ func servedList(sds []ServedDefinition) string {
 // trust is check 5 for one subject: a plugin of the module table passes through the
 // signer of the trusted manifest, and its module must tie to that manifest (ADR-020
 // decisions 12 and 13); an installed artifact needs its kept files to match the
-// digest and a signer that trust.yaml lists for its id and runtimes, or allowUnsigned
-// (ADR-020 decisions 6 and 8; ADR-047 decision 18), and one with no module whose id is
-// under a reserved owner needs the release key the binary carries as its signer
-// (ADR-048 decision 14).
+// digest and a signer that trust.yaml lists for its id and runtimes, or allowUnsigned,
+// which covers no remote code (ADR-020 decisions 6, 8 and 45; ADR-047 decision 18), and
+// one with no module whose id is under a reserved owner, which no entry of trust.yaml
+// names, needs the release key the binary carries as its signer (ADR-048 decision 14):
+// remote code passes with it (ADR-020 decision 38), and a pack waits for S6a, where the
+// release key signs contrib packs (ADR-020 decision 17).
 func (g *gate) trust(r ComposedRow, s *subject, what string) []RowResult {
 	var out []RowResult
 	f := func(rule Rule, format string, a ...any) {
@@ -327,10 +425,17 @@ func (g *gate) trust(r ComposedRow, s *subject, what string) []RowResult {
 	if rec := a.Record; s.err == nil && (rec.ID != man.ID || rec.Version != man.Version || !slices.Equal(rec.Runtimes, man.Runtimes)) {
 		f(RuleRecord, "the record of %s vouches for %s@%s %v, and the kept manifest is %s@%s %v", a.Digest, rec.ID, rec.Version, rec.Runtimes, man.ID, man.Version, man.Runtimes)
 	}
-	switch owner, _, _ := strings.Cut(s.id, "/"); {
-	case a.Record.Module == nil && (owner == "aiops" || owner == "contrib") && (in.ReleaseKey == "" || a.Record.Signer != in.ReleaseKey):
+	owner, _, _ := strings.Cut(s.id, "/")
+	reserved := a.Record.Module == nil && (owner == "aiops" || owner == "contrib")
+	listed := a.Record.Signer == Unsigned && in.Trust != nil && slices.Contains(in.Trust.AllowUnsigned, s.id)
+	remote := slices.Contains(man.Runtimes, "remote") || slices.Contains(a.Record.Runtimes, "remote")
+	switch {
+	case reserved && (in.ReleaseKey == "" || a.Record.Signer != in.ReleaseKey):
 		f(RuleSigner, "it has no module, its id is under the reserved owner %s, and its signer %s is not the release key the binary carries (ADR-048 decision 14)", owner, a.Record.Signer)
-	case a.Record.Signer == Unsigned && in.Trust != nil && slices.Contains(in.Trust.AllowUnsigned, s.id):
+	case reserved && remote: // signed by the release key, which no entry of trust.yaml can name (ADR-020 decision 38)
+	case listed && remote:
+		f(RuleSigner, "no verified signer is recorded beside %s, and allowUnsigned, which lists %s, does not cover remote code (ADR-020 decision 45)", a.Digest, s.id)
+	case listed:
 	case a.Record.Signer == Unsigned:
 		f(RuleSigner, "no verified signer is recorded beside %s, and allowUnsigned does not list %s", a.Digest, s.id)
 	case len(g.covering(s.id, a.Record.Signer, man.Runtimes)) == 0:

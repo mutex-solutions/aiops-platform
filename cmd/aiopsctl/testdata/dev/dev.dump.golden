@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:effc0f9499293c3a25a3075c27b2545c7f48609fba05e007650871af2f4bd113
+digest sha256:1612fea7f7afc5e641b128f05a5e38b6840102665dde937eae29b23323f74aa8
 roles all
 
 ##  (layer 0)
@@ -27,6 +27,11 @@ row reload-socket plugin=aiops/reload-socket enabled=true required=false group=f
 row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+## bundle:aiops-selfhost (layer 1)
+
+row sidecars-static plugin=aiops/sidecars-static enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
 ## required set
 rows loader, readiness, reload, restart-policy
 keys clock
@@ -39,20 +44,21 @@ key configRefsDryRun: config-refs
 key configRefsReady: config-refs
 key loader: loader
 key reload: reload
+key sidecars: sidecars-static
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:2fc79f6fe27442679eb364c52a9bbc5c523e578a833e93ad9e19ce6d47d656fa is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:b646229d5839035facabbb163e22e2012baf05658332306d9d6c3b8a6f723e61 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)
 check 2 Definition versions: pass (later: exemptions (compatibility.yaml) are S6b)
-check 3 Remote protocol: not evaluated until S2b
+check 3 Remote protocol: pass (not evaluated: digest: no connection: aiopsctl dials no instance (ADR-063 decision 59); registrations: no connection: aiopsctl dials no instance (ADR-063 decision 59))
 check 4 Stability: pass (later: exemptions (compatibility.yaml) are S6b)
 check 5 Trust: pass (later: the index clause is S6a)
 check 6 Licence: pass
 check 7 Key and hook classes: pass
 check 8 Layer rules: pass (later: the tenant overlay is S4b, the scope: tenant clause S4a)
-check 9 Remote scope: not evaluated until S2b
+check 9 Remote scope: pass (not evaluated: profile: no profile holds tenants before S4a (ADR-063 decision 47))
 check 10 Attestation: pass
 
 ## diagnostics

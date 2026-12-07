@@ -22,10 +22,14 @@ import (
 // checked against the name that the generator library of protoc-gen-go, at the pin of the
 // root module, gives it, a letter after a digit starting a new word among them, and a
 // field named as a method that protoc-gen-go writes on the message, or as the getter of a
-// field before it, taking a _.
+// field before it, taking a _. The field of a Go name is its snake case, which splits at
+// a digit and in a run of upper-case letters where the Go name splits, and so does the Go
+// name that protoc-gen-go gives the field (the owner answers of 2026-12-05, answer 2,
+// under ADR-041 decision 35).
 func TestCamelIsTheNameOfProtocGenGo(t *testing.T) {
 	names := []string{"msg", "run_id", "result", "result_1", "result_2", "ipv4addr", "x2y", "s3_bucket", "sha256sum", "a_b_c",
-		"reset", "string", "proto_message", "marshal", "unmarshal", "extension_range_array", "extension_map", "descriptor", "x", "get_x"}
+		"reset", "string", "proto_message", "marshal", "unmarshal", "extension_range_array", "extension_map", "descriptor", "x", "get_x",
+		"base64_data", "user_id_list", "http_server"}
 	msg := &descriptorpb.DescriptorProto{Name: proto.String("M")}
 	for i, n := range names {
 		msg.Field = append(msg.Field, &descriptorpb.FieldDescriptorProto{Name: proto.String(n), Number: proto.Int32(int32(i + 1)),
@@ -37,10 +41,19 @@ func TestCamelIsTheNameOfProtocGenGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := goNames(names)
+	got, byField := goNames(names), map[string]string{}
 	for i, fd := range gen.Files[0].Messages[0].Fields {
+		byField[string(fd.Desc.Name())] = fd.GoName
 		if got[i] != fd.GoName {
 			t.Errorf("the field %q is named %q, and protoc-gen-go names it %q", fd.Desc.Name(), got[i], fd.GoName)
+		}
+	}
+	for _, n := range []struct{ goName, field, protoc string }{
+		{"runID", "run_id", "RunId"}, {"base64Data", "base64_data", "Base64Data"}, {"s3Bucket", "s3_bucket", "S3Bucket"},
+		{"userIDList", "user_id_list", "UserIdList"}, {"HTTPServer", "http_server", "HttpServer"},
+	} {
+		if f := snake(n.goName); f != n.field || byField[f] != n.protoc {
+			t.Errorf("the Go name %s has the field %q, which protoc-gen-go names %q; want %q, named %q", n.goName, f, byField[f], n.field, n.protoc)
 		}
 	}
 }
@@ -91,6 +104,10 @@ func TestGoNamesOfFieldsDeclaredAgainstTheirNumbers(t *testing.T) {
 			[]*descriptorpb.FieldDescriptorProto{stringField("get_x2", 2), stringField("x2", 1)}, []*descriptorpb.FieldDescriptorProto{stringField("result", 1)}},
 		{"results a1b and a1_b", "(ctx context.Context, who string) (a1b string, a1_b string, err error)", []string{"who"}, []string{"a1b", "a1_b"},
 			[]*descriptorpb.FieldDescriptorProto{stringField("who", 1)}, []*descriptorpb.FieldDescriptorProto{stringField("a1_b", 2), stringField("a1b", 1)}},
+		// The field of a Go name is its snake case, which splits at a digit and in a run of
+		// upper-case letters (the owner answers of 2026-12-05, answer 2).
+		{"parameters base64Data and userIDList", "(ctx context.Context, base64Data string, userIDList string) (string, error)", []string{"base64Data", "userIDList"}, []string{"result"},
+			[]*descriptorpb.FieldDescriptorProto{stringField("user_id_list", 2), stringField("base64_data", 1)}, []*descriptorpb.FieldDescriptorProto{stringField("result", 1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			set, src := adapterInput(t)

@@ -117,10 +117,13 @@ type build struct {
 	progress io.Writer
 }
 
-// tablePlugin is a plugin of the module table: package, accessor and manifest.
+// tablePlugin is a plugin of the module table: package, accessor and manifest, and
+// whether it is the release's aiops/remote, whose Proxy is the factory of the table
+// (ADR-044 decision 39).
 type tablePlugin struct {
 	pkg, accessor string
 	manifest      []byte
+	proxy         bool
 }
 
 // Build runs one build on the local path.
@@ -451,7 +454,10 @@ func (b *build) plugin(p module.Version) error {
 }
 
 // tablePackages returns each package of the module zip file of path at version that holds a
-// plugin.yaml outside testdata/, with its accessor and its manifest.
+// plugin.yaml outside testdata/, with its accessor and its manifest. The package that
+// declares aiops/remote in one of the six release modules is the proxy, whose func Proxy
+// is the factory of the table (ADR-044 decision 39): a package of a site module that
+// declares that id is none, and Manifest.Write refuses it.
 func tablePackages(file, path, version string) ([]tablePlugin, error) {
 	z, err := zip.OpenReader(file)
 	if err != nil {
@@ -467,7 +473,7 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 	var out []tablePlugin
 	for _, dir := range sortedKeys(dirs) {
 		var manifest []byte
-		accessor := ""
+		accessor, factory := "", false
 		for _, f := range dirs[dir] { // a plugin.yaml and the Go files, the rest unread
 			name := filepath.Base(f.Name)
 			if name != "plugin.yaml" && (!strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go")) {
@@ -480,17 +486,23 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 				manifest = data
 			default:
 				if f, err := parser.ParseFile(token.NewFileSet(), "", data, parser.SkipObjectResolution); err == nil {
-					accessor = plugingen.Accessor(accessor, f)
+					accessor, factory = plugingen.Accessor(accessor, f), factory || plugingen.Factory(f)
 				}
 			}
 		}
 		if manifest == nil || strings.Contains("/"+dir+"/", "/testdata/") {
 			continue
 		}
-		if accessor == "" {
+		pkg := strings.TrimSuffix(path+"/"+dir, "/.")
+		m, _ := boot.ReadManifest(pkg+"/plugin.yaml", manifest, boot.ManifestLenient)
+		proxy := m.ID == boot.RemoteID && slices.Contains(sdkModules, path)
+		switch {
+		case accessor == "":
 			return nil, fmt.Errorf("%s/%s holds a plugin.yaml and declares neither var Plugin nor func New()", path, dir)
+		case proxy && !factory:
+			return nil, fmt.Errorf("%s declares %s and no func Proxy, the factory of the module table (ADR-044 decision 39)", pkg, boot.RemoteID)
 		}
-		out = append(out, tablePlugin{pkg: strings.TrimSuffix(path+"/"+dir, "/."), accessor: accessor, manifest: manifest})
+		out = append(out, tablePlugin{pkg: pkg, accessor: accessor, manifest: manifest, proxy: proxy})
 	}
 	return out, nil
 }
@@ -814,7 +826,7 @@ func (b *build) gate(manifest []byte) error {
 		return err
 	}
 	g := boot.GateWith(boot.WithLoader(c), boot.GateInput{Entry: boot.EntryBuild, Mods: mods, Bindings: d.Bindings(), Dist: &d, Artifacts: map[string]boot.Artifact{}})
-	fmt.Fprintln(b.progress, "gate: "+strings.Join(g.Report(), "\ngate: ")) // never empty: checks 3 and 9 are S2b
+	fmt.Fprintln(b.progress, "gate: "+strings.Join(g.Report(), "\ngate: ")) // never empty: dist build evaluates neither check 3 nor check 9
 	return g.Denied()
 }
 

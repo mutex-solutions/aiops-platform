@@ -37,7 +37,7 @@ const (
 	docTools    = "ADR-061 decision 21; ADR-044, Consequences"
 	docModZip   = "ADR-044, Consequences; the owner's decision of 2026-11-24"
 	docRemote   = "07-c4-plugin-sdk.md:32; ADR-054 decision 57"
-	docInProc   = "ADR-054 decision 57; ADR-041 decision 28"
+	docInProc   = "ADR-054 decisions 56 and 57; ADR-041 decision 28"
 	docTestdata = "ADR-054 decision 40; ADR-060 decision 22"
 )
 
@@ -154,6 +154,11 @@ func isSDKPlugin(p string) bool { return hasPath(p, modPath+"/sdk/plugin") }
 func isRemote(p string) bool    { return hasPath(p, modPath+"/sdk/remote") }
 func isHost(p string) bool      { return hasPath(p, modPath+"/sdk/remotehost") }
 
+// remoteLib says whether p is the root package of sdk/remote, v0, handshake or kernelside.
+func remoteLib(p string) bool {
+	return slices.Contains([]string{"", "/v0", "/handshake", "/kernelside"}, strings.TrimPrefix(p, modPath+"/sdk/remote"))
+}
+
 func isFakePath(p string) bool {
 	if isTestkit(p) {
 		return true
@@ -180,10 +185,11 @@ func isDef(p string, names ...string) bool {
 }
 
 // importReasons returns one reason per rule that the import breaks. rel is the
-// slash path of the file below the repository root. An import from outside the
-// repository is U2's to judge in boot/, in a plugin and in the two remote modules; the
-// other rules refuse it whatever the register lists.
-func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
+// slash path of the file below the repository root, and main says that the file is of a
+// main package. An import from outside the repository is U2's to judge in boot/, in a
+// plugin and in the two remote modules; the other rules refuse it whatever the register
+// lists.
+func importReasons(rel string, test, main bool, imp string, reg []Upstream) []string {
 	var out []string
 	std := isStd(imp)
 	third := !std && !hasPath(imp, modPath)
@@ -230,8 +236,12 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 			add("loader imports the standard library, sdk/kernel and sdk/def/{launch,loader,composition} only; nothing from plugins, boot, cmd, test, dist", docBoot)
 		}
 	case hasPath(rel, "plugins") && len(seg) > 2:
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || third || tk) {
-			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only; never another plugin, boot, loader, cmd, test, dist", docPlugin)
+		// The proxy plugin imports the module sdk/remote, the generated adapters among it,
+		// tests included, and never sdk/remotehost (ADR-054 decision 57; ADR-063 decisions 9
+		// and 11).
+		proxy := seg[1] == "remote" && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || hasPath(imp, modPath+"/plugins/"+seg[1]) || proxy || third || tk) {
+			add("a plugin imports the SDK, its own packages and the upstream modules the register lists it for only, and the proxy plugin plugins/remote also the module sdk/remote but not sdk/remotehost; never another plugin, boot, loader, cmd, test, dist", docPlugin)
 		}
 	case hasPath(rel, "examples"):
 		// The tests, and the list examples/examples.go that the definition lint reads,
@@ -244,9 +254,13 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 	default:
 		// Every package outside the two remote modules is in-process code: cmd/,
 		// internal/, test/, tools/, dist/, templates/, the root package and the SDK
-		// packages that have no row of their own (ADR-054 decision 57).
-		if isRemote(imp) || isHost(imp) {
-			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included", docInProc)
+		// packages that have no row of their own (ADR-054 decision 57). The wire directory
+		// of the tests imports the root package of sdk/remote, v0, handshake and kernelside,
+		// and a main package there, a remote test plugin, also sdk/remotehost and the
+		// generated adapters (decisions 56 and 57, their notes of 2026-12-01 and 2026-12-05).
+		plugin := main && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) {
+			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>", docInProc)
 		}
 	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {
@@ -274,7 +288,7 @@ func importReasons(rel string, test bool, imp string, reg []Upstream) []string {
 // the import path imp. The clause of U2 over .proto files, which is code of tools/ alone,
 // applies the table to the directories of the importing and the imported file (ADR-054
 // decision 39).
-func TableReasons(rel, imp string) []string { return importReasons(rel, false, imp, nil) }
+func TableReasons(rel, imp string) []string { return importReasons(rel, false, false, imp, nil) }
 
 // pluginLayout reports a non-test Go file of a plugin that is neither plugin.go
 // nor under internal/ (07-c4-plugin-sdk.md:46).
@@ -344,7 +358,7 @@ func boundary(root string, dirs []string, reg []Upstream) ([]string, error) {
 			}
 			for _, im := range f.Imports {
 				imp, _ := strconv.Unquote(im.Path.Value)
-				for _, r := range importReasons(rel, test, imp, reg) {
+				for _, r := range importReasons(rel, test, f.Name.Name == "main", imp, reg) {
 					bad = append(bad, fmt.Sprintf("%s:%d: imports %s: %s", rel, fset.Position(im.Pos()).Line, imp, r))
 				}
 			}

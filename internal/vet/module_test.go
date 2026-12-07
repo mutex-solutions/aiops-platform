@@ -12,7 +12,7 @@ import (
 )
 
 // put writes each file under root, by slash path.
-func put(t *testing.T, root string, files map[string]string) {
+func put(t testing.TB, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
@@ -112,6 +112,40 @@ func TestModuleOfAPluginOfThisRepository(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].String() != "plugin_test.go:5: imports "+sdk+"/plugins/other: a plugin imports the SDK, its own packages and modules outside the platform only; never another plugin, boot, loader, cmd, test, dist (07-c4-plugin-sdk.md:34,46; 08-profiles-roadmap-adrs.md:1255)" {
 		t.Errorf("findings %v, want the import of plugins/other alone", got)
+	}
+}
+
+// Step 3 reads the row of U2 of the proxy plugin as make check does (ADR-054 decision
+// 57; ADR-063 decisions 9 and 11): plugins/remote of this repository imports the root
+// package of sdk/remote, v0, handshake, kernelside and the generated adapters, tests
+// included, and never sdk/remotehost; another plugin imports neither module.
+func TestModuleOfTheProxyPlugin(t *testing.T) {
+	root := t.TempDir()
+	imports := func(pkg string, paths ...string) string {
+		s := "package " + pkg + "\n\nimport (\n"
+		for _, p := range paths {
+			s += "\t_ \"" + sdk + "/" + p + "\"\n"
+		}
+		return s + ")\n"
+	}
+	put(t, root, map[string]string{
+		"go.mod":                         "module " + sdk + "\n\ngo 1.26.0\n",
+		"plugins/remote/plugin.yaml":     "id: aiops/remote\n",
+		"plugins/remote/plugin.go":       imports("remote", "sdk/remote", "sdk/remote/kernelside", "sdk/remote/def/echoers/v0"),
+		"plugins/remote/internal/p/p.go": imports("p", "sdk/remote/v0", "sdk/remote/handshake"),
+		"plugins/remote/plugin_test.go":  imports("remote_test", "sdk/remotehost"),
+		"plugins/other/plugin.yaml":      "id: aiops/other\n",
+		"plugins/other/plugin.go":        imports("other", "sdk/remote"),
+	})
+	for dir, want := range map[string]string{"remote": "plugin_test.go:4: imports " + sdk + "/sdk/remotehost: a plugin imports",
+		"other": "plugin.go:4: imports " + sdk + "/sdk/remote: a plugin imports"} {
+		got, err := Module(filepath.Join(root, "plugins", dir), Std{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || !strings.HasPrefix(got[0].String(), want) {
+			t.Errorf("plugins/%s: findings %v, want %q alone", dir, got, want)
+		}
 	}
 }
 

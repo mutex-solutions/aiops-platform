@@ -53,7 +53,7 @@ packages: []
 pins: []
 bindings: {}
 acceptLicenses: []
-serves: {pluginApi: "0.1", kernel: {keys: {}, hooks: {}}, definitions: {}}
+serves: {pluginApi: "0.1", remoteProtocol: [], kernel: {keys: {}, hooks: {}}, definitions: {}}
 `, sum(dir))
 	if err := os.WriteFile(filepath.Join(dir, "distribution.yaml"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)

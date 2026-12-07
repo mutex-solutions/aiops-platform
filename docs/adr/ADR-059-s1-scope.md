@@ -400,6 +400,11 @@ a sentence above says otherwise, these decisions win.
 
 35. **`profileContext` carries `Compose`, `Admit` and `Plan`** (item 13). The launch
     service of decision 7 is the key `profileContext`, and the launch keys stay six.
+    Note of 2026-12-05: `launch` 0.3 adds two keys at S2b, `remoteHandshake` and
+    `sidecarsRecheck`, each provider-bound to the launcher and consumer-bound (ADR-063
+    decision 57 and ADR-041 decision 49, their notes of 2026-12-05), so the launch keys
+    are eight from S2b and the consumer-bound keys fifteen. `profileContext` still
+    carries `Compose`, `Admit` and `Plan`, and no key is added for them.
 
 36. **The kernel additions G6, G7, G8, G10 and G11 are approved** (item 14): `Commit` and
     `CommitOp`, the per-fiber config change lock, `RunWith`, the ERROR records of the

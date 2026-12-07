@@ -48,6 +48,13 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 	},
 })
 
+// Pair makes the key pairs of the remote plugin id in the home dir, under its write
+// lock, and writes nothing outside that home: on first need the kernel's pair, then a
+// new pair of the instance with a copy of the kernel's certificate, and its pin (ADR-041
+// decisions 20, 23 and 27). It is the one function that makes a pair; a test harness
+// gives it a throwaway home and deletes the home when it ends.
+func Pair(ctx context.Context, home, id string) error { return ops.Pair(ctx, home, id) }
+
 // served is what an activation provides: the library, each call refused with
 // kernel.ErrInactive once the activation is released (07-c4-plugin-sdk.md:520).
 type served struct {

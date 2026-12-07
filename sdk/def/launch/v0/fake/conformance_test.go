@@ -15,7 +15,8 @@ import (
 )
 
 // The fake passes the suite that the launcher passes. Its catalog holds the
-// consumer and the six launch keys, and Compose returns one composition.
+// consumer, the eight launch keys and sidecars, Compose returns one composition, and
+// the recheck notifies sidecars on the root, as boot's does.
 func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
 		l, p := fake.New()
@@ -26,14 +27,15 @@ func TestConformance(t *testing.T) {
 			l.Switches[n] = true
 		}
 		l.Modules = []launch.CatalogEntry{{ID: s.Consumer.ID}}
-		l.Keys = map[string]kernel.AnyKey{}
+		l.Keys = map[string]kernel.AnyKey{s.Sidecars.Name(): s.Sidecars}
 		for _, k := range []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
-			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey} {
+			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey} {
 			l.Keys[k.Name()] = k
 		}
 		c := launch.Composition{Rows: []launch.Row{{ID: "a", Plugin: s.Consumer.ID, Enabled: true}}, Digest: launch.Digest{1}}
 		l.ComposeFn = func(context.Context) (launch.Composition, error) { return c, nil }
 		root := kerneltest.New(t)
+		l.RecheckFn = func() error { return root.Notify(context.Background(), s.Sidecars) }
 		f := root.Plugin(p, nil)
 		deftest.Active(t, f)
 		l.Boot()

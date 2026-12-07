@@ -116,3 +116,14 @@ func TestTreeProblems(t *testing.T) {
 		}
 	}
 }
+
+// A child that the fiber of a row mounts runs no row, so TreeProblems leaves it out: the
+// child of the proxy of a remote row that holds a registration of its instance, and a
+// fiber of When, each named after the fiber of its row.
+func TestTreeProblemsLeavesTheChildrenOfARowOut(t *testing.T) {
+	s := State{Rows: []Row{{ID: "echo:e1", Plugin: "t/p", Mount: "mounted", State: "ACTIVE"}}}
+	fibers := []Fiber{{1, "t/p", "ACTIVE"}, {2, `t/p echoers@0.2 "echo"`, "ACTIVE"}, {3, "t/p/when", "PENDING"}}
+	if bad := TreeProblems(s, fibers); len(bad) != 0 {
+		t.Errorf("problems of a tree with the children of a row: %v", bad)
+	}
+}

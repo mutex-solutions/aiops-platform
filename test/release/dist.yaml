@@ -1,5 +1,6 @@
 # The input of the S2a test release, in the form of dist/dist.yaml (ADR-060 decisions 20,
-# 22 and 38): the release module table plus the dispatcher, the toy instantiable echoer
+# 22 and 38): the release module table, with the proxy plugin and sidecars-static of S2b
+# (ADR-063 decision 22), plus the dispatcher, the toy instantiable echoer
 # and the toy caller of examples/, and the control row teststate of test/dist, with the
 # bindings and the required set of the release and the entries of teststate as in
 # test/dist/dist.yaml. CI builds it with the builder and a throwaway release key, with
@@ -19,7 +20,9 @@ modules:
   - github.com/mutex-solutions/aiops-platform/plugins/readiness
   - github.com/mutex-solutions/aiops-platform/plugins/reload
   - github.com/mutex-solutions/aiops-platform/plugins/reload-socket
+  - github.com/mutex-solutions/aiops-platform/plugins/remote
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy
+  - github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
   # The toy plugins of the test release and its control row.
   - github.com/mutex-solutions/aiops-platform/examples/caller
   - github.com/mutex-solutions/aiops-platform/examples/dispatch
@@ -37,6 +40,8 @@ consumers:
   profileContext: [aiops/loader, aiops/reload, aiops/readiness, aiops/operations, aiops-test/test-state]
   reload: [aiops/reload-socket, aiops-test/test-state]
   operations: [aiops/command-profile, aiops/command-plugin, aiops/command-dist, aiops/command-trust, aiops/command-key]
+  remoteHandshake: [aiops/remote]
+  sidecarsRecheck: [aiops/sidecars-static]
 sealedHooks:
   internal/status: [aiops/restart-policy, aiops/readiness]
   internal/config: [aiops/config-refs]

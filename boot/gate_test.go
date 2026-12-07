@@ -245,12 +245,11 @@ func TestGateSlotsAndResult(t *testing.T) {
 	if len(infos) != NumChecks || len(g.Slots) != NumChecks {
 		t.Fatalf("want ten slots, got %d and %d", len(infos), len(g.Slots))
 	}
-	// Checks 3 and 9 are S2b everywhere; given no signed distribution manifest the gate evaluates 7 and 8
-	// only, and says why for each other check and each clause it leaves out.
-	wantUntil := []string{"", "", "S2b", "", "", "", "", "", "S2b", ""}
+	// Given no signed distribution manifest the gate evaluates 7 and 8 only, and says why
+	// for each other check and each clause it leaves out.
 	for i, s := range g.Slots {
 		evaluated := i+1 == CheckKeyHookClass || i+1 == CheckLayerRules
-		if s.N != i+1 || s.Until != wantUntil[i] || s.Evaluated != evaluated || !evaluated && s.Until == "" && s.Reason == "" {
+		if s.N != i+1 || s.Evaluated != evaluated || !evaluated && s.Reason == "" {
 			t.Errorf("slot %d: %+v", i+1, s)
 		}
 	}
@@ -262,25 +261,23 @@ func TestGateSlotsAndResult(t *testing.T) {
 		row    string
 		status Status
 		rule   Rule
-		until  string
 	}{
-		{CheckKeyHookClass, "a", StatusFail, RuleProviderBinding, ""},
-		{CheckKeyHookClass, "b", StatusPass, "", ""},
-		{CheckLayerRules, "a", StatusPass, "", ""},
-		{CheckManifest, "a", StatusNotEvaluated, "", ""},
-		{CheckRemoteProto, "b", StatusNotEvaluated, "", "S2b"},
-		{0, "m", StatusFail, RuleModuleMissing, ""},
-		{0, "a", StatusPass, "", ""},
-		{CheckKeyHookClass, "nope", StatusNotEvaluated, "", ""},
-		{11, "a", StatusNotEvaluated, "", ""},
-		{-1, "a", StatusNotEvaluated, "", ""},
+		{CheckKeyHookClass, "a", StatusFail, RuleProviderBinding},
+		{CheckKeyHookClass, "b", StatusPass, ""},
+		{CheckLayerRules, "a", StatusPass, ""},
+		{CheckManifest, "a", StatusNotEvaluated, ""},
+		{CheckRemoteProto, "b", StatusNotEvaluated, ""},
+		{0, "m", StatusFail, RuleModuleMissing},
+		{0, "a", StatusPass, ""},
+		{CheckKeyHookClass, "nope", StatusNotEvaluated, ""},
+		{11, "a", StatusNotEvaluated, ""},
+		{-1, "a", StatusNotEvaluated, ""},
 	} {
 		r := g.Result(tc.check, tc.row)
-		if r.Status != tc.status || r.Rule != tc.rule || r.Until != tc.until {
+		if r.Status != tc.status || r.Rule != tc.rule {
 			t.Errorf("Result(%d, %q) = %+v", tc.check, tc.row, r)
 		}
-		if tc.status == StatusNotEvaluated && tc.until != "" && !strings.HasPrefix(r.Reason, "not evaluated until ") ||
-			tc.check == CheckManifest && !strings.Contains(r.Reason, "no signed distribution manifest") {
+		if (tc.check == CheckManifest || tc.check == CheckRemoteProto) && !strings.Contains(r.Reason, "no signed distribution manifest") {
 			t.Errorf("reason %q", r.Reason)
 		}
 	}
@@ -308,7 +305,7 @@ func TestGateReportsWhatItDoesNotEvaluateAndWhoDenied(t *testing.T) {
 	g := Gate(c, mustMods(t, gateMods), mustDist(t, gateDist))
 	g.Slots[CheckLicence-1].Open = []RowResult{{Check: CheckLicence, Row: "b", Reason: "its clause is not evaluated"}}
 	got := strings.Join(g.NotEvaluated(), "\n")
-	for _, want := range []string{"check 3 Remote protocol: not evaluated until S2b\n",
+	for _, want := range []string{"check 3 Remote protocol: not evaluated at profile render: no signed distribution manifest is given\n",
 		"check 1 Manifest schema and author API: not evaluated at profile render: no signed distribution manifest is given\n",
 		"check 7 Key and hook classes: not evaluated at profile render: signed: no signed distribution manifest is given\n",
 		"check 8 Layer rules: not evaluated until a later step: the tenant overlay is S4b",

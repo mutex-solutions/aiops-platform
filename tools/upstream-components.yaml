@@ -127,6 +127,7 @@ entries:
       - {dir: internal/plugingen, decision: ADR-060 decision 41}
       - {dir: internal/vet, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the import analyzer and plugin vet that tools/kernelcheck and aiopsctl share (decision 23) read the register"}
       - {dir: plugins/operations, decision: ADR-060 decision 41}
+      - {dir: plugins/remote, decision: "ADR-044 decision 39; answer G2-Q15 of the owner answers of 2026-12-05 on group 2 (ADR-041 decision 35): Proxy decodes the kept plugin.yaml into the manifest of FromManifest"}
       - {dir: internal/builder, decision: "ADR-060 decision 41: the builder reads the site's dist.yaml and writes the signed distribution manifest"}
       - {dir: internal/packsuite, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the suite binaries that aiopsctl embeds (decision 46) read the rows of a pack's bundle.yaml"}
       - {dir: cmd/aiopsctl, tests: true, decision: "ADR-060 decision 41, owner answer of 2026-11-25: the test files of cmd/aiopsctl, never its other files"}
@@ -522,8 +523,10 @@ entries:
       - {source: "google.golang.org/grpc@v1.82.1 LICENSE, NOTICE.txt and AUTHORS, and the modules that its packages grpc and credentials reach in the build list of the root module (licence record 10.2)", read: "2026-11-27", version: v1.82.1}
     mark: needs-approval
     importers:
+      - {dir: plugins/remote, decision: "ADR-063 decisions 11 and 42 and ADR-044 decision 39: the proxy plugin, whose internal package reads the codes of the statuses of the remote protocol and whose tests play a scripted instance over TLS"}
       - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
       - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
+      - {dir: test/remotewire, decision: "ADR-054 decision 56 and ADR-063 decisions 51 and 64, with their notes of 2026-12-05: the wire directory of the tests, with the generated Go and the plugin half of the test definition probe and the mains of the remote test plugins, whose tests play a scripted kernel"}
       - {dir: tools/adaptergen, decision: "ADR-063 decision 42: the adapter generator, which writes code on its public API (decision 13)"}
     contains:
       - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
@@ -547,6 +550,7 @@ entries:
     importers:
       - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
       - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
+      - {dir: test/remotewire, decision: "ADR-054 decision 56 and ADR-063 decisions 51 and 64, with their notes of 2026-12-05: the wire types of the test definition probe, its plugin half and the mains of the remote test plugins, whose tests play a scripted kernel"}
       - {dir: tools/adaptergen, decision: "ADR-063 decisions 42 and 45: the adapter generator reads the descriptor set of the compiler and runs protoc-gen-go at this pin (ADR-054 decision 33)"}
     default: false
 
@@ -573,6 +577,7 @@ entries:
     mark: needs-approval
     importers:
       - {dir: sdk/remote, decision: "ADR-054 decision 33: the Go that protoc-gen-go writes from its output names it, for the handshake, the protocol and each contrib definition"}
+      - {dir: test/remotewire, decision: "ADR-054 decisions 33 and 56; ADR-063 decision 30, its note of 2026-12-01: the Go that protoc-gen-go writes from its output names it, for the test definition probe"}
       - {dir: tools/adaptergen, decision: "ADR-063 decision 45; ADR-054 decision 33: the adapter generator fetches and runs it"}
     contains:
       - {package: abseil-cpp, version: LTS 20250814, licence: Apache-2.0}

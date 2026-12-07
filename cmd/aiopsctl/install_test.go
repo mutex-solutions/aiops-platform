@@ -83,7 +83,7 @@ func ctlRun(t *testing.T, env map[string]string, args ...string) result {
 // standIns are the stand-ins of the suite and scenario binaries that a release build
 // embeds, each reporting a pass (ADR-060 decision 46).
 var standIns = authoring.Tools{Suites: fstest.MapFS{
-	"suites/echoers.test":       standIn(`{"Name":"echoers","Revision":4,"Halves":["obligations"]}`),
+	"suites/echoers.test":       standIn(`{"Name":"echoers","Revision":5,"Halves":["obligations"]}`),
 	"suites/scenario-echo.test": standIn(`{"Name":"echo","Version":"1","Halves":["kernel"]}`)}}
 
 // The echo pack: a pack of acme whose bundle inserts one disabled row of the toy
@@ -183,7 +183,7 @@ func TestInstallAndEnableReachARunningProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core]\n", "bundles: [aiops-core, acme/echo-pack]\n", 1),
+	for name, want := range map[string]string{"profiles/dev/profile.yaml": strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo-pack]\n", 1),
 		"content/acme/echo-pack/README.md": echoPack["content/README.md"]} {
 		if b, err := os.ReadFile(filepath.Join(p.Home, filepath.FromSlash(name))); err != nil || string(b) != want {
 			t.Errorf("%s of the home: %q, %v; want %q", name, b, err, want)

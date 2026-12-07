@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 )
@@ -91,6 +93,52 @@ func TestRequires(t *testing.T) {
 	}
 }
 
+// Serves writes the two fields that checks 3 and 9 read (ADR-044 decisions 35 and 43;
+// ADR-063 decision 46): in each served major the remote mark of its definition.yaml, as
+// each definition of the repository states it, and remoteProtocol always, [] for a
+// binary that speaks no major.
+func TestServesWritesTheRemoteFields(t *testing.T) {
+	files, _ := filepath.Glob(filepath.Join("..", "..", "sdk", "def", "*", "v*", "definition.yaml"))
+	test, err := filepath.Glob(filepath.Join("..", "..", "test", "dist", "def", "*", "v*", "definition.yaml"))
+	if files = append(files, test...); err != nil || len(files) < 12 {
+		t.Fatalf("the definitions of the repository: %v %v", files, err)
+	}
+	var ds []Definition
+	marks := map[string]string{}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		rel, _ := filepath.Rel(filepath.Join("..", ".."), filepath.Dir(f))
+		var file struct{ Remote string }
+		if err == nil {
+			err = yaml.Unmarshal(src, &file)
+		}
+		d, perr := ParseDefinition(mod+"/"+filepath.ToSlash(rel), src)
+		if err != nil || perr != nil || file.Remote == "" {
+			t.Fatalf("%s: %v %v, mark %q", f, err, perr, file.Remote)
+		}
+		ds, marks[d.Name] = append(ds, d), file.Remote
+	}
+	out, err := yaml.Marshal(Serves(ds))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		RemoteProtocol *[]int                               `yaml:"remoteProtocol"`
+		Definitions    map[string][]struct{ Remote string } `yaml:"definitions"`
+	}
+	if err := yaml.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.RemoteProtocol == nil || len(*got.RemoteProtocol) != 0 || !strings.Contains(string(out), "remoteProtocol: []\n") {
+		t.Errorf("serves of a binary that speaks no major writes no remoteProtocol: []:\n%s", out)
+	}
+	for name, mark := range marks {
+		if len(got.Definitions[name]) != 1 || got.Definitions[name][0].Remote != mark {
+			t.Errorf("serves of %s holds %+v, and its definition.yaml marks it %s", name, got.Definitions[name], mark)
+		}
+	}
+}
+
 // The major is in the import path and the key (00-decisions.md:266), so a key maps
 // to the definition that declares it at its major. An adapter row that serves v1
 // over v0 names both majors in requires (ADR-048 decision 12), and its cycle test
@@ -113,7 +161,7 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 		t.Errorf("the fakes of echoers@1 = %+v, want the fake of %s alone", got, v1.Path)
 	}
 	src, err := cycleTest(target{ID: "aiops/adapter", Name: "adapter", ImportPath: mod + "/examples/adapter", Accessor: "Plugin"},
-		[]Definition{ds[0], v1}, nil, "nil")
+		[]Definition{ds[0], v1}, nil, "nil", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,13 +174,31 @@ func TestTwoMajorsOfOneDefinition(t *testing.T) {
 	}
 }
 
+// A plugin that injects cmdline reads the home from it, as sidecars-static does, which
+// fails its load with none (ADR-047 decision 65), and every launcher has a home (--home
+// or AIOPS_HOME). So the cycle test of such a plugin gives the fake of launch a home, a
+// directory of the test; the cycle test of any other plugin gives it none.
+func TestTheCycleTestGivesTheLauncherAHome(t *testing.T) {
+	launch := defs(t)[1:2]
+	const line = `launchFake.Flags = map[string]string{"home": t.TempDir()}`
+	for _, home := range []bool{true, false} {
+		src, err := cycleTest(target{ID: "test/x", Name: "x", ImportPath: mod + "/x", Accessor: "Plugin"}, launch, nil, "nil", home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), line) != home {
+			t.Errorf("with home %v the cycle test reads:\n%s", home, src)
+		}
+	}
+}
+
 // The generated cycle test compiles whatever the plugin's package is called: no two
 // imports of the file take one name, a package named cycle or testing included, and
 // the plugin is reached through its own import.
 func TestCycleTestImportNames(t *testing.T) {
 	for _, name := range []string{"cycle", "testing", "echoersfake", "target", "zzplugin"} {
 		tg := target{ID: "test/x", Name: name, ImportPath: mod + "/x/" + name, Accessor: "Plugin"}
-		src, err := cycleTest(tg, defs(t)[:1], nil, "nil")
+		src, err := cycleTest(tg, defs(t)[:1], nil, "nil", false)
 		if err != nil {
 			t.Fatal(err)
 		}

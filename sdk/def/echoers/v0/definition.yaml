@@ -12,10 +12,11 @@
 # own, and to what it counts: a withheld call or one cancelled in flight does not count,
 # a failed call gives back its place, a success ends a run of failures, a trial that
 # fails keeps the breaker open, and a caller's later deadline does not lift the
-# dispatcher's.
+# dispatcher's. Suite revision 5 holds it also to a run of failures that a call that its
+# caller cancelled does not end.
 key: echoers
 version: "0.2"
 stability: experimental
 class: {provider: open, consumer: open}
 remote: contrib
-suite: 4
+suite: 5

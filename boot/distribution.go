@@ -36,8 +36,8 @@ const MaxDistBytes = 16 << 20
 //	           sealedHooks: {<hook>: [<plugin id>]}, required: {keys: [<key>], rows: [<row id>]}}
 //	site: <the entries a site added, in the shape of bindings>   optional
 //	acceptLicenses: [<SPDX id>]
-//	serves: {pluginApi: "<major>.<minor>", kernel: {keys: <classes>, hooks: <hooks>},
-//	         definitions: {<name>: [<served major>]}}
+//	serves: {pluginApi: "<major>.<minor>", remoteProtocol: [<major>], kernel: {keys: <classes>,
+//	         hooks: <hooks>}, definitions: {<name>: [<served major>]}}
 //
 // licence is the detected licence, an SPDX expression. A module records a version
 // and a sum, or neither for the main module, or a replacement and neither for a
@@ -45,11 +45,14 @@ const MaxDistBytes = 16 << 20
 // the release's pin of a version that --allow-bump raised, and unchecked marks a hash
 // checked against nothing (ADR-044 decisions 8 and 10). The four fields of bindings
 // are optional, and site lists what a site added to them (ADR-044 decisions 13 and
-// 22). A served major, sorted by major, holds the fields of definition.yaml that the
-// gate reads (ADR-060 decisions 7 and 9): {version, compatibleFrom, deprecated: {since,
-// removeNotBefore, successor}, suite, classes, hooks}, the last optional; classes maps
-// a key to {provider: open|bound, consumer: open|bound|signed} and hooks a hook to
-// {stages, access: open|signed|sealed, remote: yes|no}.
+// 22). remoteProtocol lists the protocol majors that the binary speaks, [] for none
+// (ADR-044 decisions 35 and 43). A served major, sorted by major, holds the fields of
+// definition.yaml that the gate reads (ADR-060 decisions 7 and 9): {version,
+// compatibleFrom, deprecated: {since, removeNotBefore, successor}, suite, remote:
+// contrib|callback|no, classes, hooks}, the last optional; classes maps a key to
+// {provider: open|bound, consumer: open|bound|signed} and hooks a hook to {stages,
+// access: open|signed|sealed, remote: yes|no}. A served major with no remote mark is
+// refused, and no default stands in for it (ADR-063 decision 46).
 type Distribution struct {
 	Digest         string
 	Plugins        map[string]DistPlugin
@@ -80,21 +83,25 @@ type DistPin struct {
 	Unchecked                          bool
 }
 
-// Serves is serves: the author API the binary serves and, per definition, each major
-// it links. Kernel holds the classes of the four built-in keys and the six hooks of
-// the kernel (ADR-048 decision 12).
+// Serves is serves: the author API and the protocol majors the binary serves and, per
+// definition, each major it links. Kernel holds the classes of the four built-in keys
+// and the six hooks of the kernel (ADR-048 decision 12).
 type Serves struct {
-	PluginAPI   string
-	Kernel      ServedDefinition
-	Definitions map[string][]ServedDefinition
+	PluginAPI      string
+	RemoteProtocol []int
+	Kernel         ServedDefinition
+	Definitions    map[string][]ServedDefinition
 }
 
 // ServedDefinition is one served major of a definition. Deprecated is nil unless the
-// major is deprecated, and Hooks unless the definition owns a hook.
+// major is deprecated, and Hooks unless the definition owns a hook. Remote is the mark
+// of the major, contrib, callback or no, and "" for the kernel part, whose keys carry
+// none and are no callback (ADR-044 decision 35).
 type ServedDefinition struct {
 	Version, CompatibleFrom string
 	Deprecated              map[string]string
 	Suite                   int
+	Remote                  string
 	Classes                 map[string]KeyClass
 	Hooks                   map[string]ServedHook
 }
@@ -239,10 +246,11 @@ func (r *mreader) binding(n *yaml.Node, what string, valid func(string) bool) []
 
 // serves reads serves.
 func (r *mreader) serves(n *yaml.Node) Serves {
-	f := r.fields(n, "serves", []string{"pluginApi", "kernel", "definitions"}, "pluginApi", "kernel", "definitions")
+	f := r.fields(n, "serves", []string{"pluginApi", "remoteProtocol", "kernel", "definitions"}, "pluginApi", "remoteProtocol", "kernel", "definitions")
 	k := r.fields(f["kernel"], "serves.kernel", []string{"keys", "hooks"}, "keys", "hooks")
-	s := Serves{PluginAPI: r.word(f["pluginApi"], "serves.pluginApi", okMajorMinor), Definitions: map[string][]ServedDefinition{},
-		Kernel: ServedDefinition{Classes: r.classes(k["keys"], "serves.kernel.keys"), Hooks: r.servedHooks(k["hooks"], "serves.kernel.hooks")}}
+	s := Serves{PluginAPI: r.word(f["pluginApi"], "serves.pluginApi", okMajorMinor), RemoteProtocol: r.majors(f["remoteProtocol"], "serves.remoteProtocol"),
+		Definitions: map[string][]ServedDefinition{},
+		Kernel:      ServedDefinition{Classes: r.classes(k["keys"], "serves.kernel.keys"), Hooks: r.servedHooks(k["hooks"], "serves.kernel.hooks")}}
 	for _, pr := range r.mapping(f["definitions"], "serves.definitions", okKebab) {
 		what := "serves.definitions " + pr.key
 		var majors []int
@@ -263,10 +271,11 @@ func (r *mreader) serves(n *yaml.Node) Serves {
 // served reads one served major of a definition: compatibleFrom only at major 0, a
 // minor up to the version's, and deprecated naming a later major as its successor.
 func (r *mreader) served(n *yaml.Node, what string) ServedDefinition {
-	e := r.fields(n, "a served major of "+what, []string{"version", "compatibleFrom", "deprecated", "suite", "classes", "hooks"},
-		"version", "suite", "classes")
+	e := r.fields(n, "a served major of "+what, []string{"version", "compatibleFrom", "deprecated", "suite", "remote", "classes", "hooks"},
+		"version", "suite", "remote", "classes")
 	sd := ServedDefinition{Version: r.word(e["version"], what+" version", okMajorMinor),
 		CompatibleFrom: r.word(e["compatibleFrom"], what+" compatibleFrom", okMajorMinor), Suite: r.num(e["suite"], what+" suite"),
+		Remote:  r.word(e["remote"], what+" remote", oneOf("contrib", "callback", "no")),
 		Classes: r.classes(e["classes"], what+" classes"), Hooks: r.servedHooks(e["hooks"], what+" hooks")}
 	major, minor, _ := majorMinor(sd.Version)
 	if cMajor, cMinor, ok := majorMinor(sd.CompatibleFrom); ok && (major != 0 || cMajor != 0 || cMinor > minor) {

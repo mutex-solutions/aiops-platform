@@ -25,5 +25,5 @@ durable: []
 requires:
   pluginApi: "0.4"
   definitions:
-    launch: ["0.2"]
+    launch: ["0.4"]
     spine: ["0.1"]

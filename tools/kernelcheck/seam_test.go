@@ -52,6 +52,33 @@ func TestSeam(t *testing.T) {
 	}
 }
 
+// The second seam, Over of the proxy plugin (ADR-044 decision 32, its note of
+// 2026-12-05; answer G2-Q4 of the owner answers of 2026-12-05 on group 2): its own
+// package and internal/remotesuite reference it, tests included, and nothing else does,
+// the internal package of the proxy and the test distribution among them. The factories
+// of the package, Proxy and Factory, take no connection and are no seam.
+func TestSeamOfTheProxy(t *testing.T) {
+	const imp = "import \"" + mp + "/plugins/remote\"\n"
+	for _, tc := range []struct {
+		name, file, src string
+		fail            bool
+	}{
+		{"its own package", "plugins/remote/remote_test.go", "package remote_test\n" + imp + "var _ = remote.Over\n", false},
+		{"the check runner", "internal/remotesuite/run.go", "package remotesuite\n" + imp + "var _ = remote.Over\n", false},
+		{"the factories", "test/dist/dist.go", "package testdist\n" + imp + "var _, _ = remote.Proxy, remote.Factory\n", false},
+		{"the test distribution", "test/dist/dist.go", "package testdist\n" + imp + "var _ = remote.Over\n", true},
+		{"the internal package of the proxy", "plugins/remote/internal/proxy/p.go", "package proxy\n" + imp + "var _ = remote.Over\n", true},
+		{"a test outside", "test/remotewire/cmd/echo/main_test.go", "package main\nimport r \"" + mp + "/plugins/remote\"\nvar _ = r.Over\n", true},
+	} {
+		d := t.TempDir()
+		write(t, d, "plugins/remote/plugin.go", "package remote\n")
+		write(t, d, tc.file, tc.src)
+		if err := checkSeams(d); (err != nil) != tc.fail {
+			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
+	}
+}
+
 // An import with no name binds the name of the package clause, which a rename of the
 // clause changes and the directory keeps: the fence of the seam and the check of
 // NewForTest read the name from the clause of the fenced package.

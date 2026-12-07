@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package conformance is the suite of the launch definition: what every provider of
-// the six launch keys, the launcher, and the fake must do (07-c4-plugin-sdk.md §8.2,
-// T2 "every provider and the fake behave the same"). The obligations half holds a
-// launcher to the six services as the setup describes the process. The guard half
+// the launch keys, the launcher, and the fake must do (07-c4-plugin-sdk.md §8.2, T2
+// "every provider and the fake behave the same"). The obligations half holds a
+// launcher to the services as the setup describes the process, the two keys of 0.3
+// among them (suite revision 3): an entry of the gate is made only of a kept file that
+// reads, and the recheck runs the availability check of sidecars again; and, from 0.4
+// (suite revision 4), it takes the instances held after a report. The guard half
 // holds it to what it refuses, its release and its method sets: Commit and
 // RequiredOf refuse a composition it did not compose; after the launcher's release
 // the consumer it served is released, a read of any of the six keys fails with
 // kernel.ErrInactive, and so does every method with an error result of the
-// profileContext kept from before (07-c4-plugin-sdk.md:518), while an exit request
+// profileContext and the recheck kept from before, Reported among them (07-c4-plugin-sdk.md:518), while an exit request
 // still returns at once; no provided value has a method outside its interface. Each
 // obligation has an id, the first word of its case's name. The package imports the
 // standard library, sdk/kernel and definitions only.
@@ -20,10 +23,13 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -42,10 +48,13 @@ type Setup struct {
 	Dir            string
 	// Switches names the kill switches that are on.
 	Switches []string
-	// Consumer is the plugin that needs the six keys. The launcher lists it in its
-	// catalog and admits it as a consumer of profileContext and appExit, which are
-	// consumer-bound.
+	// Consumer is the plugin that needs the eight keys. The launcher lists it in its
+	// catalog and admits it as a consumer of profileContext, appExit, remoteHandshake and
+	// sidecarsRecheck, which are consumer-bound.
 	Consumer kernel.Plugin
+	// Sidecars is the key that the recheck notifies, sidecars.Key, which the launcher's
+	// key table holds as a module table that holds a provider of sidecars has it.
+	Sidecars kernel.AnyKey
 	// The launcher carries no Tools, as in aiops.
 }
 
@@ -69,12 +78,13 @@ func setup(consumer kernel.Plugin) Setup {
 		Consumer: consumer,
 		Stdin:    strings.NewReader("conformance input"),
 		Stdout:   &bytes.Buffer{}, Stderr: &bytes.Buffer{},
-		Dir: "/conformance/dir",
+		Dir:      "/conformance/dir",
+		Sidecars: sidecars.Key,
 	}
 }
 
 var keys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
-	launch.KillSwitchesKey, launch.AppExitKey}
+	launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
 
 // Run runs the suite, each case on a launcher of its own.
 func Run(t *testing.T, mount Mount) {
@@ -252,6 +262,40 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
+		rec.Run(t, "launch.O11 remoteHandshake makes no entry of a kept file that does not read", func(t *testing.T) {
+			if e, err := use(t, mount).hs.Entry([]byte("manifestVersion: [")); err == nil || e != nil {
+				t.Errorf("Entry of a kept file that does not read = %v, %v; want no entry and an error", e, err)
+			}
+		})
+
+		rec.Run(t, "launch.O12 sidecarsRecheck runs the availability check of sidecars again", func(t *testing.T) {
+			u := use(t, mount)
+			var checks atomic.Int32
+			deftest.Active(t, u.root.Plugin(deftest.Plugin("conformance/sidecars", nil, []kernel.AnyKey{sidecars.Key}, nil, func(c *kernel.Context) error {
+				return sidecars.Key.Provide(c, noSidecars{}, kernel.Available(func(*kernel.Context) bool { checks.Add(1); return true }))
+			}), nil))
+			deftest.Consume(t, u.root, sidecars.Key)
+			before := checks.Load()
+			if err := u.rc.Recheck(); err != nil {
+				t.Fatalf("Recheck = %v", err)
+			}
+			if err := u.root.Settle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if after := checks.Load(); after <= before {
+				t.Errorf("the availability check of sidecars ran %d times before Recheck and %d after; want more", before, after)
+			}
+		})
+
+		rec.Run(t, "launch.O13 sidecarsRecheck takes the instances held after a report", func(t *testing.T) {
+			u := use(t, mount)
+			for _, held := range []map[string]time.Time{{"conformance/held": time.Unix(1_800_000_000, 0)}, {}} {
+				if err := u.rc.Reported(held); err != nil {
+					t.Errorf("Reported(%v) = %v, want nil", held, err)
+				}
+			}
+		})
+
 		rec.Run(t, "launch.O9 Booted is closed once the launcher has booted", func(t *testing.T) {
 			rd := use(t, mount).rd
 			select {
@@ -299,10 +343,17 @@ func Run(t *testing.T, mount Mount) {
 				}
 			}
 			u.ex.RequestExit(launch.ExitRequest{Reason: launch.ExitGaveUp, Detail: "after release"}) // returns at once
+			if err := u.rc.Recheck(); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Recheck after release = %v, want ErrInactive", err)
+			}
+			if err := u.rc.Reported(map[string]time.Time{}); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Reported after release = %v, want ErrInactive", err)
+			}
 			for _, read := range []func(){
 				func() { launch.ProfileContextKey.Of(u.c) }, func() { launch.CatalogKey.Of(u.c) },
 				func() { launch.CmdlineKey.Of(u.c) }, func() { launch.ReadyKey.Of(u.c) },
 				func() { launch.KillSwitchesKey.Of(u.c) }, func() { launch.AppExitKey.Of(u.c) },
+				func() { launch.RemoteHandshakeKey.Of(u.c) }, func() { launch.SidecarsRecheckKey.Of(u.c) },
 			} {
 				if err := deftest.ReadError(read); !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("a read of a launch key after release = %v, want ErrInactive", err)
@@ -313,12 +364,14 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "launch.G3 no side door", func(t *testing.T) {
 			u := use(t, mount)
 			for name, doors := range map[string][]string{
-				"profileContext": deftest.SideDoors[launch.ProfileContext](u.pc),
-				"catalog":        deftest.SideDoors[launch.Catalog](u.cat),
-				"cmdline":        deftest.SideDoors[launch.Cmdline](u.cl),
-				"ready":          deftest.SideDoors[launch.Ready](u.rd),
-				"killSwitches":   deftest.SideDoors[launch.KillSwitches](u.ks),
-				"appExit":        deftest.SideDoors[launch.AppExit](u.ex),
+				"profileContext":  deftest.SideDoors[launch.ProfileContext](u.pc),
+				"catalog":         deftest.SideDoors[launch.Catalog](u.cat),
+				"cmdline":         deftest.SideDoors[launch.Cmdline](u.cl),
+				"ready":           deftest.SideDoors[launch.Ready](u.rd),
+				"killSwitches":    deftest.SideDoors[launch.KillSwitches](u.ks),
+				"appExit":         deftest.SideDoors[launch.AppExit](u.ex),
+				"remoteHandshake": deftest.SideDoors[launch.RemoteHandshake](u.hs),
+				"sidecarsRecheck": deftest.SideDoors[launch.SidecarsRecheck](u.rc),
 			} {
 				if len(doors) > 0 {
 					t.Errorf("the value provided under %s has methods outside its interface: %v", name, doors)
@@ -341,10 +394,19 @@ func toolbox(t *testing.T, pc launch.ProfileContext) launch.Toolbox {
 	return tb
 }
 
-// user is the consumer of the six keys on a started launcher.
+// noSidecars is a value of sidecars.Sidecars that knows no instance.
+type noSidecars struct{}
+
+func (noSidecars) Endpoint(string) (sidecars.Endpoint, error) {
+	return sidecars.Endpoint{}, sidecars.ErrNotReady
+}
+func (noSidecars) Report(string, string) {}
+
+// user is the consumer of the eight keys on a started launcher.
 type user struct {
 	s       Setup
 	release func()
+	root    *kernel.Root
 	c       *kernel.Context
 	pc      launch.ProfileContext
 	cat     launch.Catalog
@@ -352,6 +414,8 @@ type user struct {
 	rd      launch.Ready
 	ks      launch.KillSwitches
 	ex      launch.AppExit
+	hs      launch.RemoteHandshake
+	rc      launch.SidecarsRecheck
 }
 
 func use(t *testing.T, mount Mount) *user {
@@ -361,6 +425,7 @@ func use(t *testing.T, mount Mount) *user {
 		u.c = c
 		u.pc, u.cat, u.cl = launch.ProfileContextKey.Of(c), launch.CatalogKey.Of(c), launch.CmdlineKey.Of(c)
 		u.rd, u.ks, u.ex = launch.ReadyKey.Of(c), launch.KillSwitchesKey.Of(c), launch.AppExitKey.Of(c)
+		u.hs, u.rc = launch.RemoteHandshakeKey.Of(c), launch.SidecarsRecheckKey.Of(c)
 		return nil
 	}}
 	for _, k := range keys {
@@ -368,7 +433,7 @@ func use(t *testing.T, mount Mount) *user {
 	}
 	u.s = setup(kernel.Define(p))
 	root, release := mount(t, u.s)
-	u.release = release
+	u.root, u.release = root, release
 	deftest.Active(t, root.Plugin(u.s.Consumer, nil))
 	return u
 }

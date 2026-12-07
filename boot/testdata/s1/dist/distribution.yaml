@@ -41,7 +41,7 @@ packages: []
 pins: []
 bindings: {providers: {approval: [aiops/approval], kek: [aiops/kek-kms, aiops/kek-local]}, consumers: {kek: [aiops/secrets]}, sealedHooks: {approval/gates: [aiops/approval, aiops/tool-search]}, required: {keys: [approval, kek, secrets, sql], rows: [loader]}}
 acceptLicenses: []
-serves: {pluginApi: "0.1", kernel: {keys: {}, hooks: {}}, definitions: {approval: [{version: "0.1", suite: 1, classes: {approval: {provider: bound, consumer: open}},
+serves: {pluginApi: "0.1", remoteProtocol: [0], kernel: {keys: {}, hooks: {}}, definitions: {approval: [{version: "0.1", suite: 1, remote: "no", classes: {approval: {provider: bound, consumer: open}},
     hooks: {approval/gates: {stages: [early, policy], access: sealed, remote: "no"}}}],
-  tool: [{version: "0.1", suite: 1, classes: {tools: {provider: open, consumer: open}},
+  tool: [{version: "0.1", suite: 1, remote: "no", classes: {tools: {provider: open, consumer: open}},
     hooks: {tool/call: {stages: [default], access: open, remote: "no"}}}]}}

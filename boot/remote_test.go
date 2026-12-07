@@ -27,6 +27,9 @@ const (
 	remoteSchema = `configSchema: {$schema: "https://json-schema.org/draft/2020-12/schema", type: object, properties: {reply: {type: string, x-aiops-volatile: true}}}`
 	remoteBundle = "- insert:\n    - {id: e1, plugin: acme/echo, roles: [api], enabled: false, config: {reply: hi}}\n"
 	enableRemote = "- {id: echo:e1, enabled: true}\n"
+	// remoteToy is the requires of a remote manifest that listens on a hook of toy, which
+	// names the version whose served major marks the hook (ADR-048 decision 39).
+	remoteToy = `requires: {remoteProtocol: [0], definitions: {toy: ["0.1"]}}`
 )
 
 // remoteText is the manifest of the remote plugin id: remote code that requires
@@ -66,12 +69,14 @@ type remoteFix struct {
 	patch    string
 	runtimes string // the runtimes that trust.yaml lists the artifact's signer for
 	digest   string
+	// trustEdit, when set, rewrites trust.yaml after admit lists the signer.
+	trustEdit func(trust string) string
 }
 
 func newRemoteFix(manifest string) *remoteFix {
 	fx := &remoteFix{dist: newTestDist(), patch: enableRemote, runtimes: "remote",
 		binding: DistManifest{Consumers: []Binding{{Key: "remote.gate", Plugins: []string{RemoteID}}}}}
-	fx.dist.definitions = `{toy: [{version: "0.1", suite: 1, classes: {toy.store: {provider: open, consumer: open}},
+	fx.dist.definitions = `{toy: [{version: "0.1", suite: 1, remote: contrib, classes: {toy.store: {provider: open, consumer: open}},
   hooks: {toy/told: {stages: [early, late], access: open, remote: "yes"}}}]}`
 	toyReq := `requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`
 	fx.dist.add(manifestText("o/plain"), "")
@@ -83,6 +88,12 @@ func newRemoteFix(manifest string) *remoteFix {
 	}
 	fx.digest = installRemote(fx.home, manifest, remoteBundle)
 	return fx
+}
+
+// attest writes the attestation of the artifact acme/echo with the definitions defs.
+func (fx *remoteFix) attest(defs string) {
+	fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
+		strings.TrimPrefix(fx.digest, "sha256:"), defs, ""))
 }
 
 // admit signs the manifest, makes the home trust it and the signer of the artifact for
@@ -99,6 +110,9 @@ func (fx *remoteFix) admit(t testing.TB) (Admission, GateInput) {
 	trusted, _ := trustedHome(signed)
 	maps.Copy(fx.home, trusted)
 	trustRemote(fx.home, fx.runtimes)
+	if fx.trustEdit != nil {
+		fx.home["trust.yaml"].Data = []byte(fx.trustEdit(string(fx.home["trust.yaml"].Data)))
+	}
 	var patches []File
 	if fx.patch != "" {
 		patches = []File{{FS: fstest.MapFS{"enable.yml": {Data: []byte(fx.patch)}}, Path: "enable.yml"}}
@@ -122,7 +136,8 @@ func (fx *remoteFix) admit(t testing.TB) (Admission, GateInput) {
 // for what its manifest uses and for the fixed needs of that code, which are judged
 // under the proxy's id, as the binding lists name it (ADR-063 decision 41).
 func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
-	fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", remoteSchema))
+	fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: toy/told, stage: late}]", remoteSchema, remoteToy))
+	fx.attest(`{"toy": {"version": "0.1"}}`)
 	a, in := fx.admit(t)
 	if lines := gateLines(a.Gate); len(lines) != 0 || !a.Gate.Pass || a.Refused() {
 		t.Fatalf("the gate: %q; errors %v", lines, a.Errors)
@@ -158,7 +173,8 @@ func TestBootResolvesARemoteRowThroughTheLock(t *testing.T) {
 // under the row's own plugin, as the consumer binding clause judges the needs of each.
 func TestARemoteRowListensOnTheHooksOfItsCode(t *testing.T) {
 	fix := func(manifest, hooks string, sealed ...string) *remoteFix {
-		fx := newRemoteFix(remoteText("acme/echo", manifest))
+		fx := newRemoteFix(remoteText("acme/echo", manifest, remoteToy))
+		fx.attest(`{"toy": {"version": "0.1"}}`)
 		fx.dist.add(manifestText(RemoteID, "uses: [{key: remote.gate, major: 0, as: need}, {key: toy.store, major: 0, as: need}]", hooks,
 			`requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1"}}`)
 		if sealed != nil {
@@ -239,11 +255,12 @@ func TestARemoteRowNeedsEachRegistryThatItRegisters(t *testing.T) {
 // The gate judges what a remote row injects under two ids. A consumer-bound key that
 // the manifest uses is judged under the row's own plugin, which no binding names: no
 // manifest takes a key through the bindings of the proxy. A fixed need of the code is
-// judged under the proxy's id (ADR-063 decisions 10 and 41; ADR-048 decision 39).
+// judged under the proxy's id (ADR-063 decisions 10 and 41; ADR-048 decision 39). Check
+// 9 denies such a uses entry too, since its key is of no definition marked callback.
 func TestGateJudgesTheBindingsOfARemoteRowUnderTwoIDs(t *testing.T) {
 	fx := newRemoteFix(remoteText("acme/echo", "uses: [{key: remote.gate, major: 0, as: need}]"))
 	a, _ := fx.admit(t)
-	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false"}) ||
+	if lines := gateLines(a.Gate); !slices.Equal(lines, []string{"7 echo:e1 consumer-binding stop=false", "9 echo:e1 contribution-set stop=false"}) ||
 		!strings.Contains(a.Gate.Slots[CheckKeyHookClass-1].Fails[0].Reason, `plugin "acme/echo" is not in its binding ["aiops/remote"]`) {
 		t.Errorf("a manifest that uses the bound key: %q %+v", lines, a.Gate.Slots[CheckKeyHookClass-1].Fails)
 	}

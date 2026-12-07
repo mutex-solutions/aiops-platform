@@ -14,7 +14,10 @@ import (
 // a workflow file (.yml), runs, one for each line, with make's $$ read as $, the prefixes
 // of a recipe line and the key of a step that runs one removed. A line that is a
 // comment, of make or of the shell, is no command, and neither is the text from an
-// unquoted # that starts a word, which the shell reads as a comment.
+// unquoted # that starts a word, which the shell reads as a comment. Nor is a line whose
+// failure the check ignores: a recipe line with make's prefix -, among @, + and blanks,
+// with the lines that continue it, and the lines of a step, or of the job, that carries
+// continue-on-error, unless it is false, or an if, which may skip it.
 func commands(t testing.TB, file string) []string {
 	t.Helper()
 	b, err := os.ReadFile(file)
@@ -31,17 +34,47 @@ func commands(t testing.TB, file string) []string {
 	if i < 0 {
 		t.Fatalf("%s holds no %q", file, start)
 	}
-	var out []string
+	yml, key := strings.HasSuffix(file, ".yml"), regexp.MustCompile(`^      (- |  )([\w-]+):(.*)`) // a key of a step
+	job := regexp.MustCompile(`^    ([\w-]+):(.*)`)                                                // a key of the job
+	holds := func(k, v string) bool {
+		return k != "if" && (k != "continue-on-error" || strings.TrimSpace(v) == "false")
+	}
+	var out, step []string
+	held, ignored, cont := true, false, false
+	flush := func() {
+		if held {
+			out = append(out, step...)
+		}
+		step, held = nil, true
+	}
 	for _, l := range lines[i+1:] {
 		if !in(l) {
 			break
 		}
-		l = strings.TrimLeft(strings.TrimSpace(l), "@-+")
-		l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: ")
+		if m := job.FindStringSubmatch(l); m != nil && yml && !holds(m[1], m[2]) {
+			return nil
+		}
+		if m := key.FindStringSubmatch(l); m != nil && yml {
+			if m[1] == "- " {
+				flush()
+			}
+			held = held && holds(m[2], m[3])
+		}
+		p := strings.TrimSpace(l)
+		if !cont && !yml {
+			// make reads the prefixes @, - and + of a recipe line with any blanks among them.
+			pre := p[:len(p)-len(strings.TrimLeft(p, "@-+ \t"))]
+			ignored, p = strings.Contains(pre, "-"), p[len(pre):]
+		}
+		if cont = strings.HasSuffix(p, "\\"); ignored {
+			continue
+		}
+		l = strings.TrimPrefix(strings.TrimPrefix(p, "- "), "run: ")
 		if l = strings.TrimSpace(strings.ReplaceAll(uncomment(l), "$$", "$")); l != "" {
-			out = append(out, l)
+			step = append(step, l)
 		}
 	}
+	flush()
 	return out
 }
 
@@ -109,15 +142,16 @@ func capsOf(cmds []string, call string) []string {
 // has the provisional cap of its row of the table, and every package that the table does
 // not name keeps the cap fixed at the S2a exit. The mark of a test that is expected to
 // fail is a package that S2b adds, with a provisional cap that the note of 2026-11-29
-// adds to the table. The kernel side of the protocol and the adapter generator have
-// 1,500 lines each, in the directories that the addition of 2026-11-30 under ADR-041
-// decision 35 names; the proxy plugin with its internal package has 1,500 too, and its
-// line arrives with its first commit, since no accepted decision names its directory
-// yet. The module sdk/remote has the four rows of the note of 2026-11-30: the root
-// package, with every package of its own skipped and any other refused; the handshake;
-// the messages of aiops.remote.v0; and each sdk/remote/def/<name>/v<N>, which a loop over
-// the tree caps, each generated file listed apart (ADR-063 decision 53). Each toy
-// definition has its package, its fake and its suite.
+// adds to the table. The kernel side of the protocol and the adapter generator, in the
+// directories that the addition of 2026-11-30 under ADR-041 decision 35 names, have
+// 1,900 and 1,600 lines by the note of 2026-12-05 (1,500 each until then); the proxy
+// plugin with its internal package, which that note and ADR-044 decision 39 name, has
+// 1,500 from its first commit. The module sdk/remote has the four rows of the note of
+// 2026-11-30: the root package, with every package of its own skipped and any other
+// refused; the handshake; the messages of aiops.remote.v0; and each
+// sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
+// apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
+// suite.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -141,18 +175,18 @@ var caps = []string{
 	"internal/remotesuite 800 provisional", "sdk/remotehost 2000 provisional",
 	"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
 	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
+	"plugins/remote:plugins/remote/internal/proxy 1500 provisional internal",
 	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
-	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1500 provisional",
-	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1500 provisional",
+	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1900 provisional",
+	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1600 provisional",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
 // directory is not in the tree holds nothing, so only these may have one, and each leaves
 // the list in the commit that lands it: a package that moves does not leave its cap
 // behind, and a package is under its cap from its first commit (ADR-063 decision 36).
-var added = []string{"internal/remotesuite", "sdk/def/sidecars/v0", "sdk/def/sidecars/v0/fake",
-	"sdk/def/sidecars/v0/conformance", "plugins/sidecars-static"}
+var added = []string{"internal/remotesuite"}
 
 // make check and the test job of CI run the same line caps, those of caps (the Makefile:
 // "Keep the two in step"), and the directory of each is in the tree unless it is a
@@ -189,13 +223,23 @@ func TestLineCapsInStep(t *testing.T) {
 
 // The in-step tests read the commands that the check target of the Makefile and the test
 // job of CI run, and no line that is a comment: a cap or a fence that is commented out,
-// or that another target or job runs, runs in neither.
+// or that another target or job runs, runs in neither. Nor does one whose failure the
+// check ignores: a recipe line with make's prefix -, among @, + and blanks, with the lines
+// that continue it, and the lines of a step of the job, or of the job, that carries
+// continue-on-error, unless it is false, or an if, which may skip it.
 func TestInStepReadsCommandsAlone(t *testing.T) {
 	d := t.TempDir()
-	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2000 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n")
+	write(t, d, "Makefile", "other:\n\t$(KC) seam .\n\ncheck:\n\t@# $(KC) lines sdk/remotehost 2000 provisional\n\t# $(KC) seam .\n\t$(KC) lines loader 1300 # the cap of loader\n"+
+		"\t-$(KC) seam .\n\t@-$(KC) lines boot 11800 provisional\n\t-for d in echoers; do \\\n\t\t$(KC) lines sdk/def/$$d/v0 100 || exit 1; \\\n\tdone\n"+
+		"\t@ - $(KC) seam .\n\t+\t-$(KC) lines internal/vet 1300\n")
 	write(t, d, "ci.yml", "jobs:\n  test:\n    steps:\n      - run: true # go run ./tools/kernelcheck seam .\n      - run: |\n"+
 		"          # go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional\n          go run ./tools/kernelcheck lines loader 1300\n"+
+		"      - name: Seam fence\n        continue-on-error: true\n        run: go run ./tools/kernelcheck seam .\n"+
+		"      - run: |\n          go run ./tools/kernelcheck lines boot 11800 provisional\n        continue-on-error: ${{ true }}\n"+
+		"      - if: false\n        run: go run ./tools/kernelcheck seam .\n"+
 		"  other:\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
+	write(t, d, "if.yml", "jobs:\n  test:\n    runs-on: ubuntu-24.04\n    if: false\n    steps:\n      - run: go run ./tools/kernelcheck seam .\n")
+	write(t, d, "continue.yml", "jobs:\n  test:\n    steps:\n      - run: go run ./tools/kernelcheck lines loader 1300\n    continue-on-error: true\n")
 	mk, ci := commands(t, filepath.Join(d, "Makefile")), commands(t, filepath.Join(d, "ci.yml"))
 	if got := capsOf(mk, "$(KC)"); !slices.Equal(got, []string{"loader 1300"}) {
 		t.Errorf("the caps of the Makefile are %q", got)
@@ -206,6 +250,11 @@ func TestInStepReadsCommandsAlone(t *testing.T) {
 	for _, c := range slices.Concat(mk, ci) {
 		if strings.HasSuffix(c, " seam .") {
 			t.Errorf("a fence that no step of the check runs: %q", c)
+		}
+	}
+	for _, f := range []string{"if.yml", "continue.yml"} {
+		if got := commands(t, filepath.Join(d, f)); len(got) != 0 {
+			t.Errorf("the job test of %s, which carries an if or continue-on-error, runs %q", f, got)
 		}
 	}
 }

@@ -1,0 +1,12 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 03-c3-kernel.md:113 (`sidecars` is class `-`); the process form of ADR-047
+# decisions 61 and 67 (version 0.1, stability preview, suite revision 1 with the eight
+# cases of the note of 2026-12-05 at decision 67); ADR-063 decision 39. Suite revision
+# 2: case 6 holds a name that a report holds as well as one whose line left (ADR-060
+# decision 10; the note of 2026-12-06 at ADR-047 decision 67).
+key: sidecars
+version: "0.1"
+stability: preview
+class: {provider: open, consumer: open}
+remote: "no"
+suite: 2

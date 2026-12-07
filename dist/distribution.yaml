@@ -38,8 +38,8 @@ plugins:
         definitions:
           commands: ["0.1"]
           composition: ["0.1"]
-          launch: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["guard"]},"composition":{"version":"0.1"},"launch":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"3a2faa7564df677c19a1a2837b65864ce3725bdb3f7d839e73c39c4923435fa5"},"name":"aiops/cli@0.1.0"}]}'
+          launch: ["0.4"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"commands":{"version":"0.1","suite":1,"halves":["guard"]},"composition":{"version":"0.1"},"launch":{"version":"0.4"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"05c51b90ca635044c9fa65fe2d9d449136c4eff7267d9b8410299c0d76e30870"},"name":"aiops/cli@0.1.0"}]}'
   aiops/clock:
     package: github.com/mutex-solutions/aiops-platform/plugins/clock
     manifest: |
@@ -290,8 +290,8 @@ plugins:
         pluginApi: "0.4"
         definitions:
           configrefs: ["0.1"]
-          launch: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"configrefs":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"f8f8b6f01ebed20289a7afef694e7ada1f8e969f79f105d0c8f94a276a5d0c3b"},"name":"aiops/config-refs@0.1.0"}]}'
+          launch: ["0.4"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"configrefs":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.4"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"174b3d1e8761adae4272e09cdd8dcdfa3efff03f837691193c88d86f74f11c08"},"name":"aiops/config-refs@0.1.0"}]}'
   aiops/loader:
     package: github.com/mutex-solutions/aiops-platform/loader
     manifest: |
@@ -325,9 +325,9 @@ plugins:
         pluginApi: "0.4"
         definitions:
           composition: ["0.1"]
-          launch: ["0.2"]
+          launch: ["0.4"]
           loader: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.2"},"loader":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"801b065cde33e7dafced2811eb5dd40a1604b4890a809ff60a8f6d53d39342b2"},"name":"aiops/loader@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.4"},"loader":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"68157a76bac62c3b50dc275d070c65b364199df3c51d3e29d161d3d436958bb4"},"name":"aiops/loader@0.1.0"}]}'
   aiops/operations:
     package: github.com/mutex-solutions/aiops-platform/plugins/operations
     manifest: |
@@ -364,9 +364,9 @@ plugins:
       requires:
         pluginApi: "0.4"
         definitions:
-          launch: ["0.2"]
+          launch: ["0.4"]
           operations: ["0.4"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.2"},"operations":{"version":"0.4","suite":7,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"6fbe98053ce6f70f4d5277db61148023aadccd60d709651f6c13b15bcd8f0b7a"},"name":"aiops/operations@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.4"},"operations":{"version":"0.4","suite":7,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"f2b81cba18378212b706c1f0d303c537080241f738f5ed59e5c4cb94787e4141"},"name":"aiops/operations@0.1.0"}]}'
   aiops/readiness:
     package: github.com/mutex-solutions/aiops-platform/plugins/readiness
     manifest: |
@@ -406,9 +406,9 @@ plugins:
         pluginApi: "0.4"
         definitions:
           composition: ["0.1"]
-          launch: ["0.2"]
+          launch: ["0.4"]
           reload: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1"},"launch":{"version":"0.2"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"2788c7d88824511654d193ba8d67d2c6b22c8dc027d94e9494419853e67a19f3"},"name":"aiops/readiness@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1"},"launch":{"version":"0.4"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"43fb6c0f09c99724fdb6545076c1584c94b8bcf9c9924fcc9e909d9ca8541079"},"name":"aiops/readiness@0.1.0"}]}'
   aiops/reload:
     package: github.com/mutex-solutions/aiops-platform/plugins/reload
     manifest: |
@@ -447,10 +447,10 @@ plugins:
       requires:
         pluginApi: "0.4"
         definitions:
-          launch: ["0.2"]
+          launch: ["0.4"]
           loader: ["0.2"]
           reload: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.2"},"loader":{"version":"0.2"},"reload":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4b5be2db53082452f83dbc65d68d4b6a783b7eeb9adf89b7e69d349132b2cd40"},"name":"aiops/reload@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.4"},"loader":{"version":"0.2"},"reload":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"e5d6469a7b769e5446c338957e15399e972c014b928eade031ba5e7b8ba0593c"},"name":"aiops/reload@0.1.0"}]}'
   aiops/reload-socket:
     package: github.com/mutex-solutions/aiops-platform/plugins/reload-socket
     manifest: |
@@ -485,9 +485,46 @@ plugins:
       requires:
         pluginApi: "0.4"
         definitions:
-          launch: ["0.2"]
+          launch: ["0.4"]
           reload: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.2"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"ea00a3f242b61191c7a7c65676d7615eab4641214f6e5fb3b39976ffc083f760"},"name":"aiops/reload-socket@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.4"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"a7a3042e0ebb50734ba78aecb8dc7f2add72e5b6ec3bda951e8093069c194d2b"},"name":"aiops/reload-socket@0.1.0"}]}'
+  aiops/remote:
+    package: github.com/mutex-solutions/aiops-platform/plugins/remote
+    manifest: |
+      # The hand-written half of the manifest (07-c4-plugin-sdk.md section 2; ADR-048).
+      # plugingen writes the generated half below the marker from the plugin's value:
+      # go run ./tools/plugingen -write <dir>. CI fails when it differs.
+      manifestVersion: "1.0"
+      id: aiops/remote
+      version: 0.1.0
+      title: Remote proxy
+      description: Runs each locked remote plugin as a row of its own id, through a session with its instance over the remote protocol; has no row of its own.
+      license: Apache-2.0
+      publisher: {id: aiops}
+      stability: experimental
+      scope: [process]
+      runtimes: [inproc]
+      # --- generated by plugingen from the Spec; CI fails on a difference ---
+      uses:
+        - {key: cmdline, major: 0, as: need}
+        - {key: logger, major: 0, as: need}
+        - {key: remoteHandshake, major: 0, as: need}
+        - {key: sidecars, major: 0, as: need}
+      provides: []
+      registers: []
+      hooks: []
+      configSchema:
+        $schema: https://json-schema.org/draft/2020-12/schema
+        additionalProperties: false
+        properties: {}
+        type: object
+      durable: []
+      requires:
+        pluginApi: "0.4"
+        definitions:
+          launch: ["0.4"]
+          sidecars: ["0.1"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.4"},"sidecars":{"version":"0.1"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"fba5b729ac80028a32487e88e5b51e91bf1562b5945ccf6c23cbc813bed48904"},"name":"aiops/remote@0.1.0"}]}'
   aiops/restart-policy:
     package: github.com/mutex-solutions/aiops-platform/plugins/restart-policy
     manifest: |
@@ -548,9 +585,48 @@ plugins:
         definitions:
           clock: ["0.1"]
           composition: ["0.1"]
-          launch: ["0.2"]
+          launch: ["0.4"]
           reload: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"composition":{"version":"0.1"},"launch":{"version":"0.2"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"46c1feb817de47f215cf779bf6bbf3a473556f239e10ff01673d2481e99effb4"},"name":"aiops/restart-policy@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"composition":{"version":"0.1"},"launch":{"version":"0.4"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"e67e9a9914e3be2bc9f99ea4519e9c0a02f24b0ec3949eb091e1798059e5382d"},"name":"aiops/restart-policy@0.1.0"}]}'
+  aiops/sidecars-static:
+    package: github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
+    manifest: |
+      # The hand-written half of the manifest (07-c4-plugin-sdk.md section 2; ADR-048).
+      # plugingen writes the generated half below the marker from the plugin's value:
+      # go run ./tools/plugingen -write <dir>. CI fails when it differs.
+      manifestVersion: "1.0"
+      id: aiops/sidecars-static
+      version: 0.1.0
+      title: Static sidecars
+      description: Names the endpoint of each shared plugin instance of a self-host from the endpoint table under the home; a consumer that names an instance waits, PENDING, until the instance is ready.
+      license: Apache-2.0
+      publisher: {id: aiops}
+      stability: experimental
+      scope: [process]
+      runtimes: [inproc]
+      # --- generated by plugingen from the Spec; CI fails on a difference ---
+      uses:
+        - {key: clock, major: 0, as: need}
+        - {key: cmdline, major: 0, as: need}
+        - {key: logger, major: 0, as: need}
+        - {key: sidecarsRecheck, major: 0, as: need}
+      provides:
+        - {key: sidecars, major: 0}
+      registers: []
+      hooks: []
+      configSchema:
+        $schema: https://json-schema.org/draft/2020-12/schema
+        additionalProperties: false
+        properties: {}
+        type: object
+      durable: []
+      requires:
+        pluginApi: "0.4"
+        definitions:
+          clock: ["0.1"]
+          launch: ["0.4"]
+          sidecars: ["0.1"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"launch":{"version":"0.4"},"sidecars":{"version":"0.1","suite":2,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"43a4bd429dbf7cae4594d82bb995d8dd1fcaaf0b4d0a450f4e9b5b7c909b0254"},"name":"aiops/sidecars-static@0.1.0"}]}'
 modules:
   - path: github.com/asaskevich/govalidator
     version: v0.0.0-20230301143203-a9d515a09cc2
@@ -717,6 +793,10 @@ modules:
   - path: github.com/mutex-solutions/aiops-platform/sdk/kernel
     replace:
       path: ./sdk/kernel
+    licence: Apache-2.0
+  - path: github.com/mutex-solutions/aiops-platform/sdk/remote
+    replace:
+      path: ./sdk/remote
     licence: Apache-2.0
   - path: github.com/oklog/ulid/v2
     version: v2.1.1
@@ -961,18 +1041,30 @@ packages:
   - github.com/mutex-solutions/aiops-platform/plugins/reload-socket
   - github.com/mutex-solutions/aiops-platform/plugins/reload-socket/internal/socket
   - github.com/mutex-solutions/aiops-platform/plugins/reload/internal/engine
+  - github.com/mutex-solutions/aiops-platform/plugins/remote
+  - github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy
   - github.com/mutex-solutions/aiops-platform/plugins/restart-policy/internal/retry
+  - github.com/mutex-solutions/aiops-platform/plugins/sidecars-static
   - github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0
   - github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0
   - github.com/mutex-solutions/aiops-platform/sdk/kernel
   - github.com/mutex-solutions/aiops-platform/sdk/plugin
+  - github.com/mutex-solutions/aiops-platform/sdk/remote
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/def/echoers/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/def/stampers/v0
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/handshake
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside
+  - github.com/mutex-solutions/aiops-platform/sdk/remote/v0
   - github.com/oklog/ulid/v2
   - github.com/opencontainers/go-digest
   - github.com/opencontainers/image-spec/specs-go
@@ -1572,6 +1664,10 @@ bindings:
       - aiops/restart-policy
     reload:
       - aiops/reload-socket
+    remoteHandshake:
+      - aiops/remote
+    sidecarsRecheck:
+      - aiops/sidecars-static
   sealedHooks:
     internal/config:
       - aiops/config-refs
@@ -1584,6 +1680,7 @@ bindings:
 acceptLicenses: []
 serves:
   pluginApi: "0.4"
+  remoteProtocol: [0]
   kernel:
     keys:
       hooks:
@@ -1627,6 +1724,7 @@ serves:
     clock:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           clock:
             provider: open
@@ -1634,6 +1732,7 @@ serves:
     commands:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           commands:
             provider: open
@@ -1641,6 +1740,7 @@ serves:
     composition:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           composition:
             provider: open
@@ -1648,14 +1748,24 @@ serves:
     configrefs:
       - version: "0.1"
         suite: 1
+        remote: "no"
         classes:
           configRefsDryRun:
             provider: bound
             consumer: open
-    launch:
+    echoers:
       - version: "0.2"
+        suite: 5
+        remote: contrib
+        classes:
+          echoers:
+            provider: open
+            consumer: open
+    launch:
+      - version: "0.4"
         compatibleFrom: "0.1"
-        suite: 2
+        suite: 4
+        remote: "no"
         classes:
           appExit:
             provider: bound
@@ -1675,10 +1785,17 @@ serves:
           ready:
             provider: bound
             consumer: open
+          remoteHandshake:
+            provider: bound
+            consumer: bound
+          sidecarsRecheck:
+            provider: bound
+            consumer: bound
     loader:
       - version: "0.2"
         compatibleFrom: "0.1"
         suite: 1
+        remote: "no"
         classes:
           loader:
             provider: open
@@ -1700,6 +1817,7 @@ serves:
       - version: "0.4"
         compatibleFrom: "0.1"
         suite: 7
+        remote: "no"
         classes:
           operations:
             provider: open
@@ -1708,6 +1826,7 @@ serves:
       - version: "0.2"
         compatibleFrom: "0.1"
         suite: 1
+        remote: "no"
         classes:
           reload:
             provider: open
@@ -1721,3 +1840,19 @@ serves:
             stages: [default]
             access: open
             remote: "no"
+    sidecars:
+      - version: "0.1"
+        suite: 2
+        remote: "no"
+        classes:
+          sidecars:
+            provider: open
+            consumer: open
+    stampers:
+      - version: "0.2"
+        suite: 5
+        remote: contrib
+        classes:
+          stampers:
+            provider: open
+            consumer: open
