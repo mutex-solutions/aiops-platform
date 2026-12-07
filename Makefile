@@ -152,7 +152,7 @@ RUNTIME_DIR     ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/aiops-runtime,$(CURDIR)/.r
 PLUGINS_DIR     := $(RUNTIME_DIR)/config/cli-plugins
 # The packages whose cases TestRemote* make remote-runtime runs; a package joins the
 # list in the commit that creates it (G3-D8).
-REMOTE_PKGS     := ./cmd/aiopsctl
+REMOTE_PKGS     := ./cmd/aiopsctl ./internal/container
 
 $(RUNTIME_DIR)/fetched:
 	mkdir -p $(RUNTIME_DIR)/bin $(PLUGINS_DIR)
