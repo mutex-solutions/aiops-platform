@@ -17,7 +17,9 @@
 // attempt value of that line, or the wait of the report has passed. After a report the
 // row asks for the check again through sidecarsRecheck and offers the endpoint again
 // after 5 s, the wait doubling to 60 s for each report that follows an offer by less
-// than 60 s; a line with another attempt value is ready at once. A name that a check
+// than 60 s; a report of the attempt that a report holds, before the offer of that hold,
+// as the second consumer of an instance makes it, keeps that hold, its time and its
+// wait. A line with another attempt value is ready at once. A name that a check
 // refused for want of a line, or for a fault of the file, is held in the same way and
 // checked again 5 s later, the wait doubling to 60 s while the line stays missing or the
 // fault lasts, so a repaired file is answered within a minute; a report that held the
@@ -223,7 +225,9 @@ func (r *row) poke() {
 }
 
 // report holds name against attempt when the table holds a line of name with that
-// attempt value.
+// attempt value. A report of the attempt of a report that holds name and was not offered
+// keeps that hold, its time and its wait, so the wait doubles once for the reports that
+// follow one offer and the report is logged once.
 func (r *row) report(name, attempt string) {
 	t, _ := r.read()
 	if l, ok := t[name]; !ok || l.attempt != attempt {
@@ -237,7 +241,10 @@ func (r *row) report(name, attempt string) {
 	if h != nil && h.missing {
 		h = h.report
 	}
-	if h != nil && h.attempt == attempt && !h.offered.IsZero() && now.Sub(h.offered) < offerReset {
+	if h != nil && h.attempt == attempt && h.offered.IsZero() {
+		return
+	}
+	if h != nil && h.attempt == attempt && now.Sub(h.offered) < offerReset {
 		wait = min(2*h.wait, lastOffer)
 	}
 	if wait == firstOffer {
