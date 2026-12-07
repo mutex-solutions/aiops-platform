@@ -2272,6 +2272,25 @@ such runs can be made; none was made for this text.
     in its command and no toolbox part. The suite revision of that minor gains the
     cases of decisions 70 and 71. `operations` then holds twenty-five methods.
 
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (lane D3 of
+    the plan of group 3 of ADR-063 decision 30). The minor is 0.5, with suite revision
+    8 (G3-D3). The statement of `aiops/operations` names the suite of `operations` with
+    the halves that ran only where every case of the suite passed on the row (ADR-060
+    decision 50), and check 10 detaches a row whose statement lacks it, so a case that
+    the row fails, marked as expected to fail or not, takes the row out of every
+    `aiopsctl`: run on `a02a19a` with one case of `Run` skipped on the row, each command
+    of `TestRunUsage` exited 1, the row `operations` detached under check 10 with "the
+    attestation lacks the suite revision of operations". So the
+    cases of this decision and of decisions 70 and 71 are written with the minor in a
+    part of the suite that its run does not attest, `RunRemote` beside `Run`, which the
+    fake passes from the minor and the row runs with each case marked until its code
+    lands. Each case joins `Run`, and the suite revision rises with it (ADR-060 decision
+    10), in the commit whose code makes the row pass it, so every case is in `Run` when
+    group 3 merges. Revision 8 adds `Start` and `RenewKernel` to the case of a released
+    provider. Not chosen: the cases in `Run` from the minor with the row's cases
+    marked, which detaches the row as above; and the cases written by each lane with
+    its code alone, which leaves the fake's answers with no case before they are built.
+
 47. **The container runtime is reached through `Tools`, and only there.** At `bbfd839`
     the one place where `aiopsctl` runs a container runtime is the builder, a part of
     `Tools` (`internal/builder/image.go:417`; `sdk/def/launch/v0/toolbox.go:46-49`).
