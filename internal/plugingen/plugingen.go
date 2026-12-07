@@ -288,29 +288,7 @@ func runDriver(t *target) (plugin.Generated, error) {
 		return plugin.Generated{}, err
 	}
 	defer os.RemoveAll(tmp)
-	main := fmt.Sprintf(`package main
-
-import (
-	"encoding/json"
-	"os"
-
-	target %q
-	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-)
-
-func main() {
-	p := target.%s
-	g, err := plugin.Generate(p)
-	if err != nil {
-		os.Stderr.WriteString(err.Error() + "\n")
-		os.Exit(1)
-	}
-	_ = json.NewEncoder(os.Stdout).Encode(struct {
-		ID        string
-		Generated plugin.Generated
-	}{p.ID, g})
-}
-`, t.ImportPath, t.Accessor)
+	main := driver(t.ImportPath, t.Accessor, false)
 	mainFile := filepath.Join(tmp, "main.go")
 	virtual := filepath.Join(t.Dir, "zz_plugingen", "main.go")
 	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: mainFile}})
@@ -336,6 +314,36 @@ func main() {
 	exact(res.Generated.ConfigSchema)
 	t.ID = res.ID
 	return res.Generated, nil
+}
+
+// driver is the program that prints what plugin.Generate reads from the value of the
+// package importPath, given by accessor. remote is read by no line yet: a stand-in of
+// the driver that also prints the majors of sdk/remote (lane G3).
+func driver(importPath, accessor string, remote bool) string {
+	_ = remote
+	return fmt.Sprintf(`package main
+
+import (
+	"encoding/json"
+	"os"
+
+	target %q
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+)
+
+func main() {
+	p := target.%s
+	g, err := plugin.Generate(p)
+	if err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(struct {
+		ID        string
+		Generated plugin.Generated
+	}{p.ID, g})
+}
+`, importPath, accessor)
 }
 
 // exact turns each json.Number in v into an int64 when it is one and a float64

@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 const mod = "github.com/mutex-solutions/aiops-platform"
@@ -509,6 +510,60 @@ func TestGenerate(t *testing.T) {
 		!strings.Contains(string(l.Files[CycleFile]), "zzplugin.New()") {
 		t.Errorf("legacy = %+v\n%s", l.Generated, l.Files[CycleFile])
 	}
+}
+
+// remoteMarks marks the cases of requires.remoteProtocol (ADR-063 decision 29).
+var remoteMarks = expectfail.Set{
+	"a remote manifest":                  "lane G3: plugingen writes no requires.remoteProtocol",
+	"a build list that lacks sdk/remote": "lane G3: plugingen reads no build list for requires.remoteProtocol",
+}
+
+// requires.remoteProtocol is what the plugin's own build speaks (ADR-048 decisions 12 and
+// 37; ADR-063 decision 17): for a manifest whose runtimes hold remote, plugingen writes
+// it, sorted, from Majors of the root package of sdk/remote in the plugin's build list,
+// which its driver prints, and writes no pluginApi; the manifest that plugin check
+// --write writes, and the committed one, hold it. A manifest of in-process code keeps
+// pluginApi and no remoteProtocol, and its driver imports no package of sdk/remote. A
+// remote manifest whose build list lacks the module fails with that reason.
+func TestRequiresRemoteProtocol(t *testing.T) {
+	remoteMarks.Run(t, "a remote manifest", func(t testing.TB) {
+		dir := filepath.Join("testdata", "remote")
+		r, err := Generate(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q := r.Generated.Requires; q.PluginAPI != "" || !slices.Equal(q.RemoteProtocol, []int{0}) {
+			t.Errorf("requires = %+v", q)
+		}
+		if m := string(r.Manifest); !strings.Contains(m, "  remoteProtocol: [0]\n") || strings.Contains(m, "pluginApi") {
+			t.Errorf("the manifest that plugin check --write writes:\n%s", m)
+		}
+		if err := Check(dir); err != nil {
+			t.Errorf("Check of the committed files: %v", err)
+		}
+		if src := driver(mod+"/x", "Plugin", true); !strings.Contains(src, `remote "`+mod+`/sdk/remote"`) || !strings.Contains(src, "remote.Majors()") {
+			t.Errorf("the driver of a remote manifest:\n%s", src)
+		}
+	})
+	e, err := Generate(filepath.Join("testdata", "echo"))
+	if err != nil || e.Generated.Requires.PluginAPI == "" || e.Generated.Requires.RemoteProtocol != nil {
+		t.Errorf("in-process code: %v, requires %+v", err, e.Generated.Requires)
+	}
+	if src := driver(mod+"/x", "Plugin", false); strings.Contains(src, "sdk/remote") {
+		t.Errorf("the driver of in-process code imports sdk/remote:\n%s", src)
+	}
+	remoteMarks.Run(t, "a build list that lacks sdk/remote", func(tb testing.TB) {
+		dir := t.TempDir()
+		for name, src := range map[string]string{"go.mod": "module example.test/lone\n\ngo 1.26\n", "plugin.go": "package lone\n\nvar Plugin = 0\n",
+			"plugin.yaml": "manifestVersion: \"1.0\"\nid: test/lone\nruntimes: [remote]\n"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+				tb.Fatal(err)
+			}
+		}
+		if _, err := Generate(dir); err == nil || !strings.Contains(err.Error(), "the build list of the plugin lacks the module "+mod+"/sdk/remote") {
+			tb.Errorf("Generate of a remote plugin outside every build list of sdk/remote = %v", err)
+		}
+	})
 }
 
 // testdata/cycle.yaml is read as a layer reads a row config, so the cycle test
