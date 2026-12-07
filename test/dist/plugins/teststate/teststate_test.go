@@ -19,7 +19,6 @@ import (
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -58,62 +57,60 @@ func (s *slowTree) Committed(composition.Scope) (composition.Generation, bool) {
 // the last write, made as the row is disposed, reads no row, so no deadline passes, and
 // it says closing.
 func TestUnloadsWithinItsDeadlinesWhateverAReadCosts(t *testing.T) {
-	expectfail.Run(t, "the poll ends after its whole write, and the last write reads every row", func(t testing.TB) {
-		root := kerneltest.New(t, kerneltest.WithDeadlines(10*time.Second, 200*time.Millisecond, 200*time.Millisecond))
-		clock, clockPlugin := clockfake.New()
-		launcher, launchPlugin := launchfake.New()
-		var rows []launch.Row
-		for i := range 20 {
-			rows = append(rows, launch.Row{ID: fmt.Sprintf("row-%d", i)})
+	root := kerneltest.New(t, kerneltest.WithDeadlines(10*time.Second, 200*time.Millisecond, 200*time.Millisecond))
+	clock, clockPlugin := clockfake.New()
+	launcher, launchPlugin := launchfake.New()
+	var rows []launch.Row
+	for i := range 20 {
+		rows = append(rows, launch.Row{ID: fmt.Sprintf("row-%d", i)})
+	}
+	launcher.ComposeFn = func(context.Context) (launch.Composition, error) { return launch.Composition{Rows: rows}, nil }
+	_, reloadPlugin := reloadfake.New()
+	slow := &slowTree{rows: len(rows), cost: 20 * time.Millisecond, entered: make(chan struct{}, 1)}
+	tree := kernel.Define(kernel.Plugin{ID: "test/slow-tree", Provides: []kernel.AnyKey{loaderdef.Key, composition.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return errors.Join(loaderdef.Key.Provide(c, struct{ loaderdef.Loader }{slow}), composition.Key.Provide(c, struct{ composition.Reader }{slow}))
+		}})
+	kerneltest.Mount(root, clockPlugin, launchPlugin, reloadPlugin, tree)
+	dir := t.TempDir()
+	f := root.Plugin(New(), map[string]any{"dir": dir})
+	if err := f.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The first write ends and the poll waits for its timer; the timer fires, and the
+	// unload starts once the next write has begun to read.
+	for end := time.Now().Add(20 * time.Second); clock.Pending() == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the poll started no timer in 20 s")
 		}
-		launcher.ComposeFn = func(context.Context) (launch.Composition, error) { return launch.Composition{Rows: rows}, nil }
-		_, reloadPlugin := reloadfake.New()
-		slow := &slowTree{rows: len(rows), cost: 20 * time.Millisecond, entered: make(chan struct{}, 1)}
-		tree := kernel.Define(kernel.Plugin{ID: "test/slow-tree", Provides: []kernel.AnyKey{loaderdef.Key, composition.Key},
-			Apply: func(c *kernel.Context, _ any) error {
-				return errors.Join(loaderdef.Key.Provide(c, struct{ loaderdef.Loader }{slow}), composition.Key.Provide(c, struct{ composition.Reader }{slow}))
-			}})
-		kerneltest.Mount(root, clockPlugin, launchPlugin, reloadPlugin, tree)
-		dir := t.TempDir()
-		f := root.Plugin(New(), map[string]any{"dir": dir})
-		if err := f.Await(t.Context()); err != nil {
-			t.Fatal(err)
+	}
+	select {
+	case <-slow.entered:
+	default:
+	}
+	clock.Advance(time.Second)
+	<-slow.entered
+	if err := f.Dispose(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if st, _ := f.State(t.Context()); st == kernel.Disposed {
+			break
 		}
-		// The first write ends and the poll waits for its timer; the timer fires, and the
-		// unload starts once the next write has begun to read.
-		for end := time.Now().Add(20 * time.Second); clock.Pending() == 0; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal("the poll started no timer in 20 s")
-			}
+		if time.Now().After(end) {
+			t.Fatal("the row is not DISPOSED in 20 s")
 		}
-		select {
-		case <-slow.entered:
-		default:
+	}
+	events, err := root.Events(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Fiber == f.ID() && e.Kind == "deadline" {
+			t.Errorf("the row passed its %s deadline", e.Label)
 		}
-		clock.Advance(time.Second)
-		<-slow.entered
-		if err := f.Dispose(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			if st, _ := f.State(t.Context()); st == kernel.Disposed {
-				break
-			}
-			if time.Now().After(end) {
-				t.Fatal("the row is not DISPOSED in 20 s")
-			}
-		}
-		events, err := root.Events(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range events {
-			if e.Fiber == f.ID() && e.Kind == "deadline" {
-				t.Errorf("the row passed its %s deadline", e.Label)
-			}
-		}
-		if b, err := os.ReadFile(filepath.Join(dir, File)); err != nil || !strings.Contains(string(b), `"closing": true`) {
-			t.Errorf("the last write: %s (%v), want closing", b, err)
-		}
-	})
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, File)); err != nil || !strings.Contains(string(b), `"closing": true`) {
+		t.Errorf("the last write: %s (%v), want closing", b, err)
+	}
 }

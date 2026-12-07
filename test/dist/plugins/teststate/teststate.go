@@ -19,6 +19,14 @@
 // row, so that a harness reads what a submission did. The operations are found by
 // asking reload for id 1, 2, 3 until it answers no, so any submitter is seen, not
 // only test-submit.
+//
+// A read of the state of a row is a round trip to the owner of the kernel, slow on a
+// loaded machine while the kernel unloads the whole tree, and the row must still unload
+// within its drain and dispose deadlines. So the loader's committed rows are read again
+// only when the last operation of reload changed, since only an operation adds a row;
+// the poll stops reading as the unload starts and writes nothing of a state it did not
+// read whole; and the last write, made as the row is disposed, reads no row: it holds
+// the rows of the last state read whole, with the latch as it is then.
 package teststate
 
 import (
@@ -149,10 +157,14 @@ func New() kernel.Plugin {
 				w.ids = append(w.ids, r.ID)
 			}
 			clk := clock.Key.Of(c)
-			c.Defer("test-state-final", func(context.Context) error { w.closing = true; return w.write() })
+			c.Defer("test-state-final", func(context.Context) error {
+				s := w.state
+				s.Closing, s.Ready, s.Digest = true, w.ready.IsReady(), w.digest
+				return w.put(s)
+			})
 			c.Go("test-state-poll", func(ctx context.Context) error {
 				for {
-					if err := w.write(); err != nil {
+					if err := w.write(ctx); err != nil {
 						return err
 					}
 					t, err := clk.After(c, cf.interval)
@@ -182,13 +194,16 @@ type writer struct {
 	rd                composition.Reader
 	rl                reload.Reload
 	lastOp            reload.ID
+	op                []byte   // the last operation as the loader's rows were last read
+	added             []string // the ids of those rows that the composition at boot lacks; nil until read
+	state             State    // the last state read whole
 	last              []byte
 	gen               uint64
-	closing           bool
 }
 
-func (w *writer) snapshot() State {
-	s := State{Closing: w.closing, Digest: w.digest}
+// snapshot reads the state, and reports false when ctx ended before it read it whole.
+func (w *writer) snapshot(ctx context.Context) (State, bool) {
+	s := State{Digest: w.digest}
 	// The last operation is read first and the rows after it, so that the rows are never
 	// older than the verdict beside them: a reader that sees a verdict must see the rows it
 	// created. The latch is read last, for the same reason.
@@ -201,15 +216,20 @@ func (w *writer) snapshot() State {
 	if r, ok := w.rl.Result(w.lastOp); ok {
 		s.Reload = opOf(r)
 	}
-	ids := slices.Clone(w.ids)
-	if g, ok := w.rd.Committed(composition.ScopeProcess); ok {
-		for _, r := range g.Rows {
-			if !slices.Contains(ids, r.ID) {
-				ids = append(ids, r.ID)
+	if op, _ := json.Marshal(s.Reload); w.added == nil || !bytes.Equal(op, w.op) {
+		w.op, w.added = op, []string{}
+		if g, ok := w.rd.Committed(composition.ScopeProcess); ok {
+			for _, r := range g.Rows {
+				if !slices.Contains(w.ids, r.ID) {
+					w.added = append(w.added, r.ID)
+				}
 			}
 		}
 	}
-	for _, id := range ids {
+	for _, id := range slices.Concat(w.ids, w.added) {
+		if ctx.Err() != nil {
+			return State{}, false
+		}
 		row := Row{ID: id, Mount: "unknown"}
 		if e, ok := w.ld.Locate(id); ok {
 			row.Plugin, row.Mount, row.State = e.Spec.Plugin, string(e.Mount), string(e.State)
@@ -217,7 +237,7 @@ func (w *writer) snapshot() State {
 		s.Rows = append(s.Rows, row)
 	}
 	s.Ready = w.ready.IsReady()
-	return s
+	return s, true
 }
 
 func opOf(r reload.Result) *Op {
@@ -253,9 +273,19 @@ func verdicts(rep composition.Report) []Verdict {
 	return out
 }
 
-// write writes the state if it differs from the last one written.
-func (w *writer) write() error {
-	s := w.snapshot()
+// write reads the state and writes it if it differs from the last one written; a state
+// that ctx cut short is not written.
+func (w *writer) write(ctx context.Context) error {
+	s, ok := w.snapshot(ctx)
+	if !ok {
+		return nil
+	}
+	w.state = s
+	return w.put(s)
+}
+
+// put writes s if it differs from the last state written.
+func (w *writer) put(s State) error {
 	body, _ := json.Marshal(s) // a State holds nothing that cannot be marshalled
 	if bytes.Equal(body, w.last) {
 		return nil
