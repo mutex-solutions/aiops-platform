@@ -4,6 +4,9 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -13,6 +16,7 @@ import (
 	echoersfake "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
 
@@ -329,4 +333,40 @@ func TestANameWithNoLineIsAdmittedWithinOneWaitOfItsLine(t *testing.T) {
 	h.Line(ID, h.Instance(ID, ""), proxytest.Attempt(1))
 	k.Clock.Advance(5 * time.Second)
 	k.Want(f, kernel.Active)
+}
+
+// fatal is a testing.TB whose Fatalf hands its text to the case and ends the goroutine
+// that calls it.
+type fatal struct {
+	testing.TB
+	text chan<- string
+}
+
+func (f fatal) Fatalf(format string, a ...any) { f.text <- fmt.Sprintf(format, a...); runtime.Goexit() }
+
+// The readiness check of proxytest knows the plugin process: a listener of another
+// process at the address of the instance, as one that took a port that Port gave back
+// before the plugin process bound it, is not read as the plugin process, which cannot
+// bind the address and ends, so Instance tries another port where it took one, and fails
+// on an address given to it.
+func TestAListenerOfAnotherProcessIsNotTheInstance(t *testing.T) {
+	expectfail.Run(t, "the readiness dial of proxytest takes any listener at the address for the plugin process", func(t testing.TB) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		go func() {
+			for c, err := l.Accept(); err == nil; c, err = l.Accept() {
+				c.Close()
+			}
+		}()
+		text := make(chan string, 1)
+		h := proxytest.NewHome(fatal{t, text})
+		h.Pair(ID)
+		go func() { text <- "Instance returned " + h.Instance(ID, l.Addr().String()) }()
+		if got, want := <-text, "does not listen on "+l.Addr().String(); !strings.Contains(got, want) {
+			t.Errorf("%s with a listener of the test at the address, want a failure that says that the plugin process %s", got, want)
+		}
+	})
 }
