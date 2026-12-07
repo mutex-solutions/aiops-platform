@@ -1,0 +1,11 @@
+[Unit]
+Description=The instance of the remote plugin acme/echo-remote
+Requires=docker.service
+After=docker.service
+[Service]
+ExecStartPre=-docker network create --internal --ipv6=false -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o com.docker.network.bridge.gateway_mode_ipv6=isolated remote-plugin-acme--echo-remote-1076b3611030feea
+ExecStartPre=sh -c "r=$$(docker network inspect --format '{{.Driver}}/{{.Internal}}/{{.EnableIPv6}}/{{range $$k, $$v := .Options}}{{$$k}}={{$$v}};{{end}}/{{range .IPAM.Config}}{{if .Gateway.IsValid}}{{.Gateway}}{{end}}{{end}}' remote-plugin-acme--echo-remote-1076b3611030feea); [ \"$$r\" = \"bridge/true/false/com.docker.network.bridge.gateway_mode_ipv4=isolated;com.docker.network.bridge.gateway_mode_ipv6=isolated;/\" ] || { echo \"network remote-plugin-acme--echo-remote-1076b3611030feea is not the network of the unit: $$r\"; exit 1; }"
+ExecStart=docker run --rm --name remote-plugin-acme--echo-remote-1076b3611030feea --network remote-plugin-acme--echo-remote-1076b3611030feea --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --env AIOPS_REMOTE_LISTEN=0.0.0.0:7443 --env AIOPS_REMOTE_CREDENTIALS=/aiops/identity --mount "type=bind,\"src=/site/a b,c\"\"d$$e%%f\\g'h;i#j/remote/instances/acme/echo-remote\",dst=/aiops/identity,readonly" --entrypoint ./echo-remote registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab serve --port=7443
+ExecStop=docker stop remote-plugin-acme--echo-remote-1076b3611030feea
+[Install]
+WantedBy=multi-user.target

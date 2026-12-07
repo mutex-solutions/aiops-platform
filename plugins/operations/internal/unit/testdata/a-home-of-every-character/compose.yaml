@@ -1,0 +1,30 @@
+name: remote-plugin-acme--echo-remote-1076b3611030feea
+services:
+  instance:
+    container_name: remote-plugin-acme--echo-remote-1076b3611030feea
+    image: registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab
+    entrypoint: [./echo-remote]
+    command: [serve, --port=7443]
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    environment:
+      AIOPS_REMOTE_CREDENTIALS: /aiops/identity
+      AIOPS_REMOTE_LISTEN: 0.0.0.0:7443
+    volumes:
+      - type: bind
+        source: /site/a b,c"d$$e%f\g'h;i#j/remote/instances/acme/echo-remote
+        target: /aiops/identity
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [unit]
+networks:
+  unit:
+    name: remote-plugin-acme--echo-remote-1076b3611030feea
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated

@@ -1,0 +1,14 @@
+[Unit]
+Description=The instance of the remote plugin acme/echo-remote
+Requires=user@1001.service
+After=user@1001.service
+[Service]
+User=1001
+Group=1001
+Environment=XDG_RUNTIME_DIR=/run/user/1001
+ExecStartPre=-podman network create --internal remote-plugin-acme--echo-remote-1076b3611030feea
+ExecStartPre=sh -c "r=\"$$(podman info --format {{.Host.Security.Rootless}}/{{.Host.NetworkBackend}}) $$(podman network inspect --format \"{{.Driver}}/{{.Internal}}/{{.IPv6Enabled}}/{{.DNSEnabled}}/{{len .Subnets}}/{{.Options}}\" remote-plugin-acme--echo-remote-1076b3611030feea)\"; [ \"$$r\" = \"true/netavark bridge/true/false/true/1/map[]\" ] || { echo \"network remote-plugin-acme--echo-remote-1076b3611030feea is not the network of the unit: $$r\"; exit 1; }"
+ExecStart=podman run --rm --name remote-plugin-acme--echo-remote-1076b3611030feea --network remote-plugin-acme--echo-remote-1076b3611030feea --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges --env AIOPS_REMOTE_LISTEN=0.0.0.0:7443 --env AIOPS_REMOTE_CREDENTIALS=/aiops/identity --mount "type=bind,\"src=/site/a b,c\"\"d$$e%%f\\g'h;i#j/remote/instances/acme/echo-remote\",dst=/aiops/identity,readonly" --entrypoint ./echo-remote registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab serve --port=7443
+ExecStop=podman stop remote-plugin-acme--echo-remote-1076b3611030feea
+[Install]
+WantedBy=multi-user.target
