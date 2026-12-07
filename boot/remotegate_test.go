@@ -7,7 +7,6 @@ import (
 	"testing/fstest"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Checks 3 and 9 on remote code (ADR-063 decisions 15, 16, 46 and 47; ADR-048 decisions
@@ -198,13 +197,6 @@ func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
 	}
 }
 
-// oneRowMarks marks the cases of the one-row clause of check 8 (ADR-063 decision 29).
-var oneRowMarks = expectfail.Set{
-	"no row":                  "lane G3: check 8 holds the bundle of remote code to no one row of its own",
-	"a second row":            "lane G3: check 8 holds the bundle of remote code to no one row of its own",
-	"a row of another plugin": "lane G3: check 8 holds the bundle of remote code to no one row of its own",
-}
-
 // The bundle of a remote artifact holds exactly one row, of its own plugin (ADR-047
 // decision 27; ADR-063 decision 67). Check 8 denies a bundle with no row, one with a
 // second row and one whose row is of another plugin, a first-party instantiable plugin
@@ -227,7 +219,7 @@ func TestCheck8HoldsARemoteBundleToOneRowOfItsOwn(t *testing.T) {
 		{"a second row", own + "    - {id: e2, plugin: acme/echo, roles: [api], enabled: false}\n", []string{"e1", "e2"}},
 		{"a row of another plugin", "- insert:\n    - {id: e1, plugin: aiops/inst, roles: [api], enabled: false}\n", []string{"e1", "aiops/inst"}},
 	} {
-		oneRowMarks.Run(t, c.name, func(t testing.TB) {
+		t.Run(c.name, func(t *testing.T) {
 			check := func(where string, reasons []string) {
 				var ours []string
 				for _, r := range reasons {

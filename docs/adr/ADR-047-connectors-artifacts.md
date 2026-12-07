@@ -2151,6 +2151,11 @@ Left to the commit that builds the clause in the one gate text (ADR-060 decision
 it holds a second row and when its row is not a row of the artifact's own plugin
 (decision 27).
 
+Note of 2026-12-07, with lane G3 of group 3 of ADR-063 decision 30: the commit that
+builds the clause in `boot` makes this edit. The row of check 8 is now `08:508`, and it
+names the three cases, the row of a first-party plugin marked `instantiable` among the
+rows of another plugin.
+
 ### Questions for the owner on the S2b part
 
 Each question gives its options, the recommended one, why, and when the answer is

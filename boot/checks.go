@@ -662,10 +662,12 @@ func (g *gate) suites(s *subject) map[string]int {
 // 19; ADR-060 decision 57), on the bundle that install kept: it holds insert items only;
 // each row is of the artifact's own plugin or of a first-party plugin whose manifest
 // says instantiable, sets only id, plugin, roles, enabled: false and config, and holds
-// no ${env:} or ${file:} reference. A breach denies every row the bundle inserted, under
-// the group that Compose adds. An artifact whose group id was taken (Composition.Clashes)
-// or whose kept bundle does not read (Composition.Unread) is denied by its plugin id,
-// since none of its rows was inserted.
+// no ${env:} or ${file:} reference; and the bundle of remote code holds exactly one row,
+// of its own plugin (ADR-047 decision 27). A breach denies every row the bundle inserted,
+// under the group that Compose adds, or the group, by its plugin id, where the bundle
+// inserted no row. An artifact whose group id was taken (Composition.Clashes) or whose kept
+// bundle does not read (Composition.Unread) is denied by its plugin id, since none of its
+// rows was inserted.
 func (g *gate) installed(c Composition) []RowResult {
 	var out []RowResult
 	for _, id := range slices.Sorted(maps.Keys(g.feeds)) {
@@ -683,11 +685,17 @@ func (g *gate) installed(c Composition) []RowResult {
 		if !ok || a.Err != nil {
 			continue
 		}
-		why := g.bundleRule(id, a.Kept.Bundle)
+		why, inserted := g.bundleRule(id, a.Kept.Bundle), false
 		for _, r := range c.Rows {
-			if why != "" && installedBundle(r) == id && r.ID != name {
-				out = append(out, g.fail(CheckLayerRules, r.Row, RuleInstalled, false, "row %q: the bundle of the installed artifact %s %s", r.ID, id, why))
+			if installedBundle(r) == id && r.ID != name {
+				inserted = true
+				if why != "" {
+					out = append(out, g.fail(CheckLayerRules, r.Row, RuleInstalled, false, "row %q: the bundle of the installed artifact %s %s", r.ID, id, why))
+				}
 			}
+		}
+		if why != "" && !inserted {
+			out = append(out, g.fail(CheckLayerRules, Row{ID: id}, RuleInstalled, false, "the bundle of the installed artifact %s %s", id, why))
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.Unread)) {
@@ -716,12 +724,19 @@ func (g *gate) bundleRule(id string, data []byte) string {
 	if err != nil {
 		return err.Error()
 	}
+	remote := g.remote(id)
+	const one = "and the bundle of remote code holds exactly one row, of its own plugin (ADR-047 decision 27)"
+	var rows []string
 	for _, it := range items {
 		if it.Patch != nil {
 			return fmt.Sprintf("holds a patch of %q: it holds insert items only", it.Patch.ID)
 		}
 		for _, r := range it.Insert {
 			own := r.Plugin == id
+			rows = append(rows, strconv.Quote(r.ID))
+			if remote && !own {
+				return fmt.Sprintf("inserts row %q of plugin %s, %s", r.ID, r.Plugin, one)
+			}
 			if s := g.subject(r.Plugin, false); !own && (s.err != nil || !s.man.Instantiable || !strings.HasPrefix(r.Plugin, "aiops/")) {
 				return fmt.Sprintf("inserts row %q of plugin %s, which is neither its own nor a first-party plugin marked instantiable", r.ID, r.Plugin)
 			}
@@ -735,6 +750,12 @@ func (g *gate) bundleRule(id string, data []byte) string {
 				}
 			}
 		}
+	}
+	switch {
+	case remote && len(rows) == 0:
+		return "holds no row, " + one
+	case remote && len(rows) > 1:
+		return "holds the rows " + strings.Join(rows, ", ") + ", " + one
 	}
 	return ""
 }
