@@ -25,7 +25,6 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -171,16 +170,10 @@ func MountCommands(t *testing.T) (conformance.Subject, *kernel.Root) {
 // The row keeps the obligations of a command on the cases of its fixtures: the paths
 // that fixtures/commands/paths.json lists, which the name lint reads, a case of outcome
 // ok for each of its fifteen commands and the cancel cases (ADR-061 decision 5).
-func TestObligations(t *testing.T) {
-	expectfail.Test(t, "lane C3: the row registers plugin start and plugin renew-kernel, whose cases fixtures/commands holds, in the next commit",
-		func(t *testing.T) { conformance.Run(t, MountCommands) })
-}
+func TestObligations(t *testing.T) { conformance.Run(t, MountCommands) }
 
 // The help of each command is the CLI spec (ADR-061 decision 30).
-func TestHelp(t *testing.T) {
-	expectfail.Test(t, "lane C3: plugin start, plugin renew-kernel, --runtime of plugin new and --repository of plugin smoke land in the next commit",
-		func(t *testing.T) { conformance.Help(t, MountCommands, *update) })
-}
+func TestHelp(t *testing.T) { conformance.Help(t, MountCommands, *update) }
 
 // world is the row mounted on ops, with the recording dispatcher in the working
 // directory /work and the home /site.
@@ -206,10 +199,6 @@ func dispatch(t testing.TB, rec *fake.Registry, argv ...string) (code int, out, 
 // built. The row registers fifteen commands, plugin start and plugin renew-kernel among
 // them (ADR-061 decisions 45 and 72).
 func TestEveryCommandIsBuilt(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin start and plugin renew-kernel are registered in the next commit", testEveryCommandIsBuilt)
-}
-
-func testEveryCommandIsBuilt(t testing.TB) {
 	rec := world(t, &stub{})
 	want := []string{"plugin check", "plugin disable", "plugin enable", "plugin gate", "plugin inspect", "plugin install", "plugin new",
 		"plugin pack", "plugin push", "plugin remove", "plugin renew-kernel", "plugin sign", "plugin smoke", "plugin start", "plugin verify"}
@@ -612,10 +601,6 @@ func normal(s string) string {
 // host does not reach the network of a unit (ADR-061 decision 45, its notes of 2026-11-28
 // and 2026-12-07; ADR-047 decision 44). It runs on the operations fake.
 func TestStartPrintsTheInstanceAndTheKernel(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin start is registered in the next commit", testStartPrintsTheInstanceAndTheKernel)
-}
-
-func testStartPrintsTheInstanceAndTheKernel(t testing.TB) {
 	rec := world(t, fakeOps(t, opsfake.Config{Remote: map[string]opsfake.Remote{"acme/a": {}, "acme/b": {NoPin: true, NoEndpoint: true}},
 		Runtime: opsfake.Runtime{Kernel: "aiops-kernel", Running: []string{"acme/b"}}}))
 	for _, c := range []struct{ id, want string }{
@@ -646,10 +631,6 @@ func testStartPrintsTheInstanceAndTheKernel(t testing.TB) {
 // writer, precedes the line of none (ADR-061 decision 45, its notes of 2026-11-28,
 // 2026-12-07 and 2026-12-08; ADR-047 decision 69, its note of 2026-12-07).
 func TestStartHoldsTheWaitAfterTheInstance(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin start is registered in the next commit", testStartHoldsTheWaitAfterTheInstance)
-}
-
-func testStartHoldsTheWaitAfterTheInstance(t testing.TB) {
 	wait := "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"
 	s := &stub{st: operations.Started{ID: "acme/a", Outcome: "started", Image: "registry.example/acme/a@sha256:ab", Target: "compose",
 		Kernel: "attached", KernelContainer: "aiops-kernel", Change: operations.Change{
@@ -685,10 +666,6 @@ func testStartHoldsTheWaitAfterTheInstance(t testing.TB) {
 // unit among them (ADR-061 decision 45, its notes of 2026-11-28 and 2026-12-07; G3-D13).
 // With no home it is a usage error, exit 2.
 func TestStartRefusals(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin start is registered in the next commit", testStartRefusals)
-}
-
-func testStartRefusals(t testing.TB) {
 	refused := func(text string) error { return fmt.Errorf("%w: %s", operations.ErrRefused, text) }
 	const of = " exists and is not the network of the unit of acme/a of /site: "
 	kept := operations.Change{Written: []string{"/site/remote/pins/acme/a/cert.pem"}, Notes: []string{"/site/remote/instances/acme/a: labelled container_file_t"}}
@@ -731,10 +708,6 @@ func testStartRefusals(t testing.TB) {
 // kept and it exits 1 with a line that names the home and those units. A refusal exits 1
 // and a missing home 2 (ADR-061 decisions 70, 72 and 73).
 func TestRenewKernelPrintsEveryUnit(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin renew-kernel is registered in the next commit", testRenewKernelPrintsEveryUnit)
-}
-
-func testRenewKernelPrintsEveryUnit(t testing.TB) {
 	cfg := opsfake.Config{Remote: map[string]opsfake.Remote{"acme/a": {}, "acme/b": {}}, Runtime: opsfake.Runtime{Kernel: "aiops-kernel", Running: []string{"acme/a"}}}
 	code, out, errOut := dispatch(t, world(t, fakeOps(t, cfg)), "plugin", "renew-kernel")
 	want := "wrote /site/remote/kernel\nwrote /site/remote/instances\na new kernel pair was made for /site: <fp>\n" +
@@ -786,10 +759,6 @@ func testRenewKernelPrintsEveryUnit(t testing.TB) {
 // no step failed. A warning of step 1, as the one of a network entry of a remote
 // manifest, is printed as every warning (ADR-061 decisions 53 and 62; G3-D31).
 func TestCheckReportsAStepThatDidNotRun(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin check prints no attestation for a step that did not run from the next commit", testCheckReportsAStepThatDidNotRun)
-}
-
-func testCheckReportsAStepThatDidNotRun(t testing.TB) {
 	s := &stub{rep: operations.CheckReport{Steps: []operations.Step{
 		{N: 1, Name: "manifest", Outcome: operations.StepPass, Diagnostics: []launch.Diagnostic{{Check: "1", File: "plugin.yaml", Warning: true,
 			Text: "network names api.example.com:443, which plugin install refuses until its allow list is built"}}},
@@ -811,10 +780,6 @@ func testCheckReportsAStepThatDidNotRun(t testing.TB) {
 // plugin inspect of remote code prints its image reference by digest, after the
 // runtimes, quoted as every value of the artifact (ADR-061 decision 56).
 func TestInspectPrintsTheImage(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin inspect prints the image line from the next commit", testInspectPrintsTheImage)
-}
-
-func testInspectPrintsTheImage(t testing.TB) {
 	s := &stub{in: operations.Inspected{Digest: "sha256:ab", ID: "acme/x", Version: "0.1.0", Runtimes: []string{"remote"},
 		Image: "registry.example/acme/x@sha256:cd"}}
 	code, out, errOut := dispatch(t, world(t, s), "plugin", "inspect", "oci://registry.example/acme/x@sha256:ab")
@@ -826,10 +791,6 @@ func testInspectPrintsTheImage(t testing.TB) {
 // plugin new passes --runtime to New as given, and "" without it, so that the library
 // takes the default of the language (ADR-061 decision 50).
 func TestNewPassesTheRuntime(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin new takes --runtime from the next commit", testNewPassesTheRuntime)
-}
-
-func testNewPassesTheRuntime(t testing.TB) {
 	s := &stub{}
 	rec := world(t, s)
 	if code, _, errOut := dispatch(t, rec, "plugin", "new", "echoers", "acme/echo", "--lang", "go", "--runtime", "remote", "--contrib"); code != 0 || len(s.news) != 1 {
@@ -846,10 +807,6 @@ func testNewPassesTheRuntime(t testing.TB) {
 // command line requires neither; a usage error of the library exits 2 with the synopsis
 // (ADR-061 decisions 55, 71 and 74).
 func TestSmokePassesTheRepository(t *testing.T) {
-	expectfail.Run(t, "lane C3: plugin smoke takes --repository from the next commit", testSmokePassesTheRepository)
-}
-
-func testSmokePassesTheRepository(t testing.TB) {
 	const release = "oci://registry.example/aiops/release@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	s := &stub{}
 	rec := world(t, s)

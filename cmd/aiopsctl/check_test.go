@@ -87,7 +87,6 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 // checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
 var checkFails = expectfail.Set{
 	"examples/echoer-remote": "lane T3: T3 lifts the refusal of remote code at check and reads its step 3",
-	"plugins/command-plugin": "lane C3: step 5 runs the cases of plugin start and plugin renew-kernel, which the next commit registers",
 }
 
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
@@ -206,11 +205,6 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 	}
 }
 
-// bootFails marks the plugins whose T3 boot fails on this commit (ADR-063 decision 29).
-var bootFails = expectfail.Set{
-	"plugins/command-plugin": "lane C3: aiopsctl help lists plugin start and plugin renew-kernel once the next commit registers them",
-}
-
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
 // T3): the test binary, which links every plugin of plugins/ and examples/, boots on a
 // home that trusts its manifest with a composition that holds a row of each plugin that
@@ -285,18 +279,16 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		t.Fatalf("aiopsctl help: %v\n%s", err, out)
 	}
 	for _, dir := range cli {
-		bootFails.Run(t, dir, func(t testing.TB) {
-			var paths []struct{ Path string }
-			if b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(dir), "fixtures", "commands", "paths.json")); err == nil {
-				if err := json.Unmarshal(b, &paths); err != nil {
-					t.Fatal(err)
-				}
+		var paths []struct{ Path string }
+		if b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(dir), "fixtures", "commands", "paths.json")); err == nil {
+			if err := json.Unmarshal(b, &paths); err != nil {
+				t.Fatal(err)
 			}
-			for _, c := range paths {
-				if !strings.Contains(string(out), c.Path) {
-					t.Errorf("aiopsctl help does not list %s of %s:\n%s", c.Path, dir, out)
-				}
+		}
+		for _, c := range paths {
+			if !strings.Contains(string(out), c.Path) {
+				t.Errorf("aiopsctl help does not list %s of %s:\n%s", c.Path, dir, out)
 			}
-		})
+		}
 	}
 }
