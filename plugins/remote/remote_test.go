@@ -25,7 +25,8 @@ import (
 )
 
 // kept is the plugin.yaml that install kept of a remote plugin that registers echoers,
-// in the form that plugingen writes, with what FromManifest does not read.
+// in the form that plugingen writes, with what FromManifest does not read: entrypoint
+// among them (ADR-048 decision 43).
 const kept = `# A remote plugin.
 manifestVersion: "1.0"
 id: acme/echo
@@ -36,6 +37,7 @@ publisher: {id: acme}
 stability: experimental
 scope: [process]
 runtimes: [remote]
+entrypoint: ./echo-remote
 uses: []
 provides: []
 registers:
@@ -85,7 +87,8 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 }
 
 // Proxy decodes the kept plugin.yaml with go-yaml into the manifest of FromManifest
-// (answer G2-Q15): the value of the plugin under its own id, which needs the registry of
+// (answer G2-Q15), which reads no entrypoint and builds the value of a manifest that
+// carries one: the value of the plugin under its own id, which needs the registry of
 // echoers and the fixed needs of the proxy plugin, sidecars with the id as its instance
 // (ADR-047 decision 64). Bytes that do not decode build no value, and neither does a
 // manifest that uses a key that Proxy does not serve, since a release serves no callback.

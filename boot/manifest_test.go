@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // fullManifest uses every field of schema 1.0 (ADR-048 decisions 4 to 12), a ${ that
@@ -443,4 +445,97 @@ requires:
 	if e := (Manifest{ID: "aiops/loader", ConfigSchema: map[string]any{}}).Entry(); e.Volatile != nil || e.ID != "aiops/loader" {
 		t.Fatalf("entry of {} %+v", e)
 	}
+}
+
+// remoteFieldMarks marks the cases of check 1 on the fields of remote code (ADR-063
+// decision 29).
+var remoteFieldMarks = expectfail.Set{
+	"entrypoint":                    "lane G3: the reader of a manifest takes no entrypoint",
+	"an id segment over 128 bytes":  "lane G3: the reader bounds no segment of an id",
+	"instantiable without inproc":   "lane G3: the reader admits instantiable without inproc",
+	"inproc with remote":            "lane G3: check 1 denies no manifest that lists inproc and remote",
+	"admitted at every entry point": "lane G3: the reader of a manifest takes no entrypoint",
+	"the toolbox reads entrypoint":  "lane G3: the reader of a manifest takes no entrypoint",
+}
+
+// withEntrypoint writes entrypoint: e on the line after runtimes of the manifest m, or
+// in the place of the entrypoint that m holds.
+func withEntrypoint(m, e string) string {
+	if i := strings.Index(m, "\nentrypoint: "); i >= 0 {
+		return m[:i+1] + "entrypoint: " + e + m[i+1+strings.Index(m[i+1:], "\n"):]
+	}
+	i := strings.Index(m, "\nruntimes: ")
+	j := i + 1 + strings.Index(m[i+1:], "\n")
+	return m[:j+1] + "entrypoint: " + e + "\n" + m[j+1:]
+}
+
+// The fields of remote code under check 1 (ADR-048 decisions 28, 29, 39 and 43):
+// entrypoint is present exactly when runtimes holds remote, is written after runtimes,
+// and is one string of at most 16 words of at most 128 bytes each, separated by single
+// spaces, each of ASCII letters, digits and _ . / - : =, the first beginning with a
+// letter, a digit, . or /; ReadManifest returns it. Every manifest holds each segment of
+// its id to 128 bytes, and instantiable: true is valid only beside inproc. The reader
+// holds them in both modes, so check 1 denies a breach at every entry point.
+func TestReadManifestRemoteFields(t *testing.T) {
+	remote := manifestText("acme/echo", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}")
+	words := func(n, size int) string {
+		return strings.TrimSpace(strings.Repeat("./"+strings.Repeat("a", size-2)+" ", n))
+	}
+	remoteFieldMarks.Run(t, "entrypoint", func(t testing.TB) {
+		for _, e := range []string{"./echo-remote", `"python -m acme_echo"`, `"/bin/echo -m=x a:b_c.d"`, `"9lives"`, `"` + words(16, 128) + `"`} {
+			for _, mode := range modes {
+				m, err := ReadManifest("plugin.yaml", []byte(withEntrypoint(remote, e)), mode)
+				if err != nil || m.Summary().Entrypoint != strings.Trim(e, `"`) {
+					t.Errorf("entrypoint %s, mode %d: %v, %q", e, mode, err, m.Summary().Entrypoint)
+				}
+			}
+		}
+		for name, src := range map[string]string{
+			"remote with none":        remote,
+			"inproc with one":         withEntrypoint(manifestText("acme/echo"), "./echo"),
+			"written before runtimes": strings.Replace(remote, "scope: [process]\n", "entrypoint: ./echo-remote\nscope: [process]\n", 1),
+			"empty":                   withEntrypoint(remote, `""`),
+			"a leading space":         withEntrypoint(remote, `" ./x"`),
+			"a trailing space":        withEntrypoint(remote, `"./x "`),
+			"two spaces":              withEntrypoint(remote, `"./x  y"`),
+			"a tab":                   withEntrypoint(remote, `"./x\ty"`),
+			"a quote":                 withEntrypoint(remote, `"./x 'y'"`),
+			"a dollar":                withEntrypoint(remote, `"./x $HOME"`),
+			"a backslash":             withEntrypoint(remote, `"./x a\\b"`),
+			"a percent":               withEntrypoint(remote, `"./x 100%"`),
+			"a letter not ASCII":      withEntrypoint(remote, `"./é"`),
+			"a first word of -":       withEntrypoint(remote, `"-x"`),
+			"a first word of _":       withEntrypoint(remote, `"_x"`),
+			"17 words":                withEntrypoint(remote, `"`+words(17, 4)+`"`),
+			"a word of 129 bytes":     withEntrypoint(remote, words(1, 129)),
+			"a list":                  withEntrypoint(remote, "[./x]"),
+		} {
+			for _, mode := range modes {
+				if _, err := ReadManifest("plugin.yaml", []byte(src), mode); err == nil || !strings.Contains(err.Error(), "entrypoint") {
+					t.Errorf("%s, mode %d: %v", name, mode, err)
+				}
+			}
+		}
+	})
+	remoteFieldMarks.Run(t, "an id segment over 128 bytes", func(t testing.TB) {
+		long := strings.Repeat("a", 129)
+		for _, id := range []string{"acme/" + long, long + "/echo"} {
+			if _, err := ReadManifest("plugin.yaml", []byte(manifestText(id)), ManifestLenient); err == nil || !strings.Contains(err.Error(), "128 bytes") {
+				t.Errorf("id %s: %v", id, err)
+			}
+		}
+		if _, err := ReadManifest("plugin.yaml", []byte(manifestText("acme/"+long[1:])), ManifestStrict); err != nil {
+			t.Errorf("a segment of 128 bytes: %v", err)
+		}
+	})
+	remoteFieldMarks.Run(t, "instantiable without inproc", func(t testing.TB) {
+		src := withEntrypoint(manifestText("aiops/inst", "instantiable: true", "registers: [{key: echoers, major: 0}]", "runtimes: [remote]",
+			"requires: {remoteProtocol: [0], definitions: {}}"), "./inst")
+		for _, mode := range modes {
+			if _, err := ReadManifest("plugin.yaml", []byte(src), mode); err == nil || !strings.Contains(err.Error(), "instantiable: true") ||
+				!strings.Contains(err.Error(), "inproc") {
+				t.Errorf("mode %d: %v", mode, err)
+			}
+		}
+	})
 }

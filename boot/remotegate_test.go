@@ -197,6 +197,45 @@ func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
 	}
 }
 
+// Check 1 reads entrypoint at every entry point that reads a remote manifest: one that
+// carries it is admitted at plugin check, plugin gate --against, install, boot and
+// profile render. A manifest that lists inproc and remote together validates, and check
+// 1 denies it at every entry point with the words of ADR-048 decision 45
+// (08-profiles-roadmap-adrs.md:501).
+func TestCheck1ReadsTheFieldsOfRemoteCode(t *testing.T) {
+	entries := []Entry{EntryCheck, EntryOffline, EntryInstall, EntryRender, EntryBoot}
+	remoteFieldMarks.Run(t, "admitted at every entry point", func(t testing.TB) {
+		m := withEntrypoint(remoteText("acme/echo"), "./echo-remote")
+		if _, err := ReadManifest("plugin.yaml", []byte(m), ManifestLenient); err != nil {
+			t.Fatalf("the remote manifest does not read: %v", err) // the fixture would panic on it
+		}
+		for _, entry := range entries {
+			fx := newRemoteFix(m)
+			if got := slotFails(fx.gateAt(t, entry), CheckManifest, "echo:e1"); len(got) != 0 {
+				t.Errorf("at %s: check 1 gives %q", entry, got)
+			}
+		}
+	})
+	remoteFieldMarks.Run(t, "inproc with remote", func(t testing.TB) {
+		dual := withEntrypoint(manifestText("o/plain", "runtimes: [inproc, remote]", `requires: {pluginApi: "0.1", remoteProtocol: [0], definitions: {}}`), "./plain")
+		for _, mode := range modes {
+			if _, err := ReadManifest("plugin.yaml", []byte(dual), mode); err != nil {
+				t.Errorf("mode %d: %v", mode, err)
+			}
+		}
+		for _, entry := range append(entries, EntryBuild) {
+			fx := newGateFix()
+			fx.in.Entry = entry
+			fx.dist.plugins["o/plain"] = [2]string{dual, statementOf("o/plain@0.1.0", strings.TrimPrefix(digestOf([]byte(dual)), "sha256:"), "{}",
+				`, "runtimes": ["inproc", "remote"]`)}
+			if r := fx.run(t).Result(CheckManifest, "plain"); r.Status != StatusFail ||
+				!strings.Contains(r.Reason, "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)") {
+				t.Errorf("at %s: check 1 on plain gives %+v", entry, r)
+			}
+		}
+	})
+}
+
 // The bundle of a remote artifact holds exactly one row, of its own plugin (ADR-047
 // decision 27; ADR-063 decision 67). Check 8 denies a bundle with no row, one with a
 // second row and one whose row is of another plugin, a first-party instantiable plugin
