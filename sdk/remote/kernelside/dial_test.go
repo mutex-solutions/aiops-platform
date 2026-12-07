@@ -567,6 +567,10 @@ func TestDial(t *testing.T) {
 			files := home(t, ids.kernel, &ids.instance)
 			// A dial that keeps another bound, the 2 s of a release among them, passes
 			// the most of its row, or ends with the end of ctx, which is no handshake bound.
+			// One that cuts it short, as a part of Timings.Handshake would, ends before the
+			// bound of decision 16 reckoned from before the call, which the dial, whose own
+			// start is later, cannot end before: the smaller of Timings.Handshake and four
+			// fifths of what is left of the deadline of ctx (decision 16).
 			for _, b := range []struct {
 				what      string
 				tm        Timings
@@ -575,10 +579,13 @@ func TestDial(t *testing.T) {
 				{"Timings.Handshake", Timings{Handshake: 300 * time.Millisecond}, 10 * time.Second, time.Second},
 				{"four fifths of the deadline of ctx", Timings{Handshake: 30 * time.Second}, 2 * time.Second, 2 * time.Second},
 			} {
+				ctx := timeout(t, b.ctx)
+				dl, _ := ctx.Deadline()
 				start := time.Now()
-				_, err := Dial(timeout(t, b.ctx), lis.Addr().String(), files, b.tm)
-				if took := time.Since(start); !errors.Is(err, errBound) || took >= b.most {
-					t.Errorf("a dial bounded by %s: %v after %v, want the handshake bound", b.what, err, took)
+				least := start.Add(min(b.tm.Handshake, dl.Sub(start)*4/5))
+				_, err := Dial(ctx, lis.Addr().String(), files, b.tm)
+				if end := time.Now(); !errors.Is(err, errBound) || end.Sub(start) >= b.most || end.Before(least) {
+					t.Errorf("a dial bounded by %s: %v after %v, want the handshake bound, %v after the call at the least", b.what, err, end.Sub(start), least.Sub(start))
 				}
 			}
 			if n := held.n.Load(); n != 2 {
