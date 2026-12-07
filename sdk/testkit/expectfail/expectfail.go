@@ -79,6 +79,9 @@ func Test(t *testing.T, reason string, body func(*testing.T)) {
 	}
 }
 
+// Case is a stub of the mark of a case of a suite: it lets the case run in place.
+func (s Set) Case(t *testing.T) {}
+
 // marked is the testing.TB of a body: it keeps a failure and a skip to itself, logs
 // what the body reports, and leaves everything else to the test.
 type marked struct {

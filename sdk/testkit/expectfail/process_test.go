@@ -45,6 +45,25 @@ func TestMarkedSuiteThatPanics(t *testing.T) {
 	}
 }
 
+// caseSuite stands for a suite whose subject marks two of its cases by name, as the
+// subject's mount calls Case with the t of each case: one that fails, one that passes,
+// and one, not marked, that passes.
+func TestSuiteWithMarkedCases(t *testing.T) {
+	if os.Getenv(selfEnv) == "" {
+		return
+	}
+	marks := Set{"a case that fails": whyT, "a case that passes": whyT}
+	for name, fail := range map[string]bool{"a case that fails": true, "a case that passes": false, "a case not marked": false} {
+		t.Run(name, func(t *testing.T) {
+			marks.Case(t)
+			t.Log("the case runs")
+			if fail {
+				t.Fatal("the case fails")
+			}
+		})
+	}
+}
+
 // Test is the mark of a body that needs a *testing.T, as a suite run through
 // conformance.Run does (ADR-063 decision 29). The body runs in a second process of the
 // test binary. A suite that fails there does not fail the test that carries the mark,
