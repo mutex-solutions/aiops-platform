@@ -10,6 +10,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -19,8 +20,15 @@ import (
 
 // spec is every command of the CLI spec (ADR-061 decision 30).
 var spec = []string{"dist build", "dist sign", "dist use", "key generate", "plugin check", "plugin disable", "plugin enable",
-	"plugin gate", "plugin inspect", "plugin install", "plugin new", "plugin pack", "plugin push", "plugin remove", "plugin sign",
-	"plugin smoke", "plugin verify", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"}
+	"plugin gate", "plugin inspect", "plugin install", "plugin new", "plugin pack", "plugin push", "plugin remove", "plugin renew-kernel",
+	"plugin sign", "plugin smoke", "plugin start", "plugin verify", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"}
+
+// helpFails marks the commands of the spec that aiopsctl does not list on this commit
+// (ADR-063 decision 29).
+var helpFails = expectfail.Set{
+	"plugin renew-kernel": "lane C3: command-plugin registers plugin renew-kernel in the next commit",
+	"plugin start":        "lane C3: command-plugin registers plugin start in the next commit",
+}
 
 // trustedHome is a home, under home/ of a file system, whose current distribution is the
 // release manifest, as dist use records it (test/trusted; ADR-060 decision 28).
@@ -45,9 +53,11 @@ func TestHelpListsEveryCommand(t *testing.T) {
 		t.Fatalf("exit %d; stdout:\n%s\nstderr:\n%s", r.code, r.out, r.errOut)
 	}
 	for _, name := range spec {
-		if !strings.Contains(r.out, "\n  "+name+" ") {
-			t.Errorf("help does not list %s:\n%s", name, r.out)
-		}
+		helpFails.Run(t, name, func(t testing.TB) {
+			if !strings.Contains(r.out, "\n  "+name+" ") {
+				t.Errorf("help does not list %s:\n%s", name, r.out)
+			}
+		})
 	}
 	if strings.Contains(r.out, "aiops: booted") {
 		t.Errorf("the launcher wrote on stdout:\n%s", r.out)

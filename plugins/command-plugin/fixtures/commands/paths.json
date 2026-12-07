@@ -11,5 +11,7 @@
   {"path": "plugin install", "summary": "Install an artifact into a profile of the home."},
   {"path": "plugin enable", "summary": "Enable a row in a profile of the home."},
   {"path": "plugin disable", "summary": "Disable a row in a profile of the home."},
-  {"path": "plugin remove", "summary": "Remove an installed plugin from a profile of the home."}
+  {"path": "plugin remove", "summary": "Remove an installed plugin from a profile of the home."},
+  {"path": "plugin start", "summary": "Start the unit of an installed remote plugin and attach the kernel container to its network."},
+  {"path": "plugin renew-kernel", "summary": "Renew the key pair of the kernel and restart the units of remote plugins that run."}
 ]

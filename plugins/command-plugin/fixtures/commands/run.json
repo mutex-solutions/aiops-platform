@@ -13,5 +13,14 @@
   {"argv": ["plugin", "install", "oci://registry.example/echo@sha256:ab", "--profile", "dev"], "outcome": "ok", "stdout": ""},
   {"argv": ["plugin", "enable", "echo:echo", "--profile", "dev"], "outcome": "ok", "stdout": ""},
   {"argv": ["plugin", "disable", "echo:echo", "--profile", "dev"], "outcome": "ok", "stdout": ""},
-  {"argv": ["plugin", "remove", "acme/echo", "--profile", "dev"], "outcome": "ok", "stdout": ""}
+  {"argv": ["plugin", "remove", "acme/echo", "--profile", "dev"], "outcome": "ok", "stdout": ""},
+  {"argv": ["plugin", "renew-kernel"], "outcome": "ok", "stdout": "", "stderr": "not running acme/echo: the instance reads the new certificate at its next start\n"},
+  {"argv": ["plugin", "start", "acme/echo"], "outcome": "ok", "stdout": "", "stderr": "started acme/echo: registry.fake/acme/echo@sha256:8b0f6348198fc57effca6f615d37dfb4e8ec53e1dbf23e347a0d673ca2c712e4\nkernel container aiops-kernel: attached\n"},
+  {"argv": ["plugin", "start", "acme/echo"], "outcome": "ok", "stdout": "", "stderr": "running acme/echo: registry.fake/acme/echo@sha256:8b0f6348198fc57effca6f615d37dfb4e8ec53e1dbf23e347a0d673ca2c712e4\nkernel container aiops-kernel: already attached\n"},
+  {"argv": ["plugin", "renew-kernel"], "outcome": "error", "stdout": "", "stderr": "not restarted acme/echo: the start of acme/echo fails: run \"aiopsctl plugin start acme/echo\"\naiopsctl: plugin renew-kernel: the new kernel pair of "},
+  {"argv": ["plugin", "start", "acme/echo"], "outcome": "ok", "stdout": "", "stderr": "started acme/echo: registry.fake/acme/echo@sha256:"},
+  {"argv": ["plugin", "renew-kernel"], "outcome": "error", "stdout": "", "stderr": " is kept, and these units were not restarted: acme/echo\n"},
+  {"argv": ["plugin", "start", "acme/other"], "outcome": "error", "stdout": "", "stderr": " holds no unit of acme/other: no remote artifact of that id is installed\n"},
+  {"argv": ["plugin", "start"], "outcome": "usage", "stdout": "", "stderr": "plugin start takes 1 arguments, not 0"},
+  {"argv": ["plugin", "renew-kernel", "acme/echo"], "outcome": "usage", "stdout": "", "stderr": "plugin renew-kernel takes 0 arguments, not 1"}
 ]
