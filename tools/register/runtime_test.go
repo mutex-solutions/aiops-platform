@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // entryOf returns the entry id of the register of the repository, failing t without it.
@@ -88,16 +90,11 @@ func TestContainerRuntimeEntries(t *testing.T) {
 	}) {
 		t.Errorf("the entry container-runtime lists no importer sdk/testkit/ocitest with its decision: %+v", e.Importers)
 	}
-	finds := func(key, text, want string) {
-		if bad := lint(r, []place{{key + ":1", key, text}}); !slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, want) }) {
-			t.Errorf("%s holding %q: U1 and U3 find %q, want %q", key, text, bad, want)
-		}
-	}
-	finds("sdk/def/operations/v0/operations.go", "// config.json under DOCKER_CONFIG", `U1: "docker" is a name of the register entry container-runtime`)
-	finds("sdk/def/launch/v0/fake/fake.go", "// docker compose up", `U3: "docker-compose" is a name of the register entry docker-compose`)
-	finds("boot/x.go", "// the Docker socket", `U1: "docker"`)
-	finds("loader/x.go", "// docker-compose", `U1: "docker-compose"`)
-	finds("ids", "acme/docker-tools", `U1: "docker"`)
+	finds(t, r, "sdk/def/operations/v0/operations.go", "// config.json under DOCKER_CONFIG", `U1: "docker" is a name of the register entry container-runtime`)
+	finds(t, r, "sdk/def/launch/v0/fake/fake.go", "// docker compose up", `U3: "docker-compose" is a name of the register entry docker-compose`)
+	finds(t, r, "boot/x.go", "// the Docker socket", `U1: "docker"`)
+	finds(t, r, "loader/x.go", "// docker-compose", `U1: "docker-compose"`)
+	finds(t, r, "ids", "acme/docker-tools", `U1: "docker"`)
 	for key, text := range map[string]string{"sdk/def/launch/v0/launch.go": "// Compose composes layers 0 to 4",
 		"sdk/testkit/ocitest/ocitest.go": `w.Header().Set("Docker-Content-Digest", d)`} {
 		if bad := lint(r, []place{{key, key, text}}); len(bad) > 0 {
@@ -105,4 +102,39 @@ func TestContainerRuntimeEntries(t *testing.T) {
 		}
 	}
 	nowhere(t, r, "container-runtime", "docker-compose")
+}
+
+// finds checks that U1 or U3 finds want where the place key holds text.
+func finds(t testing.TB, r register, key, text, want string) {
+	t.Helper()
+	if bad := lint(r, []place{{key + ":1", key, text}}); !slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, want) }) {
+		t.Errorf("%s holding %q: U1 and U3 find %q, want %q", key, text, bad, want)
+	}
+}
+
+// The entries of the machine of the CI job systemd-units (ADR-054 decision 53; ADR-063
+// decision 50; G3-D9, G3-D24 and G3-D34): podman, the rootless Podman of the site user
+// with its helpers in contains, which an operator installs too; fedora-cloud-base, the
+// image of the machine by file and SHA-256; and qemu, which boots it. Both are tools of
+// the job alone. The init of the machine, systemd, is no entry. U1 then refuses each
+// name in a definition, its fake and its suite, in boot/, in loader/ and in an id, and
+// the repository holds none of them there.
+func TestMachineEntries(t *testing.T) {
+	expectfail.Run(t, "lane X3 writes the entries podman, fedora-cloud-base and qemu with the job systemd-units that first runs them", func(t testing.TB) {
+		r := repositoryRegister(t)
+		holdsNames(t, r, map[string][]string{"podman": {"podman"}}, []string{"tool", "user-installs"})
+		holdsNames(t, r, map[string][]string{"fedora-cloud-base": {"fedora"}, "qemu": {"qemu"}}, []string{"tool"})
+		if e := entryOf(t, r, "fedora-cloud-base"); len(e.Images) != 1 || !strings.Contains(e.Images[0].Ref, "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0") {
+			t.Errorf("the entry fedora-cloud-base names the images %+v; want the one image by its file and SHA-256", e.Images)
+		}
+		if slices.ContainsFunc(r.Entries, func(e entry) bool { return e.ID == "systemd" || slices.Contains(e.Names, "systemd") }) {
+			t.Error("an entry carries systemd; the init of the machine is no entry (ADR-054 decision 53)")
+		}
+		finds(t, r, "sdk/def/launch/v0/launch.go", "// on rootless Podman", `U1: "podman" is a name of the register entry podman`)
+		finds(t, r, "sdk/def/launch/v0/conformance/conformance.go", "// a podman network", `U3: "podman"`)
+		finds(t, r, "boot/x.go", "// under QEMU", `U1: "qemu" is a name of the register entry qemu`)
+		finds(t, r, "loader/x.go", "// a Fedora machine", `U1: "fedora" is a name of the register entry fedora-cloud-base`)
+		finds(t, r, "ids", "acme/podman-tools", `U1: "podman"`)
+		nowhere(t, r, "podman", "fedora-cloud-base", "qemu")
+	})
 }
