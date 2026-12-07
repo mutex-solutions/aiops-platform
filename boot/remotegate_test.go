@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Checks 3 and 9 on remote code (ADR-063 decisions 15, 16, 46 and 47; ADR-048 decisions
@@ -192,6 +193,87 @@ func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
 				if c.denied && (len(got) != 1 || !strings.Contains(got[0], "listens on toy/told")) || !c.denied && len(got) != 0 {
 					t.Errorf("%s at %s: check 9 gives %q", c.name, entry, got)
 				}
+			}
+		})
+	}
+}
+
+// oneRowMarks marks the cases of the one-row clause of check 8 (ADR-063 decision 29).
+var oneRowMarks = expectfail.Set{
+	"no row":                  "lane G3: check 8 holds the bundle of remote code to no one row of its own",
+	"a second row":            "lane G3: check 8 holds the bundle of remote code to no one row of its own",
+	"a row of another plugin": "lane G3: check 8 holds the bundle of remote code to no one row of its own",
+}
+
+// The bundle of a remote artifact holds exactly one row, of its own plugin (ADR-047
+// decision 27; ADR-063 decision 67). Check 8 denies a bundle with no row, one with a
+// second row and one whose row is of another plugin, a first-party instantiable plugin
+// among them, and names the rows: through the Gate of the toolbox at plugin check, which
+// step 7 runs, at plugin gate --against and at install, and at boot and in profile render.
+func TestCheck8HoldsARemoteBundleToOneRowOfItsOwn(t *testing.T) {
+	b := newBox(t)
+	b.extra["clean/profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
+	b.extra["clean/bundles/b/bundle.yaml"] = &fstest.MapFile{Data: []byte(boxBundle)}
+	tb := b.start(t, nil)
+	inst := manifestText("aiops/inst", "instantiable: true", "registers: [{key: toy.store, major: 0}]", remoteToy)
+	inst = strings.Replace(inst, "{remoteProtocol: [0],", `{pluginApi: "0.1",`, 1)
+	own := "- insert:\n    - {id: e1, plugin: acme/echo, roles: [api], enabled: false}\n"
+	for _, c := range []struct {
+		name, bundle string
+		names        []string // what each denial names; nil for none
+	}{
+		{"one row of its own", own, nil},
+		{"no row", "[]\n", []string{"acme/echo", "no row"}},
+		{"a second row", own + "    - {id: e2, plugin: acme/echo, roles: [api], enabled: false}\n", []string{"e1", "e2"}},
+		{"a row of another plugin", "- insert:\n    - {id: e1, plugin: aiops/inst, roles: [api], enabled: false}\n", []string{"e1", "aiops/inst"}},
+	} {
+		oneRowMarks.Run(t, c.name, func(t testing.TB) {
+			check := func(where string, reasons []string) {
+				var ours []string
+				for _, r := range reasons {
+					if strings.Contains(r, "ADR-047 decision 27") {
+						ours = append(ours, r)
+					}
+				}
+				if (len(ours) > 0) != (c.names != nil) {
+					t.Errorf("%s at %s: check 8 denies %q", c.name, where, reasons)
+				}
+				for _, r := range ours {
+					for _, n := range c.names {
+						if !strings.Contains(r, n) {
+							t.Errorf("%s at %s: the denial %q does not name %s", c.name, where, r, n)
+						}
+					}
+				}
+			}
+			man, _, att, digest := artifact("acme/echo", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}")
+			for _, q := range []launch.GateRequest{
+				{Entry: string(EntryCheck), Manifest: man, Bundle: []byte(c.bundle), Attestation: att, Digest: digest, Signer: "throwaway"},
+				{Entry: string(EntryOffline), Manifest: man, Bundle: []byte(c.bundle), Attestation: att, Digest: digest, Against: b.opt.Signed},
+				{Entry: string(EntryInstall), Manifest: man, Bundle: []byte(c.bundle), Attestation: att, Digest: digest, Signer: Unsigned, Home: "/x/clean", Profile: "p"},
+			} {
+				v, err := tb.Gate(t.Context(), q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var reasons []string
+				for _, cl := range v.Clauses {
+					if cl.Check == CheckLayerRules && cl.Outcome == launch.OutcomeDeny {
+						reasons = append(reasons, cl.Reason)
+					}
+				}
+				check(q.Entry, reasons)
+			}
+			for _, entry := range []Entry{EntryBoot, EntryRender} {
+				fx := newRemoteFix(remoteText("acme/echo"))
+				fx.dist.add(inst, `{"toy": {"version": "0.1", "suite": 1}}`)
+				fx.digest, fx.patch = installRemote(fx.home, remoteText("acme/echo"), c.bundle), ""
+				g := fx.gateAt(t, entry)
+				var reasons []string
+				for _, f := range g.Slots[CheckLayerRules-1].Fails {
+					reasons = append(reasons, f.Reason)
+				}
+				check(string(entry), reasons)
 			}
 		})
 	}
