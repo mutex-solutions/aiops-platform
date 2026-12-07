@@ -421,8 +421,17 @@ func TestDial(t *testing.T) {
 				t.Fatalf("Dial of the pinned instance: %v", err)
 			}
 			t.Cleanup(func() { c.Close() })
+			// Dial returns at the first read of the connection, where the channel may still be
+			// CONNECTING: the channel is READY on that connection before the instance closes
+			// it, and leaves READY once it is closed, so the Hello goes out on the second.
+			for st := c.cc.GetState(); st != connectivity.Ready; st = c.cc.GetState() {
+				if !c.cc.WaitForStateChange(ctx(t), st) {
+					t.Fatalf("the channel of Dial is %s, want READY on the connection that Dial returned on", st)
+				}
+			}
 			next(t, accepted).Close() // the instance closes the connection that Dial returned on
-			for end := time.Now().Add(5 * time.Second); c.cc.GetState() == connectivity.Ready && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if !c.cc.WaitForStateChange(ctx(t), connectivity.Ready) {
+				t.Fatal("the channel of Dial is READY after the instance closed its connection")
 			}
 			if err := c.Handshake(ctx(t), row(nil)); err != nil || hellos.Load() != 1 || tcp.n.Load() != 2 {
 				t.Fatalf("the handshake after the first connection closed: %v, after %d Hello calls on %d connections, want one on the second", err, hellos.Load(), tcp.n.Load())
@@ -821,10 +830,17 @@ func TestRevokedWhileTheHandshakeRuns(t *testing.T) {
 	if took := time.Since(start); !isStatus(err, codes.Unauthenticated, remote.ReasonRevoked) || took > tm.Ping {
 		t.Errorf("the pin deleted as the handshake starts: %v after %v, want revoked within one Timings.Ping of %v", err, took, tm.Ping)
 	}
+	var byes []*remotev0.Bye
 	for _, f := range all(frames) {
 		if a := f.GetActivate(); a != nil {
 			t.Errorf("the instance read an Activate after its pin was deleted, with the config %q", a.GetConfig())
 		}
+		if b := f.GetBye(); b != nil {
+			byes = append(byes, b)
+		}
+	}
+	if len(byes) != 1 || byes[0].GetStatus().GetCode() != uint32(codes.Unauthenticated) || byes[0].GetStatus().GetReason() != remote.ReasonRevoked {
+		t.Errorf("the Bye frames that the instance read: %v, want one with UNAUTHENTICATED and revoked", byes)
 	}
 }
 
