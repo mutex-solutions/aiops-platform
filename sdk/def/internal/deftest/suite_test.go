@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Ran records a suite that ran into the directory that RecordVar names, the
@@ -62,16 +60,14 @@ func TestRanRecordsNoSuiteThatFailed(t *testing.T) {
 		t.Error("the test fails")
 		return
 	}
-	expectfail.Run(t, "Ran records a suite that ran and failed", func(t testing.TB) {
-		for _, failed := range []string{"a case", "the test"} {
-			dir := t.TempDir()
-			cmd := exec.Command(os.Args[0], "-test.run=^TestRanRecordsNoSuiteThatFailed$", "-test.count=1")
-			cmd.Env = append(os.Environ(), RecordVar+"="+dir, child+"="+failed)
-			out, _ := cmd.CombinedOutput()
-			files, err := filepath.Glob(filepath.Join(dir, "ran-*.json"))
-			if code := cmd.ProcessState.ExitCode(); code != 1 || err != nil || len(files) != 0 {
-				t.Errorf("%s failed: exit %d, records %v (%v); want exit 1 and none\n%s", failed, code, files, err, out)
-			}
+	for _, failed := range []string{"a case", "the test"} {
+		dir := t.TempDir()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRanRecordsNoSuiteThatFailed$", "-test.count=1")
+		cmd.Env = append(os.Environ(), RecordVar+"="+dir, child+"="+failed)
+		out, _ := cmd.CombinedOutput()
+		files, err := filepath.Glob(filepath.Join(dir, "ran-*.json"))
+		if code := cmd.ProcessState.ExitCode(); code != 1 || err != nil || len(files) != 0 {
+			t.Errorf("%s failed: exit %d, records %v (%v); want exit 1 and none\n%s", failed, code, files, err, out)
 		}
-	})
+	}
 }
