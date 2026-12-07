@@ -130,6 +130,10 @@
   and the read of the pin as the handshake ends, are decided under the same delegation
   and recorded by a twelfth dated addition under decision 35, of 2026-12-07, with notes
   of that date at decisions 10, 18 and 26.
+  The point of the breaker of a remote row that the work of group 2 left to the owner,
+  how the proxy registers each accepted contribution, is decided under the same
+  delegation and recorded by a dated addition under decision 35 of 2026-12-07 on the
+  breaker of a remote row, with a note of that date at decision 9.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -492,6 +496,15 @@ list against the code and the texts at `bbfd839` shows these facts:
      to that registration of that activation's fiber and answers `inactive` when the
      activation is not ACTIVE on the wire or holds no such registration. Both values are
      the kernel's and the plugin's own and name no row and no tenant.
+   Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (the addition
+   of that date under decision 35 on the breaker of a remote row): "as an effect of the
+   proxy fiber" is read so. Each accepted contribution is a child fiber of the proxy,
+   whose `Apply` registers it with the dispatcher and whose disposal unwinds it, and a
+   scope of the proxy fiber, labelled as the effect of the registration, whose disposer
+   disposes the child. The ledger of the proxy fiber holds each registration, and an
+   `Unregister`, or an entry that a new activation does not take over, unwinds that one
+   alone (decision 18). A dispatcher guards each activation that registers, so each
+   registration of a remote row has its own cap of calls in flight and its own breaker.
 
 ### Errors across the boundary
 
@@ -2751,6 +2764,41 @@ list against the code and the texts at `bbfd839` shows these facts:
     Made with this addition: the status of this ADR; notes of this date at decisions
     10, 18 and 26. Left: the record of the decisions in the working record
     `docs/design/s2b-report.md`.
+
+    Addition of 2026-12-07, the breaker of a remote row, decided under the owner's
+    delegation of 2026-12-05 (G5-D28 of the plan of group 5 of ADR-063 decision 30). The
+    work of group 2 left one point of decision 9 to the owner
+    (`docs/design/s2b-report.md` §4 (w)), and no text decides it. It is decided here by
+    the option that keeps every written requirement whole. It governs code of group 2
+    that is built and merged into `main` (`2a196e4`, `3ee9aec`), so no code changes
+    with it.
+    - **How the proxy registers each accepted contribution** (decisions 9 and 18;
+      `07:783`). Decision 9 has the proxy register each accepted contribution "as an
+      effect of the proxy fiber", and decision 18 has it unwind one at an `Unregister`,
+      and one that a new activation does not take over; the kernel unwinds no one effect
+      of a fiber alone. Decided: as built. Each registration is a child fiber of the
+      proxy, whose `Apply` registers it with the dispatcher of its served version and
+      whose disposal unwinds it, and a scope of the proxy fiber, labelled as the effect
+      of the registration, whose disposer disposes the child. So the ledger of the proxy
+      fiber holds each registration, as the obligations half of a suite has it, and an
+      `Unregister` unwinds that one alone. A dispatcher guards each activation that
+      registers, so each registration of a remote row has its own cap of calls in flight
+      and its own breaker, where `07:783` gives one per (tenant, row) and the names of an
+      in-process row share it. At S2b the one tenant is `default` and the key is the row
+      (ADR-063 decision 14), the bundle of a remote artifact holds one row (ADR-063
+      decision 67) and the rows of the exit register one name each, so there the guard
+      of a registration is the guard of its row. The first definition past the toy
+      registries that is marked `contrib` revisits the key of the guard of a remote
+      registration, with its guard cases, by an addition to this ADR. Not chosen: one
+      effect per registration on the proxy fiber, with an `Unregister` that leaves the
+      entry in the dispatcher until the fiber unloads, which breaks the unwind of one at
+      an `Unregister` that decisions 9 and 18 have; and an ADR-034 addition by which the
+      kernel withdraws one effect of a fiber, a kernel change that ADR-063 decision 3
+      does not plan.
+
+    Made with this addition: the status of this ADR; a note of this date at decision 9;
+    and the record of the decision in the working record `docs/design/s2b-report.md`
+    §4 (w).
 
 36. **Not fixed by this ADR.**
 

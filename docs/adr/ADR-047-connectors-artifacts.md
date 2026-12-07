@@ -4373,6 +4373,23 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
     - Options (b) and (c) are not chosen: the row has no config key `path`, and `launch`
       gains no field for it.
 
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G5-D25 of the
+    plan of group 5 of ADR-063 decision 30; `docs/design/s2b-report.md` §4 (t)): no text
+    said how the row mounts in its generated cycle test, whose fake of `launch` had no
+    home, since the row fails its load with none and has no config key that names a path
+    in its place.
+    - Decided, by the option that keeps every written requirement whole: as built in
+      `429d637` and `ac74363`. The cycle test that the generator writes for a plugin
+      whose Spec injects `cmdline` sets the flag `home` of the fake of `launch` to a
+      directory of the test once it makes the fake, as every launcher has a home, from
+      `--home` or `AIOPS_HOME`. The cycle test of any other plugin is unchanged, and a
+      plugin whose config names its directory, as that of `reload-socket` does, keeps
+      reading its config. The cycle tests of the eleven plugins that inject `cmdline`
+      changed with it.
+    - Not chosen: a home of its own that the fake of `launch` gives every launcher, which
+      changes what the fake answers in every test that mounts it; and a config key of the
+      row that names the path, option (b) of Q26, which this decision did not choose.
+
 66. **A table that the row cannot read, or that is not the closed form, makes no
     instance ready** (Q27 (a)). The bullet of decision 62 on such a file stands as
     written.
