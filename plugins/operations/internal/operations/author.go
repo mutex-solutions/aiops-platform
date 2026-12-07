@@ -164,6 +164,7 @@ type checkRun struct {
 	gen         []launch.Diagnostic     // what Generate with --write found, before step 1
 	defs        map[string]def.Attested // what the attestation says of each definition
 	notRun      []string                // the generated tests that did not run
+	runtimes    []string                // the runtimes in which step 5 ran, none for a pack
 	scene       *def.Scenario           // the scenario a pack ran
 	scenery     []launch.Diagnostic     // its failures, step 8
 	attestation []byte                  // the statement that step 7 packed, of the artifact's digest
@@ -386,7 +387,8 @@ func (c *checkRun) suited() (map[string]string, error) {
 // conformance is step 5, T2: the suite of each definition the plugin provides or
 // contributes to, or that a pack's rows feed, run by aiopsctl and not by the author's
 // tests, so the attestation names what ran (07-c4-plugin-sdk.md:1512, :1571). Each
-// failed obligation is one line with its id.
+// failed obligation is one line with its id. For code it runs in process, the runtime
+// that the attestation then names (ADR-020 decision 42).
 func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 	c.defs = map[string]def.Attested{}
 	for name, vs := range c.sum.Definitions {
@@ -396,7 +398,13 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	ran := func() {
+		if c.code {
+			c.runtimes = []string{"inproc"}
+		}
+	}
 	if len(suited) == 0 {
+		ran()
 		return def.StepNotApplicable, nil, nil
 	}
 	rep, err := c.l.Box.Suite(c.ctx, launch.SuiteRequest{Dir: c.r.Dir, Definitions: suited, Halves: []string{"obligations"},
@@ -404,6 +412,7 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	ran()
 	var ds []launch.Diagnostic
 	for _, res := range rep.Definitions {
 		d := c.defs[res.Name]
@@ -432,7 +441,7 @@ func (c *checkRun) effects() (string, []launch.Diagnostic, error) {
 }
 
 func (c *checkRun) statement(digest string) []byte {
-	return def.Statement(c.sum.ID, c.sum.Version, digest, c.defs, c.scene, c.notRun)
+	return def.Statement(c.sum.ID, c.sum.Version, digest, c.defs, c.scene, c.notRun, c.runtimes...)
 }
 
 // packAndVerify is step 7: plugin pack into a directory of its own, which it removes,

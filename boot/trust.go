@@ -40,12 +40,15 @@ const (
 //	 "predicate": {
 //	   "definitions": {"<name>": {"version": "<major>.<minor>", "suite": <n>, "halves": ["obligations", "guard"]}},
 //	   "scenario": {"name": "<name>", "version": <n>, "halves": ["<half>"]},
-//	   "notRun": ["<generated test>"]}}
+//	   "notRun": ["<generated test>"],
+//	   "runtimes": ["inproc", "remote"]}}
 //
 // One subject, whose digest is that of what the gate admits; definitions names every
 // definition of requires, with suite and halves for each that a suite ran on (ADR-060
-// decision 56); scenario is a pack's (ADR-060 decision 49). The predicate is
-// frozen-additive, so a field the reader does not know is ignored.
+// decision 56); scenario is a pack's (ADR-060 decision 49); runtimes, a set written
+// sorted, names the runtimes in which step 5 ran the suites, and a pack's names none
+// (ADR-020 decision 42). The predicate is frozen-additive, so a field the reader does not
+// know is ignored.
 type Attestation struct {
 	Name, Digest string // the subject: "<plugin id>@<version>" and "sha256:<hex>"
 	Definitions  map[string]AttestedDefinition
@@ -88,6 +91,7 @@ func ReadAttestation(file string, data []byte) (Attestation, error) {
 			Definitions map[string]AttestedDefinition
 			Scenario    *AttestedScenario
 			NotRun      []string
+			Runtimes    []string
 		}
 	}
 	if err := json.Unmarshal(data, &st); err != nil {
@@ -122,7 +126,10 @@ func ReadAttestation(file string, data []byte) (Attestation, error) {
 	if !okList(p.NotRun, func(s string) bool { return s != "" }) {
 		return fail("notRun lists a test once, by name")
 	}
-	return Attestation{Name: sub.Name, Digest: digest, Definitions: p.Definitions, Scenario: p.Scenario, NotRun: p.NotRun}, nil
+	if !okList(p.Runtimes, oneOf("inproc", "remote")) || !slices.IsSorted(p.Runtimes) {
+		return fail("runtimes is a set of inproc and remote, written sorted (ADR-020 decision 42)")
+	}
+	return Attestation{Name: sub.Name, Digest: digest, Definitions: p.Definitions, Scenario: p.Scenario, NotRun: p.NotRun, Runtimes: p.Runtimes}, nil
 }
 
 // ReleaseRoot in Trust.Distributions stands for the default release root, whose key

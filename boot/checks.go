@@ -586,8 +586,8 @@ func Licensed(e string, accepted []string) bool {
 	return e != "" && okSPDX(e) && or()
 }
 
-// attested is check 10 for one subject (08-profiles-roadmap-adrs.md:506; ADR-060
-// decisions 55 and 56; ADR-020 decisions 9 and 12).
+// attested is check 10 for one subject (08-profiles-roadmap-adrs.md:510; ADR-060
+// decisions 55 and 56; ADR-020 decisions 9, 12 and 42).
 func (g *gate) attested(r ComposedRow, s *subject, what string) []RowResult {
 	var out []RowResult
 	f := func(format string, a ...any) {
@@ -606,6 +606,9 @@ func (g *gate) attested(r ComposedRow, s *subject, what string) []RowResult {
 	case at.Name != m.ID+"@"+m.Version || at.Digest != s.digest:
 		f("the attestation names another subject, %s at %s, and the subject is %s@%s at %s", at.Name, at.Digest, m.ID, m.Version, s.digest)
 		return out
+	}
+	if slices.ContainsFunc(m.Runtimes, func(rt string) bool { return !slices.Contains(at.Runtimes, rt) }) {
+		f("the attestation names the runtimes %v in which its suites ran, which lack one of the runtimes %v that the manifest lists (ADR-020 decision 42)", at.Runtimes, m.Runtimes)
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Requires.Definitions)) {
 		if v := at.Definitions[name].Version; !slices.Contains(m.Requires.Definitions[name], v) {

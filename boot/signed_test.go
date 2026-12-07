@@ -77,8 +77,9 @@ func cmpOr(a, b string) string {
 	return a
 }
 
-// attest writes the conformance attestation of a manifest: its subject, and
-// definitions as JSON (nil: {}).
+// attest writes the conformance attestation of a manifest: its subject, definitions as
+// JSON (nil: {}), and the runtimes that the manifest lists, in which the suites ran, but
+// wasm, in which none runs.
 func attest(manifest string, definitions string) string {
 	m, err := ReadManifest("t", []byte(manifest), ManifestLenient)
 	if err != nil {
@@ -87,8 +88,18 @@ func attest(manifest string, definitions string) string {
 	if definitions == "" {
 		definitions = "{}"
 	}
-	return fmt.Sprintf(`{"_type": %q, "subject": [{"name": "%s@%s", "digest": {"sha256": %q}}], "predicateType": %q, "predicate": {"definitions": %s}}`,
-		statementType, m.ID, m.Version, strings.TrimPrefix(digestOf([]byte(manifest)), "sha256:"), AttestationType, definitions)
+	return fmt.Sprintf(`{"_type": %q, "subject": [{"name": "%s@%s", "digest": {"sha256": %q}}], "predicateType": %q, "predicate": {"definitions": %s%s}}`,
+		statementType, m.ID, m.Version, strings.TrimPrefix(digestOf([]byte(manifest)), "sha256:"), AttestationType, definitions, ranOf(m))
+}
+
+// ranOf is the field runtimes of a statement of m, with each runtime that m lists but
+// wasm, in which no suite runs, and nothing for a pack (ADR-020 decision 42).
+func ranOf(m Manifest) string {
+	rts := slices.DeleteFunc(slices.Clone(m.Runtimes), func(rt string) bool { return rt == "wasm" })
+	if len(rts) == 0 {
+		return ""
+	}
+	return `, "runtimes": ["` + strings.Join(rts, `", "`) + `"]`
 }
 
 // testDist is a signed distribution manifest as text. Plugins maps an id to its

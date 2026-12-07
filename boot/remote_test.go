@@ -45,7 +45,7 @@ func installRemote(home fstest.MapFS, manifest, bundle string) string {
 	d := installHome(home, manifest, bundle, "")
 	m, _ := ReadManifest("t", []byte(manifest), ManifestLenient)
 	home["verified/"+strings.Replace(d, ":", "-", 1)+"/attestation.json"] = &fstest.MapFile{
-		Data: []byte(statementOf(m.ID+"@"+m.Version, strings.TrimPrefix(d, "sha256:"), "{}", ""))}
+		Data: []byte(statementOf(m.ID+"@"+m.Version, strings.TrimPrefix(d, "sha256:"), "{}", ranOf(m)))}
 	return d
 }
 
@@ -93,7 +93,7 @@ func newRemoteFix(manifest string) *remoteFix {
 // attest writes the attestation of the artifact acme/echo with the definitions defs.
 func (fx *remoteFix) attest(defs string) {
 	fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
-		strings.TrimPrefix(fx.digest, "sha256:"), defs, ""))
+		strings.TrimPrefix(fx.digest, "sha256:"), defs, remoteRan))
 }
 
 // admit signs the manifest, makes the home trust it and the signer of the artifact for
@@ -226,7 +226,7 @@ func TestARemoteRowNeedsEachRegistryThatItRegisters(t *testing.T) {
 		for _, provided := range []bool{true, false} {
 			fx := newRemoteFix(remoteText("acme/echo", append(set, `requires: {remoteProtocol: [0], definitions: {toy: ["0.1"]}}`)...))
 			fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
-				strings.TrimPrefix(fx.digest, "sha256:"), `{"toy": {"version": "0.1", "suite": 1, "halves": ["obligations"]}}`, ""))
+				strings.TrimPrefix(fx.digest, "sha256:"), `{"toy": {"version": "0.1", "suite": 1, "halves": ["obligations"]}}`, remoteRan))
 			fx.dist.definitions = strings.Replace(fx.dist.definitions, "toy.store: {", "toy.reg: {provider: open, consumer: open}, toy.store: {", 1)
 			fx.dist.add(manifestText("o/reg", "provides: [{key: toy.reg, major: 0}]", `requires: {pluginApi: "0.1", definitions: {toy: ["0.1"]}}`), `{"toy": {"version": "0.1", "suite": 1}}`)
 			fx.patch += "- {id: echo:e1, required: true}\n"
@@ -365,7 +365,7 @@ func TestGateJudgesARemoteArtifactWithNoRebuildClause(t *testing.T) {
 		g.arts["acme/far"] = Artifact{ID: "acme/far", Digest: "sha256:" + hexA,
 			Kept: Kept{Manifest: []byte(man), Bundle: []byte("- insert:\n    - {id: f1, plugin: acme/far, enabled: false}\n")},
 			Record: Record{Kind: "artifact", Digest: "sha256:" + hexA, Signer: keyP256ID, ID: "acme/far", Version: "0.1.0", Runtimes: []string{"remote"},
-				Attestation: []byte(statementOf("acme/far@0.1.0", hexA, echoAttested, ""))}}
+				Attestation: []byte(statementOf("acme/far@0.1.0", hexA, echoAttested, remoteRan))}}
 		delete(g.arts, "acme/pack")
 		g.trust.Signers[0].Runtimes = []string{"inproc", "remote"}
 		g.in.Entry, g.disabled = entry, true

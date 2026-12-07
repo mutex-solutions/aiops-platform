@@ -113,7 +113,7 @@ func TestTheSignedClauseOnARemoteListener(t *testing.T) {
 		fx := newRemoteFix(remoteText("acme/echo", "hooks: [{hook: probe/signed, stage: default}]", `requires: {remoteProtocol: [0], definitions: {probe: ["0.1"]}}`))
 		fx.dist.definitions = signedServes
 		fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(statementOf("acme/echo@0.1.0",
-			strings.TrimPrefix(fx.digest, "sha256:"), `{"probe": {"version": "0.1"}}`, ""))
+			strings.TrimPrefix(fx.digest, "sha256:"), `{"probe": {"version": "0.1"}}`, remoteRan))
 		fx.trustEdit = func(s string) string {
 			return strings.Replace(s, "    runtimes: [remote]\n", "    runtimes: [remote]\n    signed: "+c.signed+"\n", 1)
 		}

@@ -77,11 +77,15 @@ func digest(b []byte) string {
 }
 
 // statement writes the conformance attestation of the plugin manifest m whose subject
-// digest is the hex subject and whose definitions are a JSON object (ADR-020 decision
-// 9).
+// digest is the hex subject and whose definitions are a JSON object, with the runtimes
+// that m lists as those in which its suites ran (ADR-020 decisions 9 and 42).
 func statement(m boot.Manifest, subject, definitions string) string {
-	return fmt.Sprintf(`{"_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "%s@%s", "digest": {"sha256": "%s"}}], "predicateType": %q, "predicate": {"definitions": %s}}`,
-		m.ID, m.Version, subject, boot.AttestationType, definitions)
+	var ran string
+	if len(m.Runtimes) > 0 {
+		ran = `, "runtimes": ["` + strings.Join(m.Runtimes, `", "`) + `"]`
+	}
+	return fmt.Sprintf(`{"_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "%s@%s", "digest": {"sha256": "%s"}}], "predicateType": %q, "predicate": {"definitions": %s%s}}`,
+		m.ID, m.Version, subject, boot.AttestationType, definitions, ran)
 }
 
 // Files returns the files, by slash path under the home, that Write writes into a

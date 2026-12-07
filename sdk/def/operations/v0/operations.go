@@ -384,14 +384,19 @@ type Scenario struct {
 
 // Statement returns the conformance attestation of the plugin id at version whose
 // subject has the sha256 digest hex: the definitions, the scenario of a pack, nil for
-// code, and the generated tests that did not run (ADR-020 decision 9).
-func Statement(id, version, hex string, defs map[string]Attested, scenario *Scenario, notRun []string) []byte {
+// code, the generated tests that did not run (ADR-020 decision 9), and the runtimes in
+// which step 5 ran the suites, sorted, none for a pack (added at 0.5; ADR-020 decision
+// 42).
+func Statement(id, version, hex string, defs map[string]Attested, scenario *Scenario, notRun []string, runtimes ...string) []byte {
 	pred := map[string]any{"definitions": defs}
 	if scenario != nil {
 		pred["scenario"] = scenario
 	}
 	if len(notRun) > 0 {
 		pred["notRun"] = notRun
+	}
+	if len(runtimes) > 0 {
+		pred["runtimes"] = runtimes
 	}
 	b, _ := json.Marshal(map[string]any{"_type": "https://in-toto.io/Statement/v1", "predicateType": AttestationType,
 		"subject":   []any{map[string]any{"name": id + "@" + version, "digest": map[string]string{"sha256": hex}}},
