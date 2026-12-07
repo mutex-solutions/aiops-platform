@@ -218,6 +218,123 @@ remote-runtime:
 	if ls $$r/report.* >/dev/null 2>&1; then cat $$r/report.*; echo 'remote-runtime: a race-built process reported a data race'; s=1; fi; \
 	rm -rf $$r; exit $$s
 
+# The pinned machine of the systemd job (ADR-063 decision 50; G3-D9): Fedora Cloud Base
+# 45, the image of the runs of ADR-047, by the SHA-256 that its release's checksum
+# file, signed by the Fedora 45 key, lists; the two packages of polkit of the release
+# of Fedora 45, which the image lacks, so that the policy rule of G3-D30 has the
+# service that reads it; and QEMU, the package of Ubuntu 24.04 at the revision of its
+# release pocket, which the job installs with apt-get, so that apt checks it through
+# the signed archive. FEDORA_DIR is where the image is read from, or fetched to where
+# it is absent; MACHINE_DIR holds one machine, which the target deletes at its end.
+FEDORA_IMAGE  := Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+FEDORA_SHA256 := 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
+FEDORA_URL    := https://dl.fedoraproject.org/pub/fedora/linux/releases/45
+POLKIT_RPMS   := polkit-127-5.fc45.x86_64.rpm:c4a3f94ce1f1af0dcd1ebefe53e80e8ea70d007c5441a04dbfd3b589051bd6a1 \
+	polkit-libs-127-5.fc45.x86_64.rpm:79523b708e6a0bcec060f2b946e5554cf798315b72d6f3d78d1523d345d7198d
+QEMU_PACKAGE  := 1:8.2.2+ds-0ubuntu1
+FEDORA_DIR    ?= $(RUNTIME_DIR)
+MACHINE_DIR   ?= $(RUNTIME_DIR)/machine
+
+# The job of the machine, which cloud-init runs as root from the seed: the pinned Docker
+# with its plugins, polkit, the site user with lingering, the rules of G3-D30 (polkit
+# for the start, stop and restart of remote-plugin-*.service; sudo for exactly the
+# install of a unit file, daemon-reload, enable --now and enable-linger), a line of the
+# registries configuration that lets the site user's Podman pull from the registry of
+# a case on the loopback address, and the pinned engine as a service of the machine,
+# with the packet filter that the image has (nftables). Then, as the site user, the
+# cases TestSystemdUnits* and their list, with the systemd version in the log (ADR-054
+# decision 53), and the journal, all into the share.
+define MACHINE_JOB
+s=/mnt/share
+exec > $$s/job.log 2>&1
+set -x
+mkdir -p $(CURDIR)
+mount -t 9p -o trans=virtio,version=9p2000.L,ro repo $(CURDIR)
+install -m 0755 $$s/docker/* /usr/local/bin/
+mkdir -p /usr/local/lib/docker/cli-plugins
+install -m 0755 $$s/docker-buildx $$s/docker-compose /usr/local/lib/docker/cli-plugins/
+rpm -i --nosignature $$s/rpms/*.rpm
+useradd -m site
+printf '%s\n' 'polkit.addRule(function(action, subject) {' \
+  '  if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "site" &&' \
+  '      /^remote-plugin-[^\/]*\.service$$/.test(action.lookup("unit")) &&' \
+  '      ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {' \
+  '    return polkit.Result.YES;' \
+  '  }' \
+  '});' > /etc/polkit-1/rules.d/50-remote-plugin.rules
+printf '%s\n' 'site ALL=(root) NOPASSWD: /usr/bin/install -o root -g root -m 0644 * /etc/systemd/system/remote-plugin-*.service, /usr/bin/systemctl daemon-reload, /usr/bin/systemctl enable --now remote-plugin-*.service, /usr/bin/loginctl enable-linger site' > /etc/sudoers.d/50-remote-plugin
+chmod 0440 /etc/sudoers.d/50-remote-plugin
+printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > /etc/containers/registries.conf.d/50-loopback.conf
+loginctl enable-linger site
+sysctl -w net.ipv4.ip_forward=1
+printf '[Service]\nExecStart=/usr/local/bin/dockerd --group=site --firewall-backend=nftables\n' > /etc/systemd/system/docker.service
+systemctl daemon-reload
+systemctl start polkit.service
+systemctl start docker.service
+uid=$$(id -u site); home=$$(getent passwd site | cut -d: -f6)
+for i in $$(seq 60); do [ -S /run/user/$$uid/bus ] && [ -S /var/run/docker.sock ] && break; sleep 1; done
+systemctl --version | head -n 1
+docker version; docker buildx version; docker compose version
+rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}\n' podman netavark aardvark-dns crun conmon passt polkit polkit-libs systemd
+cd $(CURDIR)/cmd/aiopsctl
+as() { runuser -u site -- env -i HOME=$$home USER=site PATH=$$s/go/bin:/usr/local/bin:/usr/bin XDG_RUNTIME_DIR=/run/user/$$uid \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
+as podman version
+as $$s/aiopsctl.test -test.list '^TestSystemdUnits' > $$s/list.txt
+as $$s/aiopsctl.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestSystemdUnits' > $$s/test.log 2>&1
+echo $$? > $$s/test.exit
+journalctl -b --no-pager > $$s/journal.txt
+endef
+export MACHINE_JOB
+
+# `make systemd-units` is the systemd-units job (ADR-063 decisions 37 and 50; G3-D9 and
+# G3-D30): the cases TestSystemdUnits* of cmd/aiopsctl, as the site user, inside one
+# throwaway machine of the pinned image under QEMU, with KVM where /dev/kvm can be
+# opened and with emulation otherwise. The machine runs on an overlay of the image,
+# with a NoCloud seed that SMBIOS names and that QEMU gives as a FAT disk of a directory,
+# and two 9p shares: one carries in the test binary and aiopsctl, built static, the
+# pinned programs, the packages of polkit and a copy of the Go toolchain of the job,
+# which builds the stand-in of the cases, and carries out the report and the journal;
+# the other is the checkout, read-only, at its own path, in which the cases run as go
+# test runs them. The packages of polkit are checked by their SHA-256 before they
+# enter, since the image holds no key of Fedora to check their signatures. Its network
+# is QEMU's user network, restricted, so the machine reaches no other host. The target
+# fails on a skip and on a count of top-level passes other than the number of cases
+# that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to
+# the user and the install of QEMU are steps of the job (decided under the owner's
+# delegation of 2026-12-05, S2b report §4).
+.PHONY: systemd-units
+systemd-units:
+	$(MAKE) --no-print-directory $(RUNTIME_DIR)/fetched
+	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || curl -fsSLo $(FEDORA_DIR)/$(FEDORA_IMAGE) $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE)
+	echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE)' | sha256sum -c -
+	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; [ -f $$f ] || curl -fsSLo $$f $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*}; \
+		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
+	m=$(MACHINE_DIR); s=0; rm -rf $$m; mkdir -p $$m/seed $$m/share/docker $$m/share/rpms && \
+	cp $(RUNTIME_DIR)/bin/* $$m/share/docker/ && cp $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose $$m/share/ && \
+	for p in $(POLKIT_RPMS); do cp $(RUNTIME_DIR)/$${p%%:*} $$m/share/rpms/ || exit 1; done && \
+	CGO_ENABLED=0 go test -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
+	cp -RL $$(go env GOROOT) $$m/share/go && chmod -R u+w $$m/share/go && \
+	printf '%s\n' "$$MACHINE_JOB" > $$m/share/job.sh && \
+	printf 'instance-id: aiops-systemd-units\nlocal-hostname: aiops-machine\n' > $$m/seed/meta-data && \
+	printf '%s\n' '#cloud-config' 'runcmd:' "  - [sh, -c, 'mkdir -p /mnt/share && mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share; sh /mnt/share/job.sh; sync; poweroff']" > $$m/seed/user-data && \
+	qemu-img create -q -f qcow2 -F qcow2 -b $(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE) $$m/disk.qcow2 20G || s=1; \
+	if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then a='-machine q35,accel=kvm -cpu host'; else a='-machine q35,accel=tcg -cpu max'; fi; \
+	echo "systemd-units: $$a; $$(qemu-system-x86_64 --version | head -n 1)"; \
+	[ $$s -ne 0 ] || timeout 80m qemu-system-x86_64 $$a -smp 4 -m 6144 -display none -monitor none -serial file:$$m/console.log \
+		-drive if=virtio,file=$$m/disk.qcow2 \
+		-drive if=virtio,format=raw,readonly=on,file.driver=vvfat,file.dir=$$m/seed,file.label=CIDATA \
+		-virtfs local,path=$$m/share,mount_tag=share,security_model=none \
+		-virtfs local,path=$(CURDIR),mount_tag=repo,security_model=none,readonly=on \
+		-smbios type=1,serial=ds=nocloud -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,romfile= || s=1; \
+	cat $$m/share/job.log $$m/share/test.log 2>/dev/null; \
+	want=$$(grep -c '^TestSystemdUnits' $$m/share/list.txt 2>/dev/null); got=$$(grep -c -- '^--- PASS: TestSystemdUnits' $$m/share/test.log 2>/dev/null); \
+	if [ "$$(cat $$m/share/test.exit 2>/dev/null)" != 0 ]; then echo 'systemd-units: the cases did not pass in the machine'; s=1; fi; \
+	if grep -q -- '--- SKIP' $$m/share/test.log 2>/dev/null; then echo 'systemd-units: a case skipped'; s=1; fi; \
+	if [ "$${want:-0}" -eq 0 ] || [ "$${got:-0}" -ne "$$want" ]; then echo "systemd-units: $$got cases passed of the $$want that -test.list lists"; s=1; fi; \
+	if [ $$s -ne 0 ]; then tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
+	rm -rf $$m; exit $$s
+
 # `make peer-check` is the peer-credential step of the `test` job (ADR-062 decision 18):
 # a client run as root is refused by reload-socket and one run as another user cannot
 # open its socket. It needs passwordless sudo, so `make check` does not run it. It fails,

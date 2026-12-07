@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // entryOf returns the entry id of the register of the repository, failing t without it.
@@ -120,21 +118,19 @@ func finds(t testing.TB, r register, key, text, want string) {
 // name in a definition, its fake and its suite, in boot/, in loader/ and in an id, and
 // the repository holds none of them there.
 func TestMachineEntries(t *testing.T) {
-	expectfail.Run(t, "lane X3 writes the entries podman, fedora-cloud-base and qemu with the job systemd-units that first runs them", func(t testing.TB) {
-		r := repositoryRegister(t)
-		holdsNames(t, r, map[string][]string{"podman": {"podman"}}, []string{"tool", "user-installs"})
-		holdsNames(t, r, map[string][]string{"fedora-cloud-base": {"fedora"}, "qemu": {"qemu"}}, []string{"tool"})
-		if e := entryOf(t, r, "fedora-cloud-base"); len(e.Images) != 1 || !strings.Contains(e.Images[0].Ref, "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0") {
-			t.Errorf("the entry fedora-cloud-base names the images %+v; want the one image by its file and SHA-256", e.Images)
-		}
-		if slices.ContainsFunc(r.Entries, func(e entry) bool { return e.ID == "systemd" || slices.Contains(e.Names, "systemd") }) {
-			t.Error("an entry carries systemd; the init of the machine is no entry (ADR-054 decision 53)")
-		}
-		finds(t, r, "sdk/def/launch/v0/launch.go", "// on rootless Podman", `U1: "podman" is a name of the register entry podman`)
-		finds(t, r, "sdk/def/launch/v0/conformance/conformance.go", "// a podman network", `U3: "podman"`)
-		finds(t, r, "boot/x.go", "// under QEMU", `U1: "qemu" is a name of the register entry qemu`)
-		finds(t, r, "loader/x.go", "// a Fedora machine", `U1: "fedora" is a name of the register entry fedora-cloud-base`)
-		finds(t, r, "ids", "acme/podman-tools", `U1: "podman"`)
-		nowhere(t, r, "podman", "fedora-cloud-base", "qemu")
-	})
+	r := repositoryRegister(t)
+	holdsNames(t, r, map[string][]string{"podman": {"podman"}}, []string{"tool", "user-installs"})
+	holdsNames(t, r, map[string][]string{"fedora-cloud-base": {"fedora"}, "qemu": {"qemu"}}, []string{"tool"})
+	if e := entryOf(t, r, "fedora-cloud-base"); len(e.Images) != 1 || !strings.Contains(e.Images[0].Ref, "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0") {
+		t.Errorf("the entry fedora-cloud-base names the images %+v; want the one image by its file and SHA-256", e.Images)
+	}
+	if slices.ContainsFunc(r.Entries, func(e entry) bool { return e.ID == "systemd" || slices.Contains(e.Names, "systemd") }) {
+		t.Error("an entry carries systemd; the init of the machine is no entry (ADR-054 decision 53)")
+	}
+	finds(t, r, "sdk/def/launch/v0/launch.go", "// on rootless Podman", `U1: "podman" is a name of the register entry podman`)
+	finds(t, r, "sdk/def/launch/v0/conformance/conformance.go", "// a podman network", `U3: "podman"`)
+	finds(t, r, "boot/x.go", "// under QEMU", `U1: "qemu" is a name of the register entry qemu`)
+	finds(t, r, "loader/x.go", "// a Fedora machine", `U1: "fedora" is a name of the register entry fedora-cloud-base`)
+	finds(t, r, "ids", "acme/podman-tools", `U1: "podman"`)
+	nowhere(t, r, "podman", "fedora-cloud-base", "qemu")
 }

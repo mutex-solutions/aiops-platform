@@ -779,6 +779,80 @@ entries:
       - {package: "the 110 Go modules that the binary links, by its build information (licence record 11.2)", version: as the binary records them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0}
     default: false
 
+  # The rootless Podman of the site user (ADR-054 decision 53 for the machine; ADR-063
+  # decision 50; G3-D9, G3-D10 and G3-D34): the Podman of the pinned Fedora Cloud Base 45
+  # image with its network stack and its runtime, run inside the machine of the CI job
+  # systemd-units; on an operator's host a program that Unit and Boot run, which the
+  # operator installs. The helpers are in contains, each read in the image's own licence
+  # files (licence record 11.3).
+  - id: podman
+    names: [podman]
+    form: process
+    behind: none
+    pin: 6.1.3
+    licence: Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND MPL-2.0 AND Zlib AND GPL-2.0-only AND GPL-2.0-or-later
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Run as the image of fedora-cloud-base ships it, inside the machine of the CI job systemd-units, and by an operator who installs it; never linked, shipped, mirrored or baked into an image of the project, since crun and passt are GPL-2.0 (08 §5.3)", row: L5}
+    evidence:
+      - {source: "The RPM headers and /usr/share/licenses/ of podman 6.1.3-1.fc45 (LICENSE, modules.txt), netavark 2.1.0-1.fc45 and aardvark-dns 2.1.0-1.fc45 (LICENSE, LICENSE.dependencies, cargo-vendor.txt), crun 1.29.1-1.fc45 (COPYING), conmon 2.2.1-2.fc45 (LICENSE) and passt 0^20260728.gf8df3f1-2.fc45 (GPL-2.0-or-later.txt, BSD-3-Clause.txt), in the image of fedora-cloud-base (licence record 11.3)", read: "2026-12-07", version: 6.1.3}
+    mark: needs-approval
+    contains:
+      - {package: netavark, version: 2.1.0-1.fc45, licence: Apache-2.0 AND BSD-3-Clause AND MIT}
+      - {package: aardvark-dns, version: 2.1.0-1.fc45, licence: Apache-2.0 AND MIT AND Zlib}
+      - {package: crun, version: 1.29.1-1.fc45, licence: GPL-2.0-only}
+      - {package: conmon, version: 2.2.1-2.fc45, licence: Apache-2.0}
+      - {package: passt (pasta), version: 0^20260728.gf8df3f1-2.fc45, licence: GPL-2.0-or-later AND BSD-3-Clause}
+    default: false
+
+  # The machine of the CI job systemd-units (ADR-063 decision 50; G3-D9 and G3-D34): the
+  # Fedora Cloud Base 45 image, whose init is systemd 262-3 and whose SELinux is
+  # enforcing, by its file and SHA-256, with the two packages of polkit of the release
+  # of Fedora 45, which the image lacks, so that the rule of the job's policy has the
+  # service that reads it (G3-D30). make systemd-units fetches them by checksum and runs
+  # each machine on an overlay that it deletes. The licence is the expression over the
+  # RPM database of the image, which licence record 11.3 lists as read.
+  - id: fedora-cloud-base
+    names: [fedora]
+    form: process
+    behind: none
+    images:
+      - {ref: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0", key: the machine of the CI job systemd-units}
+    pin: 45-1.4
+    licence: LicenseRef-Fedora-Cloud-Base-45-RPM-database
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched by checksum in CI alone and run as a throwaway machine on an overlay; never shipped, mirrored or baked into an image of the project, since its packages hold GPL, LGPL and other copyleft texts (L5; 08 §5.3)", row: L5}
+    evidence:
+      - {source: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 of the release tree of Fedora 45, SHA-256 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0, equal to the checksum file of the release signed by the Fedora 45 key 4F50A6114CD5C6976A7F1179655A4B02F577861E (ADR-047, the run of decision 59); rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}' of the booted image, 448 packages (licence record 11.3)", read: "2026-12-07", version: 45-1.4}
+      - {source: "polkit-127-5.fc45.x86_64.rpm, SHA-256 c4a3f94ce1f1af0dcd1ebefe53e80e8ea70d007c5441a04dbfd3b589051bd6a1, and polkit-libs-127-5.fc45.x86_64.rpm, SHA-256 79523b708e6a0bcec060f2b946e5554cf798315b72d6f3d78d1523d345d7198d, of the release tree of Fedora 45, and their RPM headers", read: "2026-12-07", version: 127-5.fc45}
+    mark: needs-approval
+    contains:
+      - {package: polkit and polkit-libs, version: 127-5.fc45, licence: LGPL-2.0-or-later}
+    default: false
+
+  # The emulator of the CI job systemd-units (G3-D9 and G3-D34): the package
+  # qemu-system-x86 of Ubuntu 24.04 at the revision of its release pocket, with
+  # qemu-system-common, qemu-system-data and qemu-utils at the same revision, which the
+  # job installs with apt-get, checked through the signed archive. It boots the machine
+  # with KVM where the runner has it and with emulation otherwise.
+  - id: qemu
+    names: [qemu]
+    form: process
+    behind: none
+    pin: 1:8.2.2+ds-0ubuntu1
+    licence: GPL-2.0-only AND LGPL-2.0-or-later AND BSD-1-Clause AND MIT AND CC-BY-3.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Installed by apt-get from the signed archive of Ubuntu 24.04 at the pinned revision in the CI job systemd-units alone, run unmodified, never shipped, mirrored or baked into an image of the project (08 §5.3)", row: L5}
+    evidence:
+      - {source: "qemu-system-x86_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 9c54530778c8def3ed8dedc056b58045564a9af7dce258de49ea434cdf043603, and qemu-system-common_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 5621403c1d41428f832aa33cc0e030615aa7f6aa3086c4f6e90882caf90cc9d9, as the Packages index of the noble pocket lists them; /usr/share/doc/qemu-system-common/copyright, to which the documentation of qemu-system-x86 links, SHA-256 38ed9e4ca12a9c52ff69079d7098672b2c9eb5a1f728cae402b57b268ec49767 (licence record 11.3)", read: "2026-12-07", version: 1:8.2.2+ds-0ubuntu1}
+    mark: needs-approval
+    default: false
+
   - id: actions-checkout
     names: [checkout]
     form: process
