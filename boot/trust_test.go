@@ -65,7 +65,7 @@ func TestReadAttestation(t *testing.T) {
 		{"subject version", []string{"@0.1.0", "@v0.1.0"}, "subject"},
 		{"no sha256", []string{`"sha256": "` + hexA + `", `, ""}, "subject"},
 		{"short digest", []string{hexA, "aa"}, "subject"},
-		{"definition name", []string{`"clock"`, `"Clock"`}, "definitions Clock"},
+		{"definition name", []string{`"clock"`, `"Clock"`}, "definitions names a definition that is not kebab-case"},
 		{"definition version", []string{`"0.2"`, `"0.2.0"`}, "definitions clock"},
 		{"negative suite", []string{`"suite": 0`, `"suite": -1`}, "definitions toy"},
 		{"halves without suite", []string{`{"version": "0.2"}`, `{"version": "0.2", "halves": []}`}, "definitions clock"},

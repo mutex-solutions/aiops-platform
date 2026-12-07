@@ -97,11 +97,14 @@ func ReadAttestation(file string, data []byte) (Attestation, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return fail("not a statement: %v", err)
 	}
+	// A reason names no value of the statement that the reader did not hold to its grammar,
+	// so it holds no text that the artifact supplied (ADR-061 decision 52, its note of
+	// 2026-12-07).
 	switch {
 	case st.Type != statementType:
-		return fail("_type %q is not %s", st.Type, statementType)
+		return fail("_type is not %s", statementType)
 	case st.PredicateType != AttestationType:
-		return fail("predicateType %q is not %s", st.PredicateType, AttestationType)
+		return fail("predicateType is not %s", AttestationType)
 	case len(st.Subject) != 1:
 		return fail("a statement names one subject, not %d", len(st.Subject))
 	case st.Predicate.Definitions == nil:
@@ -111,11 +114,14 @@ func ReadAttestation(file string, data []byte) (Attestation, error) {
 	id, version, _ := strings.Cut(sub.Name, "@")
 	digest := "sha256:" + sub.Digest["sha256"]
 	if !okManifestID(id) || !okSemver(version) || !okDigest(digest) {
-		return fail("the subject %q with digest %v is not <plugin id>@<version> with a sha256 digest", sub.Name, sub.Digest)
+		return fail("the subject is not <plugin id>@<version> with a sha256 digest")
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Definitions)) {
 		d := p.Definitions[name]
-		if !okKebab(name) || !okMajorMinor(d.Version) || d.Suite != nil && *d.Suite < 0 || d.Suite == nil && d.Halves != nil ||
+		if !okKebab(name) {
+			return fail("definitions names a definition that is not kebab-case")
+		}
+		if !okMajorMinor(d.Version) || d.Suite != nil && *d.Suite < 0 || d.Suite == nil && d.Halves != nil ||
 			!okList(d.Halves, oneOf("obligations", "guard")) {
 			return fail("definitions %s is not {version, suite, halves}, with halves of obligations and guard only beside suite", name)
 		}

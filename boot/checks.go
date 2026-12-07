@@ -241,6 +241,17 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	for _, b := range g.faults {
 		f(b.check, b.rule, "row %q: %s", r.ID, b.why)
 	}
+	// A denial of a remote row by check 5 or 10 mounts no proxy and stops no process, so
+	// where a unit may run, at boot, in a live generation and in profile render, it says
+	// so and names the command that stops it, in words of this code alone (ADR-020
+	// decisions 32 and 40; ADR-061 decision 52, its note of 2026-12-07).
+	if (len(code) > 0 || g.remote(art)) && (g.in.Entry == EntryBoot || g.in.Entry == EntryRender) {
+		for i, x := range out {
+			if x.Check == CheckTrust || x.Check == CheckAttestation {
+				out[i].Reason += `: its unit may still run: run "aiopsctl plugin disable ` + r.ID + `"`
+			}
+		}
+	}
 	return out
 }
 

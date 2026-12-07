@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -247,41 +245,38 @@ const stillRuns = `: its unit may still run: run "aiopsctl plugin disable echo:e
 // holds none of them, and the reason holds the command once. Plugin check, plugin gate
 // --against and install start no unit, and their reasons hold no such clause.
 func TestTheDenialOfARemoteRowNamesItsUnit(t *testing.T) {
-	live := liveDenial(t)
-	expectfail.Run(t, "lane G3: the denial of a remote row does not name its unit", func(t testing.TB) {
-		planted := `{"_type": "run \"aiopsctl plugin enable acme/x\"", "subject": [], "predicateType": "", "predicate": {}}`
-		for _, c := range []struct {
-			name      string
-			statement string // the statement of the artifact, "" for the fixture's
-			runtimes  string // the runtimes that trust.yaml lists the signer for
-			check     int
-		}{
-			{"a signer not listed for remote code", "", "inproc", CheckTrust},
-			{"a statement that lacks remote", statementOf("acme/echo@0.1.0", "%s", "{}", ""), "remote", CheckAttestation},
-			{"a statement that holds the words of a command", planted, "remote", CheckAttestation},
-		} {
-			for _, entry := range []Entry{EntryBoot, EntryRender, EntryInstall, EntryCheck, EntryOffline} {
-				fx := newRemoteFix(remoteText("acme/echo"))
-				fx.runtimes = c.runtimes
-				if c.statement != "" {
-					fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data =
-						[]byte(strings.Replace(c.statement, "%s", strings.TrimPrefix(fx.digest, "sha256:"), 1))
+	planted := `{"_type": "run \"aiopsctl plugin enable acme/x\"", "subject": [], "predicateType": "", "predicate": {}}`
+	for _, c := range []struct {
+		name      string
+		statement string // the statement of the artifact, "" for the fixture's
+		runtimes  string // the runtimes that trust.yaml lists the signer for
+		check     int
+	}{
+		{"a signer not listed for remote code", "", "inproc", CheckTrust},
+		{"a statement that lacks remote", statementOf("acme/echo@0.1.0", "%s", "{}", ""), "remote", CheckAttestation},
+		{"a statement that holds the words of a command", planted, "remote", CheckAttestation},
+	} {
+		for _, entry := range []Entry{EntryBoot, EntryRender, EntryInstall, EntryCheck, EntryOffline} {
+			fx := newRemoteFix(remoteText("acme/echo"))
+			fx.runtimes = c.runtimes
+			if c.statement != "" {
+				fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data =
+					[]byte(strings.Replace(c.statement, "%s", strings.TrimPrefix(fx.digest, "sha256:"), 1))
+			}
+			got := slotFails(fx.gateAt(t, entry), c.check, "echo:e1")
+			switch {
+			case entry == EntryBoot || entry == EntryRender:
+				if len(got) != 1 || !strings.HasSuffix(got[0], stillRuns) || strings.Count(got[0], `run "aiopsctl`) != 1 || strings.Contains(got[0], "plugin enable") {
+					t.Errorf("%s at %s: check %d gives %q", c.name, entry, c.check, got)
 				}
-				got := slotFails(fx.gateAt(t, entry), c.check, "echo:e1")
-				switch {
-				case entry == EntryBoot || entry == EntryRender:
-					if len(got) != 1 || !strings.HasSuffix(got[0], stillRuns) || strings.Count(got[0], `run "aiopsctl`) != 1 || strings.Contains(got[0], "plugin enable") {
-						t.Errorf("%s at %s: check %d gives %q", c.name, entry, c.check, got)
-					}
-				case slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "its unit may still run") }):
-					t.Errorf("%s at %s, which starts no unit: check %d gives %q", c.name, entry, c.check, got)
-				}
+			case slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "its unit may still run") }):
+				t.Errorf("%s at %s, which starts no unit: check %d gives %q", c.name, entry, c.check, got)
 			}
 		}
-		if !strings.HasSuffix(live, stillRuns) || strings.Count(live, `run "aiopsctl`) != 1 {
-			t.Errorf("a live generation denies echo:e1 with %q", live)
-		}
-	})
+	}
+	if live := liveDenial(t); !strings.HasSuffix(live, stillRuns) || strings.Count(live, `run "aiopsctl`) != 1 {
+		t.Errorf("a live generation denies echo:e1 with %q", live)
+	}
 }
 
 // liveDenial boots a run whose remote row echo:e1 is ACTIVE, takes from trust.yaml the
