@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -148,6 +149,32 @@ type box struct {
 // Build answers what the Setup says the builder built.
 func (b box) Build(ctx context.Context, _ launch.BuildRequest) (launch.Built, error) {
 	return b.s.Built, ctx.Err()
+}
+
+// Image answers as the launch fake's Tools answer, and where they build it writes the
+// image of the plugin directory into the layout asked, as the build of the container
+// runtime exports it: one image manifest with a config and one layer (ADR-047 decision
+// 24).
+func (b box) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
+	if _, err := b.Tools.Image(ctx, q); err != nil {
+		return launch.ImageLayout{}, err
+	}
+	blobs := filepath.Join(q.Out, "blobs", "sha256")
+	put := func(mediaType string, b []byte) string {
+		d := ocitest.Digest(b)
+		_ = os.WriteFile(filepath.Join(blobs, strings.TrimPrefix(d, "sha256:")), b, 0o644)
+		return fmt.Sprintf(`{"mediaType":%q,"digest":%q,"size":%d}`, mediaType, d, len(b))
+	}
+	if err := os.MkdirAll(blobs, 0o755); err != nil {
+		return launch.ImageLayout{}, err
+	}
+	m := fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":%q,"config":%s,"layers":[%s]}`, ocitest.ManifestType,
+		put("application/vnd.oci.image.config.v1+json", []byte(`{"architecture":"amd64","os":"linux"}`)),
+		put("application/vnd.oci.image.layer.v1.tar+gzip", []byte("the layer of "+q.Dir)))
+	index := fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":%q,"manifests":[%s]}`, ocitest.IndexType, put(ocitest.ManifestType, m))
+	err := errors.Join(os.WriteFile(filepath.Join(q.Out, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o644),
+		os.WriteFile(filepath.Join(q.Out, "index.json"), index, 0o644))
+	return launch.ImageLayout{Layout: q.Out, Digest: ocitest.Digest(m), Platform: "linux/amd64"}, errors.Join(err, ctx.Err())
 }
 
 func (box) Module(ctx context.Context, q launch.ModuleRequest) (launch.Module, error) {
