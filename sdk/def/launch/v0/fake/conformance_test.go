@@ -11,21 +11,14 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
-
-// marked are the cases of the suite that fail on the fake, by name (ADR-063 decision 29).
-var marked = expectfail.Set{
-	"launch.O14 the parts that reach a container runtime answer ErrNotCarried where the launcher carries none": "D3's next commit: the parts of launch 0.5 are stand-ins that answer not built",
-}
 
 // The fake passes the suite that the launcher passes. Its catalog holds the
 // consumer, the eight launch keys and sidecars, Compose returns one composition, and
 // the recheck notifies sidecars on the root, as boot's does.
 func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
-		marked.Case(t)
 		l, p := fake.New()
 		l.ProfileName, l.RoleName, l.Argv, l.Flags, l.Environment = s.Profile, s.Role, s.Args, s.Flags, s.Env
 		l.In, l.Out, l.ErrOut, l.WorkDir = s.Stdin, s.Stdout, s.Stderr, s.Dir

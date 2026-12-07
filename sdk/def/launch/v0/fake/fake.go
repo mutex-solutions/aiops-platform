@@ -8,6 +8,7 @@
 package fake
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -302,36 +303,117 @@ func (notCarried) Release(context.Context, string) (launch.Release, error) {
 }
 
 // Tools stands for the parts of the toolbox that reach a container runtime, for a test
-// that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47).
+// that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47). Unit, Image
+// and Boot answer from the fields, which a test sets before the first call, and record
+// each call in order; every other part answers ErrNotCarried. Unit keeps the container of
+// each plugin id: start runs it and attaches Kernel to its network, and stop removes it.
 type Tools struct {
 	launch.NoTools
-	NoRuntime        bool
-	Kernel           string
-	FromNone         bool
+	// NoRuntime makes each part answer an error that matches launch.ErrNoRuntime.
+	NoRuntime bool
+	// Kernel is the kernel container of the home, "" for none, and FromNone says that it
+	// is in the no-network mode until its first attach.
+	Kernel   string
+	FromNone bool
+	// Running are the plugin ids whose container runs before the first call, Systemd
+	// those whose target is systemd, and Images the image reference by digest that the
+	// container of an id runs.
 	Running, Systemd []string
 	Images           map[string]string
-	Refusals         map[string]launch.UnitRefusal
-	Fails            map[string]error
-	Layout           launch.ImageLayout
-	Rows             []launch.RowWait
+	// Refusals are what start of a plugin id refuses, and Fails what an action of Unit
+	// fails with, by "<action> <id>".
+	Refusals map[string]launch.UnitRefusal
+	Fails    map[string]error
+	// Layout is what Image answers, and Rows the rows that Boot reads.
+	Layout launch.ImageLayout
+	Rows   []launch.RowWait
+
+	mu                sync.Mutex
+	calls             []string
+	running, attached map[string]bool // by plugin id, from Running on the first call
+	left              bool            // an attach took the kernel container out of the no-network mode
 }
 
-var errNotBuilt = errors.New("launch fake: not built")
-
-func (*Tools) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
-	return launch.UnitReport{}, errNotBuilt
+// call records the call and answers ErrNoRuntime where the host has none. t.mu is held.
+func (t *Tools) call(c string) error {
+	t.calls = append(t.calls, c)
+	if t.running == nil {
+		t.running, t.attached = map[string]bool{}, map[string]bool{}
+		for _, id := range t.Running {
+			t.running[id] = true
+		}
+	}
+	if t.NoRuntime {
+		return fmt.Errorf("%w: the fake holds none", launch.ErrNoRuntime)
+	}
+	return nil
 }
 
-func (*Tools) Image(context.Context, launch.ImageRequest) (launch.ImageLayout, error) {
-	return launch.ImageLayout{}, errNotBuilt
+func (t *Tools) Unit(_ context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := cmp.Or(t.call("Unit "+q.Action+" "+q.ID), t.Fails[q.Action+" "+q.ID]); err != nil {
+		return launch.UnitReport{}, err
+	}
+	var started *launch.UnitStarted
+	switch q.Action {
+	case "start":
+		if r, ok := t.Refusals[q.ID]; ok {
+			return launch.UnitReport{}, &r
+		}
+		started = &launch.UnitStarted{Instance: "running", Kernel: "none"}
+		if !t.running[q.ID] {
+			started.Instance, t.running[q.ID] = "started", true
+		}
+		switch {
+		case t.Kernel == "":
+		case t.attached[q.ID]:
+			started.Kernel = "already-attached"
+		default:
+			started.Kernel, started.FromNone, t.attached[q.ID], t.left = "attached", t.FromNone && !t.left, true, true
+		}
+	case "stop":
+		delete(t.running, q.ID)
+		delete(t.attached, q.ID)
+	case "state", "pull":
+	default:
+		return launch.UnitReport{}, fmt.Errorf("launch fake: Unit has no action %q", q.Action)
+	}
+	r := launch.UnitReport{Target: "compose", Attached: t.attached[q.ID], Started: started}
+	if slices.Contains(t.Systemd, q.ID) {
+		r.Target = "systemd"
+	}
+	if t.Kernel != "" {
+		r.Kernels = []string{t.Kernel}
+	}
+	if t.running[q.ID] {
+		r.Container = &launch.UnitContainer{Name: q.ID, Running: true, Image: t.Images[q.ID], HostUID: -1}
+	}
+	return r, nil
 }
 
-func (*Tools) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {
-	return launch.BootState{}, errNotBuilt
+func (t *Tools) Image(_ context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Layout, t.call("Image " + q.Dir)
 }
 
-// Calls stands for the calls that the parts recorded.
-func (*Tools) Calls() []string { return nil }
+func (t *Tools) Boot(_ context.Context, q launch.BootRequest) (launch.BootState, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.call("Boot " + q.Action); err != nil {
+		return launch.BootState{}, err
+	}
+	return launch.BootState{Container: t.Kernel, Rows: slices.Clone(t.Rows)}, nil
+}
+
+// Calls returns the calls of Unit, Image and Boot, oldest first: "Unit <action> <id>",
+// "Image <dir>" and "Boot <action>".
+func (t *Tools) Calls() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.calls)
+}
 
 // Required is RequiredOf(Current).
 func (f *Launcher) Required() launch.RequiredSet { return f.requiredOf(f.Committed()) }

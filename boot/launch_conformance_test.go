@@ -11,14 +11,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
-
-// launchMarked are the cases of the launch suite that fail on boot, by name (ADR-063
-// decision 29).
-var launchMarked = expectfail.Set{
-	"launch.O14 the parts that reach a container runtime answer ErrNotCarried where the launcher carries none": "D3's next commit: the parts of launch 0.5 are stand-ins that answer not built",
-}
 
 // The launcher, the provider of the launch keys, passes the launch definition's suite,
 // as its fake does (T2, 07-c4-plugin-sdk.md §8.2). Each case boots the toy distribution
@@ -28,7 +21,6 @@ var launchMarked = expectfail.Set{
 func TestLaunchConformance(t *testing.T) {
 	envOfSwitch := map[string]string{launch.AgentsPaused: EnvAgentsPaused, launch.TelemetryDisabled: EnvTelemetryDisabled}
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
-		launchMarked.Case(t)
 		f := newFixture(t, happyBundle, ModuleEntry{ID: s.Consumer.ID, Module: "example.test/conformance", Version: "v0.1.0", Plugin: s.Consumer})
 		f.dist.Consumers = []Binding{
 			{Key: launch.ProfileContextKey.Name(), Plugins: []string{LoaderID, s.Consumer.ID}},

@@ -112,17 +112,15 @@ func (NoTools) Scenario(context.Context, ScenarioRequest) (ScenarioReport, error
 	return ScenarioReport{}, ErrNotCarried
 }
 func (NoTools) Module(context.Context, ModuleRequest) (Module, error) { return Module{}, ErrNotCarried }
-
-// errNotBuilt stands for the answers of the parts of 0.5 until they are built.
-var errNotBuilt = errors.New("launch: not built")
-
 func (NoTools) Unit(context.Context, UnitRequest) (UnitReport, error) {
-	return UnitReport{}, errNotBuilt
+	return UnitReport{}, ErrNotCarried
 }
 func (NoTools) Image(context.Context, ImageRequest) (ImageLayout, error) {
-	return ImageLayout{}, errNotBuilt
+	return ImageLayout{}, ErrNotCarried
 }
-func (NoTools) Boot(context.Context, BootRequest) (BootState, error) { return BootState{}, errNotBuilt }
+func (NoTools) Boot(context.Context, BootRequest) (BootState, error) {
+	return BootState{}, ErrNotCarried
+}
 
 // Diagnostic is one finding. Check is a gate check, a step of plugin check or an
 // obligation id; File and Line are where, when known.
