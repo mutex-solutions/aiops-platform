@@ -72,6 +72,13 @@ func (echoing) ServeCallback(_ context.Context, method string, payload, _ []byte
 	return payload, nil
 }
 
+// cbKey is a key of a definition marked callback whose value has no wire form, and
+// cbHeard a hook that it owns, made in the test.
+var (
+	cbKey   = kernel.NewKey[any]("cb", 0)
+	cbHeard = kernel.NewEvent[string]("cb/heard", kernel.OwnedBy(cbKey))
+)
+
 func listener(p *peer, definition, hook, stage string, effect uint64) *remotev0.Status {
 	return p.result(&remotev0.PluginFrame{Message: &remotev0.PluginFrame_Register{Register: &remotev0.Register{Activation: p.open.Activation, EffectId: effect,
 		Definition: definition, Kind: &remotev0.Register_Listener_{Listener: &remotev0.Register_Listener{Hook: hook, Stage: stage}}}}})
@@ -166,8 +173,8 @@ func TestSession(t *testing.T) {
 		// A Register, a listener Register or a Callback that the gate denies is refused with
 		// the check that it names, check 9 with PERMISSION_DENIED and check 3 with
 		// FAILED_PRECONDITION (ADR-041 decision 10); a callback and a listener that it admits
-		// are answered unknown, since no value has a wire form yet (answer G2-Q7); the
-		// session stays.
+		// of a definition that the proxy serves no Callback of are answered unknown (answer
+		// G2-Q7); the session stays.
 		{"the gate refuses a registration or a callback with its check", func(t testing.TB) {
 			w := newWorld(t)
 			w.gate.register = func(def string) error {
@@ -212,6 +219,27 @@ func TestSession(t *testing.T) {
 			w.want(f, kernel.Active)
 			if g := next(t, got); !slices.Equal(g, []string{"12/unknown", "0/"}) || w.state(f) != kernel.Active {
 				t.Errorf("the Results %v and the proxy %s, want 12/unknown, then 0/, and ACTIVE", g, w.state(f))
+			}
+		}},
+		// A Callback, and a listener Register on a hook of its definition, that the gate
+		// admits while the value that the proxy injects for that definition has no wire form
+		// are answered unknown, and the session stays (answer G2-Q7).
+		{"a callback and a listener of a value with no wire form are answered unknown", func(t testing.TB) {
+			w := newWorld(t)
+			kerneltest.Mount(w.root, kernel.Define(kernel.Plugin{ID: "test/cb", Provides: []kernel.AnyKey{cbKey},
+				Apply: func(c *kernel.Context, _ any) error { return cbKey.Provide(c, struct{}{}) }}))
+			w.callbacks = []proxy.Callback{{Definition: "cb", Need: kernel.Need(cbKey), Hooks: []kernel.HookUse{cbHeard.Use(kernel.DefaultStage)},
+				Of: func(*kernel.Context) any { return struct{}{} }}}
+			got := make(chan []string, 1)
+			w.serve(&instance{play: func(_ int, p *peer) error {
+				p.activate(nil)
+				got <- []string{reason(callback(p, "cb@0.1", "Echo")), reason(listener(p, "cb@0.1", "cb/heard", kernel.DefaultStage, 1))}
+				return p.hold()
+			}}, &w.instance, "a1")
+			f := w.mount(nil)
+			w.want(f, kernel.Active)
+			if g := next(t, got); !slices.Equal(g, []string{"12/unknown", "12/unknown"}) || w.state(f) != kernel.Active {
+				t.Errorf("the Results %v and the proxy %s, want 12/unknown twice and ACTIVE", g, w.state(f))
 			}
 		}},
 		// A Register of another minor of a served major, which the gate admits as it reads

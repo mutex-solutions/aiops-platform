@@ -37,9 +37,11 @@ func (w *world) never(f *kernel.Fiber, bad ...kernel.State) bool {
 // lost session that comes back inside the reconnect budget, one that does not and its
 // report, a dial at load that gets no answer, a denial and its retry, flapping, a missing
 // Pong, a reconnect with no Activated, a reconnect that gets no session, an unload while
-// an UpdateConfig waits, a revoked pin, ErrNotReady on a reconnect and the config of the
-// next activation (ADR-041 decisions 9, 16, 17, 18, 26 and 59; ADR-063 decisions 63 and
-// 66; answers G2-Q1 and G2-QE).
+// an UpdateConfig waits, a revoked pin, ErrNotReady on a reconnect, the config of the
+// next activation, the codes of a handshake that is dialled again, a loss before
+// Activated late in the wait or the budget, and one report of an attempt (ADR-041
+// decisions 9, 16, 17, 18, 26 and 59; ADR-063 decisions 63 and 66; answers G2-Q1 and
+// G2-QE).
 func TestLoss(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -741,6 +743,102 @@ func TestLoss(t *testing.T) {
 						t.Errorf("a %s refused with %s: the reason %q and the reports %v, want %q and none", at, code, said, w.side.Reports(), want)
 					}
 				}
+			}
+		}},
+		// A Hello or a session that the instance refuses with UNAVAILABLE, DEADLINE_EXCEEDED
+		// or CANCELLED and no reason, as an instance that restarts during the Hello gives,
+		// is no refusal: the proxy dials again, and the row is ACTIVE with no report (the
+		// twelfth addition under ADR-041 decision 35, its note at decision 10).
+		{"a handshake refused with a code of an instance that is not there is dialled again", func(t testing.TB) {
+			for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded, codes.Canceled} {
+				for _, at := range []string{"Hello", "session"} {
+					w := newWorld(t)
+					refuse := func(n int) error {
+						if n == 1 {
+							return status.Error(code, "refused by the instance")
+						}
+						return nil
+					}
+					in := &instance{hello: func(_ context.Context, n int) error { return refuse(n) }}
+					if at == "session" {
+						var sessions atomic.Int32
+						in = &instance{refuse: func() error { return refuse(int(sessions.Add(1))) }}
+					}
+					w.serve(in, &w.instance, "a1")
+					f := w.mount(nil)
+					w.want(f, kernel.Active)
+					if in.hellos.Load() != 2 || len(w.side.Reports()) != 0 || !w.never(f, kernel.Failed, kernel.Pending) {
+						t.Errorf("a %s refused once with %s: %d Hello calls, the reports %v and the states %v; want 2, none and never FAILED or PENDING",
+							at, code, in.hellos.Load(), w.side.Reports(), w.states(f))
+					}
+				}
+			}
+		}},
+		// A session lost before Activated was ACTIVE on the wire, so the dial after it has a
+		// handshake wait of its own at load, and a reconnect budget of its own on a
+		// reconnect: a loss late in the wait, or in the budget, and then a Hello slower than
+		// what was left of it, still bring the row ACTIVE, with no report (ADR-041 decisions
+		// 9 and 18).
+		{"a loss before Activated starts the wait or the budget again", func(t testing.TB) {
+			for _, reconnect := range []bool{false, true} {
+				w := newWorld(t)
+				w.timings.Handshake, w.timings.Budget = 2*time.Second, 4*time.Second
+				// The instance closes the session that it does not activate this long after its
+				// Activate, and then takes slow over the next Hello.
+				late, slow, sessions := 1500*time.Millisecond, time.Second, int32(2)
+				if reconnect {
+					late, slow, sessions = 2800*time.Millisecond, 1500*time.Millisecond, 3
+				}
+				in := w.serve(&instance{
+					hello: func(ctx context.Context, n int) error {
+						if n == int(sessions) {
+							select {
+							case <-time.After(slow):
+							case <-ctx.Done():
+							}
+						}
+						return nil
+					},
+					play: func(n int, p *peer) error {
+						switch {
+						case reconnect && n == 1:
+							p.activate(nil)
+							return nil
+						case n == int(sessions)-1:
+							p.activate(nil, func() bool { time.Sleep(late); return false })
+							return nil
+						}
+						p.activate(nil)
+						return p.hold()
+					}}, &w.instance, "a1")
+				f := w.mount(nil)
+				for end := time.Now().Add(15 * time.Second); in.opened.Load() < sessions && len(w.side.Reports()) == 0 && time.Now().Before(end); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if in.opened.Load() != sessions || len(w.side.Reports()) != 0 {
+					t.Fatalf("on a reconnect %v: %d sessions and the reports %v, want %d and none", reconnect, in.opened.Load(), w.side.Reports(), sessions)
+				}
+				w.want(f, kernel.Active)
+				if !w.never(f, kernel.Failed, kernel.Pending) || strings.Contains(w.logs.String(), "did not answer") {
+					t.Errorf("on a reconnect %v: the states %v, want never FAILED or PENDING and no instance that did not answer:\n%s", reconnect, w.states(f), w.logs)
+				}
+			}
+		}},
+		// After a report the proxy reports a line only where its attempt is not the one that
+		// it reported last, so a provider that goes on admitting the proxy after the report
+		// of a line hears of that attempt once (ADR-041 decision 18, its note of 2026-12-07).
+		{"a line is reported once for its attempt", func(t testing.TB) {
+			var back atomic.Bool
+			l := &lines{admit: true, ready: func(int) bool { return back.Load() }, line: sidecars.Endpoint{Address: "127.0.0.1:7", Attempt: "a1"}}
+			w := build(t, l, nil)
+			w.mount(nil)
+			until(t, "the end of the wait at load with no line", func() bool { return strings.Contains(w.logs.String(), "the proxy made no dial") })
+			back.Store(true)
+			until(t, "a report of the line that came back", func() bool { _, reports := l.count(); return reports > 0 })
+			lookups, _ := l.count()
+			until(t, "ten lookups after the report", func() bool { n, _ := l.count(); return n >= lookups+10 })
+			if _, reports := l.count(); reports != 1 {
+				t.Errorf("%d reports of the attempt a1 in ten lookups after the first, want one", reports)
 			}
 		}},
 	} {
