@@ -90,20 +90,14 @@ type Config struct {
 	Runtime Runtime
 }
 
-// Remote is a remote artifact that every home holds, as install of remote code leaves it:
-// installed into each profile of Profiles, its row enabled in each of Enabled, with its
-// unit, its line of the endpoint table and its pin, but what a No field removes; with
-// Tampered its unit file differs from what install renders.
+// Remote and Runtime have the fields of the Remote and the Runtime of the suite,
+// sdk/def/operations/v0/conformance, which say what each means.
 type Remote struct {
 	Profiles, Enabled         []string
 	NoUnit, NoEndpoint, NoPin bool
 	Tampered                  bool
 }
 
-// Runtime is what the container runtime answers: None, that the host has none; Kernel,
-// the kernel container of the home, "" for none; Running, the plugin ids whose unit
-// runs; Systemd, those whose target is systemd; and that a stop, or the start of a
-// restart, fails.
 type Runtime struct {
 	None                    bool
 	Kernel                  string
@@ -121,6 +115,7 @@ type Fake struct {
 	artifacts map[string]*artifact // the artifacts it packed, by layout and by spec
 	news      map[string]bool      // the directories plugin new wrote
 	calls     []string
+	run       runtime // the container runtime of 0.5
 }
 
 type home struct {
@@ -138,6 +133,8 @@ type state struct {
 	image    string
 	layers   map[string]layer  // by profile
 	kept     map[string]string // bundles/<id>/: the digest of the kept artifact, by id
+	remote   map[string]remoteID
+	kernel   string // the fingerprint of the kernel's pair, "" for none
 }
 
 type key struct {
@@ -161,6 +158,7 @@ func NewWith(cfg Config) (*Fake, kernel.Plugin) {
 	}
 	f := &Fake{cfg: cfg, homes: map[string]*home{}, keys: map[string]key{}, images: map[string]signature{},
 		artifacts: map[string]*artifact{}, news: map[string]bool{}}
+	f.SetRuntime(cfg.Runtime)
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/operations-fake",
 		Provides: []kernel.AnyKey{operations.Key},
@@ -170,22 +168,6 @@ func NewWith(cfg Config) (*Fake, kernel.Plugin) {
 
 // Inventory lists nothing: the definition takes no registration (ADR-060 decision 12).
 func (f *Fake) Inventory() []string { return nil }
-
-// SetRuntime stands for what the container runtime answers from then on.
-func (f *Fake) SetRuntime(Runtime) {}
-
-// Units stands for the actions of the container runtime so far.
-func (f *Fake) Units() []string { return nil }
-
-var errNotBuilt = fmt.Errorf("operations fake: not built")
-
-func (s served) Start(context.Context, operations.StartRequest) (operations.Started, error) {
-	return do(s, "Start", func() (operations.Started, error) { return operations.Started{}, errNotBuilt })
-}
-
-func (s served) RenewKernel(context.Context, operations.RenewKernelRequest) (operations.Renewed, error) {
-	return do(s, "RenewKernel", func() (operations.Renewed, error) { return operations.Renewed{}, errNotBuilt })
-}
 
 // Calls returns the methods called, in order.
 func (f *Fake) Calls() []string {
@@ -256,6 +238,7 @@ func (f *Fake) home(dir string) *home {
 			h.state.signers = []operations.Signer{{KeyID: newID(), IDs: []string{"left/*"}}}
 			h.snapshot = &state{}
 		}
+		f.installed(&h.state)
 		f.homes[dir] = h
 	}
 	return h
@@ -287,6 +270,7 @@ func (f *Fake) write(ctx context.Context, dir string, change func(*state) error)
 	next := h.state
 	next.signers, next.dists, next.records = slices.Clone(next.signers), slices.Clone(next.dists), slices.Clone(next.records)
 	next.profiles, next.layers, next.kept = slices.Clone(next.profiles), maps.Clone(next.layers), maps.Clone(next.kept)
+	next.remote = maps.Clone(next.remote)
 	if next.layers == nil { // a home no write has kept: kept is nil too
 		next.layers, next.kept = map[string]layer{}, map[string]string{}
 	}
@@ -313,6 +297,13 @@ func (s served) Home(_ context.Context, r operations.HomeRequest) (operations.Ho
 		}
 		if l, ok := h.state.layers[r.Profile]; ok {
 			out.Bundles, out.Enabled, out.Locked = slices.Clone(l.bundles), maps.Clone(l.enabled), slices.Clone(l.locked)
+		}
+		out.Remote.Kernel = h.state.kernel
+		for id, x := range h.state.remote {
+			if out.Remote.IDs == nil {
+				out.Remote.IDs = map[string]operations.RemoteID{}
+			}
+			out.Remote.IDs[id] = operations.RemoteID{Unit: x.unit, Endpoint: x.endpoint, Pin: x.pin}
 		}
 		return out, nil
 	})

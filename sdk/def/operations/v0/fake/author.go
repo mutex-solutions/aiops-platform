@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -24,6 +25,8 @@ func (s served) New(_ context.Context, r operations.NewRequest) (operations.Writ
 			return operations.Written{}, usage("the plugin directory %q is not an absolute path", r.Dir)
 		case r.Lang != "go":
 			return operations.Written{}, refused("no template in %q: the Python template arrives at S2b", r.Lang)
+		case r.Runtime != "" && r.Runtime != "inproc" && r.Runtime != "remote":
+			return operations.Written{}, refused("%q is not a runtime: inproc or remote", r.Runtime)
 		case r.Registry != "echoers":
 			return operations.Written{}, refused("no template for the registry %q", r.Registry)
 		}
@@ -54,6 +57,8 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 		outcome := []string{operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass,
 			operations.StepPass, operations.StepNotApplicable, operations.StepPass, operations.StepNotApplicable}
 		var rep operations.CheckReport
+		// Step 7 of remote code gates the manifest with no runtime too (ADR-061 decision 53).
+		denied := s.f.remote() && len(c.Summary.Provides) > 0
 		for i, o := range outcome {
 			st := operations.Step{N: i + 1, Name: operations.Steps[i], Outcome: o}
 			switch {
@@ -62,12 +67,17 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 				for _, id := range c.Failed {
 					st.Diagnostics = append(st.Diagnostics, launch.Diagnostic{Check: id, Text: id + ": the obligation failed"})
 				}
-			case i > 4 && len(c.Failed) > 0:
+			case i > 4 && len(c.Failed) > 0, i > 6 && denied:
 				st.Outcome = operations.StepSkipped
+			case i == 6 && denied:
+				st.Outcome, st.Diagnostics = operations.StepFail, []launch.Diagnostic{{Check: "9", Text: "check 9 denies: remote code provides no key"}}
+			case i == 6 && s.f.remote() && s.f.runtime().None:
+				st.Outcome, rep.NotRun = operations.StepNotRun, []int{7}
+				st.Diagnostics = []launch.Diagnostic{{Check: "7", Text: "no container runtime: the fake holds none: the gate read the manifest; pack, sign and verify did not run"}}
 			}
 			rep.Steps = append(rep.Steps, st)
 		}
-		if !rep.Passed() {
+		if !rep.Passed() || len(rep.NotRun) > 0 {
 			return rep, nil
 		}
 		defs := map[string]operations.Attested{}
@@ -101,6 +111,15 @@ func (s served) Build(_ context.Context, r operations.BuildRequest) (launch.Buil
 // plugin smoke fails on them. It writes no home.
 func (s served) Smoke(_ context.Context, r operations.BuildRequest) (launch.Built, error) {
 	return do(s, "Smoke", func() (launch.Built, error) {
+		// Remote code runs from a registry only, which --repository names (ADR-061
+		// decision 71).
+		switch repo := r.Repository; {
+		case !s.f.remote():
+		case repo == "":
+			return launch.Built{}, usage("plugin smoke of remote code takes --repository <repository>: remote code runs from a registry only")
+		case strings.Contains(repo, "@") || strings.LastIndex(repo, ":") > strings.LastIndex(repo, "/"):
+			return launch.Built{}, usage("--repository %s holds a tag or a digest: it takes <registry>/<repository>", repo)
+		}
 		if err := operations.SmokeForm(r); err != nil {
 			return launch.Built{}, err
 		}
