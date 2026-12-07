@@ -40,7 +40,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pair is a key pair and its certificate, in the form of ADR-041 decision 20. The module
@@ -287,11 +286,6 @@ func TestDial(t *testing.T) {
 		p, hellos := counted()
 		addr, _ := serveTCP(t, p, cfg)
 		refusedAt(t, addr, hellos, pin, text, seen)
-	}
-	marks := expectfail.Set{
-		"a peer that refuses the kernel's certificate": "the kernel side logs no line for the refusals of row 4 that pinned and first report",
-		"a peer that asks for no certificate":          "the kernel side logs no line for the refusals of row 4 that pinned and first report",
-		"a peer that closes before its first bytes":    "the kernel side logs no line for the refusals of row 4 that pinned and first report",
 	}
 	for _, tc := range []struct {
 		name string
@@ -611,7 +605,7 @@ func TestDial(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) { marks.Run(t, tc.name, tc.run) })
+		t.Run(tc.name, func(t *testing.T) { tc.run(t) })
 	}
 }
 
