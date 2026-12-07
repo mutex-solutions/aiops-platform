@@ -2145,6 +2145,33 @@ such runs can be made; none was made for this text.
         (ADR-047 decisions 69 and 72), so no such line is printed there.
       Not chosen: the words fixed in the cases of `fixtures/commands/` alone, with no
       note, which leaves unmade the dated note that this decision makes due.
+    - Note of 2026-12-08, decided under the owner's delegation of 2026-12-05 (lane C3 of
+      the plan of group 3 of ADR-063 decision 30). The note of the second set of
+      2026-11-28 has the line of the wait printed "when the wait begins, through the
+      writer of progress lines", "after the line of the instance", and `Started` gain no
+      field for it. `Start` makes the wait, so it writes that line through the writer of
+      progress lines of its request when the wait begins, and the command prints the
+      lines of `Started`, the paths and the notes of the write phase, the instance and the
+      kernel container, once `Start` has returned. The command holds what `Start` writes
+      through that writer and prints it after the line of the instance and before the
+      line of the kernel container, so the lines keep the order of this decision; the line
+      of the wait then reaches the terminal once the wait has ended, not as it begins.
+      Not chosen: (b) the writer of the command's stderr passed to `Start` as it is, under
+      which the line comes as the wait begins and before the lines of the write phase and
+      of the instance, against the order; (c) every line of `plugin start` written by
+      `Start` through that writer, under which the order and the moment both hold, but the
+      lines of a write of the home leave the one printer of the command row
+      (`plugins/command-plugin/plugin.go`, `changed`) and the library prints the result
+      that it returns.
+      The step by which the operator makes the network of the kernel container on
+      Podman, which `plugin start` prints where it finds no kernel container of the home
+      (ADR-047 decision 69, its note of 2026-12-07), comes the same way: `Started` names
+      the target and not the container runtime, so `Start`, which reads the runtime
+      through `state` of `Unit`, writes the step as one line through that writer, and
+      the command prints it after the line of the instance and before the line of none.
+      Not chosen: (b) a field of `Started` that names the runtime or the network, which
+      changes `operations` 0.5 and its suite; (c) the command printing the step in every
+      line of none, with the hash of its home, which names a step of Podman on Docker.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
     the version that `main` holds when the change merges, with `compatibleFrom: "0.1"`
