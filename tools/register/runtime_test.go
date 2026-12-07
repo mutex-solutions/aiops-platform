@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // entryOf returns the entry id of the register of the repository, failing t without it.
@@ -83,30 +81,28 @@ func nowhere(t testing.TB, r register, ids ...string) {
 // definition that named the credential file of docker names that of the caller's
 // client.
 func TestContainerRuntimeEntries(t *testing.T) {
-	expectfail.Run(t, "lane X3 writes the entries container-runtime and docker-compose with the job remote-runtime that first runs them", func(t testing.TB) {
-		r := repositoryRegister(t)
-		holdsNames(t, r, map[string][]string{"container-runtime": {"docker"}, "docker-compose": {"docker-compose"}}, []string{"tool", "user-installs"})
-		if e := entryOf(t, r, "container-runtime"); !slices.ContainsFunc(e.Importers, func(i importer) bool {
-			return i.Dir == "sdk/testkit/ocitest" && !i.Tests && i.Decision != ""
-		}) {
-			t.Errorf("the entry container-runtime lists no importer sdk/testkit/ocitest with its decision: %+v", e.Importers)
+	r := repositoryRegister(t)
+	holdsNames(t, r, map[string][]string{"container-runtime": {"docker"}, "docker-compose": {"docker-compose"}}, []string{"tool", "user-installs"})
+	if e := entryOf(t, r, "container-runtime"); !slices.ContainsFunc(e.Importers, func(i importer) bool {
+		return i.Dir == "sdk/testkit/ocitest" && !i.Tests && i.Decision != ""
+	}) {
+		t.Errorf("the entry container-runtime lists no importer sdk/testkit/ocitest with its decision: %+v", e.Importers)
+	}
+	finds := func(key, text, want string) {
+		if bad := lint(r, []place{{key + ":1", key, text}}); !slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, want) }) {
+			t.Errorf("%s holding %q: U1 and U3 find %q, want %q", key, text, bad, want)
 		}
-		finds := func(key, text, want string) {
-			if bad := lint(r, []place{{key + ":1", key, text}}); !slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, want) }) {
-				t.Errorf("%s holding %q: U1 and U3 find %q, want %q", key, text, bad, want)
-			}
+	}
+	finds("sdk/def/operations/v0/operations.go", "// config.json under DOCKER_CONFIG", `U1: "docker" is a name of the register entry container-runtime`)
+	finds("sdk/def/launch/v0/fake/fake.go", "// docker compose up", `U3: "docker-compose" is a name of the register entry docker-compose`)
+	finds("boot/x.go", "// the Docker socket", `U1: "docker"`)
+	finds("loader/x.go", "// docker-compose", `U1: "docker-compose"`)
+	finds("ids", "acme/docker-tools", `U1: "docker"`)
+	for key, text := range map[string]string{"sdk/def/launch/v0/launch.go": "// Compose composes layers 0 to 4",
+		"sdk/testkit/ocitest/ocitest.go": `w.Header().Set("Docker-Content-Digest", d)`} {
+		if bad := lint(r, []place{{key, key, text}}); len(bad) > 0 {
+			t.Errorf("%s: %q", key, bad)
 		}
-		finds("sdk/def/operations/v0/operations.go", "// config.json under DOCKER_CONFIG", `U1: "docker" is a name of the register entry container-runtime`)
-		finds("sdk/def/launch/v0/fake/fake.go", "// docker compose up", `U3: "docker-compose" is a name of the register entry docker-compose`)
-		finds("boot/x.go", "// the Docker socket", `U1: "docker"`)
-		finds("loader/x.go", "// docker-compose", `U1: "docker-compose"`)
-		finds("ids", "acme/docker-tools", `U1: "docker"`)
-		for key, text := range map[string]string{"sdk/def/launch/v0/launch.go": "// Compose composes layers 0 to 4",
-			"sdk/testkit/ocitest/ocitest.go": `w.Header().Set("Docker-Content-Digest", d)`} {
-			if bad := lint(r, []place{{key, key, text}}); len(bad) > 0 {
-				t.Errorf("%s: %q", key, bad)
-			}
-		}
-		nowhere(t, r, "container-runtime", "docker-compose")
-	})
+	}
+	nowhere(t, r, "container-runtime", "docker-compose")
 }

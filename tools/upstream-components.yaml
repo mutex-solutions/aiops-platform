@@ -718,6 +718,67 @@ entries:
     mark: needs-approval
     default: false
 
+  # The container runtime (ADR-054 decisions 34, 48 and 52, the note of 2026-12-07 at
+  # decision 34; ADR-063 decisions 35 and 37; G3-D7 and G3-D34): the Docker static release
+  # 29.10.0, its engine, its client, containerd, runc, docker-init and docker-proxy, with
+  # buildx v0.39.1 as the build command of the client. make container-runtime fetches
+  # each by version and SHA-256 and starts the engine inside the job; on an author's or
+  # an operator's host it is the program that the toolbox runs, which the user installs.
+  # The programs that it holds are in contains, read on 2026-12-07 (licence record 11.2):
+  # every Go module that each binary links, by the build information of the binary, and
+  # the C libraries that runc and docker-init link statically. The one name is docker,
+  # which no definition, no file of boot/ and loader/ and no id may hold (decision 52).
+  - id: container-runtime
+    names: [docker]
+    form: process
+    behind: none
+    pin: 29.10.0
+    licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016 AND LGPL-2.1-only AND LGPL-2.1-or-later
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by version and by the SHA-256 that each release publishes, of docker-29.10.0.tgz and of buildx-v0.39.1.linux-amd64, into a directory of the job; run unmodified, never copied into the repository, never mirrored and baked into no image of the project, since runc and docker-init link LGPL code statically (08 §5.3; ADR-054 decision 34)", row: L5}
+    evidence:
+      - {source: "docker-29.10.0.tgz of download.docker.com/linux/static/stable/x86_64, SHA-256 7c1ebadc65c716cdc6d35fc78759ed0e4317debf43c21dd12f066f2006999def, equal to its published .sha256; the SHA-256 of its programs: docker 5f04c9b96fc08fcf50295fb5c3dc3992f62224c7b053ecedbd86486f10844131, dockerd 125c939917ed57559a909cbc959f77ed689430087d052f6a61fe7e18dfd0b4e5, docker-proxy d0727526f9fa30146c3b7ae260912d48bfd71903ec653524aaea68cca734a366, containerd 1e5311df910371308f33084e4733bb38ae12efac44d7f961b722f909d24c79e9, containerd-shim-runc-v2 4e737e85858957940d3f2099234d86883b68be6f800c7d5864d3b328d1c90ab7, ctr 67188d2a113a8d4ef41645787e60cc65e9eafc99e746b0cde334f92465be154b, runc c6c2009187c28b2b2c3d481ece4fbb38148d89e2cb2453dacd3ec24a159be8fe, docker-init 5ccb076690ac3d060511c63d02194bd5cefaba8dbf225fd60b26283eb1055e4b; and the build information of each Go binary (licence record 11.2)", read: "2026-12-07", version: 29.10.0}
+      - {source: "github.com/moby/moby/v2 at the commit 06db173 of the engine, LICENSE and NOTICE (Apache-2.0, with an MIT work and two BSD-3-Clause works); docker/cli v29.10.0 LICENSE and NOTICE (Apache-2.0) and vendor/modules.txt; read first on 2026-11-27 (ADR-047 decision 39) and again on 2026-12-07 with the modules of each binary", read: "2026-12-07", version: 29.10.0}
+      - {source: "github.com/containerd/containerd/v2@v2.4.2 LICENSE and NOTICE (Apache-2.0); github.com/opencontainers/runc@v1.5.3 LICENSE and NOTICE (Apache-2.0), with libseccomp v2.6.0 LICENSE (LGPL-2.1-only), which runc links statically with the GNU C Library; krallin/tini v0.19.0 LICENSE (MIT), the program docker-init, which links the GNU C Library statically", read: "2026-12-07", version: 29.10.0}
+      - {source: "buildx-v0.39.1.linux-amd64, SHA-256 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4, equal to the release's checksums.txt; github.com/docker/buildx@v0.39.1 LICENSE (Apache-2.0, the appendix left as the template) and no NOTICE; the 210 modules of its build information", read: "2026-12-07", version: v0.39.1}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/testkit/ocitest, decision: "ADR-054 decision 52: the header Docker-Content-Digest, which the wire of the distribution protocol fixes"}
+    contains:
+      - {package: Docker Engine (dockerd and docker-proxy), version: 29.10.0, licence: Apache-2.0}
+      - {package: Docker CLI (docker), version: 29.10.0, licence: Apache-2.0}
+      - {package: "containerd (containerd, containerd-shim-runc-v2 and ctr)", version: v2.4.2, licence: Apache-2.0}
+      - {package: runc, version: v1.5.3, licence: Apache-2.0}
+      - {package: "libseccomp, linked statically in runc", version: 2.6.0, licence: LGPL-2.1-only}
+      - {package: tini (docker-init), version: v0.19.0, licence: MIT}
+      - {package: "GNU C Library, linked statically in runc and docker-init", version: as the two binaries link it, licence: LGPL-2.1-or-later}
+      - {package: buildx (the client's build command), version: v0.39.1, licence: Apache-2.0}
+      - {package: "the 461 Go modules that the eight Go binaries link, by their build information (licence record 11.2)", version: as the binaries record them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016}
+    default: false
+
+  # Compose (ADR-054 decisions 34, 48 and 51; ADR-063 decisions 35 and 50; G3-D23): the
+  # release binary v5.8.1, the plugin of the pinned client, the compose target of Unit.
+  # The unpinned row licence:60 gives way to it (ADR-054 decision 7). Its name is
+  # docker-compose and never the bare word compose (decision 51).
+  - id: docker-compose
+    names: [docker-compose]
+    form: process
+    behind: none
+    pin: v5.8.1
+    licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by version and by the SHA-256 that its release publishes, of docker-compose-linux-x86_64, into a directory of the job; run unmodified, never copied into the repository, never mirrored and baked into no image of the project (08 §5.3; ADR-054 decision 34)", row: L5}
+    evidence:
+      - {source: "docker-compose-linux-x86_64 of the release v5.8.1, SHA-256 cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359, equal to its published .sha256; github.com/docker/compose/v5@v5.8.1 LICENSE (Apache-2.0) and NOTICE (\"Docker Compose V2, Copyright 2020 Docker Compose authors\"); the 110 modules of its build information (licence record 11.2)", read: "2026-12-07", version: v5.8.1}
+    mark: needs-approval
+    contains:
+      - {package: "the 110 Go modules that the binary links, by its build information (licence record 11.2)", version: as the binary records them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0}
+    default: false
+
   - id: actions-checkout
     names: [checkout]
     form: process

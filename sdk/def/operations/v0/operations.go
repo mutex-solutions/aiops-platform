@@ -181,8 +181,9 @@ type KeyRequest struct {
 // dist sign pushes one more referrer of that type, with the manifest and a layer of
 // the bundle media type of ADR-020 decision 2, the manifest's bundle (ADR-020
 // decision 12; ADR-044 decision 1). A request reads the credentials of a registry from
-// config.json under DOCKER_CONFIG, or under .docker/ of HOME, of the caller's
-// environment, and reaches a registry on the loopback interface over plain HTTP.
+// the credential file of the client of the caller's container runtime, where the
+// caller's environment puts it, and reaches a registry on the loopback interface over
+// plain HTTP.
 const (
 	DistributionType  = "application/vnd.aiops.distribution.v1"
 	DistributionLayer = "application/vnd.aiops.distribution.manifest.v1+yaml"

@@ -135,6 +135,89 @@ cosign:
 	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^TestCosignInterop$$' ./cmd/aiopsctl 2>&1) || s=$$?; \
 	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop'
 
+# The pinned container runtime of the jobs that pack, start and verify remote code
+# (ADR-054 decision 34, its note of 2026-12-07; ADR-063 decision 37; G3-D7): the Docker
+# static release with its engine, client, containerd, runc and docker-init, its build
+# plugin buildx and Compose, each fetched by version and by the SHA-256 that its release
+# publishes into $(RUNTIME_DIR), outside the checkout on a runner of CI. The sum of the
+# archive covers each program in it, whose own sums the register entry
+# container-runtime records.
+DOCKER_VERSION  := 29.10.0
+DOCKER_SHA256   := 7c1ebadc65c716cdc6d35fc78759ed0e4317debf43c21dd12f066f2006999def
+BUILDX_VERSION  := v0.39.1
+BUILDX_SHA256   := 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+COMPOSE_VERSION := v5.8.1
+COMPOSE_SHA256  := cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+RUNTIME_DIR     ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/aiops-runtime,$(CURDIR)/.runtime)
+PLUGINS_DIR     := $(RUNTIME_DIR)/config/cli-plugins
+# The packages whose cases TestRemote* make remote-runtime runs; a package joins the
+# list in the commit that creates it (G3-D8).
+REMOTE_PKGS     := ./cmd/aiopsctl
+
+$(RUNTIME_DIR)/fetched:
+	mkdir -p $(RUNTIME_DIR)/bin $(PLUGINS_DIR)
+	curl -fsSLo $(RUNTIME_DIR)/docker.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$(DOCKER_VERSION).tgz
+	curl -fsSLo $(PLUGINS_DIR)/docker-buildx https://github.com/docker/buildx/releases/download/$(BUILDX_VERSION)/buildx-$(BUILDX_VERSION).linux-amd64
+	curl -fsSLo $(PLUGINS_DIR)/docker-compose https://github.com/docker/compose/releases/download/$(COMPOSE_VERSION)/docker-compose-linux-x86_64
+	printf '%s  %s\n' $(DOCKER_SHA256) $(RUNTIME_DIR)/docker.tgz $(BUILDX_SHA256) $(PLUGINS_DIR)/docker-buildx \
+		$(COMPOSE_SHA256) $(PLUGINS_DIR)/docker-compose | sha256sum -c -
+	tar -xzf $(RUNTIME_DIR)/docker.tgz -C $(RUNTIME_DIR)/bin --strip-components=1
+	chmod 0755 $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose
+	touch $@
+
+# `make container-runtime` is the first step of each job that needs a container runtime
+# (G3-D7): it fetches the pinned programs, stops the runner's own docker.service and
+# docker.socket, which avoids two daemons over the bridge and the packet filter, and
+# starts the pinned engine with sudo as a transient unit of the service manager, on a
+# socket, a configuration, a data root, an exec root and a pidfile of its own, the
+# socket's group the user's. It writes $(RUNTIME_DIR)/env, the client's environment:
+# DOCKER_HOST, the pinned client first on PATH, and DOCKER_CONFIG, which holds the two
+# plugins; and it fails unless docker, docker buildx and docker compose report the
+# pinned versions. Since it stops the docker service of the machine, it refuses to run
+# unless CI is "true": it is for the runners of CI alone (decided under the owner's
+# delegation of 2026-12-05, S2b report §4).
+.PHONY: container-runtime
+container-runtime:
+	@[ "$$CI" = true ] || { echo 'container-runtime: it stops the docker service of the machine, so it runs where CI is "true" alone'; exit 1; }
+	$(MAKE) --no-print-directory $(RUNTIME_DIR)/fetched
+	sudo systemctl stop docker.socket docker.service
+	echo '{}' > $(RUNTIME_DIR)/daemon.json
+	sudo systemd-run --unit=aiops-dockerd --setenv=PATH=$(RUNTIME_DIR)/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+		$(RUNTIME_DIR)/bin/dockerd --config-file=$(RUNTIME_DIR)/daemon.json --host=unix://$(RUNTIME_DIR)/docker.sock \
+		--data-root=$(RUNTIME_DIR)/data --exec-root=$(RUNTIME_DIR)/exec --pidfile=$(RUNTIME_DIR)/docker.pid --group=$$(id -gn)
+	printf 'DOCKER_HOST=unix://%s/docker.sock\nDOCKER_CONFIG=%s/config\nPATH=%s/bin:%s\n' \
+		$(RUNTIME_DIR) $(RUNTIME_DIR) $(RUNTIME_DIR) "$$PATH" > $(RUNTIME_DIR)/env
+	set -a; . $(RUNTIME_DIR)/env; set +a; \
+	for i in $$(seq 60); do docker version >/dev/null 2>&1 && break; sleep 1; done; \
+	docker version && docker buildx version && docker compose version && \
+	[ "$$(docker version --format '{{.Client.Version}} {{.Server.Version}}')" = '$(DOCKER_VERSION) $(DOCKER_VERSION)' ] && \
+	docker buildx version | grep -q ' $(BUILDX_VERSION) ' && [ "$$(docker compose version --short)" = '$(COMPOSE_VERSION:v%=%)' ] || \
+		{ sudo journalctl -u aiops-dockerd --no-pager | tail -n 50; echo 'container-runtime: the pinned runtime does not answer at its versions'; exit 1; }
+
+# `make remote-runtime` is the remote-runtime job (ADR-063 decision 37; G3-D8): the cases
+# TestRemote* of $(REMOTE_PKGS), on the client and the engine that $(RUNTIME_DIR)/env
+# names where make container-runtime wrote it, and on the default engine otherwise, so
+# that it runs on a developer's machine too (decided under the owner's delegation of
+# 2026-12-05, S2b report §4). AIOPS_REMOTE_RUNTIME=docker makes the cases run, which
+# -short and `make check` skip. The test binaries are race-built and GORACE writes every
+# race report to a file; the target fails on a skip, on a race report, and on a count
+# of top-level passes other than the number of cases that go test -list lists over the
+# same packages, so no count is written by hand.
+.PHONY: remote-runtime
+remote-runtime:
+	r=$$(mktemp -d); s=0; \
+	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
+	docker version --format 'docker: client {{.Client.Version}}, engine {{.Server.Version}}' && docker buildx version && \
+		docker compose version || s=1; \
+	want=$$(go test -list '^TestRemote' $(REMOTE_PKGS) | grep -c '^TestRemote'); \
+	out=$$(AIOPS_REMOTE_RUNTIME=docker GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
+		go test -count=1 -v -timeout 110m -run '^TestRemote' $(REMOTE_PKGS) 2>&1) || s=$$?; \
+	echo "$$out"; got=$$(echo "$$out" | grep -c -- '^--- PASS: TestRemote'); \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo 'remote-runtime: a case skipped'; s=1; fi; \
+	if [ "$$want" -eq 0 ] || [ "$$got" -ne "$$want" ]; then echo "remote-runtime: $$got cases passed of the $$want that go test -list lists"; s=1; fi; \
+	if ls $$r/report.* >/dev/null 2>&1; then cat $$r/report.*; echo 'remote-runtime: a race-built process reported a data race'; s=1; fi; \
+	rm -rf $$r; exit $$s
+
 # `make peer-check` is the peer-credential step of the `test` job (ADR-062 decision 18):
 # a client run as root is refused by reload-socket and one run as another user cannot
 # open its socket. It needs passwordless sudo, so `make check` does not run it. It fails,
