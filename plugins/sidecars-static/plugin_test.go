@@ -24,14 +24,16 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 // rig is the row mounted on a root of a test with the fakes of clock and launch, over
 // the endpoint table of a throwaway home. The recheck of the fake of launch counts each
-// request of the row and notifies sidecars on the root, as boot's does, and keeps the
-// instances that the row last said it holds after a report, but loses the next thing
-// said while drop is set; the log of the kernel is kept.
+// request of the row and notifies sidecars on the root, as boot's does, and fails the
+// next request while lose is set; it keeps the instances that the row last said it holds
+// after a report, but loses the next thing said while drop is set; the log of the kernel
+// is kept.
 type rig struct {
 	tb    testing.TB
 	home  string
@@ -42,6 +44,7 @@ type rig struct {
 	asked atomic.Int32
 	held  atomic.Pointer[map[string]time.Time]
 	drop  atomic.Bool
+	lose  atomic.Bool
 
 	mu    sync.Mutex
 	lines map[string][2]string // the address and the attempt value of each name
@@ -57,7 +60,12 @@ func newRig(tb testing.TB, home bool) *rig {
 		r.home = tb.TempDir()
 		l.Flags = map[string]string{"home": r.home}
 	}
-	l.RecheckFn = func() error { r.asked.Add(1); return r.root.Notify(context.Background(), def.Key) }
+	l.RecheckFn = func() error {
+		if r.asked.Add(1); r.lose.CompareAndSwap(true, false) {
+			return errors.New("the request is lost")
+		}
+		return r.root.Notify(context.Background(), def.Key)
+	}
 	l.ReportedFn = func(held map[string]time.Time) {
 		if !r.drop.CompareAndSwap(true, false) {
 			r.held.Store(&held)
@@ -272,6 +280,57 @@ func (r *rig) across(gone func()) {
 	r.due(r.clock.Now().Add(waits[2]))
 }
 
+// drainer mounts a consumer of x that looks x up as it drains, once gate is closed, and
+// returns it with the channel of what that lookup returned.
+func (r *rig) drainer(gate <-chan struct{}) (*waiter, <-chan error) {
+	looked := make(chan error, 1)
+	w := &waiter{}
+	w.f = r.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/waits", Inject: []kernel.Dep{kernel.NeedWith(def.Key, def.Instances{x})},
+		Apply: func(c *kernel.Context, _ any) error {
+			sc := def.Key.Of(c)
+			w.got.Store(&sc)
+			c.Go("looks up as it drains", func(ctx context.Context) error {
+				<-ctx.Done()
+				<-gate
+				_, err := sc.Endpoint(x)
+				select {
+				case looked <- err:
+				default:
+				}
+				return nil
+			})
+			return nil
+		}}), nil)
+	return w, looked
+}
+
+// draining waits until f is UNLOADING, which a drainer stays in until its gate is closed,
+// with no settle, which would wait for that drain, and fails the test after a bound.
+func (r *rig) draining(f *kernel.Fiber) {
+	r.tb.Helper()
+	var st kernel.State
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if st, _ = f.State(r.tb.Context()); st == kernel.Unloading {
+			return
+		}
+	}
+	r.tb.Fatalf("fiber %d is %s, want UNLOADING", f.ID(), st)
+}
+
+// looked waits for the lookup of a drainer, and fails the test if it returned an error
+// or none came.
+func (r *rig) looked(looked <-chan error) {
+	r.tb.Helper()
+	select {
+	case err := <-looked:
+		if err != nil {
+			r.tb.Fatalf("the lookup in the drain: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		r.tb.Fatal("the consumer made no lookup in its drain")
+	}
+}
+
 // neverFailed wants no event of the kernel to have moved f to FAILED.
 func (r *rig) neverFailed(f *kernel.Fiber) {
 	r.tb.Helper()
@@ -328,6 +387,9 @@ var waits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
 // and 62 to 66; ADR-041 decision 18 with its note of 2026-11-29), each on a row of its
 // own, on the fake of clock.
 func TestTheRow(t *testing.T) {
+	marks := expectfail.Set{
+		"a lookup in the drain of a consumer that a report refused": "a lookup that drops a report asks for no check and times no offer",
+	}
 	for _, c := range []struct {
 		name string
 		home bool
@@ -661,40 +723,51 @@ func TestTheRow(t *testing.T) {
 		// admitted within one wait.
 		{"a lookup in the drain of a consumer that a check refused", true, func(r *rig) {
 			r.Set(x, addr1, try1)
-			repaired, looked := make(chan struct{}), make(chan error, 1)
-			f := r.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/waits", Inject: []kernel.Dep{kernel.NeedWith(def.Key, def.Instances{x})},
-				Apply: func(c *kernel.Context, _ any) error {
-					sc := def.Key.Of(c)
-					c.Go("looks up as it drains", func(ctx context.Context) error {
-						<-ctx.Done()
-						<-repaired
-						_, err := sc.Endpoint(x)
-						select {
-						case looked <- err:
-						default:
-						}
-						return nil
-					})
-					return nil
-				}}), nil)
-			r.until(f, kernel.Active)
+			repaired := make(chan struct{})
+			w, looked := r.drainer(repaired)
+			r.until(w.f, kernel.Active)
 			r.raw(`not a table`)
 			at := r.clock.Now()
 			r.notify()
 			r.due(at.Add(waits[0]))
 			r.Set(x, addr1, try1)
 			close(repaired)
-			select {
-			case err := <-looked:
-				if err != nil {
-					r.tb.Fatalf("the lookup in the drain after the repair: %v", err)
-				}
-			case <-time.After(10 * time.Second):
-				r.tb.Fatal("the consumer made no lookup in its drain")
-			}
-			r.until(f, kernel.Pending)
+			r.looked(looked)
+			r.until(w.f, kernel.Pending)
 			r.clock.Advance(waits[0])
-			r.until(f, kernel.Active)
+			r.until(w.f, kernel.Active)
+		}},
+		// ADR-041 decision 18, "What clears a report", with decisions 63 and 66: a lookup
+		// that finds the line of a name that a report holds with another attempt value drops
+		// the report and logs the return, and asks for the check and offers again 5 s later,
+		// as the report did, so a consumer that the report left PENDING and that looks the
+		// name up as it drains is admitted within one wait, even where the check that the
+		// lookup asks for is lost.
+		{"a lookup in the drain of a consumer that a report refused", true, func(r *rig) {
+			r.Set(x, addr1, try1)
+			written := make(chan struct{})
+			w, looked := r.drainer(written)
+			r.until(w.f, kernel.Active)
+			w.report(x, try1)
+			r.draining(w.f) // the check that the report asked for has refused the consumer
+			r.due(r.clock.Now().Add(waits[0]))
+			r.clock.Advance(time.Second) // the offer of the lookup is not the one of the report
+			r.Set(x, addr2, try2)
+			asked := r.asked.Load()
+			r.lose.Store(true)
+			close(written)
+			r.looked(looked)
+			if r.asked.Load() == asked {
+				r.tb.Errorf("the lookup that dropped the report of %s asked for no check", x)
+			}
+			r.until(w.f, kernel.Pending)
+			r.reported(map[string]time.Time{})
+			r.due(r.clock.Now().Add(waits[0]))
+			r.clock.Advance(waits[0])
+			r.until(w.f, kernel.Active)
+			if n := r.logs.count("offered again", x); n != 1 {
+				r.tb.Errorf("%d lines of the log say that %s is offered again, want 1:\n%s", n, x, r.logs)
+			}
 		}},
 		// Decision 61: Report of a name that the consumer did not declare is refused, so no
 		// consumer holds back the instance of another.
@@ -751,7 +824,7 @@ func TestTheRow(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.run(newRig(t, c.home))
+			marks.Run(t, c.name, func(t testing.TB) { c.run(newRig(t, c.home)) })
 		})
 	}
 }
