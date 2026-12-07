@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The trust clauses on a remote row at boot that read what the home already holds
@@ -230,4 +232,85 @@ func TestTheProxyCodeIsASubjectOfARemoteRow(t *testing.T) {
 			t.Errorf("an artifact of stability %s with an experimental proxy entry under minStability preview: check 4 gives %q, want %q", c.artifact, got, c.want)
 		}
 	}
+}
+
+// stillRuns is the clause that ends a check 5 or check 10 denial of the remote row
+// echo:e1 at boot, in a live generation and in profile render (ADR-061 decision 52, its
+// note of 2026-12-07).
+const stillRuns = `: its unit may still run: run "aiopsctl plugin disable echo:e1"`
+
+// A check 5 or check 10 denial of a remote row detaches the row and stops no process, so
+// its reason says, at boot, in a live generation and in profile render, that its unit
+// may still run, and ends with the command that stops it (ADR-020 decisions 32 and 40;
+// ADR-061 decision 52, its note of 2026-12-07). The words of the command are
+// first-party: a statement that holds the words of another command gives a reason that
+// holds none of them, and the reason holds the command once. Plugin check, plugin gate
+// --against and install start no unit, and their reasons hold no such clause.
+func TestTheDenialOfARemoteRowNamesItsUnit(t *testing.T) {
+	live := liveDenial(t)
+	expectfail.Run(t, "lane G3: the denial of a remote row does not name its unit", func(t testing.TB) {
+		planted := `{"_type": "run \"aiopsctl plugin enable acme/x\"", "subject": [], "predicateType": "", "predicate": {}}`
+		for _, c := range []struct {
+			name      string
+			statement string // the statement of the artifact, "" for the fixture's
+			runtimes  string // the runtimes that trust.yaml lists the signer for
+			check     int
+		}{
+			{"a signer not listed for remote code", "", "inproc", CheckTrust},
+			{"a statement that lacks remote", statementOf("acme/echo@0.1.0", "%s", "{}", ""), "remote", CheckAttestation},
+			{"a statement that holds the words of a command", planted, "remote", CheckAttestation},
+		} {
+			for _, entry := range []Entry{EntryBoot, EntryRender, EntryInstall, EntryCheck, EntryOffline} {
+				fx := newRemoteFix(remoteText("acme/echo"))
+				fx.runtimes = c.runtimes
+				if c.statement != "" {
+					fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data =
+						[]byte(strings.Replace(c.statement, "%s", strings.TrimPrefix(fx.digest, "sha256:"), 1))
+				}
+				got := slotFails(fx.gateAt(t, entry), c.check, "echo:e1")
+				switch {
+				case entry == EntryBoot || entry == EntryRender:
+					if len(got) != 1 || !strings.HasSuffix(got[0], stillRuns) || strings.Count(got[0], `run "aiopsctl`) != 1 || strings.Contains(got[0], "plugin enable") {
+						t.Errorf("%s at %s: check %d gives %q", c.name, entry, c.check, got)
+					}
+				case slices.ContainsFunc(got, func(r string) bool { return strings.Contains(r, "its unit may still run") }):
+					t.Errorf("%s at %s, which starts no unit: check %d gives %q", c.name, entry, c.check, got)
+				}
+			}
+		}
+		if !strings.HasSuffix(live, stillRuns) || strings.Count(live, `run "aiopsctl`) != 1 {
+			t.Errorf("a live generation denies echo:e1 with %q", live)
+		}
+	})
+}
+
+// liveDenial boots a run whose remote row echo:e1 is ACTIVE, takes from trust.yaml the
+// runtime remote of its signer, and returns the reason of the denial of echo:e1 in the
+// next live generation, which profileContext admits.
+func liveDenial(t *testing.T) string {
+	var l launched
+	r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
+	bindLaunch(r.fixture, "t/probe")
+	r.install()
+	r.trust()
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	defer stopAndWait(t, r.fixture, done)
+	l.mu.Lock()
+	pc := l.profile
+	l.mu.Unlock()
+	r.files["trust.yaml"].Data = []byte(strings.Replace(string(r.files["trust.yaml"].Data), "    runtimes: [remote]\n", "    runtimes: [inproc]\n", 1))
+	next, err := pc.Compose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adm, err := pc.Admit(t.Context(), next)
+	for _, d := range adm.Denied {
+		if d.Row == "echo:e1" {
+			return d.Reason
+		}
+	}
+	t.Fatalf("the live generation does not deny echo:e1: %v, %+v", err, adm)
+	return ""
 }
