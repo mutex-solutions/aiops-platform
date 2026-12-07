@@ -20,12 +20,13 @@
 // than 60 s; a line with another attempt value is ready at once. A name that a check
 // refused for want of a line, or for a fault of the file, is held in the same way and
 // checked again 5 s later, the wait doubling to 60 s while the line stays missing or the
-// fault lasts, so a repaired file is answered within a minute. A lookup that finds no
-// line, or a line that is not ready, returns ErrNotReady and asks for the check. The
-// waits run on the clock it injects, from one tracked goroutine, which also says through
-// sidecarsRecheck which instances a report holds until they are offered again, each with
-// the time of its report, so that the launcher names them in the status of their rows
-// (launch 0.4; ADR-041 decision 18, "The report").
+// fault lasts, so a repaired file is answered within a minute; a report that held the
+// name holds on across it, with its time and its wait. A lookup that finds no line, or
+// a line that is not ready, returns ErrNotReady and asks for the check, and no lookup
+// drops a hold. The waits run on the clock it injects, from one tracked goroutine, which
+// also says through sidecarsRecheck which instances a report holds until they are
+// offered again, each with the time of its report, so that the launcher names them in
+// the status of their rows (launch 0.4; ADR-041 decision 18, "The report").
 package sidecarsstatic
 
 import (
@@ -119,7 +120,9 @@ type row struct {
 // hold is a name that the row holds as not ready: one with a report against attempt at
 // the time at, or one that a check refused for want of a line or for a fault of the
 // file; fault says that a fault made it and no line of the log has named the name since.
-// It offers the name again at until; offered is when it last did, zero before.
+// It offers the name again at until; offered is when it last did, zero before. A hold of
+// a check keeps in report the report that held the name, which only the two things of
+// ADR-041 decision 18 clear, until a check finds the line again.
 type hold struct {
 	attempt string
 	at      time.Time
@@ -128,6 +131,7 @@ type hold struct {
 	wait    time.Duration
 	until   time.Time
 	offered time.Time
+	report  *hold
 }
 
 // line is a line of the table.
@@ -151,11 +155,13 @@ func (r *row) admits(names []string) bool {
 }
 
 // ready reports whether name is ready in the table t at now, and keeps the holds of
-// name: it drops a hold whose line came back or holds another attempt value, or whose
-// offer was made offerReset ago with no report since, and, at a check, holds a name with
-// no line, or one that a fault (t nil) refuses, and doubles its wait once it was offered,
-// so the check after the line is written, or the file repaired, comes within one wait.
-// r.mu is held.
+// name: a check drops the hold of a check whose line came back, and puts back the report
+// that it kept; it drops a report whose line holds another attempt value, or whose offer
+// was made offerReset ago with no report since; and, at a check, it holds a name with no
+// line, or one that a fault (t nil) refuses, keeping the report that held it, and
+// doubles its wait once it was offered, so the check after the line is written, or the
+// file repaired, comes within one wait. A lookup reads the holds and leaves them to the
+// check that their offers ask for. r.mu is held.
 func (r *row) ready(t map[string]line, name string, now time.Time, check bool) bool {
 	h := r.holds[name]
 	l, ok := t[name]
@@ -167,24 +173,32 @@ func (r *row) ready(t map[string]line, name string, now time.Time, check bool) b
 			h.fault = false
 		}
 	}
+	if ok && h != nil && h.missing {
+		if check {
+			delete(r.holds, name)
+			if h.report != nil {
+				r.hold(name, h.report)
+			}
+		}
+		h = h.report
+	}
 	switch {
 	case !ok && check && (h == nil || !h.missing):
-		r.hold(name, &hold{missing: true, fault: t == nil, wait: firstOffer, until: now.Add(firstOffer)})
+		r.hold(name, &hold{missing: true, fault: t == nil, wait: firstOffer, until: now.Add(firstOffer), report: h})
 		return false
 	case !ok && check && !h.offered.IsZero():
-		r.hold(name, &hold{missing: true, fault: h.fault, wait: min(2*h.wait, lastOffer), until: now.Add(min(2*h.wait, lastOffer))})
+		r.hold(name, &hold{missing: true, fault: h.fault, wait: min(2*h.wait, lastOffer), until: now.Add(min(2*h.wait, lastOffer)), report: h.report})
 		return false
 	case !ok:
 		return false
 	case h == nil:
 		return true
-	case h.missing:
-		delete(r.holds, name)
-		return true
 	case h.attempt != l.attempt || !h.offered.IsZero() && now.Sub(h.offered) >= offerReset:
-		delete(r.holds, name)
-		r.poke()
-		r.log.Info("sidecars-static: the instance is offered again", "instance", name)
+		if r.holds[name] == h { // a lookup leaves a report that a hold of a check keeps
+			delete(r.holds, name)
+			r.poke()
+			r.log.Info("sidecars-static: the instance is offered again", "instance", name)
+		}
 		return true
 	}
 	return !now.Before(h.until)
@@ -215,7 +229,11 @@ func (r *row) report(name, attempt string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	wait := firstOffer
-	if h := r.holds[name]; h != nil && !h.missing && h.attempt == attempt && !h.offered.IsZero() && now.Sub(h.offered) < offerReset {
+	h := r.holds[name]
+	if h != nil && h.missing {
+		h = h.report
+	}
+	if h != nil && h.attempt == attempt && !h.offered.IsZero() && now.Sub(h.offered) < offerReset {
 		wait = min(2*h.wait, lastOffer)
 	}
 	if wait == firstOffer {
@@ -277,34 +295,43 @@ func (r *row) reported() map[string]time.Time {
 	defer r.mu.Unlock()
 	out := map[string]time.Time{}
 	for name, h := range r.holds {
-		if !h.missing && h.offered.IsZero() {
+		if h.missing {
+			h = h.report
+		}
+		if h != nil && h.offered.IsZero() {
 			out[name] = h.at
 		}
 	}
 	return out
 }
 
-// next returns the earliest time at which a hold that was not offered is due.
+// next returns the earliest time at which a hold that was not offered is due, a report
+// that a hold of a check keeps among them.
 func (r *row) next() (time.Time, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var at time.Time
 	for _, h := range r.holds {
-		if h.offered.IsZero() && (at.IsZero() || h.until.Before(at)) {
-			at = h.until
+		for _, h := range []*hold{h, h.report} {
+			if h != nil && h.offered.IsZero() && (at.IsZero() || h.until.Before(at)) {
+				at = h.until
+			}
 		}
 	}
 	return at, !at.IsZero()
 }
 
-// offer marks each hold that is due at now offered, and reports whether one was.
+// offer marks each hold that is due at now offered, a report that a hold of a check keeps
+// among them, and reports whether one was.
 func (r *row) offer(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	due := false
 	for _, h := range r.holds {
-		if h.offered.IsZero() && !now.Before(h.until) {
-			h.offered, due = now, true
+		for _, h := range []*hold{h, h.report} {
+			if h != nil && h.offered.IsZero() && !now.Before(h.until) {
+				h.offered, due = now, true
+			}
 		}
 	}
 	return due
