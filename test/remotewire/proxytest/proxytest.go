@@ -63,8 +63,12 @@ var Short = kernelside.Timings{Handshake: 3 * time.Second, UpdateConfig: time.Se
 // Home is a throwaway home: the pairs of its instances, which operations.Pair makes, the
 // endpoint table that sidecars-static reads, and the last plugin process of each id.
 type Home struct {
-	t      testing.TB
-	Dir    string
+	t   testing.TB
+	Dir string
+	// Ports gives Instance each port of the loopback that it takes where its addr is
+	// empty: Port, unless a test of the retry sets it to give first a port that another
+	// process holds (s2b-report §4 (ae) 7).
+	Ports  func(testing.TB) string
 	mu     sync.Mutex
 	lines  map[string][2]string // the address and the attempt of each name
 	paired map[string]bool
@@ -74,7 +78,7 @@ type Home struct {
 
 // NewHome makes the home, which the test removes.
 func NewHome(t testing.TB) *Home {
-	return &Home{t: t, Dir: t.TempDir(), lines: map[string][2]string{}, paired: map[string]bool{}, procs: map[string]*os.Process{}, logs: map[string]*logs{}}
+	return &Home{t: t, Dir: t.TempDir(), Ports: Port, lines: map[string][2]string{}, paired: map[string]bool{}, procs: map[string]*os.Process{}, logs: map[string]*logs{}}
 }
 
 // Signal sends sig to the last plugin process of id, as SIGSTOP makes an instance that
@@ -193,7 +197,7 @@ func (h *Home) Instance(id, addr string, env ...string) string {
 	for try := 0; ; try++ {
 		a := addr
 		if a == "" {
-			a = Port(h.t)
+			a = h.Ports(h.t)
 		}
 		if h.start(id, a, env) {
 			return a

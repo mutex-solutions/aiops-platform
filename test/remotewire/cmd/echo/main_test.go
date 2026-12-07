@@ -347,7 +347,9 @@ func (f fatal) Fatalf(format string, a ...any) { f.text <- fmt.Sprintf(format, a
 // process at the address of the instance, as one that took a port that Port gave back
 // before the plugin process bound it, is not read as the plugin process, which cannot
 // bind the address and ends, so Instance tries another port where it took one, and fails
-// on an address given to it.
+// on an address given to it. The first port that Instance takes is the listener's,
+// through the seam Ports of the home, and the instance listens on the next (s2b-report
+// §4 (ae) 7).
 func TestAListenerOfAnotherProcessIsNotTheInstance(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -365,5 +367,18 @@ func TestAListenerOfAnotherProcessIsNotTheInstance(t *testing.T) {
 	go func() { text <- "Instance returned " + h.Instance(ID, l.Addr().String()) }()
 	if got, want := <-text, "does not listen on "+l.Addr().String(); !strings.Contains(got, want) {
 		t.Errorf("%s with a listener of the test at the address, want a failure that says that the plugin process %s", got, want)
+	}
+	h = proxytest.NewHome(t)
+	var took []string
+	h.Ports = func(t testing.TB) string {
+		a := l.Addr().String()
+		if len(took) > 0 {
+			a = proxytest.Port(t)
+		}
+		took = append(took, a)
+		return a
+	}
+	if got := h.Instance(ID, ""); len(took) != 2 || got != took[1] {
+		t.Errorf("Instance took the ports %q and returned %s; want the port of the listener of the test first, then another", took, got)
 	}
 }
