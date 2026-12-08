@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -109,15 +108,6 @@ func TestContrib(t *testing.T) {
 	}
 }
 
-// remoteFails marks the cases of the remote Go form that fail until the templates write
-// it (ADR-063 decision 29).
-var remoteFails = expectfail.Set{
-	"echoers":  "lane T3: the templates write no remote Go form",
-	"stampers": "lane T3: the templates write no remote Go form",
-	"contrib":  "lane T3: the templates write no remote Go form",
-	"commands": "lane T3: the templates write no remote Go form, so they refuse none",
-}
-
 // remoteData returns the data of the remote Go form of the plugin id.
 func remoteData(t testing.TB, id string, contrib bool) templates.Data {
 	d, err := templates.NewData(id, "v0.3.0", contrib)
@@ -145,7 +135,7 @@ func TestRemoteGoForm(t *testing.T) {
 			t.Fatal(err)
 		}
 		contrib := strings.Contains(string(src), "\nremote: contrib\n")
-		remoteFails.Run(t, reg, func(t testing.TB) {
+		t.Run(reg, func(t *testing.T) {
 			files, err := templates.Render(reg, remoteData(t, "acme/echo-loud", false))
 			if !contrib {
 				if err == nil || !strings.Contains(err.Error(), "echoers and stampers") {
@@ -188,7 +178,7 @@ func TestRemoteGoForm(t *testing.T) {
 			}
 		})
 	}
-	remoteFails.Run(t, "contrib", func(t testing.TB) {
+	t.Run("contrib", func(t *testing.T) {
 		files, err := templates.Render("echoers", remoteData(t, "acme/echo-loud", true))
 		if err != nil || !strings.Contains(string(files["plugin.yaml"]), "id: contrib/echo-loud") ||
 			!strings.Contains(string(files["go.mod"]), "module github.com/mutex-solutions/aiops-platform/contrib/echo-loud") ||

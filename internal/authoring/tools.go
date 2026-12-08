@@ -152,7 +152,9 @@ func Lint() boot.ManifestLint {
 }
 
 // Template returns the files of the template of a registry, or of the connector pack,
-// for the plugin q.ID (ADR-060 decision 24).
+// for the plugin q.ID (ADR-060 decision 24): for the runtime remote, the remote Go form,
+// which a registry marked contrib has; the connector template reads no runtime (ADR-061
+// decisions 50 and 51).
 func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -163,6 +165,15 @@ func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[stri
 	d, err := templates.NewData(q.ID, t.SDK, q.Contrib)
 	if err != nil {
 		return nil, err
+	}
+	if q.Registry != templates.Connector {
+		switch q.Runtime {
+		case "", "inproc":
+		case "remote":
+			d.Remote = true
+		default:
+			return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
+		}
 	}
 	return templates.Render(q.Registry, d)
 }

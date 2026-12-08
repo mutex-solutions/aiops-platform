@@ -32,13 +32,20 @@ import (
 // New is plugin new: the template of the toolbox written into r.Dir, and for a
 // connector pack its bundle, one disabled row per instantiable plugin of the release,
 // and its requires, the definitions of the registries the rows feed (ADR-047 decision
-// 12). Every refusal comes before the first write.
+// 12). For the runtime remote it is the remote Go form of the registry, which the
+// template of the toolbox refuses for a registry with no remote contribution; a pack
+// reads neither the language nor the runtime (ADR-061 decision 50). Every refusal comes
+// before the first write.
 func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error) {
 	if err := absolute("the plugin directory", r.Dir); err != nil {
 		return def.Written{}, err
 	}
-	if r.Lang != "go" && r.Registry != def.Connector {
+	switch {
+	case r.Registry == def.Connector:
+	case r.Lang != "go":
 		return def.Written{}, refused("no template in %q: plugin new writes Go, and the Python template arrives with the Python SDK at S2b", r.Lang)
+	case r.Runtime != "" && r.Runtime != "inproc" && r.Runtime != "remote":
+		return def.Written{}, refused("%q is not a runtime of plugin new: --runtime is inproc or remote, and the remote Go forms are those of the registries with a remote contribution", r.Runtime)
 	}
 	switch es, err := os.ReadDir(r.Dir); {
 	case err == nil && len(es) > 0:
@@ -46,7 +53,7 @@ func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return def.Written{}, err
 	}
-	files, err := l.Box.Template(ctx, launch.TemplateRequest{Registry: r.Registry, ID: r.ID, Lang: r.Lang, Contrib: r.Contrib})
+	files, err := l.Box.Template(ctx, launch.TemplateRequest{Registry: r.Registry, ID: r.ID, Lang: r.Lang, Contrib: r.Contrib, Runtime: r.Runtime})
 	if err != nil {
 		if ctx.Err() != nil {
 			return def.Written{}, ctx.Err()

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Template answers the files of the template of a registry for a plugin id, and refuses
@@ -38,17 +37,15 @@ func TestTemplate(t *testing.T) {
 // template reads no runtime (ADR-061 decisions 50 and 51).
 func TestTemplateOfTheRemoteGoForm(t *testing.T) {
 	tl := Tools{SDK: "v0.3.0"}
-	expectfail.Run(t, "lane T3: Template reads no runtime", func(t testing.TB) {
-		files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "echoers", ID: "acme/echo", Lang: "go", Runtime: "remote"})
-		if _, ok := files["cmd/echo/main.go"]; err != nil || !ok || !strings.Contains(string(files["plugin.yaml"]), "runtimes: [remote]") {
-			t.Errorf("Template of the remote Go form of echoers = %d files, %v", len(files), err)
+	files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "echoers", ID: "acme/echo", Lang: "go", Runtime: "remote"})
+	if _, ok := files["cmd/echo/main.go"]; err != nil || !ok || !strings.Contains(string(files["plugin.yaml"]), "runtimes: [remote]") {
+		t.Errorf("Template of the remote Go form of echoers = %d files, %v", len(files), err)
+	}
+	for _, q := range []launch.TemplateRequest{{Registry: "commands", ID: "acme/c", Lang: "go", Runtime: "remote"}, {Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm"}} {
+		if files, err := tl.Template(t.Context(), q); err == nil || !strings.Contains(err.Error(), q.Runtime) && !strings.Contains(err.Error(), q.Registry) {
+			t.Errorf("Template(%+v) = %d files, %v; want an error that names the runtime or the registry", q, len(files), err)
 		}
-		for _, q := range []launch.TemplateRequest{{Registry: "commands", ID: "acme/c", Lang: "go", Runtime: "remote"}, {Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm"}} {
-			if files, err := tl.Template(t.Context(), q); err == nil || !strings.Contains(err.Error(), q.Runtime) && !strings.Contains(err.Error(), q.Registry) {
-				t.Errorf("Template(%+v) = %d files, %v; want an error that names the runtime or the registry", q, len(files), err)
-			}
-		}
-	})
+	}
 	for _, q := range []launch.TemplateRequest{{Registry: "echoers", ID: "acme/echo", Lang: "go"}, {Registry: "echoers", ID: "acme/echo", Lang: "go", Runtime: "inproc"}} {
 		files, err := tl.Template(t.Context(), q)
 		if _, ok := files["cmd/echo/main.go"]; err != nil || ok || !strings.Contains(string(files["plugin.yaml"]), "runtimes: [inproc]") {

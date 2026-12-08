@@ -1,8 +1,21 @@
 # {{.Title}}
 
 `{{.ID}}` contributes to the `{{.Registry}}` registry of the platform. `aiopsctl plugin new
-{{.Registry}} {{.ID}} --lang go` wrote it: every method under `internal/` is a stub that
+{{.Registry}} {{.ID}} --lang go{{if .Remote}} --runtime remote{{end}}` wrote it: every method under `internal/` is a stub that
 returns "not implemented" until it is written.
+{{- if .Remote}}
+
+It is remote code: it runs in a process of its own, which `cmd/{{.Name}}` starts. That
+main serves the value `Plugin` of `plugin.go` over the remote protocol, the same value
+that the tests run in process, and holds nothing else. `aiopsctl plugin check` compiles
+it and runs the suite of `{{.Registry}}` against it in the runtime remote; its step 7 packs
+the image that `Containerfile` builds, on a container runtime. On a machine with none,
+step 7 is reported not run, and no attestation is signed.
+
+`aiopsctl plugin smoke` pushes the image and the artifact of its run to the repository
+that `--repository` names, and leaves them there: name a repository that is
+kept for smoke.
+{{- end}}
 
 ## Writing it
 

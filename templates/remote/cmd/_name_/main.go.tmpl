@@ -1,0 +1,32 @@
+// Command {{.Name}} is the process of the plugin {{.ID}}: it serves the Plugin of its
+// package through sdk/remotehost, with the generated adapter of {{.Registry}}, in the
+// form that AIOPS_REMOTE_LISTEN and AIOPS_REMOTE_CREDENTIALS give, until a termination
+// signal ends its context. It exits 1 when Serve returns an error, and holds nothing
+// else: the value it serves is the one that its tests run in process.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	remote{{.Registry}} "github.com/mutex-solutions/aiops-platform/sdk/remote/def/{{.Registry}}/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/remotehost"
+
+	plug "{{.Module}}"
+)
+
+// version is the version of plugin.yaml; plugin check and the handshake catch a drift.
+const version = "0.1.0"
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := remotehost.Serve(ctx, plug.Plugin, version, plug.Manifest, remote{{.Registry}}.Adapter)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "{{.Name}}:", err)
+		os.Exit(1)
+	}
+}

@@ -23,23 +23,6 @@ import (
 // them from 0.5; the row runs them, each marked expected to fail until its code lands
 // (ADR-063 decision 29). Nothing records them (deftest.Ran).
 func RunRemote(t *testing.T, mount Mount) {
-	t.Run("operations.O36 plugin new refuses a remote form of a registry with no remote contribution, a runtime outside its flag and Python in process, and writes nothing", func(t *testing.T) {
-		u := use(t, mount, Setup{})
-		for why, r := range map[string]operations.NewRequest{
-			"a remote form of commands": {Registry: "commands", ID: "acme/c", Lang: "go", Runtime: "remote"},
-			"the runtime wasm":          {Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm"},
-			"Python in process":         {Registry: "echoers", ID: "acme/p", Lang: "python", Runtime: "inproc"},
-		} {
-			r.Caller, r.Dir = u.caller(), filepath.Join(u.s.Dir, r.Registry+"-"+r.Lang+"-"+r.Runtime)
-			if w, err := u.ops.New(t.Context(), r); !errors.Is(err, operations.ErrRefused) || len(w.Paths) != 0 {
-				t.Errorf("%s: %v, %v; want ErrRefused and nothing written", why, w, err)
-			}
-			if _, err := os.Stat(r.Dir); err == nil {
-				t.Errorf("%s wrote %s", why, r.Dir)
-			}
-		}
-	})
-
 	t.Run("operations.O37 plugin check of remote code with no container runtime reports step 7 not run and names it, with no attestation, and a check 9 denial fails it", func(t *testing.T) {
 		u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
 		u.s.Runtime(Runtime{None: true})

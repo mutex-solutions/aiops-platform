@@ -134,11 +134,12 @@ func TestTemplateJob(t *testing.T) {
 	j := templateJob{t: t, bin: bin, home: home, against: against}
 	ran := map[string]bool{} // the templates the job ran a case of
 	defer func() {
-		// Every template is a case of the job: one left out is never generated.
+		// Every template is a case of the job: one left out is never generated. go/ and
+		// remote/ are parts of the Go templates and of their remote forms.
 		es, err := fs.ReadDir(templates.FS, ".")
 		var all []string
 		for _, e := range es {
-			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" {
+			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" && e.Name() != "remote" {
 				all = append(all, e.Name())
 			}
 		}

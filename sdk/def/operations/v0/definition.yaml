@@ -42,10 +42,13 @@
 # Suite revision 13 moves into Run the case of plugin renew-kernel, O35, which the
 # operations row passes once RenewKernel is built (ADR-061 decisions 70 and 73; lane U3
 # of group 3).
+# Suite revision 14 moves into Run the case of plugin new of remote code, O36, which
+# the operations row passes once New reads the runtime and the templates write the
+# remote Go form (ADR-061 decisions 50 and 51; lane T3 of group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 13
+suite: 14
