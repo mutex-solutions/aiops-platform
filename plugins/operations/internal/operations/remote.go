@@ -4,6 +4,7 @@ package operations
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,9 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/content/oci"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -153,6 +157,67 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 	}
 	changes := append([]Change{{Path: "remote/units/" + a.ID, Files: files}}, pairs...)
 	return append(changes, Change{Path: tableFile, Data: t}), notes, nil
+}
+
+// RemoteRow writes into the home dir, for the profile, what install of remote code
+// keeps, records and locks of the signed artifact of the OCI image layout `layout`,
+// through the code of Install, and nothing of its unit: the writer of a remote row that
+// no install made, for a test harness (ADR-020 decisions 32 and 38; G3-D20). Where
+// release is false, trust.yaml first gains the public key file key for the id and the
+// runtime remote, as trust add writes it; where it is true, key is the release key of
+// the binary under test, which alone signs an id under a reserved owner, as install
+// does not at S2b (ADR-020 decision 43, reading 5), and trust.yaml gains nothing.
+func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string, release bool) error {
+	h, err := l.home(dir)
+	var src *oci.ReadOnlyStore
+	var d ocispec.Descriptor
+	if err == nil {
+		src, d, err = openLayout(ctx, layout)
+	}
+	var m ocispec.Manifest
+	if err == nil {
+		m, err = manifest(ctx, src, d)
+	}
+	var pm pluginYAML
+	if err == nil {
+		pm, err = pluginOf(ctx, src, m)
+	}
+	var rel []trustKey
+	switch b, rerr := os.ReadFile(key); {
+	case err != nil:
+		return err
+	case release && rerr == nil:
+		pub, id, lerr := LoadPublicKey(b)
+		rel, err = []trustKey{{id: id, pub: pub}}, lerr
+	case release:
+		err = rerr
+	default:
+		_, err = l.AddTrust(ctx, def.TrustRequest{Home: dir, KeyFile: key, IDs: []string{pm.ID}, Runtimes: []string{"remote"}})
+	}
+	if err != nil {
+		return err
+	}
+	_, err = h.Write(ctx, Write{Command: "remote row " + pm.ID, Plan: func() ([]Change, error) {
+		a, err := verified(ctx, h, src, d, rel...)
+		if err == nil {
+			a.image, err = imageOf(ctx, src, a)
+		}
+		var bundle []byte
+		if err == nil {
+			bundle, err = fetchLayer(ctx, src, a.m, layerBundle)
+		}
+		var changes []Change
+		var entry def.Locked
+		if err == nil {
+			changes, entry, err = kept(ctx, src, d, a, bundle)
+		}
+		if err != nil {
+			return nil, err
+		}
+		lock, err := withLock(h, profile, a.ID, &entry)
+		return append(changes, Change{Path: "profiles/" + profile + "/plugins.lock", Data: lock}), err
+	}})
+	return err
 }
 
 // removeRemote deletes what install wrote of the remote plugin id beside its kept files,

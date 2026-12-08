@@ -718,12 +718,18 @@ type trusted struct {
 // names <id>@<version>, as plugin sign writes it, or nothing, as cosign sign writes it;
 // the digest it signs fixes plugin.yaml either way (ADR-020 decision 2). An artifact
 // with no module under a reserved owner is refused (ADR-047 decision 2; ADR-020
-// decisions 8, 13 and 14).
-func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor) (trusted, error) {
+// decisions 8, 13 and 14), but for one of remote code that release, the release key of
+// the binary under test that RemoteRow alone hands in, signs (ADR-020 decision 38).
+func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trustKey) (trusted, error) {
 	var a trusted
 	t, err := readTrust(h.path("trust.yaml"))
 	if err != nil {
 		return a, err
+	}
+	listed := len(t.signers) // the signers of trust.yaml, before the release key
+	for _, k := range release {
+		t.signers = append(t.signers, def.Signer{KeyID: k.id, IDs: []string{"aiops/*", "contrib/*"}, Runtimes: []string{"remote"}})
+		t.signerKeys = append(t.signerKeys, k.pub)
 	}
 	sigs, err := bundles(ctx, src, d, signURI)
 	if err != nil {
@@ -762,10 +768,17 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor) (tr
 	i := slices.IndexFunc(found, func(f signed) bool {
 		return (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
 	})
-	switch owner, _, _ := strings.Cut(a.ID, "/"); {
+	owner, _, _ := strings.Cut(a.ID, "/")
+	reserved := !slices.Contains(a.Runtimes, "inproc") && (owner == "aiops" || owner == "contrib")
+	if reserved { // only the release key signs it
+		i = slices.IndexFunc(found, func(f signed) bool {
+			return f.signer >= listed && (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
+		})
+	}
+	switch {
 	case slices.Contains(a.Runtimes, "wasm"): // no signer covers what the schema does not serve
 		return a, refused("check 1: %s lists the runtime wasm, which this schema version does not serve (ADR-060 decision 58)", id)
-	case !slices.Contains(a.Runtimes, "inproc") && (owner == "aiops" || owner == "contrib"):
+	case reserved && i < 0:
 		// As the gate's check 5: only the release key signs such an artifact, and no
 		// binary built at S2a carries one (ADR-020 decision 13).
 		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, which only the release key the binary carries signs (ADR-048 decision 14)", id, owner)

@@ -8,7 +8,8 @@
 // distribution links it.
 //
 // Remote installs a remote test plugin into a fresh home and starts its instance as the
-// test's own process (ADR-063 decision 31, its note of 2026-12-05).
+// test's own process (ADR-063 decision 31, its note of 2026-12-05), and RemoteExample
+// does so of a remote example.
 //
 // Nothing here sleeps to synchronise. A wait is a bounded poll of those files, and it
 // ends at once when the process exits, because what a dead process wrote cannot
@@ -26,6 +27,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -93,46 +95,73 @@ var remotes = struct {
 	bins map[string]string
 }{bins: map[string]string{}}
 
-// remoteBinary builds the main of the remote test plugin test/remotewire/cmd/<name> once
-// per test process, beside the test binary, and returns its path.
-func remoteBinary(tb testing.TB, name string) string {
+// remoteBinary builds the main package of a remote plugin in the directory dir once per
+// test process, beside the test binary, and returns its path.
+func remoteBinary(tb testing.TB, dir string) string {
 	tb.Helper()
 	Binary(tb)
 	remotes.Lock()
 	defer remotes.Unlock()
-	if p, ok := remotes.bins[name]; ok {
+	if p, ok := remotes.bins[dir]; ok {
 		return p
 	}
-	p := filepath.Join(buildDir, "remote-"+name)
+	p := filepath.Join(buildDir, "remote-"+filepath.Base(dir))
 	cmd := exec.Command("go", slices.Concat([]string{"build"}, plugingen.BuildFlags, []string{"-o", p, "."})...)
-	cmd.Dir = filepath.Join(filepath.Dir(distDir()), "remotewire", "cmd", name)
+	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
-		tb.Fatalf("go build of the remote test plugin %s: %v\n%s", name, err, out)
+		tb.Fatalf("go build of the remote plugin of %s: %v\n%s", dir, err, out)
 	}
-	remotes.bins[name] = p
+	remotes.bins[dir] = p
 	return p
 }
 
 // Remote installs the remote test plugin of test/remotewire/cmd/<name> into home, a
 // fresh home that trusts Signed, for profile, and starts its instance (ADR-063 decision
 // 31, its note of 2026-12-05): its plugin.yaml, which the built main prints when it is
-// given the argument manifest, with bundle, through trusted.InstallRemote; the pairs of
-// its id, which the one function of ADR-041 decision 27 makes; and the line of the
-// endpoint table that sidecars-static reads, at which the main runs as the test's own
-// process in the TLS form, on a port of the loopback. The process ends with tb, which
-// logs its output when it fails. Call it from Options.Install.
+// given the argument manifest, with bundle, through trusted.RemoteRow, the writer of the
+// code of install (ADR-020 decision 32); the pairs of its id, which the one function of
+// ADR-041 decision 27 makes; and its line of the endpoint table that sidecars-static
+// reads, at which the main runs as the test's own process in the TLS form, on a port of
+// the loopback. The process ends with tb, which logs its output when it fails. Call it
+// from Options.Install.
 func Remote(tb testing.TB, home, profile, name string, bundle []byte, definitions string) error {
 	tb.Helper()
-	bin := remoteBinary(tb, name)
+	bin := remoteBinary(tb, filepath.Join(filepath.Dir(distDir()), "remotewire", "cmd", name))
 	manifest, err := exec.Command(bin, "manifest").Output()
 	if err != nil {
 		return fmt.Errorf("the plugin.yaml of %s: %w", name, err)
 	}
+	return remote(tb, home, profile, bin, manifest, bundle, definitions)
+}
+
+// RemoteExample installs the remote example of the plugin directory dir, its plugin.yaml
+// and its bundle.yaml, into home for profile and starts its instance, as Remote does for
+// a remote test plugin: its main is the package cmd/<name> of dir, where <name> is the
+// base name of dir and the first word of its entrypoint is ./<name> (ADR-061 decision
+// 51). Call it from Options.Install.
+func RemoteExample(tb testing.TB, home, profile, dir, definitions string) error {
+	tb.Helper()
+	manifest, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	if err != nil {
+		return err
+	}
+	bundle, err := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
+	if err != nil {
+		return err
+	}
+	return remote(tb, home, profile, remoteBinary(tb, filepath.Join(dir, "cmd", filepath.Base(dir))), manifest, bundle, definitions)
+}
+
+// remote writes the row of the remote plugin of manifest and bundle through
+// trusted.RemoteRow, makes the pairs of its id, starts its main bin and adds its line to
+// the endpoint table of home.
+func remote(tb testing.TB, home, profile, bin string, manifest, bundle []byte, definitions string) error {
+	tb.Helper()
 	m := struct{ ID string }{}
 	if err := yamlID(manifest, &m.ID); err != nil {
 		return err
 	}
-	if err := trusted.InstallRemote(home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
+	if err := trusted.RemoteRow(tb, home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
 		return err
 	}
 	if err := operations.Pair(context.Background(), home, m.ID); err != nil {
@@ -146,11 +175,36 @@ func Remote(tb testing.TB, home, profile, name string, bundle []byte, definition
 		addr := l.Addr().String()
 		l.Close()
 		if startRemote(tb, bin, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
-			table := fmt.Sprintf(`{"tableVersion": 1, "endpoints": [{"name": %q, "address": %q, "attempt": "%032x"}]}`, m.ID, addr, 1)
-			return os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(table), 0o600)
+			return withLine(filepath.Join(home, "sidecars.json"), m.ID, addr)
 		}
 	}
 	return fmt.Errorf("the instance of %s does not listen", m.ID)
+}
+
+// withLine writes the endpoint table at p with a line of the plugin id at addr, beside
+// the lines it holds, sorted by name (ADR-047 decision 29).
+func withLine(p, id, addr string) error {
+	type line struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+		Attempt string `json:"attempt"`
+	}
+	t := struct {
+		TableVersion int    `json:"tableVersion"`
+		Endpoints    []line `json:"endpoints"`
+	}{TableVersion: 1}
+	if b, err := os.ReadFile(p); err == nil {
+		if err := json.Unmarshal(b, &t); err != nil {
+			return err
+		}
+	}
+	t.Endpoints = append(t.Endpoints, line{Name: id, Address: addr, Attempt: fmt.Sprintf("%032x", 1)})
+	slices.SortFunc(t.Endpoints, func(a, b line) int { return strings.Compare(a.Name, b.Name) })
+	b, err := json.Marshal(t)
+	if err == nil {
+		err = os.WriteFile(p, b, 0o600)
+	}
+	return err
 }
 
 // yamlID reads the top-level line id of a plugin.yaml.

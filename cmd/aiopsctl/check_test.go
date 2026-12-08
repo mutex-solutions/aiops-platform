@@ -205,11 +205,6 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 	}
 }
 
-// bootFails marks the plugins whose T3 boot fails on this commit (ADR-063 decision 29).
-var bootFails = expectfail.Set{
-	"examples/echoer-remote": "lane A3: test/trusted.RemoteRow boots it through the code of install",
-}
-
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
 // T3): the test binary, which links every plugin of plugins/ and examples/, boots on a
 // home that trusts its manifest with a composition that holds a row of each plugin that
@@ -220,7 +215,9 @@ var bootFails = expectfail.Set{
 // examples/ is a row of one of the two. The proxy plugin, which has no row of its own,
 // is the proxy row of a locked remote test plugin that the harness installs into the
 // throwaway home, with its instance started as the test's own process (ADR-063 decision
-// 31, its note of 2026-12-05).
+// 31, its note of 2026-12-05); so is the remote example, examples/echoer-remote, whose
+// row is its own. Both are written through the code of install (test/trusted.RemoteRow;
+// ADR-020 decision 32).
 func TestBootOfEachPluginsRow(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -229,25 +226,29 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
-		"examples/stamper": "stamper", "examples/caller": "caller"}
+		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
 		if _, ok := server[dir]; !ok && !slices.Contains(cli, dir) {
-			bootFails.Run(t, dir, func(t testing.TB) { t.Errorf("%s has no row in either T3 boot of this case", dir) })
+			t.Errorf("%s has no row in either T3 boot of this case", dir)
 		}
 	}
 	enable := filepath.Join(t.TempDir(), "enable.yml")
-	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n"), 0o644); err != nil {
+	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
-		if err := harness.Remote(t, home, "t3", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 5}}`); err != nil {
+		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
+		if err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
+			return err
+		}
+		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "echoer-remote"), defs); err != nil {
 			return err
 		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo]\n",
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +

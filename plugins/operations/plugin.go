@@ -62,7 +62,7 @@ func Pair(ctx context.Context, home, id string) error { return ops.Pair(ctx, hom
 // and 38). Where release is true, key is the release key of the binary under test, which
 // alone signs an id under aiops/ or contrib/, and trust.yaml gains nothing.
 func RemoteRow(ctx context.Context, home, profile, layout, key string, release bool) error {
-	return errors.New("operations: the writer of a remote row is not built")
+	return ops.Library{LockWait: 2 * time.Minute}.RemoteRow(ctx, home, profile, layout, key, release)
 }
 
 // served is what an activation provides: the library, each call refused with
