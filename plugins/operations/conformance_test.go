@@ -217,18 +217,22 @@ func (b box) Render(ctx context.Context, q launch.RenderRequest) (launch.Rendere
 func (b box) Shipped(ctx context.Context) (map[string][]byte, error) { return b.s.Shipped, ctx.Err() }
 
 // Gate answers the verdict of the Setup at plugin install; at plugin check it passes
-// every clause it evaluates, and denies check 10 where the attestation does not name the
-// plugin of the Setup, under the id that its manifest names.
+// every clause it evaluates, denies check 10 where the attestation does not name the
+// plugin of the Setup, under the id that its manifest names, and denies check 9 where
+// remote code of the Setup provides a key, as boot's gate does (ADR-061 decision 53).
 func (b box) Gate(ctx context.Context, q launch.GateRequest) (launch.Verdict, error) {
 	if q.Entry == "plugin install" {
 		return b.s.Verdict, ctx.Err()
 	}
 	v := launch.Verdict{Entry: q.Entry}
-	for _, n := range []int{1, 2, 5, 7, 8, 10} {
+	for _, n := range []int{1, 2, 5, 7, 8, 9, 10} {
 		v.Clauses = append(v.Clauses, launch.Clause{Check: n, Outcome: launch.OutcomePass})
 	}
 	if !strings.Contains(string(q.Attestation), idOf(q.Manifest, b.s.Plugin.Summary.ID)+"@"+b.s.Plugin.Summary.Version) {
-		v.Clauses[5].Outcome = launch.OutcomeDeny
+		v.Clauses[6].Outcome = launch.OutcomeDeny
+	}
+	if sum := b.s.Plugin.Summary; slices.Contains(sum.Runtimes, "remote") && len(sum.Provides) > 0 {
+		v.Clauses[5] = launch.Clause{Check: 9, Clause: "contribution-set", Outcome: launch.OutcomeDeny, Reason: "remote code provides no key"}
 	}
 	return v, ctx.Err()
 }

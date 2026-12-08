@@ -37,13 +37,22 @@ type checkReport struct {
 		}
 	}
 	Attestation []byte
+	NotRun      []int
 }
 
 // The outcomes of a step.
 const (
 	stepPass          = "pass"
 	stepNotApplicable = "not applicable"
+	stepNotRun        = "not run"
 )
+
+// runtimeSwitch is the switch of ADR-061 decision 62: where the environment sets it to
+// "required", a step that plugin check reports not run, as step 7 of remote code on a
+// host with no container runtime, fails the case, and the check runs it. The CI jobs
+// that hold a container runtime set it; make check needs none, and without the switch
+// the case passes such a step and prints it.
+const runtimeSwitch = "AIOPS_PLUGIN_CHECK_RUNTIME"
 
 // plugins returns, by slash path from the repository root, each directory under plugins/
 // and examples/ that holds a plugin.yaml: the plugins that standing rule 2 holds to plugin
@@ -86,7 +95,7 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 
 // checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
 var checkFails = expectfail.Set{
-	"examples/echoer-remote": "lane T3: T3 lifts the refusal of remote code at check and reads its step 3",
+	"examples/echoer-remote": "lane T3: Check refuses remote code",
 }
 
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
@@ -98,7 +107,12 @@ var checkFails = expectfail.Set{
 // of examples/ is the filled-in echoer of step A2 of the exit (ADR-060 decision 30):
 // steps 1 to 5 and 7 pass, step 4 reports the generated two-tenant case that did not
 // run, which the attestation names (question Q7), steps 6 and 8 are not applicable, and
-// the report that --json prints is kept, with the attestation it would sign.
+// the report that --json prints is kept, with the attestation it would sign. The remote
+// Go echoer, examples/echoer-remote, passes steps 1 to 5 in the runtime remote, and step
+// 7 packs its image on the container runtime of the host, so that the attestation names
+// the runtime remote; on a host with none, step 7 is not run, which passes and is
+// printed unless the switch of ADR-061 decision 62, runtimeSwitch, is "required"
+// (ADR-063 decision 31; G3-D15).
 func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -125,15 +139,29 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
 		t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
 	}
-	outcomes := map[int]string{}
+	outcomes, required := map[int]string{}, os.Getenv(runtimeSwitch) == "required"
 	for _, s := range rep.Steps {
-		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable {
+		notRun := s.Outcome == stepNotRun && slices.Contains(rep.NotRun, s.N) && !required
+		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable && !notRun {
 			t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
 		}
+	}
+	if dir == "examples/echoer-remote" {
+		remoteOne(t, dir, outcomes, rep)
+	}
+	if len(rep.NotRun) > 0 {
+		t.Logf("%s: step %v not run, and no attestation: %s is %q", dir, rep.NotRun, runtimeSwitch, os.Getenv(runtimeSwitch))
+		if required || rep.Attestation != nil {
+			t.Errorf("%s: step %v not run, with the attestation %s, under %s=%q", dir, rep.NotRun, rep.Attestation, runtimeSwitch, os.Getenv(runtimeSwitch))
+		}
+		return
 	}
 	st, err := boot.ReadAttestation(dir, rep.Attestation)
 	if err != nil {
 		t.Fatalf("%s: the attestation it would sign: %v", dir, err)
+	}
+	if dir == "examples/echoer-remote" && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions["echoers"].Suite == nil) {
+		t.Errorf("%s: the attestation names the runtimes %v and echoers %+v; want the runtime remote and the suite of echoers", dir, st.Runtimes, st.Definitions["echoers"])
 	}
 	if dir != "examples/echoer" {
 		return
@@ -161,6 +189,20 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	}
 	if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
 		t.Errorf("step A2: the kept --json report does not read back: %v", err)
+	}
+}
+
+// remoteOne holds the report of plugin check on the remote Go echoer: steps 1 to 5
+// pass, the suite of echoers in the runtime remote among them, steps 6 and 8 do not
+// apply, and step 7 passes or, on a host with no container runtime, is not run.
+func remoteOne(t testing.TB, dir string, outcomes map[int]string, rep checkReport) {
+	for n, want := range map[int]string{1: stepPass, 2: stepPass, 3: stepPass, 4: stepPass, 5: stepPass, 6: stepNotApplicable, 8: stepNotApplicable} {
+		if outcomes[n] != want {
+			t.Errorf("%s: step %d is %s, want %s", dir, n, outcomes[n], want)
+		}
+	}
+	if o := outcomes[7]; o != stepPass && (o != stepNotRun || !slices.Equal(rep.NotRun, []int{7})) {
+		t.Errorf("%s: step 7 is %s, NotRun %v; want pass, or not run and named", dir, o, rep.NotRun)
 	}
 }
 
