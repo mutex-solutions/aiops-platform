@@ -108,7 +108,7 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 		t.Fatalf("the operations row is %v, %v", st, err)
 	}
 	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host,
-		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s) }, Units: func() []string { return units(tools) }}
+		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s); tools.Images = images(home) }, Units: func() []string { return units(tools) }}
 }
 
 // runtime is the launch fake's toolbox that answers as r: a kernel container in the
@@ -125,6 +125,22 @@ func runtime(r conformance.Runtime, s conformance.Setup) launchfake.Tools {
 		}
 	}
 	return launchfake.Tools{NoRuntime: r.None, Kernel: r.Kernel, FromNone: true, Running: r.Running, Systemd: r.Systemd, Fails: fails}
+}
+
+// images returns the image reference by digest that the fragment of each remote plugin
+// id of home names, which the container of its unit runs.
+func images(home string) map[string]string {
+	refs := map[string]string{}
+	files, _ := filepath.Glob(filepath.Join(home, "remote", "units", "*", "*", "compose.yaml"))
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, l := range strings.Split(string(b), "\n") {
+			if ref, ok := strings.CutPrefix(strings.TrimSpace(l), "image: "); ok {
+				refs[filepath.Base(filepath.Dir(filepath.Dir(f)))+"/"+filepath.Base(filepath.Dir(f))] = ref
+			}
+		}
+	}
+	return refs
 }
 
 // units returns the calls of Unit of tools, each "<action> <plugin id>".
@@ -159,6 +175,17 @@ type box struct {
 // Build answers what the Setup says the builder built.
 func (b box) Build(ctx context.Context, _ launch.BuildRequest) (launch.Built, error) {
 	return b.s.Built, ctx.Err()
+}
+
+// Unit answers as the launch fake's Tools answer, with the manifest digest of the image
+// that a container runs, which a container runtime reports beside its reference by
+// digest: the digest of that reference.
+func (b box) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
+	r, err := b.Tools.Unit(ctx, q)
+	if c := r.Container; c != nil && c.Digest == "" {
+		_, c.Digest, _ = strings.Cut(c.Image, "@")
+	}
+	return r, err
 }
 
 // Image answers as the launch fake's Tools answer, and where they build it writes the

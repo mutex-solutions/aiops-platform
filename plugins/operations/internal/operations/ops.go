@@ -26,6 +26,7 @@ type Library struct {
 	LockWait time.Duration  // how long a second writer waits for write.lock
 	Box      launch.Toolbox // the launcher's toolbox, which renders and ships the profiles
 	host     *host          // the site user and SELinux of the host; nil for this process and host
+	attach   time.Duration  // the wait after an attach that leaves the no-network mode; attachWait where zero
 }
 
 // bundleFile is the name of the bundle of a distribution manifest: beside it in the
@@ -255,3 +256,6 @@ func (Library) Start(context.Context, def.StartRequest) (def.Started, error) {
 func (Library) RenewKernel(context.Context, def.RenewKernelRequest) (def.Renewed, error) {
 	return def.Renewed{}, errNotBuilt
 }
+
+// kernelNetwork stands for the code of plugin start until it is built.
+func kernelNetwork(string) string { return "" }
