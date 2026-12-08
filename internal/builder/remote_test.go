@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The test file of suites/runtime-remote.test is written from the signed manifest that
@@ -34,12 +33,6 @@ func TestRemoteSuiteTest(t *testing.T) {
 			t.Fatal(err)
 		}
 		return d
-	}
-	marks := expectfail.Set{
-		"the test distribution serves two registries and probe": "lane B3: the text of suites/runtime-remote.test is not written",
-		"the release serves no callback":                        "lane B3: the text of suites/runtime-remote.test is not written",
-		"a served major with no package of its own":             "lane B3: the text of suites/runtime-remote.test is not written",
-		"the server links the runner":                           "lane B3: the builder does not refuse internal/remotesuite in the graph of a server",
 	}
 	for _, tc := range []struct {
 		name string
@@ -81,6 +74,6 @@ func TestRemoteSuiteTest(t *testing.T) {
 			}
 		}},
 	} {
-		marks.Run(t, tc.name, tc.body)
+		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
 	}
 }

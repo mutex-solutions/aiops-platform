@@ -787,12 +787,16 @@ func requirers(graph, target string) string {
 }
 
 // fakes refuses a fake or sdk/testkit package in the package graph of the server
-// (07:47; ADR-060 decisions 22 and 58), and a package under testdata/, which go builds
-// once a package imports it and which neither the module table nor plugin vet reads.
+// (07:47; ADR-060 decisions 22 and 58), a package under testdata/, which go builds
+// once a package imports it and which neither the module table nor plugin vet reads, and
+// internal/remotesuite, whose Unix dial no server holds: Go admits an import of an
+// internal package by path from the scratch module (ADR-044 decisions 32 and 45).
 func fakes(pkgs []Package) error {
 	var errs []error
 	for _, p := range pkgs {
 		switch elems := strings.Split(p.ImportPath, "/"); {
+		case p.ImportPath == rootModule+"/internal/remotesuite" || strings.HasPrefix(p.ImportPath, rootModule+"/internal/remotesuite/"):
+			errs = append(errs, fmt.Errorf("the server links %s, the runner of the binary that drives a remote process, whose Unix dial no server holds (ADR-044 decisions 32 and 45)", p.ImportPath))
 		case slices.Contains(elems, "fake") || strings.HasPrefix(p.ImportPath, rootModule+"/sdk/testkit"):
 			errs = append(errs, fmt.Errorf("the server links %s, a fake or sdk/testkit package (07:47; ADR-060 decision 58)", p.ImportPath))
 		case slices.Contains(elems, "testdata"):

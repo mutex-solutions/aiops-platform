@@ -45,10 +45,12 @@ const (
 // decision 21): plugingen, the import analyzer and plugin vet, the suites, the runner
 // of the suite binaries it embeds (ADR-060 decision 46) and the templates, the
 // builder, the launcher of aiopsctl, and the part that runs the container runtime
-// (ADR-047 decision 38); builderLibs are the modules
+// (ADR-047 decision 38), with the runner of the binary that drives a remote process,
+// which holds the Unix dial (ADR-044 decisions 32 and 45); builderLibs are the modules
 // that only the builder links (ADR-044, Consequences).
 var (
-	toolbox     = []string{"internal/plugingen", "internal/vet", "internal/authoring", "internal/packsuite", "templates", "internal/builder", "internal/aiopsctl", "internal/container"}
+	toolbox = []string{"internal/plugingen", "internal/vet", "internal/authoring", "internal/packsuite", "templates", "internal/builder", "internal/aiopsctl",
+		"internal/container", "internal/remotesuite"}
 	builderLibs = []string{"golang.org/x/tools", "github.com/google/licenseclassifier/v2", "github.com/sergi/go-diff", "github.com/davecgh/go-spew"}
 )
 
@@ -262,9 +264,12 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// of the tests imports the root package of sdk/remote, v0, handshake and kernelside,
 		// and a main package there, a remote test plugin, also sdk/remotehost and the
 		// generated adapters (decisions 56 and 57, their notes of 2026-12-01 and 2026-12-05).
+		// The runner of the binary that drives a remote process imports those four and the
+		// generated adapters, and never sdk/remotehost (ADR-044 decisions 32 and 45).
 		plugin := main && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) {
-			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>", docInProc)
+		suite := hasPath(rel, "internal/remotesuite") && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) && !suite {
+			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>; internal/remotesuite those four and sdk/remote/def/<name>/v<N>", docInProc)
 		}
 	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {

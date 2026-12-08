@@ -19,7 +19,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // repoFile is the absolute path of p, a slash path below the root of the repository.
@@ -121,16 +120,6 @@ func TestSuiteInTheRuntimeRemote(t *testing.T) {
 	step5 := step4
 	step5.Definitions, step5.Halves = map[string]string{"echoers": "0.2"}, []string{"obligations"}
 
-	marks := expectfail.Set{
-		"steps 4 and 5 each run a process of their own and report a SuiteReport":                "lane B3: the remote form of Suite is not built",
-		"the run directory is gone after a pass, a failure and a cancel":                        "lane B3: the remote form of Suite is not built",
-		"a file at the socket before the start fails the run":                                   "lane B3: the remote form of Suite is not built",
-		"an entrypoint that never listens fails at the bound with its output":                   "lane B3: the remote form of Suite is not built",
-		"a run directory with no socket fails and dials nothing else":                           "lane B3: the remote form of Suite is not built",
-		"the injects of the proxy fiber are sidecars, cmdline and the handshake entry of boot":  "lane B3: the remote form of Suite is not built",
-		"against test/dist the callback of probe is served through its fake":                    "lane B3: the remote form of Suite is not built",
-		"outside the root module the answer is ErrNotCarried naming suites/runtime-remote.test": "lane B3: the remote form of Suite is not built",
-	}
 	for _, tc := range []struct {
 		name string
 		body func(t testing.TB)
@@ -300,7 +289,7 @@ func TestSuiteInTheRuntimeRemote(t *testing.T) {
 			}
 		}},
 	} {
-		marks.Run(t, tc.name, tc.body)
+		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
 	}
 }
 

@@ -523,6 +523,7 @@ entries:
       - {source: "google.golang.org/grpc@v1.82.1 LICENSE, NOTICE.txt and AUTHORS, and the modules that its packages grpc and credentials reach in the build list of the root module (licence record 10.2)", read: "2026-11-27", version: v1.82.1}
     mark: needs-approval
     importers:
+      - {dir: internal/remotesuite, decision: "ADR-063 decision 42 and ADR-044 decisions 32, 33 and 45: the runner of suites/runtime-remote.test, whose Unix dial makes the connection of the binary to the socket of its run"}
       - {dir: plugins/remote, decision: "ADR-063 decisions 11 and 42 and ADR-044 decision 39: the proxy plugin, whose internal package reads the codes of the statuses of the remote protocol and whose tests play a scripted instance over TLS"}
       - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
       - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}

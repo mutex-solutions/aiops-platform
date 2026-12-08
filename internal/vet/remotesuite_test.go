@@ -5,8 +5,6 @@ package vet
 import (
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // internal/remotesuite, the runner of the binary that drives a remote process, imports
@@ -17,10 +15,6 @@ import (
 func TestImportsOfTheRemoteRunner(t *testing.T) {
 	closure := func(deps map[string][]string) ListDeps {
 		return func(_, pkg string) ([]string, error) { return deps[pkg], nil }
-	}
-	marks := expectfail.Set{
-		"the runner imports the kernel side, v0, handshake, the root package and an adapter": "lane B3: U2 holds no row of internal/remotesuite",
-		"aiops links the runner": "lane B3: internal/remotesuite is not on the toolbox list",
 	}
 	for _, tc := range []struct {
 		name, file, src string
@@ -36,7 +30,7 @@ func TestImportsOfTheRemoteRunner(t *testing.T) {
 		{"aiops links the runner", "cmd/aiops/main.go", "package main\n", map[string][]string{"./cmd/aiops": {"fmt", mp + "/internal/remotesuite"}},
 			"cmd/aiops: dependency closure contains " + mp + "/internal/remotesuite: no part of the toolbox in a server binary"},
 	} {
-		marks.Run(t, tc.name, func(t testing.TB) {
+		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			write(t, d, tc.file, tc.src)
 			err := Imports(d, testRegister, closure(tc.deps))
