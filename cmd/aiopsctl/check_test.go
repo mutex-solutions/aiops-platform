@@ -16,7 +16,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -216,34 +215,32 @@ func stepOf(job []string, name string) (int, string) {
 // Makefile names the switch and says that make check needs no container runtime.
 func TestTheTestJobRequiresStep7(t *testing.T) {
 	repo := abs(t, filepath.Join("..", ".."))
-	expectfail.Run(t, "lane T3: the test job holds no container runtime and sets no switch", func(t testing.TB) {
-		ci, err := os.ReadFile(filepath.Join(repo, ".github", "workflows", "ci.yml"))
-		mk, merr := os.ReadFile(filepath.Join(repo, "Makefile"))
-		if err != nil || merr != nil {
-			t.Fatal(err, merr)
+	ci, err := os.ReadFile(filepath.Join(repo, ".github", "workflows", "ci.yml"))
+	mk, merr := os.ReadFile(filepath.Join(repo, "Makefile"))
+	if err != nil || merr != nil {
+		t.Fatal(err, merr)
+	}
+	_, rest, _ := strings.Cut(string(ci), "\n  test:\n")
+	var job []string
+	for _, l := range strings.Split(rest, "\n") {
+		if len(l) > 2 && l[2] != ' ' && strings.HasPrefix(l, "  ") {
+			break
 		}
-		_, rest, _ := strings.Cut(string(ci), "\n  test:\n")
-		var job []string
-		for _, l := range strings.Split(rest, "\n") {
-			if len(l) > 2 && l[2] != ' ' && strings.HasPrefix(l, "  ") {
-				break
-			}
-			job = append(job, l)
-		}
-		i, pinned := stepOf(job, "Pinned container runtime")
-		j, check := stepOf(job, "plugin check and T3 boot of every plugin")
-		if i < 0 || j < 0 || i > j || !strings.Contains(pinned, "make container-runtime") || !strings.Contains(pinned, `>> "$GITHUB_ENV"`) {
-			t.Errorf("the test job runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
-		}
-		if !strings.Contains(check, runtimeSwitch+": required") || !strings.Contains(check, "run: make plugin-check") {
-			t.Errorf("the step of plugin check sets no %s: required:\n%s", runtimeSwitch, check)
-		}
-		_, target, _ := strings.Cut(string(mk), "# `make plugin-check` is standing rule 2")
-		target, _, _ = strings.Cut(target, ".PHONY: plugin-check")
-		if !strings.Contains(target, runtimeSwitch) || !strings.Contains(target, "needs no container runtime") {
-			t.Errorf("the comment of the plugin-check target names no %s, or no make check that needs no container runtime:\n%s", runtimeSwitch, target)
-		}
-	})
+		job = append(job, l)
+	}
+	i, pinned := stepOf(job, "Pinned container runtime")
+	j, check := stepOf(job, "plugin check and T3 boot of every plugin")
+	if i < 0 || j < 0 || i > j || !strings.Contains(pinned, "make container-runtime") || !strings.Contains(pinned, `>> "$GITHUB_ENV"`) {
+		t.Errorf("the test job runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
+	}
+	if !strings.Contains(check, runtimeSwitch+": required") || !strings.Contains(check, "run: make plugin-check") {
+		t.Errorf("the step of plugin check sets no %s: required:\n%s", runtimeSwitch, check)
+	}
+	_, target, _ := strings.Cut(string(mk), "# `make plugin-check` is standing rule 2")
+	target, _, _ = strings.Cut(target, ".PHONY: plugin-check")
+	if !strings.Contains(target, runtimeSwitch) || !strings.Contains(target, "needs no container runtime") {
+		t.Errorf("the comment of the plugin-check target names no %s, or no make check that needs no container runtime:\n%s", runtimeSwitch, target)
+	}
 }
 
 // remoteOne holds the report of plugin check on the remote Go echoer: steps 1 to 5

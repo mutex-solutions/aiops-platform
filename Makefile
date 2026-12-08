@@ -358,7 +358,11 @@ peer-check:
 # embeds through a key made in the test, and runs plugin check on every plugin under
 # plugins/ and examples/; a T3 boot runs a row of each, in the test binary or in the cli
 # profile of that aiopsctl. -short skips both cases, so this target fails, and does not
-# skip, when they do not run.
+# skip, when they do not run. make check needs no container runtime: on a host with
+# none, step 7 of plugin check of remote code is not run, which the case prints and
+# passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
+# decision 62 that the test job of CI sets, with the pinned runtime, so that a step
+# that did not run fails it.
 .PHONY: plugin-check
 plugin-check:
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \

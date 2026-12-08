@@ -341,6 +341,14 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
           go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1900 provisional
+      - name: Pinned container runtime
+        # ADR-061 decision 62: the step below runs plugin check on remote code, whose step
+        # 7 packs its image on a container runtime, so the job holds the pinned one of the
+        # remote-runtime job (ADR-063 decision 37; G3-D7) and hands its client's
+        # environment to the later steps.
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
       - name: plugin check and T3 boot of every plugin
         # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
         # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
@@ -348,7 +356,11 @@ jobs:
         # plugin under plugins/ and examples/, the five core plugins of S1 included; a T3
         # boot runs a row of each, in the test binary or in the cli profile of that
         # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
-        # skip, when they do not run (see the plugin-check target of the Makefile).
+        # skip, when they do not run (see the plugin-check target of the Makefile). The
+        # switch of ADR-061 decision 62 makes a step that plugin check reports not run
+        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime.
+        env:
+          AIOPS_PLUGIN_CHECK_RUNTIME: required
         run: make plugin-check
       - name: Failure matrix, the cells of S2b
         # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
