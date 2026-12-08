@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -476,73 +475,71 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 // with no lock it restarts each unit that ran, and one that it cannot restart is
 // not-restarted with its command (ADR-061 decisions 70 and 73).
 func TestRenewKernel(t *testing.T) {
-	expectfail.Test(t, "lane U3: plugin renew-kernel is not built", func(t *testing.T) {
-		b := newUnitBox()
-		l, home := site(t, b)
-		l.attach = time.Millisecond
-		renew := func() (def.Renewed, error) {
-			return l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	b := newUnitBox()
+	l, home := site(t, b)
+	l.attach = time.Millisecond
+	renew := func() (def.Renewed, error) {
+		return l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	}
+	before := tree(t, Home{Dir: home})
+	b.none = true
+	if _, err := renew(); !errors.Is(err, launch.ErrNoRuntime) || !equal(tree(t, Home{Dir: home}), before) {
+		t.Errorf("no runtime: %v", err)
+	}
+	b.none = false
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "u:r:t:s0", nil }, setLabel: func(string, string) error { return errors.New("refused") }}
+	if _, err := renew(); err == nil || !equal(tree(t, Home{Dir: home}), before) {
+		t.Errorf("a label that is refused: %v; want the old pair whole", err)
+	}
+	l.host = nil
+	oldKey := before["remote/kernel/key.pem"]
+	b.running, b.calls = true, nil
+	r, err := renew()
+	after := tree(t, Home{Dir: home})
+	name := unit.Name("acme/echo-remote")
+	if err != nil || r.Fingerprint == "" || r.Fingerprint != fingerprint(t, filepath.Join(home, "remote", "kernel", "cert.pem")) || len(r.Units) != 1 ||
+		r.Units[0].Outcome != def.UnitRestarted || !strings.Contains(r.Units[0].Image, "@sha256:") {
+		t.Fatalf("RenewKernel = %+v, %v", r, err)
+	}
+	for rel, data := range after {
+		if strings.Contains(data, oldKey) {
+			t.Errorf("%s holds the old key", rel)
 		}
-		before := tree(t, Home{Dir: home})
-		b.none = true
-		if _, err := renew(); !errors.Is(err, launch.ErrNoRuntime) || !equal(tree(t, Home{Dir: home}), before) {
-			t.Errorf("no runtime: %v", err)
+	}
+	for _, rel := range []string{"remote/instances/acme/echo-remote/key.pem", "remote/instances/acme/echo-remote/cert.pem", "remote/pins/acme/echo-remote/cert.pem"} {
+		if after[rel] != before[rel] {
+			t.Errorf("%s changed", rel)
 		}
-		b.none = false
-		l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
-			getLabel: func(string) (string, error) { return "u:r:t:s0", nil }, setLabel: func(string, string) error { return errors.New("refused") }}
-		if _, err := renew(); err == nil || !equal(tree(t, Home{Dir: home}), before) {
-			t.Errorf("a label that is refused: %v; want the old pair whole", err)
-		}
-		l.host = nil
-		oldKey := before["remote/kernel/key.pem"]
-		b.running, b.calls = true, nil
+	}
+	if after["remote/instances/acme/echo-remote/kernel.pem"] != after["remote/kernel/cert.pem"] || after["remote/kernel/cert.pem"] == before["remote/kernel/cert.pem"] {
+		t.Error("kernel.pem of the instance is not the new certificate")
+	}
+	if want := []string{"state acme/echo-remote", "stop acme/echo-remote", "start acme/echo-remote", "state acme/echo-remote"}; !slices.Equal(b.calls, want) {
+		t.Errorf("Unit was asked %q; want %q, none under the lock", b.calls, want)
+	}
+	for _, c := range []struct {
+		fails   map[string]error
+		command string
+	}{
+		{map[string]error{"stop": errors.New("the stop fails")}, "docker restart " + name},
+		{map[string]error{"start": errors.New("the start fails")}, "aiopsctl plugin start acme/echo-remote"},
+	} {
+		b.running, b.fails = true, c.fails
 		r, err := renew()
-		after := tree(t, Home{Dir: home})
-		name := unit.Name("acme/echo-remote")
-		if err != nil || r.Fingerprint == "" || r.Fingerprint != fingerprint(t, filepath.Join(home, "remote", "kernel", "cert.pem")) || len(r.Units) != 1 ||
-			r.Units[0].Outcome != def.UnitRestarted || !strings.Contains(r.Units[0].Image, "@sha256:") {
-			t.Fatalf("RenewKernel = %+v, %v", r, err)
+		if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != c.command || r.Units[0].Reason == "" {
+			t.Errorf("%v: %+v, %v; want not-restarted with %q", c.fails, r.Units, err, c.command)
 		}
-		for rel, data := range after {
-			if strings.Contains(data, oldKey) {
-				t.Errorf("%s holds the old key", rel)
-			}
-		}
-		for _, rel := range []string{"remote/instances/acme/echo-remote/key.pem", "remote/instances/acme/echo-remote/cert.pem", "remote/pins/acme/echo-remote/cert.pem"} {
-			if after[rel] != before[rel] {
-				t.Errorf("%s changed", rel)
-			}
-		}
-		if after["remote/instances/acme/echo-remote/kernel.pem"] != after["remote/kernel/cert.pem"] || after["remote/kernel/cert.pem"] == before["remote/kernel/cert.pem"] {
-			t.Error("kernel.pem of the instance is not the new certificate")
-		}
-		if want := []string{"state acme/echo-remote", "stop acme/echo-remote", "start acme/echo-remote", "state acme/echo-remote"}; !slices.Equal(b.calls, want) {
-			t.Errorf("Unit was asked %q; want %q, none under the lock", b.calls, want)
-		}
-		for _, c := range []struct {
-			fails   map[string]error
-			command string
-		}{
-			{map[string]error{"stop": errors.New("the stop fails")}, "docker restart " + name},
-			{map[string]error{"start": errors.New("the start fails")}, "aiopsctl plugin start acme/echo-remote"},
-		} {
-			b.running, b.fails = true, c.fails
-			r, err := renew()
-			if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != c.command || r.Units[0].Reason == "" {
-				t.Errorf("%v: %+v, %v; want not-restarted with %q", c.fails, r.Units, err, c.command)
-			}
-			b.fails = nil
-		}
-		b.running = false
-		if r, err := renew(); err != nil || r.Units[0].Outcome != def.UnitNotRunning {
-			t.Errorf("a unit that does not run: %+v, %v", r.Units, err)
-		}
-		if err := os.RemoveAll(filepath.Join(home, "remote", "kernel")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := renew(); err == nil || err.Error() != "operations: refused: "+home+" holds no kernel pair: no remote artifact is installed" {
-			t.Errorf("no kernel pair: %v", err)
-		}
-	})
+		b.fails = nil
+	}
+	b.running = false
+	if r, err := renew(); err != nil || r.Units[0].Outcome != def.UnitNotRunning {
+		t.Errorf("a unit that does not run: %+v, %v", r.Units, err)
+	}
+	if err := os.RemoveAll(filepath.Join(home, "remote", "kernel")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renew(); err == nil || err.Error() != "operations: refused: "+home+" holds no kernel pair: no remote artifact is installed" {
+		t.Errorf("no kernel pair: %v", err)
+	}
 }

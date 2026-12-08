@@ -254,6 +254,11 @@ func removedRemote(h Home, id string) ([]Change, error) {
 // hexadecimal, as the pin of ADR-041 decision 21; "" for a file that holds none.
 func certSum(p string) string {
 	b, _ := os.ReadFile(p)
+	return derSum(b)
+}
+
+// derSum is certSum of the PEM bytes b.
+func derSum(b []byte) string {
 	blk, _ := pem.Decode(b)
 	if blk == nil || blk.Type != "CERTIFICATE" {
 		return ""

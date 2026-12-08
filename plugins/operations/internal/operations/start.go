@@ -419,3 +419,118 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change
 	}
 	return true
 }
+
+// RenewKernel is plugin renew-kernel (ADR-061 decisions 70 and 73; ADR-041 decision 43).
+// It reads the state of the unit of every installed remote plugin id, ending with
+// nothing written on a host with no container runtime; under the lock it refuses a home
+// with no remote/kernel/, checks the closed directories, makes a new pair of the kernel
+// with the function of install, writes its certificate as kernel.pem into the directory
+// of every instance, which it labels, and replaces remote/kernel/; then with no lock it
+// restarts each unit that ran, after the checks that Start makes before it starts
+// anything, and reports each id: restarted, not-running, or not-restarted with the
+// command to run, with ErrNotRestarted.
+func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def.Renewed, error) {
+	h, err := l.home(r.Home)
+	if err != nil {
+		return def.Renewed{}, err
+	}
+	ids := remoteIDs(h)
+	states := map[string]launch.UnitReport{}
+	for _, id := range ids {
+		if states[id], err = l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "state"}); err != nil {
+			return def.Renewed{}, err
+		}
+	}
+	var out def.Renewed
+	var notes []string
+	done, err := h.Write(ctx, Write{Command: "plugin renew-kernel",
+		Plan: func() ([]Change, error) {
+			if _, err := os.Stat(h.path("remote/kernel")); err != nil {
+				return nil, refused("%s holds no kernel pair: no remote artifact is installed", h.Dir)
+			}
+			uid, _ := l.system().ids()
+			var changes []Change
+			key, cert, err := newKernelPair()
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range remoteIDs(h) {
+				n, err := closed(h, id, uid)
+				if err != nil {
+					return nil, err
+				}
+				notes = append(notes, n...)
+				dir := h.path("remote/instances/" + id)
+				files := map[string][]byte{"kernel.pem": cert}
+				for _, f := range []string{"key.pem", "cert.pem"} {
+					if files[f], err = os.ReadFile(filepath.Join(dir, f)); err != nil {
+						return nil, err
+					}
+				}
+				changes = append(changes, Change{Path: "remote/instances/" + id, Files: files, Instance: true})
+			}
+			out.Fingerprint = derSum(cert)
+			notes = append(notes, fmt.Sprintf("a new kernel pair was made for %s: %s", h.Dir, out.Fingerprint))
+			return append(changes, Change{Path: "remote/kernel", Files: map[string][]byte{"key.pem": key, "cert.pem": cert}}), nil
+		},
+		Applied: func(*Done) error {
+			for _, id := range remoteIDs(h) {
+				n, err := l.system().label(h.path("remote/instances/" + id))
+				if err != nil {
+					return err
+				}
+				notes = append(notes, n...)
+			}
+			return nil
+		},
+	})
+	out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, notes...)}
+	if err != nil {
+		return out, err
+	}
+	var failed []string
+	for _, id := range ids {
+		u := l.restart(ctx, r.Caller, h, id, states[id])
+		if u.Outcome == def.UnitNotRestarted {
+			failed = append(failed, id)
+		}
+		out.Units = append(out.Units, u)
+	}
+	if len(failed) > 0 {
+		return out, fmt.Errorf("%w: %s", def.ErrNotRestarted, strings.Join(failed, ", "))
+	}
+	return out, nil
+}
+
+// restart restarts the unit of id that ran on the new pair, as Start restarts one where
+// it made a new pair (ADR-061 decision 70, step 3; decision 73).
+func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, st launch.UnitReport) def.UnitDone {
+	u := def.UnitDone{ID: id, Target: cmp.Or(st.Target, "compose")}
+	if st.Container == nil || !st.Container.Running {
+		u.Outcome = def.UnitNotRunning
+		return u
+	}
+	again := "docker restart " + unit.Name(id)
+	if u.Target == "systemd" {
+		again = "systemctl restart " + unit.Name(id)
+	}
+	in, why := l.check5(ctx, h, id)
+	if why == "" {
+		why = l.held(h, &in)
+	}
+	if why != "" {
+		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, why, again
+		return u
+	}
+	if _, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "stop"}); err != nil {
+		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, err.Error(), again
+		return u
+	}
+	s, err := l.run(ctx, c, h, in, def.Started{ID: id}, true)
+	if err != nil {
+		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, strings.TrimPrefix(err.Error(), def.ErrRefused.Error()+": "), "aiopsctl plugin start "+id
+		return u
+	}
+	u.Outcome, u.Image = def.UnitRestarted, s.Image
+	return u
+}

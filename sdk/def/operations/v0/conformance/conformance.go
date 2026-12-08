@@ -1011,6 +1011,58 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("Remove while ops enables the row = %+v, %v; want left, with the unit, the endpoint and the pin kept and no stop", ch.Unit, err)
 			}
 		})
+
+		rec.Run(t, "operations.O35 plugin renew-kernel makes a new kernel pair, restarts each unit that runs and changes no pin", func(t *testing.T) {
+			id := EchoRemote.ID
+			other := "acme/other-remote"
+			dev := []string{"dev"}
+			two := map[string]Remote{id: {Profiles: dev}, other: {Profiles: []string{"ops"}}}
+			renew := func(u *user) (operations.Renewed, error) {
+				return u.ops.RenewKernel(t.Context(), operations.RenewKernelRequest{Caller: u.caller(), Home: u.s.Home})
+			}
+			u := use(t, mount, Setup{Remote: two})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			before := u.home().Remote
+			r, err := renew(u)
+			after := u.home().Remote
+			var got []string
+			for _, x := range r.Units {
+				got = append(got, x.ID+" "+x.Outcome)
+			}
+			if want := []string{id + " restarted", other + " not-running"}; err != nil || r.Fingerprint == "" || r.Fingerprint == before.Kernel ||
+				after.Kernel != r.Fingerprint || len(r.Change.Written) == 0 || !slices.Equal(got, want) || !reflect.DeepEqual(after.IDs, before.IDs) {
+				t.Errorf("RenewKernel = %+v, %v, the home %+v, was %+v; want a new fingerprint, %q, and every pin as it was", r, err, after, before, want)
+			}
+			if slices.Contains(u.s.Units(), "start "+other) {
+				t.Errorf("RenewKernel started %s, which did not run: %q", other, u.s.Units())
+			}
+			u = use(t, mount, Setup{Remote: two})
+			u.s.Runtime(Runtime{Running: []string{id}, RestartFails: true})
+			before = u.home().Remote
+			r, err = renew(u)
+			if !errors.Is(err, operations.ErrNotRestarted) || len(r.Units) == 0 || r.Units[0].Outcome != operations.UnitNotRestarted ||
+				r.Units[0].Reason == "" || r.Units[0].Command == "" || u.home().Remote.Kernel == before.Kernel {
+				t.Errorf("RenewKernel with a restart that fails = %+v, %v; want ErrNotRestarted, the unit not-restarted with a reason and a command, and the new pair kept", r, err)
+			}
+			for why, c := range map[string]struct {
+				s    Setup
+				rt   Runtime
+				want error
+			}{
+				"no remote artifact":   {Setup{}, Runtime{}, operations.ErrRefused},
+				"no container runtime": {Setup{Remote: two}, Runtime{None: true}, launch.ErrNoRuntime},
+			} {
+				u := use(t, mount, c.s)
+				u.s.Runtime(c.rt)
+				before := u.home()
+				if _, err := renew(u); !errors.Is(err, c.want) || !reflect.DeepEqual(u.home(), before) {
+					t.Errorf("%s: %v; want %v and nothing written", why, err, c.want)
+				}
+			}
+			if _, err := u.ops.RenewKernel(t.Context(), operations.RenewKernelRequest{Caller: u.caller()}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("RenewKernel with no home: %v, want ErrUsage", err)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
