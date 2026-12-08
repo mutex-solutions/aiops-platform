@@ -207,9 +207,14 @@ func TestTestRelease(t *testing.T) {
 	// on the aiopsctl of the test release, which embeds the binary that drives a remote
 	// process, the form of each registry that has one, its modules from the module
 	// source of the release, passes steps 1 to 4, step 4 in the runtime remote with the
-	// entrypoint compiled from ./cmd/<name>, and fails step 5 with exactly one line per
-	// obligation of its suite. No step needs a container runtime.
-	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "GOPROXY=file://" + src, "GOSUMDB=off", "GOFLAGS=-mod=mod",
+	// entrypoint compiled from ./cmd/<name>, and fails step 5 with one line per obligation
+	// of its suite that the stubs of the form fail. In the runtime remote the kernel side
+	// meets two obligations of each suite whatever the plugin does: it ends a call whose
+	// context is cancelled before the call leaves the kernel (<registry>/cancel), and
+	// drops the contribution of a released fiber from the registry (<registry>/release),
+	// so those two pass on the stubs (section 4 (an) 6 of the S2b report). No step needs a
+	// container runtime.
+	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "GOPROXY=file://" + src, "GOSUMDB=off", "GOFLAGS=-mod=mod -modcacherw",
 		"GOTOOLCHAIN=local", "GOCACHE=" + goEnv(t, "GOCACHE"), "GOMODCACHE=" + t.TempDir()}
 	run := func(dir, name string, args ...string) (int, string) {
 		cmd := exec.Command(name, args...)
@@ -242,8 +247,10 @@ func TestTestRelease(t *testing.T) {
 				t.Errorf("plugin check of the remote Go form of %s prints no %q", reg, w)
 			}
 		}
-		if code != 1 || !slices.Equal(failed, obligations) {
-			t.Errorf("plugin check of the remote Go form of %s: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", reg, code, failed, obligations, out)
+		want := slices.DeleteFunc(slices.Clone(obligations), func(id string) bool { return id == reg+"/cancel" || id == reg+"/release" })
+		slices.Sort(want)
+		if code != 1 || !slices.Equal(slices.Sorted(slices.Values(failed)), want) {
+			t.Errorf("plugin check of the remote Go form of %s: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", reg, code, failed, want, out)
 		}
 	}
 }
