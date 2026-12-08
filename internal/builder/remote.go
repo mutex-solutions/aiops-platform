@@ -131,3 +131,11 @@ func defPackage(d boot.Distribution, name string, sd boot.ServedDefinition) (str
 	}
 	return d.Packages[i], nil
 }
+
+// remoteMarks holds graph, the package graph of suites/runtime-remote.test, to the marks
+// of the serves of d, which fail closed (ADR-044 decisions 32 and 37): of each served
+// major marked contrib the binary links its suite and its adapter; of each marked callback
+// its fake; of each definition that the proxy fiber injects, which the requires of
+// aiops/remote in d names, its fake; and no package of a module that no graph of others,
+// the other binaries of the release, links. A stand-in: it holds nothing yet.
+func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) error { return nil }

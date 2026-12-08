@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -40,9 +42,9 @@ import (
 // is the input's, the release table plus the dispatcher, the instantiable echoer, the
 // caller and teststate; and its pins hold the hashes of each of the six modules that it
 // serves, sdk/remotehost among them, which no binary links. The second writes the server
-// and the aiopsctl of that distribution, and that aiopsctl boots on its built-in record
-// with no trust.yaml and runs the case of the connector template of the template job on
-// its pack. It
+// and the aiopsctl of that distribution, which embeds the binary that drives a remote
+// process (G3-D33), and that aiopsctl boots on its built-in record with no trust.yaml and
+// runs the case of the connector template of the template job on its pack. It
 // builds from nothing with the pinned toolchain module, so -short skips it and the CI job
 // builder runs it.
 func TestTestRelease(t *testing.T) {
@@ -147,6 +149,22 @@ func TestTestRelease(t *testing.T) {
 			t.Errorf("the SBOM %s names %s, or does not read: %v", f, remotehost, err)
 		}
 	}
+	// The binary that drives a remote process (ADR-044 decisions 31, 32, 34 and 37): the
+	// serves of the test release mark the test definition probe callback, which a plugin of
+	// its table provides; the second phase compiled the binary and held it to the marks of
+	// the serves, which fail closed on a callback whose fake it does not link; and the SBOM
+	// of the builder image names it with its build list.
+	sbom := tagged(t, filepath.Join(q.Out, "image"), "builder")["builder.spdx.json"]
+	expectfail.Run(t, "lane B3: the release build compiles no runtime-remote.test, and the test release serves no probe", func(t testing.TB) {
+		if s := d.Serves.Definitions["probe"]; len(s) != 1 || s[0].Remote != "callback" {
+			t.Errorf("the test release serves probe as %+v, want one major marked callback", s)
+		}
+		for _, w := range []string{`"aiopsctl/suites/runtime-remote.test"`, `"google.golang.org/grpc"`} {
+			if !bytes.Contains(sbom, []byte(w)) {
+				t.Errorf("the SBOM of the builder image lists no %s", w)
+			}
+		}
+	})
 	cmd := exec.Command(filepath.Join(q.Out, "aiopsctl", "aiopsctl"), "profile", "verify")
 	cmd.Env = []string{"AIOPS_HOME=" + t.TempDir(), "HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	b, err := cmd.CombinedOutput()
@@ -186,4 +204,37 @@ func TestTestRelease(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "step 5 conformance: fail\n") || !slices.Equal(failed, echoers.Obligations) {
 		t.Errorf("plugin check of the connector pack: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", code, failed, echoers.Obligations, out)
 	}
+}
+
+// tagged returns, by layerNames, the files of the one layer of the image that the OCI
+// image layout dir tags tag.
+func tagged(t *testing.T, dir, tag string) map[string][]byte {
+	t.Helper()
+	var index struct {
+		Manifests []struct {
+			Digest      string
+			Annotations map[string]string
+		}
+	}
+	var m struct{ Layers []struct{ Digest string } }
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &index)
+	}
+	digest := ""
+	for _, e := range index.Manifests {
+		if e.Annotations["org.opencontainers.image.ref.name"] == tag {
+			digest = e.Digest
+		}
+	}
+	if err == nil && digest != "" {
+		raw, err = os.ReadFile(filepath.Join(dir, "blobs", "sha256", strings.TrimPrefix(digest, "sha256:")))
+	}
+	if err == nil && digest != "" {
+		err = json.Unmarshal(raw, &m)
+	}
+	if err != nil || digest == "" || len(m.Layers) != 1 {
+		t.Fatalf("the layout %s holds no image of one layer tagged %s: %v", dir, tag, err)
+	}
+	return layerNames(t, dir, m.Layers[0].Digest)
 }

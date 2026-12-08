@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The test file of suites/runtime-remote.test is written from the signed manifest that
@@ -75,5 +76,75 @@ func TestRemoteSuiteTest(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
+	}
+}
+
+// The marks of the serves fail a release build closed (ADR-044 decisions 32 and 37): the
+// binary that drives a remote process links, of each served major marked contrib, its
+// suite and its adapter, of each marked callback its fake, and of each definition that the
+// proxy fiber injects, launch and sidecars by the requires of aiops/remote, its fake; and
+// no package of a module that no other binary of the release links. A graph that links
+// what the test distribution marks passes, a guard that passes on its base.
+func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "test", "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := boot.ReadDistribution("test/dist/distribution.yaml", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := func(path string) Package {
+		mod := rootModule
+		for _, m := range []string{"/sdk/remote", "/sdk/testkit", "/sdk/kernel", "/sdk"} {
+			if strings.HasPrefix(path, rootModule+m+"/") {
+				mod = rootModule + m
+				break
+			}
+		}
+		return Package{ImportPath: path, Module: Module{Path: mod}}
+	}
+	links := func(drop string, more ...Package) []Package {
+		out := []Package{{ImportPath: "testing", Standard: true}}
+		for _, p := range []string{"/internal/remotesuite", "/sdk/def/echoers/v0/conformance", "/sdk/remote/def/echoers/v0", "/sdk/def/stampers/v0/conformance",
+			"/sdk/remote/def/stampers/v0", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
+			if p != drop {
+				out = append(out, pkg(rootModule+p))
+			}
+		}
+		return append(out, more...)
+	}
+	server := []Package{pkg(rootModule + "/boot"), pkg(rootModule + "/sdk/def/echoers/v0"), pkg(rootModule + "/sdk/remote/kernelside")}
+	packs := []Package{pkg(rootModule + "/sdk/testkit/kerneltest")}
+	marks := expectfail.Set{
+		"a contrib definition whose suite the binary lacks":                     "lane B3: the release build holds the binary to no mark",
+		"a contrib definition whose adapter the binary lacks":                   "lane B3: the release build holds the binary to no mark",
+		"a callback definition whose fake the binary lacks":                     "lane B3: the release build holds the binary to no mark",
+		"a definition that the proxy fiber injects whose fake the binary lacks": "lane B3: the release build holds the binary to no mark",
+		"a package of a module that no other binary of the release links":       "lane B3: the release build holds no package of the binary to the other binaries",
+	}
+	const no = "runtime-remote.test: "
+	for _, tc := range []struct {
+		name  string
+		graph []Package
+		want  string // the error holds it; empty for none
+	}{
+		{"a graph that links what the serves mark", links(""), ""},
+		{"a contrib definition whose suite the binary lacks", links("/sdk/def/echoers/v0/conformance"),
+			no + "the served major echoers@0.2 is marked contrib, and the binary links no " + rootModule + "/sdk/def/echoers/v0/conformance"},
+		{"a contrib definition whose adapter the binary lacks", links("/sdk/remote/def/stampers/v0"),
+			no + "the served major stampers@0.2 is marked contrib, and the binary links no " + rootModule + "/sdk/remote/def/stampers/v0"},
+		{"a callback definition whose fake the binary lacks", links("/test/dist/def/probe/v0/fake"),
+			no + "the served major probe@0.1 is marked callback, and the binary links no " + rootModule + "/test/dist/def/probe/v0/fake"},
+		{"a definition that the proxy fiber injects whose fake the binary lacks", links("/sdk/def/sidecars/v0/fake"),
+			no + "the proxy fiber injects sidecars, and the binary links no " + rootModule + "/sdk/def/sidecars/v0/fake"},
+		{"a package of a module that no other binary of the release links", links("", Package{ImportPath: "example.com/extra/x", Module: Module{Path: "example.com/extra"}}),
+			no + "the binary links example.com/extra/x of the module example.com/extra, which no other binary of the release links"},
+	} {
+		marks.Run(t, tc.name, func(t testing.TB) {
+			if err := remoteMarks(d, tc.graph, server, packs); tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+			}
+		})
 	}
 }
