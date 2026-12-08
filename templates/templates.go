@@ -44,6 +44,7 @@ type Data struct {
 	SDK             string // the version of the SDK modules that go.mod requires
 	Registry        string // the registry, or Connector
 	Contrib         bool   // whether the plugin lives under contrib/ of this repository
+	Remote          bool   // the remote Go form (ADR-061 decisions 50 and 51)
 }
 
 const repo = "github.com/mutex-solutions/aiops-platform"

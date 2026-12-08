@@ -9,11 +9,14 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -103,6 +106,101 @@ func TestContrib(t *testing.T) {
 	if d.ID != "contrib/echo-loud" || !strings.Contains(string(files["plugin.yaml"]), "id: contrib/echo-loud") ||
 		!strings.Contains(string(files["go.mod"]), "module github.com/mutex-solutions/aiops-platform/contrib/echo-loud") {
 		t.Errorf("contrib: %+v\n%s\n%s", d, files["plugin.yaml"], files["go.mod"])
+	}
+}
+
+// remoteFails marks the cases of the remote Go form that fail until the templates write
+// it (ADR-063 decision 29).
+var remoteFails = expectfail.Set{
+	"echoers":  "lane T3: the templates write no remote Go form",
+	"stampers": "lane T3: the templates write no remote Go form",
+	"contrib":  "lane T3: the templates write no remote Go form",
+	"commands": "lane T3: the templates write no remote Go form, so they refuse none",
+}
+
+// remoteData returns the data of the remote Go form of the plugin id.
+func remoteData(t testing.TB, id string, contrib bool) templates.Data {
+	d, err := templates.NewData(id, "v0.3.0", contrib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Remote = true
+	return d
+}
+
+// The remote Go form of plugin new (ADR-061 decisions 50, 51 and 75; G3-D17): for each
+// registry whose definition is marked contrib, the files of the Go template, and
+// cmd/<name>/main.go, which serves the package's Plugin through sdk/remotehost with the
+// generated adapter of the registry and the version of plugin.yaml as a constant, and
+// Containerfile, from no base image; plugin.go embeds plugin.yaml under the marker of
+// plugin vet; plugin.yaml lists the runtime remote with the entrypoint ./<name>; go.mod
+// also requires the two remote modules; and the README tells the author to name a
+// repository that is kept for smoke. --contrib writes the contrib owner and module. A
+// registry with no remote contribution has no remote form, and the error names the
+// forms that exist.
+func TestRemoteGoForm(t *testing.T) {
+	for _, reg := range templates.Registries {
+		src, err := os.ReadFile(filepath.Join("..", "sdk", "def", reg, "v0", "definition.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		contrib := strings.Contains(string(src), "\nremote: contrib\n")
+		remoteFails.Run(t, reg, func(t testing.TB) {
+			files, err := templates.Render(reg, remoteData(t, "acme/echo-loud", false))
+			if !contrib {
+				if err == nil || !strings.Contains(err.Error(), "echoers and stampers") {
+					t.Errorf("%s, with no remote contribution: %d files, %v; want an error that names the remote forms", reg, len(files), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", reg, err)
+			}
+			want := slices.Sorted(slices.Values(append(slices.Concat(common, goFiles[reg]), "cmd/echo-loud/main.go", "Containerfile")))
+			if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
+				t.Errorf("%s writes %v, want %v", reg, got, want)
+			}
+			for name, b := range files {
+				if !strings.HasSuffix(name, ".go") {
+					continue
+				}
+				if f, err := format.Source(b); err != nil || string(f) != string(b) {
+					t.Errorf("%s/%s does not parse or is not gofmt-formatted: %v\n%s", reg, name, err, b)
+				}
+			}
+			for file, ws := range map[string][]string{
+				"plugin.yaml":           {"id: acme/echo-loud", "version: 0.1.0", "runtimes: [remote]\nentrypoint: ./echo-loud\n", "scope: [process]"},
+				"go.mod":                {"/sdk v0.3.0", "/sdk/kernel v0.3.0", "/sdk/testkit v0.3.0", "/sdk/remote v0.3.0", "/sdk/remotehost v0.3.0"},
+				"plugin.go":             {"import (\n\t_ \"embed\"\n", "//go:embed plugin.yaml\n//kernelcheck:allow-var ", "var Manifest []byte"},
+				"cmd/echo-loud/main.go": {"package main", `const version = "0.1.0"`, `"github.com/mutex-solutions/aiops-platform/sdk/remotehost"`, `"github.com/mutex-solutions/aiops-platform/sdk/remote/def/` + reg + `/v0"`, "signal.NotifyContext(", "remotehost.Serve(ctx, plug.Plugin, version, plug.Manifest, remote" + reg + ".Adapter)", "os.Exit(1)"},
+				"Containerfile":         {"FROM scratch\nCOPY echo-loud /echo-loud\nWORKDIR /\n"},
+				"README.md":             {"--runtime remote", "kept for smoke", "Containerfile"},
+				"bundle.yaml":           {"plugin: acme/echo-loud", "enabled: false"},
+			} {
+				for _, w := range ws {
+					if !strings.Contains(string(files[file]), w) {
+						t.Errorf("%s: %s lacks %q:\n%s", reg, file, w, files[file])
+					}
+				}
+			}
+			if strings.Contains(string(files["plugin.yaml"]), "inproc") || strings.Contains(string(files["plugin.yaml"]), "requires:") {
+				t.Errorf("%s: plugin.yaml lists inproc or holds a generated field:\n%s", reg, files["plugin.yaml"])
+			}
+		})
+	}
+	remoteFails.Run(t, "contrib", func(t testing.TB) {
+		files, err := templates.Render("echoers", remoteData(t, "acme/echo-loud", true))
+		if err != nil || !strings.Contains(string(files["plugin.yaml"]), "id: contrib/echo-loud") ||
+			!strings.Contains(string(files["go.mod"]), "module github.com/mutex-solutions/aiops-platform/contrib/echo-loud") ||
+			!strings.Contains(string(files["cmd/echo-loud/main.go"]), `plug "github.com/mutex-solutions/aiops-platform/contrib/echo-loud"`) {
+			t.Errorf("the remote Go form with --contrib: %v\n%s\n%s", err, files["plugin.yaml"], files["go.mod"])
+		}
+	})
+	// The in-process form is unchanged: no main, no build file and no embed.
+	d, _ := templates.NewData("acme/echo-loud", "v0.3.0", false)
+	inproc, ierr := templates.Render("echoers", d)
+	if _, ok := inproc["Containerfile"]; ierr != nil || ok || strings.Contains(string(inproc["plugin.go"]), "embed") {
+		t.Errorf("the in-process form of echoers: %d files, %v; want no Containerfile and no embed", len(inproc), ierr)
 	}
 }
 
