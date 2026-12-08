@@ -366,3 +366,56 @@ func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out d
 	out.Image = ref
 	return out, nil
 }
+
+// remoteIDs are the remote plugin ids whose unit files the home holds, sorted.
+func remoteIDs(h Home) []string {
+	dirs, _ := filepath.Glob(h.path("remote/units/*/*"))
+	var ids []string
+	for _, d := range dirs {
+		if id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d); okID(id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// stopCommand is the stop of the unit of id on its target, as an operator runs it
+// (ADR-061 decision 49).
+func stopCommand(target, id string) string {
+	if target == "systemd" {
+		return "systemctl stop " + unit.Name(id)
+	}
+	return "docker stop " + unit.Name(id)
+}
+
+// stopUnit stops the unit of the remote plugin id with no lock, once a change that
+// revoked its credential is kept (ADR-061 decision 49; ADR-047 decision 37): Change.Unit
+// says what it did, and a note on the systemd target says that root's copy stays
+// enabled. It reports whether the unit is stopped or did not run; in a server process,
+// whose toolbox carries no Unit, it notes that the command run on the host stops it.
+func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change) bool {
+	ch.Unit = def.UnitDone{ID: id}
+	st, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "state"})
+	if errors.Is(err, launch.ErrNotCarried) {
+		ch.Unit = def.UnitDone{}
+		ch.Notes = append(ch.Notes, fmt.Sprintf("the unit of %s is stopped only by the command run on the host", id))
+		return false
+	}
+	ch.Unit.Target = cmp.Or(st.Target, "compose")
+	if err == nil {
+		_, err = l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "stop"})
+	}
+	if err != nil {
+		ch.Unit.Outcome, ch.Unit.Reason, ch.Unit.Command = def.UnitNotStopped, err.Error(), stopCommand(ch.Unit.Target, id)
+		return false
+	}
+	ch.Unit.Outcome = def.UnitNotRunning
+	if st.Container != nil && st.Container.Running {
+		ch.Unit.Outcome = def.UnitStopped
+	}
+	if ch.Unit.Target == "systemd" {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("the copy of %s.service that root installed stays enabled in the service manager", unit.Name(id)))
+	}
+	return true
+}

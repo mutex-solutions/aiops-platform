@@ -625,10 +625,13 @@ func TestRemoveOfRemoteCode(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// No enabled row of a profile names the plugin, so remove revokes its credential
+		// and keeps the rest that ops names (ADR-061 decision 49).
 		before := tree(t, Home{Dir: filepath.Join(home, "remote")})
+		delete(before, "pins/acme/echo-remote/cert.pem")
 		remove(t, p, home, "dev", "acme/echo-remote")
 		if after := tree(t, Home{Dir: filepath.Join(home, "remote")}); !equal(before, after) {
-			t.Errorf("remove from dev changed remote/ while ops installs the plugin: %v, was %v", after, before)
+			t.Errorf("remove from dev changed remote/ but the pin while ops installs the plugin: %v, was %v", after, before)
 		}
 	})
 }

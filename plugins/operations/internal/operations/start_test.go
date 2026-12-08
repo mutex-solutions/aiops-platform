@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -322,39 +321,37 @@ func restoreTree(t *testing.T, home string, snapshot map[string]string) {
 // and, with no process on the profile, keeps it and says that the instance is not
 // checked (ADR-061 decisions 52 and 66; ADR-047 decision 53).
 func TestEnableOfARemoteRow(t *testing.T) {
-	expectfail.Test(t, "lane U3: the refusals of plugin enable of a remote row and the stop of plugin disable and plugin remove are not built", func(t *testing.T) {
-		b := newUnitBox()
-		b.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
-		l, home := site(t, b)
-		_, lines := endpointTable(t, home)
-		enable := func() (def.Change, error) {
-			return l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+	b := newUnitBox()
+	b.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	l, home := site(t, b)
+	_, lines := endpointTable(t, home)
+	enable := func() (def.Change, error) {
+		return l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+	}
+	ch, err := enable()
+	_, now := endpointTable(t, home)
+	note := `the instance of acme/echo-remote is not checked until a process runs dev: start it with "aiopsctl plugin start acme/echo-remote"`
+	if err != nil || ch.Outcome != def.NotRunning || !slices.Contains(ch.Notes, note) || len(now) != 1 || now[0]["attempt"] == lines[0]["attempt"] || now[0]["address"] != lines[0]["address"] {
+		t.Fatalf("Enable = %+v, %v, the line %v was %v; want not-running with the note, and another attempt", ch, err, now, lines)
+	}
+	for why, c := range map[string]struct {
+		rm   string
+		want string
+	}{
+		"no endpoint": {"sidecars.json", "operations: refused: the endpoint table of " + home + " holds no endpoint of acme/echo-remote, the plugin of the row echo-remote:echo: run \"aiopsctl plugin start acme/echo-remote\""},
+		"no pin":      {"remote/pins", "operations: refused: " + home + " holds no pin of acme/echo-remote, the plugin of the row echo-remote:echo: its credential was revoked: run \"aiopsctl plugin start acme/echo-remote\""},
+	} {
+		snapshot := tree(t, Home{Dir: home})
+		if err := os.RemoveAll(filepath.Join(home, filepath.FromSlash(c.rm))); err != nil {
+			t.Fatal(err)
 		}
-		ch, err := enable()
-		_, now := endpointTable(t, home)
-		note := `the instance of acme/echo-remote is not checked until a process runs dev: start it with "aiopsctl plugin start acme/echo-remote"`
-		if err != nil || ch.Outcome != def.NotRunning || !slices.Contains(ch.Notes, note) || len(now) != 1 || now[0]["attempt"] == lines[0]["attempt"] || now[0]["address"] != lines[0]["address"] {
-			t.Fatalf("Enable = %+v, %v, the line %v was %v; want not-running with the note, and another attempt", ch, err, now, lines)
+		edited := tree(t, Home{Dir: home})
+		if ch, err := enable(); err == nil || err.Error() != c.want || ch.Result != nil || !equal(tree(t, Home{Dir: home}), edited) {
+			t.Errorf("%s: %+v, %v; want %q and nothing written", why, ch, err, c.want)
 		}
-		for why, c := range map[string]struct {
-			rm   string
-			want string
-		}{
-			"no endpoint": {"sidecars.json", "operations: refused: the endpoint table of " + home + " holds no endpoint of acme/echo-remote, the plugin of the row echo-remote:echo: run \"aiopsctl plugin start acme/echo-remote\""},
-			"no pin":      {"remote/pins", "operations: refused: " + home + " holds no pin of acme/echo-remote, the plugin of the row echo-remote:echo: its credential was revoked: run \"aiopsctl plugin start acme/echo-remote\""},
-		} {
-			snapshot := tree(t, Home{Dir: home})
-			if err := os.RemoveAll(filepath.Join(home, filepath.FromSlash(c.rm))); err != nil {
-				t.Fatal(err)
-			}
-			edited := tree(t, Home{Dir: home})
-			if ch, err := enable(); err == nil || err.Error() != c.want || ch.Result != nil || !equal(tree(t, Home{Dir: home}), edited) {
-				t.Errorf("%s: %+v, %v; want %q and nothing written", why, ch, err, c.want)
-			}
-			_ = os.MkdirAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote"), 0o700)
-			restoreTree(t, home, snapshot)
-		}
-	})
+		_ = os.MkdirAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote"), 0o700)
+		restoreTree(t, home, snapshot)
+	}
 }
 
 // Disable of the last enabled row of a remote plugin deletes the pin with its change,
@@ -365,110 +362,108 @@ func TestEnableOfARemoteRow(t *testing.T) {
 // before the files of the unit go, and keeps them where the stop failed (ADR-061 decision
 // 49; ADR-047 decisions 35 and 37).
 func TestDisableAndRemoveStopTheUnit(t *testing.T) {
-	expectfail.Test(t, "lane U3: the refusals of plugin enable of a remote row and the stop of plugin disable and plugin remove are not built", func(t *testing.T) {
-		enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
-		disabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
-		b := newUnitBox()
-		b.rows = enabled
-		l, home := site(t, b)
-		pin := filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")
-		enable := func(l Library, home string) {
-			t.Helper()
-			if _, err := l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		enable(l, home)
-		disable := func() (def.Change, error) {
-			b.rows = disabled
-			return l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
-		}
-		b.running, b.calls = true, nil
-		ch, err := disable()
-		if _, serr := os.Stat(pin); err != nil || ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitStopped, Target: "compose"}) || serr == nil ||
-			!slices.Equal(b.calls, []string{"state acme/echo-remote", "stop acme/echo-remote"}) {
-			t.Fatalf("Disable = %+v, %v, calls %q; want the pin deleted and the unit stopped with no lock", ch, err, b.calls)
-		}
-
-		b2 := newUnitBox()
-		b2.rows, b2.target = enabled, "systemd"
-		l2, home2 := site(t, b2)
-		l2.attach = time.Millisecond
-		enable(l2, home2)
-		b2.running, b2.fails = true, map[string]error{"stop": errors.New("systemctl stop x.service: Access denied")}
-		b2.rows = disabled
-		ch, err = l2.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home2, Profile: "dev", Row: "echo-remote:echo"})
-		name := unit.Name("acme/echo-remote")
-		want := "operations: the unit is not stopped: the row echo-remote:echo is disabled and the credential of acme/echo-remote is revoked; its unit was not stopped: systemctl stop x.service: Access denied: run \"systemctl stop " + name + "\""
-		if !errors.Is(err, def.ErrNotStopped) || err.Error() != want || ch.Unit.Outcome != def.UnitNotStopped || ch.Unit.Command != "systemctl stop "+name {
-			t.Errorf("a stop that fails: %+v, %v; want %q", ch.Unit, err, want)
-		}
-		if _, err := os.Stat(filepath.Join(home2, "remote", "pins", "acme", "echo-remote")); err == nil {
-			t.Error("a stop that failed restored the pin")
-		}
-		b2.fails = nil
-		b2.rows = enabled
-		if _, err := l2.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home2, ID: "acme/echo-remote"}); err != nil {
+	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	disabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
+	b := newUnitBox()
+	b.rows = enabled
+	l, home := site(t, b)
+	pin := filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")
+	enable := func(l Library, home string) {
+		t.Helper()
+		if _, err := l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"}); err != nil {
 			t.Fatal(err)
 		}
-		enable(l2, home2)
-		b2.rows = disabled
-		if ch, err = l2.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home2, Profile: "dev", Row: "echo-remote:echo"}); err != nil ||
-			!slices.Contains(ch.Notes, "the copy of "+name+".service that root installed stays enabled in the service manager") {
-			t.Errorf("a stop on the systemd target: %+v, %v; want the note of root's copy", ch, err)
-		}
+	}
+	enable(l, home)
+	disable := func() (def.Change, error) {
+		b.rows = disabled
+		return l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+	}
+	b.running, b.calls = true, nil
+	ch, err := disable()
+	if _, serr := os.Stat(pin); err != nil || ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitStopped, Target: "compose"}) || serr == nil ||
+		!slices.Equal(b.calls, []string{"state acme/echo-remote", "stop acme/echo-remote"}) {
+		t.Fatalf("Disable = %+v, %v, calls %q; want the pin deleted and the unit stopped with no lock", ch, err, b.calls)
+	}
 
-		b3 := newUnitBox()
-		b3.rows = enabled
-		l3, home3 := site(t, b3)
-		enable(l3, home3)
-		b3.carried, b3.rows = false, disabled
-		if ch, err = l3.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home3, Profile: "dev", Row: "echo-remote:echo"}); err != nil || ch.Unit != (def.UnitDone{}) ||
-			!slices.Contains(ch.Notes, "the unit of acme/echo-remote is stopped only by the command run on the host") {
-			t.Errorf("a server process: %+v, %v", ch, err)
-		}
+	b2 := newUnitBox()
+	b2.rows, b2.target = enabled, "systemd"
+	l2, home2 := site(t, b2)
+	l2.attach = time.Millisecond
+	enable(l2, home2)
+	b2.running, b2.fails = true, map[string]error{"stop": errors.New("systemctl stop x.service: Access denied")}
+	b2.rows = disabled
+	ch, err = l2.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home2, Profile: "dev", Row: "echo-remote:echo"})
+	name := unit.Name("acme/echo-remote")
+	want := "operations: the unit is not stopped: the row echo-remote:echo is disabled and the credential of acme/echo-remote is revoked; its unit was not stopped: systemctl stop x.service: Access denied: run \"systemctl stop " + name + "\""
+	if !errors.Is(err, def.ErrNotStopped) || err.Error() != want || ch.Unit.Outcome != def.UnitNotStopped || ch.Unit.Command != "systemctl stop "+name {
+		t.Errorf("a stop that fails: %+v, %v; want %q", ch.Unit, err, want)
+	}
+	if _, err := os.Stat(filepath.Join(home2, "remote", "pins", "acme", "echo-remote")); err == nil {
+		t.Error("a stop that failed restored the pin")
+	}
+	b2.fails = nil
+	b2.rows = enabled
+	if _, err := l2.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home2, ID: "acme/echo-remote"}); err != nil {
+		t.Fatal(err)
+	}
+	enable(l2, home2)
+	b2.rows = disabled
+	if ch, err = l2.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home2, Profile: "dev", Row: "echo-remote:echo"}); err != nil ||
+		!slices.Contains(ch.Notes, "the copy of "+name+".service that root installed stays enabled in the service manager") {
+		t.Errorf("a stop on the systemd target: %+v, %v; want the note of root's copy", ch, err)
+	}
 
-		// Remove: a stop that fails keeps the files of the unit; one that stops removes them,
-		// after the stop.
-		b4 := newUnitBox()
-		l4, home4 := site(t, b4)
-		b4.running, b4.fails = true, map[string]error{"stop": errors.New("the stop fails")}
-		units := filepath.Join(home4, "remote", "units", "acme", "echo-remote")
-		ch, err = l4.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home4, Profile: "dev", ID: "acme/echo-remote"})
-		if _, serr := os.Stat(units); !errors.Is(err, def.ErrNotStopped) || serr != nil || !strings.HasPrefix(err.Error(), "operations: the unit is not stopped: acme/echo-remote is removed from dev and its credential is revoked; its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
-			t.Errorf("Remove with a stop that fails: %v, the unit files %v; want ErrNotStopped and the files kept", err, serr)
-		}
-		b5 := newUnitBox()
-		l5, home5 := site(t, b5)
-		b5.running, b5.calls = true, nil
-		stopped := false
-		ch, err = l5.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home5, Profile: "dev", ID: "acme/echo-remote"})
-		for _, c := range b5.calls {
-			stopped = stopped || c == "stop acme/echo-remote"
-		}
-		if r, rerr := remoteOf(Home{Dir: home5}); err != nil || !stopped || rerr != nil || len(r.IDs) != 0 || r.Kernel != "" || ch.Unit.Outcome != def.UnitStopped {
-			t.Errorf("Remove = %+v, %v, calls %q, the home %+v; want the unit stopped with no lock, then its files gone", ch, err, b5.calls, r)
-		}
+	b3 := newUnitBox()
+	b3.rows = enabled
+	l3, home3 := site(t, b3)
+	enable(l3, home3)
+	b3.carried, b3.rows = false, disabled
+	if ch, err = l3.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home3, Profile: "dev", Row: "echo-remote:echo"}); err != nil || ch.Unit != (def.UnitDone{}) ||
+		!slices.Contains(ch.Notes, "the unit of acme/echo-remote is stopped only by the command run on the host") {
+		t.Errorf("a server process: %+v, %v", ch, err)
+	}
 
-		// A remove from dev while ops installs the plugin, and no enabled row of either names
-		// it, revokes the credential and keeps the rest, which ops names.
-		l6 := Library{Box: newUnitBox(), LockWait: time.Second}
-		p := newPublisher(t, l6, "remote")
-		home6 := filepath.Join(t.TempDir(), "home")
-		p.trusts(t, home6)
-		spec, _ := p.publish(t, remotePlugin, true)
-		for _, profile := range []string{"dev", "ops"} {
-			if _, err := p.install(t, home6, profile, spec); err != nil {
-				t.Fatal(err)
-			}
-		}
-		before := tree(t, Home{Dir: filepath.Join(home6, "remote")})
-		if _, err := l6.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home6, Profile: "dev", ID: "acme/echo-remote"}); err != nil {
+	// Remove: a stop that fails keeps the files of the unit; one that stops removes them,
+	// after the stop.
+	b4 := newUnitBox()
+	l4, home4 := site(t, b4)
+	b4.running, b4.fails = true, map[string]error{"stop": errors.New("the stop fails")}
+	units := filepath.Join(home4, "remote", "units", "acme", "echo-remote")
+	ch, err = l4.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home4, Profile: "dev", ID: "acme/echo-remote"})
+	if _, serr := os.Stat(units); !errors.Is(err, def.ErrNotStopped) || serr != nil || !strings.HasPrefix(err.Error(), "operations: the unit is not stopped: acme/echo-remote is removed from dev and its credential is revoked; its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
+		t.Errorf("Remove with a stop that fails: %v, the unit files %v; want ErrNotStopped and the files kept", err, serr)
+	}
+	b5 := newUnitBox()
+	l5, home5 := site(t, b5)
+	b5.running, b5.calls = true, nil
+	stopped := false
+	ch, err = l5.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home5, Profile: "dev", ID: "acme/echo-remote"})
+	for _, c := range b5.calls {
+		stopped = stopped || c == "stop acme/echo-remote"
+	}
+	if r, rerr := remoteOf(Home{Dir: home5}); err != nil || !stopped || rerr != nil || len(r.IDs) != 0 || r.Kernel != "" || ch.Unit.Outcome != def.UnitStopped {
+		t.Errorf("Remove = %+v, %v, calls %q, the home %+v; want the unit stopped with no lock, then its files gone", ch, err, b5.calls, r)
+	}
+
+	// A remove from dev while ops installs the plugin, and no enabled row of either names
+	// it, revokes the credential and keeps the rest, which ops names.
+	l6 := Library{Box: newUnitBox(), LockWait: time.Second}
+	p := newPublisher(t, l6, "remote")
+	home6 := filepath.Join(t.TempDir(), "home")
+	p.trusts(t, home6)
+	spec, _ := p.publish(t, remotePlugin, true)
+	for _, profile := range []string{"dev", "ops"} {
+		if _, err := p.install(t, home6, profile, spec); err != nil {
 			t.Fatal(err)
 		}
-		delete(before, "pins/acme/echo-remote/cert.pem")
-		if after := tree(t, Home{Dir: filepath.Join(home6, "remote")}); !equal(before, after) {
-			t.Errorf("remove from dev while ops installs the plugin left remote/ %v; want %v, the pin revoked alone", after, before)
-		}
-	})
+	}
+	before := tree(t, Home{Dir: filepath.Join(home6, "remote")})
+	if _, err := l6.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home6, Profile: "dev", ID: "acme/echo-remote"}); err != nil {
+		t.Fatal(err)
+	}
+	delete(before, "pins/acme/echo-remote/cert.pem")
+	if after := tree(t, Home{Dir: filepath.Join(home6, "remote")}); !equal(before, after) {
+		t.Errorf("remove from dev while ops installs the plugin left remote/ %v; want %v, the pin revoked alone", after, before)
+	}
 }

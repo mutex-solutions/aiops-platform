@@ -49,9 +49,6 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
 // with the lane of group 3 of ADR-063 decision 30 whose code makes it pass, and which
 // then moves it into Run (ADR-063 decision 29).
 var remoteFails = expectfail.Set{
-	"operations.O32 plugin enable of a remote row whose endpoint or pin the home lacks is refused, and writes and submits nothing":                                    "lane U3: the refusals of Enable of a remote row are not built",
-	"operations.O33 plugin disable of the last enabled row of a remote plugin deletes its pin, submits, and then stops its unit":                                      "lane U3: the stop of Disable is not built",
-	"operations.O34 plugin remove of a remote plugin stops its unit before it deletes its files, and leaves a unit that another profile enables":                      "lane U3: the stop of Remove is not built",
 	"operations.O35 plugin renew-kernel makes a new kernel pair, restarts each unit that runs and changes no pin":                                                     "lane U3: RenewKernel is not built",
 	"operations.O36 plugin new refuses a remote form of a registry with no remote contribution, a runtime outside its flag and Python in process, and writes nothing": "lane T3: New reads no runtime",
 	"operations.O37 plugin check of remote code with no container runtime reports step 7 not run and names it, with no attestation, and a check 9 denial fails it":    "lane T3: Check refuses remote code",

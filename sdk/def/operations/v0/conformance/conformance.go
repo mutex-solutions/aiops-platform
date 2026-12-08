@@ -920,6 +920,97 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("Start while another writer holds the lock: %v; want ErrLocked, nothing written and nothing started", err)
 			}
 		})
+
+		rec.Run(t, "operations.O32 plugin enable of a remote row whose endpoint or pin the home lacks is refused, and writes and submits nothing", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			for why, r := range map[string]Remote{"no endpoint": {Profiles: dev, NoEndpoint: true}, "no pin": {Profiles: dev, NoPin: true}} {
+				u := use(t, mount, Setup{Result: Passed, Remote: installed(r)})
+				before := u.homeOf("dev")
+				if ch, err := u.ops.Enable(t.Context(), u.row(RemoteRow)); !errors.Is(err, operations.ErrRefused) || ch.Result != nil || !reflect.DeepEqual(u.homeOf("dev"), before) {
+					t.Errorf("enable with %s: %+v, %v; want ErrRefused, no submission and nothing written", why, ch, err)
+				}
+			}
+		})
+
+		rec.Run(t, "operations.O33 plugin disable of the last enabled row of a remote plugin deletes its pin, submits, and then stops its unit", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			both := []string{"dev", "ops"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			// ops renders the row of the remote plugin enabled, for a case whose ops enables it.
+			opsEnabled := map[string]launch.Rendered{"ops": {Composition: launch.Composition{Rows: []launch.Row{{ID: RemoteRow, Plugin: id, Origin: id, Enabled: true}}}}}
+			running := Runtime{Kernel: "kernel", Running: []string{id}}
+			u := use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(running)
+			ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow))
+			if units := u.s.Units(); err != nil || ch.Unit.Outcome != operations.UnitStopped || u.home().Remote.IDs[id].Pin != "" ||
+				len(units) == 0 || units[len(units)-1] != "stop "+id {
+				t.Errorf("Disable = %+v, %v, the runtime called %q; want the pin deleted and the unit stopped last", ch.Unit, err, units)
+			}
+			// A submission that is rolled back restores the pin and stops nothing.
+			u = use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(running)
+			before := u.home().Remote
+			if _, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) ||
+				slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Disable rolled back: %v, the runtime called %q; want ErrSubmission, the pin back and no stop", err, u.s.Units())
+			}
+			// A stop that fails, or no runtime, keeps the change with the pin deleted.
+			for why, rt := range map[string]Runtime{"a stop that fails": {Running: running.Running, StopFails: true}, "no container runtime": {None: true}} {
+				u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+				u.s.Runtime(rt)
+				ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow))
+				if _, on := u.homeOf("dev").Enabled[RemoteRow]; !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped ||
+					ch.Unit.Reason == "" || ch.Unit.Command == "" || on || u.home().Remote.IDs[id].Pin != "" {
+					t.Errorf("%s: %+v, %v; want ErrNotStopped with a reason and a command, the change kept and the pin deleted", why, ch.Unit, err)
+				}
+			}
+			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(Runtime{})
+			if ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); err != nil || ch.Unit.Outcome != operations.UnitNotRunning {
+				t.Errorf("Disable of a unit that does not run = %+v, %v; want not-running", ch.Unit, err)
+			}
+			// An enabled row of another profile keeps the pin and the unit.
+			u = use(t, mount, Setup{Result: Passed, Rendered: opsEnabled, Remote: installed(Remote{Profiles: both, Enabled: both})})
+			u.s.Runtime(running)
+			pin := u.home().Remote.IDs[id].Pin
+			if ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); err != nil || ch.Unit.Outcome != operations.UnitLeft ||
+				u.home().Remote.IDs[id].Pin != pin || slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Disable while ops enables the row = %+v, %v; want left, the pin kept and no stop", ch.Unit, err)
+			}
+		})
+
+		rec.Run(t, "operations.O34 plugin remove of a remote plugin stops its unit before it deletes its files, and leaves a unit that another profile enables", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			both := []string{"dev", "ops"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			// ops renders the row of the remote plugin enabled, for a case whose ops enables it.
+			opsEnabled := map[string]launch.Rendered{"ops": {Composition: launch.Composition{Rows: []launch.Row{{ID: RemoteRow, Plugin: id, Origin: id, Enabled: true}}}}}
+			remove := func(u *user) (operations.Change, error) {
+				return u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id})
+			}
+			running := Runtime{Kernel: "kernel", Running: []string{id}}
+			u := use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(running)
+			ch, err := remove(u)
+			if r := u.home().Remote; err != nil || ch.Unit.Outcome != operations.UnitStopped || len(r.IDs) != 0 || r.Kernel != "" || !slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Remove = %+v, %v, the home %+v; want the unit stopped, and its files and the kernel's pair, of the last remote plugin, deleted", ch.Unit, err, r)
+			}
+			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(Runtime{Running: running.Running, StopFails: true})
+			if ch, err := remove(u); !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped || slices.Contains(u.homeOf("dev").Bundles, id) {
+				t.Errorf("Remove with a stop that fails = %+v, %v; want ErrNotStopped with the change kept", ch.Unit, err)
+			}
+			u = use(t, mount, Setup{Result: Passed, Rendered: opsEnabled, Remote: installed(Remote{Profiles: both, Enabled: both})})
+			u.s.Runtime(running)
+			before := u.home().Remote.IDs[id]
+			if ch, err := remove(u); err != nil || ch.Unit.Outcome != operations.UnitLeft || u.home().Remote.IDs[id] != before || slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Remove while ops enables the row = %+v, %v; want left, with the unit, the endpoint and the pin kept and no stop", ch.Unit, err)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {

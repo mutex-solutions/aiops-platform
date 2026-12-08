@@ -220,37 +220,34 @@ func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string
 	return err
 }
 
-// removeRemote deletes what install wrote of the remote plugin id beside its kept files,
-// once no profile names it (ADR-047 decision 35): its unit files, the directory of its
-// instance with its key, its pin and its line of the endpoint table, and remote/kernel/
-// with the last remote plugin of the site. It returns a note for each path that stays.
-func removeRemote(h Home, id string) []string {
-	if _, err := os.Stat(h.path("remote/instances/" + id)); errors.Is(err, fs.ErrNotExist) {
-		if _, err := os.Stat(h.path("remote/units/" + id)); errors.Is(err, fs.ErrNotExist) {
-			return nil
+// removedRemote is what remove deletes of the remote plugin id beside its kept files,
+// under the lock again, while no profile names it (ADR-047 decision 35): its unit files,
+// the directory of its instance with its key, its pin and its line of the endpoint
+// table, and remote/kernel/ with the last remote plugin of the site.
+func removedRemote(h Home, id string) ([]Change, error) {
+	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	for _, p := range files {
+		var f struct{ Bundles []string }
+		if readYAML(p, &f) != nil || slices.Contains(f.Bundles, id) {
+			return nil, nil
 		}
 	}
-	var notes []string
-	stays := func(p string, err error) {
-		if err != nil {
-			notes = append(notes, fmt.Sprintf("%s stays, and no profile names %s: %v", p, id, err))
-		}
-	}
+	var changes []Change
 	for _, rel := range []string{"remote/units/" + id, "remote/instances/" + id, "remote/pins/" + id} {
-		stays(h.path(rel), os.RemoveAll(h.path(rel)))
+		if _, err := os.Stat(h.path(rel)); err == nil {
+			changes = append(changes, Change{Path: rel, Remove: true})
+		}
 	}
 	b, err := withLine(h, id, "")
-	if err == nil {
-		tmp := h.path("." + tableFile + ".new")
-		if err = writeFile(tmp, b); err == nil {
-			err = os.Rename(tmp, h.path(tableFile))
-		}
+	if err != nil {
+		return nil, err
 	}
-	stays(h.path(tableFile), err)
-	if left, _ := filepath.Glob(h.path("remote/instances/*/*")); len(left) == 0 {
-		stays(h.path("remote/kernel"), os.RemoveAll(h.path("remote/kernel")))
+	changes = append(changes, Change{Path: tableFile, Data: b})
+	others := slices.DeleteFunc(remoteIDs(h), func(x string) bool { return x == id })
+	if _, err := os.Stat(h.path("remote/kernel")); err == nil && len(others) == 0 {
+		changes = append(changes, Change{Path: "remote/kernel", Remove: true})
 	}
-	return notes
+	return changes, nil
 }
 
 // certSum is how the library names a certificate: the SHA-256 of its DER encoding in

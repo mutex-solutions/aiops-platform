@@ -36,10 +36,13 @@
 # Suite revision 11 moves into Run the cases of plugin start, O29 to O31, which the
 # operations row passes once Start is built (ADR-061 decisions 45 and 46; lane U3 of
 # group 3).
+# Suite revision 12 moves into Run the cases of plugin enable, disable and remove of a
+# remote row, O32 to O34, which the operations row passes once they refuse, revoke and
+# stop as ADR-061 decisions 49 and 52 have it (lane U3 of group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 11
+suite: 12

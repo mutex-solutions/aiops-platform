@@ -625,7 +625,8 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 	}
 	var ch def.Change
 	var res error
-	var copied, overridden string
+	var copied, overridden, remote string // remote: the plugin id of a remote row
+	var revoke, left bool
 	layer, on := "profiles/"+r.Profile+"/aiops.patch.yml", command == reload.CommandEnable
 	shows := func(rd launch.Rendered) {
 		if x := rowOf(rd, r.Row); x != nil && x.Enabled != on {
@@ -650,6 +651,28 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			}
 			if err != nil {
 				return nil, err
+			}
+			if x := rowOf(rd, r.Row); x != nil && remoteCode(h, x.Plugin) {
+				remote = x.Plugin
+			}
+			// The refusals 1 and 2 of a remote row come before the snapshot, and write and
+			// submit nothing (ADR-061 decision 52).
+			var attempt []byte
+			if remote != "" && on {
+				t, err := readTable(h)
+				if err != nil {
+					return nil, err
+				}
+				i := slices.IndexFunc(t.Endpoints, func(x line) bool { return x.Name == remote })
+				if i < 0 {
+					return nil, refused("the endpoint table of %s holds no endpoint of %s, the plugin of the row %s: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
+				}
+				if _, err := os.Stat(h.path("remote/pins/" + remote + "/cert.pem")); err != nil {
+					return nil, refused("%s holds no pin of %s, the plugin of the row %s: its credential was revoked: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
+				}
+				if attempt, err = withLine(h, remote, t.Endpoints[i].Address); err != nil {
+					return nil, err
+				}
 			}
 			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
 			var patch []byte
@@ -679,14 +702,95 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				rd, err = l.composes(ctx, Home{Dir: dir}, r.Profile)
 				shows(rd)
 			}
-			return changes, errors.Join(err, os.RemoveAll(dir))
+			if err = errors.Join(err, os.RemoveAll(dir)); err != nil {
+				return nil, err
+			}
+			switch {
+			case attempt != nil: // the attempt value of the line, replaced with the other changes (ADR-061 decision 66)
+				changes = append(changes, Change{Path: tableFile, Data: attempt})
+			case remote != "" && !on:
+				// The credential is revoked only where no enabled row of any profile of the
+				// site names the plugin once the change is made, and its pin goes with the
+				// changes, before the submission (ADR-061 decision 49; ADR-041 decision 26).
+				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, remote, rd); !left {
+					revoke, changes = true, append(changes, revoked(h, remote)...)
+				}
+			}
+			return changes, nil
 		},
 		Submit: submitted(h, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden),
 		After: func(d *Done) {
 			d.Notes = append(d.Notes, slices.DeleteFunc([]string{copied}, func(n string) bool { return n == "" })...)
 		},
 	})
+	if remote != "" && err == nil && on && ch.Outcome == def.NotRunning {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("the instance of %s is not checked until a process runs %s: start it with \"aiopsctl plugin start %s\"", remote, r.Profile, remote))
+	}
+	if remote != "" && err == nil && !on {
+		res = l.unitAfter(ctx, h, remote, revoke, left, &ch, res, fmt.Sprintf("the row %s is disabled and the credential of %s is revoked", r.Row, remote))
+	}
 	return changed(done, ch, err, res)
+}
+
+// remoteCode reports whether the kept plugin.yaml of the plugin id lists the runtime
+// remote, which makes its rows remote rows (ADR-061 decision 52).
+func remoteCode(h Home, id string) bool {
+	var pm pluginYAML
+	return okID(id) && readYAML(h.path("bundles/"+id+"/plugin.yaml"), &pm) == nil && slices.Contains(pm.Runtimes, "remote")
+}
+
+// revoked is the change that revokes the credential of the remote plugin id: its pin
+// removed, where the home holds one.
+func revoked(h Home, id string) []Change {
+	if _, err := os.Stat(h.path("remote/pins/" + id)); err != nil {
+		return nil
+	}
+	return []Change{{Path: "remote/pins/" + id, Remove: true}}
+}
+
+// enabledElsewhere reports whether an enabled row names the plugin id in rd, the render
+// of the profile p as the change leaves it, or in a render of another profile of the
+// home (ADR-061 decision 49). A profile that does not render is read as naming none,
+// since boot admits no process on it, and a note says so.
+func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd launch.Rendered) (bool, []string) {
+	names := func(rd launch.Rendered) bool {
+		return slices.ContainsFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.Plugin == id && x.Enabled })
+	}
+	if names(rd) {
+		return true, nil
+	}
+	var notes []string
+	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	for _, f := range files {
+		q := filepath.Base(filepath.Dir(f))
+		if q == p || q == "cli" {
+			continue
+		}
+		other, err := l.composes(ctx, h, q)
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("%s does not render, so no row of it is read as naming %s: %v", q, id, err))
+			continue
+		}
+		if names(other) {
+			return true, notes
+		}
+	}
+	return false, notes
+}
+
+// unitAfter is what Disable and Remove do to the unit of the remote plugin id once the
+// write is done (ADR-061 decision 49): where the change revoked the credential and the
+// files are kept, the unit is stopped with no lock, and a stop that fails gives
+// ErrNotStopped with the words of kept; where an enabled row of another profile names the
+// plugin the unit is left. It returns the error of the method.
+func (l Library) unitAfter(ctx context.Context, h Home, id string, revoke, left bool, ch *def.Change, res error, kept string) error {
+	switch {
+	case left:
+		ch.Unit = def.UnitDone{ID: id, Outcome: def.UnitLeft}
+	case revoke && !l.stopUnit(ctx, h, id, ch) && ch.Unit.Outcome == def.UnitNotStopped && res == nil:
+		return fmt.Errorf("%w: %s; its unit was not stopped: %s: run \"%s\"", def.ErrNotStopped, kept, ch.Unit.Reason, ch.Unit.Command)
+	}
+	return res
 }
 
 // rowOf returns the row id of rd, nil for none.
@@ -874,6 +978,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	}
 	var ch def.Change
 	var res error
+	var remote, revoke, left, gone bool
 	list, layer := "profiles/"+r.Profile+"/profile.yaml", "profiles/"+r.Profile+"/aiops.patch.yml"
 	submit := submitted(h, r.Profile, reload.CommandRemove, r.ID, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, nil)
 	done, err := h.Write(ctx, Write{Command: "plugin remove " + r.ID,
@@ -918,6 +1023,11 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 			if patch != nil {
 				changes = append(changes, Change{Path: layer, Data: patch})
 			}
+			if remote = remoteCode(h, r.ID); remote {
+				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, r.ID, launch.Rendered{}); !left {
+					revoke, changes = true, append(changes, revoked(h, r.ID)...)
+				}
+			}
 			return changes, nil
 		},
 		Submit: func(ctx context.Context) error {
@@ -945,8 +1055,25 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 					d.Notes = append(d.Notes, fmt.Sprintf("%s stays, and no profile names %s; a later install removes it: %v", dir, r.ID, err))
 				}
 			}
-			d.Notes = append(d.Notes, removeRemote(h, r.ID)...)
+			gone = true
 		},
 	})
+	if !remote || err != nil {
+		return changed(done, ch, err, res)
+	}
+	// The unit is stopped with no lock, before its files go, so no container outlives the
+	// files that describe it; they go under the lock again, once no profile names the id
+	// (ADR-061 decision 49; ADR-047 decisions 35 and 37). A unit that was not stopped
+	// keeps them, and a note names them.
+	res = l.unitAfter(ctx, h, r.ID, revoke, left, &ch, res, fmt.Sprintf("%s is removed from %s and its credential is revoked", r.ID, r.Profile))
+	if gone && ch.Unit.Outcome != def.UnitNotStopped {
+		more, werr := h.Write(ctx, Write{Command: "plugin remove " + r.ID, Plan: func() ([]Change, error) { return removedRemote(h, r.ID) }})
+		done.Written, ch.Notes = append(done.Written, more.Written...), append(ch.Notes, more.Notes...)
+		if werr != nil {
+			ch.Notes = append(ch.Notes, fmt.Sprintf("the unit files, the instance and the endpoint of %s stay, and no profile names it: %v", r.ID, werr))
+		}
+	} else if gone {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("the unit files, the instance and the endpoint of %s stay until its unit is stopped and %s is installed and removed again", r.ID, r.ID))
+	}
 	return changed(done, ch, err, res)
 }

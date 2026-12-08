@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -357,16 +356,6 @@ var systemdCases = []struct {
 	}},
 }
 
-// systemdFails marks the cases of the systemd target that fail until their code lands.
-var systemdFails = expectfail.Set{
-	"docker/disable, the old key and a new credential": "lane U3: the stop of plugin disable is not built",
-	"docker/what plugin start refuses":                 "lane U3: plugin start and the stop of plugin disable are not built",
-	"docker/remove":                                    "lane U3: the stop of plugin remove is not built",
-	"podman/disable, the old key and a new credential": "lane U3: the stop of plugin disable is not built",
-	"podman/what plugin start refuses":                 "lane U3: plugin start and the stop of plugin disable are not built",
-	"podman/remove":                                    "lane U3: the stop of plugin remove is not built",
-}
-
 // TestSystemdUnits runs the cases of the systemd target in the machine, as the site
 // user: the unit for Docker on the pinned Docker as a service of the machine, then the
 // unit for Podman on the rootless Podman of the site user, whose socket the cases start
@@ -385,7 +374,7 @@ func TestSystemdUnits(t *testing.T) {
 			}
 			w.enableUnit(file)
 			for _, c := range systemdCases {
-				systemdFails.Run(t, rt+"/"+c.name, func(tb testing.TB) { c.body(w.with(tb)) })
+				t.Run(c.name, func(t *testing.T) { c.body(w.with(t)) })
 			}
 		})
 	}

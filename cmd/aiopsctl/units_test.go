@@ -819,6 +819,11 @@ var unitCases = []struct {
 	// the network was there before it (ADR-047 decisions 36, 41 and 50).
 	{"what plugin start refuses", func(w *unitWorld) {
 		w.ctl("plugin", "disable", w.row, "--profile", "u")
+		// The case starts with no unit, whatever the case before it left: a disable of a
+		// row that is disabled already stops nothing.
+		for _, args := range [][]string{{"rm", "-f", w.unit}, {"network", "disconnect", w.unit, w.kernel}, {"network", "rm", w.unit}} {
+			_, _ = runtimeCmd(w.t, "docker", args...)
+		}
 		isolated := []string{"--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", "-o", "com.docker.network.bridge.gateway_mode_ipv6=isolated"}
 		other := filepath.Join(w.tempDir(), "instance")
 		if err := os.MkdirAll(other, 0o755); err != nil {
@@ -926,12 +931,7 @@ func certFingerprint(t testing.TB, text string) string {
 
 // unitFails marks the cases that fail until the code of each lands (ADR-063 decision 29).
 var unitFails = expectfail.Set{
-	"enable before start, start, then enable": "lane U3: plugin start and the attempt value of plugin enable are not built",
-	"disable, start and enable":               "lane U3: the stop of plugin disable is not built",
-	"the identity at the endpoint":            "lane U3: the stop of plugin disable is not built",
-	"renew-kernel":                            "lane U3: plugin renew-kernel is not built",
-	"what plugin start refuses":               "lane U3: plugin start and the stop of plugin disable are not built",
-	"remove":                                  "lane U3: the stop of plugin remove is not built",
+	"renew-kernel": "lane U3: plugin renew-kernel is not built",
 }
 
 // TestRemoteRuntimeUnits runs the cases of the unit, in order, on one site.
