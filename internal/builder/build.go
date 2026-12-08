@@ -165,6 +165,10 @@ func Build(ctx context.Context, q Request) (Result, error) {
 		fmt.Fprintln(b.progress, "bump: "+line)
 	}
 	l, lerr := ScanLicences(pkgs)
+	var rerr error
+	if b.release == nil && lerr == nil { // a release, in both phases (ADR-044 decision 31)
+		rerr = b.passed("remote: the binary that drives a remote process, held to the marks of the serves", b.remoteSuite(ctx, pkgs, l))
+	}
 	findings, ferr := ScanInits(ctx, scratch, b.g.Env, "./cmd/aiops")
 	for _, f := range findings {
 		ferr = errors.Join(ferr, fmt.Errorf("init deny-list: %s (ADR-044 decision 11)", f))
@@ -184,7 +188,7 @@ func Build(ctx context.Context, q Request) (Result, error) {
 		}
 	}
 	res.Manifest, merr = m.Write()
-	if err = errors.Join(b.passed("versions: the strict-version check", err), lerr, b.passed("init: the deny-list scan", ferr), aerr, b.passed("licences: the licence scan of aiops",
+	if err = errors.Join(b.passed("versions: the strict-version check", err), lerr, rerr, b.passed("init: the deny-list scan", ferr), aerr, b.passed("licences: the licence scan of aiops",
 		CheckLicences(l, b.site.AcceptLicenses)), b.passed("manifest: the module table and the ids of its plugins", merr), b.passed("graph: no fake, sdk/testkit or testdata package", fakes(pkgs))); err != nil {
 		return res, err
 	}

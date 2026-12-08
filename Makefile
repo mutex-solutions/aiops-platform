@@ -60,7 +60,8 @@ templates:
 # test/release/dist.yaml built in two phases with a throwaway release key (ADR-060
 # decision 38). Both modules come from the module proxy into the module cache, so `make
 # check` (-short) skips these cases; here they fail, and do not skip, when they do not
-# run.
+# run. The assertions on the binary that drives a remote process, which the test release
+# embeds, are inside TestTestRelease and start no test, so the count stays 7 (G3-D33).
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder

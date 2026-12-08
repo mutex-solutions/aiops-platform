@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The test file of suites/runtime-remote.test is written from the signed manifest that
@@ -116,13 +115,6 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 	}
 	server := []Package{pkg(rootModule + "/boot"), pkg(rootModule + "/sdk/def/echoers/v0"), pkg(rootModule + "/sdk/remote/kernelside")}
 	packs := []Package{pkg(rootModule + "/sdk/testkit/kerneltest")}
-	marks := expectfail.Set{
-		"a contrib definition whose suite the binary lacks":                     "lane B3: the release build holds the binary to no mark",
-		"a contrib definition whose adapter the binary lacks":                   "lane B3: the release build holds the binary to no mark",
-		"a callback definition whose fake the binary lacks":                     "lane B3: the release build holds the binary to no mark",
-		"a definition that the proxy fiber injects whose fake the binary lacks": "lane B3: the release build holds the binary to no mark",
-		"a package of a module that no other binary of the release links":       "lane B3: the release build holds no package of the binary to the other binaries",
-	}
 	const no = "runtime-remote.test: "
 	for _, tc := range []struct {
 		name  string
@@ -141,7 +133,7 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 		{"a package of a module that no other binary of the release links", links("", Package{ImportPath: "example.com/extra/x", Module: Module{Path: "example.com/extra"}}),
 			no + "the binary links example.com/extra/x of the module example.com/extra, which no other binary of the release links"},
 	} {
-		marks.Run(t, tc.name, func(t testing.TB) {
+		t.Run(tc.name, func(t *testing.T) {
 			if err := remoteMarks(d, tc.graph, server, packs); tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
 			}

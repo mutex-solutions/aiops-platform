@@ -3,7 +3,11 @@
 package builder
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -36,7 +40,7 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 			if sd.Remote != "contrib" && sd.Remote != "callback" {
 				continue
 			}
-			pkg, err := defPackage(d, name, sd)
+			pkg, err := defPackage(d, name, sd.Version, "marked "+sd.Remote)
 			if err != nil {
 				return nil, err
 			}
@@ -120,14 +124,15 @@ func goName(word string) string {
 	return b.String()
 }
 
-// defPackage is the Go package of the served major sd of the definition name: the package
-// of d whose path ends in def/<name>/v<major> outside sdk/remote.
-func defPackage(d boot.Distribution, name string, sd boot.ServedDefinition) (string, error) {
-	major, _, _ := strings.Cut(sd.Version, ".")
+// defPackage is the Go package of the definition name at the major of version, which is
+// what d serves of it: the package of d whose path ends in def/<name>/v<major> outside
+// sdk/remote.
+func defPackage(d boot.Distribution, name, version, what string) (string, error) {
+	major, _, _ := strings.Cut(version, ".")
 	suffix := "/def/" + name + "/v" + major
 	i := slices.IndexFunc(d.Packages, func(p string) bool { return strings.HasSuffix(p, suffix) && !strings.Contains(p, "/sdk/remote/") })
 	if i < 0 {
-		return "", fmt.Errorf("the served major %s@%s is marked %s, and the manifest names no package that ends in %s", name, sd.Version, sd.Remote, suffix)
+		return "", fmt.Errorf("the served major %s@%s is %s, and the manifest names no package that ends in %s", name, version, what, suffix)
 	}
 	return d.Packages[i], nil
 }
@@ -137,5 +142,98 @@ func defPackage(d boot.Distribution, name string, sd boot.ServedDefinition) (str
 // major marked contrib the binary links its suite and its adapter; of each marked callback
 // its fake; of each definition that the proxy fiber injects, which the requires of
 // aiops/remote in d names, its fake; and no package of a module that no graph of others,
-// the other binaries of the release, links. A stand-in: it holds nothing yet.
-func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) error { return nil }
+// the other binaries of the release, links.
+func remoteMarks(d boot.Distribution, graph []Package, others ...[]Package) error {
+	links, mods := map[string]bool{}, map[string]bool{}
+	for _, p := range graph {
+		links[p.ImportPath] = true
+	}
+	for _, p := range slices.Concat(others...) {
+		mods[p.Module.Path] = true
+	}
+	var errs []error
+	need := func(pkg, why string) {
+		if !links[pkg] {
+			errs = append(errs, fmt.Errorf("%s.test: %s, and the binary links no %s (ADR-044 decision 32)", RemoteBinary, why, pkg))
+		}
+	}
+	for _, name := range sortedKeys(d.Serves.Definitions) {
+		for _, sd := range d.Serves.Definitions[name] {
+			if sd.Remote != "contrib" && sd.Remote != "callback" {
+				continue
+			}
+			why, major := fmt.Sprintf("the served major %s@%s is marked %s", name, sd.Version, sd.Remote), strings.Split(sd.Version, ".")[0]
+			switch pkg, err := defPackage(d, name, sd.Version, "marked "+sd.Remote); {
+			case err != nil:
+				errs = append(errs, err)
+			case sd.Remote == "contrib":
+				need(pkg+"/conformance", why)
+				need(rootModule+"/sdk/remote/def/"+name+"/v"+major, why)
+			default:
+				need(pkg+"/fake", why)
+			}
+		}
+	}
+	if p, ok := d.Plugins["aiops/remote"]; ok {
+		m, err := boot.ReadManifest("aiops/remote", p.Manifest, boot.ManifestLenient)
+		errs = append(errs, err)
+		for _, name := range sortedKeys(m.Requires.Definitions) {
+			if vs := m.Requires.Definitions[name]; len(vs) > 0 {
+				pkg, err := defPackage(d, name, vs[len(vs)-1], "injected by the proxy fiber")
+				if errs = append(errs, err); err == nil {
+					need(pkg+"/fake", "the proxy fiber injects "+name)
+				}
+			}
+		}
+	}
+	for _, p := range graph {
+		if !p.Standard && !mods[p.Module.Path] {
+			errs = append(errs, fmt.Errorf("%s.test: the binary links %s of the module %s, which no other binary of the release links (ADR-044 decision 32)", RemoteBinary, p.ImportPath, p.Module.Path))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// remoteSuite writes, in both phases of a release build, the test file of
+// suites/runtime-remote.test into the scratch module from the serves of the release, which
+// the graph pkgs of its server and its licences l give as the manifest has them, and holds
+// the graph of the binary to their marks. go lists that graph with -mod=readonly, which
+// fails on a module whose go.sum line the pins lack, and the marks fail on a module that
+// no other binary of the release links, so the build list of the binary is in the pins of
+// the release (ADR-044 decisions 31 and 32). The second phase compiles it with the pack
+// binaries (compileSuites).
+func (b *build) remoteSuite(ctx context.Context, pkgs []Package, l Licences) error {
+	man, err := Manifest{Graph: pkgs, Licences: l.Modules, Release: b.input}.Write()
+	var d boot.Distribution
+	if err == nil {
+		d, err = boot.ReadDistribution("the serves of the release", man)
+	}
+	var src []byte
+	if err == nil {
+		src, err = RemoteSuiteTest(d)
+	}
+	dir := filepath.Join(b.scratch, "suites", RemoteBinary)
+	if err == nil {
+		err = errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "remote_test.go"), src, 0o644))
+	}
+	var ctl, remote []Package
+	if err == nil {
+		ctl, err = b.graph(ctx, "./cmd/aiopsctl")
+	}
+	others := [][]Package{pkgs, ctl}
+	for _, name := range SuiteBinaries() {
+		var g []Package
+		if err == nil {
+			g, err = b.graph(ctx, "./suites/"+name, "-test")
+		}
+		if name == RemoteBinary {
+			remote = g
+		} else {
+			others = append(others, g)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return remoteMarks(d, remote, others...)
+}

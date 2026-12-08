@@ -156,7 +156,8 @@ func TestAReleaseServesOnlyTheDefinitionsOfTheSDK(t *testing.T) {
 // fails when it differs (ADR-060 decision 20). The release lists no package under
 // examples/ or test/, so the shipped table gains nothing (ADR-060 decision 38). The input
 // of the test release, test/release/dist.yaml, has the same form: the release table plus
-// the dispatcher, the instantiable echoer, the caller and teststate, with every binding
+// the dispatcher, the instantiable echoer, the caller, teststate and the provider of the
+// test definition probe, with every binding
 // and the required set of the release; its table generates too, and a module that
 // declares no plugin is refused.
 func TestReleaseTableIsGenerated(t *testing.T) {
@@ -181,7 +182,8 @@ func TestReleaseTableIsGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	toys := []string{modPath + "/examples/caller", modPath + "/examples/dispatch", modPath + "/examples/echoer", modPath + "/test/dist/plugins/teststate"}
+	toys := []string{modPath + "/examples/caller", modPath + "/examples/dispatch", modPath + "/examples/echoer", modPath + "/test/dist/plugins/probe-provider",
+		modPath + "/test/dist/plugins/teststate"}
 	if want := slices.Sorted(slices.Values(slices.Concat(rel.Modules, toys))); !slices.Equal(tst.Modules, want) {
 		t.Errorf("the test release lists %v, want %v", tst.Modules, want)
 	}

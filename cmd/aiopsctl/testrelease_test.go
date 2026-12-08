@@ -28,7 +28,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -40,7 +39,7 @@ import (
 // clause it does not evaluate, and the source pass, the import boundary and the suites
 // and generated tests of each plugin, as on every release; its manifest's module table
 // is the input's, the release table plus the dispatcher, the instantiable echoer, the
-// caller and teststate; and its pins hold the hashes of each of the six modules that it
+// caller, teststate and the provider of probe; and its pins hold the hashes of each of the six modules that it
 // serves, sdk/remotehost among them, which no binary links. The second writes the server
 // and the aiopsctl of that distribution, which embeds the binary that drives a remote
 // process (G3-D33), and that aiopsctl boots on its built-in record with no trust.yaml and
@@ -155,16 +154,14 @@ func TestTestRelease(t *testing.T) {
 	// the serves, which fail closed on a callback whose fake it does not link; and the SBOM
 	// of the builder image names it with its build list.
 	sbom := tagged(t, filepath.Join(q.Out, "image"), "builder")["builder.spdx.json"]
-	expectfail.Run(t, "lane B3: the release build compiles no runtime-remote.test, and the test release serves no probe", func(t testing.TB) {
-		if s := d.Serves.Definitions["probe"]; len(s) != 1 || s[0].Remote != "callback" {
-			t.Errorf("the test release serves probe as %+v, want one major marked callback", s)
+	if s := d.Serves.Definitions["probe"]; len(s) != 1 || s[0].Remote != "callback" {
+		t.Errorf("the test release serves probe as %+v, want one major marked callback", s)
+	}
+	for _, w := range []string{`"aiopsctl/suites/runtime-remote.test"`, `"google.golang.org/grpc"`} {
+		if !bytes.Contains(sbom, []byte(w)) {
+			t.Errorf("the SBOM of the builder image lists no %s", w)
 		}
-		for _, w := range []string{`"aiopsctl/suites/runtime-remote.test"`, `"google.golang.org/grpc"`} {
-			if !bytes.Contains(sbom, []byte(w)) {
-				t.Errorf("the SBOM of the builder image lists no %s", w)
-			}
-		}
-	})
+	}
 	cmd := exec.Command(filepath.Join(q.Out, "aiopsctl", "aiopsctl"), "profile", "verify")
 	cmd.Env = []string{"AIOPS_HOME=" + t.TempDir(), "HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	b, err := cmd.CombinedOutput()
