@@ -264,8 +264,3 @@ func oneManifest(dir string) (string, error) {
 	}
 	return d, nil
 }
-
-// Unit is not built yet (lane U3).
-func (Runtime) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
-	return launch.UnitReport{}, fmt.Errorf("container: Unit is not built yet")
-}

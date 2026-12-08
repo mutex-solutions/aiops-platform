@@ -101,8 +101,10 @@ func (t Tools) Build(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 // until aiopsctl builds it (ADR-061 decision 47).
 var errNotBuilt = errors.New("this part of the toolbox of aiopsctl is not built yet")
 
-func (Tools) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
-	return launch.UnitReport{}, errNotBuilt
+// Unit runs one action on the unit of a remote plugin on the container runtime at hand,
+// through internal/container (ADR-061 decisions 47 and 48).
+func (Tools) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
+	return container.Runtime{}.Unit(ctx, q)
 }
 
 // Image builds the plugin image of a plugin directory on the container runtime at hand,
