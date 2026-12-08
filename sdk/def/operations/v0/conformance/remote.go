@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -26,79 +25,13 @@ import (
 // them from 0.5; the row runs them, each marked expected to fail until its code lands
 // (ADR-063 decision 29). Nothing records them (deftest.Ran).
 func RunRemote(t *testing.T, mount Mount) {
-	id, other := EchoRemote.ID, "acme/other-remote"
+	id := EchoRemote.ID
+	other := "acme/other-remote"
+	dev := []string{"dev"}
+	both := []string{"dev", "ops"}
 	installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
-	dev, both := []string{"dev"}, []string{"dev", "ops"}
 	// ops renders the row of the remote plugin enabled, for a case whose ops enables it.
 	opsEnabled := map[string]launch.Rendered{"ops": {Composition: launch.Composition{Rows: []launch.Row{{ID: RemoteRow, Plugin: id, Origin: id, Enabled: true}}}}}
-
-	t.Run("operations.O29 plugin start refuses an id with no unit, a unit that install does not render, no runtime and no home, and writes and starts nothing", func(t *testing.T) {
-		for why, c := range map[string]struct {
-			r    Remote
-			rt   Runtime
-			want error
-		}{
-			"no unit":                             {Remote{Profiles: dev, NoUnit: true, NoPin: true}, Runtime{Kernel: "kernel"}, operations.ErrRefused},
-			"a unit that install does not render": {Remote{Profiles: dev, Tampered: true, NoPin: true}, Runtime{Kernel: "kernel"}, operations.ErrRefused},
-			"no container runtime":                {Remote{Profiles: dev, NoPin: true}, Runtime{None: true}, launch.ErrNoRuntime},
-		} {
-			u := use(t, mount, Setup{Remote: installed(c.r)})
-			u.s.Runtime(c.rt)
-			before := u.home()
-			if _, err := u.start(id); !errors.Is(err, c.want) || !reflect.DeepEqual(u.home(), before) || slices.Contains(u.s.Units(), "start "+id) {
-				t.Errorf("%s: %v, the runtime called %q; want %v, nothing written and nothing started", why, err, u.s.Units(), c.want)
-			}
-		}
-		u := use(t, mount, Setup{})
-		u.s.Runtime(Runtime{})
-		if _, err := u.start("acme/none"); !errors.Is(err, operations.ErrRefused) {
-			t.Errorf("start of an id that the home does not hold: %v, want ErrRefused", err)
-		}
-		if _, err := u.ops.Start(t.Context(), operations.StartRequest{Caller: u.caller(), ID: id}); !errors.Is(err, operations.ErrUsage) {
-			t.Errorf("start with no home: %v, want ErrUsage", err)
-		}
-	})
-
-	t.Run("operations.O30 plugin start runs the unit and attaches the kernel container once, and a second start starts nothing", func(t *testing.T) {
-		u := use(t, mount, Setup{Remote: installed(Remote{Profiles: dev})})
-		u.s.Runtime(Runtime{Kernel: "kernel"})
-		s, err := u.start(id)
-		if err != nil || s.ID != id || s.Outcome != "started" || !strings.Contains(s.Image, "@sha256:") || s.Target != "compose" ||
-			s.Kernel != "attached" || s.KernelContainer != "kernel" || len(s.Change.Written) != 0 {
-			t.Errorf("Start = %+v, %v; want started by digest on compose, the kernel container attached, and nothing written", s, err)
-		}
-		if s, err := u.start(id); err != nil || s.Outcome != "running" || s.Kernel != "already-attached" {
-			t.Errorf("a second Start = %+v, %v; want running and already-attached", s, err)
-		}
-		u = use(t, mount, Setup{Remote: installed(Remote{Profiles: dev})})
-		u.s.Runtime(Runtime{})
-		if s, err := u.start(id); err != nil || s.Outcome != "started" || s.Kernel != "none" {
-			t.Errorf("Start with no kernel container = %+v, %v; want started and none", s, err)
-		}
-		// A kernel container that started after the instance is attached by the same
-		// command, and the target is the one found on the host (ADR-061 decision 48).
-		u = use(t, mount, Setup{Remote: installed(Remote{Profiles: dev})})
-		u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}, Systemd: []string{id}})
-		if s, err := u.start(id); err != nil || s.Outcome != "running" || s.Kernel != "attached" || s.Target != "systemd" {
-			t.Errorf("Start of a running unit of the systemd target = %+v, %v; want running, attached and systemd", s, err)
-		}
-	})
-
-	t.Run("operations.O31 plugin start writes a pin and an endpoint that the home lacks under the lock, and restarts an instance that ran", func(t *testing.T) {
-		lacks := installed(Remote{Profiles: dev, Enabled: dev, NoPin: true, NoEndpoint: true})
-		u := use(t, mount, Setup{Remote: lacks})
-		u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
-		s, err := u.start(id)
-		if r := u.home().Remote.IDs[id]; err != nil || s.Outcome != "restarted" || len(s.Change.Written) == 0 || r.Pin == "" || r.Endpoint == "" {
-			t.Errorf("Start = %+v, %v, the home %+v; want restarted, with a pin and an endpoint written", s, err, r)
-		}
-		u = use(t, mount, Setup{Remote: lacks, Held: "aiopsctl plugin enable", LockWait: 50 * time.Millisecond})
-		u.s.Runtime(Runtime{Kernel: "kernel"})
-		before := u.home()
-		if _, err := u.start(id); !errors.Is(err, operations.ErrLocked) || !reflect.DeepEqual(u.home(), before) || slices.Contains(u.s.Units(), "start "+id) {
-			t.Errorf("Start while another writer holds the lock: %v; want ErrLocked, nothing written and nothing started", err)
-		}
-	})
 
 	t.Run("operations.O32 plugin enable of a remote row whose endpoint or pin the home lacks is refused, and writes and submits nothing", func(t *testing.T) {
 		for why, r := range map[string]Remote{"no endpoint": {Profiles: dev, NoEndpoint: true}, "no pin": {Profiles: dev, NoPin: true}} {

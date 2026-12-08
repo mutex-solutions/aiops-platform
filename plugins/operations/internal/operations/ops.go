@@ -247,15 +247,7 @@ func recordYAML(kind, digest, signer string) []byte {
 // them (ADR-061 decisions 45 and 70).
 var errNotBuilt = errors.New("operations: this method of operations 0.5 is not built yet")
 
-// Start is plugin start, which is not built yet.
-func (Library) Start(context.Context, def.StartRequest) (def.Started, error) {
-	return def.Started{}, errNotBuilt
-}
-
 // RenewKernel is plugin renew-kernel, which is not built yet.
 func (Library) RenewKernel(context.Context, def.RenewKernelRequest) (def.Renewed, error) {
 	return def.Renewed{}, errNotBuilt
 }
-
-// kernelNetwork stands for the code of plugin start until it is built.
-func kernelNetwork(string) string { return "" }

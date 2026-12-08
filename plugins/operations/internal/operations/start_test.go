@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -150,64 +149,62 @@ func start(t *testing.T, l Library, home string, progress *bytes.Buffer) (def.St
 // network; and it reads the digest back (ADR-061 decision 45, its notes of 2026-11-28,
 // 2026-12-07 and 2026-12-08).
 func TestStartWritesThenRuns(t *testing.T) {
-	expectfail.Test(t, "lane U3: plugin start is not built", func(t *testing.T) {
-		b := newUnitBox()
-		l, home := site(t, b)
-		l.attach = time.Millisecond
-		before := tree(t, Home{Dir: home})
-		b.none = true
-		if _, err := start(t, l, home, nil); !errors.Is(err, launch.ErrNoRuntime) || !equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) {
-			t.Fatalf("Start with no runtime: %v, calls %q; want ErrNoRuntime after the state read alone, and nothing written", err, b.calls)
-		}
-		b.none = false
+	b := newUnitBox()
+	l, home := site(t, b)
+	l.attach = time.Millisecond
+	before := tree(t, Home{Dir: home})
+	b.none = true
+	if _, err := start(t, l, home, nil); !errors.Is(err, launch.ErrNoRuntime) || !equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) {
+		t.Fatalf("Start with no runtime: %v, calls %q; want ErrNoRuntime after the state read alone, and nothing written", err, b.calls)
+	}
+	b.none = false
 
-		// The pin and the line are absent, and the instance runs: a new pair, a new line, the
-		// label, then a stop and a start, each with no lock.
-		if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")), os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600)); err != nil {
-			t.Fatal(err)
-		}
-		labels := map[string]string{}
-		l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
-			getLabel: func(p string) (string, error) { return cmp.Or(labels[p], "unconfined_u:object_r:user_home_t:s0"), nil },
-			setLabel: func(p, v string) error { labels[p] = v; return nil }}
-		b.running, b.calls = true, nil
-		var progress bytes.Buffer
-		s, err := start(t, l, home, &progress)
-		instance := filepath.Join(home, "remote", "instances", "acme", "echo-remote")
-		ref, _ := unitImage(home, "acme/echo-remote")
-		if err != nil || s.Outcome != "restarted" || s.Image != ref || s.Kernel != "attached" || s.KernelContainer != "aiops-kernel" || s.Target != "compose" {
-			t.Fatalf("Start = %+v, %v", s, err)
-		}
-		if want := []string{"state acme/echo-remote", "stop acme/echo-remote", "start acme/echo-remote", "state acme/echo-remote"}; !slices.Equal(b.calls, want) {
-			t.Errorf("Unit was asked %q; want %q, none under the lock", b.calls, want)
-		}
-		if !slices.Contains(s.Change.Notes, "a new credential was made for acme/echo-remote") || !slices.Contains(s.Change.Notes, "the endpoint of acme/echo-remote was written again") ||
-			!slices.Contains(s.Change.Notes, instance+": labelled container_file_t") || len(s.Change.Written) != 3 {
-			t.Errorf("the write phase: %+v; want the pair, the line, their notes and the label", s.Change)
-		}
-		if fingerprint(t, filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")) == "" || labels[instance] != "unconfined_u:object_r:container_file_t:s0" {
-			t.Errorf("no pin, or the label %q", labels[instance])
-		}
-		if want := "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"; progress.String() != want {
-			t.Errorf("progress %q; want %q", progress.String(), want)
-		}
+	// The pin and the line are absent, and the instance runs: a new pair, a new line, the
+	// label, then a stop and a start, each with no lock.
+	if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")), os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(p string) (string, error) { return cmp.Or(labels[p], "unconfined_u:object_r:user_home_t:s0"), nil },
+		setLabel: func(p, v string) error { labels[p] = v; return nil }}
+	b.running, b.calls = true, nil
+	var progress bytes.Buffer
+	s, err := start(t, l, home, &progress)
+	instance := filepath.Join(home, "remote", "instances", "acme", "echo-remote")
+	ref, _ := unitImage(home, "acme/echo-remote")
+	if err != nil || s.Outcome != "restarted" || s.Image != ref || s.Kernel != "attached" || s.KernelContainer != "aiops-kernel" || s.Target != "compose" {
+		t.Fatalf("Start = %+v, %v", s, err)
+	}
+	if want := []string{"state acme/echo-remote", "stop acme/echo-remote", "start acme/echo-remote", "state acme/echo-remote"}; !slices.Equal(b.calls, want) {
+		t.Errorf("Unit was asked %q; want %q, none under the lock", b.calls, want)
+	}
+	if !slices.Contains(s.Change.Notes, "a new credential was made for acme/echo-remote") || !slices.Contains(s.Change.Notes, "the endpoint of acme/echo-remote was written again") ||
+		!slices.Contains(s.Change.Notes, instance+": labelled container_file_t") || len(s.Change.Written) != 3 {
+		t.Errorf("the write phase: %+v; want the pair, the line, their notes and the label", s.Change)
+	}
+	if fingerprint(t, filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")) == "" || labels[instance] != "unconfined_u:object_r:container_file_t:s0" {
+		t.Errorf("no pin, or the label %q", labels[instance])
+	}
+	if want := "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"; progress.String() != want {
+		t.Errorf("progress %q; want %q", progress.String(), want)
+	}
 
-		// A second start writes nothing but the label, and on Podman makes no wait; with no
-		// kernel container there it prints the step that makes the network of the kernel.
-		b.calls, b.engine, b.started = nil, "Podman Engine", launch.UnitStarted{Instance: "running", Kernel: "none"}
-		progress.Reset()
-		s, err = start(t, l, home, &progress)
-		step := fmt.Sprintf("the kernel container of %s joins the network %s on Podman: make it with \"podman network create --internal %s\"\n", home, kernelNetwork(home), kernelNetwork(home))
-		if err != nil || s.Outcome != "running" || len(s.Change.Written) != 0 || progress.String() != step || !strings.HasPrefix(kernelNetwork(home), "aiops-kernel-") || len(kernelNetwork(home)) != 29 {
-			t.Errorf("a second Start on Podman = %+v, %v, progress %q; want running, nothing written and the step %q", s, err, progress.String(), step)
-		}
+	// A second start writes nothing but the label, and on Podman makes no wait; with no
+	// kernel container there it prints the step that makes the network of the kernel.
+	b.calls, b.engine, b.started = nil, "Podman Engine", launch.UnitStarted{Instance: "running", Kernel: "none"}
+	progress.Reset()
+	s, err = start(t, l, home, &progress)
+	step := fmt.Sprintf("the kernel container of %s joins the network %s on Podman: make it with \"podman network create --internal %s\"\n", home, kernelNetwork(home), kernelNetwork(home))
+	if err != nil || s.Outcome != "running" || len(s.Change.Written) != 0 || progress.String() != step || !strings.HasPrefix(kernelNetwork(home), "aiops-kernel-") || len(kernelNetwork(home)) != 29 {
+		t.Errorf("a second Start on Podman = %+v, %v, progress %q; want running, nothing written and the step %q", s, err, progress.String(), step)
+	}
 
-		// The digest read back is held to the pinned one; another stops the container.
-		b.digest, b.calls = "sha256:"+strings.Repeat("d", 64), nil
-		if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "has the image sha256:dddd") || b.calls[len(b.calls)-1] != "stop acme/echo-remote" {
-			t.Errorf("a container of another digest: %v, calls %q; want a refusal naming both digests and a stop", err, b.calls)
-		}
-	})
+	// The digest read back is held to the pinned one; another stops the container.
+	b.digest, b.calls = "sha256:"+strings.Repeat("d", 64), nil
+	if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "has the image sha256:dddd") || b.calls[len(b.calls)-1] != "stop acme/echo-remote" {
+		t.Errorf("a container of another digest: %v, calls %q; want a refusal naming both digests and a stop", err, b.calls)
+	}
 }
 
 // Start refuses, writing and starting nothing, an id that the home holds no unit of, an
@@ -215,76 +212,74 @@ func TestStartWritesThenRuns(t *testing.T) {
 // naming what differs; a refusal of Unit start is worded with the texts of ADR-061
 // decision 45 and keeps what the write phase wrote (G3-D13).
 func TestStartRefusals(t *testing.T) {
-	expectfail.Test(t, "lane U3: plugin start is not built", func(t *testing.T) {
-		b := newUnitBox()
-		l, home := site(t, b)
-		before := tree(t, Home{Dir: home})
-		if _, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"}); !errors.Is(err, def.ErrRefused) ||
-			err.Error() != "operations: refused: "+home+" holds no unit of acme/none: no remote artifact of that id is installed" {
-			t.Errorf("an id with no unit: %v", err)
+	b := newUnitBox()
+	l, home := site(t, b)
+	before := tree(t, Home{Dir: home})
+	if _, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"}); !errors.Is(err, def.ErrRefused) ||
+		err.Error() != "operations: refused: "+home+" holds no unit of acme/none: no remote artifact of that id is installed" {
+		t.Errorf("an id with no unit: %v", err)
+	}
+	digest := strings.TrimPrefix(lockDigest(t, home), "sha256:")
+	rec := filepath.Join(home, "verified", "sha256-"+digest, "record.yaml")
+	good, _ := os.ReadFile(rec)
+	for why, c := range map[string]struct {
+		edit func()
+		want string
+	}{
+		"an unknown signer": {func() { _ = os.WriteFile(rec, bytes.Replace(good, []byte("signer: "), []byte("signer: x"), 1), 0o600) },
+			"operations: refused: acme/echo-remote is denied with check 5: the record names the signer x"},
+		"an unsigned record": {func() { _ = os.WriteFile(rec, regexpSigner(good, "unsigned"), 0o600) },
+			"operations: refused: acme/echo-remote is denied with check 5: the record names no signer, and allowUnsigned covers no remote code: nothing was started"},
+		"a kept file off the lock": {func() {
+			_ = os.WriteFile(filepath.Join(home, "bundles", "acme", "echo-remote", "artifact.json"), []byte("{}"), 0o600)
+		}, "operations: refused: acme/echo-remote is denied with check 5: the kept artifact.json of acme/echo-remote is not the locked digest"},
+		"a unit file one byte off": {func() {
+			f, _ := os.OpenFile(filepath.Join(home, "remote", "units", "acme", "echo-remote", unit.Name("acme/echo-remote")+".service"), os.O_APPEND|os.O_WRONLY, 0)
+			_, _ = f.WriteString("#")
+			_ = f.Close()
+		}, "operations: refused: the unit of acme/echo-remote in " + home + " is not what install renders for the locked artifact: " + unit.Name("acme/echo-remote") +
+			".service differs at byte "},
+	} {
+		_, l2 := l, home
+		snapshot := tree(t, Home{Dir: l2})
+		c.edit()
+		edited := tree(t, Home{Dir: l2})
+		b.calls = nil
+		_, err := start(t, l, home, nil)
+		if !errors.Is(err, def.ErrRefused) || !strings.HasPrefix(err.Error(), c.want) || !equal(tree(t, Home{Dir: home}), edited) || slices.Contains(b.calls, "start acme/echo-remote") {
+			t.Errorf("%s: %v, calls %q; want %q, nothing written and nothing started", why, err, b.calls, c.want)
 		}
-		digest := strings.TrimPrefix(lockDigest(t, home), "sha256:")
-		rec := filepath.Join(home, "verified", "sha256-"+digest, "record.yaml")
-		good, _ := os.ReadFile(rec)
-		for why, c := range map[string]struct {
-			edit func()
-			want string
-		}{
-			"an unknown signer": {func() { _ = os.WriteFile(rec, bytes.Replace(good, []byte("signer: "), []byte("signer: x"), 1), 0o600) },
-				"operations: refused: acme/echo-remote is denied with check 5: the record names the signer x"},
-			"an unsigned record": {func() { _ = os.WriteFile(rec, regexpSigner(good, "unsigned"), 0o600) },
-				"operations: refused: acme/echo-remote is denied with check 5: the record names no signer, and allowUnsigned covers no remote code: nothing was started"},
-			"a kept file off the lock": {func() {
-				_ = os.WriteFile(filepath.Join(home, "bundles", "acme", "echo-remote", "artifact.json"), []byte("{}"), 0o600)
-			}, "operations: refused: acme/echo-remote is denied with check 5: the kept artifact.json of acme/echo-remote is not the locked digest"},
-			"a unit file one byte off": {func() {
-				f, _ := os.OpenFile(filepath.Join(home, "remote", "units", "acme", "echo-remote", unit.Name("acme/echo-remote")+".service"), os.O_APPEND|os.O_WRONLY, 0)
-				_, _ = f.WriteString("#")
-				_ = f.Close()
-			}, "operations: refused: the unit of acme/echo-remote in " + home + " is not what install renders for the locked artifact: " + unit.Name("acme/echo-remote") +
-				".service differs at byte "},
-		} {
-			_, l2 := l, home
-			snapshot := tree(t, Home{Dir: l2})
-			c.edit()
-			edited := tree(t, Home{Dir: l2})
-			b.calls = nil
-			_, err := start(t, l, home, nil)
-			if !errors.Is(err, def.ErrRefused) || !strings.HasPrefix(err.Error(), c.want) || !equal(tree(t, Home{Dir: home}), edited) || slices.Contains(b.calls, "start acme/echo-remote") {
-				t.Errorf("%s: %v, calls %q; want %q, nothing written and nothing started", why, err, b.calls, c.want)
-			}
-			restoreTree(t, home, snapshot)
-		}
-		_ = before
+		restoreTree(t, home, snapshot)
+	}
+	_ = before
 
-		of := "a network named " + unit.Name("acme/echo-remote") + " exists and is not the network of the unit of acme/echo-remote of " + home + ": "
-		for _, c := range []struct {
-			x    launch.UnitRefusal
-			want string
-		}{
-			{launch.UnitRefusal{Point: launch.PointInternal, Object: unit.Name("acme/echo-remote")}, of + "it is not internal: nothing was started"},
-			{launch.UnitRefusal{Point: launch.PointHostAddress, Object: unit.Name("acme/echo-remote"), Found: []string{"192.0.2.1"}, Stopped: true},
-				of + "the host holds the address 192.0.2.1 in it: the instance that this run started was stopped"},
-			{launch.UnitRefusal{Point: launch.PointMember, Object: unit.Name("acme/echo-remote"), Found: []string{"web"}},
-				of + "web is a member and is neither the instance nor the kernel container of " + home + ": nothing was started"},
-			{launch.UnitRefusal{Point: launch.PointUID, Object: "x", Found: []string{"0"}, Stopped: true},
-				"the instance of acme/echo-remote runs as the uid 0 on the host, which is root: the instance that this run started was stopped"},
-			{launch.UnitRefusal{Point: launch.PointUID, Object: "x", Found: []string{"1000"}, Stopped: true},
-				"the instance of acme/echo-remote runs as the uid 1000 on the host, which is the site user's: the instance that this run started was stopped"},
-			{launch.UnitRefusal{Point: launch.PointKernels, Object: home + "/run", Found: []string{"aiops-a", "aiops-b"}},
-				"two running containers bind " + home + "/run: aiops-a, aiops-b: nothing was started"},
-			{launch.UnitRefusal{Point: launch.PointUser, Object: "remote-plugin-x", Unreported: true, Stopped: true},
-				"the container runtime does not report user of remote-plugin-x: the instance that this run started was stopped"},
-			{launch.UnitRefusal{Point: launch.PointNotUnit, Object: "remote-plugin-x", Found: []string{"another bind"}},
-				"a container named remote-plugin-x runs and is not the unit of acme/echo-remote of " + home + ": another bind: nothing was started"},
-			{launch.UnitRefusal{Point: launch.PointDriver, Object: unit.Name("acme/echo-remote"), Found: []string{"macvlan"}}, of + "its driver is macvlan, not bridge: nothing was started"},
-		} {
-			b.refusal = &c.x
-			if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || err.Error() != "operations: refused: "+c.want {
-				t.Errorf("the refusal %+v: %v; want %q", c.x, err, c.want)
-			}
+	of := "a network named " + unit.Name("acme/echo-remote") + " exists and is not the network of the unit of acme/echo-remote of " + home + ": "
+	for _, c := range []struct {
+		x    launch.UnitRefusal
+		want string
+	}{
+		{launch.UnitRefusal{Point: launch.PointInternal, Object: unit.Name("acme/echo-remote")}, of + "it is not internal: nothing was started"},
+		{launch.UnitRefusal{Point: launch.PointHostAddress, Object: unit.Name("acme/echo-remote"), Found: []string{"192.0.2.1"}, Stopped: true},
+			of + "the host holds the address 192.0.2.1 in it: the instance that this run started was stopped"},
+		{launch.UnitRefusal{Point: launch.PointMember, Object: unit.Name("acme/echo-remote"), Found: []string{"web"}},
+			of + "web is a member and is neither the instance nor the kernel container of " + home + ": nothing was started"},
+		{launch.UnitRefusal{Point: launch.PointUID, Object: "x", Found: []string{"0"}, Stopped: true},
+			"the instance of acme/echo-remote runs as the uid 0 on the host, which is root: the instance that this run started was stopped"},
+		{launch.UnitRefusal{Point: launch.PointUID, Object: "x", Found: []string{"1000"}, Stopped: true},
+			"the instance of acme/echo-remote runs as the uid 1000 on the host, which is the site user's: the instance that this run started was stopped"},
+		{launch.UnitRefusal{Point: launch.PointKernels, Object: home + "/run", Found: []string{"aiops-a", "aiops-b"}},
+			"two running containers bind " + home + "/run: aiops-a, aiops-b: nothing was started"},
+		{launch.UnitRefusal{Point: launch.PointUser, Object: "remote-plugin-x", Unreported: true, Stopped: true},
+			"the container runtime does not report user of remote-plugin-x: the instance that this run started was stopped"},
+		{launch.UnitRefusal{Point: launch.PointNotUnit, Object: "remote-plugin-x", Found: []string{"another bind"}},
+			"a container named remote-plugin-x runs and is not the unit of acme/echo-remote of " + home + ": another bind: nothing was started"},
+		{launch.UnitRefusal{Point: launch.PointDriver, Object: unit.Name("acme/echo-remote"), Found: []string{"macvlan"}}, of + "its driver is macvlan, not bridge: nothing was started"},
+	} {
+		b.refusal = &c.x
+		if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || err.Error() != "operations: refused: "+c.want {
+			t.Errorf("the refusal %+v: %v; want %q", c.x, err, c.want)
 		}
-	})
+	}
 }
 
 // lockDigest is the digest of acme/echo-remote in plugins.lock of dev.

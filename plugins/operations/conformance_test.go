@@ -49,9 +49,6 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
 // with the lane of group 3 of ADR-063 decision 30 whose code makes it pass, and which
 // then moves it into Run (ADR-063 decision 29).
 var remoteFails = expectfail.Set{
-	"operations.O29 plugin start refuses an id with no unit, a unit that install does not render, no runtime and no home, and writes and starts nothing":              "lane U3: Start is not built",
-	"operations.O30 plugin start runs the unit and attaches the kernel container once, and a second start starts nothing":                                             "lane U3: Start is not built",
-	"operations.O31 plugin start writes a pin and an endpoint that the home lacks under the lock, and restarts an instance that ran":                                  "lane U3: Start is not built",
 	"operations.O32 plugin enable of a remote row whose endpoint or pin the home lacks is refused, and writes and submits nothing":                                    "lane U3: the refusals of Enable of a remote row are not built",
 	"operations.O33 plugin disable of the last enabled row of a remote plugin deletes its pin, submits, and then stops its unit":                                      "lane U3: the stop of Disable is not built",
 	"operations.O34 plugin remove of a remote plugin stops its unit before it deletes its files, and leaves a unit that another profile enables":                      "lane U3: the stop of Remove is not built",

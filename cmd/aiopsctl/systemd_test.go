@@ -359,14 +359,12 @@ var systemdCases = []struct {
 
 // systemdFails marks the cases of the systemd target that fail until their code lands.
 var systemdFails = expectfail.Set{
-	"docker/plugin start on the unit that root enabled": "lane U3: plugin start is not built",
-	"docker/disable, the old key and a new credential":  "lane U3: the stop of plugin disable is not built",
-	"docker/what plugin start refuses":                  "lane U3: plugin start and the stop of plugin disable are not built",
-	"docker/remove":                                     "lane U3: the stop of plugin remove is not built",
-	"podman/plugin start on the unit that root enabled": "lane U3: plugin start is not built",
-	"podman/disable, the old key and a new credential":  "lane U3: the stop of plugin disable is not built",
-	"podman/what plugin start refuses":                  "lane U3: plugin start and the stop of plugin disable are not built",
-	"podman/remove":                                     "lane U3: the stop of plugin remove is not built",
+	"docker/disable, the old key and a new credential": "lane U3: the stop of plugin disable is not built",
+	"docker/what plugin start refuses":                 "lane U3: plugin start and the stop of plugin disable are not built",
+	"docker/remove":                                    "lane U3: the stop of plugin remove is not built",
+	"podman/disable, the old key and a new credential": "lane U3: the stop of plugin disable is not built",
+	"podman/what plugin start refuses":                 "lane U3: plugin start and the stop of plugin disable are not built",
+	"podman/remove":                                    "lane U3: the stop of plugin remove is not built",
 }
 
 // TestSystemdUnits runs the cases of the systemd target in the machine, as the site

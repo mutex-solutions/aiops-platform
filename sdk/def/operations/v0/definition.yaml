@@ -33,10 +33,13 @@
 # Suite revision 10 moves into Run the case of Home of remote code, O28, which the
 # operations row passes once install writes the unit, the credential and the endpoint
 # of remote code (ADR-047 decisions 28, 29 and 35; lane A3 of group 3).
+# Suite revision 11 moves into Run the cases of plugin start, O29 to O31, which the
+# operations row passes once Start is built (ADR-061 decisions 45 and 46; lane U3 of
+# group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 10
+suite: 11

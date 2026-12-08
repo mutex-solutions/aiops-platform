@@ -927,9 +927,6 @@ func certFingerprint(t testing.TB, text string) string {
 // unitFails marks the cases that fail until the code of each lands (ADR-063 decision 29).
 var unitFails = expectfail.Set{
 	"enable before start, start, then enable": "lane U3: plugin start and the attempt value of plugin enable are not built",
-	"the running unit":                        "lane U3: plugin start is not built",
-	"the network from inside the instance":    "lane U3: plugin start is not built",
-	"a dial without the kernel's pair":        "lane U3: plugin start is not built",
 	"disable, start and enable":               "lane U3: the stop of plugin disable is not built",
 	"the identity at the endpoint":            "lane U3: the stop of plugin disable is not built",
 	"renew-kernel":                            "lane U3: plugin renew-kernel is not built",
