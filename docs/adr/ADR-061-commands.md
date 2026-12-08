@@ -2685,6 +2685,17 @@ such runs can be made; none was made for this text.
         with no `go.mod` of their own. Not chosen: a `go.mod` of the example's own,
         which adds a module to those of ADR-063 decision 43; and a prebuilt binary in
         the tree, which the repository refuses.
+    - Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (lane T3 of
+      group 3 of ADR-063 decision 30; S2b report §4 (an) 6). "Fails at step 5 with
+      exactly one line per obligation of the suite", under "The state after `plugin
+      new`", is read for the remote Go form as one line per obligation that its stubs
+      fail, each once. In the runtime `remote` the kernel side meets two obligations of
+      each suite of S2b whatever the plugin does: it ends a call whose context is
+      cancelled before the call leaves the kernel (`<registry>/cancel`), and drops the
+      contribution of a released fiber from the registry (`<registry>/release`); the
+      form passes those two and fails each other one once. Not chosen: stubs that fail
+      the two on purpose, which no plugin code can do through the remote protocol; and
+      the sentence held as written, which no run can meet.
 
 #### The refusals of `plugin enable`
 
