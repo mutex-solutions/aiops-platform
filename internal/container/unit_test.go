@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package container
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+// The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
+// 36 to 38, 45, 50, 52 and 68 to 73; G3-D39). The T1 cases run Unit on a runtime that
+// answers each program as Docker Engine 29.10.0 with Compose v5.8.1 and the rootless
+// Podman 6.1.3 of the runs of ADR-047 answered it, in the fields that Unit reads: docker
+// compose config of the fragment, docker container inspect and docker network inspect
+// in their JSON forms, and on Podman the reads of podman info, podman container inspect,
+// podman image inspect and podman network inspect.
+
+const (
+	caseID     = "acme/echo-remote"
+	caseUnit   = "remote-plugin-acme--echo-remote-1076b3611030feea"
+	caseDigest = "sha256:abababababababababababababababababababababababababababababababab"
+	caseRef    = "registry.test/acme/echo-remote@" + caseDigest
+)
+
+// mount is a mount of a container as docker inspect reports it.
+type mount struct {
+	Type, Source, Destination string
+	RW                        bool
+}
+
+// box is a container of the fake runtime.
+type box struct {
+	name, image, digest, user, project string
+	mounts                             []mount
+	networks                           []string
+	running                            bool
+	pid                                int
+}
+
+// net is a network of the fake runtime.
+type fnet struct {
+	internal, ipv6, dns bool
+	driver, subnet      string
+	options             map[string]string
+}
+
+// world is the fake runtime of a case: its containers and networks, what the service
+// manager holds, and the commands that Unit ran.
+type world struct {
+	t        *testing.T
+	home     string
+	podman   bool
+	rootful  bool
+	systemd  bool // the service manager holds a unit of the unit name
+	compose  bool // docker compose answers
+	none     bool // no engine answers
+	upUser   string
+	boxes    []*box
+	nets     map[string]*fnet
+	calls    []string
+	uid      int
+	failStop bool
+}
+
+func newWorld(t *testing.T) *world {
+	home := t.TempDir()
+	dir := filepath.Join(home, "remote", "units", "acme", "echo-remote")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("name: "+caseUnit+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &world{t: t, home: home, compose: true, nets: map[string]*fnet{}, uid: 165531, upUser: "65532:65532"}
+}
+
+// instance is the directory of the instance of the case.
+func (w *world) instance() string {
+	return filepath.Join(w.home, "remote", "instances", "acme", "echo-remote")
+}
+
+// kernel adds a running kernel container of the home, in the no-network mode, or on
+// the network of its own on Podman.
+func (w *world) kernel(name string) *box {
+	run := filepath.Join(w.home, "run")
+	b := &box{name: name, image: "aiops", running: true, pid: 9, mounts: []mount{{"bind", w.home, w.home, false}, {"bind", run, run, true}}, networks: []string{"none"}}
+	if w.podman {
+		b.networks = []string{"aiops-kernel-0123456789abcdef"}
+	}
+	w.boxes = append(w.boxes, b)
+	return b
+}
+
+func (w *world) box(name string) *box {
+	i := slices.IndexFunc(w.boxes, func(b *box) bool { return b.name == name })
+	if i < 0 {
+		return nil
+	}
+	return w.boxes[i]
+}
+
+// unitNet is the network that the fragment makes.
+func (w *world) unitNet() *fnet {
+	if w.podman {
+		return &fnet{internal: true, dns: true, driver: "bridge", subnet: "198.51.100.0/24", options: map[string]string{}}
+	}
+	return &fnet{internal: true, driver: "bridge", subnet: "203.0.113.0/24", options: map[string]string{
+		"com.docker.network.bridge.gateway_mode_ipv4": "isolated", "com.docker.network.bridge.gateway_mode_ipv6": "isolated"}}
+}
+
+func (w *world) members(n string) map[string]any {
+	m := map[string]any{}
+	for i, b := range w.boxes {
+		if slices.Contains(b.networks, n) {
+			m[fmt.Sprintf("id%d", i)] = map[string]string{"Name": b.name}
+		}
+	}
+	return m
+}
+
+func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
+	line := c.Name + " " + strings.Join(c.Args, " ")
+	w.calls = append(w.calls, line)
+	a := c.Args
+	switch {
+	case w.none && c.Name == "docker":
+		return nil, errors.New("exit status 1: Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
+	case line == "docker version --format {{json .Server}}":
+		if w.podman {
+			return []byte(podmanServer), nil
+		}
+		return []byte(dockerServer), nil
+	case c.Name == "docker" && a[0] == "compose" && !w.compose:
+		return nil, errors.New(`exit status 1: docker: 'compose' is not a docker command.`)
+	case c.Name == "docker" && a[0] == "compose" && a[3] == "config":
+		return fmt.Appendf(nil, `{"name":%q,"services":{"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}]}}}`,
+			caseUnit, caseUnit, caseRef, w.instance()), nil
+	case c.Name == "docker" && a[0] == "compose" && a[3] == "up":
+		if w.nets[caseUnit] == nil {
+			w.nets[caseUnit] = w.unitNet()
+		}
+		if b := w.box(caseUnit); b != nil && b.project == caseUnit {
+			b.running = true
+			return nil, nil
+		}
+		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: w.upUser, project: caseUnit, running: true, pid: 42,
+			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+		return nil, nil
+	case line == "podman info --format {{.Host.Security.Rootless}} {{.Host.NetworkBackend}}":
+		return []byte(fmt.Sprintf("%t netavark\n", !w.rootful)), nil
+	case c.Name == "systemctl" && a[0] == "show":
+		if w.systemd {
+			return []byte("loaded\n"), nil
+		}
+		return []byte("not-found\n"), nil
+	case c.Name == "systemctl" && a[0] == "start":
+		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", running: true, pid: 42,
+			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+		w.nets[caseUnit] = w.unitNet()
+		return nil, nil
+	case c.Name == "systemctl" && a[0] == "stop":
+		if b := w.box(caseUnit); b != nil {
+			b.running = false
+		}
+		return nil, nil
+	case line == "docker ps -q --no-trunc":
+		var ids []string
+		for _, b := range w.boxes {
+			if b.running {
+				ids = append(ids, b.name)
+			}
+		}
+		return []byte(strings.Join(ids, "\n")), nil
+	case c.Name == "docker" && a[0] == "container" && a[1] == "inspect":
+		b := w.box(a[2])
+		if b == nil {
+			return nil, fmt.Errorf("exit status 1: Error: No such container: %s", a[2])
+		}
+		nets := map[string]any{}
+		for _, n := range b.networks {
+			nets[n] = map[string]string{"IPAddress": "203.0.113.2"}
+		}
+		image := b.digest
+		if w.podman {
+			image = "sha256:" + strings.Repeat("c", 64) // the id of the image, not its manifest digest
+		}
+		return json.Marshal([]any{map[string]any{"Name": "/" + b.name, "Image": image, "State": map[string]any{"Running": b.running, "Pid": b.pid},
+			"Config": map[string]any{"Image": b.image, "User": b.user, "Labels": map[string]string{"com.docker.compose.project": b.project}},
+			"Mounts": b.mounts, "NetworkSettings": map[string]any{"Networks": nets, "Ports": map[string]any{"7443/tcp": nil}}}})
+	case c.Name == "podman" && a[0] == "container":
+		b := w.box(a[4])
+		return []byte(b.digest + " " + strings.Repeat("c", 64) + "\n"), nil
+	case c.Name == "podman" && a[0] == "image":
+		return []byte(`["` + caseRef + `"]`), nil
+	case c.Name == "docker" && a[0] == "network" && a[1] == "inspect":
+		n := w.nets[a[2]]
+		if n == nil {
+			return nil, fmt.Errorf("exit status 1: Error response from daemon: network %s not found", a[2])
+		}
+		return json.Marshal([]any{map[string]any{"Name": a[2], "Driver": n.driver, "Internal": n.internal, "EnableIPv6": n.ipv6, "Options": n.options,
+			"IPAM": map[string]any{"Config": []any{map[string]string{"Subnet": n.subnet}}}, "Containers": w.members(a[2])}})
+	case c.Name == "podman" && a[0] == "network" && a[1] == "inspect":
+		n := w.nets[a[2]]
+		if n == nil {
+			return nil, fmt.Errorf("exit status 125: Error: unable to find network with name or ID %s: network not found", a[2])
+		}
+		return json.Marshal([]any{map[string]any{"name": a[2], "driver": n.driver, "internal": n.internal, "ipv6_enabled": n.ipv6, "dns_enabled": n.dns,
+			"subnets": []any{map[string]string{"subnet": n.subnet}}, "options": n.options}})
+	case a[0] == "network" && a[1] == "connect":
+		w.box(a[3]).networks = append(w.box(a[3]).networks, a[2])
+		return nil, nil
+	case c.Name == "docker" && a[0] == "network" && a[1] == "disconnect":
+		b := w.box(a[3])
+		b.networks = slices.DeleteFunc(b.networks, func(n string) bool { return n == a[2] })
+		return nil, nil
+	case c.Name == "docker" && a[0] == "network" && a[1] == "rm":
+		delete(w.nets, a[2])
+		return nil, nil
+	case c.Name == "docker" && a[0] == "rm":
+		if w.failStop {
+			return nil, errors.New("exit status 1: Error response from daemon: cannot stop container")
+		}
+		w.boxes = slices.DeleteFunc(w.boxes, func(b *box) bool { return b.name == a[2] })
+		return nil, nil
+	case c.Name == "docker" && a[0] == "pull":
+		return nil, nil
+	}
+	return nil, fmt.Errorf("the fake runtime runs no %s", line)
+}
+
+// unit runs one action of Unit on the world.
+func (w *world) unit(action string) (launch.UnitReport, error) {
+	r := Runtime{Exec: w.exec, UID: func(int) (int, error) { return w.uid, nil },
+		Addrs: func() ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("198.18.0.1")}, nil
+		}}
+	return r.Unit(w.t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: action})
+}
+
+// ran reports whether the world ran a command that begins with prefix.
+func (w *world) ran(prefix string) bool {
+	return slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, prefix) })
+}
+
+// state reports facts and judges nothing: the target, the runtime, the container with
+// its image, user, bind, networks, published ports, address and the uid that the host
+// sees, the network with its members and an address of the host in it, and the kernel
+// containers of the home by their bind of run/ (ADR-047 decision 38).
+func TestUnitState(t *testing.T) {
+	expectfail.Test(t, "lane U3: Unit is not built", func(t *testing.T) {
+		w := newWorld(t)
+		w.kernel("aiops-kernel")
+		w.boxes = append(w.boxes, &box{name: "other-kernel", running: true, mounts: []mount{{"bind", "/elsewhere/run", "/elsewhere/run", true}}})
+		if _, err := w.unit("start"); err != nil {
+			t.Fatal(err)
+		}
+		w.nets[caseUnit].subnet = "192.0.2.0/24"
+		r, err := w.unit("state")
+		c := r.Container
+		if err != nil || r.Target != "compose" || r.Runtime.Engine != "Engine" || r.Runtime.Rootless || c == nil || !c.Running || c.Image != caseRef || c.Digest != caseDigest ||
+			c.User != "65532:65532" || c.HostUID != 165531 || !slices.Equal(c.Networks, []string{caseUnit}) || len(c.Ports) != 0 || c.Address != "203.0.113.2" ||
+			!slices.Equal(c.Binds, []launch.Bind{{Source: w.instance(), Target: "/aiops/identity", ReadOnly: true}}) {
+			t.Fatalf("state = %+v %+v, %v", r, c, err)
+		}
+		if n := r.Network; n == nil || !n.Internal || n.HostAddress != "192.0.2.7" || !slices.Equal(n.Members, []string{"aiops-kernel", caseUnit}) ||
+			!slices.Equal(r.Kernels, []string{"aiops-kernel"}) || !r.Attached || r.Started != nil {
+			t.Errorf("state = %+v, the network %+v; want the host address, both members and the one kernel container, attached", r, n)
+		}
+		if w.ran("docker compose -f "+filepath.Join(w.home, "remote", "units", "acme", "echo-remote", "compose.yaml")+" up") && slices.ContainsFunc(w.calls[len(w.calls)-12:], func(c string) bool { return strings.Contains(c, " up ") }) {
+			t.Errorf("state ran %q", w.calls)
+		}
+		w.systemd, w.podman = true, true
+		r, err = w.unit("state")
+		if err != nil || r.Target != "systemd" || r.Runtime.Engine != "Podman Engine" || !r.Runtime.Rootless || r.Runtime.Backend != "netavark" ||
+			r.Container.Digest != caseDigest || !slices.Equal(r.Container.Digests, []string{caseRef}) || r.Network.Driver != "bridge" || r.Network.Subnets != 1 {
+			t.Errorf("state on Podman = %+v %+v %+v, %v; want ImageDigest with RepoDigests and the fields of decision 68", r, r.Container, r.Network, err)
+		}
+	})
+}
+
+// start on Docker runs the fragment, checks, and only then detaches the kernel container
+// from the no-network mode once and attaches it, saying so; a second start starts and
+// attaches nothing. On Podman it connects the kernel container from its own network with
+// no detach and no wait, and on the systemd target the service manager starts the unit
+// and no fragment runs (ADR-047 decisions 33, 45, 52, 69 and 72; ADR-061 decision 48).
+func TestUnitStart(t *testing.T) {
+	expectfail.Test(t, "lane U3: Unit is not built", func(t *testing.T) {
+		w := newWorld(t)
+		w.kernel("aiops-kernel")
+		r, err := w.unit("start")
+		if err != nil || r.Started == nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "attached", FromNone: true}) || !r.Attached {
+			t.Fatalf("start = %+v, %v; want started, attached from none", r, err)
+		}
+		up, disc := slices.IndexFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }),
+			slices.Index(w.calls, "docker network disconnect none aiops-kernel")
+		if conn := slices.Index(w.calls, "docker network connect "+caseUnit+" aiops-kernel"); up < 0 || disc < up || conn < disc {
+			t.Errorf("start ran %q; want the fragment, then the detach from none, then the attach", w.calls)
+		}
+		w.calls = nil
+		r, err = w.unit("start")
+		if err != nil || *r.Started != (launch.UnitStarted{Instance: "running", Kernel: "already-attached"}) || w.ran("docker compose -f") && slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) || w.ran("docker network connect") {
+			t.Errorf("a second start = %+v, %v, ran %q; want running and already attached, with nothing run", r.Started, err, w.calls)
+		}
+
+		w = newWorld(t)
+		w.podman = true
+		w.kernel("aiops-kernel")
+		r, err = w.unit("start")
+		if err != nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "attached"}) || w.ran("docker network disconnect") || !w.ran("podman network connect "+caseUnit+" aiops-kernel") {
+			t.Errorf("start on Podman = %+v, %v, ran %q; want a connect with podman and no detach", r.Started, err, w.calls)
+		}
+
+		w = newWorld(t)
+		w.systemd = true
+		r, err = w.unit("start")
+		if err != nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "none"}) || !w.ran("systemctl start "+caseUnit+".service") ||
+			slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) {
+			t.Errorf("start on the systemd target = %+v, %v, ran %q; want the service manager and no fragment", r.Started, err, w.calls)
+		}
+
+		// A container of the fragment that stopped is started again as the same container
+		// (ADR-047 decision 52).
+		w = newWorld(t)
+		if _, err := w.unit("start"); err != nil {
+			t.Fatal(err)
+		}
+		w.box(caseUnit).running = false
+		if r, err := w.unit("start"); err != nil || r.Started.Instance != "started" || len(w.boxes) != 1 || !w.box(caseUnit).running {
+			t.Errorf("start of a stopped container of the fragment = %+v, %v; want it started again", r.Started, err)
+		}
+	})
+}
+
+// Each check of start refuses with its point and object, and no text: a network that
+// exists and fails a check before the fragment runs, with nothing started; the checks
+// of the instance after it, with the instance that the run started stopped and the
+// kernel container left unattached; two kernel containers; a container of the unit name
+// that the fragment did not make; a uid that the runtime does not report; on Podman each
+// point of ADR-047 decision 68 and the image by both references; and rootful Podman by
+// name (ADR-047 decisions 30, 33, 36, 50, 68 and 73; G3-D39).
+func TestUnitStartRefusals(t *testing.T) {
+	expectfail.Test(t, "lane U3: Unit is not built", func(t *testing.T) {
+		type refusal struct {
+			point      string
+			found      []string
+			stopped    bool
+			unreported bool
+		}
+		for _, c := range []struct {
+			name  string
+			setup func(w *world)
+			want  refusal
+		}{
+			{"not internal", func(w *world) { w.nets[caseUnit] = w.unitNet(); w.nets[caseUnit].internal = false }, refusal{point: launch.PointInternal}},
+			{"a host address", func(w *world) { w.nets[caseUnit] = w.unitNet(); w.nets[caseUnit].subnet = "192.0.2.0/24" }, refusal{point: launch.PointHostAddress, found: []string{"192.0.2.7"}}},
+			{"a third member", func(w *world) {
+				w.nets[caseUnit] = w.unitNet()
+				w.boxes = append(w.boxes, &box{name: "web", running: true, networks: []string{caseUnit}})
+			}, refusal{point: launch.PointMember, found: []string{"web"}}},
+			{"two kernel containers", func(w *world) { w.kernel("k1"); w.kernel("k2") }, refusal{point: launch.PointKernels, found: []string{"k1", "k2"}}},
+			{"a container of another home", func(w *world) {
+				w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", running: true, pid: 3,
+					mounts: []mount{{"bind", "/another-site/remote/instances/acme/echo-remote", "/aiops/identity", false}}, networks: []string{caseUnit}})
+			}, refusal{point: launch.PointNotUnit, found: []string{"another bind"}}},
+			{"the uid of root", func(w *world) { w.kernel("aiops-kernel"); w.uid = 0 }, refusal{point: launch.PointUID, found: []string{"0"}, stopped: true}},
+			{"the uid of the site user", func(w *world) { w.uid = os.Getuid() }, refusal{point: launch.PointUID, found: []string{fmt.Sprint(os.Getuid())}, stopped: true}},
+			{"a uid not reported", func(w *world) { w.uid = -1 }, refusal{point: launch.PointUID, stopped: true, unreported: true}},
+			{"another user", func(w *world) { w.upUser = "0:0" }, refusal{point: launch.PointUser, found: []string{"0:0"}, stopped: true}},
+			{"podman: another driver", func(w *world) { w.podman = true; w.nets[caseUnit] = w.unitNet(); w.nets[caseUnit].driver = "macvlan" }, refusal{point: launch.PointDriver, found: []string{"macvlan"}}},
+			{"podman: IPv6", func(w *world) { w.podman = true; w.nets[caseUnit] = w.unitNet(); w.nets[caseUnit].ipv6 = true }, refusal{point: launch.PointIPv6}},
+			{"podman: no resolver", func(w *world) { w.podman = true; w.nets[caseUnit] = w.unitNet(); w.nets[caseUnit].dns = false }, refusal{point: launch.PointResolver}},
+			{"podman: an option", func(w *world) {
+				w.podman = true
+				w.nets[caseUnit] = w.unitNet()
+				w.nets[caseUnit].options = map[string]string{"isolate": "false"}
+			}, refusal{point: launch.PointOptions, found: []string{"isolate=false"}}},
+		} {
+			w := newWorld(t)
+			c.setup(w)
+			_, err := w.unit("start")
+			var x *launch.UnitRefusal
+			if !errors.As(err, &x) || x.Point != c.want.point || !slices.Equal(x.Found, c.want.found) || x.Stopped != c.want.stopped || x.Unreported != c.want.unreported {
+				t.Errorf("%s: %v; want the refusal %+v", c.name, err, c.want)
+				continue
+			}
+			if up := slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }); up != c.want.stopped {
+				t.Errorf("%s: the fragment ran %t; want %t", c.name, up, c.want.stopped)
+			}
+			if c.want.stopped && (w.box(caseUnit) != nil || w.ran("docker network connect")) {
+				t.Errorf("%s: ran %q; want the instance of the run stopped and the kernel container unattached", c.name, w.calls)
+			}
+		}
+		w := newWorld(t)
+		w.podman, w.rootful = true, true
+		if _, err := w.unit("start"); !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" {
+			t.Errorf("start on rootful Podman: %v", err)
+		}
+		w = newWorld(t)
+		w.podman = true
+		w.upUser = "65532:65532"
+		if _, err := w.unit("start"); err != nil {
+			t.Fatal(err)
+		}
+		w.box(caseUnit).digest = "sha256:" + strings.Repeat("d", 64)
+		w.box(caseUnit).running = true
+		var x *launch.UnitRefusal
+		if _, err := w.unit("start"); !errors.As(err, &x) || x.Point != launch.PointImage || !slices.Contains(x.Found, caseRef) || !slices.Contains(x.Found, "sha256:"+strings.Repeat("d", 64)) {
+			t.Errorf("start on Podman of another image: %v; want the image refused with both references", err)
+		}
+	})
+}
+
+// stop stops and removes the instance, detaches the kernel container and removes the
+// network, in that order, on the systemd target through the service manager first; a
+// stop that the runtime refuses is an error that names it (ADR-047 decision 37).
+func TestUnitStop(t *testing.T) {
+	expectfail.Test(t, "lane U3: Unit is not built", func(t *testing.T) {
+		w := newWorld(t)
+		w.kernel("aiops-kernel")
+		if _, err := w.unit("start"); err != nil {
+			t.Fatal(err)
+		}
+		w.calls = nil
+		r, err := w.unit("stop")
+		rm, disc, nrm := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.Index(w.calls, "docker network disconnect "+caseUnit+" aiops-kernel"), slices.Index(w.calls, "docker network rm "+caseUnit)
+		if err != nil || rm < 0 || disc < rm || nrm < disc || r.Container != nil || r.Network != nil || r.Attached {
+			t.Errorf("stop = %+v, %v, ran %q; want the instance removed, then the detach, then the network removed", r, err, w.calls)
+		}
+		w = newWorld(t)
+		w.systemd = true
+		if _, err := w.unit("start"); err != nil {
+			t.Fatal(err)
+		}
+		w.calls = nil
+		if _, err := w.unit("stop"); err != nil || !strings.HasPrefix(w.calls[len(w.calls)-7], "systemctl stop "+caseUnit+".service") && !w.ran("systemctl stop") {
+			t.Errorf("stop on the systemd target: %v, ran %q", err, w.calls)
+		}
+		w = newWorld(t)
+		if _, err := w.unit("start"); err != nil {
+			t.Fatal(err)
+		}
+		w.failStop = true
+		if _, err := w.unit("stop"); err == nil || !strings.Contains(err.Error(), "docker rm -f "+caseUnit) {
+			t.Errorf("a stop that the runtime refuses: %v", err)
+		}
+	})
+}
+
+// With no engine Unit answers ErrNoRuntime naming docker, and with no Compose naming
+// docker compose (ADR-061 decision 47).
+func TestUnitWithNoRuntime(t *testing.T) {
+	expectfail.Test(t, "lane U3: Unit is not built", func(t *testing.T) {
+		w := newWorld(t)
+		w.none = true
+		if _, err := w.unit("state"); !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker") {
+			t.Errorf("no engine: %v", err)
+		}
+		w = newWorld(t)
+		w.compose = false
+		if _, err := w.unit("state"); !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker compose: ") {
+			t.Errorf("no Compose: %v", err)
+		}
+	})
+}

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,8 +40,13 @@ type Cmd struct {
 type Exec func(ctx context.Context, c Cmd) ([]byte, error)
 
 // Runtime is the container runtime at hand, reached through Exec, os/exec where nil.
+// UID and Addrs are what Unit reads of the host beside the runtime, the seams of a test:
+// the uid of a process as the host sees it, from /proc where nil, and the addresses of
+// the interfaces of the host, from the system where nil.
 type Runtime struct {
-	Exec Exec
+	Exec  Exec
+	UID   func(pid int) (int, error)
+	Addrs func() ([]netip.Addr, error)
 }
 
 // run runs c through the seam.
@@ -257,4 +263,9 @@ func oneManifest(dir string) (string, error) {
 		return "", fmt.Errorf("the manifest %s that the build exported is not an image manifest that hashes to its digest: %v", d, err)
 	}
 	return d, nil
+}
+
+// Unit is not built yet (lane U3).
+func (Runtime) Unit(context.Context, launch.UnitRequest) (launch.UnitReport, error) {
+	return launch.UnitReport{}, fmt.Errorf("container: Unit is not built yet")
 }
