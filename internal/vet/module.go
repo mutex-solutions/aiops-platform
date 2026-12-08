@@ -15,9 +15,13 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // skipDirs are the directories that no walk reads, at any depth: .git, and testdata,
@@ -72,8 +76,10 @@ func moduleOf(dir string) (root, path string, err error) {
 // moduleImport is the import rule of a plugin outside this repository: the standard
 // library, the SDK and any module outside this repository, and of its own module the
 // packages of the plugin and those of no other plugin; a fake or sdk/testkit package in
-// tests only. U2 reads the register of this repository and judges no other module.
-func moduleImport(root, mod, dir string, test bool, imp string) []string {
+// tests only. The main of a remote Go plugin also imports sdk/remotehost and the
+// generated adapters, its tests included (remoteMain). U2 reads the register of this
+// repository and judges no other module.
+func moduleImport(root, mod, dir string, test, main bool, imp string) []string {
 	var out []string
 	add := func(rule, doc string) { out = append(out, rule+" ("+doc+")") }
 	pkg := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(imp, mod)))
@@ -85,7 +91,8 @@ func moduleImport(root, mod, dir string, test bool, imp string) []string {
 		// The proxy plugin of this repository imports the module sdk/remote, tests
 		// included, and never sdk/remotehost, as U2 has it (ADR-054 decision 57).
 		proxy := mod == modPath && dir == filepath.Join(root, "plugins", "remote") && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		other = !(isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || test && isTestkit(imp) || proxy)
+		host := main && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		other = !(isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || test && isTestkit(imp) || proxy || host)
 	case hasPath(imp, mod):
 		_, err := os.Stat(filepath.Join(pkg, "plugin.yaml"))
 		other = err == nil
@@ -97,6 +104,29 @@ func moduleImport(root, mod, dir string, test bool, imp string) []string {
 		add("no fake or sdk/testkit package in a non-test file", docFake)
 	}
 	return out
+}
+
+// remoteMain returns cmd/<name>, the directory of the main package of a remote Go plugin,
+// where the manifest in dir lists the runtime remote and ./<name> is the first word of
+// its entrypoint; "" otherwise. Step 3 admits that main beside plugin.go and internal/,
+// with its imports of sdk/remotehost and sdk/remote/def/<name>/v<N>, and there alone
+// signal.NotifyContext and os.Exit; every other rule reads it as plugin code (ADR-061
+// decision 51, its note of 2026-12-07; G3-D35; 07-c4-plugin-sdk.md:34).
+func remoteMain(dir string) string {
+	var m struct {
+		Runtimes   []string
+		Entrypoint string
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	if err != nil || yaml.Unmarshal(b, &m) != nil || !slices.Contains(m.Runtimes, "remote") {
+		return ""
+	}
+	first, _, _ := strings.Cut(m.Entrypoint, " ")
+	name, ok := strings.CutPrefix(first, "./")
+	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	return "cmd/" + name
 }
 
 // Module runs step 3 on the plugin in dir, a directory of any Go module: the import rule
@@ -118,7 +148,7 @@ func Module(dir string, std Std) ([]Finding, error) {
 	if _, err := imp.Import("sync"); err != nil {
 		return nil, fmt.Errorf("plugin vet type-checks no standard library: %w", err)
 	}
-	id := manifestID(dir, dir)
+	id, main := manifestID(dir, dir), remoteMain(dir)
 	var out []Finding
 	pkgs := map[string]map[string]string{}
 	err = walkGo(dir, "", func(p, rel string, test bool) error {
@@ -127,19 +157,24 @@ func Module(dir string, std Std) ([]Finding, error) {
 		if err != nil {
 			return err
 		}
+		inMain := main != "" && path.Dir(rel) == main && f.Name.Name == "main"
 		for _, im := range f.Imports {
 			path, _ := strconv.Unquote(im.Path.Value)
-			for _, r := range moduleImport(root, mod, dir, test, path) {
+			for _, r := range moduleImport(root, mod, dir, test, inMain, path) {
 				out = append(out, Finding{File: rel, Line: fset.Position(im.Pos()).Line, Text: "imports " + path + ": " + r})
 			}
 		}
 		if test {
 			return nil
 		}
-		if rel != "plugin.go" && !strings.HasPrefix(rel, "internal/") {
+		if rel != "plugin.go" && !strings.HasPrefix(rel, "internal/") && !inMain {
 			out = append(out, Finding{File: rel, Line: 1, Text: "everything of a plugin but plugin.go is under internal/ (" + docPlugin + ")"})
 		}
-		r, err := vetFile(p, rel, false, id)
+		var allow []string // the main ends its context on a signal and exits 1 when Serve fails
+		if inMain {
+			allow = []string{"os/signal.NotifyContext", "os.Exit"}
+		}
+		r, err := vetFile(p, rel, false, id, allow...)
 		for _, v := range r.violations {
 			out = append(out, findingOf(v))
 		}

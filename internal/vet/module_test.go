@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -279,14 +277,6 @@ func TestModuleErrors(t *testing.T) {
 	}
 }
 
-// remoteMainFails marks the cases of step 3 on a remote Go plugin that fail until step 3
-// reads its main (ADR-063 decision 29).
-var remoteMainFails = expectfail.Set{
-	"the main of a remote manifest":            "lane T3: step 3 refuses the main of a remote Go plugin",
-	"examples/echoer-remote of the repository": "lane T3: step 3 refuses the main of a remote Go plugin",
-	"those imports and calls outside the main": "lane T3: step 3 refuses the main of a remote Go plugin, so the lines that stay refused are not told apart",
-}
-
 // remoteMainSrc is the main of a remote Go plugin at cmd/echo-x/ of the module
 // example.com/acme/echo-x, as the remote Go form writes it, with the extra lines body.
 func remoteMainSrc(body string) string {
@@ -352,7 +342,7 @@ func TestModuleOfARemoteGoPlugin(t *testing.T) {
 			"internal/x/x.go:10: signal.NotifyContext is forbidden", "internal/x/x.go:10: os.Exit is forbidden",
 			"cmd/echo-x/main.go:21: signal.Notify is forbidden", "cmd/echo-x/main.go:22: bare go statement"}},
 	} {
-		remoteMainFails.Run(t, c.name, func(t testing.TB) {
+		t.Run(c.name, func(t *testing.T) {
 			dir := repo
 			if c.files != nil {
 				dir = t.TempDir()
