@@ -3,13 +3,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -214,5 +217,178 @@ func TestSystemdUnitsPodmanBadNetwork(t *testing.T) {
 			t.Errorf("on the network of %q the unit created %q; want no container", bad, out)
 		}
 		must(t, "podman", "network", "rm", "-f", unit)
+	}
+}
+
+// enableUnit copies the unit file rel of the plugin of w, which install rendered, into
+// the manager's directory under the unit name, as root through the sudoers rule of the
+// job, and enables and starts it there: the first start, which is the operator's
+// (ADR-061 decision 48; ADR-047 decisions 70 and 71).
+func (w *unitWorld) enableUnit(rel string) {
+	w.t.Helper()
+	must(w.t, "sudo", "-n", "install", "-o", "root", "-g", "root", "-m", "0644", filepath.Join(w.home, "remote", "units", w.id, filepath.FromSlash(rel)),
+		"/etc/systemd/system/"+w.unit+".service")
+	must(w.t, "sudo", "-n", "systemctl", "daemon-reload")
+	must(w.t, "sudo", "-n", "systemctl", "enable", "--now", w.unit+".service")
+	for i := 0; i < 120 && !w.running(); i++ {
+		time.Sleep(time.Second)
+	}
+	if !w.running() {
+		w.t.Fatalf("the service manager runs no container %s: %s", w.unit, unitState(w.t, w.unit))
+	}
+}
+
+// systemdCases are the cases of the systemd target, in order, on one site of each
+// runtime, after root has copied and enabled the unit (ADR-063 decision 50; ADR-061
+// decision 48; ADR-047 decisions 33, 37, 41, 44, 45, 56, 68 to 72).
+var systemdCases = []struct {
+	name string
+	body func(w *unitWorld)
+}{
+	// The unit that the service manager runs is the rendered one: the pinned digest, the
+	// user of the template, the one bind and the network of the unit name; plugin start
+	// then runs no fragment, leaves the one container and attaches the kernel container,
+	// on Docker by a detach from none and the wait, on Podman by a connect with no wait;
+	// enable reaches ACTIVE, and under SELinux the directory of the instance carries
+	// container_file_t, which its user reads.
+	{"plugin start on the unit that root enabled", func(w *unitWorld) {
+		_, digest, _ := strings.Cut(w.imageRef(), "@")
+		got := docker(w.t, "inspect", "--format", "{{.Config.User}} {{len .Mounts}} {{range .Mounts}}{{.Source}} {{.Destination}} {{.RW}}{{end}}", w.unit)
+		if want := fmt.Sprintf("65532:65532 1 %s /aiops/identity false", filepath.Join(w.home, "remote", "instances", "example", "echoer-remote")); got != want {
+			w.t.Errorf("the container of the unit reads %q; want %q", got, want)
+		}
+		image := docker(w.t, "inspect", "--format", "{{.Image}}", w.unit)
+		if w.podman {
+			image = must(w.t, "podman", "inspect", "--format", "{{.ImageDigest}}", w.unit)
+		}
+		if image != digest {
+			w.t.Errorf("the unit runs %s; want the pinned %s", image, digest)
+		}
+		id := docker(w.t, "inspect", "--format", "{{.Id}}", w.unit)
+		out := w.start()
+		if !strings.Contains(out, "running "+w.id) || !strings.Contains(out, "kernel container "+w.kernel+": attached") || strings.Contains(out, "waiting 5 s") == w.podman {
+			w.t.Errorf("plugin start: %q; want running, attached, and the wait on Docker alone", out)
+		}
+		if again := docker(w.t, "inspect", "--format", "{{.Id}}", w.unit); again != id {
+			w.t.Errorf("plugin start replaced the container %s with %s", id, again)
+		}
+		if got, want := w.members(), strings.Join(slices.Sorted(slices.Values([]string{w.kernel, w.unit})), " "); got != want {
+			w.t.Errorf("the members of %s: %q; want %q", w.unit, got, want)
+		}
+		w.ctl("plugin", "enable", w.row, "--profile", "u")
+		w.active()
+		if label, err := runtimeCmd(w.t, "ls", "-dZ", filepath.Join(w.home, "remote", "instances", "example", "echoer-remote")); err != nil || !strings.Contains(label, ":container_file_t:s0 ") {
+			w.t.Errorf("the label of the directory of the instance: %q, %v", label, err)
+		}
+	}},
+	// plugin disable stops the unit through the service manager, under the policy rule
+	// of the site user, and says that root's copy stays enabled; the service manager then
+	// starts the instance again on its old key, which opens no stream, since the pin is
+	// gone; plugin start makes a new credential and restarts the unit through the service
+	// manager, and enable reaches ACTIVE on it (ADR-061 decisions 48 and 49; ADR-041
+	// decision 26; ADR-047 decision 37).
+	{"disable, the old key and a new credential", func(w *unitWorld) {
+		r := w.ctl("plugin", "disable", w.row, "--profile", "u")
+		if want := "the copy of " + w.unit + ".service that root installed stays enabled in the service manager"; !strings.Contains(r.errOut, want) {
+			w.t.Errorf("disable: %q; want %q", r.errOut, want)
+		}
+		if state := unitState(w.t, w.unit); !strings.Contains(state, "ActiveState=inactive") && !strings.Contains(state, "ActiveState=failed") {
+			w.t.Errorf("after disable the unit reads %q", state)
+		}
+		if enabled, _ := runtimeCmd(w.t, "systemctl", "is-enabled", w.unit+".service"); enabled != "enabled" {
+			w.t.Errorf("after disable the unit is %q; want root's copy enabled", enabled)
+		}
+		w.gone("plugin disable")
+		must(w.t, "systemctl", "start", w.unit+".service")
+		for i := 0; i < 60 && !w.running(); i++ {
+			time.Sleep(time.Second)
+		}
+		if r := w.try(w.env["PWD"], "plugin", "enable", w.row, "--profile", "u"); r.code != 1 || !strings.Contains(r.errOut, "holds no pin of "+w.id) {
+			w.t.Errorf("enable while the service manager runs the old key: exit %d, %q; want the refusal of no pin", r.code, r.errOut)
+		}
+		if out := w.start(); !strings.Contains(out, "a new credential was made for "+w.id) || !strings.Contains(out, "restarted "+w.id) || !strings.Contains(out, "attached") {
+			w.t.Errorf("plugin start after disable: %q", out)
+		}
+		w.ctl("plugin", "enable", w.row, "--profile", "u")
+		w.active()
+	}},
+	// The user of the instance reads its three files and opens no other path of the home,
+	// on rootful Docker and on rootless Podman (ADR-041 decision 37).
+	{"the files that the user of the instance opens", func(w *unitWorld) {
+		unitCases[3].body(w)
+	}},
+	// What plugin start refuses on the network of the unit name that exists before the
+	// unit runs: on Docker a network that is not internal and one in which the host holds
+	// an address; on Podman each point of ADR-047 decision 68 (ADR-047 decisions 41 and
+	// 50).
+	{"what plugin start refuses", func(w *unitWorld) {
+		w.ctl("plugin", "disable", w.row, "--profile", "u")
+		of := "a network named " + w.unit + " exists and is not the network of the unit of " + w.id + " of " + w.home + ": "
+		cases := map[string][]string{"it is not internal": nil, "the host holds the address": {"--internal"}}
+		if w.podman {
+			cases = map[string][]string{"it is not internal": nil, "it has IPv6": {"--internal", "--ipv6"}, "it has no resolver": {"--internal", "--disable-dns"},
+				"it has the options isolate=false": {"--internal", "-o", "isolate=false"}}
+		}
+		prog := "docker"
+		if w.podman {
+			prog = "podman"
+		}
+		for want, args := range cases {
+			must(w.t, prog, append(append([]string{"network", "create"}, args...), w.unit)...)
+			if r := w.try(w.env["PWD"], "plugin", "start", w.id); r.code != 1 || !strings.Contains(r.errOut, of+want) {
+				w.t.Errorf("plugin start on a network of %q: exit %d, stderr %q; want %q", args, r.code, r.errOut, of+want)
+			}
+			if w.running() {
+				w.t.Errorf("plugin start on a network of %q started the instance", args)
+			}
+			must(w.t, prog, "network", "rm", w.unit)
+		}
+		w.start()
+		w.ctl("plugin", "enable", w.row, "--profile", "u")
+		w.active()
+	}},
+	// plugin remove stops the unit through the service manager before its files go.
+	{"remove", func(w *unitWorld) {
+		r := w.ctl("plugin", "remove", w.id, "--profile", "u")
+		if want := "the copy of " + w.unit + ".service that root installed stays enabled in the service manager"; !strings.Contains(r.errOut, want) {
+			w.t.Errorf("remove: %q; want %q", r.errOut, want)
+		}
+		w.gone("plugin remove")
+	}},
+}
+
+// systemdFails marks the cases of the systemd target that fail until their code lands.
+var systemdFails = expectfail.Set{
+	"docker/plugin start on the unit that root enabled": "lane U3: plugin start is not built",
+	"docker/disable, the old key and a new credential":  "lane U3: the stop of plugin disable is not built",
+	"docker/what plugin start refuses":                  "lane U3: plugin start and the stop of plugin disable are not built",
+	"docker/remove":                                     "lane U3: the stop of plugin remove is not built",
+	"podman/plugin start on the unit that root enabled": "lane U3: plugin start is not built",
+	"podman/disable, the old key and a new credential":  "lane U3: the stop of plugin disable is not built",
+	"podman/what plugin start refuses":                  "lane U3: plugin start and the stop of plugin disable are not built",
+	"podman/remove":                                     "lane U3: the stop of plugin remove is not built",
+}
+
+// TestSystemdUnits runs the cases of the systemd target in the machine, as the site
+// user: the unit for Docker on the pinned Docker as a service of the machine, then the
+// unit for Podman on the rootless Podman of the site user, whose socket the cases start
+// (ADR-063 decision 50; ADR-061 decision 48; ADR-047 decisions 70 and 71).
+func TestSystemdUnits(t *testing.T) {
+	systemdUnits(t)
+	for _, rt := range []string{"docker", "podman"} {
+		t.Run(rt, func(t *testing.T) {
+			if rt == "podman" {
+				must(t, "systemctl", "--user", "start", "podman.socket")
+			}
+			w := newUnitWorld(t, rt == "podman")
+			file := w.unit + ".service"
+			if rt == "podman" {
+				file = "podman/" + file
+			}
+			w.enableUnit(file)
+			for _, c := range systemdCases {
+				systemdFails.Run(t, rt+"/"+c.name, func(tb testing.TB) { c.body(w.with(tb)) })
+			}
+		})
 	}
 }

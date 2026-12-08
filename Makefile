@@ -279,7 +279,7 @@ docker version; docker buildx version; docker compose version
 rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}\n' podman netavark aardvark-dns crun conmon passt polkit polkit-libs systemd
 cd $(CURDIR)/cmd/aiopsctl
 as() { runuser -u site -- env -i HOME=$$home USER=site PATH=$$s/go/bin:/usr/local/bin:/usr/bin XDG_RUNTIME_DIR=/run/user/$$uid \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=$$s/mod AIOPS_CASE_PACKED=$$s/case AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
 as podman version
 as $$s/aiopsctl.test -test.list '^TestSystemdUnits' > $$s/list.txt
 as $$s/aiopsctl.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestSystemdUnits' > $$s/test.log 2>&1
@@ -295,7 +295,12 @@ export MACHINE_JOB
 # with a NoCloud seed that SMBIOS names and that QEMU gives as a FAT disk of a directory,
 # and two 9p shares: one carries in the test binary and aiopsctl, built static, the
 # pinned programs, the packages of polkit and a copy of the Go toolchain of the job,
-# which builds the stand-in of the cases, and carries out the report and the journal;
+# which builds the stand-in of the cases, with the modules of the build list of the root
+# module, copied from the module cache of the job with no proxy, so that the cases of the
+# unit build the kernel image there, and the artifact of the remote example, which the
+# aiopsctl of the job packs and signs on the host, since step 4 of the pack runs the tests
+# of the plugin under -race, which needs a C toolchain that the machine lacks; and carries
+# out the report and the journal;
 # the other is the checkout, read-only, at its own path, in which the cases run as go
 # test runs them. The packages of polkit are checked by their SHA-256 before they
 # enter, since the image holds no key of Fedora to check their signatures. Its network
@@ -316,6 +321,8 @@ systemd-units:
 	for p in $(POLKIT_RPMS); do cp $(RUNTIME_DIR)/$${p%%:*} $$m/share/rpms/ || exit 1; done && \
 	CGO_ENABLED=0 go test -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
 	cp -RL $$(go env GOROOT) $$m/share/go && chmod -R u+w $$m/share/go && \
+	mkdir -p $$m/share/case && AIOPS_CASE_PACK=$$m/share/case go test -count=1 -run '^TestPackTheRemoteExample$$' ./cmd/aiopsctl && \
+	src=$$(go env GOMODCACHE) && GOMODCACHE=$$m/share/mod GOPROXY=file://$$src/cache/download GOSUMDB=off GOFLAGS=-modcacherw go mod download && chmod -R a+rX $$m/share/mod && \
 	printf '%s\n' "$$MACHINE_JOB" > $$m/share/job.sh && \
 	printf 'instance-id: aiops-systemd-units\nlocal-hostname: aiops-machine\n' > $$m/seed/meta-data && \
 	printf '%s\n' '#cloud-config' 'runcmd:' "  - [sh, -c, 'mkdir -p /mnt/share && mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share; sh /mnt/share/job.sh; sync; poweroff']" > $$m/seed/user-data && \
