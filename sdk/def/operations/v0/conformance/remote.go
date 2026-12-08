@@ -32,21 +32,6 @@ func RunRemote(t *testing.T, mount Mount) {
 	// ops renders the row of the remote plugin enabled, for a case whose ops enables it.
 	opsEnabled := map[string]launch.Rendered{"ops": {Composition: launch.Composition{Rows: []launch.Row{{ID: RemoteRow, Plugin: id, Origin: id, Enabled: true}}}}}
 
-	t.Run("operations.O28 Home reads what the home holds of each remote plugin and the fingerprint of the kernel", func(t *testing.T) {
-		u := use(t, mount, Setup{Remote: map[string]Remote{id: {Profiles: dev, Enabled: dev}, other: {Profiles: []string{"ops"}, NoEndpoint: true, NoPin: true}}})
-		r := u.home().Remote
-		a, b := r.IDs[id], r.IDs[other]
-		if r.Kernel == "" || len(r.IDs) != 2 || !a.Unit || a.Endpoint == "" || a.Pin == "" || a.Pin == r.Kernel || !b.Unit || b.Endpoint != "" || b.Pin != "" {
-			t.Errorf("Home.Remote = %+v; want the kernel's fingerprint, the unit, the endpoint and the pin of %s, and the unit alone of %s", r, id, other)
-		}
-		if h := u.homeOf("dev"); !slices.Contains(h.Bundles, id) || !h.Enabled[RemoteRow] {
-			t.Errorf("dev = %+v; want %s installed and %s enabled", h, id, RemoteRow)
-		}
-		if r := use(t, mount, Setup{}).home().Remote; r.Kernel != "" || len(r.IDs) != 0 {
-			t.Errorf("Home.Remote of a home with no remote code = %+v, want nothing", r)
-		}
-	})
-
 	t.Run("operations.O29 plugin start refuses an id with no unit, a unit that install does not render, no runtime and no home, and writes and starts nothing", func(t *testing.T) {
 		for why, c := range map[string]struct {
 			r    Remote

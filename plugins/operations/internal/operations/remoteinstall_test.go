@@ -24,7 +24,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -35,28 +34,6 @@ import (
 // in one write under the lock, from a registry spec; what it refuses with nothing
 // written; the closed directories and the label; and what remove deletes once no profile
 // names the id.
-
-var installFails = expectfail.Set{
-	"the files of a remote install":                      "lane A3: install of remote code is not built",
-	"a registry spec only":                               "lane A3: install of remote code is not built",
-	"the profile cli":                                    "lane A3: install of remote code is not built",
-	"a network entry":                                    "lane A3: install of remote code is not built",
-	"a second digest":                                    "lane A3: install of remote code is not built",
-	"an unsigned artifact that allowUnsigned lists":      "lane A3: install of remote code is not built",
-	"a statement without remote":                         "lane A3: install of remote code is not built",
-	"the closed directories":                             "lane A3: install of remote code is not built",
-	"a directory of another owner":                       "lane A3: install of remote code is not built",
-	"the site uid 65532":                                 "lane A3: install of remote code is not built",
-	"a unit-name collision":                              "lane A3: install of remote code is not built",
-	"the label":                                          "lane A3: install of remote code is not built",
-	"a refused label":                                    "lane A3: install of remote code is not built",
-	"a denial writes nothing":                            "lane A3: install of remote code is not built",
-	"a second profile at the same digest":                "lane A3: install of remote code is not built",
-	"two remote plugins share the kernel pair":           "lane A3: install of remote code is not built",
-	"remove deletes the files of the last remote plugin": "lane A3: install of remote code is not built",
-	"remove leaves the kernel to another remote plugin":  "lane A3: install of remote code is not built",
-	"remove keeps what another profile names":            "lane A3: install of remote code is not built",
-}
 
 // remoteFiles returns the plugin directory of remote code of the id, with the manifest
 // edited by edit where it is not nil.
@@ -170,7 +147,6 @@ func endpointTable(t *testing.T, home string) (int, []map[string]string) {
 // list; the directories above the instance are closed; and Home reads what it holds.
 func TestInstallOfRemoteCode(t *testing.T) {
 	t.Run("the files of a remote install", func(t *testing.T) {
-		installFails.Case(t)
 		l := Library{Box: newRemoteBox(), LockWait: time.Second}
 		p := newPublisher(t, l, "remote")
 		home := filepath.Join(t.TempDir(), "home")
@@ -269,21 +245,18 @@ func TestInstallOfRemoteCode(t *testing.T) {
 	}
 
 	t.Run("a registry spec only", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		_, out := p.publish(t, remotePlugin, true)
 		_, err := p.install(t, home, "dev", out)
 		refused(t, home, before, err, "plugin push")
 	})
 	t.Run("the profile cli", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		spec, _ := p.publish(t, remotePlugin, true)
 		_, err := p.install(t, home, "cli", spec)
 		refused(t, home, before, err, "cli")
 	})
 	t.Run("a network entry", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		spec, _ := p.publish(t, remoteFiles("acme/echo-remote", func(m string) string {
 			return m + "capabilities: {network: [\"config:/endpoint\"]}\n"
@@ -292,7 +265,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "config:/endpoint")
 	})
 	t.Run("a second digest", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		spec, _ := p.publish(t, remotePlugin, true)
 		if _, err := p.install(t, home, "dev", spec); err != nil {
@@ -306,7 +278,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "another digest")
 	})
 	t.Run("an unsigned artifact that allowUnsigned lists", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		trust, err := os.ReadFile(filepath.Join(home, "trust.yaml"))
 		if err == nil {
@@ -321,7 +292,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "check 5")
 	})
 	t.Run("a statement without remote", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		p.l.Box.(*remoteBox).runtimes = true // the gate denies check 10 as boot's does (ADR-020 decision 42)
 		spec, _ := handSpec(t, p, "")
@@ -329,7 +299,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "check 10")
 	})
 	t.Run("the closed directories", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		for _, d := range []string{"remote", "remote/instances", "remote/instances/acme"} {
 			if err := os.Mkdir(filepath.Join(home, d), 0o755); err != nil {
@@ -349,7 +318,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("a directory of another owner", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		p.l.host = &host{ids: func() (int, int) { return os.Geteuid() + 1, os.Getegid() }, selinux: func() bool { return false }}
 		spec, _ := p.publish(t, remotePlugin, true)
@@ -357,7 +325,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "does not own")
 	})
 	t.Run("the site uid 65532", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		p.l.host = &host{ids: func() (int, int) { return 65532, os.Getegid() }, selinux: func() bool { return false }}
 		spec, _ := p.publish(t, remotePlugin, true)
@@ -365,7 +332,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "65532")
 	})
 	t.Run("a unit-name collision", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		other := filepath.Join(home, "remote", "units", "acme", "other-remote")
 		if err := os.MkdirAll(other, 0o700); err != nil {
@@ -380,7 +346,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, unit.Name("acme/echo-remote"))
 	})
 	t.Run("the label", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		var calls []string
 		labels := map[string]string{}
@@ -416,7 +381,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("a refused label", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		p.l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
 			getLabel: func(string) (string, error) { return "unconfined_u:object_r:user_home_t:s0", nil },
@@ -436,7 +400,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("a denial writes nothing", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, before := setup(t, "remote")
 		spec, _ := p.publish(t, remotePlugin, true)
 		p.l.Box.(*remoteBox).deny = []launch.Clause{{Check: 9, Outcome: launch.OutcomeDeny, Reason: "a key that the release does not serve"}}
@@ -444,7 +407,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		refused(t, home, before, err, "check 9")
 	})
 	t.Run("a second profile at the same digest", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		spec, _ := p.publish(t, remotePlugin, true)
 		if _, err := p.install(t, home, "dev", spec); err != nil {
@@ -477,7 +439,6 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("two remote plugins share the kernel pair", func(t *testing.T) {
-		installFails.Case(t)
 		p, home, _ := setup(t, "remote")
 		spec, _ := p.publish(t, remotePlugin, true)
 		if _, err := p.install(t, home, "dev", spec); err != nil {
@@ -632,7 +593,6 @@ func TestRemoveOfRemoteCode(t *testing.T) {
 		}
 	}
 	t.Run("remove deletes the files of the last remote plugin", func(t *testing.T) {
-		installFails.Case(t)
 		p, home := installed(t, "acme/echo-remote")
 		remove(t, p, home, "dev", "acme/echo-remote")
 		gone(t, home, "acme/echo-remote")
@@ -641,7 +601,6 @@ func TestRemoveOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("remove leaves the kernel to another remote plugin", func(t *testing.T) {
-		installFails.Case(t)
 		p, home := installed(t, "acme/echo-remote", "acme/other-remote")
 		other := tree(t, Home{Dir: filepath.Join(home, "remote")})
 		remove(t, p, home, "dev", "acme/echo-remote")
@@ -657,7 +616,6 @@ func TestRemoveOfRemoteCode(t *testing.T) {
 		}
 	})
 	t.Run("remove keeps what another profile names", func(t *testing.T) {
-		installFails.Case(t)
 		// One artifact into two profiles: a second pack builds another image, so another
 		// digest, which install refuses beside the first (ADR-047 decision 7).
 		p, home := installed(t)

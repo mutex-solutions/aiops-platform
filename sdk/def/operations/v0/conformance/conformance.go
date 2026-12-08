@@ -827,6 +827,22 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("inspect %s = %+v, %v; want the image %s@sha256:<digest>", spec, in, err, repo)
 			}
 		})
+
+		rec.Run(t, "operations.O28 Home reads what the home holds of each remote plugin and the fingerprint of the kernel", func(t *testing.T) {
+			id, other, dev := EchoRemote.ID, "acme/other-remote", []string{"dev"}
+			u := use(t, mount, Setup{Remote: map[string]Remote{id: {Profiles: dev, Enabled: dev}, other: {Profiles: []string{"ops"}, NoEndpoint: true, NoPin: true}}})
+			r := u.home().Remote
+			a, b := r.IDs[id], r.IDs[other]
+			if r.Kernel == "" || len(r.IDs) != 2 || !a.Unit || a.Endpoint == "" || a.Pin == "" || a.Pin == r.Kernel || !b.Unit || b.Endpoint != "" || b.Pin != "" {
+				t.Errorf("Home.Remote = %+v; want the kernel's fingerprint, the unit, the endpoint and the pin of %s, and the unit alone of %s", r, id, other)
+			}
+			if h := u.homeOf("dev"); !slices.Contains(h.Bundles, id) || !h.Enabled[RemoteRow] {
+				t.Errorf("dev = %+v; want %s installed and %s enabled", h, id, RemoteRow)
+			}
+			if r := use(t, mount, Setup{}).home().Remote; r.Kernel != "" || len(r.IDs) != 0 {
+				t.Errorf("Home.Remote of a home with no remote code = %+v, want nothing", r)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {

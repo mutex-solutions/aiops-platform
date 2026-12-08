@@ -516,11 +516,14 @@ func bundles(ctx context.Context, src source, d ocispec.Descriptor, predicateTyp
 	return out, err
 }
 
-// pluginYAML is what the library reads of the plugin.yaml of an artifact, and the file.
+// pluginYAML is what the library reads of the plugin.yaml of an artifact, and the file:
+// for remote code its entrypoint and the network entries of its capabilities.
 type pluginYAML struct {
-	ID, Version string
-	Runtimes    []string
-	file        []byte
+	ID, Version  string
+	Runtimes     []string
+	Entrypoint   string
+	Capabilities struct{ Network []string }
+	file         []byte
 }
 
 // pluginOf reads plugin.yaml of the artifact m in src.
@@ -768,6 +771,10 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor) (tr
 		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, which only the release key the binary carries signs (ADR-048 decision 14)", id, owner)
 	case i >= 0:
 		key, a.signer, a.sig = t.signerKeys[found[i].signer], t.signers[found[i].signer].KeyID, found[i].bundle
+	case slices.Contains(t.allow, a.ID) && slices.Contains(a.Runtimes, "remote"):
+		// No remote code runs unless a key that the site lists vouches for it (ADR-020
+		// decision 45).
+		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtime remote, and allowUnsigned covers no remote code (ADR-020 decision 45)", d.Digest, id)
 	case slices.Contains(t.allow, a.ID):
 		a.signer = "unsigned"
 	default:

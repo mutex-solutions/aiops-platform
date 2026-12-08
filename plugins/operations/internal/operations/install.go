@@ -85,16 +85,19 @@ func recorded(ctx context.Context, src source, d ocispec.Descriptor) ([]byte, er
 }
 
 // Install is plugin install: under the lock it verifies the signature and the
-// attestation as Verify does, refuses remote code until S2b and a pack or remote code
-// into the profile cli (ADR-061 decision 40), refuses an id that another profile names
-// at another digest, since a site holds one (ADR-047 decision 7), refuses an artifact
-// of the name of one the profile holds, of whatever owner, or the same artifact again,
-// renders the profile with the artifact's bundle appended, which refuses a group that
-// clashes, and runs every clause of the entry point plugin install. A denial and
-// rebuild-required write nothing. Then it writes the kept files, which it reuses where
-// another profile names them and which replace, with a note, a leftover that no
-// profile names (decision 10), the record, plugins.lock for a pack and the bundle
-// list, and submits.
+// attestation as Verify does, refuses a pack or remote code into the profile cli
+// (ADR-061 decision 40), and remote code from a local path, which names plugin push
+// (ADR-047 decision 42), or with a network entry (ADR-063 decision 56), refuses an id
+// that another profile names at another digest, since a site holds one (ADR-047
+// decision 7), refuses an artifact of the name of one the profile holds, of whatever
+// owner, or the same artifact again, renders the profile with the artifact's bundle
+// appended, which refuses a group that clashes, and runs every clause of the entry
+// point plugin install. A denial and rebuild-required write nothing. Then it writes the
+// kept files, which it reuses where another profile names them and which replace, with
+// a note, a leftover that no profile names (decision 10), the record, for remote code
+// the rows of the home of its unit, credential and endpoint (remoteChanges) and the
+// label of the directory of its instance, plugins.lock for a pack and remote code, and
+// the bundle list, and submits.
 func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change, error) {
 	h, err := l.home(r.Home)
 	if err == nil {
@@ -111,6 +114,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	var res error
 	var a trusted
 	var copied string
+	var remote, reused bool // remote code, and its files of another profile at the same digest
 	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
 		Plan: func() ([]Change, error) {
 			if a, err = verified(ctx, h, src, d); err == nil {
@@ -122,9 +126,14 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			if err != nil {
 				return nil, err
 			}
+			remote = slices.Contains(a.Runtimes, "remote")
 			switch code := len(a.Runtimes) > 0; {
-			case slices.Contains(a.Runtimes, "remote"):
-				return nil, refused("remote code installs from S2b, with the remote runtime (ADR-060 decision 29)")
+			case remote && !strings.HasPrefix(r.Spec, "oci://"):
+				return nil, refused("%s is remote code, which installs from a registry alone, where its image is: plugin push the layout %s and install the spec that the push answers (ADR-047 decision 42)", a.ID, r.Spec)
+			case remote && r.Profile == "cli":
+				return nil, refused("into the profile cli no remote code installs: aiopsctl dials no instance, and a remote row contributes no command (ADR-061 decision 40)")
+			case remote && len(a.Capabilities.Network) > 0:
+				return nil, refused("%s lists the network entries %q, which install refuses until the allow-list side of the network policy is built (ADR-063 decision 56)", a.ID, a.Capabilities.Network)
 			case r.Profile == "cli" && !code:
 				return nil, refused("into the profile cli only in-process code installs, since a pack's rows contribute no command (ADR-061 decision 40)")
 			case code && layer(a.m, layerContent) != nil:
@@ -190,12 +199,36 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 					}
 				}
 			}
-			if len(a.Runtimes) == 0 {
+			// Install into a second profile of an id that the site holds at the same digest
+			// reuses its unit files, its instance and its line, and writes no pin again, so
+			// a revoked certificate is never pinned again (ADR-047 decision 35).
+			if reused = len(held) > 0 && keptAt == d.Digest.String(); remote && !reused {
+				repo, err := remoteRepo(r.Caller, r.Spec)
+				if err != nil {
+					return nil, err
+				}
+				rc, notes, err := l.remoteChanges(h, a, repo.Reference.Registry+"/"+repo.Reference.Repository)
+				if err != nil {
+					return nil, err
+				}
+				ch.Notes, changes = append(ch.Notes, notes...), append(changes, rc...)
+			}
+			if !slices.Contains(a.Runtimes, "inproc") { // a pack, and remote code, by digest
 				var lock []byte
 				lock, err = withLock(h, r.Profile, entry.ID, &entry)
 				changes = append(changes, Change{Path: "profiles/" + r.Profile + "/plugins.lock", Data: lock})
 			}
 			return append(changes, Change{Path: "profiles/" + r.Profile + "/profile.yaml", Data: list}), err
+		},
+		// The label goes on the directory of the instance and its files once they are in
+		// place, and a refusal restores the snapshot (ADR-047 decision 56).
+		Applied: func(d *Done) error {
+			if !remote || reused {
+				return nil
+			}
+			notes, err := l.system().label(h.path("remote/instances/" + a.ID))
+			d.Notes = append(d.Notes, notes...)
+			return err
 		},
 		Submit: submitted(h, r.Profile, reload.CommandInstall, "", [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, nil),
 		After: func(d *Done) {
@@ -828,8 +861,9 @@ func field(n *yaml.Node, key string) *yaml.Node {
 // keeps the change only when the changed profile renders
 // as boot would admit it, and submits. After a final result that shows the change, or
 // with no process on the profile, once the snapshot is dropped and when no profile
-// names the id, it deletes bundles/<id>/ and content/<id>/, so a restore always finds
-// them, and names one that stays (ADR-062 decision 11).
+// names the id, it deletes bundles/<id>/ and content/<id>/, and of remote code what
+// install wrote of its unit, credential and endpoint (removeRemote), so a restore always
+// finds them, and names one that stays (ADR-062 decision 11; ADR-047 decision 35).
 func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, error) {
 	h, err := l.home(r.Home)
 	if err == nil {
@@ -911,6 +945,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 					d.Notes = append(d.Notes, fmt.Sprintf("%s stays, and no profile names %s; a later install removes it: %v", dir, r.ID, err))
 				}
 			}
+			d.Notes = append(d.Notes, removeRemote(h, r.ID)...)
 		},
 	})
 	return changed(done, ch, err, res)

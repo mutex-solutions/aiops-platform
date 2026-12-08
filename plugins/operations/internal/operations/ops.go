@@ -71,7 +71,7 @@ func password(c def.Caller) ([]byte, error) {
 }
 
 // Home reads what the home holds, each file whole and without the lock (ADR-061
-// decision 19).
+// decision 19), what it holds of remote code among it (remoteOf).
 func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	h, err := l.home(r.Home)
 	if err != nil {
@@ -109,6 +109,9 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	out.Image = img.Image
 	_, err = os.Stat(h.path(snapshotDir))
 	out.Snapshot = err == nil
+	if out.Remote, err = remoteOf(h); err != nil {
+		return def.Home{}, err
+	}
 	if r.Profile == "" {
 		return out, nil
 	}

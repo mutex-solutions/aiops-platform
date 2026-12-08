@@ -30,10 +30,13 @@
 # Suite revision 9 moves into Run the case of plugin inspect of remote code, O39, which
 # the operations row passes once pack writes the image layer (ADR-047 decisions 23 and
 # 25; lane A3 of group 3).
+# Suite revision 10 moves into Run the case of Home of remote code, O28, which the
+# operations row passes once install writes the unit, the credential and the endpoint
+# of remote code (ADR-047 decisions 28, 29 and 35; lane A3 of group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 9
+suite: 10
