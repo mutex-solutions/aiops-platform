@@ -45,10 +45,13 @@
 # Suite revision 14 moves into Run the case of plugin new of remote code, O36, which
 # the operations row passes once New reads the runtime and the templates write the
 # remote Go form (ADR-061 decisions 50 and 51; lane T3 of group 3).
+# Suite revision 15 moves into Run the case of plugin check of remote code with no
+# container runtime, O37, which the operations row passes once Check runs remote code
+# and reports step 7 not run (ADR-061 decisions 53 and 62; lane T3 of group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 14
+suite: 15

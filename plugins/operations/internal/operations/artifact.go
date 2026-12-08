@@ -162,7 +162,7 @@ func (l Library) image(ctx context.Context, dir string) (*built, error) {
 	b := &built{dir: tmp}
 	img, err := l.Box.Image(ctx, launch.ImageRequest{Dir: dir, Out: tmp})
 	if err != nil {
-		return b, fmt.Errorf("%w: plugin pack of remote code builds its image on a container runtime: %w", def.ErrRefused, err)
+		return b, imageError{err}
 	}
 	var index ocispec.Index
 	raw, err := os.ReadFile(filepath.Join(tmp, ocispec.ImageIndexFile))
@@ -180,6 +180,17 @@ func (l Library) image(ctx context.Context, dir string) (*built, error) {
 	}
 	return b, err
 }
+
+// imageError is a refusal of plugin pack whose image the toolbox did not build, err; step
+// 7 of plugin check reads it apart, where err is launch.ErrNoRuntime (ADR-061 decision
+// 53).
+type imageError struct{ err error }
+
+func (e imageError) Error() string {
+	return fmt.Sprintf("%v: plugin pack of remote code builds its image on a container runtime: %v", def.ErrRefused, e.err)
+}
+
+func (e imageError) Unwrap() []error { return []error{def.ErrRefused, e.err} }
 
 // layers reads the layers of the plugin directory: plugin.yaml and bundle.yaml, the
 // module of in-process code, for a pack the content and the fixtures as canonical tars,

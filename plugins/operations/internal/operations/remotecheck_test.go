@@ -11,7 +11,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -48,18 +47,6 @@ func (b checkRemoteBox) Gate(_ context.Context, q launch.GateRequest) (launch.Ve
 	}
 	v.Clauses = append(v.Clauses, b.verdict...)
 	return v, nil
-}
-
-// remoteCheckFails marks the cases of plugin check of remote code that fail until the
-// check of remote code is built (ADR-063 decision 29).
-var remoteCheckFails = expectfail.Set{
-	"every step":                          "lane T3: Check refuses remote code",
-	"a network entry warns":               "lane T3: Check refuses remote code",
-	"no container runtime":                "lane T3: Check refuses remote code",
-	"a check 9 denial with no runtime":    "lane T3: Check refuses remote code",
-	"a check 8 denial with no runtime":    "lane T3: Check refuses remote code",
-	"a build that fails":                  "lane T3: Check refuses remote code",
-	"no bundle with no container runtime": "lane T3: Check refuses remote code",
 }
 
 // Plugin check of remote code (ADR-061 decisions 50, 51, 53 and 62; ADR-063 decision 56;
@@ -159,18 +146,16 @@ func TestCheckOfRemoteCode(t *testing.T) {
 			against := pluginDir(t, map[string]string{"dist.yaml": "the release"})
 			b := checkRemoteBox{remoteBox: newRemoteBox(), verdict: c.verdict}
 			b.imageErr = c.imageErr
-			remoteCheckFails.Run(t, c.name, func(t testing.TB) {
-				r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
-				if err != nil || !slices.Equal(steps(r), c.want) || !slices.Equal(r.NotRun, c.notRun) {
-					t.Fatalf("Check = %q, NotRun %v, %v; want %q, NotRun %v\n%+v", steps(r), r.NotRun, err, c.want, c.notRun, r.Steps)
+			r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
+			if err != nil || !slices.Equal(steps(r), c.want) || !slices.Equal(r.NotRun, c.notRun) {
+				t.Fatalf("Check = %q, NotRun %v, %v; want %q, NotRun %v\n%+v", steps(r), r.NotRun, err, c.want, c.notRun, r.Steps)
+			}
+			if c.check != nil {
+				for i := range b.suites {
+					b.suites[i].Against = strings.Replace(b.suites[i].Against, against, "/rel", 1)
 				}
-				if c.check != nil {
-					for i := range b.suites {
-						b.suites[i].Against = strings.Replace(b.suites[i].Against, against, "/rel", 1)
-					}
-					c.check(t, b, r)
-				}
-			})
+				c.check(t, b, r)
+			}
 		})
 	}
 }

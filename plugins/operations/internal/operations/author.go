@@ -194,7 +194,8 @@ func outcome(ds []launch.Diagnostic) string {
 // through the toolbox, as ADR-060 decision 23 has them. With r.Write the generated
 // half and the generated tests are written first. The check stops at the first failed
 // step and reports the steps after it as skipped; the attestation it would sign is in
-// the report when no step failed.
+// the report when no step failed and every step ran. Step 7 of remote code on a host
+// with no container runtime is not run, and NotRun names it (ADR-061 decision 53).
 func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport, error) {
 	if err := absolute("the plugin directory", r.Dir); err != nil {
 		return def.CheckReport{}, err
@@ -234,17 +235,21 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 			}
 			failed = st.Outcome == def.StepFail
 		}
+		if st.Outcome == def.StepNotRun {
+			rep.NotRun = append(rep.NotRun, st.N)
+		}
 		rep.Steps = append(rep.Steps, st)
 	}
-	if !failed {
+	if !failed && len(rep.NotRun) == 0 {
 		rep.Attestation = c.attestation
 	}
 	return rep, nil
 }
 
 // manifest is step 1: boot's strict reader with the lints of step 1, through the
-// toolbox, and the refusal of remote until S2b, where step 5 can run in it (ADR-060
-// decision 23).
+// toolbox (ADR-060 decision 23), and for remote code a warning on each network entry,
+// which install refuses until the allow-list side of the network policy is built
+// (ADR-063 decision 56; G3-D31).
 func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	sum, ds, err := c.l.Box.ReadManifest(c.ctx, launch.ManifestRequest{Dir: c.r.Dir, Against: c.r.Against})
 	if err != nil {
@@ -254,10 +259,24 @@ func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	if hasError(ds) && hasError(c.gen) { // the manifest lacks what --write failed to write: say why
 		ds = append(ds, c.gen...)
 	}
-	if slices.Contains(sum.Runtimes, "remote") {
-		ds = append(ds, launch.Diagnostic{Check: "1", File: "plugin.yaml", Text: "runtimes lists remote, which plugin check refuses until S2b: step 5 cannot run in a runtime that does not exist yet (ADR-060 decision 23)"})
+	var pm pluginYAML
+	if b, err := os.ReadFile(filepath.Join(c.r.Dir, "plugin.yaml")); c.remote() && err == nil && yaml.Unmarshal(b, &pm) == nil && len(pm.Capabilities.Network) > 0 {
+		ds = append(ds, launch.Diagnostic{Check: "1", File: "plugin.yaml", Warning: true, Text: fmt.Sprintf("capabilities.network lists %q: plugin install refuses a network entry of remote code until the allow-list side of the network policy is built (ADR-063 decision 56)", pm.Capabilities.Network)})
 	}
 	return outcome(ds), ds, nil
+}
+
+// remote reports whether the manifest of the check lists the runtime remote: its suites
+// run in that runtime, against the release of --against (ADR-020 decision 42).
+func (c *checkRun) remote() bool { return slices.Contains(c.sum.Runtimes, "remote") }
+
+// suiteRequest is the request of Suite of step 4 or step 5 for the definitions defs.
+func (c *checkRun) suiteRequest(defs map[string]string) launch.SuiteRequest {
+	q := launch.SuiteRequest{Dir: c.r.Dir, Definitions: defs}
+	if c.remote() {
+		q.Runtime, q.Against = "remote", c.r.Against
+	}
+	return q
 }
 
 // parity is step 2: the generated half against what plugingen writes now, through the
@@ -338,7 +357,7 @@ func (c *checkRun) alone() (string, []launch.Diagnostic, error) {
 	if !c.code {
 		return def.StepNotApplicable, nil, nil
 	}
-	rep, err := c.l.Box.Suite(c.ctx, launch.SuiteRequest{Dir: c.r.Dir})
+	rep, err := c.l.Box.Suite(c.ctx, c.suiteRequest(nil))
 	if err != nil {
 		return "", nil, err
 	}
@@ -408,21 +427,18 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 	}
 	// Remote code runs its suites in the runtime remote, the one that the statement then
 	// names (ADR-020 decision 42).
-	runtime := ""
-	if slices.Contains(c.sum.Runtimes, "remote") {
-		runtime = "remote"
-	}
+	q := c.suiteRequest(suited)
+	q.Halves, q.Fixtures = []string{"obligations"}, filepath.Join(c.r.Dir, "fixtures")
 	ran := func() {
 		if c.code {
-			c.runtimes = []string{cmp.Or(runtime, "inproc")}
+			c.runtimes = []string{cmp.Or(q.Runtime, "inproc")}
 		}
 	}
 	if len(suited) == 0 {
 		ran()
 		return def.StepNotApplicable, nil, nil
 	}
-	rep, err := c.l.Box.Suite(c.ctx, launch.SuiteRequest{Dir: c.r.Dir, Definitions: suited, Halves: []string{"obligations"},
-		Fixtures: filepath.Join(c.r.Dir, "fixtures"), Runtime: runtime})
+	rep, err := c.l.Box.Suite(c.ctx, q)
 	if err != nil {
 		return "", nil, err
 	}
@@ -461,7 +477,8 @@ func (c *checkRun) statement(digest string) []byte {
 // packAndVerify is step 7: plugin pack into a directory of its own, which it removes,
 // and the gate on the artifact against the release this binary embeds or --against, so
 // that signature, attestation and manifest digest agree (07-c4-plugin-sdk.md:1573;
-// ADR-047 decision 1).
+// ADR-047 decision 1). For remote code on a host with no container runtime it is
+// unpacked.
 func (c *checkRun) packAndVerify() (string, []launch.Diagnostic, error) {
 	tmp, err := os.MkdirTemp("", "aiops-check-")
 	if err != nil {
@@ -469,26 +486,71 @@ func (c *checkRun) packAndVerify() (string, []launch.Diagnostic, error) {
 	}
 	defer os.RemoveAll(tmp)
 	v, err := c.seal(filepath.Join(tmp, "artifact"))
-	if errors.Is(err, def.ErrRefused) {
+	var ie imageError
+	switch {
+	case errors.As(err, &ie) && errors.Is(ie.err, launch.ErrNoRuntime):
+		return c.unpacked(ie.err)
+	case errors.Is(err, def.ErrRefused):
 		return def.StepFail, []launch.Diagnostic{{Check: "7", Text: err.Error()}}, nil
+	case err != nil:
+		return "", nil, err
 	}
+	ds := clauses(v)
+	return outcome(ds), ds, nil
+}
+
+// unpacked is step 7 of remote code where Image answers why, launch.ErrNoRuntime: the
+// gate at plugin check still reads the manifest and the bundle, with no artifact, and
+// each clause that reads the signature, the digest or the attestation, those of checks
+// 5 and 10, is not evaluated, since no artifact was packed. A clause that denies fails
+// the step; otherwise it is not run, and says what the host lacks (ADR-061 decision 53).
+func (c *checkRun) unpacked(why error) (string, []launch.Diagnostic, error) {
+	q := launch.GateRequest{Entry: entryCheck}
+	var err error
+	if q.Manifest, err = os.ReadFile(filepath.Join(c.r.Dir, "plugin.yaml")); err == nil {
+		q.Bundle, err = os.ReadFile(filepath.Join(c.r.Dir, "bundle.yaml"))
+	}
+	if err != nil {
+		return def.StepFail, []launch.Diagnostic{{Check: "7", Text: fmt.Sprintf("every artifact carries plugin.yaml and a bundle of its rows (ADR-060 decision 19): %v", err)}}, nil
+	}
+	if c.r.Against != "" {
+		if q.Against, err = os.ReadFile(c.r.Against); err != nil {
+			return "", nil, err
+		}
+	}
+	v, err := c.l.Box.Gate(c.ctx, q)
 	if err != nil {
 		return "", nil, err
 	}
+	for i, cl := range v.Clauses {
+		if cl.Check == 5 || cl.Check == 10 {
+			v.Clauses[i] = launch.Clause{Check: cl.Check, Clause: cl.Clause, Outcome: launch.OutcomeNotEvaluated, Reason: "no artifact was packed"}
+		}
+	}
+	ds := clauses(v)
+	if hasError(ds) {
+		return def.StepFail, ds, nil
+	}
+	return def.StepNotRun, append([]launch.Diagnostic{{Check: "7", Text: why.Error() + ": the gate read the manifest; pack, sign and verify did not run"}}, ds...), nil
+}
+
+// clauses returns a diagnostic of step 7 for each clause of v that denies, is not
+// evaluated, or passes with a warning.
+func clauses(v launch.Verdict) []launch.Diagnostic {
 	var ds []launch.Diagnostic
 	for _, cl := range v.Clauses {
 		switch cl.Outcome {
 		case launch.OutcomeDeny:
 			ds = append(ds, launch.Diagnostic{Check: strconv.Itoa(cl.Check), Text: fmt.Sprintf("check %d denies: %s", cl.Check, cl.Reason)})
 		case launch.OutcomeNotEvaluated:
-			ds = append(ds, launch.Diagnostic{Check: strconv.Itoa(cl.Check), Text: fmt.Sprintf("check %d %s is not evaluated: %s", cl.Check, cl.Clause, cl.Reason), Warning: true})
+			ds = append(ds, launch.Diagnostic{Check: strconv.Itoa(cl.Check), Text: strings.Replace(fmt.Sprintf("check %d %s is not evaluated: %s", cl.Check, cl.Clause, cl.Reason), "  ", " ", 1), Warning: true})
 		case launch.OutcomePass:
 			if cl.Reason != "" { // a deprecated major warns and never denies (08:510)
 				ds = append(ds, launch.Diagnostic{Check: strconv.Itoa(cl.Check), Text: fmt.Sprintf("check %d passes: %s", cl.Check, cl.Reason), Warning: true})
 			}
 		}
 	}
-	return outcome(ds), ds, nil
+	return ds
 }
 
 // runScenario runs the echo scenario of a pack, replayed from its fixtures, with its

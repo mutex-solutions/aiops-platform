@@ -373,12 +373,3 @@ func TestCheckMapsAKeyByTheServesOfTheRelease(t *testing.T) {
 		t.Fatalf("Check = %v, %v; step 5 asked %v, want the suite of launch alone", steps(r), err, b.asked)
 	}
 }
-
-// Step 1 refuses a manifest that lists remote until S2b (ADR-060 decision 23).
-func TestCheckRefusesRemote(t *testing.T) {
-	b := &connectorBox{sum: launch.ManifestSummary{ID: "acme/x", Version: "0.1.0", Runtimes: []string{"inproc", "remote"}}}
-	r, err := (Library{Box: b}).Check(t.Context(), def.CheckRequest{Dir: t.TempDir()})
-	if err != nil || r.Steps[0].Outcome != def.StepFail || !strings.Contains(r.Steps[0].Diagnostics[0].Text, "S2b") {
-		t.Errorf("remote: %v, %+v", err, r.Steps)
-	}
-}

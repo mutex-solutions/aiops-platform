@@ -16,7 +16,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -93,11 +92,6 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 	return bin, home
 }
 
-// checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
-var checkFails = expectfail.Set{
-	"examples/echoer-remote": "lane T3: Check refuses remote code",
-}
-
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
 // built in the repository, on a home that trusts it with a throwaway key, runs plugin
 // check on every plugin under plugins/ and examples/, the five core plugins of S1
@@ -121,7 +115,7 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	bin, home := builtAiopsctl(t, repo)
 	against := filepath.Join(repo, "test", "dist", "distribution.yaml")
 	checkEach(t, plugins(t, repo), func(t *testing.T, dir string) {
-		checkFails.Run(t, dir, func(t testing.TB) { checkOne(t, bin, home, repo, against, dir) })
+		checkOne(t, bin, home, repo, against, dir)
 	})
 }
 

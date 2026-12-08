@@ -1080,6 +1080,28 @@ func Run(t *testing.T, mount Mount) {
 				}
 			}
 		})
+
+		rec.Run(t, "operations.O37 plugin check of remote code with no container runtime reports step 7 not run and names it, with no attestation, and a check 9 denial fails it", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{None: true})
+			r := u.check()
+			want := []string{operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass,
+				operations.StepNotApplicable, operations.StepNotRun, operations.StepNotApplicable}
+			if got := outcomes(r); !slices.Equal(got, want) || !slices.Equal(r.NotRun, []int{7}) || r.Attestation != nil || !r.Passed() {
+				t.Errorf("plugin check = %q, NotRun %v, attestation %s; want %q, step 7 named, no attestation, and no step failed", got, r.NotRun, r.Attestation, want)
+			}
+			// A remote manifest that provides a key is denied with check 9 on the manifest
+			// alone (ADR-061 decision 53).
+			provides := EchoRemote
+			provides.Provides = []string{"echoers"}
+			u = use(t, mount, Setup{Plugin: Plugin{Summary: provides}})
+			u.s.Runtime(Runtime{None: true})
+			r = u.check()
+			if s := r.Steps[6]; s.Outcome != operations.StepFail || len(r.NotRun) != 0 || r.Passed() ||
+				!slices.ContainsFunc(s.Diagnostics, func(d launch.Diagnostic) bool { return d.Check == "9" && !d.Warning }) {
+				t.Errorf("plugin check of a remote manifest that provides a key: step 7 %+v, NotRun %v; want it failed with check 9", s, r.NotRun)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {

@@ -29,7 +29,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -210,46 +209,43 @@ func TestTestRelease(t *testing.T) {
 	// source of the release, passes steps 1 to 4, step 4 in the runtime remote with the
 	// entrypoint compiled from ./cmd/<name>, and fails step 5 with exactly one line per
 	// obligation of its suite. No step needs a container runtime.
-	gocache := goEnv(t, "GOCACHE")
-	expectfail.Run(t, "lane T3: Check refuses remote code", func(t testing.TB) {
-		env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "GOPROXY=file://" + src, "GOSUMDB=off", "GOFLAGS=-mod=mod",
-			"GOTOOLCHAIN=local", "GOCACHE=" + gocache, "GOMODCACHE=" + t.TempDir()}
-		run := func(dir, name string, args ...string) (int, string) {
-			cmd := exec.Command(name, args...)
-			cmd.Dir, cmd.Env = dir, append([]string{"AIOPS_HOME=" + t.TempDir()}, env...)
-			b, err := cmd.CombinedOutput()
-			if err != nil && cmd.ProcessState == nil {
-				t.Fatal(err)
-			}
-			return cmd.ProcessState.ExitCode(), string(b)
+	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "GOPROXY=file://" + src, "GOSUMDB=off", "GOFLAGS=-mod=mod",
+		"GOTOOLCHAIN=local", "GOCACHE=" + goEnv(t, "GOCACHE"), "GOMODCACHE=" + t.TempDir()}
+	run := func(dir, name string, args ...string) (int, string) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir, cmd.Env = dir, append([]string{"AIOPS_HOME=" + t.TempDir()}, env...)
+		b, err := cmd.CombinedOutput()
+		if err != nil && cmd.ProcessState == nil {
+			t.Fatal(err)
 		}
-		bin := filepath.Join(q.Out, "aiopsctl", "aiopsctl")
-		for reg, obligations := range map[string][]string{"echoers": echoers.Obligations, "stampers": stampers.Obligations} {
-			if code, out := run(work, bin, "plugin", "new", reg, "acme/job-"+reg+"-remote", "--lang", "go", "--runtime", "remote"); code != 0 {
-				t.Fatalf("plugin new %s --runtime remote of the test release: exit %d\n%s", reg, code, out)
-			}
-			dir := filepath.Join(work, "job-"+reg+"-remote")
-			run(dir, bin, "plugin", "check", "--write")
-			if code, out := run(dir, "go", "mod", "tidy", "-e"); code != 0 {
-				t.Fatalf("go mod tidy of the remote Go form of %s: exit %d\n%s", reg, code, out)
-			}
-			code, out := run(dir, bin, "plugin", "check")
-			var failed []string
-			for _, l := range strings.Split(out, "\n") {
-				if id, ok := strings.CutSuffix(strings.TrimSpace(l), ": the obligation failed"); ok {
-					failed = append(failed, id)
-				}
-			}
-			for _, w := range []string{"step 1 manifest: pass\n", "step 2 parity: pass\n", "step 3 static: pass\n", "step 4 alone: pass\n", "step 5 conformance: fail\n"} {
-				if !strings.Contains(out, w) {
-					t.Errorf("plugin check of the remote Go form of %s prints no %q", reg, w)
-				}
-			}
-			if code != 1 || !slices.Equal(failed, obligations) {
-				t.Errorf("plugin check of the remote Go form of %s: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", reg, code, failed, obligations, out)
+		return cmd.ProcessState.ExitCode(), string(b)
+	}
+	bin := filepath.Join(q.Out, "aiopsctl", "aiopsctl")
+	for reg, obligations := range map[string][]string{"echoers": echoers.Obligations, "stampers": stampers.Obligations} {
+		if code, out := run(work, bin, "plugin", "new", reg, "acme/job-"+reg+"-remote", "--lang", "go", "--runtime", "remote"); code != 0 {
+			t.Fatalf("plugin new %s --runtime remote of the test release: exit %d\n%s", reg, code, out)
+		}
+		dir := filepath.Join(work, "job-"+reg+"-remote")
+		run(dir, bin, "plugin", "check", "--write")
+		if code, out := run(dir, "go", "mod", "tidy", "-e"); code != 0 {
+			t.Fatalf("go mod tidy of the remote Go form of %s: exit %d\n%s", reg, code, out)
+		}
+		code, out := run(dir, bin, "plugin", "check")
+		var failed []string
+		for _, l := range strings.Split(out, "\n") {
+			if id, ok := strings.CutSuffix(strings.TrimSpace(l), ": the obligation failed"); ok {
+				failed = append(failed, id)
 			}
 		}
-	})
+		for _, w := range []string{"step 1 manifest: pass\n", "step 2 parity: pass\n", "step 3 static: pass\n", "step 4 alone: pass\n", "step 5 conformance: fail\n"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("plugin check of the remote Go form of %s prints no %q", reg, w)
+			}
+		}
+		if code != 1 || !slices.Equal(failed, obligations) {
+			t.Errorf("plugin check of the remote Go form of %s: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", reg, code, failed, obligations, out)
+		}
+	}
 }
 
 // tagged returns, by layerNames, the files of the one layer of the image that the OCI

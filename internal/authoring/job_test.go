@@ -19,17 +19,9 @@ import (
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/conformance"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
-
-// remoteJobFails marks the cases of the remote Go form in the template job that fail
-// until plugin check runs remote code (ADR-063 decision 29).
-var remoteJobFails = expectfail.Set{
-	"echoers":  "lane T3: Check refuses remote code",
-	"stampers": "lane T3: Check refuses remote code",
-}
 
 // result is how a command ended: its exit code, stdout and stderr.
 type result struct {
@@ -258,10 +250,8 @@ func TestTemplateJob(t *testing.T) {
 	}
 	for _, reg := range templates.RemoteRegistries {
 		t.Run(reg+"-remote", func(t *testing.T) {
-			remoteJobFails.Run(t, reg, func(t testing.TB) {
-				j.t = t
-				remoteJob(j, repo, sum, reg)
-			})
+			j.t = t
+			remoteJob(j, repo, sum, reg)
 		})
 	}
 }
