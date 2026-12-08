@@ -55,6 +55,16 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 // gives it a throwaway home and deletes the home when it ends.
 func Pair(ctx context.Context, home, id string) error { return ops.Pair(ctx, home, id) }
 
+// RemoteRow writes into the home what install keeps, records and locks of the remote
+// artifact of the OCI image layout for the profile, through the code of install, with
+// key, a public key file, in trust.yaml for its id and the runtime remote, and nothing of
+// its unit: a remote row that no install made, for a test harness (ADR-020 decisions 32
+// and 38). Where release is true, key is the release key of the binary under test, which
+// alone signs an id under aiops/ or contrib/, and trust.yaml gains nothing.
+func RemoteRow(ctx context.Context, home, profile, layout, key string, release bool) error {
+	return errors.New("operations: the writer of a remote row is not built")
+}
+
 // served is what an activation provides: the library, each call refused with
 // kernel.ErrInactive once the activation is released (07-c4-plugin-sdk.md:520).
 type served struct {
