@@ -281,11 +281,13 @@ docker version; docker buildx version; docker compose version
 rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}\n' podman netavark aardvark-dns crun conmon passt polkit polkit-libs systemd
 cd $(CURDIR)/cmd/aiopsctl
 as() { runuser -u site -- env -i HOME=$$home USER=site PATH=$$s/go/bin:/usr/local/bin:/usr/bin XDG_RUNTIME_DIR=/run/user/$$uid \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=$$s/mod AIOPS_CASE_PACKED=$$s/case AIOPS_CASE_RELEASED=$$s/release AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GORACE=log_path=$$home/race/report GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=$$s/mod AIOPS_CASE_PACKED=$$s/case AIOPS_CASE_RELEASED=$$s/release AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
 as podman version
+install -d -o site -m 0700 $$home/race
 as $$s/aiopsctl.test -test.list '^TestSystemdUnits' > $$s/list.txt
 as $$s/aiopsctl.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestSystemdUnits' > $$s/test.log 2>&1
 echo $$? > $$s/test.exit
+mkdir -p $$s/race && cp $$home/race/report.* $$s/race/
 journalctl -b --no-pager > $$s/journal.txt
 endef
 export MACHINE_JOB
@@ -307,11 +309,13 @@ export MACHINE_JOB
 # plugin verify of the example on Podman in the machine (G3-D25); and carries out the
 # report and the journal;
 # the other is the checkout, read-only, at its own path, in which the cases run as go
-# test runs them. The packages of polkit are checked by their SHA-256 before they
+# test runs them. The test binary is race-built on the host, with cgo, and needs only the
+# C library of the machine; GORACE writes each race report into the machine, and the job
+# copies them into the share (ADR-063 decision 37, its note of 2026-12-07). The packages of polkit are checked by their SHA-256 before they
 # enter, since the image holds no key of Fedora to check their signatures. Its network
 # is QEMU's user network, restricted, so the machine reaches no other host. The target
-# fails on a skip and on a count of top-level passes other than the number of cases
-# that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to
+# fails on a skip, on a race report and on a count of top-level passes other than the
+# number of cases that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to
 # the user and the install of QEMU are steps of the job (decided under the owner's
 # delegation of 2026-12-05, S2b report §4).
 .PHONY: systemd-units
@@ -324,7 +328,7 @@ systemd-units:
 	m=$(MACHINE_DIR); s=0; rm -rf $$m; mkdir -p $$m/seed $$m/share/docker $$m/share/rpms && \
 	cp $(RUNTIME_DIR)/bin/* $$m/share/docker/ && cp $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose $$m/share/ && \
 	for p in $(POLKIT_RPMS); do cp $(RUNTIME_DIR)/$${p%%:*} $$m/share/rpms/ || exit 1; done && \
-	CGO_ENABLED=0 go test -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
+	go test -race -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
 	cp -RL $$(go env GOROOT) $$m/share/go && chmod -R u+w $$m/share/go && \
 	mkdir -p $$m/share/case && AIOPS_CASE_PACK=$$m/share/case go test -count=1 -run '^TestPackTheRemoteExample$$' ./cmd/aiopsctl && \
 	mkdir -p $$m/share/release && AIOPS_CASE_RELEASE=$$m/share/release go test -count=1 -timeout 40m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl && chmod -R a+rX $$m/share/release && \
@@ -346,6 +350,7 @@ systemd-units:
 	if [ "$$(cat $$m/share/test.exit 2>/dev/null)" != 0 ]; then echo 'systemd-units: the cases did not pass in the machine'; s=1; fi; \
 	if grep -q -- '--- SKIP' $$m/share/test.log 2>/dev/null; then echo 'systemd-units: a case skipped'; s=1; fi; \
 	if [ "$${want:-0}" -eq 0 ] || [ "$${got:-0}" -ne "$$want" ]; then echo "systemd-units: $$got cases passed of the $$want that -test.list lists"; s=1; fi; \
+	if ls $$m/share/race/report.* >/dev/null 2>&1; then cat $$m/share/race/report.*; echo 'systemd-units: the race-built test binary reported a data race'; s=1; fi; \
 	if [ $$s -ne 0 ]; then tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
 	rm -rf $$m; exit $$s
 
