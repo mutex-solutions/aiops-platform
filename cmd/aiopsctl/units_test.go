@@ -26,6 +26,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -877,6 +878,31 @@ var unitCases = []struct {
 		w.ctl("plugin", "enable", w.row, "--profile", "u")
 		w.active()
 	}},
+	// plugin disable while the kernel container is stopped, which no process then runs:
+	// the outcome not-running keeps the change, the stop detaches the stopped kernel
+	// container from the network of the unit before the network goes, and the kernel
+	// container starts again (ADR-047 decision 37; ADR-061 decision 49).
+	{"disable with the kernel container stopped", func(w *unitWorld) {
+		docker(w.t, "stop", w.kernel)
+		for _, f := range []string{"status.json", teststate.File} {
+			_ = os.Remove(filepath.Join(w.home, "run", f))
+		}
+		if r := w.ctl("plugin", "disable", w.row, "--profile", "u"); !strings.Contains(r.errOut, "not-running") || strings.Contains(r.errOut, "not stopped") {
+			w.t.Errorf("disable with no process: %q; want not-running and the unit stopped", r.errOut)
+		}
+		if out, err := runtimeCmd(w.t, "docker", "start", w.kernel); err != nil {
+			w.t.Errorf("the kernel container does not start after plugin disable: %v: %s", err, out)
+			_, _ = runtimeCmd(w.t, "docker", "network", "disconnect", "-f", w.unit, w.kernel)
+			docker(w.t, "start", w.kernel)
+		}
+		w.gone("plugin disable with the kernel container stopped")
+		w.until(time.Minute, "the kernel runs u again with reload-socket ACTIVE", func(s teststate.State, phase string) bool {
+			return phase == "running" && rowState(s, "reload-socket") == "ACTIVE"
+		})
+		w.start()
+		w.ctl("plugin", "enable", w.row, "--profile", "u")
+		w.active()
+	}},
 	// plugin remove of the last profile stops the unit before its files go: no container,
 	// no network, the kernel container attached to neither, and no file of the unit, the
 	// instance, the pin, the line or the kernel's pair (ADR-047 decisions 35 and 37).
@@ -928,11 +954,16 @@ func certFingerprint(t testing.TB, text string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(blk.Bytes))
 }
 
+// unitFails marks the cases of the unit that fail until their fix (ADR-063 decision 29).
+var unitFails = expectfail.Set{
+	"disable with the kernel container stopped": "Unit stop removes the network while a stopped kernel container still names it: round 2 of group 3 fixes it",
+}
+
 // TestRemoteRuntimeUnits runs the cases of the unit, in order, on one site.
 func TestRemoteRuntimeUnits(t *testing.T) {
 	remoteRuntime(t)
 	w := newUnitWorld(t, false)
 	for _, c := range unitCases {
-		t.Run(c.name, func(t *testing.T) { c.body(w.with(t)) })
+		t.Run(c.name, func(t *testing.T) { unitFails.Run(t, c.name, func(tb testing.TB) { c.body(w.with(tb)) }) })
 	}
 }

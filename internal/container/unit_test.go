@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -119,10 +120,12 @@ func (w *world) unitNet() *fnet {
 		"com.docker.network.bridge.gateway_mode_ipv4": "isolated", "com.docker.network.bridge.gateway_mode_ipv6": "isolated"}}
 }
 
+// members are the endpoints of the network n, as docker network inspect reports them:
+// the running containers on it alone.
 func (w *world) members(n string) map[string]any {
 	m := map[string]any{}
 	for i, b := range w.boxes {
-		if slices.Contains(b.networks, n) {
+		if b.running && slices.Contains(b.networks, n) {
 			m[fmt.Sprintf("id%d", i)] = map[string]string{"Name": b.name}
 		}
 	}
@@ -174,6 +177,14 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			b.running = false
 		}
 		return nil, nil
+	case c.Name == "docker" && a[0] == "ps" && a[1] == "-aq":
+		var ids []string
+		for _, b := range w.boxes {
+			if slices.Contains(b.networks, strings.TrimPrefix(a[4], "network=")) {
+				ids = append(ids, b.name)
+			}
+		}
+		return []byte(strings.Join(ids, "\n")), nil
 	case line == "docker ps -q --no-trunc":
 		var ids []string
 		for _, b := range w.boxes {
@@ -515,6 +526,36 @@ func TestUnitReadsTheFragmentWithNoVariableOfCompose(t *testing.T) {
 	if s, err := (Runtime{}).spec(t.Context(), w.home, caseID); err != nil || s.name != caseUnit {
 		t.Errorf("the fragment under COMPOSE_PROJECT_NAME=dev: name %q, %v; want the unit name %s", s.name, err, caseUnit)
 	}
+}
+
+// stop detaches the kernel container of the home from the network of the unit before the
+// network goes, a stopped one too, which docker network inspect does not list: a stopped
+// container that still names a network that is gone does not start again. A container
+// that is neither the instance nor a kernel container of the home and still names the
+// network keeps it, and stop says so (ADR-047 decision 37).
+func TestUnitStopWithTheKernelContainerStopped(t *testing.T) {
+	expectfail.Run(t, "stop reads the members of the network, the running containers alone: round 2 of group 3 fixes it", func(tb testing.TB) {
+		w := newWorld(t)
+		k := w.kernel("aiops-kernel")
+		if _, err := w.unit("start"); err != nil {
+			tb.Fatal(err)
+		}
+		k.running = false
+		w.calls = nil
+		_, err := w.unit("stop")
+		disc, nrm := slices.Index(w.calls, "docker network disconnect "+caseUnit+" aiops-kernel"), slices.Index(w.calls, "docker network rm "+caseUnit)
+		if err != nil || disc < 0 || nrm < disc || slices.Contains(k.networks, caseUnit) {
+			tb.Errorf("stop with the kernel container stopped: %v, ran %q, the kernel on %q; want it detached, then the network removed", err, w.calls, k.networks)
+		}
+		w = newWorld(t)
+		if _, err := w.unit("start"); err != nil {
+			tb.Fatal(err)
+		}
+		w.boxes = append(w.boxes, &box{name: "third", networks: []string{caseUnit}})
+		if _, err := w.unit("stop"); err == nil || !strings.Contains(err.Error(), "third") || w.ran("docker network rm") || w.nets[caseUnit] == nil {
+			tb.Errorf("stop with a stopped third container on the network: %v, ran %q; want the network kept and the container named", err, w.calls)
+		}
+	})
 }
 
 // With no engine Unit answers ErrNoRuntime naming docker, and with no Compose naming
