@@ -1223,6 +1223,21 @@ list against the code and the texts at `bbfd839` shows these facts:
     handshake ends the session at its end, after the session stream has opened and the
     gate's verdict has run, with `Bye` with `revoked` before any `Activate`, so no
     config of the row reaches the instance.
+
+    Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (finding 6 of
+    the review round of group 3, S2b report §4 (aq)): row 2 of the table, "`passed`, and
+    the result does not show the change: a later layer keeps the row enabled", is read
+    with ADR-063 decision 68 and ADR-061 decision 49, which came after it. `disable`
+    revokes only where no enabled row of any profile of the site names the plugin once
+    the change is made, read from the render of the changed profile, and a later layer
+    that keeps the row enabled in that profile is such a row. So under that layer no pin
+    is deleted, no unit is stopped, `Change.Unit` is `left`, and the change names the row
+    and the layer that overrides it, with exit 1 where a process shows the row enabled
+    (ADR-062 decision 11); the row of the table describes no outcome that the code
+    reaches. Not chosen: a render that leaves the changed
+    profile out of the count, which revokes and stops as row 2 has it and breaks the
+    reading of decision 68 that a row enabled by the site's own files still names the
+    plugin.
 27. **Who dials without a site's credential.** Four runners reach a plugin process that
     no site installed. Each uses one of the two forms of decision 23 and no third.
 
@@ -2907,6 +2922,12 @@ list against the code and the texts at `bbfd839` shows these facts:
 
     Note of 2026-11-29, with the owner answers of that date (decision 65): the owner
     answered Q25 with (a), and the added case stands.
+
+    Note of 2026-12-09, decided under the owner's delegation of 2026-12-05, with the note
+    of that date at decision 26: the case "a `plugin disable` that the site layer
+    overrides" reads as decision 26 does then: no pin is deleted, no stream is ended by
+    a revocation, the unit is left, and the change names the layer. The case is
+    `TestDisableUnderAnOverrideLeavesTheUnit` of the operations library.
 
 ### What was not run, and what this ADR depends on
 

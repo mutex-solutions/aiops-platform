@@ -1330,6 +1330,18 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     `plugin verify` and `plugin smoke` on the `aiopsctl` of the repository, which embeds
     no suite binary, or in the exit of group 5 alone, too late for decision 29.
 
+    Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (findings 24
+    and 26 of the review round of group 3, S2b report §4 (aq)), on the note of
+    2026-12-07 above. `systemd-units` race-builds its test binary on the host from
+    then on and fails on a race report, as the note has it. The switch of ADR-061
+    decision 62 is set by the step of the `test` job that runs `plugin check`, and read
+    by `TestPluginCheckOnEveryPlugin` alone: the cases of the remote template stop
+    before step 7, since the template job of `make templates` runs no container
+    runtime, and `remote-runtime` runs the cases `TestRemote*`, which do not read it.
+    The words "and by the case of the remote template" and "and so does
+    `remote-runtime`" of that note are read so. Not chosen: the variable set in
+    `remote-runtime` too, which no case that it runs would read.
+
 ## Consequences
 
 - The S2b exit is decidable: eleven steps in three environments, the cases of decision

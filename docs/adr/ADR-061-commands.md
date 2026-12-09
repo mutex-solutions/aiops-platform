@@ -2495,6 +2495,22 @@ such runs can be made; none was made for this text.
       test split into phases with the steps of root made by the recipe between them,
       which splits the test and its count.
 
+      Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (finding
+      22 of the review round of group 3, S2b report §4 (aq)): a user who may install a
+      unit file into the manager's directory and enable it may run any command as root
+      through that unit, so no rule of the sudo policy that admits those two steps is
+      "narrow enough for the steps of root alone". The rule that the systemd job writes
+      is a convenience of its throwaway machine, and no setup that the project
+      recommends to an operator: there root makes the steps, or a helper of the
+      operator's that checks the unit file. The job's rule matches each list of
+      arguments as one regular expression (sudo 1.9.10 and later), so that no argument
+      spans words: the form with `*` admitted an install of any file into any
+      directory, a file of the sudo policy among them, and an enable of any further
+      unit. The case `TestSystemdUnitsSudoRule` holds the refusals in the machine. Not
+      chosen: a root-owned helper of the job that copies only the rendered unit of a
+      site, which the cases of rows 9 and P4-UNIT, whose units are not rendered by
+      install, could not use.
+
 49. **`plugin disable` and `plugin remove` stop the unit after the change is kept, and
     outside the lock.**
     - **When.** Only where they revoke: when no enabled row of any profile of the site

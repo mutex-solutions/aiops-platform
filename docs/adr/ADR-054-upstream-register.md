@@ -1372,6 +1372,16 @@ compiler release, Compose and the container runtime, each read before its entry 
     decision refuses; and the image `docker:29.10.0-dind` by digest, whose layers would
     all need reading.
 
+    Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (finding 27
+    of the review round of group 3, S2b report §4 (aq)), on the note of 2026-12-07
+    above: "no job runs the runner's runtime at an unpinned version" holds for the jobs
+    of group 3, `test`, `remote-runtime` and `systemd-units`. The S2a jobs
+    `builder-image`, `s2a-exit` and `s2a-exit-local` still run the runner's own engine,
+    as the body of this decision accepts for the S2a exit until the harness of the S2b
+    exit replaces them. Not chosen: the step `make
+    container-runtime` in those jobs now, which changes jobs whose definitions group 3
+    keeps (plan of group 3, "CI and make").
+
 #### The names
 
 35. **The `names` of each entry**, under the rule of decision 3, every name of the
