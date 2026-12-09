@@ -749,10 +749,21 @@ var unitCases = []struct {
 		}
 		w.ctl("plugin", "enable", w.row, "--profile", "u")
 		w.active()
+		// The proxy refuses an instance that still holds the old key as not the pinned
+		// instance, before any stream. The restart policy may give the row up on those
+		// refusals, so the row is then disabled and enabled again, which arms it anew.
+		refusal := "the peer at the endpoint of " + w.id + " is not the pinned instance"
+		seen := strings.Count(w.kernelLog(), refusal)
 		w.fake(old)
-		w.until(2*time.Minute, "the row leaves ACTIVE on an instance of the old key", func(s teststate.State, _ string) bool { return rowState(s, w.row) != "ACTIVE" })
+		for end := time.Now().Add(2 * time.Minute); strings.Count(w.kernelLog(), refusal) <= seen; time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(end) {
+				w.t.Fatalf("the kernel logs no refusal %q of the instance of the old key within 2m", refusal)
+			}
+		}
 		docker(w.t, "rm", "-f", w.unit)
+		w.ctl("plugin", "disable", w.row, "--profile", "u")
 		w.start()
+		w.ctl("plugin", "enable", w.row, "--profile", "u")
 		w.active()
 		pin = w.file("remote/pins/example/echoer-remote/cert.pem")
 		if err := os.Remove(filepath.Join(w.home, "remote", "pins", "example", "echoer-remote", "cert.pem")); err != nil {
