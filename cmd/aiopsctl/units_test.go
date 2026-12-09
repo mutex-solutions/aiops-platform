@@ -26,7 +26,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -954,16 +953,11 @@ func certFingerprint(t testing.TB, text string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(blk.Bytes))
 }
 
-// unitFails marks the cases of the unit that fail until their fix (ADR-063 decision 29).
-var unitFails = expectfail.Set{
-	"disable with the kernel container stopped": "Unit stop removes the network while a stopped kernel container still names it: round 2 of group 3 fixes it",
-}
-
 // TestRemoteRuntimeUnits runs the cases of the unit, in order, on one site.
 func TestRemoteRuntimeUnits(t *testing.T) {
 	remoteRuntime(t)
 	w := newUnitWorld(t, false)
 	for _, c := range unitCases {
-		t.Run(c.name, func(t *testing.T) { unitFails.Run(t, c.name, func(tb testing.TB) { c.body(w.with(tb)) }) })
+		t.Run(c.name, func(t *testing.T) { c.body(w.with(t)) })
 	}
 }

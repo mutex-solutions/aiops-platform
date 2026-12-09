@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -534,28 +533,26 @@ func TestUnitReadsTheFragmentWithNoVariableOfCompose(t *testing.T) {
 // that is neither the instance nor a kernel container of the home and still names the
 // network keeps it, and stop says so (ADR-047 decision 37).
 func TestUnitStopWithTheKernelContainerStopped(t *testing.T) {
-	expectfail.Run(t, "stop reads the members of the network, the running containers alone: round 2 of group 3 fixes it", func(tb testing.TB) {
-		w := newWorld(t)
-		k := w.kernel("aiops-kernel")
-		if _, err := w.unit("start"); err != nil {
-			tb.Fatal(err)
-		}
-		k.running = false
-		w.calls = nil
-		_, err := w.unit("stop")
-		disc, nrm := slices.Index(w.calls, "docker network disconnect "+caseUnit+" aiops-kernel"), slices.Index(w.calls, "docker network rm "+caseUnit)
-		if err != nil || disc < 0 || nrm < disc || slices.Contains(k.networks, caseUnit) {
-			tb.Errorf("stop with the kernel container stopped: %v, ran %q, the kernel on %q; want it detached, then the network removed", err, w.calls, k.networks)
-		}
-		w = newWorld(t)
-		if _, err := w.unit("start"); err != nil {
-			tb.Fatal(err)
-		}
-		w.boxes = append(w.boxes, &box{name: "third", networks: []string{caseUnit}})
-		if _, err := w.unit("stop"); err == nil || !strings.Contains(err.Error(), "third") || w.ran("docker network rm") || w.nets[caseUnit] == nil {
-			tb.Errorf("stop with a stopped third container on the network: %v, ran %q; want the network kept and the container named", err, w.calls)
-		}
-	})
+	w := newWorld(t)
+	k := w.kernel("aiops-kernel")
+	if _, err := w.unit("start"); err != nil {
+		t.Fatal(err)
+	}
+	k.running = false
+	w.calls = nil
+	_, err := w.unit("stop")
+	disc, nrm := slices.Index(w.calls, "docker network disconnect "+caseUnit+" aiops-kernel"), slices.Index(w.calls, "docker network rm "+caseUnit)
+	if err != nil || disc < 0 || nrm < disc || slices.Contains(k.networks, caseUnit) {
+		t.Errorf("stop with the kernel container stopped: %v, ran %q, the kernel on %q; want it detached, then the network removed", err, w.calls, k.networks)
+	}
+	w = newWorld(t)
+	if _, err := w.unit("start"); err != nil {
+		t.Fatal(err)
+	}
+	w.boxes = append(w.boxes, &box{name: "third", networks: []string{caseUnit}})
+	if _, err := w.unit("stop"); err == nil || !strings.Contains(err.Error(), "third") || w.ran("docker network rm") || w.nets[caseUnit] == nil {
+		t.Errorf("stop with a stopped third container on the network: %v, ran %q; want the network kept and the container named", err, w.calls)
+	}
 }
 
 // With no engine Unit answers ErrNoRuntime naming docker, and with no Compose naming

@@ -162,14 +162,8 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 	if err != nil {
 		return f, err
 	}
-	run := filepath.Join(home, "run")
 	for _, c := range all {
-		if c.State.Running && slices.ContainsFunc(c.Mounts, func(m struct {
-			Type, Source, Destination string
-			RW                        bool
-		}) bool {
-			return m.Type == "bind" && m.RW && m.Source == run && m.Destination == run
-		}) {
+		if c.State.Running && kernelOf(c, home) {
 			f.kernels = append(f.kernels, c)
 			rep.Kernels = append(rep.Kernels, strings.TrimPrefix(c.Name, "/"))
 		}
@@ -221,6 +215,18 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 		}
 	}
 	return f, nil
+}
+
+// kernelOf reports whether the container c is a kernel container of home, by its
+// read-write bind of <home>/run at the same path (ADR-047 decision 33).
+func kernelOf(c inspected, home string) bool {
+	run := filepath.Join(home, "run")
+	return slices.ContainsFunc(c.Mounts, func(m struct {
+		Type, Source, Destination string
+		RW                        bool
+	}) bool {
+		return m.Type == "bind" && m.RW && m.Source == run && m.Destination == run
+	})
 }
 
 // target is systemd where the service manager holds a unit of the name, and compose
@@ -401,9 +407,9 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 }
 
 // stop stops and removes the container of the unit name that binds the directory of the
-// instance of this home, detaches the kernel container of the home and removes the
-// network: on the systemd target the service manager stops the unit first (ADR-047
-// decision 37).
+// instance of this home, detaches each kernel container of the home, a stopped one too,
+// and removes the network, which another container that names it keeps: on the systemd
+// target the service manager stops the unit first (ADR-047 decision 37).
 func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
 	if f.c != nil && !r.binds(*f.c, s) {
 		return f.report, fmt.Errorf("a container named %s does not bind %s and is not the unit of %s of %s: nothing was stopped", s.name, s.source, q.ID, q.Home)
@@ -419,8 +425,23 @@ func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts
 		}
 	}
 	if f.report.Network != nil {
-		for _, k := range f.report.Kernels {
-			if slices.Contains(f.report.Network.Members, k) {
+		// Every container that names the network, a stopped one too, which the members of
+		// the network do not list: a stopped kernel container that still names a network
+		// that is gone does not start again.
+		out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"ps", "-aq", "--no-trunc", "--filter", "network=" + s.name}})
+		if err != nil {
+			return f.report, fmt.Errorf("docker ps -a of the network %s: %w", s.name, err)
+		}
+		named, err := r.inspect(ctx, strings.Fields(string(out))...)
+		if err != nil {
+			return f.report, err
+		}
+		for _, c := range named {
+			switch k := strings.TrimPrefix(c.Name, "/"); {
+			case k == s.name: // the instance, removed above
+			case !kernelOf(c, q.Home):
+				return f.report, fmt.Errorf("the container %s names the network %s and is neither the instance nor a kernel container of %s: the network was not removed", k, s.name, q.Home)
+			default:
 				if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, k}}); err != nil {
 					return f.report, fmt.Errorf("docker network disconnect %s %s: %w", s.name, k, err)
 				}
