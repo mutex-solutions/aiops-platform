@@ -157,7 +157,8 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 // unit started, and the suites of the definitions that the plugin feeds run in a runner
 // container of that image against the unit of the image ref, as step 5 of plugin check
 // runs them against a local process, or where it feeds none the binary run once with no
-// definition; what ran held to the attestation.
+// definition; what ran held to the attestation. The checks of the runner come before the
+// unit starts.
 func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted, th Home, ref string) (string, string, error) {
 	var img struct{ Image string }
 	raw, err := os.ReadFile(h.path("image.yaml"))
@@ -185,6 +186,15 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 	case hasError(ds):
 		return "fail", texts(ds), nil
 	}
+	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Dir: dir}, sum: sum, code: true,
+		unit: &launch.SuiteRequest{Image: ref, RunnerImage: img.Image, Home: th.Dir, ID: a.ID}}
+	// The checks that come before the runner container starts, so that no unit starts for
+	// a run that cannot happen (ADR-061 decision 81).
+	pre := c.suiteRequest(nil)
+	pre.Preflight = true
+	if _, err := l.Box.Suite(ctx, pre); err != nil {
+		return notRun(ctx, err)
+	}
 	_, err = l.Box.Unit(ctx, launch.UnitRequest{Home: th.Dir, ID: a.ID, Action: "start"})
 	var refusal *launch.UnitRefusal
 	switch {
@@ -195,8 +205,6 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 	case err != nil:
 		return "fail", fmt.Sprintf("the start of the unit of %s: %v", a.ID, err), nil
 	}
-	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Dir: dir}, sum: sum, code: true,
-		unit: &launch.SuiteRequest{Image: ref, RunnerImage: img.Image, Home: th.Dir, ID: a.ID}}
 	step, ds, err := c.conformance()
 	if err == nil && step == def.StepNotApplicable {
 		// No definition is suited: the binary still runs once in the runner container, the
@@ -211,6 +219,19 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 		}
 		step = outcome(ds)
 	}
+	if err != nil {
+		return notRun(ctx, err)
+	}
+	if step == def.StepFail {
+		return "fail", texts(ds), nil
+	}
+	return ranRemote(c, a.statement, ref)
+}
+
+// notRun is the outcome and the reason of the step suites for the error err of Suite:
+// not-run for a run that could not happen, not-built for a binary that is not carried,
+// and fail otherwise; an interrupt is the error of the method.
+func notRun(ctx context.Context, err error) (string, string, error) {
 	switch {
 	case errors.Is(err, launch.ErrNoRuntime), errors.Is(err, launch.ErrNoImage), errors.Is(err, launch.ErrNoRun):
 		return "not-run", err.Error(), nil
@@ -218,12 +239,8 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 		return "not-built", err.Error(), nil
 	case ctx.Err() != nil:
 		return "", "", ctx.Err()
-	case err != nil:
-		return "fail", err.Error(), nil
-	case step == def.StepFail:
-		return "fail", texts(ds), nil
 	}
-	return ranRemote(c, a.statement, ref)
+	return "fail", err.Error(), nil
 }
 
 // ranRemote holds what the suites of plugin verify ran, the definitions with their

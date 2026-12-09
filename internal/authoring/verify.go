@@ -45,7 +45,9 @@ var VerifyBound = 10 * time.Minute
 // signed manifest that the run is judged against, the address of the unit, which the
 // endpoint table of the home names, and copies of the kernel pair and of the pin of the
 // home; the throwaway home itself stays outside it. With no embedded binary the answer
-// is launch.ErrNotCarried. The run is bounded by VerifyBound.
+// is launch.ErrNotCarried. The run is bounded by VerifyBound. With q.Preflight it runs
+// nothing and makes the checks that come before the runner container starts, so that
+// plugin verify starts the unit only for a run that can happen (ADR-061 decision 81).
 func (t Tools) verifyRemote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
 	name := "suites/" + builder.RemoteBinary + ".test"
 	var bin []byte
@@ -55,6 +57,9 @@ func (t Tools) verifyRemote(ctx context.Context, q launch.SuiteRequest) (launch.
 	if bin == nil {
 		return launch.SuiteReport{}, fmt.Errorf("%w: this aiopsctl embeds no binary %s, which plugin verify of remote code runs; the release build compiles it into aiopsctl (ADR-044 decision 34)",
 			launch.ErrNotCarried, name)
+	}
+	if q.Preflight {
+		return launch.SuiteReport{}, t.Runtime.Preflight(ctx, q.RunnerImage, bin)
 	}
 	signed := t.Signed
 	var err error

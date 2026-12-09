@@ -18,7 +18,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -137,7 +136,8 @@ func verifyOf(t testing.TB, l Library, home, spec string) (def.Verified, []strin
 
 // Verify of remote code: the signature and the attestation, then the step image, which
 // fetches the layer that pins the image and has Unit pull it by the pinned digest, and
-// the step suites, which reads the unit name first, reads image.yaml of the home, starts
+// the step suites, which reads the unit name first, reads image.yaml of the home, makes
+// the checks of the runner through Suite with Preflight, starts
 // the unit of a throwaway home that the code of install made, runs the suites through
 // Suite in a runner container of that image against the unit, holds what ran to the
 // attestation, and stops the unit with its image where the runtime did not hold it
@@ -153,7 +153,7 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 			if err != nil || !v.Passed || len(steps) != 4 || !strings.HasPrefix(steps[2], "image pass: ") || !strings.HasPrefix(steps[3], "suites pass: ") {
 				t.Fatalf("Verify = %q, passed %t, %v; want the four steps passed", steps, v.Passed, err)
 			}
-			if want := []string{"Unit state", "Unit pull", "Unit start", "Suite", "Unit stop"}; !slices.Equal(b.log, want) || !slices.Equal(b.stops, []bool{!held}) {
+			if want := []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Suite", "Unit stop"}; !slices.Equal(b.log, want) || !slices.Equal(b.stops, []bool{!held}) {
 				t.Errorf("the calls %q, the stops removing the image %v; want %q and the image removed where it was not held", b.log, b.stops, want)
 			}
 			q, image := b.q[0], p.reg.Host+"/echo-remote@"
@@ -215,13 +215,13 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 				[]string{"image pass: ", "suites not-run: no kernel image: HOME/image.yaml: the field image is empty"}, []string{"Unit state", "Unit pull", "Unit stop"}},
 			"rootful Podman": {func(b *runBox, _ string) {
 				b.fails = map[string]error{"start": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
-			}, []string{"image pass: ", "suites not-run: no container runtime: podman: rootful Podman runs no unit of remote code"}, []string{"Unit state", "Unit pull", "Unit start", "Unit stop"}},
+			}, []string{"image pass: ", "suites not-run: no container runtime: podman: rootful Podman runs no unit of remote code"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Unit stop"}},
 			"no kernel image held": {func(b *runBox, _ string) {
 				b.suiteErr = fmt.Errorf("%w: registry.test/site/aiops: not held", launch.ErrNoImage)
 			},
-				[]string{"image pass: ", "suites not-run: no kernel image: registry.test/site/aiops: not held"}, []string{"Unit state", "Unit pull", "Unit start", "Suite", "Unit stop"}},
+				[]string{"image pass: ", "suites not-run: no kernel image: registry.test/site/aiops: not held"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Suite", "Unit stop"}},
 			"no suite run": {func(b *runBox, _ string) { b.suiteErr = fmt.Errorf("%w: exit 125: denied", launch.ErrNoRun) },
-				[]string{"image pass: ", "suites not-run: no suite run: exit 125: denied"}, []string{"Unit state", "Unit pull", "Unit start", "Suite", "Unit stop"}},
+				[]string{"image pass: ", "suites not-run: no suite run: exit 125: denied"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Suite", "Unit stop"}},
 		} {
 			b := newRunBox()
 			l, _, home, spec := verifySite(t, b)
@@ -287,12 +287,10 @@ func TestVerifyOfRemoteCodeStartsNothingForARunThatCannotHappen(t *testing.T) {
 		b := newRunBox()
 		l, _, home, spec := verifySite(t, b)
 		b.preErr = c.err
-		expectfail.Run(t, "verify starts the unit before the checks of the runner: round 2 of group 3 fixes it", func(t testing.TB) {
-			v, steps, err := verifyOf(t, l, home, spec)
-			if want := []string{"Unit state", "Unit pull", "Suite preflight", "Unit stop"}; err != nil || v.Passed || len(steps) != 4 || !strings.HasPrefix(steps[3], c.step) || !slices.Equal(b.log, want) {
-				t.Errorf("%s: Verify = %q, %v, calls %q; want %q and the calls %q", name, steps, err, b.log, c.step, want)
-			}
-		})
+		v, steps, err := verifyOf(t, l, home, spec)
+		if want := []string{"Unit state", "Unit pull", "Suite preflight", "Unit stop"}; err != nil || v.Passed || len(steps) != 4 || !strings.HasPrefix(steps[3], c.step) || !slices.Equal(b.log, want) {
+			t.Errorf("%s: Verify = %q, %v, calls %q; want %q and the calls %q", name, steps, err, b.log, c.step, want)
+		}
 	}
 }
 
@@ -306,7 +304,7 @@ func TestVerifyOfRemoteCodeThatFeedsNoSuite(t *testing.T) {
 	b.sum.Registers = nil
 	l, _, home, spec := verifySite(t, b)
 	v, steps, err := verifyOf(t, l, home, spec)
-	if want := []string{"Unit state", "Unit pull", "Unit start", "Suite", "Unit stop"}; err != nil || !v.Passed || !slices.Equal(b.log, want) ||
+	if want := []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Suite", "Unit stop"}; err != nil || !v.Passed || !slices.Equal(b.log, want) ||
 		len(b.q) != 1 || len(b.q[0].Definitions) != 0 || len(steps) != 4 || !strings.HasPrefix(steps[3], "suites pass: the handshake against ") || strings.Contains(steps[3], "obligations") {
 		t.Fatalf("Verify of a plugin that feeds no suite = %q, passed %t, %v, calls %q; want the handshake run once in the runner container and passed", steps, v.Passed, err, b.log)
 	}

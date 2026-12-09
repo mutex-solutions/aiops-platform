@@ -342,28 +342,9 @@ func fits(bin []byte, platform string) error {
 // is launch.ErrNoRun. The container and both directories are removed when it returns, on
 // a pass, a failure, a refusal or an interrupt; no image is removed.
 func (r Runtime) Run(ctx context.Context, q Runner) (launch.SuiteReport, error) {
-	s, err := r.server(ctx)
+	s, err := r.preflight(ctx, q.Image, q.Binary)
 	if err != nil {
 		return launch.SuiteReport{}, err
-	}
-	rootless, err := r.rootless(ctx, s)
-	switch {
-	case err != nil:
-		return launch.SuiteReport{}, err
-	case s.podman() && !rootless:
-		return launch.SuiteReport{}, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
-	case !reference.MatchString(q.Image):
-		return launch.SuiteReport{}, fmt.Errorf("%w: %s: no reference of a registry by digest, <name>@sha256:<digest>", launch.ErrNoImage, q.Image)
-	}
-	ok, platform, err := r.held(ctx, s.podman(), q.Image)
-	switch {
-	case err != nil:
-		return launch.SuiteReport{}, fmt.Errorf("%w: %s: %v", launch.ErrNoImage, q.Image, err)
-	case !ok:
-		return launch.SuiteReport{}, fmt.Errorf("%w: %s: the container runtime holds no image under this reference, and plugin verify pulls none", launch.ErrNoImage, q.Image)
-	}
-	if err := fits(q.Binary, platform); err != nil {
-		return launch.SuiteReport{}, fmt.Errorf("%w: %s: %v", launch.ErrNoImage, q.Image, err)
 	}
 	run, err := os.MkdirTemp("", "aiopsctl-run-")
 	if err != nil {
@@ -417,6 +398,44 @@ func (r Runtime) Run(ctx context.Context, q Runner) (launch.SuiteReport, error) 
 		return launch.SuiteReport{}, fmt.Errorf("%w: exit %d: the report does not read: %v", launch.ErrNoRun, status, err)
 	}
 	return rep, nil
+}
+
+// Preflight makes the checks of Run that come before anything starts, for the kernel
+// image image and the binary bin, and runs nothing: rootful Podman is ErrNoRuntime; a
+// reference that is no reference of a registry by digest, an image that the runtime does
+// not hold under it and a binary that does not fit its platform are ErrNoImage (ADR-061
+// decision 81).
+func (r Runtime) Preflight(ctx context.Context, image string, bin []byte) error {
+	_, err := r.preflight(ctx, image, bin)
+	return err
+}
+
+// preflight is Preflight, with the engine that it read.
+func (r Runtime) preflight(ctx context.Context, image string, bin []byte) (server, error) {
+	s, err := r.server(ctx)
+	if err != nil {
+		return s, err
+	}
+	rootless, err := r.rootless(ctx, s)
+	switch {
+	case err != nil:
+		return s, err
+	case s.podman() && !rootless:
+		return s, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+	case !reference.MatchString(image):
+		return s, fmt.Errorf("%w: %s: no reference of a registry by digest, <name>@sha256:<digest>", launch.ErrNoImage, image)
+	}
+	ok, platform, err := r.held(ctx, s.podman(), image)
+	switch {
+	case err != nil:
+		return s, fmt.Errorf("%w: %s: %v", launch.ErrNoImage, image, err)
+	case !ok:
+		return s, fmt.Errorf("%w: %s: the container runtime holds no image under this reference, and plugin verify pulls none", launch.ErrNoImage, image)
+	}
+	if err := fits(bin, platform); err != nil {
+		return s, fmt.Errorf("%w: %s: %v", launch.ErrNoImage, image, err)
+	}
+	return s, nil
 }
 
 // write labels the run directory and the directory of the binary, then writes the

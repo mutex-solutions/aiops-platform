@@ -23,6 +23,9 @@
 # (ADR-061 decision 47 and its note of 2026-12-07; ADR-044 decision 33; G3-D2, G3-D4,
 # G3-D5, G3-D37, G3-D39). compatibleFrom stays 0.1. Suite revision 5: the case of the
 # parts where the launcher carries none.
+# 0.5 also carries SuiteRequest.Preflight, with which the runner form of Suite makes
+# its checks and runs nothing, so that plugin verify starts no unit for a run that
+# cannot happen (ADR-061 decision 81, its note of 2026-12-10; review round 2 of group 3).
 key: launch
 version: "0.5"
 stability: preview
