@@ -3,6 +3,7 @@
 package container
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -639,7 +640,7 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 	if instance == "started" {
 		var err error
 		if f.report.Target == "systemd" {
-			err = r.systemdStart(ctx, q.Home, s)
+			err = r.systemdStart(ctx, s, f.podman)
 		} else if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
 			err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
 		}
@@ -702,9 +703,26 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 	return f.report, nil
 }
 
-// systemdStart asks the service manager to start the unit, and waits for its container
-// to run, within unitBound.
-func (r Runtime) systemdStart(ctx context.Context, home string, s spec) error {
+// systemdStart asks the service manager to start the unit, where the file that it loaded
+// is the one that install rendered beside the fragment, on Podman its podman/ form: the
+// unit name is a function of the id alone, and another is the unit of a site of the same
+// id, which would run on that site's home (ADR-047 decision 46). Then it waits for its
+// container to run, within unitBound.
+func (r Runtime) systemdStart(ctx context.Context, s spec, podman bool) error {
+	mine := filepath.Join(filepath.Dir(s.file), s.name+".service")
+	if podman {
+		mine = filepath.Join(filepath.Dir(s.file), "podman", s.name+".service")
+	}
+	out, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"show", s.name + ".service", "--property", "FragmentPath", "--value"}})
+	loaded := strings.TrimSpace(string(out))
+	a, aerr := os.ReadFile(loaded)
+	b, berr := os.ReadFile(mine)
+	if err = errors.Join(err, aerr, berr); err == nil && !bytes.Equal(a, b) {
+		err = errors.New("the files differ")
+	}
+	if err != nil {
+		return fmt.Errorf("the service manager loads %s.service from %q, which is not the unit that install rendered at %s: nothing was started: %w", s.name, loaded, mine, err)
+	}
 	if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"start", s.name + ".service"}}); err != nil {
 		return fmt.Errorf("systemctl start %s.service: %w", s.name, err)
 	}

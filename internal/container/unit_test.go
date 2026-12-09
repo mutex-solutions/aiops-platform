@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -532,11 +531,9 @@ func TestUnitStartRunsNoServiceOfAnotherHome(t *testing.T) {
 		}
 		w = newWorld(t)
 		w.systemd, w.podman, w.elsewhere = true, podman, true
-		expectfail.Run(t, "start asks the service manager to run any unit of the name: round 3 of group 3 fixes it", func(tb testing.TB) {
-			if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "is not the unit that install rendered") || w.ran("systemctl start") || w.ran("docker rm") {
-				tb.Errorf("start on the systemd target of a unit of another home, on Podman %t: %v, ran %q; want a refusal with nothing started or removed", podman, err, w.calls)
-			}
-		})
+		if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "is not the unit that install rendered") || w.ran("systemctl start") || w.ran("docker rm") {
+			t.Errorf("start on the systemd target of a unit of another home, on Podman %t: %v, ran %q; want a refusal with nothing started or removed", podman, err, w.calls)
+		}
 	}
 }
 
