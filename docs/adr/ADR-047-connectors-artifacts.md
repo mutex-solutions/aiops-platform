@@ -1646,6 +1646,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       Not chosen: the renderer inside the operations library, which install, `plugin
       start` and `plugin verify` would then share untested alone; and `text/template`
       with spliced values, against ADR-063 decision 25.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the second
+      review round of group 3, S2b report §4 (ar) 1). Compose ranks the variable
+      `COMPOSE_PROJECT_NAME` of its environment above the top-level `name` of the
+      fragment, and `COMPOSE_FILE` and `COMPOSE_PROFILES` above what the command line
+      and the file give. No variable `COMPOSE_*` of the environment of `aiopsctl` reaches
+      a program that the toolbox runs, so the project of a unit is its unit name
+      whatever the shell of the operator sets. Not chosen: `-p <unit name>` on each
+      command of Compose, which the reader of the fragment, `docker compose config`,
+      would have to take from the file it reads, and which leaves the other variables.
 
 #### The network
 
@@ -1914,6 +1923,16 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       not made by the fragment, is `the copy of <unit name>.service that root installed
       stays enabled in the service manager`. Not chosen: the words fixed in cases
       alone, with no note.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the second
+      review round of group 3, S2b report §4 (ar) 4). The kernel container is detached
+      from the network of the unit whether it runs or not: a stopped container keeps the
+      networks that it names, which the members of a network do not list, and does not
+      start again once one of them is gone. So the stop reads every container that names
+      the network, a stopped one too, detaches each kernel container of the home, found
+      by its bind of `<home>/run`, and only then removes the network; where another
+      container still names it, the network stays and the stop says so, naming that
+      container. Not chosen: the detach left to the operator, with no line that tells
+      them.
 
 38. **The parts of the toolbox that reach the container runtime.** The minor that
     `launch` gains at S2b adds two parts to `Tools`

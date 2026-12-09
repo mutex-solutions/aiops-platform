@@ -2996,6 +2996,21 @@ such runs can be made; none was made for this text.
         manifest and the report, `address` with `<unit name>:7443` and the copies
         `kernel/key.pem`, `kernel/cert.pem` and `pin/cert.pem`, the fixed names of
         ADR-044 decision 33, its note of 2026-11-28.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the second
+      review round of group 3, S2b report §4 (ar) 7 and 8).
+      - **The checks of the runner come first.** The checks of decision 81 and the
+        presence of the binary of decision 85 are made before the unit of the throwaway
+        home starts, through `Suite` with `SuiteRequest.Preflight` (decision 81, its note
+        of this date): one that fails gives the step `suites` `not-run`, or `not-built`
+        for a binary that this `aiopsctl` does not carry, and nothing starts.
+      - **A plugin that feeds no suite.** Where no definition that the plugin feeds has a
+        suite that step 5 runs, as a remote plugin whose `uses` are callback keys alone,
+        the binary still runs once in the runner container with no definition, the
+        handshake with checks 3 and 9 as step 4 runs it, and the step `suites` passes only
+        on that run, with a reason that says that no suite of a definition ran. Not
+        chosen: the step `not-applicable`, which ADR-020 decision 34 does not have, since
+        the step passes only where "the handshake passed with checks 3 and 9 evaluated as
+        on a server".
 
 55. **`plugin smoke <dir> --against <release>` of remote code attaches the plugin's
     image to the released image** (`07:1583`). The points that `07:1583` leaves open for
@@ -5898,6 +5913,20 @@ at ADR-063 decision 45. No status line of the S2b part changes (decision 69).
       and "Where the step cannot run" of decision 78, and decision 54, where the note of
       2026-11-29 has the step read `image.yaml` and be `not-run` where the runtime
       "neither holds that image nor pulls it".
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the second
+      review round of group 3, S2b report §4 (ar) 7). "Nothing starts" holds for the
+      unit of the throwaway home too. The checks live in the runner form of `Suite`,
+      which needs the network of the unit, so `launch` 0.5 also carries
+      `SuiteRequest.Preflight`: with `RunnerImage` set, `Suite` checks that this
+      `aiopsctl` carries the binary (decision 85), that the reference is one of a
+      registry by digest, that the runtime holds the image under it and that the binary
+      fits its platform, runs nothing, and answers an empty report or the error of the
+      first check that fails, `ErrNotCarried`, `ErrNoRuntime` for rootful Podman or
+      `ErrNoImage`. `plugin verify` asks it after the step `image` and before `Unit`
+      starts the unit. Not chosen: (b) `Suite` starting the unit itself through `Unit`
+      after its checks, which takes the start of the container under check out of the
+      library (decision 76); and (c) the library holding the reference to its form
+      alone, which leaves the held image and the binary to a unit already started.
 
 82. **The run directory is bound at `/run/aiops`, and the directory of the binary at a
     second fixed path outside `/aiops`** (Q28 (a)).
