@@ -290,11 +290,14 @@ func TestLoss(t *testing.T) {
 		// loses a session that was ACTIVE on the wire and not held, at load as on a
 		// reconnect: the eighth such loss within the window fails the proxy as flapping, and
 		// none is reported, or logged, as an instance that did not answer (ADR-041
-		// decisions 9, 18 and 37).
+		// decisions 9, 18 and 37). At load the budget runs from the first dial and a loss
+		// does not start it again, so the eight sessions there would race the short budget
+		// of 1.5 s under load; the case holds the count of losses, so its budget is the
+		// window of that count, which ends the case first where the losses are slow.
 		{"a peer that closes after Activate fails as flapping", func(t testing.TB) {
 			for _, reconnect := range []bool{false, true} {
 				w := newWorld(t)
-				w.timings.Held = 2 * time.Second
+				w.timings.Held, w.timings.Budget = 2*time.Second, w.timings.LossWindow
 				in := w.serve(&instance{play: func(n int, p *peer) error {
 					if reconnect && n == 1 {
 						p.activate(nil)
