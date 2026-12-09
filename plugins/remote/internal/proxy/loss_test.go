@@ -81,11 +81,13 @@ func TestLoss(t *testing.T) {
 			a, _ := w.echo.Contribution("a")
 			close(lose)
 			until(t, "a second Hello", func() bool { return in.hellos.Load() >= 2 })
+			// No session holds until the case releases the second Hello after the call, so a
+			// call that waited for one would end with the deadline of the call: the code alone
+			// says that it failed at once, with no bound of the clock that a loaded host passes.
 			call, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			start := time.Now()
-			if _, err := a.Echo(call, "hi"); remote.StatusOf(err).Code != codes.Unavailable || time.Since(start) > 500*time.Millisecond {
-				t.Errorf("a call while no session holds: %v after %v, want UNAVAILABLE at once", err, time.Since(start))
+			if _, err := a.Echo(call, "hi"); remote.StatusOf(err).Code != codes.Unavailable {
+				t.Errorf("a call while no session holds: %v, want UNAVAILABLE at once", err)
 			}
 			close(release)
 			second := next(t, in.opens)
