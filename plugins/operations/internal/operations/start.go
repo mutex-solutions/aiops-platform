@@ -181,6 +181,15 @@ func kernelNetwork(dir string) string {
 	return "aiops-kernel-" + hex.EncodeToString(sum[:])[:16]
 }
 
+// ours reports whether st names a running container of the unit name that binds the
+// directory of the instance of id in h: one that binds another directory is the instance
+// of another home on the engine, since the unit name is a function of the id alone, and
+// no unit of this home (ADR-047 decisions 33, 37 and 46).
+func ours(h Home, id string, st launch.UnitReport) bool {
+	c := st.Container
+	return c != nil && c.Running && slices.ContainsFunc(c.Binds, func(b launch.Bind) bool { return b.Source == h.path("remote/instances/"+id) })
+}
+
 // podman reports whether the runtime of the report is Podman, by the component that
 // its server names (ADR-061 decision 47, its note of 2026-12-07).
 func podman(r launch.UnitReport) bool { return strings.HasPrefix(r.Runtime.Engine, "Podman") }
@@ -254,7 +263,7 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
 		return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
 	}
-	running := st.Container != nil && st.Container.Running
+	running := ours(h, r.ID, st)
 	var in locked
 	var made bool
 	var notes []string
@@ -412,7 +421,7 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change
 		return false
 	}
 	ch.Unit.Outcome = def.UnitNotRunning
-	if st.Container != nil && st.Container.Running {
+	if ours(h, id, st) {
 		ch.Unit.Outcome = def.UnitStopped
 	}
 	if ch.Unit.Target == "systemd" {
@@ -507,7 +516,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 // it made a new pair (ADR-061 decision 70, step 3; decision 73).
 func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, st launch.UnitReport) def.UnitDone {
 	u := def.UnitDone{ID: id, Target: cmp.Or(st.Target, "compose")}
-	if st.Container == nil || !st.Container.Running {
+	if !ours(h, id, st) {
 		u.Outcome = def.UnitNotRunning
 		return u
 	}

@@ -510,8 +510,8 @@ func TestUnitStopRemovesThePulledImageOnAHeldName(t *testing.T) {
 	}
 	r := Runtime{Exec: w.exec, UID: func(int) (int, error) { return w.uid, nil }, Addrs: func() ([]netip.Addr, error) { return nil, nil }}
 	_, err := r.Unit(t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: "stop", RemoveImage: true})
-	if err == nil || !w.ran("docker image rm "+caseRef) || w.held || w.ran("docker rm") || !w.box(caseUnit).running {
-		t.Errorf("stop with RemoveImage on the instance of another home: %v, calls %q; want the refusal, the image removed and that instance left", err, w.calls)
+	if err != nil || !w.ran("docker image rm "+caseRef) || w.held || w.ran("docker rm") || !w.box(caseUnit).running {
+		t.Errorf("stop with RemoveImage on the instance of another home: %v, calls %q; want no error, the image removed and that instance left", err, w.calls)
 	}
 }
 

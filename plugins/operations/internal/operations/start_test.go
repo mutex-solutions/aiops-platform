@@ -619,33 +619,31 @@ func TestTheInstanceOfAnotherHomeIsNoUnitOfThisHome(t *testing.T) {
 		}
 		b.running, b.foreign = true, true
 		b.refusal = &launch.UnitRefusal{Point: launch.PointNotUnit, Object: unit.Name("acme/echo-remote"), Found: []string{"another bind"}}
-		expectfail.Run(t, "a container of the unit name that binds another home is read as the unit of this home: round 3 of group 3 fixes it", func(tb testing.TB) {
-			var u def.UnitDone
-			var err error
-			switch method {
-			case "Disable":
-				b.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
-				var ch def.Change
-				ch, err = l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
-				u = ch.Unit
-			case "Remove":
-				var ch def.Change
-				ch, err = l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
-				u = ch.Unit
-				if _, serr := os.Stat(filepath.Join(home, "remote", "units", "acme", "echo-remote")); serr == nil {
-					tb.Errorf("Remove kept the files of the unit beside the instance of another home")
-				}
-			case "RenewKernel":
-				var r def.Renewed
-				r, err = l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
-				if len(r.Units) == 1 {
-					u = r.Units[0]
-				}
+		var u def.UnitDone
+		var err error
+		switch method {
+		case "Disable":
+			b.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
+			var ch def.Change
+			ch, err = l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+			u = ch.Unit
+		case "Remove":
+			var ch def.Change
+			ch, err = l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
+			u = ch.Unit
+			if _, serr := os.Stat(filepath.Join(home, "remote", "units", "acme", "echo-remote")); serr == nil {
+				t.Errorf("Remove kept the files of the unit beside the instance of another home")
 			}
-			if err != nil || u.Outcome != def.UnitNotRunning || u.Command != "" || !b.running {
-				tb.Errorf("%s beside the instance of another home: %+v, %v; want not-running, no command and that instance left", method, u, err)
+		case "RenewKernel":
+			var r def.Renewed
+			r, err = l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+			if len(r.Units) == 1 {
+				u = r.Units[0]
 			}
-		})
+		}
+		if err != nil || u.Outcome != def.UnitNotRunning || u.Command != "" || !b.running {
+			t.Errorf("%s beside the instance of another home: %+v, %v; want not-running, no command and that instance left", method, u, err)
+		}
 	}
 }
 

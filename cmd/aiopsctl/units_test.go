@@ -26,7 +26,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -981,15 +980,13 @@ func anotherHome(w *unitWorld) {
 	docker(w.t, "rm", "-f", w.unit)
 	docker(w.t, "run", "-d", "--name", w.unit, "--label", caseLabel+"="+w.kernel, "--network", w.unit, "--mount", "type=bind,src="+other+",dst=/aiops/identity,readonly", w.probe, "listen", "7443")
 	// plugin disable prints no line of a unit that was not running; renew-kernel says so.
-	expectfail.Run(w.t, "a container of the unit name that binds another home is read as the unit of this home: round 3 of group 3 fixes it", func(tb testing.TB) {
-		for _, c := range [][2]string{{"plugin disable " + w.row + " --profile u", ""}, {"plugin renew-kernel", "not running " + w.id + ":"}} {
-			args, want := c[0], c[1]
-			r := w.with(tb).try(w.env["PWD"], strings.Fields(args)...)
-			if r.code != 0 || !strings.Contains(r.errOut, want) || strings.Contains(r.errOut, "docker stop") || strings.Contains(r.errOut, "docker restart") || !w.running() {
-				tb.Errorf("aiopsctl %s beside the instance of another home: exit %d, stderr %q; want exit 0, %q, no command and that instance left running", args, r.code, r.errOut, want)
-			}
+	for _, c := range [][2]string{{"plugin disable " + w.row + " --profile u", ""}, {"plugin renew-kernel", "not running " + w.id + ":"}} {
+		args, want := c[0], c[1]
+		r := w.try(w.env["PWD"], strings.Fields(args)...)
+		if r.code != 0 || !strings.Contains(r.errOut, want) || strings.Contains(r.errOut, "docker stop") || strings.Contains(r.errOut, "docker restart") || !w.running() {
+			w.t.Errorf("aiopsctl %s beside the instance of another home: exit %d, stderr %q; want exit 0, %q, no command and that instance left running", args, r.code, r.errOut, want)
 		}
-	})
+	}
 	docker(w.t, "rm", "-f", w.unit)
 	_, _ = runtimeCmd(w.t, "docker", "network", "disconnect", w.unit, w.kernel)
 	docker(w.t, "network", "rm", w.unit)

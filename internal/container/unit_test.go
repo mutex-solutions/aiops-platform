@@ -444,9 +444,10 @@ func TestUnitStartRefusals(t *testing.T) {
 // this site's instance, and start starts and stops nothing, on both targets: one that
 // Compose made from the fragment of another home, whose project has the same name, since
 // the unit name is a function of the id alone; and on the systemd target one that
-// differs from the rendering. stop on the systemd target asks the service manager for
-// nothing while the container of the name binds another home (ADR-047 decisions 33 and
-// 37; ADR-061 decision 45, row 4).
+// differs from the rendering. stop, on either target, stops, removes and asks the service
+// manager for nothing while the container of the name binds another home, which is no
+// error, since no unit of this home runs (ADR-047 decisions 33 and 37; ADR-061 decision
+// 45, row 4).
 func TestUnitStartLeavesWhatItDidNotMake(t *testing.T) {
 	other := &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", project: caseUnit, running: true, pid: 3,
 		mounts: []mount{{"bind", "/another-site/remote/instances/acme/echo-remote", "/aiops/identity", false}}, networks: []string{caseUnit}}
@@ -463,11 +464,9 @@ func TestUnitStartLeavesWhatItDidNotMake(t *testing.T) {
 			t.Errorf("start on the systemd target %t over the instance of another home: %v, ran %q; want it refused with nothing started or stopped", systemd, err, w.calls)
 		}
 		w.calls = nil
-		expectfail.Run(t, "stop refuses where a container of the unit name binds another home: round 3 of group 3 fixes it", func(tb testing.TB) {
-			if _, err := w.unit("stop"); err != nil || w.ran("systemctl stop") || w.ran("docker rm") || w.ran("docker network") || !b.running {
-				tb.Errorf("stop on the systemd target %t of the instance of another home: %v, ran %q; want nothing of this home stopped, which is no error, and nothing run", systemd, err, w.calls)
-			}
-		})
+		if _, err := w.unit("stop"); err != nil || w.ran("systemctl stop") || w.ran("docker rm") || w.ran("docker network rm") || w.ran("docker network disconnect") || !b.running {
+			t.Errorf("stop on the systemd target %t of the instance of another home: %v, ran %q; want nothing of this home stopped, which is no error, and nothing run", systemd, err, w.calls)
+		}
 	}
 	w := newWorld(t)
 	w.systemd = true

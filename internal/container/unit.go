@@ -409,11 +409,13 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 // stop stops and removes the container of the unit name that binds the directory of the
 // instance of this home, detaches each kernel container of the home, a stopped one too,
 // and removes the network, which another container that names it keeps: on the systemd
-// target the service manager stops the unit first (ADR-047 decision 37).
+// target the service manager stops the unit first (ADR-047 decision 37). A container of
+// the name that binds no directory of the instance of this home is the instance of
+// another home, which it leaves with its network: no unit of this home runs, which is no
+// error (decision 33).
 func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
-	if f.c != nil && !r.binds(*f.c, s) {
-		err := fmt.Errorf("a container named %s does not bind %s and is not the unit of %s of %s: nothing was stopped", s.name, s.source, q.ID, q.Home)
-		return f.report, errors.Join(err, r.removeImage(ctx, q, s, f.podman))
+	if f.c != nil && !slices.ContainsFunc(f.report.Container.Binds, func(b launch.Bind) bool { return b.Source == s.source }) {
+		return f.report, r.removeImage(ctx, q, s, f.podman)
 	}
 	if f.report.Target == "systemd" {
 		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {

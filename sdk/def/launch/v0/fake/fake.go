@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -306,7 +307,8 @@ func (notCarried) Release(context.Context, string) (launch.Release, error) {
 // that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47). Unit, Image
 // and Boot answer from the fields, which a test sets before the first call, and record
 // each call in order; every other part answers ErrNotCarried. Unit keeps the container of
-// each plugin id: start runs it and attaches Kernel to its network, and stop removes it.
+// each plugin id, which binds the directory of its instance in the home of the request:
+// start runs it and attaches Kernel to its network, and stop removes it.
 type Tools struct {
 	launch.NoTools
 	// NoRuntime makes each part answer an error that matches launch.ErrNoRuntime.
@@ -387,7 +389,8 @@ func (t *Tools) Unit(_ context.Context, q launch.UnitRequest) (launch.UnitReport
 		r.Kernels = []string{t.Kernel}
 	}
 	if t.running[q.ID] {
-		r.Container = &launch.UnitContainer{Name: q.ID, Running: true, Image: t.Images[q.ID], HostUID: -1}
+		r.Container = &launch.UnitContainer{Name: q.ID, Running: true, Image: t.Images[q.ID], HostUID: -1,
+			Binds: []launch.Bind{{Source: filepath.Join(q.Home, "remote", "instances", filepath.FromSlash(q.ID)), Target: "/aiops/identity", ReadOnly: true}}}
 	}
 	return r, nil
 }
