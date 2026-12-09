@@ -13,7 +13,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -268,14 +267,12 @@ func TestCheckDeniesInprocWithRemoteAtStep1(t *testing.T) {
 	sum := packSummary()
 	sum.Runtimes = []string{"inproc", "remote"}
 	b, dir := &packBox{sum: sum}, pluginDir(t, pack) // its Suite answers ErrNotCarried, which a run of step 4 returns
-	expectfail.Run(t, "step 1 has no clause for the pair inproc and remote, which check 1 denies at step 7 alone: round 2 of group 3 fixes it", func(t testing.TB) {
-		r, err := Library{Box: checkBox{b}}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir})
-		if err != nil || len(r.Steps) != 8 || r.Steps[0].Outcome != def.StepFail || len(r.Steps[0].Diagnostics) == 0 ||
-			!strings.Contains(r.Steps[0].Diagnostics[len(r.Steps[0].Diagnostics)-1].Text, "inproc and remote together") ||
-			slices.ContainsFunc(r.Steps[1:], func(s def.Step) bool { return s.Outcome != def.StepSkipped }) || r.Attestation != nil {
-			t.Errorf("Check of a manifest of inproc and remote = %q %+v, %v; want step 1 failed with the words of decision 45 and the others skipped", steps(r), r.Steps, err)
-		}
-	})
+	r, err := Library{Box: checkBox{b}}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir})
+	if err != nil || len(r.Steps) != 8 || r.Steps[0].Outcome != def.StepFail || len(r.Steps[0].Diagnostics) == 0 ||
+		!strings.Contains(r.Steps[0].Diagnostics[len(r.Steps[0].Diagnostics)-1].Text, "inproc and remote together") ||
+		slices.ContainsFunc(r.Steps[1:], func(s def.Step) bool { return s.Outcome != def.StepSkipped }) || r.Attestation != nil {
+		t.Errorf("Check of a manifest of inproc and remote = %q %+v, %v; want step 1 failed with the words of decision 45 and the others skipped", steps(r), r.Steps, err)
+	}
 }
 
 // The attestation that plugin pack records for in-process code names the generated

@@ -248,9 +248,11 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 }
 
 // manifest is step 1: boot's strict reader with the lints of step 1, through the
-// toolbox (ADR-060 decision 23), and for remote code a warning on each network entry,
-// which install refuses until the allow-list side of the network policy is built
-// (ADR-063 decision 56; G3-D31).
+// toolbox (ADR-060 decision 23); the denial of runtimes that list inproc and remote
+// together, in the words of check 1, before any suite runs, so that nothing packs or
+// installs such a manifest (ADR-048 decision 45); and for remote code a warning on each
+// network entry, which install refuses until the allow-list side of the network policy
+// is built (ADR-063 decision 56; G3-D31).
 func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	sum, ds, err := c.l.Box.ReadManifest(c.ctx, launch.ManifestRequest{Dir: c.r.Dir, Against: c.r.Against})
 	if err != nil {
@@ -259,6 +261,9 @@ func (c *checkRun) manifest() (string, []launch.Diagnostic, error) {
 	c.sum, c.code = sum, len(sum.Runtimes) > 0
 	if hasError(ds) && hasError(c.gen) { // the manifest lacks what --write failed to write: say why
 		ds = append(ds, c.gen...)
+	}
+	if c.remote() && slices.Contains(sum.Runtimes, "inproc") {
+		ds = append(ds, launch.Diagnostic{Check: "1", File: "plugin.yaml", Text: "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)"})
 	}
 	var pm pluginYAML
 	if b, err := os.ReadFile(filepath.Join(c.r.Dir, "plugin.yaml")); c.remote() && err == nil && yaml.Unmarshal(b, &pm) == nil && len(pm.Capabilities.Network) > 0 {
