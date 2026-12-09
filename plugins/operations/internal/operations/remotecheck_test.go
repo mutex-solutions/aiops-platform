@@ -11,7 +11,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -158,18 +157,16 @@ func TestCheckOfRemoteCode(t *testing.T) {
 			against := pluginDir(t, map[string]string{"dist.yaml": "the release"})
 			b := checkRemoteBox{remoteBox: newRemoteBox(), verdict: c.verdict}
 			b.imageErr = c.imageErr
-			expectfail.Set{"no Containerfile with no container runtime": "plugin check reads no Containerfile before Image: round 3 of group 3 fixes it"}.Run(t, c.name, func(tb testing.TB) {
-				r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
-				if err != nil || !slices.Equal(steps(r), c.want) || !slices.Equal(r.NotRun, c.notRun) {
-					tb.Fatalf("Check = %q, NotRun %v, %v; want %q, NotRun %v\n%+v", steps(r), r.NotRun, err, c.want, c.notRun, r.Steps)
+			r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
+			if err != nil || !slices.Equal(steps(r), c.want) || !slices.Equal(r.NotRun, c.notRun) {
+				t.Fatalf("Check = %q, NotRun %v, %v; want %q, NotRun %v\n%+v", steps(r), r.NotRun, err, c.want, c.notRun, r.Steps)
+			}
+			if c.check != nil {
+				for i := range b.suites {
+					b.suites[i].Against = strings.Replace(b.suites[i].Against, against, "/rel", 1)
 				}
-				if c.check != nil {
-					for i := range b.suites {
-						b.suites[i].Against = strings.Replace(b.suites[i].Against, against, "/rel", 1)
-					}
-					c.check(tb, b, r)
-				}
-			})
+				c.check(t, b, r)
+			}
 		})
 	}
 }

@@ -89,8 +89,8 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (def.Written, erro
 			return def.Written{}, refused("plugin.yaml: %s", d.Text)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(r.Dir, "Containerfile")); err != nil && slices.Contains(sum.Runtimes, "remote") {
-		return def.Written{}, refused("remote code is packed from its build file, Containerfile, at the root of the plugin directory (ADR-047 decision 24): %v", err)
+	if err := buildFile(r.Dir); err != nil && slices.Contains(sum.Runtimes, "remote") {
+		return def.Written{}, err
 	}
 	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: r.Dir}, sum: sum, code: len(sum.Runtimes) > 0}
 	ran, ds, err := c.attested()
@@ -150,11 +150,24 @@ type built struct {
 	m    ocispec.Manifest
 }
 
+// buildFile refuses a plugin directory of remote code with no build file, Containerfile,
+// at its root, on every host (ADR-047 decision 24).
+func buildFile(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, "Containerfile")); err != nil {
+		return refused("remote code is packed from its build file, Containerfile, at the root of the plugin directory (ADR-047 decision 24): %v", err)
+	}
+	return nil
+}
+
 // image builds the plugin image of the plugin directory dir through the toolbox's Image,
 // on the container runtime at hand, into a layout of its own outside dir, and reads its
-// one image manifest (ADR-047 decision 24). A host with no runtime refuses, and the error
-// matches launch.ErrNoRuntime and names what lacks.
+// one image manifest (ADR-047 decision 24). A directory with no build file refuses first,
+// so that step 7 of plugin check fails it as plugin pack does; a host with no runtime
+// refuses, and the error matches launch.ErrNoRuntime and names what lacks.
 func (l Library) image(ctx context.Context, dir string) (*built, error) {
+	if err := buildFile(dir); err != nil {
+		return nil, err
+	}
 	tmp, err := os.MkdirTemp("", "aiops-image-")
 	if err != nil {
 		return nil, err
