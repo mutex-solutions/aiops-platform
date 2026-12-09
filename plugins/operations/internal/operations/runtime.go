@@ -51,9 +51,10 @@ func (l Library) throwaway(ctx context.Context, dir string, a trusted, repo stri
 	return h, err
 }
 
-// noUnit says what the runtime holds of the unit name of a throwaway home, which a run
-// leaves untouched, "" for nothing (G3-D38).
-func noUnit(st launch.UnitReport, id string) string {
+// noUnit says what the runtime holds of the unit name of a throwaway home, which the run
+// of the command, plugin verify or plugin smoke, leaves untouched, "" for nothing (G3-D38;
+// ADR-061 decision 54, its note of 2026-12-07, and decision 55, its note of 2026-12-10).
+func noUnit(st launch.UnitReport, id, command string) string {
 	var held []string
 	if c := st.Container; c != nil {
 		held = append(held, "the container "+c.Name)
@@ -67,8 +68,9 @@ func noUnit(st launch.UnitReport, id string) string {
 	if len(held) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the container runtime holds %s of the unit name of %s, which plugin verify leaves untouched: nothing was started (ADR-061 decision 54, its note of 2026-12-07)",
-		strings.Join(held, " and "), id)
+	note := map[string]string{"plugin verify": "decision 54, its note of 2026-12-07", "plugin smoke": "decision 55, its note of 2026-12-10"}[command]
+	return fmt.Sprintf("the container runtime holds %s of the unit name of %s, which %s leaves untouched: nothing was started (ADR-061 %s)",
+		strings.Join(held, " and "), id, command, note)
 }
 
 // verifyRemote runs the steps image and suites of plugin verify of the remote artifact a
@@ -128,7 +130,7 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 	case err != nil:
 		return err
 	}
-	if why := noUnit(st, a.ID); why != "" {
+	if why := noUnit(st, a.ID, "plugin verify"); why != "" {
 		both(why)
 		return nil
 	}
@@ -307,7 +309,8 @@ func releasedImage(ctx context.Context, c def.Caller, against string) (string, e
 // smokeRemote is plugin smoke of remote code (ADR-061 decisions 55, 71, 74 and 75): on a
 // throwaway home, pack with a signature of a throwaway key, the push to r.Repository and
 // the line that says what stays there, install by the spec that the push answered into
-// the test-only profile and enable of the row, Start with no kernel container, Boot of
+// the test-only profile, the state of the unit of the throwaway home, which refuses a
+// unit name that the host holds as plugin verify does (G3-D38), and enable of the row, Start with no kernel container, Boot of
 // the released image, Start again, which attaches it, Boot start again, which restarts it
 // on its networks, and the row states until the row of the plugin is ACTIVE within the
 // bound of step 6. It removes the unit, the kernel container, the images that the runtime
@@ -370,6 +373,16 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 	}
 	if _, err := l.Install(ctx, def.InstallRequest{Caller: c, Home: home, Profile: "smoke", Spec: pushed.Spec}); err != nil {
 		return launch.Built{}, err
+	}
+	// The unit name is a function of the id alone, and where the host holds it, the start
+	// of this home would run a site's unit through the service manager or meet a site's
+	// container or network: smoke reads it first and starts nothing (G3-D38).
+	held, err := l.Box.Unit(ctx, launch.UnitRequest{Home: home, ID: sum.ID, Action: "state"})
+	if err != nil {
+		return launch.Built{}, err
+	}
+	if why := noUnit(held, sum.ID, "plugin smoke"); why != "" {
+		return launch.Built{}, refused("%s", why)
 	}
 	if _, err := l.Enable(ctx, def.RowRequest{Caller: c, Home: home, Profile: "smoke", Row: row}); err != nil {
 		return launch.Built{}, err

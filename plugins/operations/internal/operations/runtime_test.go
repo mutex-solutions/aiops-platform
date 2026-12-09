@@ -18,7 +18,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -341,8 +340,8 @@ func smokeRelease(t *testing.T, reg *ocitest.Registry) (repo, image, against str
 // Smoke of remote code: a usage error with no repository or one with a tag or a digest,
 // with nothing pushed and no part of the toolbox called; then pack and a throwaway
 // signature, the push and its line, install of the spec that the push answered into the
-// test-only profile of a throwaway home with the providers of what the plugin needs, and
-// enable; start with no kernel container, Boot start of the released image, start again,
+// test-only profile of a throwaway home with the providers of what the plugin needs, the
+// state of its unit, which refuses a unit name that the host holds, and enable; start with no kernel container, Boot start of the released image, start again,
 // which attaches it, Boot start again, which restarts it on its networks, the rows until
 // the row of the plugin is ACTIVE, and what it made removed. --modcache and --builder are
 // not read.
@@ -375,7 +374,7 @@ func TestSmokeOfRemoteCode(t *testing.T) {
 		if err != nil || m == nil || len(built.Rows) != 2 {
 			t.Fatalf("Smoke = %+v, %v, progress %q; want the rows and the line of the repository", built, err, progress)
 		}
-		want := []string{"Image", "Unit pull", "Unit state", "Unit start", "Unit state", "Boot start", "Unit state", "Unit start", "Unit state", "Boot start", "Boot state", "Boot stop", "Unit stop"}
+		want := []string{"Image", "Unit state", "Unit pull", "Unit state", "Unit start", "Unit state", "Boot start", "Unit state", "Unit start", "Unit state", "Boot start", "Boot state", "Boot stop", "Unit stop"}
 		if !slices.Equal(b.log, want) || !slices.Equal(b.stops, []bool{true}) {
 			t.Errorf("the calls %q, stops %v; want %q and the image removed", b.log, b.stops, want)
 		}
@@ -399,13 +398,11 @@ func TestSmokeOfRemoteCode(t *testing.T) {
 		repo, _, against := smokeRelease(t, reg)
 		b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 		b.target = "systemd"
-		expectfail.Run(t, "plugin smoke starts the unit of a name that the service manager loads: round 3 of group 3 fixes it", func(tb testing.TB) {
-			_, _, err := smokeOf(t, l, pluginDir(t, remotePlugin), repo, against)
-			if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "a unit of the service manager") || !strings.Contains(err.Error(), "plugin smoke leaves untouched") ||
-				!slices.Equal(b.log, []string{"Image", "Unit state"}) {
-				tb.Errorf("smoke where the service manager loads the unit name: %v, calls %q; want a refusal that names it after the state read, and nothing pulled, started or booted", err, b.log)
-			}
-		})
+		_, _, err := smokeOf(t, l, pluginDir(t, remotePlugin), repo, against)
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "a unit of the service manager") || !strings.Contains(err.Error(), "plugin smoke leaves untouched") ||
+			!slices.Equal(b.log, []string{"Image", "Unit state"}) {
+			t.Errorf("smoke where the service manager loads the unit name: %v, calls %q; want a refusal that names it after the state read, and nothing pulled, started or booted", err, b.log)
+		}
 	})
 	t.Run("smoke: a refused push, a refused pull and the bound", func(t *testing.T) {
 		b := newRunBox()
