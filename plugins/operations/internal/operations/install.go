@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -423,8 +424,13 @@ func members(b []byte, to map[string]any) error {
 		}
 		seen[name] = true
 	}
-	if _, err := dec.Token(); err != nil || dec.More() {
-		return fmt.Errorf("more than one value: %v", err)
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return err
+	}
+	// Nothing but white space follows the object: at the top level a stray } or ] is no
+	// error to More, and a second value is no error to Token.
+	if t, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("more than one value: %v %v", t, err)
 	}
 	return nil
 }

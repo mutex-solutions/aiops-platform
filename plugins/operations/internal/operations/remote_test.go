@@ -22,7 +22,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -410,18 +409,10 @@ func TestInstallHoldsTheImageLayerToItsForm(t *testing.T) {
 			l := Library{Box: newRemoteBox(), LockWait: time.Second}
 			home := filepath.Join(t.TempDir(), "home")
 			out := handRemote(t, l, home, c.runtimes, c.layers...)
-			layerFails.Run(t, c.name, func(t testing.TB) {
-				_, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: out})
-				if _, serr := os.Stat(filepath.Join(home, "bundles", "acme")); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), c.want) || !os.IsNotExist(serr) {
-					t.Errorf("%s: %v; want a refusal naming %s, and nothing written", c.name, err, c.want)
-				}
-			})
+			_, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: out})
+			if _, serr := os.Stat(filepath.Join(home, "bundles", "acme")); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), c.want) || !os.IsNotExist(serr) {
+				t.Errorf("%s: %v; want a refusal naming %s, and nothing written", c.name, err, c.want)
+			}
 		})
 	}
-}
-
-// layerFails marks the layers that install admits until its fix (ADR-063 decision 29).
-var layerFails = expectfail.Set{
-	"a closing brace after the object":   "install reads the layer up to the end of its object and admits a closing delimiter after it: round 2 of group 3 fixes it",
-	"a closing bracket after the object": "install reads the layer up to the end of its object and admits a closing delimiter after it: round 2 of group 3 fixes it",
 }
