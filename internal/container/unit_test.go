@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -495,6 +496,28 @@ func TestUnitStop(t *testing.T) {
 	if _, err := w.unit("stop"); err == nil || !strings.Contains(err.Error(), "docker rm -f "+caseUnit) {
 		t.Errorf("a stop that the runtime refuses: %v", err)
 	}
+}
+
+// The project of the fragment is the unit name that its top-level name gives, whatever
+// the environment of aiopsctl holds: Compose ranks COMPOSE_PROJECT_NAME above that name,
+// so no variable of Compose reaches a program that Unit runs (G3-D19; ADR-047 decision
+// 31). The case runs a docker of its own on PATH that answers docker compose config as
+// Compose does, with the project that the variable names where it is set.
+func TestUnitReadsTheFragmentWithNoVariableOfCompose(t *testing.T) {
+	w := newWorld(t)
+	expectfail.Run(t, "every program of Unit runs with the environment of aiopsctl, COMPOSE_PROJECT_NAME among it: round 2 of group 3 fixes it", func(t testing.TB) {
+		bin := t.TempDir()
+		script := "#!/bin/sh\n" + `printf '{"name":"%s","services":{"instance":{"container_name":"` + caseUnit + `","image":"` + caseRef +
+			`","user":"65532:65532","volumes":[{"type":"bind","source":"` + w.instance() + `","target":"/aiops/identity","read_only":true}]}}}' "${COMPOSE_PROJECT_NAME:-` + caseUnit + `}"` + "\n"
+		if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		t.Setenv("COMPOSE_PROJECT_NAME", "dev")
+		if s, err := (Runtime{}).spec(t.Context(), w.home, caseID); err != nil || s.name != caseUnit {
+			t.Errorf("the fragment under COMPOSE_PROJECT_NAME=dev: name %q, %v; want the unit name %s", s.name, err, caseUnit)
+		}
+	})
 }
 
 // With no engine Unit answers ErrNoRuntime naming docker, and with no Compose naming
