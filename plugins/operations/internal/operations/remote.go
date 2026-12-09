@@ -129,7 +129,9 @@ func closed(h Home, id string, uid int) ([]string, error) {
 // of the one function, with remote/kernel/ on first need, the directory of the instance
 // and the pin; and the endpoint table with its line. It refuses a site user of the uid
 // 65532 and a unit name that another installed id of the site holds, and checks and
-// closes the directories above the instance, saying so in the notes.
+// closes the directories above the instance, saying so in the notes. A directory
+// whose name is no plugin id, as the .<name>.new and .<name>.restore that a cut-off write
+// leaves, holds no unit name.
 func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []string, error) {
 	if err := imageRepo(repo); err != nil {
 		return nil, nil, err
@@ -140,10 +142,8 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 	if err != nil {
 		return nil, nil, refused("the unit of %s: %v", a.ID, err)
 	}
-	dirs, _ := filepath.Glob(h.path("remote/units/*/*"))
-	for _, d := range dirs {
-		other := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d)
-		if _, err := os.Stat(filepath.Join(d, name+".service")); other != a.ID && (unit.Name(other) == name || err == nil) {
+	for _, other := range remoteIDs(h) {
+		if _, err := os.Stat(h.path("remote/units/" + other + "/" + name + ".service")); other != a.ID && (unit.Name(other) == name || err == nil) {
 			return nil, nil, refused("the unit name %s of %s is held by %s, a remote plugin of this site, and two ids never share a unit (ADR-047 decision 46)", name, a.ID, other)
 		}
 	}
@@ -289,7 +289,8 @@ func remoteOf(h Home) (def.Remote, error) {
 	for _, pattern := range []string{"remote/units/*/*", "remote/instances/*/*", "remote/pins/*/*"} {
 		dirs, _ := filepath.Glob(h.path(pattern))
 		for _, d := range dirs {
-			ids[filepath.Base(filepath.Dir(d))+"/"+filepath.Base(d)] = true
+			id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d)
+			ids[id] = okID(id) // not what a cut-off write left
 		}
 	}
 	for name := range lines {
