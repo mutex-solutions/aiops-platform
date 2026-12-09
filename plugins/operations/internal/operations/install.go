@@ -115,7 +115,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	var res error
 	var a trusted
 	var copied string
-	var remote, reused bool // remote code, and its files of another profile at the same digest
+	var remote bool // remote code
 	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
 		Plan: func() ([]Change, error) {
 			if a, err = verified(ctx, h, src, d); err == nil {
@@ -202,8 +202,17 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			}
 			// Install into a second profile of an id that the site holds at the same digest
 			// reuses its unit files, its instance and its line, and writes no pin again, so
-			// a revoked certificate is never pinned again (ADR-047 decision 35).
-			if reused = len(held) > 0 && keptAt == d.Digest.String(); remote && !reused {
+			// a revoked certificate is never pinned again (ADR-047 decision 35); it still
+			// checks and closes the directories above the instance (decision 43).
+			reused := len(held) > 0 && keptAt == d.Digest.String() // its files of another profile at the same digest
+			if remote && reused {
+				uid, _ := l.system().ids()
+				notes, err := closed(h, a.ID, uid)
+				if err != nil {
+					return nil, err
+				}
+				ch.Notes = append(ch.Notes, notes...)
+			} else if remote {
 				repo, err := remoteRepo(r.Caller, r.Spec)
 				if err != nil {
 					return nil, err
@@ -222,9 +231,10 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			return append(changes, Change{Path: "profiles/" + r.Profile + "/profile.yaml", Data: list}), err
 		},
 		// The label goes on the directory of the instance and its files once they are in
-		// place, and a refusal restores the snapshot (ADR-047 decision 56).
+		// place, a reused instance among them, and a refusal restores the snapshot
+		// (ADR-047 decision 56).
 		Applied: func(d *Done) error {
-			if !remote || reused {
+			if !remote {
 				return nil
 			}
 			notes, err := l.system().label(h.path("remote/instances/" + a.ID))

@@ -25,7 +25,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -475,34 +474,32 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		if _, err := p.install(t, home, "dev", spec); err != nil {
 			t.Fatal(err)
 		}
-		expectfail.Run(t, "install into a second profile at the same digest neither closes the directories nor labels: round 3 of group 3 fixes it", func(tb testing.TB) {
-			dirs := []string{".", "remote", "remote/instances", "remote/instances/acme"}
-			for _, d := range dirs {
-				if err := os.Chmod(filepath.Join(home, d), 0o755); err != nil {
-					tb.Fatal(err)
-				}
+		dirs := []string{".", "remote", "remote/instances", "remote/instances/acme"}
+		for _, d := range dirs {
+			if err := os.Chmod(filepath.Join(home, d), 0o755); err != nil {
+				t.Fatal(err)
 			}
-			labels := map[string]string{}
-			p.l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
-				getLabel: func(path string) (string, error) {
-					return cmp.Or(labels[path], "unconfined_u:object_r:user_home_t:s0"), nil
-				},
-				setLabel: func(path, label string) error { labels[path] = label; return nil }}
-			ch, err := p.install(t, home, "ops", spec)
-			if err != nil {
-				tb.Fatal(err)
+		}
+		labels := map[string]string{}
+		p.l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+			getLabel: func(path string) (string, error) {
+				return cmp.Or(labels[path], "unconfined_u:object_r:user_home_t:s0"), nil
+			},
+			setLabel: func(path, label string) error { labels[path] = label; return nil }}
+		ch, err := p.install(t, home, "ops", spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range dirs {
+			path := filepath.Join(home, d)
+			if st, _ := os.Stat(path); st.Mode().Perm() != 0o700 || !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, "set "+path+" to mode 0700") }) {
+				t.Errorf("%s is %v with the notes %q; want it set to 0700 and said so", path, st.Mode().Perm(), ch.Notes)
 			}
-			for _, d := range dirs {
-				path := filepath.Join(home, d)
-				if st, _ := os.Stat(path); st.Mode().Perm() != 0o700 || !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, "set "+path+" to mode 0700") }) {
-					tb.Errorf("%s is %v with the notes %q; want it set to 0700 and said so", path, st.Mode().Perm(), ch.Notes)
-				}
-			}
-			dir := filepath.Join(home, "remote", "instances", "acme", "echo-remote")
-			if labels[dir] != "unconfined_u:object_r:container_file_t:s0" || !slices.Contains(ch.Notes, dir+": labelled container_file_t") {
-				tb.Errorf("the label of %s is %q with the notes %q; want container_file_t written and said so", dir, labels[dir], ch.Notes)
-			}
-		})
+		}
+		dir := filepath.Join(home, "remote", "instances", "acme", "echo-remote")
+		if labels[dir] != "unconfined_u:object_r:container_file_t:s0" || !slices.Contains(ch.Notes, dir+": labelled container_file_t") {
+			t.Errorf("the label of %s is %q with the notes %q; want container_file_t written and said so", dir, labels[dir], ch.Notes)
+		}
 	})
 	t.Run("two remote plugins share the kernel pair", func(t *testing.T) {
 		p, home, _ := setup(t, "remote")
