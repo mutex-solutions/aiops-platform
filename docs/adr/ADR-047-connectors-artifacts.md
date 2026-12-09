@@ -1279,6 +1279,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
         not take the same commands, in the words of the second bullet. Not chosen:
         `podman build` and `podman save` as a second build program; and a refusal of
         `plugin pack` and `plugin smoke` on Podman by name.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 7). The refusal of a plugin directory of
+      remote code with no build file, `Containerfile`, at its root is made by one function
+      that `plugin pack` and the image of step 7 of `plugin check` both call before
+      `Image`, so step 7 fails such a directory with the words of `plugin pack` on every
+      host, one with no container runtime among them, where `not run` would have passed it
+      (ADR-061 decision 53). Not chosen: the check left to `plugin pack` alone, under
+      which `plugin check` exits 0 for a directory that can never be packed, as one whose
+      build file is named `Dockerfile`.
 
 25. **What each command does with the image.** This adds to decision 2.
     - `plugin push` copies the image manifest and every blob it names to the repository
@@ -1933,6 +1942,20 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       container still names it, the network stays and the stop says so, naming that
       container. Not chosen: the detach left to the operator, with no line that tells
       them.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 2). The unit name is a function of the
+      id alone (decision 46), so on an engine that two homes share a container of the unit
+      name may be the instance of the other home. A container of the name that binds no
+      directory `remote/instances/<plugin id>/` of this home is no unit of this home: the
+      stop of `Unit` leaves it and its network and reports no error, `plugin disable` and
+      `plugin remove` give `not-running` with no command, `plugin remove` deletes the
+      files of the unit, and `plugin renew-kernel` gives `not-running`; `plugin start`
+      refuses it as row 4 of ADR-061 decision 45 has it. The operations library counts a
+      container of the name as the unit of this home only where it binds that directory,
+      which the binds of the report of `state` say. Not chosen: a field of that report
+      that marks such a container, which adds to `launch` 0.5 what its binds already
+      report; and the refusal of the stop as before, under which a home whose unit never
+      ran prints a stop or a restart of the instance of another home.
 
 38. **The parts of the toolbox that reach the container runtime.** The minor that
     `launch` gains at S2b adds two parts to `Tools`
@@ -1979,6 +2002,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       date. Not chosen: `Unit` reporting alone, with the library judging the facts
       after `start`, under which the attach happens before any check; and a fifth
       action of `Unit`, against the four actions of ADR-061 decision 47.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 3). `state` judges nothing, the shape of
+      the fragment among it: it reads the fragment through Compose as far as it goes, and
+      a fragment with an added mount, a renamed container or no service `instance` is
+      refused by `start`, `stop` and `pull`, which run it, naming the file. `plugin start`
+      then reaches its own refusal of the unit files, row 3 of ADR-061 decision 45, and
+      `plugin renew-kernel` reads the state of every other unit (ADR-061 decision 73, its
+      note of this date). Not chosen: a typed error of the shape of the fragment from
+      `state`, which every caller of `state` would have to tell apart from the facts.
 
 39. **What was read of the container runtime, and what a run has to show.** No program
     below is pinned by the project, and none has a register entry
@@ -5235,6 +5267,17 @@ neither held the acceptance.
     - Edits: a dated note at the bullet "The instance" of decision 36.
     - Option (b) is not chosen: the check does not read `Config.Image`, and the operator
       removes no tag.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 4). An image is held under a reference
+      by digest where an entry of its `RepoDigests` names the same repository and digest
+      in the full form of the name: a name whose first part has no dot or colon and is not
+      `localhost` is on `docker.io`, `index.docker.io` is `docker.io`, and a name of one
+      part there is under `library/`. Docker reports an image of Docker Hub in the short
+      form, `alpine@<digest>`, and Podman in the full one, so the step image of `plugin
+      verify` and `plugin smoke`, the label of `Boot` that says what it pulled, the `Held`
+      of `Unit` `pull` and the preflight of the runner read both. Not chosen: a module
+      that parses references, which would enter the register for what twelve lines of the
+      standard library do.
 
 #### What this record asks of the other texts
 

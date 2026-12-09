@@ -1079,6 +1079,16 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       address, no socket path and no path of a credential. The unit and the check runner
       give those, from the first-party template and from the runner alone (ADR-063
       decision 25). How a started process learns them is asked of ADR-041 (decision 41).
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 9). The binary of `./cmd/<name>` of the
+      remote Go form goes at `./<name>` of the build context, so a plugin directory that
+      holds a path of that name has no place for it: `go build` would write the binary
+      inside a directory, and the image would run a directory. `Image` refuses such a
+      directory before any build, naming the path, and `plugin new` refuses, before its
+      first write, the remote form of a name that a path of the form begins with, `cmd`,
+      `internal` or `fixtures`; the in-process form, which builds no binary, writes it.
+      Not chosen: the binary under a fixed name, as `/aiops-entrypoint`, which changes the
+      grammar of the entrypoint of the form.
 29. **The id as a unit takes it** is the `id` of decision 4: exactly one `/` between two
     kebab-case segments (`boot/manifest.go:580-590`), so it holds lowercase ASCII letters,
     digits, single hyphens inside a segment and the one slash, and nothing else. That

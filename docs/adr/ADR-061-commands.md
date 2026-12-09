@@ -2510,6 +2510,18 @@ such runs can be made; none was made for this text.
       chosen: a root-owned helper of the job that copies only the rendered unit of a
       site, which the cases of rows 9 and P4-UNIT, whose units are not rendered by
       install, could not use.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 5). The unit name is a function of the
+      id alone (ADR-047 decision 46), so the service manager may load the unit of the id
+      that root copied from another home of the host. On the systemd target `Unit` `start`
+      asks the service manager to start the unit only where the file that it loaded, by
+      `FragmentPath`, holds the bytes of the unit that install rendered beside the
+      fragment of this home, `podman/<unit name>.service` on Podman, which root copies
+      under the unit name; another file is refused, naming both paths, with nothing
+      started or removed. Not chosen: a match on the bind that `ExecStart` names, which
+      the quoting of the service manager and of the mount make unsure for a home of every
+      character; and no check, under which the start of another home runs the site's unit
+      on the site's home and then removes its container.
 
 49. **`plugin disable` and `plugin remove` stop the unit after the change is kept, and
     outside the lock.**
@@ -2818,6 +2830,18 @@ such runs can be made; none was made for this text.
     no word that the artifact or the peer supplied, and a row is printed through the
     function that quotes a control character. Not chosen: the words fixed in cases
     alone, with no note.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 6). Where `plugins.lock` locks the id of
+      a row and its kept files and record read, but its kept manifest does not read under
+      the reader of this release, as an artifact that an earlier build installed and a
+      stricter reader refuses, the denial at the check that resolves the plugin of the row
+      says that `plugins.lock` locks it and that its kept `plugin.yaml` does not read as
+      the manifest of remote code under the reader of this release, naming the check and
+      not the text of the reader, which quotes values that the artifact supplied; at boot
+      and in profile render it ends with `its unit may still run: run "aiopsctl plugin
+      disable <row>"`, as ADR-020 decision 32 has it. A locked pack, whose manifest reads,
+      keeps the reason that `plugins.lock` locks no remote code of the id. Not chosen: the
+      text of the reader in the denial.
 
 #### `plugin check` without a container runtime
 
@@ -3094,6 +3118,16 @@ such runs can be made; none was made for this text.
       before the run. Not chosen: a row that waits passing, as reading 1 has it for
       in-process code; and the profile as written, under which no plugin that needs a
       registry passes.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 5). G3-D38 holds for `plugin smoke` as
+      for `plugin verify`: once install has rendered the throwaway home, smoke reads the
+      state of its unit and refuses, exit 1, naming each object that the host holds of the
+      unit name, a container, a network or a unit of the service manager, with nothing
+      pulled, started or booted past that point; the artifact of the run stays in the
+      repository, as the line of the push says. Not chosen: the read before the push,
+      which needs the unit files that install renders from the pushed repository; and no
+      refusal, under which the start of the throwaway home runs a site's unit through the
+      service manager with the site's home and credentials and then removes its container.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
@@ -4758,6 +4792,15 @@ the S2b part changes (decision 69).
       chosen, and decision 19 is not edited for it. Option (c), which restarted
       nothing, is not chosen, and ADR-041 decision 43 and `00:413` keep "restarts the
       units it finds running".
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 3). Step 1 of `plugin renew-kernel` ends
+      the command, with nothing written, only where the state read of a unit answers that
+      the host has no container runtime, or in a process whose toolbox carries no `Unit`.
+      Another error of the read of one unit, as a fragment that Compose does not read, is
+      kept for that id: the pair is renewed, and that unit is `not-restarted` with the
+      error as its reason and the restart of its target as the command, the command going
+      on to the next unit and exiting 1 after the last. Not chosen: the whole home left on
+      its old pair for one unit whose state does not read.
 
 74. **The author names the repository of `plugin smoke` with the flag `--repository
     <repository>`** (Q22 (a)). It is required where the manifest lists `remote` and is
