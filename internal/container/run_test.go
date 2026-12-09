@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package container
+
+import (
+	"bytes"
+	"context"
+	"debug/elf"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+// Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
+// ADR-047 decisions 15 and 69; G3-D14, G3-D37, G3-D40). The T1 cases run each on a
+// runtime that answers as Docker Engine 29.10.0 and the rootless Podman 6.1.3 of the runs
+// of ADR-047 and ADR-061 answered, and record the lines that each runs.
+
+const runnerRef = "registry.test/site/aiops@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+
+// elfOf is a minimal ELF file of the machine m, which names the interpreter interp where
+// it is not "".
+func elfOf(m elf.Machine, interp string) []byte {
+	var b bytes.Buffer
+	h := elf.Header64{Type: uint16(elf.ET_EXEC), Machine: uint16(m), Version: 1, Phoff: 64, Ehsize: 64, Phentsize: 56, Shentsize: 64}
+	copy(h.Ident[:], []byte{0x7f, 'E', 'L', 'F', byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), byte(elf.EV_CURRENT)})
+	var ps []elf.Prog64
+	if interp != "" {
+		ps = append(ps, elf.Prog64{Type: uint32(elf.PT_INTERP), Off: 64 + 56, Filesz: uint64(len(interp) + 1), Memsz: uint64(len(interp) + 1)})
+	}
+	h.Phnum = uint16(len(ps))
+	_ = binary.Write(&b, binary.LittleEndian, h)
+	for _, p := range ps {
+		_ = binary.Write(&b, binary.LittleEndian, p)
+	}
+	if interp != "" {
+		b.WriteString(interp + "\x00")
+	}
+	return b.Bytes()
+}
+
+// exited is the error of a program that exited with code.
+type exited int
+
+func (e exited) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exited) ExitCode() int { return int(e) }
+
+// runner is the fake runtime of a case of Run or Boot.
+type runner struct {
+	t        *testing.T
+	podman   bool
+	rootful  bool
+	held     bool   // the runtime holds the image under the reference
+	platform string // the platform of the image
+	status   int    // the exit of the runner container
+	report   string // what the runner writes, "" for nothing
+	block    bool   // the runner runs until the context ends
+	calls    []string
+	seen     map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
+	removed  bool                   // the container was removed
+}
+
+func newRunner(t *testing.T) *runner {
+	return &runner{t: t, held: true, platform: "linux/amd64", report: `{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"]}]}`}
+}
+
+// mountSrc returns the source of the --mount of args whose target is dst.
+func mountSrc(args []string, dst string) string {
+	for i, a := range args {
+		if i > 0 && args[i-1] == "--mount" && strings.Contains(a, "dst="+dst) {
+			for _, f := range strings.Split(a, ",") {
+				if s, ok := strings.CutPrefix(strings.Trim(f, `"`), "src="); ok {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
+	line := c.Name + " " + strings.Join(c.Args, " ")
+	f.calls = append(f.calls, line)
+	a := c.Args
+	switch {
+	case line == "docker version --format {{json .Server}}":
+		if f.podman {
+			return []byte(podmanServer), nil
+		}
+		return []byte(dockerServer), nil
+	case line == "podman info --format {{.Host.Security.Rootless}}":
+		return []byte(fmt.Sprintf("%t\n", !f.rootful)), nil
+	case a[0] == "image" && a[1] == "inspect":
+		if !f.held {
+			return nil, errors.New("exit status 1: Error response from daemon: No such image: " + a[len(a)-1])
+		}
+		return []byte(`["` + a[len(a)-1] + `"] ` + f.platform + "\n"), nil
+	case a[0] == "run" && slices.Contains(a, "-d"):
+		return []byte("0123\n"), nil
+	case a[0] == "run":
+		run := mountSrc(a, RunMount)
+		f.seen = map[string]fs.FileMode{}
+		_ = filepath.WalkDir(run, func(p string, d fs.DirEntry, err error) error {
+			if err == nil {
+				info, _ := d.Info()
+				rel, _ := filepath.Rel(run, p)
+				f.seen[rel] = info.Mode()
+			}
+			return nil
+		})
+		if bin := mountSrc(a, SuiteMount); bin != "" {
+			if info, err := os.Stat(filepath.Join(bin, SuiteBinary)); err == nil {
+				f.seen["binary"] = info.Mode()
+			}
+		}
+		if f.block {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if f.report != "" {
+			_ = os.WriteFile(filepath.Join(run, "report.json"), []byte(f.report), 0o600)
+		}
+		if f.status != 0 {
+			return nil, fmt.Errorf("%w: the runner", exited(f.status))
+		}
+		return nil, nil
+	case a[0] == "rm" && a[1] == "-f":
+		f.removed = true
+		return nil, nil
+	case a[0] == "container" && a[1] == "inspect":
+		return []byte("true " + runnerRef + "\n"), nil
+	case a[0] == "pull", a[0] == "network", a[0] == "image" && a[1] == "rm":
+		return nil, nil
+	}
+	return nil, fmt.Errorf("the fake runtime runs no %s", line)
+}
+
+// run runs q on f.
+func (f *runner) run(ctx context.Context, q Runner) (launch.SuiteReport, error) {
+	return Runtime{Exec: f.exec}.Run(ctx, q)
+}
+
+// request is the run of a case: the binary for the platform of the image, and the files
+// of the run directory.
+func request() Runner {
+	return Runner{Image: runnerRef, Network: caseUnit, Binary: elfOf(elf.EM_X86_64, ""), Test: "^TestSuites$/^(echoers)$",
+		Files: map[string][]byte{"plugin.yaml": []byte("id: acme/echo-remote\n"), "kernel/key.pem": []byte("key"), "address": []byte(caseUnit + ":7443\n")}}
+}
+
+// runFails marks the cases of this file that fail until Boot and the runner container are
+// built.
+var runFails = expectfail.Set{
+	"the runner container":                       "lane V3: the runner container of Suite is not built",
+	"what the runner container cannot run":       "lane V3: the runner container of Suite is not built",
+	"a run that did not happen":                  "lane V3: the runner container of Suite is not built",
+	"a run past its bound or interrupted":        "lane V3: the runner container of Suite is not built",
+	"the label of the two directories":           "lane V3: the runner container of Suite is not built",
+	"Boot on Docker and on Podman":               "lane V3: Boot is not built",
+	"pull reports the image held, stop drops it": "lane V3: pull does not report the image held",
+}
+
+// The runner container: from the reference with --pull=never, as the user of this
+// process by number, with --userns=keep-id on rootless Podman, no capability, no gain of
+// privilege, a read-only root, the network of the unit alone, the run directory at
+// /run/aiops as its one writable bind, the directory of the binary read-only at
+// /aiops-suite, the binary as its first process and AIOPS_REMOTE_RUN alone in its
+// environment; the run directory of mode 0700 with its files of mode 0600; the report
+// read; and the container and both directories removed, with no image removed.
+func TestRunnerContainer(t *testing.T) {
+	runFails.Run(t, "the runner container", func(tb testing.TB) {
+		for _, podman := range []bool{false, true} {
+			f := newRunner(t)
+			f.podman = podman
+			rep, err := f.run(t.Context(), request())
+			if err != nil || len(rep.Definitions) != 1 || rep.Definitions[0].Revision != 5 {
+				tb.Fatalf("Run on Podman %t = %+v, %v", podman, rep, err)
+			}
+			prog, keep := "docker", ""
+			if podman {
+				prog, keep = "podman", " --userns=keep-id"
+			}
+			i := slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, prog+" run ") })
+			if i < 0 {
+				tb.Fatalf("Run ran no %s run: %q", prog, f.calls)
+			}
+			want := fmt.Sprintf(`^%s run --name aiops-runner-[0-9a-f]{16} --pull=never --network %s --user %d:%d%s --cap-drop ALL --security-opt no-new-privileges --read-only `+
+				`--mount type=bind,src=\S+,dst=/run/aiops --mount type=bind,readonly,src=\S+,dst=/aiops-suite --entrypoint /aiops-suite/runtime-remote.test `+
+				`-e AIOPS_REMOTE_RUN=/run/aiops %s -test.count=1 -test.run=\^TestSuites\$/\^\(echoers\)\$$`, prog, caseUnit, os.Getuid(), os.Getgid(), keep, strings.ReplaceAll(runnerRef, ".", `\.`))
+			if !regexpMatch(want, f.calls[i]) {
+				tb.Errorf("the runner container on Podman %t:\n%s\nwant the form\n%s", podman, f.calls[i], want)
+			}
+			if f.seen["."] != fs.ModeDir|0o700 || f.seen["plugin.yaml"] != 0o600 || f.seen["kernel/key.pem"] != 0o600 || f.seen["kernel"] != fs.ModeDir|0o700 ||
+				f.seen["address"] != 0o600 || f.seen["binary"] != 0o500 || len(f.seen) != 6 {
+				tb.Errorf("the runner found %v; want the run directory 0700 with its files 0600 and the binary 0500 apart", f.seen)
+			}
+			if !f.removed || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "image rm") }) {
+				tb.Errorf("after the run: removed %t, the calls %q; want the container removed and no image", f.removed, f.calls)
+			}
+		}
+	})
+}
+
+// regexpMatch reports whether s matches the regular expression re.
+func regexpMatch(re, s string) bool {
+	ok, err := regexp.MatchString(re, s)
+	return err == nil && ok
+}
+
+// What the runner container cannot run is not-run under launch.ErrNoImage, the reason in
+// the form of ADR-061 decision 84, with nothing started: a reference that is a path or
+// names no digest, a reference that the runtime does not hold, a binary of another
+// machine than the platform of the image, and a binary that names an interpreter; and
+// rootful Podman is launch.ErrNoRuntime (G3-D14).
+func TestRunnerRefusals(t *testing.T) {
+	runFails.Run(t, "what the runner container cannot run", func(tb testing.TB) {
+		for _, c := range []struct {
+			name string
+			edit func(f *runner, q *Runner)
+			want error
+			text string
+		}{
+			{"a path", func(_ *runner, q *Runner) { q.Image = "/var/lib/aiops/image" }, launch.ErrNoImage, "no kernel image: /var/lib/aiops/image: "},
+			{"a tag", func(_ *runner, q *Runner) { q.Image = "registry.test/site/aiops:1" }, launch.ErrNoImage, "no kernel image: registry.test/site/aiops:1: "},
+			{"not held", func(f *runner, _ *Runner) { f.held = false }, launch.ErrNoImage, "no kernel image: " + runnerRef + ": the container runtime holds no image"},
+			{"another machine", func(_ *runner, q *Runner) { q.Binary = elfOf(elf.EM_AARCH64, "") }, launch.ErrNoImage, "the binary is for the machine EM_AARCH64, and the image is for linux/amd64"},
+			{"an interpreter", func(_ *runner, q *Runner) { q.Binary = elfOf(elf.EM_X86_64, "/lib64/ld-linux-x86-64.so.2") },
+				launch.ErrNoImage, "the binary names the interpreter /lib64/ld-linux-x86-64.so.2"},
+			{"rootful Podman", func(f *runner, _ *Runner) { f.podman, f.rootful = true, true }, launch.ErrNoRuntime,
+				"no container runtime: podman: rootful Podman runs no unit of remote code"},
+		} {
+			f, q := newRunner(t), request()
+			c.edit(f, &q)
+			_, err := f.run(t.Context(), q)
+			if !errors.Is(err, c.want) || err == nil || !strings.Contains(err.Error(), c.text) {
+				tb.Errorf("%s: Run = %v; want %v with %q", c.name, err, c.want, c.text)
+			}
+			if slices.ContainsFunc(f.calls, func(l string) bool { return strings.Contains(l, " run ") }) {
+				tb.Errorf("%s: a container started: %q", c.name, f.calls)
+			}
+		}
+	})
+}
+
+// A run that did not happen is launch.ErrNoRun with the reason of ADR-061 decision 85: an
+// exit of 125 or above, or no report; an exit below 125 with a report is a run whose
+// report the part returns. The container is removed in each case.
+func TestRunnerDidNotRun(t *testing.T) {
+	runFails.Run(t, "a run that did not happen", func(tb testing.TB) {
+		f := newRunner(t)
+		f.status = 125
+		if _, err := f.run(t.Context(), request()); !errors.Is(err, launch.ErrNoRun) || !strings.HasPrefix(err.Error(), "no suite run: exit 125: ") || !f.removed {
+			tb.Errorf("an exit of 125: %v, removed %t; want ErrNoRun naming the exit", err, f.removed)
+		}
+		f = newRunner(t)
+		f.status, f.report = 1, ""
+		if _, err := f.run(t.Context(), request()); !errors.Is(err, launch.ErrNoRun) || err.Error() != "no suite run: exit 1: no report" || !f.removed {
+			tb.Errorf("no report: %v, removed %t; want %q", err, f.removed, "no suite run: exit 1: no report")
+		}
+		f = newRunner(t)
+		f.status, f.report = 1, `{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"],"Failed":["echoers/echo"]}]}`
+		if rep, err := f.run(t.Context(), request()); err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].Failed, []string{"echoers/echo"}) {
+			tb.Errorf("an exit of 1 with a report: %+v, %v; want the failed obligation", rep, err)
+		}
+	})
+}
+
+// A run past its bound, or interrupted, ends with the error of its context, its runner
+// container removed on a context of its own, and both directories removed.
+func TestRunnerBound(t *testing.T) {
+	runFails.Run(t, "a run past its bound or interrupted", func(tb testing.TB) {
+		f := newRunner(t)
+		f.block = true
+		ctx, cancel := context.WithTimeout(t.Context(), 50*1000*1000)
+		defer cancel()
+		_, err := f.run(ctx, request())
+		if !errors.Is(err, context.DeadlineExceeded) || !f.removed {
+			tb.Errorf("a run past its bound: %v, removed %t; want the deadline and the container removed", err, f.removed)
+		}
+		left, _ := filepath.Glob(filepath.Join(os.TempDir(), "aiopsctl-run-*"))
+		for _, d := range left {
+			if _, ok := f.seen["."]; ok && strings.HasPrefix(d, os.TempDir()) {
+				if _, err := os.Stat(filepath.Join(d, "address")); err == nil {
+					tb.Errorf("the run directory %s is left", d)
+				}
+			}
+		}
+	})
+}
+
+// Where the host has SELinux, each directory of the run is labelled container_file_t at
+// s0 while it is empty, and the label read back (ADR-061 decision 83); a label that
+// reads back otherwise fails the run with nothing started.
+func TestRunnerLabel(t *testing.T) {
+	runFails.Run(t, "the label of the two directories", func(tb testing.TB) {
+		labels := map[string]string{}
+		var empty []bool
+		selinux, getLabel, setLabel = func() bool { return true }, func(p string) (string, error) {
+			if l, ok := labels[p]; ok {
+				return l, nil
+			}
+			return "unconfined_u:object_r:user_tmp_t:s0", nil
+		}, func(p, l string) error {
+			es, _ := os.ReadDir(p)
+			empty, labels[p] = append(empty, len(es) == 0), l
+			return nil
+		}
+		defer func() { selinux, getLabel, setLabel = selinuxfs, getxattr, setxattr }()
+		f := newRunner(t)
+		if _, err := f.run(t.Context(), request()); err != nil || len(labels) != 2 || !slices.Equal(empty, []bool{true, true}) {
+			tb.Errorf("Run on SELinux: %v, labels %v, empty %v; want both directories labelled while empty", err, labels, empty)
+		}
+		for p, l := range labels {
+			if l != "unconfined_u:object_r:container_file_t:s0" {
+				tb.Errorf("%s is labelled %q", p, l)
+			}
+		}
+		setLabel = func(string, string) error { return errors.New("operation not permitted") }
+		f = newRunner(t)
+		if _, err := f.run(t.Context(), request()); err == nil || !strings.Contains(err.Error(), "container_file_t") ||
+			slices.ContainsFunc(f.calls, func(l string) bool { return strings.Contains(l, " run ") }) {
+			tb.Errorf("a refused label: %v, calls %q; want the run refused with nothing started", err, f.calls)
+		}
+	})
+}
+
+// Boot: start pulls the image where the runtime does not hold it and runs it in the
+// container form of ADR-047 decision 15, with no network on Docker, and on Podman on the
+// internal network aiops-kernel-<hash> that it makes, with the user kept; rootful Podman
+// is refused; state reads run/status.json; stop removes the container, the network on
+// Podman and the image that start pulled.
+func TestBoot(t *testing.T) {
+	runFails.Run(t, "Boot on Docker and on Podman", func(tb testing.TB) {
+		for _, podman := range []bool{false, true} {
+			f := newRunner(t)
+			f.podman, f.held = podman, false
+			home := t.TempDir()
+			r := Runtime{Exec: f.exec}
+			st, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: "oci://" + runnerRef, Home: home, Profile: "smoke"})
+			name := kernelName(home)
+			if err != nil || st.Container != name {
+				tb.Fatalf("Boot start on Podman %t = %+v, %v", podman, st, err)
+			}
+			prog, net, more := "docker", "none", ""
+			if podman {
+				prog, net, more = "podman", name, " --userns=keep-id --security-opt label=disable"
+			}
+			patch := filepath.Join(os.TempDir(), name)
+			want := []string{"docker pull " + runnerRef}
+			if podman {
+				want = append(want, "podman network create --internal "+name)
+			}
+			want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true%s --user %d:%d "+
+				"--mount type=bind,readonly,src=%s,dst=%s --mount type=bind,src=%s/run,dst=%s/run --mount type=bind,readonly,src=%s,dst=%s "+
+				"-e AIOPS_HOME=%s %s --profile smoke --home %s --patch %s/smoke.patch.yml", prog, name, net, more, os.Getuid(), os.Getgid(),
+				home, home, home, home, patch, patch, home, runnerRef, home, patch))
+			for _, w := range want {
+				if !slices.Contains(f.calls, w) {
+					tb.Errorf("Boot start on Podman %t ran no\n%s\nin\n%s", podman, w, strings.Join(f.calls, "\n"))
+				}
+			}
+			if b, err := os.ReadFile(filepath.Join(patch, "smoke.patch.yml")); err != nil || !bytes.Contains(b, []byte("{id: reload-socket, enabled: false}")) {
+				tb.Errorf("the patch of Boot: %q, %v", b, err)
+			}
+			status, _ := json.Marshal(map[string]any{"phase": "running", "rows": []any{map[string]any{"id": "echoer-remote:echoer-remote", "state": "ACTIVE"},
+				map[string]any{"id": "clock", "state": "PENDING", "waitsFor": []string{"x"}}}})
+			if err := os.WriteFile(filepath.Join(home, "run", "status.json"), status, 0o600); err != nil {
+				tb.Fatal(err)
+			}
+			if st, err := r.Boot(t.Context(), launch.BootRequest{Action: "state", Home: home}); err != nil || len(st.Rows) != 2 || st.Rows[0].State != "ACTIVE" ||
+				!slices.Equal(st.Rows[1].WaitsFor, []string{"x"}) {
+				tb.Errorf("Boot state = %+v, %v", st, err)
+			}
+			f.calls = nil
+			if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home}); err != nil {
+				tb.Errorf("Boot stop: %v", err)
+			}
+			for _, w := range []string{prog + " rm -f " + name, prog + " image rm " + runnerRef} {
+				if !slices.Contains(f.calls, w) {
+					tb.Errorf("Boot stop on Podman %t ran no %q: %q", podman, w, f.calls)
+				}
+			}
+			if podman && !slices.Contains(f.calls, "podman network rm -f "+name) {
+				tb.Errorf("Boot stop on Podman left the network %s: %q", name, f.calls)
+			}
+			if _, err := os.Stat(patch); err == nil {
+				tb.Errorf("Boot stop left %s", patch)
+			}
+		}
+		f := newRunner(t)
+		f.podman, f.rootful = true, true
+		if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); !errors.Is(err, launch.ErrNoRuntime) {
+			tb.Errorf("Boot on rootful Podman: %v; want ErrNoRuntime", err)
+		}
+	})
+}
+
+// pull reports whether the runtime held the image of the unit under its reference before
+// it pulled, and pulls only where it did not; stop with RemoveImage removes that image.
+func TestUnitPullAndRemoveImage(t *testing.T) {
+	runFails.Run(t, "pull reports the image held, stop drops it", func(tb testing.TB) {
+		for _, held := range []bool{false, true} {
+			w := newWorld(t)
+			w.held = held
+			r, err := w.unit("pull")
+			if err != nil || r.Held != held || w.ran("docker pull") == held {
+				tb.Errorf("pull with the image held %t: Held %t, %v, calls %q", held, r.Held, err, w.calls)
+			}
+		}
+		w := newWorld(t)
+		r := Runtime{Exec: w.exec, UID: func(int) (int, error) { return w.uid, nil }, Addrs: func() ([]netip.Addr, error) { return nil, nil }}
+		if _, err := r.Unit(t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: "stop", RemoveImage: true}); err != nil || !w.ran("docker image rm "+caseRef) {
+			tb.Errorf("stop with RemoveImage: %v, calls %q", err, w.calls)
+		}
+	})
+}

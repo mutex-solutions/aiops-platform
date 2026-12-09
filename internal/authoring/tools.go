@@ -62,6 +62,9 @@ type Tools struct {
 	Suites   fs.FS     // the embedded binaries, suites/<definition>.test and suites/scenario-<name>.test; nil for none
 	Signed   []byte    // the signed manifest this binary embeds, the release dist build builds on
 	Progress io.Writer // where dist build prints, stderr in aiopsctl; nil drops it
+	// Runtime is the container runtime of Unit, Image, Boot and the runner container of
+	// Suite: the one at hand, the zero value, or the seam of a test.
+	Runtime container.Runtime
 }
 
 // Build is dist build, the builder of internal/builder (ADR-044; ADR-060 decision 22),
@@ -103,14 +106,14 @@ var errNotBuilt = errors.New("this part of the toolbox of aiopsctl is not built 
 
 // Unit runs one action on the unit of a remote plugin on the container runtime at hand,
 // through internal/container (ADR-061 decisions 47 and 48).
-func (Tools) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
-	return container.Runtime{}.Unit(ctx, q)
+func (t Tools) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
+	return t.Runtime.Unit(ctx, q)
 }
 
 // Image builds the plugin image of a plugin directory on the container runtime at hand,
 // through internal/container (ADR-047 decision 24).
-func (Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
-	return container.Runtime{}.Image(ctx, q)
+func (t Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
+	return t.Runtime.Image(ctx, q)
 }
 
 func (Tools) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {

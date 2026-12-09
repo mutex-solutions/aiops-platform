@@ -389,16 +389,21 @@ type Module struct {
 //     and only then attaches the kernel container, in the order of ADR-047 decision 33;
 //     a failed check returns a *UnitRefusal;
 //   - "stop" stops and removes the container, detaches the kernel container and removes
-//     the network (ADR-047 decision 37).
+//     the network (ADR-047 decision 37), and with RemoveImage the image of the unit
+//     too, which plugin verify and plugin smoke set where pull found the image not held
+//     (ADR-020 decision 34, "What it leaves").
 type UnitRequest struct {
 	Home, ID, Action string
+	RemoveImage      bool
 }
 
 // UnitReport is what the container runtime reports of a unit, as facts (ADR-047
 // decision 38, its note of 2026-12-07). Target is compose or systemd, where the service
 // manager holds a unit of the name (ADR-061 decision 48). Kernels are the running
 // containers with a read-write bind of <home>/run, by name, and Attached says whether
-// one is a member of the network. Started is what start did, nil for another action.
+// one is a member of the network. Started is what start did, nil for another action, and
+// Held, for pull, whether the runtime held the image of the unit under its reference by
+// digest before the pull.
 type UnitReport struct {
 	Target    string
 	Runtime   UnitRuntime
@@ -407,6 +412,7 @@ type UnitReport struct {
 	Kernels   []string
 	Attached  bool
 	Started   *UnitStarted
+	Held      bool
 }
 
 // UnitRuntime is the runtime that the part ran: the server component it reports by

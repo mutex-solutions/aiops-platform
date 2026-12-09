@@ -70,6 +70,7 @@ type world struct {
 	calls    []string
 	uid      int
 	failStop bool
+	held     bool // the runtime holds the image of the unit under its reference
 }
 
 func newWorld(t *testing.T) *world {
@@ -233,6 +234,15 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		w.boxes = slices.DeleteFunc(w.boxes, func(b *box) bool { return b.name == a[2] })
 		return nil, nil
 	case c.Name == "docker" && a[0] == "pull":
+		w.held = true
+		return nil, nil
+	case a[0] == "image" && a[1] == "inspect":
+		if !w.held {
+			return nil, fmt.Errorf("exit status 1: Error response from daemon: No such image: %s", a[len(a)-1])
+		}
+		return []byte(`["` + caseRef + `"] linux/amd64` + "\n"), nil
+	case a[0] == "image" && a[1] == "rm":
+		w.held = false
 		return nil, nil
 	}
 	return nil, fmt.Errorf("the fake runtime runs no %s", line)
