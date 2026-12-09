@@ -458,7 +458,11 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 			if err != nil {
 				return def.Inspected{}, err
 			}
-			in.Image = repo.Reference.Registry + "/" + repo.Reference.Repository + "@" + in.Image
+			name := repo.Reference.Registry + "/" + repo.Reference.Repository
+			if err := imageRepo(name); err != nil {
+				return def.Inspected{}, err
+			}
+			in.Image = name + "@" + in.Image
 		}
 	}
 	var items []struct {

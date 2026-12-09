@@ -869,8 +869,8 @@ func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
 	} {
 		s.ch = operations.Change{Notes: []string{root}, Result: &reload.WireResult{Status: reload.Passed, Generation: 4, Digest: "ab"},
 			Unit: operations.UnitDone{ID: "acme/a", Outcome: operations.UnitNotStopped, Target: "systemd"}}
-		s.err = fmt.Errorf("%w: %s", operations.ErrNotStopped, c.text)
-		want := root + "\nresult passed, generation 4, digest ab\naiopsctl: plugin " + strings.Fields(c.argv)[0] + ": " + s.err.Error() + "\n"
+		s.err = notStopped(c.text)
+		want := root + "\nresult passed, generation 4, digest ab\naiopsctl: plugin " + strings.Fields(c.argv)[0] + ": operations: " + c.text + "\n"
 		if code, out, errOut := dispatch(t, rec, append([]string{"plugin"}, strings.Fields(c.argv)...)...); code != 1 || out != "" || errOut != want {
 			t.Errorf("plugin %s with a stop that failed: exit %d, stdout %q, stderr %q; want %q", c.argv, code, out, errOut, want)
 		}
@@ -882,3 +882,10 @@ func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
 		t.Errorf("a failed generation: exit %d, stderr %q; want it quoted, with no control character", code, errOut)
 	}
 }
+
+// notStopped is the error of the library for a stop that failed, in the words of ADR-061
+// decision 49: the head of the library and the text, matching ErrNotStopped.
+type notStopped string
+
+func (e notStopped) Error() string   { return "operations: " + string(e) }
+func (notStopped) Is(err error) bool { return err == operations.ErrNotStopped }

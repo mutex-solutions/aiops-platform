@@ -395,7 +395,7 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 	b2.rows = disabled
 	ch, err = l2.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home2, Profile: "dev", Row: "echo-remote:echo"})
 	name := unit.Name("acme/echo-remote")
-	want := "operations: the unit is not stopped: the row echo-remote:echo is disabled and the credential of acme/echo-remote is revoked; its unit was not stopped: systemctl stop x.service: Access denied: run \"systemctl stop " + name + "\""
+	want := "operations: the row echo-remote:echo is disabled and the credential of acme/echo-remote is revoked; its unit was not stopped: systemctl stop x.service: Access denied: run \"systemctl stop " + name + "\""
 	if !errors.Is(err, def.ErrNotStopped) || err.Error() != want || ch.Unit.Outcome != def.UnitNotStopped || ch.Unit.Command != "systemctl stop "+name {
 		t.Errorf("a stop that fails: %+v, %v; want %q", ch.Unit, err, want)
 	}
@@ -431,7 +431,7 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 	b4.running, b4.fails = true, map[string]error{"stop": errors.New("the stop fails")}
 	units := filepath.Join(home4, "remote", "units", "acme", "echo-remote")
 	ch, err = l4.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home4, Profile: "dev", ID: "acme/echo-remote"})
-	if _, serr := os.Stat(units); !errors.Is(err, def.ErrNotStopped) || serr != nil || !strings.HasPrefix(err.Error(), "operations: the unit is not stopped: acme/echo-remote is removed from dev and its credential is revoked; its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
+	if _, serr := os.Stat(units); !errors.Is(err, def.ErrNotStopped) || serr != nil || !strings.HasPrefix(err.Error(), "operations: acme/echo-remote is removed from dev and its credential is revoked; its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
 		t.Errorf("Remove with a stop that fails: %v, the unit files %v; want ErrNotStopped and the files kept", err, serr)
 	}
 	b5 := newUnitBox()

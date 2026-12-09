@@ -104,6 +104,9 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 		return err
 	}
 	name := repo.Reference.Registry + "/" + repo.Reference.Repository
+	if err := imageRepo(name); err != nil {
+		return err
+	}
 	ref := name + "@" + a.image
 	tmp, err := os.MkdirTemp("", "aiops-verify-")
 	if err != nil {
@@ -263,7 +266,8 @@ func releasedImage(ctx context.Context, c def.Caller, against string) (string, e
 	if err != nil {
 		return "", refused("the release artifact %s names no released image: %v", against, err)
 	}
-	return repo.Reference.Registry + "/" + repo.Reference.Repository + "@" + m.Subject.Digest.String(), nil
+	name := repo.Reference.Registry + "/" + repo.Reference.Repository
+	return name + "@" + m.Subject.Digest.String(), imageRepo(name)
 }
 
 // smokeRemote is plugin smoke of remote code (ADR-061 decisions 55, 71, 74 and 75): on a

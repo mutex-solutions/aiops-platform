@@ -558,11 +558,12 @@ func TestInstallOfRemoteCodeRefusesWithCheck5And10(t *testing.T) {
 
 // Remove of remote code deletes, once no profile names the id, its unit files, the
 // directory of its instance, its pin and its line of the endpoint table, and
-// remote/kernel/ with the last remote plugin of the site (ADR-047 decisions 28 and 35).
+// remote/kernel/ with the last remote plugin of the site (ADR-047 decisions 28 and 35), on
+// a toolbox that carries Unit, whose stop finds no unit running.
 func TestRemoveOfRemoteCode(t *testing.T) {
 	installed := func(t *testing.T, ids ...string) (*publisher, string) {
 		t.Helper()
-		l := Library{Box: newRemoteBox(), LockWait: time.Second}
+		l := Library{Box: newUnitBox(), LockWait: time.Second}
 		p := newPublisher(t, l, "remote")
 		home := filepath.Join(t.TempDir(), "home")
 		p.trusts(t, home)

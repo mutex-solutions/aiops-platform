@@ -388,13 +388,8 @@ func imageOf(ctx context.Context, src source, a trusted) (string, error) {
 		Size              *int64
 	}
 	b, err := fetch(ctx, src, *l)
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	if err == nil {
-		err = dec.Decode(&ref)
-	}
-	if err == nil && dec.More() {
-		err = errors.New("more than one value")
+		err = members(b, map[string]any{"mediaType": &ref.MediaType, "digest": &ref.Digest, "size": &ref.Size})
 	}
 	switch {
 	case err != nil || ref.MediaType == nil || ref.Digest == nil || ref.Size == nil || *ref.MediaType != ocispec.MediaTypeImageManifest ||
@@ -404,6 +399,34 @@ func imageOf(ctx context.Context, src source, a trusted) (string, error) {
 		return "", refused("the annotation %s of the layer image.json of %s is %q, and the layer names %s (ADR-047 decision 23)", imageDigestKey, id, l.Annotations[imageDigestKey], *ref.Digest)
 	}
 	return *ref.Digest, nil
+}
+
+// members decodes b, one JSON object, into to by the names of its members, which match by
+// their case, each once, and none other; encoding/json alone matches a name in any case
+// and keeps the last of two members of one name.
+func members(b []byte, to map[string]any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return fmt.Errorf("no object: %v", err)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name, _ := t.(string)
+		if v, ok := to[name]; !ok || seen[name] {
+			return fmt.Errorf("the member %q is unknown or repeated", name)
+		} else if err := dec.Decode(v); err != nil {
+			return err
+		}
+		seen[name] = true
+	}
+	if _, err := dec.Token(); err != nil || dec.More() {
+		return fmt.Errorf("more than one value: %v", err)
+	}
+	return nil
 }
 
 // fetchLayer returns the layer of mediaType of m, nil for none.
@@ -788,10 +811,18 @@ func (l Library) unitAfter(ctx context.Context, h Home, id string, revoke, left 
 	case left:
 		ch.Unit = def.UnitDone{ID: id, Outcome: def.UnitLeft}
 	case revoke && !l.stopUnit(ctx, h, id, ch) && ch.Unit.Outcome == def.UnitNotStopped && res == nil:
-		return fmt.Errorf("%w: %s; its unit was not stopped: %s: run \"%s\"", def.ErrNotStopped, kept, ch.Unit.Reason, ch.Unit.Command)
+		return notStopped(fmt.Sprintf("%s; its unit was not stopped: %s: run \"%s\"", kept, ch.Unit.Reason, ch.Unit.Command))
 	}
 	return res
 }
+
+// notStopped is the error of a Disable or a Remove whose stop failed, in the words of
+// ADR-061 decision 49: the head of the library, the change that is kept, and the stop to
+// run, with no second head; it matches ErrNotStopped.
+type notStopped string
+
+func (e notStopped) Error() string   { return "operations: " + string(e) }
+func (notStopped) Is(err error) bool { return err == def.ErrNotStopped }
 
 // rowOf returns the row id of rd, nil for none.
 func rowOf(rd launch.Rendered, id string) *launch.Row {
@@ -1063,10 +1094,11 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	}
 	// The unit is stopped with no lock, before its files go, so no container outlives the
 	// files that describe it; they go under the lock again, once no profile names the id
-	// (ADR-061 decision 49; ADR-047 decisions 35 and 37). A unit that was not stopped
-	// keeps them, and a note names them.
+	// (ADR-061 decision 49; ADR-047 decisions 35 and 37). A unit that was not stopped,
+	// or that a process with no Unit could not stop, keeps them, since the command run on
+	// the host needs them to stop it, and a note names them.
 	res = l.unitAfter(ctx, h, r.ID, revoke, left, &ch, res, fmt.Sprintf("%s is removed from %s and its credential is revoked", r.ID, r.Profile))
-	if gone && ch.Unit.Outcome != def.UnitNotStopped {
+	if gone && (ch.Unit.Outcome == def.UnitStopped || ch.Unit.Outcome == def.UnitNotRunning) {
 		more, werr := h.Write(ctx, Write{Command: "plugin remove " + r.ID, Plan: func() ([]Change, error) { return removedRemote(h, r.ID) }})
 		done.Written, ch.Notes = append(done.Written, more.Written...), append(ch.Notes, more.Notes...)
 		if werr != nil {

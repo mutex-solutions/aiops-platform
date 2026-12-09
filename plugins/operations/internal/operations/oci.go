@@ -53,6 +53,22 @@ const (
 // its answers.
 const registryWait = 30 * time.Second
 
+// imageRepo holds name, the <registry>/<repository> of the image of remote code as
+// remoteRepo reads a spec, to the reading of Docker, which takes the first component of a
+// name for a registry only where it holds "." or ":" or is localhost, and reads any other
+// name as a repository of Docker Hub. Such a registry is refused, with the form to write,
+// so that the unit and plugin verify pull from the registry from which install read the
+// artifact (ADR-047 decision 31). Decided under the owner's delegation of 2026-12-05: a
+// refusal and not a rewrite to <host>:443, which Docker would reach with no credential
+// that a login to <host> stored.
+func imageRepo(name string) error {
+	host, _, _ := strings.Cut(name, "/")
+	if strings.ContainsAny(host, ".:") || host == "localhost" {
+		return nil
+	}
+	return refused("the registry %s of %s holds no \".\" and no \":\" and is not localhost, so Docker reads the name of its image as a repository of Docker Hub: write the registry with its port, %s:443, in the spec (ADR-047 decision 31)", host, name, host)
+}
+
 // remoteRepo returns the repository of ref, an OCI reference with oci:// optional,
 // that reads the credentials of config.json under DOCKER_CONFIG, or under .docker/ of
 // HOME, of the caller's environment (ADR-061 decision 17). A registry on the loopback

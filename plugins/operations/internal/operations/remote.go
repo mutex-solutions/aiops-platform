@@ -123,13 +123,17 @@ func closed(h Home, id string, uid int) ([]string, error) {
 
 // remoteChanges returns, in rename order, the files that install of the remote artifact
 // a writes beside its kept files (ADR-047 decision 35): its unit files rendered through
-// internal/unit from the image of the repository repo by the digest of image.json, the
+// internal/unit from the image of the repository repo, which imageRepo holds to the
+// reading of Docker, by the digest of image.json, the
 // words of entrypoint and the directory of its instance, for the site user; the pairs
 // of the one function, with remote/kernel/ on first need, the directory of the instance
 // and the pin; and the endpoint table with its line. It refuses a site user of the uid
 // 65532 and a unit name that another installed id of the site holds, and checks and
 // closes the directories above the instance, saying so in the notes.
 func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []string, error) {
+	if err := imageRepo(repo); err != nil {
+		return nil, nil, err
+	}
 	uid, gid := l.system().ids()
 	name := unit.Name(a.ID)
 	files, err := unit.Render(unit.Input{ID: a.ID, Image: repo + "@" + a.image, Entrypoint: a.Entrypoint, Instance: h.path("remote/instances/" + a.ID), UID: uid, GID: gid})
