@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +25,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -344,6 +346,34 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		spec, _ := p.publish(t, remotePlugin, true)
 		_, err := p.install(t, home, "dev", spec)
 		refused(t, home, before, err, unit.Name("acme/echo-remote"))
+	})
+	// A write cut off between its staging and its rename, by an error or a kill, leaves
+	// .<name>.new and .<name>.restore beside the directory of the unit; no plugin id has
+	// such a name, so neither holds a unit name nor is an id of Home.
+	t.Run("what a cut-off write left", func(t *testing.T) {
+		p, home, _ := setup(t, "remote")
+		expectfail.Run(t, "the collision check and Home read every directory under remote/units/<owner>/ as an id: round 2 of group 3 fixes it", func(tb testing.TB) {
+			name := unit.Name("acme/echo-remote")
+			for _, left := range []string{".echo-remote.new", ".echo-remote.restore"} {
+				dir := filepath.Join(home, "remote", "units", "acme", left)
+				if err := os.MkdirAll(filepath.Join(dir, "podman"), 0o700); err != nil {
+					tb.Fatal(err)
+				}
+				for _, f := range []string{"compose.yaml", name + ".service", "podman/" + name + ".service"} {
+					if err := os.WriteFile(filepath.Join(dir, f), []byte("x\n"), 0o600); err != nil {
+						tb.Fatal(err)
+					}
+				}
+			}
+			spec, _ := p.publish(t, remotePlugin, true)
+			if _, err := p.install(t, home, "dev", spec); err != nil {
+				tb.Errorf("Install beside what a cut-off write left: %v; want it installed", err)
+			}
+			h, err := p.l.Home(tb.Context(), def.HomeRequest{Caller: caller(), Home: home})
+			if ids := slices.Sorted(maps.Keys(h.Remote.IDs)); err != nil || !slices.Equal(ids, []string{"acme/echo-remote"}) {
+				tb.Errorf("Home.Remote.IDs = %q, %v; want acme/echo-remote alone", ids, err)
+			}
+		})
 	})
 	t.Run("the label", func(t *testing.T) {
 		p, home, _ := setup(t, "remote")
