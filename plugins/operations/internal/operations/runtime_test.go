@@ -17,7 +17,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // plugin verify and plugin smoke of remote code (ADR-061 decisions 54, 55, 71 and 74 to
@@ -110,15 +109,6 @@ func verifyOf(t *testing.T, l Library, home, spec string) (def.Verified, []strin
 	return v, steps, err
 }
 
-// remoteFails marks the cases of this file that fail until Verify and Smoke of remote code
-// are built.
-var remoteFails = expectfail.Set{
-	"verify: the steps pass on a throwaway home": "lane V3: Verify of remote code is not built",
-	"verify: what is refused before any step":    "lane V3: Verify of remote code is not built",
-	"verify: the steps that do not run":          "lane V3: Verify of remote code is not built",
-	"verify: the steps that fail":                "lane V3: Verify of remote code is not built",
-}
-
 // Verify of remote code: the signature and the attestation, then the step image, which
 // fetches the layer that pins the image and has Unit pull it by the pinned digest, and
 // the step suites, which reads the unit name first, reads image.yaml of the home, starts
@@ -127,7 +117,7 @@ var remoteFails = expectfail.Set{
 // attestation, and stops the unit with its image where the runtime did not hold it
 // before. The site's home gains nothing.
 func TestVerifyOfRemoteCode(t *testing.T) {
-	remoteFails.Run(t, "verify: the steps pass on a throwaway home", func(tb testing.TB) {
+	t.Run("verify: the steps pass on a throwaway home", func(t *testing.T) {
 		for _, held := range []bool{false, true} {
 			b := newRunBox()
 			b.held = held
@@ -135,28 +125,28 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 			before := tree(t, Home{Dir: home})
 			v, steps, err := verifyOf(t, l, home, spec)
 			if err != nil || !v.Passed || len(steps) != 4 || !strings.HasPrefix(steps[2], "image pass: ") || !strings.HasPrefix(steps[3], "suites pass: ") {
-				tb.Fatalf("Verify = %q, passed %t, %v; want the four steps passed", steps, v.Passed, err)
+				t.Fatalf("Verify = %q, passed %t, %v; want the four steps passed", steps, v.Passed, err)
 			}
 			if want := []string{"Unit state", "Unit pull", "Unit start", "Suite", "Unit stop"}; !slices.Equal(b.log, want) || !slices.Equal(b.stops, []bool{!held}) {
-				tb.Errorf("the calls %q, the stops removing the image %v; want %q and the image removed where it was not held", b.log, b.stops, want)
+				t.Errorf("the calls %q, the stops removing the image %v; want %q and the image removed where it was not held", b.log, b.stops, want)
 			}
 			q, image := b.q[0], p.reg.Host+"/echo-remote@"
 			if q.Runtime != "remote" || !strings.HasPrefix(q.Image, image) || q.RunnerImage != "registry.test/site/aiops@sha256:"+strings.Repeat("cd", 32) ||
 				q.ID != "acme/echo-remote" || q.Home == home || q.Definitions["echoers"] != "0.2" || !slices.Equal(q.Halves, []string{"obligations"}) {
-				tb.Errorf("the request of Suite: %+v", q)
+				t.Errorf("the request of Suite: %+v", q)
 			}
 			if !strings.Contains(b.homes["remote/units/acme/echo-remote/compose.yaml"], "image: "+q.Image) || b.homes["plugin.yaml"] != remoteFiles("acme/echo-remote", nil)["plugin.yaml"] {
-				tb.Errorf("the throwaway home held %q", b.homes)
+				t.Errorf("the throwaway home held %q", b.homes)
 			}
 			if _, err := os.Stat(q.Home); err == nil {
-				tb.Errorf("the throwaway home %s is left", q.Home)
+				t.Errorf("the throwaway home %s is left", q.Home)
 			}
 			if !equal(tree(t, Home{Dir: home}), before) {
-				tb.Errorf("Verify wrote into the home")
+				t.Errorf("Verify wrote into the home")
 			}
 		}
 	})
-	remoteFails.Run(t, "verify: what is refused before any step", func(tb testing.TB) {
+	t.Run("verify: what is refused before any step", func(t *testing.T) {
 		b := newRunBox()
 		l, p, home, _ := verifySite(t, b)
 		_, out := p.publish(t, remotePlugin, true)
@@ -167,21 +157,21 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		b.log = nil
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: out, Home: home}); !errors.Is(err, def.ErrRefused) ||
 			!strings.Contains(err.Error(), "plugin push") || len(v.Steps) != 0 {
-			tb.Errorf("Verify of a layout of remote code = %+v, %v; want a refusal naming plugin push and no step", v, err)
+			t.Errorf("Verify of a layout of remote code = %+v, %v; want a refusal naming plugin push and no step", v, err)
 		}
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: unsigned, Home: home}); !errors.Is(err, def.ErrRefused) ||
 			!strings.Contains(err.Error(), "check 5") || len(v.Steps) != 0 {
-			tb.Errorf("Verify of unsigned remote code = %+v, %v; want check 5 and no step", v, err)
+			t.Errorf("Verify of unsigned remote code = %+v, %v; want check 5 and no step", v, err)
 		}
 		if v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: reserved, Home: home}); !errors.Is(err, def.ErrRefused) ||
 			!strings.Contains(err.Error(), "check 5") || len(v.Steps) != 0 {
-			tb.Errorf("Verify of an aiops/ remote artifact signed by the release key = %+v, %v; want check 5 and no step", v, err)
+			t.Errorf("Verify of an aiops/ remote artifact signed by the release key = %+v, %v; want check 5 and no step", v, err)
 		}
 		if len(b.log) != 0 {
-			tb.Errorf("a refusal before the steps reached the runtime: %q", b.log)
+			t.Errorf("a refusal before the steps reached the runtime: %q", b.log)
 		}
 	})
-	remoteFails.Run(t, "verify: the steps that do not run", func(tb testing.TB) {
+	t.Run("verify: the steps that do not run", func(t *testing.T) {
 		for name, c := range map[string]struct {
 			edit  func(b *runBox, home string)
 			steps []string
@@ -212,44 +202,44 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 			c.edit(b, home)
 			v, steps, err := verifyOf(t, l, home, spec)
 			if err != nil || v.Passed || len(steps) != 4 || !slices.Equal(b.log, c.calls) {
-				tb.Errorf("%s: Verify = %q, passed %t, %v, calls %q; want not passed and the calls %q", name, steps, v.Passed, err, b.log, c.calls)
+				t.Errorf("%s: Verify = %q, passed %t, %v, calls %q; want not passed and the calls %q", name, steps, v.Passed, err, b.log, c.calls)
 				continue
 			}
 			for i, w := range c.steps {
 				if w = strings.ReplaceAll(w, "HOME", home); !strings.HasPrefix(steps[2+i], w) {
-					tb.Errorf("%s: step %q; want %q", name, steps[2+i], w)
+					t.Errorf("%s: step %q; want %q", name, steps[2+i], w)
 				}
 			}
 		}
 	})
-	remoteFails.Run(t, "verify: the steps that fail", func(tb testing.TB) {
+	t.Run("verify: the steps that fail", func(t *testing.T) {
 		b := newRunBox()
 		l, _, home, spec := verifySite(t, b)
 		b.fails = map[string]error{"pull": errors.New("manifest unknown")}
 		_, steps, _ := verifyOf(t, l, home, spec)
 		if len(steps) != 4 || !regexp.MustCompile(`^image fail: the pull of \S+@(sha256:\w+) by the pinned digest (sha256:\w+): manifest unknown$`).MatchString(steps[2]) ||
 			steps[3] != "suites not-run: the step image did not pass" || slices.Contains(b.log, "Unit start") {
-			tb.Errorf("a pull that fails: %q, calls %q", steps, b.log)
+			t.Errorf("a pull that fails: %q, calls %q", steps, b.log)
 		}
 		b.fails, b.log = nil, nil
 		b.suite.Definitions[0].Failed = []string{"echoers/reply"}
 		if _, steps, _ := verifyOf(t, l, home, spec); len(steps) != 4 || steps[3] != "suites fail: echoers/reply: the obligation failed" {
-			tb.Errorf("a failed obligation: %q", steps)
+			t.Errorf("a failed obligation: %q", steps)
 		}
 		b.suite.Definitions[0].Failed, b.suite.Definitions[0].Revision = nil, 2
 		if _, steps, _ := verifyOf(t, l, home, spec); len(steps) != 4 || !strings.HasPrefix(steps[3], "suites fail: the suites ran echoers 0.2 at revision 2, obligations in [remote] against ") ||
 			!strings.HasSuffix(steps[3], ", and the attestation names echoers 0.2 at revision 1, obligations in [remote]") {
-			tb.Errorf("suites that ran other than the attestation names: %q", steps)
+			t.Errorf("suites that ran other than the attestation names: %q", steps)
 		}
 		b.suite.Definitions[0].Revision = 1
 		b.suiteErr = fmt.Errorf("the run passed its bound of 10m0s, and its runner container was stopped and removed: %w", context.DeadlineExceeded)
 		if _, steps, _ := verifyOf(t, l, home, spec); len(steps) != 4 || !strings.HasPrefix(steps[3], "suites fail: the run passed its bound of 10m0s") {
-			tb.Errorf("a run past its bound: %q", steps)
+			t.Errorf("a run past its bound: %q", steps)
 		}
 		b.suiteErr = nil
 		b.refusal = &launch.UnitRefusal{Point: launch.PointUser, Object: "remote-plugin-acme--echo-remote", Found: []string{"0:0"}, Stopped: true}
 		if _, steps, _ := verifyOf(t, l, home, spec); len(steps) != 4 || !strings.HasPrefix(steps[3], "suites fail: ") || !strings.Contains(steps[3], "the instance that this run started was stopped") {
-			tb.Errorf("a refusal of the unit: %q", steps)
+			t.Errorf("a refusal of the unit: %q", steps)
 		}
 	})
 }

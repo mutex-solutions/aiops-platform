@@ -48,10 +48,13 @@
 # Suite revision 15 moves into Run the case of plugin check of remote code with no
 # container runtime, O37, which the operations row passes once Check runs remote code
 # and reports step 7 not run (ADR-061 decisions 53 and 62; lane T3 of group 3).
+# Suite revision 16 moves into Run the case of plugin verify of remote code with no
+# container runtime, O38, which the operations row passes once Verify runs the steps
+# image and suites of remote code (ADR-061 decisions 54 and 76; lane V3 of group 3).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 15
+suite: 16

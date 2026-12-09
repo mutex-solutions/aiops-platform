@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -23,27 +22,6 @@ import (
 // them from 0.5; the row runs them, each marked expected to fail until its code lands
 // (ADR-063 decision 29). Nothing records them (deftest.Ran).
 func RunRemote(t *testing.T, mount Mount) {
-	t.Run("operations.O38 plugin verify of remote code with no container runtime runs neither the step image nor suites, and does not pass", func(t *testing.T) {
-		u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
-		u.s.Runtime(Runtime{})
-		spec := u.remote(true)
-		u.s.Runtime(Runtime{None: true})
-		v, err := u.verify(spec)
-		var got []string
-		for _, s := range v.Steps {
-			got = append(got, s.Name+" "+s.Outcome)
-		}
-		if want := []string{"signature pass", "attestation pass", "image not-run", "suites not-run"}; err != nil || v.Passed || !slices.Equal(got, want) {
-			t.Errorf("verify = %q, passed %v, %v; want %q and no pass", got, v.Passed, err, want)
-		}
-		// An artifact with no verified signature runs neither step (ADR-020 decision 45).
-		u = use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
-		u.s.Runtime(Runtime{})
-		if v, err := u.verify(u.remote(false)); !errors.Is(err, operations.ErrRefused) || len(v.Steps) != 0 {
-			t.Errorf("verify of an unsigned remote artifact = %+v, %v; want ErrRefused and no step", v, err)
-		}
-	})
-
 	t.Run("operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox", func(t *testing.T) {
 		u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
 		u.s.Runtime(Runtime{Kernel: "kernel"})

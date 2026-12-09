@@ -176,6 +176,7 @@ type checkRun struct {
 	scene       *def.Scenario           // the scenario a pack ran
 	scenery     []launch.Diagnostic     // its failures, step 8
 	attestation []byte                  // the statement that step 7 packed, of the artifact's digest
+	unit        *launch.SuiteRequest    // for plugin verify of remote code: the image, the runner image, the home and the id
 }
 
 func hasError(ds []launch.Diagnostic) bool {
@@ -275,6 +276,9 @@ func (c *checkRun) suiteRequest(defs map[string]string) launch.SuiteRequest {
 	q := launch.SuiteRequest{Dir: c.r.Dir, Definitions: defs}
 	if c.remote() {
 		q.Runtime, q.Against = "remote", c.r.Against
+	}
+	if u := c.unit; u != nil {
+		q.Image, q.RunnerImage, q.Home, q.ID = u.Image, u.RunnerImage, u.Home, u.ID
 	}
 	return q
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -152,6 +153,15 @@ func fetch(ctx context.Context, src content.Fetcher, d ocispec.Descriptor) ([]by
 		return nil, refused("%s is %d bytes, more than the %d a %s may hold", d.Digest, d.Size, limit, d.MediaType)
 	}
 	b, err := content.FetchAll(ctx, src, d)
+	if errors.Is(err, content.ErrMismatchedDigest) {
+		// The bytes again, unverified, so that the refusal names both digests (ADR-020
+		// decision 34, "It fails and names what differs").
+		if rc, ferr := src.Fetch(ctx, d); ferr == nil {
+			raw, _ := io.ReadAll(io.LimitReader(rc, limit))
+			_ = rc.Close()
+			err = fmt.Errorf("%w: the bytes served hash to sha256:%x, and the descriptor names %s", err, sha256.Sum256(raw), d.Digest)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", d.MediaType, d.Digest, err)
 	}

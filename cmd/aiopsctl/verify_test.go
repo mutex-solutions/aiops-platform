@@ -357,14 +357,9 @@ var verifyCases = []struct {
 	}},
 }
 
-// verifyFails marks the cases that fail until plugin verify and plugin smoke of remote
-// code are built.
+// verifyFails marks the case that fails until plugin smoke of remote code is built.
 var verifyFails = expectfail.Set{
-	"verify passes against the pulled image and leaves nothing":                           "lane V3: plugin verify of remote code is not built",
-	"the changed copies fail and name what differs":                                       "lane V3: plugin verify of remote code is not built",
-	"a runtime that holds the unit name gives suites not-run and leaves it untouched":     "lane V3: plugin verify of remote code is not built",
-	"smoke pushes, installs the spec that the push answered and reaches ACTIVE":           "lane V3: plugin smoke of remote code is not built",
-	"verify and the path of smoke after its pack on the rootless Podman of the site user": "lane V3: plugin verify and Boot of remote code are not built",
+	"smoke pushes, installs the spec that the push answered and reaches ACTIVE": "lane V3: plugin smoke of remote code is not built",
 }
 
 // TestRemoteVerifyAndSmoke runs the cases of plugin verify and plugin smoke of remote

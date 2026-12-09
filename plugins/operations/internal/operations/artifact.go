@@ -698,8 +698,15 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (def.Verified, e
 		return v, err
 	}
 	id := a.ID + "@" + a.Version
+	remote := slices.Contains(a.Runtimes, "remote")
+	if remote && !strings.HasPrefix(r.Spec, "oci://") {
+		return def.Verified{}, refused("%s is remote code, which plugin verify reads from a registry alone, where its image is: plugin push the layout %s and verify the spec that the push answers (ADR-047 decision 42; ADR-020 decision 34)", id, r.Spec)
+	}
 	v.Steps = []def.VerifyStep{{Name: "signature", Outcome: "pass", Reason: "signer " + v.Signer},
 		{Name: "attestation", Outcome: "pass", Reason: "names " + id + " at " + d.Digest.String()}}
+	if remote {
+		return v, l.verifyRemote(ctx, r, h, src, a, &v)
+	}
 	st, err := l.verifySuites(ctx, r, src, a)
 	v.Steps = append(v.Steps, st)
 	v.Passed = st.Outcome == "pass"
