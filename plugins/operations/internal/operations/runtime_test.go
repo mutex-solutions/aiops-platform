@@ -18,6 +18,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -119,7 +120,7 @@ func verifySite(t *testing.T, b *runBox) (Library, *publisher, string, string) {
 
 // verifyOf runs plugin verify of spec on home and returns the steps, each "<name>
 // <outcome>: <reason>".
-func verifyOf(t *testing.T, l Library, home, spec string) (def.Verified, []string, error) {
+func verifyOf(t testing.TB, l Library, home, spec string) (def.Verified, []string, error) {
 	t.Helper()
 	v, err := l.Verify(t.Context(), def.SpecRequest{Caller: caller(), Spec: spec, Home: home})
 	var steps []string
@@ -260,6 +261,28 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		b.refusal = &launch.UnitRefusal{Point: launch.PointUser, Object: "remote-plugin-acme--echo-remote", Found: []string{"0:0"}, Stopped: true}
 		if _, steps, _ := verifyOf(t, l, home, spec); len(steps) != 4 || !strings.HasPrefix(steps[3], "suites fail: ") || !strings.Contains(steps[3], "the instance that this run started was stopped") {
 			t.Errorf("a refusal of the unit: %q", steps)
+		}
+	})
+}
+
+// Verify of remote code whose plugin feeds no definition that a suite runs, as one that
+// uses callback keys alone: the step suites still runs the binary in a runner container
+// once, for the handshake with checks 3 and 9 (step 4 with no definition), and passes
+// only where that run passed, in words of what ran (ADR-061 decision 54; ADR-020
+// decision 34).
+func TestVerifyOfRemoteCodeThatFeedsNoSuite(t *testing.T) {
+	b := newRunBox()
+	b.sum.Registers = nil
+	l, _, home, spec := verifySite(t, b)
+	expectfail.Run(t, "the step suites passes with no run where no definition is suited: round 2 of group 3 fixes it", func(t testing.TB) {
+		v, steps, err := verifyOf(t, l, home, spec)
+		if want := []string{"Unit state", "Unit pull", "Unit start", "Suite", "Unit stop"}; err != nil || !v.Passed || !slices.Equal(b.log, want) ||
+			len(b.q) != 1 || len(b.q[0].Definitions) != 0 || len(steps) != 4 || !strings.HasPrefix(steps[3], "suites pass: the handshake against ") || strings.Contains(steps[3], "obligations") {
+			t.Fatalf("Verify of a plugin that feeds no suite = %q, passed %t, %v, calls %q; want the handshake run once in the runner container and passed", steps, v.Passed, err, b.log)
+		}
+		b.suite = launch.SuiteReport{Definitions: []launch.SuiteResult{{Failed: []string{"TestActivation"}}}}
+		if v, steps, _ := verifyOf(t, l, home, spec); v.Passed || len(steps) != 4 || !strings.HasPrefix(steps[3], "suites fail: TestActivation") {
+			t.Errorf("a handshake that fails: %q; want the step suites failed naming it", steps)
 		}
 	})
 }
