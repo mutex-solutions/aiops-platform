@@ -18,6 +18,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -34,6 +35,7 @@ type runBox struct {
 	held     bool               // the runtime holds the image of the unit before a pull
 	suite    launch.SuiteReport // what Suite answers
 	suiteErr error
+	preErr   error            // what Suite with Preflight answers
 	rows     []launch.RowWait // what Boot state reads
 	bootErr  error
 	log      []string // "Unit <action>", "Suite", "Image", "Boot <action>", in order
@@ -74,6 +76,10 @@ func (b *runBox) Image(ctx context.Context, q launch.ImageRequest) (launch.Image
 func (b *runBox) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
 	if q.Image == "" { // plugin check, or the pack of smoke
 		return b.unitBox.Suite(ctx, q)
+	}
+	if q.Preflight {
+		b.log = append(b.log, "Suite preflight")
+		return launch.SuiteReport{}, b.preErr
 	}
 	b.log, b.q = append(b.log, "Suite"), append(b.q, q)
 	if bs, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml")); err == nil {
@@ -262,6 +268,32 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 			t.Errorf("a refusal of the unit: %q", steps)
 		}
 	})
+}
+
+// The checks that come before the runner container starts, a reference of image.yaml
+// that is no reference of a registry by digest, a path or a tag, one that the runtime
+// does not hold, and a binary that is not carried, give the step suites not-run or
+// not-built before the unit starts: nothing starts (ADR-061 decision 81).
+func TestVerifyOfRemoteCodeStartsNothingForARunThatCannotHappen(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		step string
+	}{
+		"a path":                {fmt.Errorf("%w: /srv/aiops/layout@sha256:%s: no reference of a registry by digest", launch.ErrNoImage, strings.Repeat("01", 32)), "suites not-run: no kernel image: /srv/aiops/layout@"},
+		"a tag":                 {fmt.Errorf("%w: registry.test/site/aiops:0.1.0: no reference of a registry by digest", launch.ErrNoImage), "suites not-run: no kernel image: registry.test/site/aiops:0.1.0"},
+		"an unheld reference":   {fmt.Errorf("%w: registry.test/site/aiops@sha256:%s: not held", launch.ErrNoImage, strings.Repeat("cd", 32)), "suites not-run: no kernel image: registry.test/site/aiops@"},
+		"no binary is embedded": {fmt.Errorf("%w: this aiopsctl embeds no binary", launch.ErrNotCarried), "suites not-built: launch: "},
+	} {
+		b := newRunBox()
+		l, _, home, spec := verifySite(t, b)
+		b.preErr = c.err
+		expectfail.Run(t, "verify starts the unit before the checks of the runner: round 2 of group 3 fixes it", func(t testing.TB) {
+			v, steps, err := verifyOf(t, l, home, spec)
+			if want := []string{"Unit state", "Unit pull", "Suite preflight", "Unit stop"}; err != nil || v.Passed || len(steps) != 4 || !strings.HasPrefix(steps[3], c.step) || !slices.Equal(b.log, want) {
+				t.Errorf("%s: Verify = %q, %v, calls %q; want %q and the calls %q", name, steps, err, b.log, c.step, want)
+			}
+		})
+	}
 }
 
 // Verify of remote code whose plugin feeds no definition that a suite runs, as one that

@@ -313,7 +313,11 @@ type GenerateRequest struct {
 // of the manifest in Dir, started as a local process (plugin check); with Image, the
 // plugin image by digest, on the container of its unit in the throwaway home Home for
 // the plugin id ID, dialled from a runner container of RunnerImage, the kernel image
-// (plugin verify).
+// (plugin verify). Preflight, with RunnerImage, runs nothing: it makes the checks that
+// come before the runner container starts, the binary carried, the reference of
+// RunnerImage of a registry by digest, the image held under it and the binary fit to
+// its platform, and answers an empty report or the error of the first that fails, so
+// that plugin verify starts no unit for a run that cannot happen (ADR-061 decision 81).
 type SuiteRequest struct {
 	Dir         string
 	Definitions map[string]string
@@ -324,6 +328,7 @@ type SuiteRequest struct {
 	Image       string
 	RunnerImage string
 	Home, ID    string
+	Preflight   bool
 }
 
 // SuiteReport is per definition its suite revision, the halves that ran and each

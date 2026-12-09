@@ -18,6 +18,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Suite of plugin verify (ADR-044 decision 33, its notes of 2026-11-28 to 2026-12-07;
@@ -105,6 +106,43 @@ func TestSuiteOfPluginVerify(t *testing.T) {
 			t.Errorf("the run directory holds %s = %q; want %q", k, files[k], v)
 		}
 	}
+}
+
+// Suite with Preflight runs nothing: with no embedded binary it answers ErrNotCarried;
+// with one, a reference of RunnerImage that is a path answers ErrNoImage, and one that
+// the runtime holds for the platform of the binary an empty report, each with no
+// container run (ADR-061 decision 81).
+func TestSuiteOfPluginVerifyPreflight(t *testing.T) {
+	home, dir := verifyHome(t)
+	q := launch.SuiteRequest{Dir: dir, Runtime: "remote", Image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32),
+		RunnerImage: "registry.test/site/aiops@sha256:" + strings.Repeat("cd", 32), Home: home, ID: "acme/echo-remote", Preflight: true}
+	var calls []string
+	seam := func(_ context.Context, c container.Cmd) ([]byte, error) {
+		calls = append(calls, c.Args[0])
+		switch c.Args[0] {
+		case "version":
+			return []byte(`{"Os":"linux","Arch":"amd64","Components":[{"Name":"Engine"}]}`), nil
+		case "image":
+			return []byte(`["` + c.Args[len(c.Args)-1] + `"] linux/amd64`), nil
+		case "run":
+			return nil, os.WriteFile(filepath.Join(strings.TrimSuffix(strings.TrimPrefix(c.Args[slices.Index(c.Args, "--mount")+1], "type=bind,src="), ",dst="+container.RunMount), "report.json"), []byte(`{}`), 0o600)
+		}
+		return nil, nil
+	}
+	expectfail.Run(t, "Suite of plugin verify reads no Preflight and runs the container: round 2 of group 3 fixes it", func(t testing.TB) {
+		if _, err := (Tools{Signed: []byte("signed"), Runtime: container.Runtime{Exec: seam}}).Suite(t.Context(), q); !errors.Is(err, launch.ErrNotCarried) || slices.Contains(calls, "run") {
+			t.Errorf("Preflight with no embedded binary: %v, calls %q; want ErrNotCarried and nothing run", err, calls)
+		}
+		tl := Tools{Signed: []byte("signed"), Suites: fstest.MapFS{"suites/runtime-remote.test": {Data: staticBinary()}}, Runtime: container.Runtime{Exec: seam}}
+		path := q
+		path.RunnerImage = "/srv/aiops/layout@sha256:" + strings.Repeat("01", 32)
+		if _, err := tl.Suite(t.Context(), path); !errors.Is(err, launch.ErrNoImage) || slices.Contains(calls, "run") {
+			t.Errorf("Preflight of a path: %v, calls %q; want ErrNoImage and nothing run", err, calls)
+		}
+		if rep, err := tl.Suite(t.Context(), q); err != nil || len(rep.Definitions) != 0 || slices.Contains(calls, "run") {
+			t.Errorf("Preflight of a held reference = %+v, %v, calls %q; want an empty report and nothing run", rep, err, calls)
+		}
+	})
 }
 
 // A run past VerifyBound fails with the bound named, its runner container removed.
