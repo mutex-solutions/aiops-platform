@@ -3,7 +3,7 @@
 `{{.ID}}` contributes to the `{{.Registry}}` registry of the platform. `aiopsctl plugin new
 {{.Registry}} {{.ID}} --lang go{{if .Remote}} --runtime remote{{end}}` wrote it: every method under `internal/` is a stub that
 returns "not implemented" until it is written.
-{{- if .Remote}}
+{{if .Remote -}}
 
 It is remote code: it runs in a process of its own, which `cmd/{{.Name}}` starts. That
 main serves the value `Plugin` of `plugin.go` over the remote protocol, the same value
@@ -46,6 +46,15 @@ versions of it that the fixtures were recorded against.
 
 ## The row
 
+{{if .Remote -}}
+`bundle.yaml` inserts one row, disabled. Once the plugin is installed and started, enable
+it: `plugin start` runs its unit, and the enable of a row whose unit never started is
+refused.
+
+    aiopsctl plugin start {{.ID}}
+    aiopsctl plugin enable {{.Name}}:{{.Name}}
+{{- else -}}
 `bundle.yaml` inserts one row, disabled. Once the plugin is installed, enable it with:
 
     aiopsctl plugin enable {{.Name}}:{{.Name}}
+{{- end}}
