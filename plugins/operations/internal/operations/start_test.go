@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -655,12 +654,10 @@ func TestRenewKernelPastAStateThatFails(t *testing.T) {
 	l, home := site(t, b)
 	before := tree(t, Home{Dir: home})
 	b.fails = map[string]error{"state": errors.New("docker compose config of compose.yaml: exit status 15")}
-	expectfail.Run(t, "plugin renew-kernel ends at the first state read that fails: round 3 of group 3 fixes it", func(tb testing.TB) {
-		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
-		name := unit.Name("acme/echo-remote")
-		if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != "docker restart "+name ||
-			!strings.Contains(r.Units[0].Reason, "exit status 15") || tree(t, Home{Dir: home})["remote/kernel/cert.pem"] == before["remote/kernel/cert.pem"] {
-			tb.Errorf("RenewKernel past a state that fails: %+v, %v; want the pair renewed and the unit not-restarted with its reason and command", r.Units, err)
-		}
-	})
+	r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	name := unit.Name("acme/echo-remote")
+	if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != "docker restart "+name ||
+		!strings.Contains(r.Units[0].Reason, "exit status 15") || tree(t, Home{Dir: home})["remote/kernel/cert.pem"] == before["remote/kernel/cert.pem"] {
+		t.Errorf("RenewKernel past a state that fails: %+v, %v; want the pair renewed and the unit not-restarted with its reason and command", r.Units, err)
+	}
 }

@@ -37,13 +37,17 @@ const (
 
 // spec is what the rendered fragment fixes, as docker compose config reads it: the
 // unit name, which names the project, the container and the network; the image by
-// digest; the user; and the one bind.
+// digest; the user; and the one bind. odd says how a fragment is not of the shape that
+// install renders, nil where it is.
 type spec struct {
 	file, name, image, digest, user, source string
+	odd                                     error
 }
 
 // spec reads the fragment of the plugin id of home through docker compose config, the
-// reader of the program that runs it; no Compose is ErrNoRuntime.
+// reader of the program that runs it; no Compose is ErrNoRuntime. A fragment of another
+// shape than install renders is read as far as it goes and noted in odd, which the
+// actions that run the fragment refuse and state, which judges nothing, does not.
 func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 	s := spec{file: filepath.Join(home, "remote", "units", filepath.FromSlash(id), "compose.yaml")}
 	if _, err := os.Stat(s.file); err != nil {
@@ -69,9 +73,12 @@ func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 	}
 	in, ok := c.Services["instance"]
 	if !ok || len(in.Volumes) != 1 || in.ContainerName != c.Name {
-		return s, fmt.Errorf("%s is not the fragment that install renders", s.file)
+		s.odd = fmt.Errorf("%s is not the fragment that install renders", s.file)
 	}
-	s.name, s.image, s.user, s.source = c.Name, in.Image, in.User, in.Volumes[0].Source
+	s.name, s.image, s.user = c.Name, in.Image, in.User
+	if len(in.Volumes) > 0 {
+		s.source = in.Volumes[0].Source
+	}
 	_, s.digest, _ = strings.Cut(s.image, "@")
 	return s, nil
 }
@@ -386,6 +393,9 @@ func (r Runtime) addrs() ([]netip.Addr, error) {
 // Unit runs one action on the unit of q.ID in q.Home (ADR-061 decision 47).
 func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
 	s, err := r.spec(ctx, q.Home, q.ID)
+	if err == nil && q.Action != "state" {
+		err = s.odd
+	}
 	if err != nil {
 		return launch.UnitReport{}, err
 	}

@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -487,11 +486,9 @@ func TestUnitStartLeavesWhatItDidNotMake(t *testing.T) {
 func TestUnitStateJudgesNoFragment(t *testing.T) {
 	w := newWorld(t)
 	w.extra = true
-	expectfail.Run(t, "state refuses a fragment that install does not render: round 3 of group 3 fixes it", func(tb testing.TB) {
-		if r, err := w.unit("state"); err != nil || r.Target != "compose" || r.Container != nil {
-			tb.Errorf("state of a fragment with an added mount: %+v, %v; want the facts and no error", r, err)
-		}
-	})
+	if r, err := w.unit("state"); err != nil || r.Target != "compose" || r.Container != nil {
+		t.Errorf("state of a fragment with an added mount: %+v, %v; want the facts and no error", r, err)
+	}
 	for _, action := range []string{"start", "stop", "pull"} {
 		w.calls = nil
 		if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || w.ran("docker compose -f "+filepath.Join(w.home, "remote", "units", "acme", "echo-remote", "compose.yaml")+" up") {

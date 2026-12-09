@@ -432,7 +432,8 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change
 
 // RenewKernel is plugin renew-kernel (ADR-061 decisions 70 and 73; ADR-041 decision 43).
 // It reads the state of the unit of every installed remote plugin id, ending with
-// nothing written on a host with no container runtime; under the lock it refuses a home
+// nothing written on a host with no container runtime, and keeping another error of a
+// read for the report of its id; under the lock it refuses a home
 // with no remote/kernel/, checks the closed directories, makes a new pair of the kernel
 // with the function of install, writes its certificate as kernel.pem into the directory
 // of every instance, which it labels, and replaces remote/kernel/; then with no lock it
@@ -445,11 +446,13 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 		return def.Renewed{}, err
 	}
 	ids := remoteIDs(h)
-	states := map[string]launch.UnitReport{}
+	states, unread := map[string]launch.UnitReport{}, map[string]error{}
 	for _, id := range ids {
-		if states[id], err = l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "state"}); err != nil {
+		states[id], err = l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "state"})
+		if errors.Is(err, launch.ErrNoRuntime) || errors.Is(err, launch.ErrNotCarried) {
 			return def.Renewed{}, err
 		}
+		unread[id] = err
 	}
 	var out def.Renewed
 	var notes []string
@@ -500,7 +503,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 	}
 	var failed []string
 	for _, id := range ids {
-		u := l.restart(ctx, r.Caller, h, id, states[id])
+		u := l.restart(ctx, r.Caller, h, id, states[id], unread[id])
 		if u.Outcome == def.UnitNotRestarted {
 			failed = append(failed, id)
 		}
@@ -513,16 +516,21 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 }
 
 // restart restarts the unit of id that ran on the new pair, as Start restarts one where
-// it made a new pair (ADR-061 decision 70, step 3; decision 73).
-func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, st launch.UnitReport) def.UnitDone {
+// it made a new pair (ADR-061 decision 70, step 3; decision 73); a unit whose state did
+// not read, unread, is not-restarted with the restart to run.
+func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, st launch.UnitReport, unread error) def.UnitDone {
 	u := def.UnitDone{ID: id, Target: cmp.Or(st.Target, "compose")}
-	if !ours(h, id, st) {
-		u.Outcome = def.UnitNotRunning
-		return u
-	}
 	again := "docker restart " + unit.Name(id)
 	if u.Target == "systemd" {
 		again = "systemctl restart " + unit.Name(id)
+	}
+	switch {
+	case unread != nil:
+		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, unread.Error(), again
+		return u
+	case !ours(h, id, st):
+		u.Outcome = def.UnitNotRunning
+		return u
 	}
 	in, why := l.check5(ctx, h, id)
 	if why == "" {
