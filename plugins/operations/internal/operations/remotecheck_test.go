@@ -11,6 +11,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -59,7 +60,8 @@ func (b checkRemoteBox) Gate(_ context.Context, q launch.GateRequest) (launch.Ve
 // signature, the digest or the attestation, checks 5 and 10, not evaluated, since no
 // artifact was packed; step 7 names what the host lacks, NotRun names it, no attestation
 // is signed, and Passed is true. A denial of the gate there, as of check 9 or check 8,
-// fails step 7; and a build that fails for another reason fails it too.
+// fails step 7; and a build that fails for another reason fails it too, as a directory with
+// no Containerfile does on every host, which plugin pack refuses (ADR-047 decision 24).
 func TestCheckOfRemoteCode(t *testing.T) {
 	noRuntime := fmt.Errorf("%w: docker: exec: \"docker\": executable file not found in $PATH", launch.ErrNoRuntime)
 	for _, c := range []struct {
@@ -130,6 +132,13 @@ func TestCheckOfRemoteCode(t *testing.T) {
 			}},
 		{name: "no bundle with no container runtime", files: map[string]string{"bundle.yaml": ""}, imageErr: noRuntime,
 			want: []string{"pass", "pass", "pass", "pass", "pass", "not applicable", "fail", "skipped"}},
+		{name: "no Containerfile with no container runtime", files: map[string]string{"Containerfile": "-"}, imageErr: noRuntime,
+			want: []string{"pass", "pass", "pass", "pass", "pass", "not applicable", "fail", "skipped"},
+			check: func(t testing.TB, b checkRemoteBox, r def.CheckReport) {
+				if ds := r.Steps[6].Diagnostics; len(b.images) != 0 || len(ds) != 1 || !strings.Contains(ds[0].Text, "build file, Containerfile, at the root of the plugin directory") {
+					t.Errorf("step 7 says %+v after %d images; want the refusal of plugin pack and no build", ds, len(b.images))
+				}
+			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := map[string]string{}
@@ -138,6 +147,9 @@ func TestCheckOfRemoteCode(t *testing.T) {
 			}
 			for name, data := range c.files {
 				files[name] = data
+				if data == "-" {
+					delete(files, name)
+				}
 			}
 			dir := pluginDir(t, files)
 			if files["bundle.yaml"] == "" {
@@ -146,16 +158,18 @@ func TestCheckOfRemoteCode(t *testing.T) {
 			against := pluginDir(t, map[string]string{"dist.yaml": "the release"})
 			b := checkRemoteBox{remoteBox: newRemoteBox(), verdict: c.verdict}
 			b.imageErr = c.imageErr
-			r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
-			if err != nil || !slices.Equal(steps(r), c.want) || !slices.Equal(r.NotRun, c.notRun) {
-				t.Fatalf("Check = %q, NotRun %v, %v; want %q, NotRun %v\n%+v", steps(r), r.NotRun, err, c.want, c.notRun, r.Steps)
-			}
-			if c.check != nil {
-				for i := range b.suites {
-					b.suites[i].Against = strings.Replace(b.suites[i].Against, against, "/rel", 1)
+			expectfail.Set{"no Containerfile with no container runtime": "plugin check reads no Containerfile before Image: round 3 of group 3 fixes it"}.Run(t, c.name, func(tb testing.TB) {
+				r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
+				if err != nil || !slices.Equal(steps(r), c.want) || !slices.Equal(r.NotRun, c.notRun) {
+					tb.Fatalf("Check = %q, NotRun %v, %v; want %q, NotRun %v\n%+v", steps(r), r.NotRun, err, c.want, c.notRun, r.Steps)
 				}
-				c.check(t, b, r)
-			}
+				if c.check != nil {
+					for i := range b.suites {
+						b.suites[i].Against = strings.Replace(b.suites[i].Against, against, "/rel", 1)
+					}
+					c.check(tb, b, r)
+				}
+			})
 		})
 	}
 }
