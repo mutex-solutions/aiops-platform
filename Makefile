@@ -154,8 +154,11 @@ PLUGINS_DIR     := $(RUNTIME_DIR)/config/cli-plugins
 # The packages whose cases TestRemote* make remote-runtime runs; a package joins the
 # list in the commit that creates it (G3-D8).
 REMOTE_PKGS     := ./cmd/aiopsctl ./internal/container
+# The stamp of a fetch names the pins, so that a pin that moves fetches again where
+# $(RUNTIME_DIR) persists, as .runtime/ does on a developer's machine.
+FETCHED         := $(RUNTIME_DIR)/fetched-$(DOCKER_VERSION)-$(BUILDX_VERSION)-$(COMPOSE_VERSION)
 
-$(RUNTIME_DIR)/fetched:
+$(FETCHED):
 	mkdir -p $(RUNTIME_DIR)/bin $(PLUGINS_DIR)
 	curl -fsSLo $(RUNTIME_DIR)/docker.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$(DOCKER_VERSION).tgz
 	curl -fsSLo $(PLUGINS_DIR)/docker-buildx https://github.com/docker/buildx/releases/download/$(BUILDX_VERSION)/buildx-$(BUILDX_VERSION).linux-amd64
@@ -180,7 +183,7 @@ $(RUNTIME_DIR)/fetched:
 .PHONY: container-runtime
 container-runtime:
 	@[ "$$CI" = true ] || { echo 'container-runtime: it stops the docker service of the machine, so it runs where CI is "true" alone'; exit 1; }
-	$(MAKE) --no-print-directory $(RUNTIME_DIR)/fetched
+	$(MAKE) --no-print-directory $(FETCHED)
 	sudo systemctl stop docker.socket docker.service
 	echo '{}' > $(RUNTIME_DIR)/daemon.json
 	sudo systemd-run --unit=aiops-dockerd --setenv=PATH=$(RUNTIME_DIR)/bin:/usr/sbin:/usr/bin:/sbin:/bin \
@@ -203,9 +206,12 @@ container-runtime:
 # -short and `make check` skip. The test binaries are race-built and GORACE writes every
 # race report to a file; the target fails on a skip, on a race report, and on a count
 # of top-level passes other than the number of cases that go test -list lists over the
-# same packages, so no count is written by hand.
+# same packages, so no count is written by hand. The toolchain module that
+# TestRemoteVerifyAndSmoke builds the test release with is downloaded first, as the
+# builder target does.
 .PHONY: remote-runtime
 remote-runtime:
+	go mod download $(TOOLCHAIN)
 	r=$$(mktemp -d); s=0; \
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	docker version --format 'docker: client {{.Client.Version}}, engine {{.Server.Version}}' && docker buildx version && \
@@ -317,14 +323,20 @@ export MACHINE_JOB
 # fails on a skip, on a race report and on a count of top-level passes other than the
 # number of cases that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to
 # the user and the install of QEMU are steps of the job (decided under the owner's
-# delegation of 2026-12-05, S2b report §4).
+# delegation of 2026-12-05, S2b report §4). The steps on the host, the pack of the
+# example, whose image buildx builds, and the test release, run on the client and the
+# engine that $(RUNTIME_DIR)/env names where make container-runtime wrote it, as the job
+# of CI does before this target, and on the default engine otherwise, as remote-runtime
+# does; the toolchain module that the test release builds with is downloaded first.
 .PHONY: systemd-units
 systemd-units:
-	$(MAKE) --no-print-directory $(RUNTIME_DIR)/fetched
+	$(MAKE) --no-print-directory $(FETCHED)
+	go mod download $(TOOLCHAIN)
 	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || curl -fsSLo $(FEDORA_DIR)/$(FEDORA_IMAGE) $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE)
 	echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE)' | sha256sum -c -
 	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; [ -f $$f ] || curl -fsSLo $$f $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*}; \
 		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
+	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	m=$(MACHINE_DIR); s=0; rm -rf $$m; mkdir -p $$m/seed $$m/share/docker $$m/share/rpms && \
 	cp $(RUNTIME_DIR)/bin/* $$m/share/docker/ && cp $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose $$m/share/ && \
 	for p in $(POLKIT_RPMS); do cp $(RUNTIME_DIR)/$${p%%:*} $$m/share/rpms/ || exit 1; done && \

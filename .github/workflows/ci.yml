@@ -532,10 +532,12 @@ jobs:
     # pinned Fedora Cloud Base 45 image under QEMU, with KVM where the runner has it and
     # emulation otherwise, and runs the cases TestSystemdUnits* inside it as the site
     # user, on the pinned Docker as a service of the machine and on the site user's
-    # rootless Podman (see the target of the Makefile). The target needs no sudo; the two
-    # steps before it give /dev/kvm to the runner user and install the pinned QEMU, which
-    # apt checks through the signed archive. The machine's network reaches no other
-    # host; nothing is pushed or published outside the job.
+    # rootless Podman (see the target of the Makefile). The target needs no sudo; the
+    # steps before it give /dev/kvm to the runner user, install the pinned QEMU, which
+    # apt checks through the signed archive, and start the pinned container runtime, on
+    # which the target packs the remote example and builds the test release on the host
+    # (G3-D7; ADR-054 decision 34, its note of 2026-12-09). The machine's network reaches
+    # no other host; nothing is pushed or published outside the job.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -555,6 +557,7 @@ jobs:
           v=$(sed -n 's/^QEMU_PACKAGE *:= *//p' Makefile)
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86="$v" qemu-system-common="$v" qemu-system-data="$v" qemu-utils="$v"
+      - run: make container-runtime
       - run: make systemd-units
 
   postgres:
