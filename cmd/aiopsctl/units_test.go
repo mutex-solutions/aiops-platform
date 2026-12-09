@@ -26,6 +26,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
@@ -946,6 +947,7 @@ var unitCases = []struct {
 		w.ctl("plugin", "enable", w.row, "--profile", "u")
 		w.active()
 	}},
+	{"the instance of another home", anotherHome},
 	// plugin remove of the last profile stops the unit before its files go: no container,
 	// no network, the kernel container attached to neither, and no file of the unit, the
 	// instance, the pin, the line or the kernel's pair (ADR-047 decisions 35 and 37).
@@ -963,6 +965,37 @@ var unitCases = []struct {
 			w.t.Error("plugin remove left the line of the endpoint table")
 		}
 	}},
+}
+
+// A container of the unit name that binds another directory is the instance of another
+// home on the engine, and no unit of this home: plugin disable and plugin renew-kernel
+// give not-running, exit 0, print no command, and leave it and its network (ADR-047
+// decisions 33, 37 and 46; ADR-061 decisions 49 and 73). The row is enabled, so the
+// disable revokes the credential and stops the unit; the instance of this home is
+// gone and the container of the other home stands on the network of the unit name.
+func anotherHome(w *unitWorld) {
+	other := filepath.Join(w.tempDir(), "instance")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	docker(w.t, "rm", "-f", w.unit)
+	docker(w.t, "run", "-d", "--name", w.unit, "--label", caseLabel+"="+w.kernel, "--network", w.unit, "--mount", "type=bind,src="+other+",dst=/aiops/identity,readonly", w.probe, "listen", "7443")
+	// plugin disable prints no line of a unit that was not running; renew-kernel says so.
+	expectfail.Run(w.t, "a container of the unit name that binds another home is read as the unit of this home: round 3 of group 3 fixes it", func(tb testing.TB) {
+		for _, c := range [][2]string{{"plugin disable " + w.row + " --profile u", ""}, {"plugin renew-kernel", "not running " + w.id + ":"}} {
+			args, want := c[0], c[1]
+			r := w.with(tb).try(w.env["PWD"], strings.Fields(args)...)
+			if r.code != 0 || !strings.Contains(r.errOut, want) || strings.Contains(r.errOut, "docker stop") || strings.Contains(r.errOut, "docker restart") || !w.running() {
+				tb.Errorf("aiopsctl %s beside the instance of another home: exit %d, stderr %q; want exit 0, %q, no command and that instance left running", args, r.code, r.errOut, want)
+			}
+		}
+	})
+	docker(w.t, "rm", "-f", w.unit)
+	_, _ = runtimeCmd(w.t, "docker", "network", "disconnect", w.unit, w.kernel)
+	docker(w.t, "network", "rm", w.unit)
+	w.start()
+	w.ctl("plugin", "enable", w.row, "--profile", "u")
+	w.active()
 }
 
 // mustPair writes a key pair on P-256 and its certificate into dir as key.pem and

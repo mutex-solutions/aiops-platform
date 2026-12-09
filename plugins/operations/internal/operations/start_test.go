@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -42,6 +43,8 @@ type unitBox struct {
 	calls          []string            // "<action> <id>", and " locked" where write.lock was held
 	carried        bool                // Unit is carried; false answers ErrNotCarried
 	rows           []launch.Row        // the rows that every profile renders
+	rootful        bool                // the runtime is rootful
+	foreign        bool                // the container of the unit name binds another directory, which stop leaves
 }
 
 // Render renders every profile with the rows of b, and the bundle layers alone with the
@@ -86,7 +89,7 @@ func (b *unitBox) Unit(_ context.Context, q launch.UnitRequest) (launch.UnitRepo
 	case b.fails[q.Action] != nil:
 		return launch.UnitReport{}, b.fails[q.Action]
 	}
-	r := launch.UnitReport{Target: b.target, Runtime: launch.UnitRuntime{Engine: b.engine}, Kernels: []string{"aiops-kernel"}}
+	r := launch.UnitReport{Target: b.target, Runtime: launch.UnitRuntime{Engine: b.engine, Rootless: !b.rootful}, Kernels: []string{"aiops-kernel"}}
 	switch q.Action {
 	case "start":
 		if b.refusal != nil {
@@ -94,12 +97,16 @@ func (b *unitBox) Unit(_ context.Context, q launch.UnitRequest) (launch.UnitRepo
 		}
 		b.running, r.Started = true, &b.started
 	case "stop":
-		b.running = false
+		b.running = b.running && b.foreign
 	}
 	if b.running {
 		ref, err := unitImage(q.Home, q.ID)
 		_, d, _ := strings.Cut(ref, "@")
-		r.Container = &launch.UnitContainer{Running: true, Image: ref, Digest: cmp.Or(b.digest, d)}
+		src := filepath.Join(q.Home, "remote", "instances", filepath.FromSlash(q.ID))
+		if b.foreign {
+			src = filepath.Join(filepath.Dir(q.Home), "another-home", "remote", "instances", filepath.FromSlash(q.ID))
+		}
+		r.Container = &launch.UnitContainer{Running: true, Image: ref, Digest: cmp.Or(b.digest, d), Binds: []launch.Bind{{Source: src, Target: "/aiops/identity", ReadOnly: true}}}
 		if err != nil {
 			return r, err
 		}
@@ -574,4 +581,90 @@ func TestRenewKernel(t *testing.T) {
 	if _, err := renew(); err == nil || err.Error() != "operations: refused: "+home+" holds no kernel pair: no remote artifact is installed" {
 		t.Errorf("no kernel pair: %v", err)
 	}
+}
+
+// On rootful Podman, which the state of step 1 reports, Start refuses with the text of
+// ErrNoRuntime before the write phase: no pair, pin, line or label is written and nothing
+// starts (ADR-061 decision 45, its note of 2026-12-07).
+func TestStartRefusesRootfulPodmanFirst(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	if err := os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, Home{Dir: home})
+	b.engine, b.rootful, b.calls = "Podman Engine", true, nil
+	b.fails = map[string]error{"start": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
+	expectfail.Run(t, "plugin start on rootful Podman refuses after the write phase: round 3 of group 3 fixes it", func(tb testing.TB) {
+		_, err := start(t, l, home, nil)
+		if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+			!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) {
+			tb.Errorf("Start on rootful Podman: %v, calls %q; want the refusal after the state read alone, and nothing written", err, b.calls)
+		}
+	})
+}
+
+// A container of the unit name that binds another directory is the instance of another
+// home on the engine, since the unit name is a function of the id alone, and no unit of
+// this home: Disable and Remove give not-running with no command, Remove deletes the
+// files of the unit, and RenewKernel gives not-running (ADR-047 decisions 33, 37 and 46;
+// ADR-061 decisions 49 and 73).
+func TestTheInstanceOfAnotherHomeIsNoUnitOfThisHome(t *testing.T) {
+	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	for _, method := range []string{"Disable", "Remove", "RenewKernel"} {
+		b := newUnitBox()
+		b.rows = enabled
+		l, home := site(t, b)
+		l.attach = time.Millisecond
+		if _, err := l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"}); err != nil {
+			t.Fatal(err)
+		}
+		b.running, b.foreign = true, true
+		b.refusal = &launch.UnitRefusal{Point: launch.PointNotUnit, Object: unit.Name("acme/echo-remote"), Found: []string{"another bind"}}
+		expectfail.Run(t, "a container of the unit name that binds another home is read as the unit of this home: round 3 of group 3 fixes it", func(tb testing.TB) {
+			var u def.UnitDone
+			var err error
+			switch method {
+			case "Disable":
+				b.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
+				var ch def.Change
+				ch, err = l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+				u = ch.Unit
+			case "Remove":
+				var ch def.Change
+				ch, err = l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
+				u = ch.Unit
+				if _, serr := os.Stat(filepath.Join(home, "remote", "units", "acme", "echo-remote")); serr == nil {
+					tb.Errorf("Remove kept the files of the unit beside the instance of another home")
+				}
+			case "RenewKernel":
+				var r def.Renewed
+				r, err = l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+				if len(r.Units) == 1 {
+					u = r.Units[0]
+				}
+			}
+			if err != nil || u.Outcome != def.UnitNotRunning || u.Command != "" || !b.running {
+				tb.Errorf("%s beside the instance of another home: %+v, %v; want not-running, no command and that instance left", method, u, err)
+			}
+		})
+	}
+}
+
+// A state read of one unit that fails with another error than ErrNoRuntime ends no step of
+// RenewKernel: the pair is renewed, and that unit is not-restarted with the reason and the
+// command to run (ADR-061 decisions 70 and 73).
+func TestRenewKernelPastAStateThatFails(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	before := tree(t, Home{Dir: home})
+	b.fails = map[string]error{"state": errors.New("docker compose config of compose.yaml: exit status 15")}
+	expectfail.Run(t, "plugin renew-kernel ends at the first state read that fails: round 3 of group 3 fixes it", func(tb testing.TB) {
+		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+		name := unit.Name("acme/echo-remote")
+		if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != "docker restart "+name ||
+			!strings.Contains(r.Units[0].Reason, "exit status 15") || tree(t, Home{Dir: home})["remote/kernel/cert.pem"] == before["remote/kernel/cert.pem"] {
+			tb.Errorf("RenewKernel past a state that fails: %+v, %v; want the pair renewed and the unit not-restarted with its reason and command", r.Units, err)
+		}
+	})
 }

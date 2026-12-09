@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -71,6 +72,7 @@ type world struct {
 	uid      int
 	failStop bool
 	held     bool // the runtime holds the image of the unit under its reference
+	extra    bool // the fragment holds a second volume, which install does not render
 }
 
 func newWorld(t *testing.T) *world {
@@ -146,8 +148,12 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 	case c.Name == "docker" && a[0] == "compose" && !w.compose:
 		return nil, errors.New(`exit status 1: docker: 'compose' is not a docker command.`)
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "config":
-		return fmt.Appendf(nil, `{"name":%q,"services":{"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}]}}}`,
-			caseUnit, caseUnit, caseRef, w.instance()), nil
+		extra := ""
+		if w.extra {
+			extra = `,{"type":"bind","source":"/etc","target":"/host-etc"}`
+		}
+		return fmt.Appendf(nil, `{"name":%q,"services":{"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}%s]}}}`,
+			caseUnit, caseUnit, caseRef, w.instance(), extra), nil
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "up":
 		if w.nets[caseUnit] == nil {
 			w.nets[caseUnit] = w.unitNet()
@@ -457,9 +463,11 @@ func TestUnitStartLeavesWhatItDidNotMake(t *testing.T) {
 			t.Errorf("start on the systemd target %t over the instance of another home: %v, ran %q; want it refused with nothing started or stopped", systemd, err, w.calls)
 		}
 		w.calls = nil
-		if _, err := w.unit("stop"); err == nil || w.ran("systemctl stop") || w.ran("docker rm") || !b.running {
-			t.Errorf("stop on the systemd target %t of the instance of another home: %v, ran %q; want a refusal and nothing stopped", systemd, err, w.calls)
-		}
+		expectfail.Run(t, "stop refuses where a container of the unit name binds another home: round 3 of group 3 fixes it", func(tb testing.TB) {
+			if _, err := w.unit("stop"); err != nil || w.ran("systemctl stop") || w.ran("docker rm") || w.ran("docker network") || !b.running {
+				tb.Errorf("stop on the systemd target %t of the instance of another home: %v, ran %q; want nothing of this home stopped, which is no error, and nothing run", systemd, err, w.calls)
+			}
+		})
 	}
 	w := newWorld(t)
 	w.systemd = true
@@ -470,6 +478,26 @@ func TestUnitStartLeavesWhatItDidNotMake(t *testing.T) {
 	var x *launch.UnitRefusal
 	if !errors.As(err, &x) || x.Point != launch.PointImage || x.Stopped || w.ran("systemctl start") || w.ran("docker rm") || w.box(caseUnit) == nil {
 		t.Errorf("start on the systemd target over a running container of another image: %v, ran %q; want the image refused with nothing started or stopped", err, w.calls)
+	}
+}
+
+// state reads a fragment that install does not render and judges nothing, so that plugin
+// start reaches its own refusal of the unit files and renew-kernel goes on to the next
+// unit; start, stop and pull, which run the fragment, refuse it (ADR-061 decisions 45
+// and 73).
+func TestUnitStateJudgesNoFragment(t *testing.T) {
+	w := newWorld(t)
+	w.extra = true
+	expectfail.Run(t, "state refuses a fragment that install does not render: round 3 of group 3 fixes it", func(tb testing.TB) {
+		if r, err := w.unit("state"); err != nil || r.Target != "compose" || r.Container != nil {
+			tb.Errorf("state of a fragment with an added mount: %+v, %v; want the facts and no error", r, err)
+		}
+	})
+	for _, action := range []string{"start", "stop", "pull"} {
+		w.calls = nil
+		if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || w.ran("docker compose -f "+filepath.Join(w.home, "remote", "units", "acme", "echo-remote", "compose.yaml")+" up") {
+			t.Errorf("%s of a fragment with an added mount: %v, ran %q; want it refused with nothing run", action, err, w.calls)
+		}
 	}
 }
 
