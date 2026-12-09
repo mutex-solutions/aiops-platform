@@ -3,11 +3,59 @@
 package conformance
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
+
+// RunRemote runs the cases of remote code of operations 0.5 that Run does not run yet,
+// each as a subtest of t on a provider of its own: a case joins Run, and the suite
+// revision rises with it (ADR-060 decision 10), in the commit whose code makes the
+// operations row pass it, since Run is what the statement of the row attests (ADR-060
+// decision 50). The fake runs them; the row runs them, each marked expected to fail
+// until its code lands (ADR-063 decision 29). Nothing records them (deftest.Ran).
+func RunRemote(t *testing.T, mount Mount) {
+	id := EchoRemote.ID
+	dev := []string{"dev"}
+	installed := map[string]Remote{id: {Profiles: dev, Enabled: dev}}
+	t.Run("operations.O41 plugin disable and plugin remove of a remote plugin whose submission keeps the change with no confirmed result, and whose stop fails, give ErrSubmission and ErrNotStopped", func(t *testing.T) {
+		for _, method := range []string{"Disable", "Remove"} {
+			u := use(t, mount, Setup{Socket: operations.ReasonNoAnswer, Remote: installed})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}, StopFails: true})
+			var ch operations.Change
+			var err error
+			if method == "Disable" {
+				q := u.row(RemoteRow)
+				q.ConnectWait, q.Wait = time.Second, time.Second
+				ch, err = u.ops.Disable(t.Context(), q)
+			} else {
+				ch, err = u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id, ConnectWait: time.Second, Wait: time.Second})
+			}
+			if !errors.Is(err, operations.ErrSubmission) || !errors.Is(err, operations.ErrNotStopped) || ch.Outcome != operations.RestartRequired ||
+				ch.Unit.Outcome != operations.UnitNotStopped || ch.Unit.Command == "" || u.home().Remote.IDs[id].Pin != "" {
+				t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped, not-stopped with its command, and the pin deleted", method, ch, err)
+			}
+		}
+	})
+	t.Run("operations.O42 plugin remove of a remote plugin whose submission is rolled back keeps its files and its pin and stops nothing", func(t *testing.T) {
+		u := use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed})
+		u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+		before := u.home().Remote
+		_, err := u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id})
+		if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) || slices.Contains(u.s.Units(), "stop "+id) ||
+			!strings.Contains(err.Error(), "rolled back") {
+			t.Errorf("Remove rolled back: %v, the runtime called %q; want ErrSubmission, the files and the pin kept and no stop", err, u.s.Units())
+		}
+	})
+}
 
 // The helpers of the cases of remote code of operations 0.5 (ADR-061 decisions 46, 70
 // and 71), each of which joined Run in the commit whose code made the operations row pass

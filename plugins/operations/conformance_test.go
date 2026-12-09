@@ -33,6 +33,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
@@ -43,6 +44,22 @@ import (
 // toolbox answering as the Setup says, and a registry inside the test that holds the
 // images of the Setup.
 func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
+
+// remoteFails marks the cases of remote code of operations 0.5 that the row fails, each
+// with the fix whose code makes it pass, and which then moves it into Run (ADR-063
+// decision 29).
+var remoteFails = expectfail.Set{
+	"operations.O41 plugin disable and plugin remove of a remote plugin whose submission keeps the change with no confirmed result, and whose stop fails, give ErrSubmission and ErrNotStopped": "the row drops the not-stopped error where the submission returned one: round 2 of group 3 fixes it",
+}
+
+// The row runs the cases of remote code of 0.5 apart from Run, which its statement
+// attests, until each passes and joins Run.
+func TestRemoteConformance(t *testing.T) {
+	conformance.RunRemote(t, func(t *testing.T, s conformance.Setup) conformance.Subject {
+		remoteFails.Case(t)
+		return MountOperations(t, s)
+	})
+}
 
 // MountOperations mounts the operations row on a root of its own for the suite of operations, as step 5 of plugin
 // check does.

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"regexp"
@@ -874,6 +875,16 @@ func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
 		if code, out, errOut := dispatch(t, rec, append([]string{"plugin"}, strings.Fields(c.argv)...)...); code != 1 || out != "" || errOut != want {
 			t.Errorf("plugin %s with a stop that failed: exit %d, stdout %q, stderr %q; want %q", c.argv, code, out, errOut, want)
 		}
+	}
+	// A submission kept with no confirmed result and a stop that failed: the line of the
+	// outcome, then both errors, each a line of its own, and exit 1 (ADR-061 decision 49).
+	s.ch = operations.Change{Outcome: operations.RestartRequired, Reason: operations.ReasonNoAnswer,
+		Unit: operations.UnitDone{ID: "acme/a", Outcome: operations.UnitNotStopped, Target: "compose"}}
+	stop := "the row a:echo is disabled and the credential of acme/a is revoked; its unit was not stopped: the stop fails: run \"docker stop remote-plugin-acme-a\""
+	s.err = errors.Join(fmt.Errorf("%w: restart-required: /site/run/reload.sock did not answer", operations.ErrSubmission), notStopped(stop))
+	if code, out, errOut := dispatch(t, rec, "plugin", "disable", "a:echo"); code != 1 || out != "" || !strings.HasPrefix(errOut, "restart-required: no-answer\naiopsctl: plugin disable: ") ||
+		!strings.HasSuffix(errOut, "did not answer\noperations: "+stop+"\n") {
+		t.Errorf("disable with no answer and a stop that failed: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	s.ch = operations.Change{Result: &reload.WireResult{Status: reload.RolledBack, Generation: 5}}
 	s.err = fmt.Errorf("%w: rolled back at generation 5: row a:echo fail: the instance of acme/a did not answer: run \"aiopsctl plugin start acme/a\"; \x1b[2K\rrow b fail: \u009b2K",

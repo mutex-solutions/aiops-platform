@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -465,6 +466,40 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 	delete(before, "pins/acme/echo-remote/cert.pem")
 	if after := tree(t, Home{Dir: filepath.Join(home6, "remote")}); !equal(before, after) {
 		t.Errorf("remove from dev while ops installs the plugin left remote/ %v; want %v, the pin revoked alone", after, before)
+	}
+}
+
+// A Disable or a Remove whose submission keeps the change with no confirmed result, here
+// a process that runs the profile and does not answer, and whose stop then fails, returns
+// both errors: the one of the submission, and the not-stopped one in the words of ADR-061
+// decision 49, which matches ErrNotStopped and names the stop to run.
+func TestDisableAndRemoveWithNoAnswerAndAStopThatFails(t *testing.T) {
+	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	name := unit.Name("acme/echo-remote")
+	for _, method := range []string{"Disable", "Remove"} {
+		b := newUnitBox()
+		b.rows = enabled
+		l, home := site(t, b)
+		if _, err := l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "run", "status.json"), []byte(`{"phase":"running","profile":"dev"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b.rows, b.running, b.fails = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}, true, map[string]error{"stop": errors.New("the stop fails")}
+		expectfail.Run(t, "unitAfter drops the not-stopped error where the submission returned one: round 2 of group 3 fixes it", func(t testing.TB) {
+			var ch def.Change
+			var err error
+			if method == "Disable" {
+				ch, err = l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo", ConnectWait: time.Millisecond})
+			} else {
+				ch, err = l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote", ConnectWait: time.Millisecond})
+			}
+			if !errors.Is(err, def.ErrSubmission) || !errors.Is(err, def.ErrNotStopped) || ch.Outcome != def.RestartRequired || ch.Unit.Outcome != def.UnitNotStopped ||
+				!strings.Contains(err.Error(), "its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
+				t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped with the stop to run", method, ch, err)
+			}
+		})
 	}
 }
 
