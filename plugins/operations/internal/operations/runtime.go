@@ -26,6 +26,11 @@ import (
 // install, the container runtime reached through Unit and Suite of the toolbox, and what
 // the run made removed when it returns.
 
+// smokeBound is how long plugin smoke of remote code waits for the row of the plugin to
+// be ACTIVE once the kernel container is attached: the bound that smoke gives a boot at
+// S2a (internal/authoring/smoke.go; ADR-061 decision 55, step 6).
+const smokeBound = 2 * time.Minute
+
 // throwaway makes the throwaway home dir of plugin verify of the remote artifact a, whose
 // image the repository repo holds: what install renders and makes of it, the unit files,
 // the pairs with a kernel pair of its own, the pin and the line of the endpoint table,

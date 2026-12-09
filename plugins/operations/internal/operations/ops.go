@@ -27,6 +27,7 @@ type Library struct {
 	Box      launch.Toolbox // the launcher's toolbox, which renders and ships the profiles
 	host     *host          // the site user and SELinux of the host; nil for this process and host
 	attach   time.Duration  // the wait after an attach that leaves the no-network mode; attachWait where zero
+	smoke    time.Duration  // the bound of step 6 of plugin smoke of remote code; smokeBound where zero
 }
 
 // bundleFile is the name of the bundle of a distribution manifest: beside it in the

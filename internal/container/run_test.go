@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -69,6 +70,7 @@ type runner struct {
 	calls    []string
 	seen     map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
 	removed  bool                   // the container was removed
+	exists   bool                   // a kernel container of the home exists
 }
 
 func newRunner(t *testing.T) *runner {
@@ -107,6 +109,7 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		}
 		return []byte(`["` + a[len(a)-1] + `"] ` + f.platform + "\n"), nil
 	case a[0] == "run" && slices.Contains(a, "-d"):
+		f.exists = true
 		return []byte("0123\n"), nil
 	case a[0] == "run":
 		run := mountSrc(a, RunMount)
@@ -139,7 +142,12 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		f.removed = true
 		return nil, nil
 	case a[0] == "container" && a[1] == "inspect":
+		if !f.exists {
+			return nil, errors.New("exit status 1: Error: No such container: " + a[len(a)-1])
+		}
 		return []byte("true " + runnerRef + "\n"), nil
+	case a[0] == "stop", a[0] == "start":
+		return nil, nil
 	case a[0] == "pull", a[0] == "network", a[0] == "image" && a[1] == "rm":
 		return nil, nil
 	}
@@ -397,4 +405,41 @@ func TestUnitPullAndRemoveImage(t *testing.T) {
 	if _, err := r.Unit(t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: "stop", RemoveImage: true}); err != nil || !w.ran("docker image rm "+caseRef) {
 		t.Errorf("stop with RemoveImage: %v, calls %q", err, w.calls)
 	}
+}
+
+// bootFails marks the case of Boot that fails until start starts again a kernel
+// container that exists.
+var bootFails = expectfail.Set{
+	"start of a kernel container that exists": "lane V3: Boot start does not start again a kernel container that exists",
+}
+
+// Boot start of a home whose kernel container exists stops it, removes the status that
+// its stop wrote, and starts it again, on the networks that it was attached to since; it
+// pulls, creates and runs nothing else.
+func TestBootStartsAgain(t *testing.T) {
+	bootFails.Run(t, "start of a kernel container that exists", func(tb testing.TB) {
+		for _, podman := range []bool{false, true} {
+			f := newRunner(t)
+			f.podman, f.exists = podman, true
+			home := t.TempDir()
+			status := filepath.Join(home, "run", "status.json")
+			if err := errors.Join(os.MkdirAll(filepath.Dir(status), 0o700), os.WriteFile(status, []byte(`{"phase":"stopped"}`), 0o600)); err != nil {
+				tb.Fatal(err)
+			}
+			st, err := Runtime{Exec: f.exec}.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"})
+			prog, name := "docker", kernelName(home)
+			if podman {
+				prog = "podman"
+			}
+			stop, start := slices.Index(f.calls, prog+" stop "+name), slices.Index(f.calls, prog+" start "+name)
+			if err != nil || st.Container != name || stop < 0 || start < stop || slices.ContainsFunc(f.calls, func(c string) bool {
+				return strings.Contains(c, " run ") || strings.Contains(c, " pull ") || strings.Contains(c, "network create")
+			}) {
+				tb.Errorf("Boot start on Podman %t of a kernel container that exists = %+v, %v, calls %q; want a stop and a start alone", podman, st, err, f.calls)
+			}
+			if _, err := os.Stat(status); err == nil {
+				tb.Errorf("Boot start on Podman %t left the status of the stopped boot", podman)
+			}
+		}
+	})
 }

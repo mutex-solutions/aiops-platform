@@ -3,6 +3,7 @@
 package operations
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
 // plugin verify and plugin smoke of remote code (ADR-061 decisions 54, 55, 71 and 74 to
@@ -80,6 +83,24 @@ func (b *runBox) Suite(ctx context.Context, q launch.SuiteRequest) (launch.Suite
 	return b.suite, b.suiteErr
 }
 
+// Release is the release of remoteBox, whose module table holds aiops/example-dispatch,
+// the provider of echoers, and aiops/clock.
+func (b *runBox) Release(ctx context.Context, against string) (launch.Release, error) {
+	r, err := b.unitBox.Release(ctx, against)
+	r.Manifest = append(r.Manifest, "plugins:\n  aiops/example-dispatch:\n    manifest: |\n      id: aiops/example-dispatch\n      provides:\n        - {key: echoers, major: 0}\n"+
+		"  aiops/clock:\n    manifest: |\n      id: aiops/clock\n      provides:\n        - {key: clock, major: 0}\n"...)
+	return r, err
+}
+
+func (b *runBox) Boot(_ context.Context, q launch.BootRequest) (launch.BootState, error) {
+	b.log = append(b.log, "Boot "+q.Action)
+	if q.Action == "start" {
+		b.homes["boot"] = q.Image + " " + q.Profile
+		return launch.BootState{Container: "aiops-kernel"}, b.bootErr
+	}
+	return launch.BootState{Container: "aiops-kernel", Rows: b.rows}, nil
+}
+
 // verifySite is a home whose trust.yaml lists the author of p for acme/* and the runtime
 // remote, and whose image.yaml names the kernel image by digest, on a library of b; and
 // the spec of remotePlugin that p signed and pushed.
@@ -107,6 +128,13 @@ func verifyOf(t *testing.T, l Library, home, spec string) (def.Verified, []strin
 		steps = append(steps, s.Name+" "+s.Outcome+": "+s.Reason)
 	}
 	return v, steps, err
+}
+
+// remoteFails marks the cases of this file that fail until Smoke of remote code is built.
+var remoteFails = expectfail.Set{
+	"smoke: the usage errors":                             "lane V3: Smoke of remote code is not built",
+	"smoke: the path in order and what it leaves":         "lane V3: Smoke of remote code is not built",
+	"smoke: a refused push, a refused pull and the bound": "lane V3: Smoke of remote code is not built",
 }
 
 // Verify of remote code: the signature and the attestation, then the step image, which
@@ -240,6 +268,105 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 		b.refusal = &launch.UnitRefusal{Point: launch.PointUser, Object: "remote-plugin-acme--echo-remote", Found: []string{"0:0"}, Stopped: true}
 		if _, steps, _ := verifyOf(t, l, home, spec); len(steps) != 4 || !strings.HasPrefix(steps[3], "suites fail: ") || !strings.Contains(steps[3], "the instance that this run started was stopped") {
 			t.Errorf("a refusal of the unit: %q", steps)
+		}
+	})
+}
+
+// smokeOf runs plugin smoke of remote code of dir with the repository repo and returns
+// the rows, the progress and the error.
+func smokeOf(t *testing.T, l Library, dir, repo, against string) (launch.Built, string, error) {
+	t.Helper()
+	var progress bytes.Buffer
+	c := caller()
+	c.Progress = &progress
+	r := def.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: dir, Against: against,
+		ModCache: "not/read", Builder: "not-read"}, Repository: repo}
+	b, err := l.Smoke(t.Context(), r)
+	return b, progress.String(), err
+}
+
+// smokeRelease pushes a release artifact to reg, an image and the distribution manifest
+// as its referrer, and returns the repository of plugin smoke beside it and the released
+// image by digest.
+func smokeRelease(t *testing.T, reg *ocitest.Registry) (repo, image, against string) {
+	t.Helper()
+	img := reg.Artifact("smoke-release", "", "application/vnd.example.image.v1", nil, ocitest.Layer{MediaType: "application/vnd.example.layer.v1", Data: []byte("server")})
+	rel := reg.Artifact("smoke-release", "", def.DistributionType, &img, ocitest.Layer{MediaType: def.DistributionLayer, Data: []byte("distVersion: 1\n")})
+	return reg.Host + "/smoke", reg.Host + "/smoke-release@" + img.Digest, "oci://" + reg.Host + "/smoke-release@" + rel.Digest
+}
+
+// Smoke of remote code: a usage error with no repository or one with a tag or a digest,
+// with nothing pushed and no part of the toolbox called; then pack and a throwaway
+// signature, the push and its line, install of the spec that the push answered into the
+// test-only profile of a throwaway home with the providers of what the plugin needs, and
+// enable; start with no kernel container, Boot start of the released image, start again,
+// which attaches it, Boot start again, which restarts it on its networks, the rows until
+// the row of the plugin is ACTIVE, and what it made removed. --modcache and --builder are
+// not read.
+func TestSmokeOfRemoteCode(t *testing.T) {
+	remoteFails.Run(t, "smoke: the usage errors", func(tb testing.TB) {
+		b := newRunBox()
+		l := Library{Box: b, LockWait: time.Second}
+		dir := pluginDir(t, remotePlugin)
+		for _, repo := range []string{"", "registry.test/acme/echo:0.1.0", "registry.test/acme/echo@sha256:" + strings.Repeat("ab", 32)} {
+			_, _, err := smokeOf(t, l, dir, repo, "oci://registry.test/release@sha256:"+strings.Repeat("ef", 32))
+			if !errors.Is(err, def.ErrUsage) || repo == "" && err.Error() != "operations: usage: plugin smoke of remote code takes --repository <repository>: remote code runs from a registry only" {
+				tb.Errorf("smoke with the repository %q: %v; want a usage error", repo, err)
+			}
+		}
+		if len(b.log) != 0 {
+			tb.Errorf("a usage error called the toolbox: %q", b.log)
+		}
+	})
+	remoteFails.Run(t, "smoke: the path in order and what it leaves", func(tb testing.TB) {
+		b := newRunBox()
+		b.rows[1].ID = "echo-remote:echo"
+		l := Library{Box: b, LockWait: time.Second}
+		reg := ocitest.New(t, ocitest.Options{})
+		repo, image, against := smokeRelease(t, reg)
+		b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+		dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string { return m + "uses:\n  - {key: echoers, major: 0, as: need}\n" }))
+		b.packBox.sum.Definitions = map[string][]string{"echoers": {"0.2"}}
+		built, progress, err := smokeOf(t, l, dir, repo, against)
+		m := regexp.MustCompile(`the artifact of this run stays in ` + regexp.QuoteMeta(repo) + `: oci://` + regexp.QuoteMeta(repo) + `@(sha256:\w+)\n`).FindStringSubmatch(progress)
+		if err != nil || m == nil || len(built.Rows) != 2 {
+			tb.Fatalf("Smoke = %+v, %v, progress %q; want the rows and the line of the repository", built, err, progress)
+		}
+		want := []string{"Image", "Unit pull", "Unit state", "Unit start", "Unit state", "Boot start", "Unit state", "Unit start", "Unit state", "Boot start", "Boot state", "Boot stop", "Unit stop"}
+		if !slices.Equal(b.log, want) || !slices.Equal(b.stops, []bool{true}) {
+			tb.Errorf("the calls %q, stops %v; want %q and the image removed", b.log, b.stops, want)
+		}
+		if !strings.Contains(b.homes["remote/units/acme/echo-remote/compose.yaml"], "image: "+repo+"@") || b.homes["boot"] != image+" smoke" ||
+			b.homes["profiles/smoke/profile.yaml"] != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" ||
+			b.homes["bundles/smoke-providers/bundle.yaml"] != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
+			tb.Errorf("the throwaway home held %q", b.homes)
+		}
+		if !slices.Contains(reg.Requests(), "GET /v2/smoke/manifests/"+m[1]) {
+			tb.Errorf("install fetched no %s, the spec that the push answered: %q", m[1], reg.Requests())
+		}
+	})
+	remoteFails.Run(t, "smoke: a refused push, a refused pull and the bound", func(tb testing.TB) {
+		b := newRunBox()
+		l := Library{Box: b, LockWait: time.Second}
+		reg := ocitest.New(t, ocitest.Options{User: "u", Password: "p"})
+		dir := pluginDir(t, remotePlugin)
+		if _, _, err := smokeOf(t, l, dir, reg.Host+"/smoke", "oci://"+reg.Host+"/smoke-release@sha256:"+strings.Repeat("ef", 32)); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "nothing was installed and nothing was started") ||
+			slices.ContainsFunc(b.log, func(c string) bool { return strings.HasPrefix(c, "Unit") || strings.HasPrefix(c, "Boot") }) {
+			tb.Errorf("a refused push: %v, calls %q", err, b.log)
+		}
+		reg = ocitest.New(t, ocitest.Options{})
+		repo, _, against := smokeRelease(t, reg)
+		b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+		b.fails, b.log = map[string]error{"pull": errors.New("docker pull: denied")}, nil
+		if _, _, err := smokeOf(t, l, dir, repo, against); err == nil || !strings.Contains(err.Error(), "denied") || slices.Contains(b.log, "Boot start") {
+			tb.Errorf("a refused pull: %v, calls %q", err, b.log)
+		}
+		b.fails, b.log, b.stops = nil, nil, nil
+		b.rows = []launch.RowWait{{ID: "echo-remote:echo", State: kernel.Pending, WaitsFor: []string{"echoers"}}}
+		l.smoke = 100 * time.Millisecond
+		if _, _, err := smokeOf(t, l, dir, repo, against); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "echo-remote:echo of remote code is not ACTIVE within") ||
+			!slices.Contains(b.log, "Boot stop") || !slices.Contains(b.log, "Unit stop") {
+			tb.Errorf("a row not ACTIVE within the bound: %v, calls %q", err, b.log)
 		}
 	})
 }
