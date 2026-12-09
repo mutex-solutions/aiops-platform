@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -107,11 +108,13 @@ func TestBuildTheTestRelease(t *testing.T) {
 // verifyWorld is a site of the cases: the test release, its aiopsctl, a registry with the
 // release and the artifact of the example, a proxy in front of that registry that serves
 // other bytes for the paths that a case swaps, and a home whose image.yaml names the
-// server image by digest, which the runtime holds.
+// server image by digest, which the runtime holds. aiopsctl runs with tmp as its
+// temporary directory, so each container of the runs of the cases binds a directory under
+// it, which the containers of another run on the engine do not.
 type verifyWorld struct {
 	t                         testing.TB
 	prog                      string // the program of the runtime: docker, or podman
-	rel, ctl, home, work      string
+	rel, ctl, home, work, tmp string
 	reg                       *ocitest.Registry
 	proxy                     string // the host of the proxy
 	server, against           string // the server image by digest, and the release artifact by digest
@@ -152,16 +155,27 @@ func newVerifyWorld(t *testing.T, prog string) *verifyWorld {
 	w.server, w.against = w.reg.Host+"/aiops/release@"+refs["latest"].digest, "oci://"+w.reg.Host+"/aiops/release@"+refs[""].digest
 	sum := sha256.Sum256([]byte("example/echoer-remote"))
 	w.unit = fmt.Sprintf("remote-plugin-example--echoer-remote-%x", sum[:8])
+	// The unit name is a function of the id alone, so an engine that holds a container or
+	// a network of it holds an instance of the example that another home runs, which the
+	// case leaves untouched (ADR-047 decision 46; G3-D38).
+	for _, obj := range []string{"container", "network"} {
+		if _, err := runtimeCmd(t, prog, obj, "inspect", w.unit); err == nil {
+			t.Fatalf("the container runtime holds a %s named %s, the unit name of example/echoer-remote, which the case does not touch: run it on an engine that holds no unit of the example", obj, w.unit)
+		}
+	}
 	home, err := os.MkdirTemp("", "v3-")
+	if err == nil {
+		w.tmp, err = os.MkdirTemp("", "v3-tmp-")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Cleanup(func() { _, _ = os.RemoveAll(home), os.RemoveAll(w.tmp) })
 	w.home = home
 	if err := os.WriteFile(filepath.Join(home, "image.yaml"), []byte("image: "+w.server+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w.env = append(os.Environ(), "AIOPS_HOME="+home, "AIOPS_KEY_PASSWORD=test")
+	w.env = append(os.Environ(), "AIOPS_HOME="+home, "AIOPS_KEY_PASSWORD=test", "TMPDIR="+w.tmp)
 	must(t, prog, "pull", w.server)
 	t.Cleanup(func() { _, _ = runtimeCmd(t, prog, "image", "rm", w.server) })
 	out := filepath.Join(w.work, "out")
@@ -193,13 +207,32 @@ func newVerifyWorld(t *testing.T, prog string) *verifyWorld {
 		t.Fatalf("the layout of the artifact %s names no image.json, bundle or image: %+v", w.artifact, a)
 	}
 	t.Cleanup(func() {
-		for _, n := range []string{w.unit} {
+		for _, n := range w.mine() {
 			_, _ = runtimeCmd(t, prog, "rm", "-f", n)
-			_, _ = runtimeCmd(t, prog, "network", "rm", n)
+		}
+		if out, err := runtimeCmd(t, prog, "ps", "-aq", "--filter", "network="+w.unit); err == nil && out == "" {
+			_, _ = runtimeCmd(t, prog, "network", "rm", w.unit)
 		}
 		_, _ = runtimeCmd(t, prog, "image", "rm", w.imageRef, strings.Replace(w.imageRef, w.reg.Host, w.proxy, 1))
 	})
 	return w
+}
+
+// mine are the names of the containers of the engine that the runs of the cases made: those
+// that bind a directory under tmp, or carry the label of the case with tmp as its value.
+func (w *verifyWorld) mine() []string {
+	ids, _ := runtimeCmd(w.t, w.prog, "ps", "-aq")
+	if ids == "" {
+		return nil
+	}
+	out, _ := runtimeCmd(w.t, w.prog, append([]string{"inspect", "--format", `{{.Name}}|{{index .Config.Labels "` + caseLabel + `"}}|{{range .Mounts}}{{.Source}} {{end}}`}, strings.Fields(ids)...)...)
+	var names []string
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Split(l, "|"); len(f) == 3 && (f[1] == w.tmp || slices.ContainsFunc(strings.Fields(f[2]), func(s string) bool { return strings.HasPrefix(s, w.tmp+"/") })) {
+			names = append(names, strings.TrimPrefix(f[0], "/"))
+		}
+	}
+	return names
 }
 
 // try runs the release aiopsctl in dir and returns what it did.
@@ -234,11 +267,12 @@ func (w *verifyWorld) verify(spec string) result {
 }
 
 // left fails the case where a container or network of the run, or the image of the
-// unit, is left in the runtime, or the image of the runner is not.
+// unit, is left in the runtime, or the image of the runner is not. The containers of
+// other runs on the engine are not the case's.
 func (w *verifyWorld) left(after string) {
 	w.t.Helper()
-	if out := must(w.t, w.prog, "ps", "-a", "--format", "{{.Names}}"); regexp.MustCompile(`(?m)^(aiops-runner-|aiops-kernel-|` + w.unit + `$)`).MatchString(out) {
-		w.t.Errorf("after %s the runtime holds the containers %q", after, out)
+	if mine := w.mine(); len(mine) > 0 {
+		w.t.Errorf("after %s the runtime holds the containers %q", after, mine)
 	}
 	if _, err := runtimeCmd(w.t, w.prog, "network", "inspect", w.unit); err == nil {
 		w.t.Errorf("after %s the network %s is left", after, w.unit)
@@ -253,7 +287,7 @@ func (w *verifyWorld) left(after string) {
 
 // with is w for the body of a case.
 func (w *verifyWorld) with(tb testing.TB) *verifyWorld {
-	c := &verifyWorld{t: tb, prog: w.prog, rel: w.rel, ctl: w.ctl, home: w.home, work: w.work, reg: w.reg, proxy: w.proxy, server: w.server, against: w.against,
+	c := &verifyWorld{t: tb, prog: w.prog, rel: w.rel, ctl: w.ctl, home: w.home, work: w.work, tmp: w.tmp, reg: w.reg, proxy: w.proxy, server: w.server, against: w.against,
 		spec: w.spec, unit: w.unit, imageRef: w.imageRef, artifact: w.artifact, imageLayer: w.imageLayer, bun: w.bun, env: w.env, mu: w.mu, swap: w.swap}
 	return c
 }
@@ -327,7 +361,7 @@ var verifyCases = []struct {
 	}},
 	{"a runtime that holds the unit name gives suites not-run and leaves it untouched", func(w *verifyWorld) {
 		must(w.t, w.prog, "network", "create", "--internal", w.unit)
-		id := must(w.t, w.prog, "create", "--name", w.unit, "--network", w.unit, w.server)
+		id := must(w.t, w.prog, "create", "--name", w.unit, "--label", caseLabel+"="+w.tmp, "--network", w.unit, w.server)
 		r := w.verify(w.spec)
 		if r.code != 1 || !strings.Contains(r.out, "step suites: not-run: the container runtime holds the container "+w.unit) {
 			w.t.Errorf("plugin verify with a container of the unit name: exit %d, steps %q; want suites not-run naming it", r.code, steps(r.out))
