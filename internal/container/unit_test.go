@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -72,6 +73,9 @@ type world struct {
 	failStop bool
 	held     bool // the runtime holds the image of the unit under its reference
 	extra    bool // the fragment holds a second volume, which install does not render
+	// elsewhere: the unit that the service manager loads is another file than the one
+	// that install rendered in the home, a site's of the same id
+	elsewhere bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -80,8 +84,13 @@ func newWorld(t *testing.T) *world {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("name: "+caseUnit+"\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "podman"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for f, text := range map[string]string{"compose.yaml": "name: " + caseUnit + "\n", caseUnit + ".service": "[Unit]\n", "podman/" + caseUnit + ".service": "[Unit]\nRequires=podman.socket\n"} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(f)), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return &world{t: t, home: home, compose: true, nets: map[string]*fnet{}, uid: 165531, upUser: "65532:65532"}
 }
@@ -166,6 +175,18 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		return nil, nil
 	case line == "podman info --format {{.Host.Security.Rootless}} {{.Host.NetworkBackend}}":
 		return []byte(fmt.Sprintf("%t netavark\n", !w.rootful)), nil
+	case c.Name == "systemctl" && a[0] == "show" && a[3] == "FragmentPath":
+		f := filepath.Join(w.home, "remote", "units", "acme", "echo-remote", caseUnit+".service")
+		if w.podman {
+			f = filepath.Join(filepath.Dir(f), "podman", caseUnit+".service")
+		}
+		if w.elsewhere {
+			f = filepath.Join(w.t.TempDir(), caseUnit+".service")
+			if err := os.WriteFile(f, []byte("[Unit]\nDescription=the unit of a site\n"), 0o644); err != nil {
+				return nil, err
+			}
+		}
+		return []byte(f + "\n"), nil
 	case c.Name == "systemctl" && a[0] == "show":
 		if w.systemd {
 			return []byte("loaded\n"), nil
@@ -494,6 +515,28 @@ func TestUnitStateJudgesNoFragment(t *testing.T) {
 		if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || w.ran("docker compose -f "+filepath.Join(w.home, "remote", "units", "acme", "echo-remote", "compose.yaml")+" up") {
 			t.Errorf("%s of a fragment with an added mount: %v, ran %q; want it refused with nothing run", action, err, w.calls)
 		}
+	}
+}
+
+// On the systemd target start asks the service manager to start the unit of the name only
+// where the file that it loaded is the one that install rendered in this home, on Podman
+// its podman/ form: one of a site of the same id would run on that site's home, and start
+// asks it for nothing and removes nothing (ADR-047 decisions 33 and 46; ADR-061
+// decision 48).
+func TestUnitStartRunsNoServiceOfAnotherHome(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		w := newWorld(t)
+		w.systemd, w.podman = true, podman
+		if _, err := w.unit("start"); err != nil || !w.ran("systemctl start") {
+			t.Fatalf("start on the systemd target of the unit of this home, on Podman %t: %v, ran %q", podman, err, w.calls)
+		}
+		w = newWorld(t)
+		w.systemd, w.podman, w.elsewhere = true, podman, true
+		expectfail.Run(t, "start asks the service manager to run any unit of the name: round 3 of group 3 fixes it", func(tb testing.TB) {
+			if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "is not the unit that install rendered") || w.ran("systemctl start") || w.ran("docker rm") {
+				tb.Errorf("start on the systemd target of a unit of another home, on Podman %t: %v, ran %q; want a refusal with nothing started or removed", podman, err, w.calls)
+			}
+		})
 	}
 }
 
