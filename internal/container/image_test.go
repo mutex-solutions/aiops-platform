@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Image of the toolbox (ADR-047 decisions 24 and 41; G3-D16, G3-D36 and
@@ -211,6 +212,25 @@ func TestImage(t *testing.T) {
 		if slices.ContainsFunc(f.calls, func(c Cmd) bool { return c.Name == "go" && c.Args[0] == "build" }) || slices.Contains(f.context, "echoer-remote") {
 			t.Errorf("a plugin directory in no Go module compiled %+v and gave the context %q; want no compile", f.calls, f.context)
 		}
+	})
+	// A path of the plugin directory at the entrypoint's first word, as the fixtures/ of a
+	// plugin named fixtures, is where the binary would go: go build would write it inside
+	// that directory, and the image would run a directory (ADR-048 decision 28).
+	t.Run("a path where the binary goes", func(t *testing.T) {
+		dir := plugin(t)
+		if err := errors.Join(os.Mkdir(filepath.Join(dir, "echoer-remote"), 0o755), os.WriteFile(filepath.Join(dir, "echoer-remote", "README.md"), []byte("# x\n"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		f := &fake{server: dockerServer, gomod: filepath.Join(filepath.Dir(dir), "go.mod")}
+		expectfail.Run(t, "the compile writes the binary into a directory of its name: round 3 of group 3 fixes it", func(tb testing.TB) {
+			_, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: filepath.Join(t.TempDir(), "image")})
+			if err == nil || !strings.Contains(err.Error(), "holds echoer-remote, where the binary of ./cmd/echoer-remote goes") ||
+				slices.ContainsFunc(f.calls, func(c Cmd) bool {
+					return c.Name == "go" && c.Args[0] == "build" || c.Name == "docker" && c.Args[0] == "buildx" && c.Args[1] == "build"
+				}) {
+				tb.Errorf("a plugin directory with a directory echoer-remote: %v, calls %+v; want a refusal that names it, before any build", err, f.calls)
+			}
+		})
 	})
 	t.Run("an index", func(t *testing.T) {
 		f := &fake{server: dockerServer, gomod: os.DevNull, index: "application/vnd.oci.image.index.v1+json"}

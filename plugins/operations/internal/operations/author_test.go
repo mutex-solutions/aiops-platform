@@ -5,6 +5,7 @@ package operations
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -105,11 +107,34 @@ func TestNewConnector(t *testing.T) {
 type templateBox struct {
 	box
 	asked []launch.TemplateRequest
+	files map[string][]byte // what the template writes beside plugin.yaml
 }
 
 func (b *templateBox) Template(_ context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
 	b.asked = append(b.asked, q)
-	return map[string][]byte{"plugin.yaml": []byte("id: " + q.ID + "\n")}, nil
+	files := map[string][]byte{"plugin.yaml": []byte("id: " + q.ID + "\n")}
+	maps.Copy(files, b.files)
+	return files, nil
+}
+
+// The remote Go form refuses, before its first write, a name that is the first part of
+// a path that the form writes, cmd, internal or fixtures: the binary of ./cmd/<name> goes
+// at ./<name> in the build context of the image, where that directory stands (ADR-048
+// decision 28). The in-process form, which builds no binary, writes it.
+func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
+	for _, name := range []string{"cmd", "internal", "fixtures"} {
+		b := &templateBox{files: map[string][]byte{"cmd/" + name + "/main.go": nil, "internal/echo/echo.go": nil, "fixtures/echoers/README.md": nil}}
+		dir := filepath.Join(t.TempDir(), name)
+		expectfail.Run(t, "plugin new writes a remote form whose binary goes where its own directory stands: round 3 of group 3 fixes it", func(tb testing.TB) {
+			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "remote", Dir: dir})
+			if _, serr := os.Stat(dir); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "./cmd/"+name) || len(w.Paths) != 0 || serr == nil {
+				tb.Errorf("New of the remote form of acme/%s = %v, %v; want a refusal that names ./cmd/%s, and nothing written", name, w, err, name)
+			}
+		})
+		if _, err := (Library{Box: b}).New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "inproc", Dir: filepath.Join(t.TempDir(), name)}); err != nil {
+			t.Errorf("New of the in-process form of acme/%s: %v", name, err)
+		}
+	}
 }
 
 // plugin new passes the runtime to the template of the toolbox, and refuses before the
