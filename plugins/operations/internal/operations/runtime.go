@@ -156,7 +156,8 @@ func (l Library) verifyRemote(ctx context.Context, r def.SpecRequest, h Home, sr
 // outcome and its reason: the kernel image that image.yaml of the home h names, the
 // unit started, and the suites of the definitions that the plugin feeds run in a runner
 // container of that image against the unit of the image ref, as step 5 of plugin check
-// runs them against a local process; what ran held to the attestation.
+// runs them against a local process, or where it feeds none the binary run once with no
+// definition; what ran held to the attestation.
 func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted, th Home, ref string) (string, string, error) {
 	var img struct{ Image string }
 	raw, err := os.ReadFile(h.path("image.yaml"))
@@ -196,7 +197,20 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 	}
 	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Dir: dir}, sum: sum, code: true,
 		unit: &launch.SuiteRequest{Image: ref, RunnerImage: img.Image, Home: th.Dir, ID: a.ID}}
-	outcome, ds, err := c.conformance()
+	step, ds, err := c.conformance()
+	if err == nil && step == def.StepNotApplicable {
+		// No definition is suited: the binary still runs once in the runner container, the
+		// handshake with checks 3 and 9 and no definition, as step 4 runs it, so that the
+		// step passes only on a run that reached the unit (ADR-061 decision 54).
+		var rep launch.SuiteReport
+		rep, err = l.Box.Suite(ctx, c.suiteRequest(nil))
+		for _, res := range rep.Definitions {
+			for _, t := range res.Failed {
+				ds = append(ds, launch.Diagnostic{Check: "5", Text: t + " failed in the runner container"})
+			}
+		}
+		step = outcome(ds)
+	}
 	switch {
 	case errors.Is(err, launch.ErrNoRuntime), errors.Is(err, launch.ErrNoImage), errors.Is(err, launch.ErrNoRun):
 		return "not-run", err.Error(), nil
@@ -206,7 +220,7 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 		return "", "", ctx.Err()
 	case err != nil:
 		return "fail", err.Error(), nil
-	case outcome == def.StepFail:
+	case step == def.StepFail:
 		return "fail", texts(ds), nil
 	}
 	return ranRemote(c, a.statement, ref)
@@ -229,6 +243,9 @@ func ranRemote(c *checkRun, attestation []byte, ref string) (string, string, err
 	if !same {
 		return "fail", fmt.Sprintf("the suites ran %s against %s, and the attestation names %s in %v", got, ref,
 			attestedText(named.Predicate.Definitions), named.Predicate.Runtimes), nil
+	}
+	if !slices.ContainsFunc(slices.Collect(maps.Values(c.defs)), func(a def.Attested) bool { return a.Suite != nil }) {
+		return "pass", fmt.Sprintf("the handshake against %s in a runner container, with no suite of a definition, as the attestation names: %s", ref, got), nil
 	}
 	return "pass", fmt.Sprintf("the handshake and the obligations against %s in a runner container; the suites that ran, as the attestation names them: %s", ref, got), nil
 }
