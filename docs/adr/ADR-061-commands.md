@@ -2430,6 +2430,14 @@ such runs can be made; none was made for this text.
         decision 30, its note of this date). Group 3 builds no form of `Generate`, and
         `GenerateRequest` gains no type. Not chosen: that form built in group 3 against
         a stand-in program, whose command line no text fixes (decision 59).
+    - Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (lane V3 of
+      group 3, S2b report §4 (ao) 1 and 5). `launch` 0.5 also carries
+      `UnitReport.Held`, which `pull` sets where the runtime held the image of the unit
+      under its reference before the pull, and `UnitRequest.RemoveImage`, with which
+      `stop` also removes that image; `Unit` keeps its four actions. On Podman the
+      runner container of `Suite` runs through `podman`, since the docker client
+      refuses the mapping that keeps the user (decision 80). Not chosen: a fifth action,
+      against this decision.
 
 #### The systemd target, and the stop of a unit
 
@@ -2959,6 +2967,19 @@ such runs can be made; none was made for this text.
         Not chosen: a unit name of the run's own, which changes the renderer of install
         and needs the owner (ADR-063 decision 33); and no decision, under which the
         fragment could stop or replace the container of a site.
+    - Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (lane V3 of
+      group 3, S2b report §4 (ao) 1 to 3).
+      - **A runtime that holds the unit name.** `Verify` reads the name before the step
+        `image`; where the runtime holds a container, a network or a unit of the service
+        manager of that name, both steps are `not-run`, naming it, and nothing is
+        pulled, since only a `stop` of the throwaway home could remove a pulled image.
+        Not chosen: the pull made and its image left.
+      - **What it leaves.** The image of the unit is removed when the command returns
+        where `pull` found that the runtime did not hold it (ADR-020 decision 34).
+      - **The run directory** holds, beside the copy of `plugin.yaml`, the signed
+        manifest and the report, `address` with `<unit name>:7443` and the copies
+        `kernel/key.pem`, `kernel/cert.pem` and `pin/cert.pem`, the fixed names of
+        ADR-044 decision 33, its note of 2026-11-28.
 
 55. **`plugin smoke <dir> --against <release>` of remote code attaches the plugin's
     image to the released image** (`07:1583`). The points that `07:1583` leaves open for
@@ -3024,6 +3045,24 @@ such runs can be made; none was made for this text.
       On the host it still leaves nothing. "`Smoke` keeps its request and its result"
       is read with the field `Repository`, which its request gains; its result does
       not change.
+    - Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (lane V3 of
+      group 3, S2b report §4 (ao) 4, 5 and 8). Under "The test-only profile": where the row
+      of the plugin needs a key that no row of `aiops-core` and `aiops-selfhost`
+      provides, and one plugin of the module table of the release that this `aiopsctl`
+      embeds provides it, the throwaway home also lists the bundle `smoke-providers`,
+      with a row of that plugin in every role, before the plugin's bundle; a row that
+      waits for a key never dials, so step 6 could not show the attach. Under step 4,
+      `Boot` writes the patch into a directory of its own outside the home and removes
+      it, and on Podman runs the kernel container with the mapping that keeps the user
+      and with no label of the files of the home. After step 5, `Boot` start restarts the
+      kernel container on the networks that it is attached to: `run/status.json` holds
+      the rows at settle and at each committed generation (decision 21), so step 6 reads
+      the rows of a boot that reaches the instance, and not those of the boot of step 4,
+      which settled before the attach. Under "What it leaves", the image of
+      the unit and the released image are removed where the runtime did not hold them
+      before the run. Not chosen: a row that waits passing, as reading 1 has it for
+      in-process code; and the profile as written, under which no plugin that needs a
+      registry passes.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
