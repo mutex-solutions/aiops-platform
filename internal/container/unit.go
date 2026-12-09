@@ -180,7 +180,10 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 	}
 	if len(cs) == 1 {
 		c := cs[0]
-		f.c, f.madeByFrg = &c, c.Config.Labels["com.docker.compose.project"] == s.name
+		// Every home's fragment names its project by the unit name, which the id alone
+		// gives, so the fragment of this home made the container only where it binds the
+		// instance of this home too (ADR-047 decision 33).
+		f.c, f.madeByFrg = &c, c.Config.Labels["com.docker.compose.project"] == s.name && r.binds(c, s)
 		uc := &launch.UnitContainer{Name: strings.TrimPrefix(c.Name, "/"), Running: c.State.Running, Image: c.Config.Image, Digest: c.Image, User: c.Config.User, HostUID: -1}
 		for _, m := range c.Mounts {
 			uc.Binds = append(uc.Binds, launch.Bind{Source: m.Source, Target: m.Destination, ReadOnly: !m.RW})
@@ -402,15 +405,15 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 // network: on the systemd target the service manager stops the unit first (ADR-047
 // decision 37).
 func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
+	if f.c != nil && !r.binds(*f.c, s) {
+		return f.report, fmt.Errorf("a container named %s does not bind %s and is not the unit of %s of %s: nothing was stopped", s.name, s.source, q.ID, q.Home)
+	}
 	if f.report.Target == "systemd" {
 		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
 			return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
 		}
 	}
 	if f.c != nil {
-		if !r.binds(*f.c, s) {
-			return f.report, fmt.Errorf("a container named %s does not bind %s and is not the unit of %s of %s: nothing was stopped", s.name, s.source, q.ID, q.Home)
-		}
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil && !strings.Contains(err.Error(), "No such") {
 			return f.report, fmt.Errorf("docker rm -f %s: %w", s.name, err)
 		}
@@ -552,9 +555,11 @@ func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 // start runs the unit and attaches the kernel container in the order of ADR-047
 // decision 33 with the checks of its decision 36 (G3-D39): the kernel containers of the
 // home and a network of the unit name that exists are read first, and a refusal there
-// starts nothing; then a container of the unit name that agrees with the fragment is left
-// running, one that the fragment did not make and that does not agree is refused, and
-// otherwise the fragment runs, or on the systemd target the service manager; then the
+// starts nothing; then a container of the unit name that binds another directory is
+// refused, one that agrees with the fragment is left running, one that the fragment did
+// not make and that does not agree is refused where it runs, and on the compose target
+// where it does not, and otherwise the fragment runs, or on the systemd target the
+// service manager, which starts its unit's stopped container again; then the
 // network and the container are checked, and a refusal stops the instance that this run
 // started and leaves the kernel container unattached; only then is the kernel container
 // attached: on Docker by a detach from the no-network mode, once, and a connect
@@ -574,12 +579,14 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 	}
 	instance := "started"
 	if f.c != nil {
-		if !r.binds(*f.c, s) && !f.madeByFrg {
+		x := r.judgeContainer(f, s)
+		switch {
+		case !r.binds(*f.c, s):
 			return f.report, refusal(launch.PointNotUnit, s.name, "another bind")
-		}
-		if x := r.judgeContainer(f, s); x == nil {
+		case x == nil:
 			instance = "running"
-		} else if !f.madeByFrg && f.report.Target == "compose" {
+		case f.madeByFrg: // the fragment makes it again
+		case f.c.State.Running || f.report.Target == "compose":
 			return f.report, x
 		}
 	}

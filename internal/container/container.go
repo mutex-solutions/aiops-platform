@@ -207,8 +207,10 @@ func buildContext(src, dst string) error {
 // the first word of entrypoint is ./<name> and the plugin directory dir holds cmd/<name>/
 // inside a Go module, which go env GOMOD run there finds (G3-D36); for any other plugin
 // it compiles nothing, and the build file builds what it names. GOFLAGS of the
-// environment of aiopsctl does not reach the compile, so that a flag such as -race,
-// which needs cgo, neither fails the static build nor changes its bytes.
+// environment of aiopsctl and of the go env file does not reach the compile, so that a
+// flag such as -race, which needs cgo, neither fails the static build nor changes its
+// bytes: go reads the file where the variable is empty, so the variable holds -trimpath,
+// which the command line gives too, and the other settings of the file stay.
 func (r Runtime) compile(ctx context.Context, dir, ctxDir, entrypoint, arch string) error {
 	first, _, _ := strings.Cut(entrypoint, " ")
 	name, ok := strings.CutPrefix(first, "./")
@@ -223,7 +225,7 @@ func (r Runtime) compile(ctx context.Context, dir, ctxDir, entrypoint, arch stri
 		return nil
 	}
 	_, err = r.run(ctx, Cmd{Dir: dir, Name: "go", Args: []string{"build", "-trimpath", "-tags=grpcnotrace", "-o", filepath.Join(ctxDir, name), "./cmd/" + name},
-		Env: []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOFLAGS="}})
+		Env: []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOFLAGS=-trimpath"}})
 	if err != nil {
 		return fmt.Errorf("go build of ./cmd/%s in %s: %w", name, dir, err)
 	}

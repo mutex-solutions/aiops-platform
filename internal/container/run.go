@@ -58,8 +58,12 @@ func kernelName(home string) string {
 }
 
 // pulledLabel is the label of a kernel container that Boot started from an image that
-// the runtime did not hold, which stop then removes.
-const pulledLabel = "org.aiops.boot.pulled"
+// the runtime did not hold, which stop then removes; patchLabel is the label that names
+// the directory of its patch, which stop removes too.
+const (
+	pulledLabel = "org.aiops.boot.pulled"
+	patchLabel  = "org.aiops.boot.patch"
+)
 
 // rootless reports whether the runtime of s runs as a user other than root; on Docker
 // by the component rootlesskit, on Podman as podman info reports it.
@@ -110,14 +114,19 @@ func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, strin
 //   - state reads each row's state and what it waits for from run/status.json;
 //   - stop removes the container, its network on Podman, the directory of the patch and
 //     the image, where start pulled it.
+//
+// The patch is written into a new directory of mode 0700 that start makes in the
+// temporary directory, named by the kernel container and a random part, and that a label
+// of the container names, so that no other user of the host plants the directory or the
+// file that the kernel boots from (ADR-047 decision 14). A start that fails removes what
+// it made, the image that it pulled among them.
 func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
 	name := kernelName(q.Home)
-	patch := filepath.Join(os.TempDir(), name)
 	switch q.Action {
 	case "state":
 		return r.bootState(q.Home, name)
 	case "stop":
-		return launch.BootState{Container: name}, r.bootStop(ctx, name, patch)
+		return launch.BootState{Container: name}, r.bootStop(ctx, name)
 	case "start":
 	default:
 		return launch.BootState{}, fmt.Errorf("Boot has no action %q", q.Action)
@@ -162,10 +171,25 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 			return launch.BootState{}, fmt.Errorf("docker pull %s: %w", ref, err)
 		}
 	}
+	pulled, patch := "", ""
+	if !had {
+		pulled = ref
+	}
+	undo := func(err error) (launch.BootState, error) {
+		cctx, cancel := detached(ctx)
+		defer cancel()
+		return launch.BootState{}, errors.Join(err, r.unboot(cctx, s, name, pulled, patch))
+	}
 	run := runfile.Dir(q.Home)
 	text := "# plugin smoke: reload-socket disabled, as nothing submits (ADR-062 decision 27).\n- {id: reload-socket, enabled: false}\n"
-	if err := errors.Join(os.MkdirAll(run, 0o700), os.MkdirAll(patch, 0o700), os.WriteFile(filepath.Join(patch, "smoke.patch.yml"), []byte(text), 0o600)); err != nil {
-		return launch.BootState{}, err
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		return undo(err)
+	}
+	if patch, err = os.MkdirTemp("", name+"-"); err != nil {
+		return undo(err)
+	}
+	if err := os.WriteFile(filepath.Join(patch, "smoke.patch.yml"), []byte(text), 0o600); err != nil {
+		return undo(err)
 	}
 	network := "none"
 	var more []string
@@ -175,17 +199,16 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		// files carry no label of a container: the operator's setup of ADR-047 decision 69.
 		more = []string{"--userns=keep-id", "--security-opt", "label=disable"}
 		if _, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "create", "--internal", name}}); err != nil {
-			return launch.BootState{}, fmt.Errorf("podman network create --internal %s: %w", name, err)
+			return undo(fmt.Errorf("podman network create --internal %s: %w", name, err))
 		}
 	}
-	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had)}, more,
+	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had),
+		"--label", patchLabel + "=" + patch}, more,
 		[]string{"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--mount", "type=bind,readonly," + csvField("src="+q.Home) + "," + csvField("dst="+q.Home),
 			"--mount", "type=bind," + csvField("src="+run) + "," + csvField("dst="+run), "--mount", "type=bind,readonly," + csvField("src="+patch) + "," + csvField("dst="+patch),
 			"-e", "AIOPS_HOME=" + q.Home, ref, "--profile", q.Profile, "--home", q.Home, "--patch", filepath.Join(patch, "smoke.patch.yml")})
 	if _, err := r.run(ctx, Cmd{Name: prog, Args: args}); err != nil {
-		cctx, cancel := detached(ctx)
-		defer cancel()
-		return launch.BootState{}, errors.Join(fmt.Errorf("%s run of %s: %w", prog, ref, err), r.bootStop(cctx, name, patch))
+		return undo(fmt.Errorf("%s run of %s: %w", prog, ref, err))
 	}
 	return launch.BootState{Container: name}, nil
 }
@@ -212,20 +235,37 @@ func (r Runtime) bootState(home, name string) (launch.BootState, error) {
 }
 
 // bootStop removes the kernel container name, its network on Podman, the directory of
-// its patch, and the image that start pulled for it.
-func (r Runtime) bootStop(ctx context.Context, name, patch string) error {
+// its patch, and the image that start pulled for it, as the labels of the container name
+// the last two.
+func (r Runtime) bootStop(ctx context.Context, name string) error {
 	s, err := r.server(ctx)
 	if err != nil {
-		return errors.Join(err, os.RemoveAll(patch))
+		return err
 	}
 	prog := "docker"
 	if s.podman() {
 		prog = "podman"
 	}
-	out, ierr := r.run(ctx, Cmd{Name: prog, Args: []string{"container", "inspect", "--format", "{{index .Config.Labels \"" + pulledLabel + "\"}} {{.Config.Image}}", name}})
-	pulled, image, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	out, err := r.run(ctx, Cmd{Name: prog, Args: []string{"container", "inspect", "--format",
+		"{{index .Config.Labels \"" + pulledLabel + "\"}} {{.Config.Image}} {{index .Config.Labels \"" + patchLabel + "\"}}", name}})
+	pulled, rest, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	image, patch, _ := strings.Cut(rest, " ")
+	if err != nil || pulled != "true" {
+		image = ""
+	}
+	return r.unboot(ctx, s, name, image, patch)
+}
+
+// unboot removes the kernel container name where it exists, its network on Podman, the
+// image where it is not "", and the directory patch where it is one that Boot start makes
+// for name: a directory of the temporary directory named by name and a random part.
+func (r Runtime) unboot(ctx context.Context, s server, name, image, patch string) error {
+	prog := "docker"
+	if s.podman() {
+		prog = "podman"
+	}
 	var errs []error
-	if ierr == nil {
+	if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"container", "inspect", "--format", "{{.Id}}", name}}); err == nil {
 		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"rm", "-f", name}}); err != nil {
 			errs = append(errs, fmt.Errorf("%s rm -f %s: %w", prog, name, err))
 		}
@@ -235,12 +275,15 @@ func (r Runtime) bootStop(ctx context.Context, name, patch string) error {
 			errs = append(errs, fmt.Errorf("podman network rm -f %s: %w", name, err))
 		}
 	}
-	if ierr == nil && pulled == "true" && image != "" {
+	if image != "" {
 		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", image}}); err != nil {
 			errs = append(errs, fmt.Errorf("%s image rm %s: %w", prog, image, err))
 		}
 	}
-	return errors.Join(append(errs, os.RemoveAll(patch))...)
+	if patch != "" && filepath.Dir(patch) == filepath.Clean(os.TempDir()) && strings.HasPrefix(filepath.Base(patch), name+"-") {
+		errs = append(errs, os.RemoveAll(patch))
+	}
+	return errors.Join(errs...)
 }
 
 // Runner is a run of the binary that drives a remote process in a runner container, the

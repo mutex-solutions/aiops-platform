@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -366,9 +365,9 @@ func TestBoot(t *testing.T) {
 		if podman {
 			want = append(want, "podman network create --internal "+name)
 		}
-		want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true%s --user %d:%d "+
+		want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true --label org.aiops.boot.patch=%s%s --user %d:%d "+
 			"--mount type=bind,readonly,src=%s,dst=%s --mount type=bind,src=%s/run,dst=%s/run --mount type=bind,readonly,src=%s,dst=%s "+
-			"-e AIOPS_HOME=%s %s --profile smoke --home %s --patch %s/smoke.patch.yml", prog, name, net, more, os.Getuid(), os.Getgid(),
+			"-e AIOPS_HOME=%s %s --profile smoke --home %s --patch %s/smoke.patch.yml", prog, name, net, patch, more, os.Getuid(), os.Getgid(),
 			home, home, home, home, patch, patch, home, runnerRef, home, patch))
 		for _, w := range want {
 			if !slices.Contains(f.calls, w) {
@@ -426,61 +425,55 @@ func patchDir(t testing.TB, calls []string) string {
 // directory, with a link at the name of the patch, is neither written through nor bound
 // (ADR-047 decision 14); stop removes the directory that start made.
 func TestBootPatchDirectoryIsItsOwn(t *testing.T) {
-	outer := t
-	expectfail.Run(t, "Boot writes the patch into a fixed name of the temporary directory: round 1 of group 3 fixes it", func(t testing.TB) {
-		home := outer.TempDir()
-		planted := filepath.Join(os.TempDir(), kernelName(home))
-		victim := filepath.Join(outer.TempDir(), "victim")
-		t.Cleanup(func() { _ = os.RemoveAll(planted) })
-		if err := errors.Join(os.Mkdir(planted, 0o700), os.Chmod(planted, 0o777), os.WriteFile(victim, []byte("precious"), 0o600),
-			os.Symlink(victim, filepath.Join(planted, "smoke.patch.yml"))); err != nil {
-			t.Fatal(err)
-		}
-		f := newRunner(outer)
-		r := Runtime{Exec: f.exec}
-		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err != nil {
-			t.Fatalf("Boot start: %v", err)
-		}
-		patch := patchDir(t, f.calls)
-		st, err := os.Lstat(patch)
-		if b, _ := os.ReadFile(victim); string(b) != "precious" || patch == planted || err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
-			t.Errorf("Boot start wrote the patch at %s (%v, %v), and the planted link's target reads %q", patch, st, err, b)
-		}
-		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home}); err != nil {
-			t.Errorf("Boot stop: %v", err)
-		}
-		if _, err := os.Stat(patch); patch != planted && err == nil {
-			t.Errorf("Boot stop left %s", patch)
-		}
-	})
+	home := t.TempDir()
+	planted := filepath.Join(os.TempDir(), kernelName(home))
+	victim := filepath.Join(t.TempDir(), "victim")
+	t.Cleanup(func() { _ = os.RemoveAll(planted) })
+	if err := errors.Join(os.Mkdir(planted, 0o700), os.Chmod(planted, 0o777), os.WriteFile(victim, []byte("precious"), 0o600),
+		os.Symlink(victim, filepath.Join(planted, "smoke.patch.yml"))); err != nil {
+		t.Fatal(err)
+	}
+	f := newRunner(t)
+	r := Runtime{Exec: f.exec}
+	if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err != nil {
+		t.Fatalf("Boot start: %v", err)
+	}
+	patch := patchDir(t, f.calls)
+	st, err := os.Lstat(patch)
+	if b, _ := os.ReadFile(victim); string(b) != "precious" || patch == planted || err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+		t.Errorf("Boot start wrote the patch at %s (%v, %v), and the planted link's target reads %q", patch, st, err, b)
+	}
+	if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home}); err != nil {
+		t.Errorf("Boot stop: %v", err)
+	}
+	if _, err := os.Stat(patch); patch != planted && err == nil {
+		t.Errorf("Boot stop left %s", patch)
+	}
 }
 
 // Boot start that pulled the image and then fails before the kernel container exists, at
 // the network on Podman or at the create, removes the image that it pulled, as stop
 // removes it once the container exists (ADR-061 decision 55, its note of 2026-12-09).
 func TestBootRemovesThePulledImageOnAFailure(t *testing.T) {
-	outer := t
-	expectfail.Run(t, "Boot start keeps the image that it pulled when no container is made: round 1 of group 3 fixes it", func(t testing.TB) {
-		for _, c := range []struct {
-			podman, failNet bool
-		}{{false, false}, {true, false}, {true, true}} {
-			f := newRunner(outer)
-			f.podman, f.held, f.failRun, f.failNet = c.podman, false, true, c.failNet
-			prog := "docker"
-			if c.podman {
-				prog = "podman"
-			}
-			r := Runtime{Exec: f.exec}
-			home := outer.TempDir()
-			if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err == nil {
-				t.Errorf("Boot start on Podman %t with a failure: no error", c.podman)
-			}
-			_, _ = r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home})
-			if !slices.Contains(f.calls, prog+" image rm "+runnerRef) {
-				t.Errorf("Boot on Podman %t, the network failing %t, left the image that it pulled: %q", c.podman, c.failNet, f.calls)
-			}
+	for _, c := range []struct {
+		podman, failNet bool
+	}{{false, false}, {true, false}, {true, true}} {
+		f := newRunner(t)
+		f.podman, f.held, f.failRun, f.failNet = c.podman, false, true, c.failNet
+		prog := "docker"
+		if c.podman {
+			prog = "podman"
 		}
-	})
+		r := Runtime{Exec: f.exec}
+		home := t.TempDir()
+		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err == nil {
+			t.Errorf("Boot start on Podman %t with a failure: no error", c.podman)
+		}
+		_, _ = r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home})
+		if !slices.Contains(f.calls, prog+" image rm "+runnerRef) {
+			t.Errorf("Boot on Podman %t, the network failing %t, left the image that it pulled: %q", c.podman, c.failNet, f.calls)
+		}
+	}
 }
 
 // pull reports whether the runtime held the image of the unit under its reference before

@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -433,38 +432,35 @@ func TestUnitStartRefusals(t *testing.T) {
 // nothing while the container of the name binds another home (ADR-047 decisions 33 and
 // 37; ADR-061 decision 45, row 4).
 func TestUnitStartLeavesWhatItDidNotMake(t *testing.T) {
-	outer := t
-	expectfail.Run(t, "start runs the fragment or the service manager over a container that it did not make: round 1 of group 3 fixes it", func(t testing.TB) {
-		other := &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", project: caseUnit, running: true, pid: 3,
-			mounts: []mount{{"bind", "/another-site/remote/instances/acme/echo-remote", "/aiops/identity", false}}, networks: []string{caseUnit}}
-		for _, systemd := range []bool{false, true} {
-			w := newWorld(outer)
-			w.systemd = systemd
-			b := *other
-			w.boxes = append(w.boxes, &b)
-			_, err := w.unit("start")
-			var x *launch.UnitRefusal
-			if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"another bind"}) || x.Stopped ||
-				slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) || w.ran("systemctl start") || w.ran("docker rm") ||
-				w.box(caseUnit) != &b || !b.running {
-				t.Errorf("start on the systemd target %t over the instance of another home: %v, ran %q; want it refused with nothing started or stopped", systemd, err, w.calls)
-			}
-			w.calls = nil
-			if _, err := w.unit("stop"); err == nil || w.ran("systemctl stop") || w.ran("docker rm") || !b.running {
-				t.Errorf("stop on the systemd target %t of the instance of another home: %v, ran %q; want a refusal and nothing stopped", systemd, err, w.calls)
-			}
-		}
-		w := newWorld(outer)
-		w.systemd = true
-		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", running: true, pid: 42,
-			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
-		w.nets[caseUnit] = w.unitNet()
+	other := &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", project: caseUnit, running: true, pid: 3,
+		mounts: []mount{{"bind", "/another-site/remote/instances/acme/echo-remote", "/aiops/identity", false}}, networks: []string{caseUnit}}
+	for _, systemd := range []bool{false, true} {
+		w := newWorld(t)
+		w.systemd = systemd
+		b := *other
+		w.boxes = append(w.boxes, &b)
 		_, err := w.unit("start")
 		var x *launch.UnitRefusal
-		if !errors.As(err, &x) || x.Point != launch.PointImage || x.Stopped || w.ran("systemctl start") || w.ran("docker rm") || w.box(caseUnit) == nil {
-			t.Errorf("start on the systemd target over a running container of another image: %v, ran %q; want the image refused with nothing started or stopped", err, w.calls)
+		if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"another bind"}) || x.Stopped ||
+			slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) || w.ran("systemctl start") || w.ran("docker rm") ||
+			w.box(caseUnit) != &b || !b.running {
+			t.Errorf("start on the systemd target %t over the instance of another home: %v, ran %q; want it refused with nothing started or stopped", systemd, err, w.calls)
 		}
-	})
+		w.calls = nil
+		if _, err := w.unit("stop"); err == nil || w.ran("systemctl stop") || w.ran("docker rm") || !b.running {
+			t.Errorf("stop on the systemd target %t of the instance of another home: %v, ran %q; want a refusal and nothing stopped", systemd, err, w.calls)
+		}
+	}
+	w := newWorld(t)
+	w.systemd = true
+	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", running: true, pid: 42,
+		mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+	w.nets[caseUnit] = w.unitNet()
+	_, err := w.unit("start")
+	var x *launch.UnitRefusal
+	if !errors.As(err, &x) || x.Point != launch.PointImage || x.Stopped || w.ran("systemctl start") || w.ran("docker rm") || w.box(caseUnit) == nil {
+		t.Errorf("start on the systemd target over a running container of another image: %v, ran %q; want the image refused with nothing started or stopped", err, w.calls)
+	}
 }
 
 // stop stops and removes the instance, detaches the kernel container and removes the
