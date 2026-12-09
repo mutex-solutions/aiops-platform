@@ -82,3 +82,24 @@ func TestTheNotStoppedLineIsDecision49s(t *testing.T) {
 		t.Errorf("Disable with a stop that fails: %v; want %q", err, want)
 	}
 }
+
+// A disable of the row of a remote plugin that a later layer keeps enabled in the render
+// of the changed profile revokes nothing: an enabled row still names the plugin, so the
+// pin stays, Unit is not asked, the unit is left, and a note names the layer (ADR-061
+// decision 49; ADR-063 decision 68; ADR-041 decisions 26 and 37, their notes of
+// 2026-12-09).
+func TestDisableUnderAnOverrideLeavesTheUnit(t *testing.T) {
+	b := newUnitBox()
+	b.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	l, home := site(t, b)
+	if _, err := l.Enable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"}); err != nil {
+		t.Fatal(err)
+	}
+	b.running, b.calls = true, nil
+	ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+	_, perr := os.Stat(filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem"))
+	if err != nil || perr != nil || ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitLeft}) || len(b.calls) != 0 || !b.running ||
+		!strings.Contains(strings.Join(ch.Notes, "\n"), "overrides the change") {
+		t.Errorf("Disable under an override = %+v, %v, the pin %v, calls %q; want the pin kept and the unit left", ch, err, perr, b.calls)
+	}
+}
