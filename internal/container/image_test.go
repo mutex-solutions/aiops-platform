@@ -15,12 +15,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Image of the toolbox (ADR-047 decisions 24 and 41; G3-D16, G3-D36 and
@@ -182,6 +184,28 @@ func TestImage(t *testing.T) {
 		if _, err := os.Stat(ctx); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("the build context %s is left: %v", ctx, err)
 		}
+	})
+	t.Run("the go env file", func(t *testing.T) {
+		// GOFLAGS of the go env file, which go env -w writes, does not reach the compile
+		// either: go reads that file where the variable is empty.
+		tt := t
+		expectfail.Run(t, "the compile sets an empty GOFLAGS, under which go reads the go env file: round 1 of group 3 fixes it", func(t testing.TB) {
+			dir := plugin(tt)
+			f := &fake{server: dockerServer, gomod: filepath.Join(filepath.Dir(dir), "go.mod")}
+			if _, err := (Runtime{Exec: f.exec}).Image(t.Context(), launch.ImageRequest{Dir: dir, Out: filepath.Join(tt.TempDir(), "image")}); err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(f.calls, func(c Cmd) bool { return c.Name == "go" && c.Args[0] == "build" })
+			env := filepath.Join(tt.TempDir(), "go.env")
+			if err := os.WriteFile(env, []byte("GOFLAGS=-race\n"), 0o600); err != nil || i < 0 {
+				t.Fatalf("no go build ran (%v): %+v", err, f.calls)
+			}
+			cmd := exec.Command("go", "env", "GOFLAGS")
+			cmd.Env = append(append(os.Environ(), "GOENV="+env), f.calls[i].Env...)
+			if out, err := cmd.Output(); err != nil || strings.Contains(string(out), "-race") {
+				t.Errorf("under the environment of the compile %q, a go env file with GOFLAGS=-race gives GOFLAGS %q, %v", f.calls[i].Env, out, err)
+			}
+		})
 	})
 	t.Run("no module", func(t *testing.T) {
 		f := &fake{server: dockerServer, gomod: os.DevNull}

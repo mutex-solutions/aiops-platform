@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -70,7 +71,13 @@ type runner struct {
 	seen     map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
 	removed  bool                   // the container was removed
 	exists   bool                   // a kernel container of the home exists
+	labels   map[string]string      // the labels of the kernel container that run -d made
+	failRun  bool                   // run -d fails before it makes a container
+	failNet  bool                   // podman network create fails
 }
+
+// labelArg matches a field of the format of container inspect that reads a label.
+var labelArg = regexp.MustCompile(`\{\{index \.Config\.Labels "([^"]+)"\}\}`)
 
 func newRunner(t *testing.T) *runner {
 	return &runner{t: t, held: true, platform: "linux/amd64", report: `{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"]}]}`}
@@ -108,7 +115,15 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		}
 		return []byte(`["` + a[len(a)-1] + `"] ` + f.platform + "\n"), nil
 	case a[0] == "run" && slices.Contains(a, "-d"):
-		f.exists = true
+		if f.failRun {
+			return nil, fmt.Errorf("%w: Error: cannot find mappings for user: no subuid ranges found", exited(125))
+		}
+		f.exists, f.labels = true, map[string]string{}
+		for i, x := range a[1:] {
+			if k, v, ok := strings.Cut(x, "="); ok && a[i] == "--label" {
+				f.labels[k] = v
+			}
+		}
 		return []byte("0123\n"), nil
 	case a[0] == "run":
 		run := mountSrc(a, RunMount)
@@ -144,9 +159,16 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		if !f.exists {
 			return nil, errors.New("exit status 1: Error: No such container: " + a[len(a)-1])
 		}
-		return []byte("true " + runnerRef + "\n"), nil
+		labels := f.labels
+		if labels == nil { // a kernel container that the case made before Boot
+			labels = map[string]string{"org.aiops.boot.pulled": "true"}
+		}
+		out := labelArg.ReplaceAllStringFunc(a[3], func(m string) string { return labels[labelArg.FindStringSubmatch(m)[1]] })
+		return []byte(strings.NewReplacer("{{.Config.Image}}", runnerRef, "{{.Id}}", "0123").Replace(out) + "\n"), nil
 	case a[0] == "stop", a[0] == "start":
 		return nil, nil
+	case a[0] == "network" && a[1] == "create" && f.failNet:
+		return nil, errors.New("exit status 125: Error: netavark: no subnet left")
 	case a[0] == "pull", a[0] == "network", a[0] == "image" && a[1] == "rm":
 		return nil, nil
 	}
@@ -339,7 +361,7 @@ func TestBoot(t *testing.T) {
 		if podman {
 			prog, net, more = "podman", name, " --userns=keep-id --security-opt label=disable"
 		}
-		patch := filepath.Join(os.TempDir(), name)
+		patch := patchDir(t, f.calls)
 		want := []string{"docker pull " + runnerRef}
 		if podman {
 			want = append(want, "podman network create --internal "+name)
@@ -386,6 +408,79 @@ func TestBoot(t *testing.T) {
 	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); !errors.Is(err, launch.ErrNoRuntime) {
 		t.Errorf("Boot on rootful Podman: %v; want ErrNoRuntime", err)
 	}
+}
+
+// patchDir is the directory of the --patch file of the kernel container that calls ran.
+func patchDir(t testing.TB, calls []string) string {
+	t.Helper()
+	i := slices.IndexFunc(calls, func(c string) bool { return strings.Contains(c, " run -d ") })
+	_, p, ok := strings.Cut(calls[max(i, 0)], " --patch ")
+	if i < 0 || !ok {
+		t.Fatalf("Boot start ran no kernel container with a patch: %q", calls)
+	}
+	return filepath.Dir(p)
+}
+
+// Boot start writes the patch into a directory that it makes, of mode 0700 and new: a
+// directory of the kernel's name that another user made in the shared temporary
+// directory, with a link at the name of the patch, is neither written through nor bound
+// (ADR-047 decision 14); stop removes the directory that start made.
+func TestBootPatchDirectoryIsItsOwn(t *testing.T) {
+	outer := t
+	expectfail.Run(t, "Boot writes the patch into a fixed name of the temporary directory: round 1 of group 3 fixes it", func(t testing.TB) {
+		home := outer.TempDir()
+		planted := filepath.Join(os.TempDir(), kernelName(home))
+		victim := filepath.Join(outer.TempDir(), "victim")
+		t.Cleanup(func() { _ = os.RemoveAll(planted) })
+		if err := errors.Join(os.Mkdir(planted, 0o700), os.Chmod(planted, 0o777), os.WriteFile(victim, []byte("precious"), 0o600),
+			os.Symlink(victim, filepath.Join(planted, "smoke.patch.yml"))); err != nil {
+			t.Fatal(err)
+		}
+		f := newRunner(outer)
+		r := Runtime{Exec: f.exec}
+		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err != nil {
+			t.Fatalf("Boot start: %v", err)
+		}
+		patch := patchDir(t, f.calls)
+		st, err := os.Lstat(patch)
+		if b, _ := os.ReadFile(victim); string(b) != "precious" || patch == planted || err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+			t.Errorf("Boot start wrote the patch at %s (%v, %v), and the planted link's target reads %q", patch, st, err, b)
+		}
+		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home}); err != nil {
+			t.Errorf("Boot stop: %v", err)
+		}
+		if _, err := os.Stat(patch); patch != planted && err == nil {
+			t.Errorf("Boot stop left %s", patch)
+		}
+	})
+}
+
+// Boot start that pulled the image and then fails before the kernel container exists, at
+// the network on Podman or at the create, removes the image that it pulled, as stop
+// removes it once the container exists (ADR-061 decision 55, its note of 2026-12-09).
+func TestBootRemovesThePulledImageOnAFailure(t *testing.T) {
+	outer := t
+	expectfail.Run(t, "Boot start keeps the image that it pulled when no container is made: round 1 of group 3 fixes it", func(t testing.TB) {
+		for _, c := range []struct {
+			podman, failNet bool
+		}{{false, false}, {true, false}, {true, true}} {
+			f := newRunner(outer)
+			f.podman, f.held, f.failRun, f.failNet = c.podman, false, true, c.failNet
+			prog := "docker"
+			if c.podman {
+				prog = "podman"
+			}
+			r := Runtime{Exec: f.exec}
+			home := outer.TempDir()
+			if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"}); err == nil {
+				t.Errorf("Boot start on Podman %t with a failure: no error", c.podman)
+			}
+			_, _ = r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home})
+			if !slices.Contains(f.calls, prog+" image rm "+runnerRef) {
+				t.Errorf("Boot on Podman %t, the network failing %t, left the image that it pulled: %q", c.podman, c.failNet, f.calls)
+			}
+		}
+	})
 }
 
 // pull reports whether the runtime held the image of the unit under its reference before
