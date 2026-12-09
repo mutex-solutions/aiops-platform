@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // A remote row whose kept files no longer hash to the locked digest is denied before the
@@ -47,20 +45,18 @@ func TestTheDenialOfAnUnreadableKeptManifestNamesItsUnit(t *testing.T) {
 	for _, entry := range []Entry{EntryBoot, EntryRender, EntryInstall, EntryCheck, EntryOffline} {
 		fx := newRemoteFix(remoteText("acme/echo"))
 		installUnread(fx.home, remoteText("acme/echo", "entrypoint: -bad"))
-		expectfail.Run(t, "the denial says that plugins.lock locks no remote code of the id: round 3 of group 3 fixes it", func(tb testing.TB) {
-			d, denied := fx.gateAt(t, entry).Denial("echo:e1")
-			switch {
-			case !denied || strings.Contains(d.Reason, "locks no remote code") || strings.Contains(d.Reason, "-bad") ||
-				!strings.Contains(d.Reason, "plugins.lock locks it, and its kept plugin.yaml does not read as the manifest of remote code under the reader of this release"):
-				tb.Errorf("an unreadable kept manifest at %s: %+v, %t; want the row denied naming the check", entry, d, denied)
-			case entry == EntryBoot || entry == EntryRender:
-				if !strings.HasSuffix(d.Reason, stillRuns) {
-					tb.Errorf("an unreadable kept manifest at %s: %q; want it to end with %q", entry, d.Reason, stillRuns)
-				}
-			case strings.Contains(d.Reason, "its unit may still run"):
-				tb.Errorf("an unreadable kept manifest at %s, which starts no unit: %q", entry, d.Reason)
+		d, denied := fx.gateAt(t, entry).Denial("echo:e1")
+		switch {
+		case !denied || strings.Contains(d.Reason, "locks no remote code") || strings.Contains(d.Reason, "-bad") ||
+			!strings.Contains(d.Reason, "plugins.lock locks it, and its kept plugin.yaml does not read as the manifest of remote code under the reader of this release"):
+			t.Errorf("an unreadable kept manifest at %s: %+v, %t; want the row denied naming the check", entry, d, denied)
+		case entry == EntryBoot || entry == EntryRender:
+			if !strings.HasSuffix(d.Reason, stillRuns) {
+				t.Errorf("an unreadable kept manifest at %s: %q; want it to end with %q", entry, d.Reason, stillRuns)
 			}
-		})
+		case strings.Contains(d.Reason, "its unit may still run"):
+			t.Errorf("an unreadable kept manifest at %s, which starts no unit: %q", entry, d.Reason)
+		}
 	}
 }
 
