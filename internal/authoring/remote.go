@@ -39,6 +39,10 @@ const (
 // code (ADR-044 decision 33).
 var listenBound = 10 * time.Second
 
+// waitDelay bounds the wait for the output of an entrypoint that has ended and whose
+// output a process outside its group holds open.
+const waitDelay = 2 * time.Second
+
 // remote is Suite in the runtime remote on a local process, plugin check (ADR-044
 // decision 33; ADR-061 decisions 47, 50 and 51): step 4 with no definition and step 5 on
 // the definitions of q, each one run of the binary that drives a remote process, against
@@ -188,7 +192,11 @@ func entry(ctx context.Context, dir, run string, args []string) error {
 // AIOPS_REMOTE_LISTEN set to the socket of the run directory run, and waits up to
 // listenBound for the socket. A file at the socket before the start fails the run, and so
 // do a process that ends first and one that does not listen within the bound, with its
-// output. stop ends the process.
+// output. The process runs in a process group of its own, and stop ends the group: a
+// SIGTERM, a SIGKILL after 10 s, and a SIGKILL of what is left once the process has
+// ended, so that a descendant of the entrypoint, such as the server of a wrapper script
+// that does not exec it, neither outlives the run nor holds its output open; Wait waits
+// at most waitDelay for that output once the process has ended (ADR-044 decision 33).
 func start(ctx context.Context, run, dir string, args []string) (stop func(), _ error) {
 	sock := filepath.Join(run, runSocket)
 	if _, err := os.Lstat(sock); !errors.Is(err, fs.ErrNotExist) {
@@ -197,6 +205,7 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 	var out bytes.Buffer
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &out
+	cmd.SysProcAttr, cmd.WaitDelay = &syscall.SysProcAttr{Setpgid: true}, waitDelay
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "AIOPS_REMOTE_LISTEN=") && !strings.HasPrefix(e, "AIOPS_REMOTE_CREDENTIALS=") {
 			cmd.Env = append(cmd.Env, e)
@@ -208,14 +217,17 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
+	// The group keeps its id while any member lives, so no other process has it.
+	group := func(sig syscall.Signal) { _ = syscall.Kill(-cmd.Process.Pid, sig) }
 	stop = func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		group(syscall.SIGTERM)
 		select {
 		case <-exited:
 		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
+			group(syscall.SIGKILL)
 			<-exited
 		}
+		group(syscall.SIGKILL)
 	}
 	for end := time.Now().Add(listenBound); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(sock); err == nil {
