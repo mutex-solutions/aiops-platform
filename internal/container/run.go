@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -104,6 +105,8 @@ func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, strin
 //     reload-socket, as nothing submits in smoke (ADR-062 decision 27). On Docker it has
 //     no network; on Podman it runs on the internal network of its own, which start makes
 //     (ADR-047 decision 69; G3-D40), with the mapping that keeps the user (decision 14);
+//     start of a home whose kernel container exists stops it, removes the status that
+//     its stop wrote and starts it again, on the networks that it was attached to since;
 //   - state reads each row's state and what it waits for from run/status.json;
 //   - stop removes the container, its network on Podman, the directory of the patch and
 //     the image, where start pulled it.
@@ -130,6 +133,25 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	if s.podman() && !rootless {
 		return launch.BootState{}, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
 	}
+	prog := "docker"
+	if s.podman() {
+		prog = "podman"
+	}
+	// A kernel container of the home that exists is stopped and started again, on the
+	// networks that it was attached to since, and nothing else is made; the status that
+	// its stop wrote goes between the two, so that state reads the new boot alone.
+	if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"container", "inspect", "--format", "{{.Id}}", name}}); err == nil {
+		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"stop", name}}); err != nil {
+			return launch.BootState{}, fmt.Errorf("%s stop %s: %w", prog, name, err)
+		}
+		if err := os.Remove(filepath.Join(runfile.Dir(q.Home), serve.StatusFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return launch.BootState{}, err
+		}
+		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"start", name}}); err != nil {
+			return launch.BootState{}, fmt.Errorf("%s start %s: %w", prog, name, err)
+		}
+		return launch.BootState{Container: name}, nil
+	}
 	ref := strings.TrimPrefix(q.Image, "oci://")
 	had, _, err := r.held(ctx, s.podman(), ref)
 	if err != nil {
@@ -145,10 +167,10 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	if err := errors.Join(os.MkdirAll(run, 0o700), os.MkdirAll(patch, 0o700), os.WriteFile(filepath.Join(patch, "smoke.patch.yml"), []byte(text), 0o600)); err != nil {
 		return launch.BootState{}, err
 	}
-	prog, network := "docker", "none"
+	network := "none"
 	var more []string
 	if s.podman() {
-		prog, network = "podman", name
+		network = name
 		// The kernel container is first-party and reads the home of the site user, whose
 		// files carry no label of a container: the operator's setup of ADR-047 decision 69.
 		more = []string{"--userns=keep-id", "--security-opt", "label=disable"}

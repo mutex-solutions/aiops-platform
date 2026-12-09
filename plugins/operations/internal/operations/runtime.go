@@ -15,16 +15,18 @@ import (
 	"strings"
 	"time"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"go.yaml.in/yaml/v3"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// plugin verify of remote code (ADR-061 decisions 54, 76 and 78 to 85; ADR-020 decisions
-// 34, 38 and 45; G3-D14, G3-D28, G3-D38): a throwaway home made with the code of
-// install, the container runtime reached through Unit and Suite of the toolbox, and what
-// the run made removed when it returns.
+// plugin verify and plugin smoke of remote code (ADR-061 decisions 54, 55, 71, 74 to 76
+// and 78 to 85; ADR-020 decisions 34, 38 and 45; G3-D14, G3-D28, G3-D38). Each makes a
+// throwaway home with the code of install, reaches the container runtime through Unit,
+// Suite and Boot of the toolbox, and removes what it made when it returns.
 
 // smokeBound is how long plugin smoke of remote code waits for the row of the plugin to
 // be ACTIVE once the kernel container is attached: the bound that smoke gives a boot at
@@ -241,4 +243,248 @@ func attestedText(defs map[string]def.Attested) string {
 		out = append(out, s)
 	}
 	return cmp.Or(strings.Join(out, "; "), "none")
+}
+
+// releasedImage is the image of the release artifact that the spec against names by
+// digest: its subject, in the same repository (ADR-061 decision 55, the released image).
+func releasedImage(ctx context.Context, c def.Caller, against string) (string, error) {
+	repo, err := remoteRepo(c, against)
+	if err != nil {
+		return "", err
+	}
+	src, d, err := open(ctx, c, "oci://"+strings.TrimPrefix(against, "oci://"))
+	var m ocispec.Manifest
+	if err == nil {
+		m, err = manifest(ctx, src, d)
+	}
+	if err == nil && m.Subject == nil {
+		err = errors.New("it has no subject")
+	}
+	if err != nil {
+		return "", refused("the release artifact %s names no released image: %v", against, err)
+	}
+	return repo.Reference.Registry + "/" + repo.Reference.Repository + "@" + m.Subject.Digest.String(), nil
+}
+
+// smokeRemote is plugin smoke of remote code (ADR-061 decisions 55, 71, 74 and 75): on a
+// throwaway home, pack with a signature of a throwaway key, the push to r.Repository and
+// the line that says what stays there, install by the spec that the push answered into
+// the test-only profile and enable of the row, Start with no kernel container, Boot of
+// the released image, Start again, which attaches it, Boot start again, which restarts it
+// on its networks, and the row states until the row of the plugin is ACTIVE within the
+// bound of step 6. It removes the unit, the kernel container, the images that the runtime
+// did not hold and the home when it returns.
+func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch.ManifestSummary) (launch.Built, error) {
+	if r.Repository == "" {
+		return launch.Built{}, usage("plugin smoke of remote code takes --repository <repository>: remote code runs from a registry only")
+	}
+	repo, err := remoteRepo(r.Caller, r.Repository)
+	if err != nil {
+		return launch.Built{}, err
+	}
+	if repo.Reference.Reference != "" {
+		return launch.Built{}, usage("plugin push takes a repository, %s, with no tag or digest", r.Repository)
+	}
+	if ar, err := remoteRepo(r.Caller, r.Against); err != nil || ar.Reference.ValidateReferenceAsDigest() != nil || !filepath.IsAbs(r.Plugin) {
+		return launch.Built{}, usage("plugin smoke takes the plugin directory %q, an absolute path, and the release artifact of --against by digest, not %q (08:401)", r.Plugin, r.Against)
+	}
+	row, err := bundleRow(r.Plugin, sum.ID)
+	if err != nil {
+		return launch.Built{}, err
+	}
+	tmp, err := os.MkdirTemp("", "aiops-smoke-")
+	if err != nil {
+		return launch.Built{}, err
+	}
+	defer os.RemoveAll(tmp)
+	// The throwaway key has an empty password; every other variable is the caller's,
+	// the credentials of a registry among them (ADR-061 decision 71).
+	c := def.Caller{Progress: r.Caller.Progress, Env: func(n string) (string, bool) {
+		if n == def.KeyPasswordVar {
+			return "", true
+		}
+		if r.Caller.Env == nil {
+			return "", false
+		}
+		return r.Caller.Env(n)
+	}}
+	out, key, home := filepath.Join(tmp, "artifact"), filepath.Join(tmp, "smoke"), filepath.Join(tmp, "home")
+	if _, err := l.Pack(ctx, def.PackRequest{Caller: c, Dir: r.Plugin, Out: out}); err != nil {
+		return launch.Built{}, err
+	}
+	if _, err := l.GenerateKey(ctx, def.KeyRequest{Caller: c, Prefix: key}); err != nil {
+		return launch.Built{}, err
+	}
+	if _, err := l.Sign(ctx, def.SignRequest{Caller: c, Out: out, Key: key + ".key"}); err != nil {
+		return launch.Built{}, err
+	}
+	pushed, err := l.Push(ctx, def.PushRequest{Caller: c, Out: out, Registry: r.Repository})
+	if err != nil {
+		return launch.Built{}, refused("the push to %s: %v: nothing was installed and nothing was started", r.Repository, err)
+	}
+	say(c, "the artifact of this run stays in %s: %s", r.Repository, pushed.Spec)
+	image, err := releasedImage(ctx, c, r.Against)
+	if err != nil {
+		return launch.Built{}, err
+	}
+	if err := l.smokeHome(ctx, c, home, key+".pub", r.Plugin, sum.ID); err != nil {
+		return launch.Built{}, err
+	}
+	if _, err := l.Install(ctx, def.InstallRequest{Caller: c, Home: home, Profile: "smoke", Spec: pushed.Spec}); err != nil {
+		return launch.Built{}, err
+	}
+	if _, err := l.Enable(ctx, def.RowRequest{Caller: c, Home: home, Profile: "smoke", Row: row}); err != nil {
+		return launch.Built{}, err
+	}
+	pulled, err := l.Box.Unit(ctx, launch.UnitRequest{Home: home, ID: sum.ID, Action: "pull"})
+	if err != nil {
+		return launch.Built{}, err
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_, _ = l.Box.Unit(cctx, launch.UnitRequest{Home: home, ID: sum.ID, Action: "stop", RemoveImage: !pulled.Held})
+	}()
+	start := func() error {
+		_, err := l.Start(ctx, def.StartRequest{Caller: c, Home: home, ID: sum.ID})
+		return err
+	}
+	if err := start(); err != nil {
+		return launch.Built{}, err
+	}
+	boot := func(action string) (launch.BootState, error) {
+		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke", Bound: cmp.Or(l.smoke, smokeBound)})
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_, _ = l.Box.Boot(cctx, launch.BootRequest{Action: "stop", Image: image, Home: home, Profile: "smoke"})
+	}()
+	if _, err := boot("start"); err != nil {
+		return launch.Built{}, err
+	}
+	if err := start(); err != nil {
+		return launch.Built{}, err
+	}
+	// run/status.json holds the rows at settle and at each committed generation (ADR-061
+	// decision 21), and the row of the plugin, which reported its instance unreachable
+	// before the attach, turns ACTIVE after settle by the proxy's own return. Boot start
+	// again restarts the kernel container on the networks that it is attached to, so that
+	// the rows that step 6 reads are those of a boot that reaches the instance.
+	if _, err := boot("start"); err != nil {
+		return launch.Built{}, err
+	}
+	var st launch.BootState
+	bound := cmp.Or(l.smoke, smokeBound)
+	for end := time.Now().Add(bound); ; {
+		st, err = boot("state")
+		i := slices.IndexFunc(st.Rows, func(w launch.RowWait) bool { return w.ID == row })
+		switch {
+		case err != nil:
+			return launch.Built{Rows: st.Rows}, err
+		case i >= 0 && st.Rows[i].State == kernel.Active:
+			return launch.Built{Rows: st.Rows}, def.Smoked(st.Rows)
+		case time.Now().After(end):
+			return launch.Built{Rows: st.Rows}, refused("plugin smoke: the row %s of remote code is not ACTIVE within %s of the attach of the kernel container (ADR-061 decision 55, step 6)", row, bound)
+		}
+		select {
+		case <-ctx.Done():
+			return launch.Built{Rows: st.Rows}, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// bundleRow is the row id of the one row of the bundle of remote code in dir, under the
+// group of the plugin id: <name>:<row> (ADR-047 decision 27).
+func bundleRow(dir, id string) (string, error) {
+	var b []struct {
+		Insert []struct{ ID string }
+	}
+	if err := readYAML(filepath.Join(dir, "bundle.yaml"), &b); err != nil || len(b) != 1 || len(b[0].Insert) != 1 {
+		return "", refused("bundle.yaml of %s is not one row of its own plugin, which a bundle of remote code is (ADR-047 decision 27): %v", dir, err)
+	}
+	return def.Group(id) + ":" + b[0].Insert[0].ID, nil
+}
+
+// smokeHome writes the throwaway home of plugin smoke of the remote plugin id of the
+// plugin directory dir: trust.yaml with the throwaway key pub for the id and the runtime
+// remote, and the test-only profile smoke, the release's aiops-core and aiops-selfhost
+// bundles (ADR-061 decision 55, reading 2) with, where the plugin needs a key that no row
+// of those provides, the bundle smoke-providers of the release's providers (providers).
+func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub, dir, id string) error {
+	if _, err := l.AddTrust(ctx, def.TrustRequest{Caller: c, Home: home, KeyFile: pub, IDs: []string{id}, Runtimes: []string{"remote"}}); err != nil {
+		return err
+	}
+	bundles := []string{"aiops-core", "aiops-selfhost"}
+	rows, err := l.providers(ctx, dir, bundles)
+	if err != nil {
+		return err
+	}
+	var changes []Change
+	if len(rows) > 0 {
+		bundles = append(bundles, "smoke-providers")
+		changes = append(changes, Change{Path: "bundles/smoke-providers/bundle.yaml", Data: []byte("- insert:\n" + strings.Join(rows, ""))})
+	}
+	h := Home{Dir: home, LockWait: l.LockWait}
+	changes = append(changes, Change{Path: "profiles/smoke/profile.yaml", Data: []byte("bundles: [" + strings.Join(bundles, ", ") + "]\n")})
+	_, err = h.Write(ctx, Write{Command: "plugin smoke of " + id, Plan: func() ([]Change, error) { return changes, nil }})
+	return err
+}
+
+// providers returns a row for each key that the plugin of the directory dir needs and
+// that no row of the shipped bundles provides, where one plugin of the module table of
+// the release that this aiopsctl embeds provides it: a row of that plugin under the name
+// of its id, in every role. A row of remote code becomes ACTIVE only once every key that
+// it needs has a provider, and the bundle of remote code is the one row of its own plugin
+// (ADR-047 decision 27), so with no such row plugin smoke of a plugin that needs a
+// registry could not pass step 6 of ADR-061 decision 55 (decided under the owner's
+// delegation of 2026-12-05, S2b report section 4).
+func (l Library) providers(ctx context.Context, dir string, bundles []string) ([]string, error) {
+	var pm struct{ Uses []struct{ Key, As string } }
+	if err := readYAML(filepath.Join(dir, "plugin.yaml"), &pm); err != nil {
+		return nil, err
+	}
+	rel, err := l.Box.Release(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var d struct {
+		Plugins map[string]struct{ Manifest string }
+	}
+	if err := yaml.Unmarshal(rel.Manifest, &d); err != nil {
+		return nil, fmt.Errorf("the module table of the release %s: %w", rel.Digest, err)
+	}
+	provides := map[string][]string{} // the plugins that provide each key
+	for _, id := range slices.Sorted(maps.Keys(d.Plugins)) {
+		var m struct{ Provides []struct{ Key string } }
+		_ = yaml.Unmarshal([]byte(d.Plugins[id].Manifest), &m)
+		for _, k := range m.Provides {
+			provides[k.Key] = append(provides[k.Key], id)
+		}
+	}
+	shipped, err := l.Box.Shipped(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in := map[string]bool{} // the plugins of the rows of the shipped bundles
+	for _, b := range bundles {
+		var layers []struct{ Insert []struct{ Plugin string } }
+		_ = yaml.Unmarshal(shipped["bundles/"+b+"/bundle.yaml"], &layers)
+		for _, layer := range layers {
+			for _, row := range layer.Insert {
+				in[row.Plugin] = true
+			}
+		}
+	}
+	var rows []string
+	for _, u := range pm.Uses {
+		ps := provides[u.Key]
+		if u.As != "need" || len(ps) != 1 || in[ps[0]] {
+			continue
+		}
+		in[ps[0]] = true
+		rows = append(rows, fmt.Sprintf("    - {id: %s, plugin: %s, roles: [edge, api, worker]}\n", def.Group(ps[0]), ps[0]))
+	}
+	return rows, nil
 }

@@ -30,7 +30,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
@@ -357,18 +356,13 @@ var verifyCases = []struct {
 	}},
 }
 
-// verifyFails marks the case that fails until plugin smoke of remote code is built.
-var verifyFails = expectfail.Set{
-	"smoke pushes, installs the spec that the push answered and reaches ACTIVE": "lane V3: plugin smoke of remote code is not built",
-}
-
 // TestRemoteVerifyAndSmoke runs the cases of plugin verify and plugin smoke of remote
 // code, in order, on one site of make remote-runtime.
 func TestRemoteVerifyAndSmoke(t *testing.T) {
 	remoteRuntime(t)
 	w := newVerifyWorld(t, "docker")
 	for _, c := range verifyCases {
-		t.Run(c.name, func(t *testing.T) { verifyFails.Run(t, c.name, func(tb testing.TB) { c.body(w.with(tb)) }) })
+		t.Run(c.name, func(t *testing.T) { c.body(w.with(t)) })
 	}
 }
 
@@ -387,40 +381,40 @@ func TestSystemdUnitsVerifyOnPodman(t *testing.T) {
 	t.Setenv("DOCKER_HOST", fmt.Sprintf("unix:///run/user/%d/podman/podman.sock", os.Getuid()))
 	w := newVerifyWorld(t, "podman")
 	const name = "verify and the path of smoke after its pack on the rootless Podman of the site user"
-	verifyFails.Run(t, name, func(tb testing.TB) {
-		w := w.with(tb)
+	t.Run(name, func(t *testing.T) {
+		w := w.with(t)
 		r := w.verify(w.spec)
 		if r.code != 0 || len(steps(r.out)) != 4 || strings.Count(r.out, ": pass: ") != 4 {
-			tb.Errorf("plugin verify on Podman: exit %d, steps %q; want the four steps passed", r.code, steps(r.out))
+			t.Errorf("plugin verify on Podman: exit %d, steps %q; want the four steps passed", r.code, steps(r.out))
 		}
 		w.left("plugin verify on Podman")
 		home, err := os.MkdirTemp("", "v3-smoke-")
 		if err != nil {
-			tb.Fatal(err)
+			t.Fatal(err)
 		}
 		defer os.RemoveAll(home)
-		x := w.with(tb)
+		x := w.with(t)
 		x.env = append(os.Environ(), "AIOPS_HOME="+home, "AIOPS_KEY_PASSWORD=test")
 		if err := writeFiles(home, map[string]string{"profiles/smoke/profile.yaml": "bundles: [aiops-core, aiops-selfhost, providers]\n",
 			"bundles/providers/bundle.yaml": "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n"}); err != nil {
-			tb.Fatal(err)
+			t.Fatal(err)
 		}
 		x.ok(w.work, "trust", "add", "author.pub", "--ids", "example/*", "--runtimes", "remote")
 		x.ok(w.work, "plugin", "install", w.spec, "--profile", "smoke")
 		x.ok(w.work, "plugin", "enable", "echoer-remote:echoer-remote", "--profile", "smoke")
 		defer func() { _ = x.try(w.work, "plugin", "remove", "example/echoer-remote", "--profile", "smoke") }()
 		if r := x.ok(w.work, "plugin", "start", "example/echoer-remote"); !strings.Contains(r.errOut, "no kernel container of") {
-			tb.Errorf("the first start attached a kernel container: %q", r.errOut)
+			t.Errorf("the first start attached a kernel container: %q", r.errOut)
 		}
 		boot := func(action string) (launch.BootState, error) {
 			return authoring.Tools{}.Boot(context.Background(), launch.BootRequest{Action: action, Image: w.server, Home: home, Profile: "smoke", Bound: time.Minute})
 		}
 		defer func() { _, _ = boot("stop") }()
 		if _, err := boot("start"); err != nil {
-			tb.Fatalf("Boot start on Podman: %v", err)
+			t.Fatalf("Boot start on Podman: %v", err)
 		}
 		if r := x.ok(w.work, "plugin", "start", "example/echoer-remote"); !strings.Contains(r.errOut, ": attached\n") {
-			tb.Errorf("the second start did not attach the kernel container: %q", r.errOut)
+			t.Errorf("the second start did not attach the kernel container: %q", r.errOut)
 		}
 		var st launch.BootState
 		for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
@@ -429,7 +423,7 @@ func TestSystemdUnitsVerifyOnPodman(t *testing.T) {
 			}
 		}
 		if !rowIs(st, "echoer-remote:echoer-remote", kernel.Active) {
-			tb.Errorf("the row is not ACTIVE within 2m: %+v, %v", st.Rows, err)
+			t.Errorf("the row is not ACTIVE within 2m: %+v, %v", st.Rows, err)
 		}
 	})
 }

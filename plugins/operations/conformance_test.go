@@ -33,7 +33,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
@@ -44,22 +43,6 @@ import (
 // toolbox answering as the Setup says, and a registry inside the test that holds the
 // images of the Setup.
 func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
-
-// remoteFails marks the cases of remote code of operations 0.5 that the row fails, each
-// with the lane of group 3 of ADR-063 decision 30 whose code makes it pass, and which
-// then moves it into Run (ADR-063 decision 29).
-var remoteFails = expectfail.Set{
-	"operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox": "lane V3: Smoke of remote code is not built",
-}
-
-// The row runs the cases of remote code of 0.5 apart from Run, which its statement
-// attests, until each passes and joins Run.
-func TestRemoteConformance(t *testing.T) {
-	conformance.RunRemote(t, func(t *testing.T, s conformance.Setup) conformance.Subject {
-		remoteFails.Case(t)
-		return MountOperations(t, s)
-	})
-}
 
 // MountOperations mounts the operations row on a root of its own for the suite of operations, as step 5 of plugin
 // check does.

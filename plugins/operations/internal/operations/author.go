@@ -639,7 +639,14 @@ func (l Library) Build(ctx context.Context, r def.BuildRequest) (launch.Built, e
 // Smoke is plugin smoke (ADR-060 decision 58, reading 1; ADR-044 decision 1): the
 // throwaway distribution of the release artifact and the plugin directory that the
 // builder of the toolbox builds and boots, and the rows it booted. It writes no home.
+// Remote code takes the path of smokeRemote, which reads neither the module source nor
+// the builder (ADR-061 decision 55, reading 3).
 func (l Library) Smoke(ctx context.Context, r def.BuildRequest) (launch.Built, error) {
+	if filepath.IsAbs(r.Plugin) {
+		if sum, _, err := l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: r.Plugin}); err == nil && slices.Contains(sum.Runtimes, "remote") {
+			return l.smokeRemote(ctx, r, sum)
+		}
+	}
 	if err := def.SmokeForm(r); err != nil {
 		return launch.Built{}, err
 	}

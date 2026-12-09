@@ -14,9 +14,9 @@
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
-// of 0.5 among them. RunRemote holds the cases of remote code of 0.5, which join Run as
-// the operations row passes them. Each case has an id, the first word of its name. The
-// package imports the standard library, sdk/kernel and definitions only.
+// of 0.5 among them, and from suite revision 9 to 17 the cases of remote code of 0.5,
+// each as the operations row passes it. Each case has an id, the first word of its
+// name. The package imports the standard library, sdk/kernel and definitions only.
 package conformance
 
 import (
@@ -1121,6 +1121,23 @@ func Run(t *testing.T, mount Mount) {
 			u.s.Runtime(Runtime{})
 			if v, err := u.verify(u.remote(false)); !errors.Is(err, operations.ErrRefused) || len(v.Steps) != 0 {
 				t.Errorf("verify of an unsigned remote artifact = %+v, %v; want ErrRefused and no step", v, err)
+			}
+		})
+
+		rec.Run(t, "operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{Kernel: "kernel"})
+			q := operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{Plugin: u.remotePlugin(),
+				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: filepath.Join(u.s.Dir, "modcache")}}
+			if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) || !strings.Contains(err.Error(), "--repository") {
+				t.Errorf("smoke with no repository: %v; want ErrUsage naming --repository", err)
+			}
+			q.Repository = u.s.Registry + "/echo-remote:0.1.0"
+			if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("smoke with a repository that holds a tag: %v; want ErrUsage", err)
+			}
+			if units := u.s.Units(); len(units) != 0 {
+				t.Errorf("smoke with a usage error called the runtime: %q", units)
 			}
 		})
 	})

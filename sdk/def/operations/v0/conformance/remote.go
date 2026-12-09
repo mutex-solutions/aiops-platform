@@ -3,42 +3,15 @@
 package conformance
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"strings"
-	"testing"
 
-	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
-// RunRemote runs the cases of remote code of operations 0.5, the rules of ADR-061
-// decisions 46, 70 and 71, each as a subtest of t on a provider of its own. They are
-// cases of the suite that Run does not run yet: a case joins Run, and the suite revision
-// rises with it (ADR-060 decision 10), in the commit whose code makes the operations row
-// pass it, since Run is what the statement of the row attests and a case of Run that the
-// row fails takes the suite out of that statement (ADR-060 decision 50). The fake runs
-// them from 0.5; the row runs them, each marked expected to fail until its code lands
-// (ADR-063 decision 29). Nothing records them (deftest.Ran).
-func RunRemote(t *testing.T, mount Mount) {
-	t.Run("operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox", func(t *testing.T) {
-		u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
-		u.s.Runtime(Runtime{Kernel: "kernel"})
-		q := operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{Plugin: u.remotePlugin(),
-			Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: filepath.Join(u.s.Dir, "modcache")}}
-		if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) || !strings.Contains(err.Error(), "--repository") {
-			t.Errorf("smoke with no repository: %v; want ErrUsage naming --repository", err)
-		}
-		q.Repository = u.s.Registry + "/echo-remote:0.1.0"
-		if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) {
-			t.Errorf("smoke with a repository that holds a tag: %v; want ErrUsage", err)
-		}
-		if units := u.s.Units(); len(units) != 0 {
-			t.Errorf("smoke with a usage error called the runtime: %q", units)
-		}
-	})
-}
+// The helpers of the cases of remote code of operations 0.5 (ADR-061 decisions 46, 70
+// and 71), each of which joined Run in the commit whose code made the operations row pass
+// it, with the suite revision raised (ADR-060 decisions 10 and 50).
 
 // start is plugin start of the plugin id.
 func (u *user) start(id string) (operations.Started, error) {
