@@ -90,7 +90,9 @@ func (f *Fake) unit(action, id string) (instance, kernel string, err error) {
 func (f *Fake) runtime() runtime {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.run
+	r := f.run
+	r.running, r.attached = maps.Clone(r.running), maps.Clone(r.attached) // read after the lock
+	return r
 }
 
 // target is the target of the unit of id, which the host has (ADR-061 decision 48).
