@@ -332,9 +332,14 @@ export MACHINE_JOB
 systemd-units:
 	$(MAKE) --no-print-directory $(FETCHED)
 	go mod download $(TOOLCHAIN)
-	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || curl -fsSLo $(FEDORA_DIR)/$(FEDORA_IMAGE) $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE)
+	@# Each download lands under a temporary name, and only one whose SHA-256 is the pinned
+	@# one is renamed into place, so that a download cut off leaves no file that a later
+	@# run takes as fetched.
+	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || { curl -fsSLo $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE) && \
+		echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE).part' | sha256sum -c - && mv $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_DIR)/$(FEDORA_IMAGE); }
 	echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE)' | sha256sum -c -
-	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; [ -f $$f ] || curl -fsSLo $$f $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*}; \
+	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; \
+		[ -f $$f ] || { curl -fsSLo $$f.part $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*} && echo "$${p##*:}  $$f.part" | sha256sum -c - && mv $$f.part $$f; } || exit 1; \
 		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	m=$(MACHINE_DIR); s=0; rm -rf $$m; mkdir -p $$m/seed $$m/share/docker $$m/share/rpms && \
