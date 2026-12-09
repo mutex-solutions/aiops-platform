@@ -263,7 +263,9 @@ func TestImports(t *testing.T) {
 // that it serves, as a main of test/remotewire does, its tests included (07-c4-plugin-sdk.md
 // §1.1, the examples row and its note of 2026-12-01; ADR-054 decision 57, its note of
 // 2026-12-01). Every other package of examples/ stays refused, tests included, and so do
-// a main elsewhere under an example and any other package of the two remote modules.
+// a main elsewhere under an example and any other package of the two remote modules. The
+// main is that of the remote example at the directory that the entrypoint of its
+// plugin.yaml names.
 func TestImportsOfARemoteExample(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, src string
@@ -282,6 +284,7 @@ func TestImportsOfARemoteExample(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
+			write(t, d, "examples/x-remote/plugin.yaml", "id: example/x-remote\nruntimes: [remote]\nentrypoint: ./x-remote\n")
 			write(t, d, tc.file, tc.src)
 			err := Imports(d, testRegister, noList)
 			switch {

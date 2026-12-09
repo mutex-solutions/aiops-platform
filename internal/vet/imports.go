@@ -253,7 +253,7 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// adapters, its tests included (07 §1.1 and its note of 2026-12-01; G3-D15).
 		own := len(seg) > 2 && hasPath(imp, modPath+"/examples/"+seg[1])
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
-		remote := main && len(seg) > 4 && seg[2] == "cmd" && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		remote := main && len(seg) == 5 && seg[2] == "cmd" && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
 		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || remote || tk) {
 			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go, and the main package of a remote example at cmd/<name>/ also sdk/remotehost and sdk/remote/def/<name>/v<N>); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
 		}
@@ -365,9 +365,15 @@ func boundary(root string, dirs []string, reg []Upstream) ([]string, error) {
 			if m := pluginLayout(rel); m != "" && !test {
 				bad = append(bad, fmt.Sprintf("%s:1: %s", rel, m))
 			}
+			// Under examples/ a main is that of a remote example only at the directory that
+			// the entrypoint of its plugin.yaml names (remoteMain).
+			main := f.Name.Name == "main"
+			if seg := strings.Split(rel, "/"); main && seg[0] == "examples" && len(seg) > 2 {
+				main = remoteMain(filepath.Join(root, "examples", seg[1])) == path.Dir(strings.Join(seg[2:], "/"))
+			}
 			for _, im := range f.Imports {
 				imp, _ := strconv.Unquote(im.Path.Value)
-				for _, r := range importReasons(rel, test, f.Name.Name == "main", imp, reg) {
+				for _, r := range importReasons(rel, test, main, imp, reg) {
 					bad = append(bad, fmt.Sprintf("%s:%d: imports %s: %s", rel, fset.Position(im.Pos()).Line, imp, r))
 				}
 			}
