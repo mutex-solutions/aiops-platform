@@ -79,7 +79,8 @@ func (r Runtime) rootless(ctx context.Context, s server) (bool, error) {
 }
 
 // held reports whether the runtime holds the image ref under that reference by digest,
-// with the platform that it reports of the image, <os>/<arch>.
+// in whichever form its RepoDigests name it, with the platform that it reports of the
+// image, <os>/<arch>.
 func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, string, error) {
 	prog := "docker"
 	if podman {
@@ -98,7 +99,25 @@ func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, strin
 	if err := json.Unmarshal([]byte(digests), &refs); err != nil {
 		return false, "", fmt.Errorf("%s image inspect %s: %w", prog, ref, err)
 	}
-	return slices.Contains(refs, ref), platform, nil
+	return slices.ContainsFunc(refs, func(x string) bool { return fullName(x) == fullName(ref) }), platform, nil
+}
+
+// fullName is the reference ref in the full form: a name whose first part has no dot or
+// colon and is not localhost is on docker.io, index.docker.io is docker.io, and a name of
+// one part there is under library/. Docker names an image of Docker Hub in RepoDigests in
+// the short form, and Podman in the full form (ADR-047 decision 73).
+func fullName(ref string) string {
+	reg, rest, ok := strings.Cut(ref, "/")
+	if !ok || !strings.ContainsAny(reg, ".:") && reg != "localhost" {
+		reg, rest = "docker.io", ref
+	}
+	if reg == "index.docker.io" {
+		reg = "docker.io"
+	}
+	if name, _, _ := strings.Cut(rest, "@"); reg == "docker.io" && !strings.Contains(name, "/") {
+		rest = "library/" + rest
+	}
+	return reg + "/" + rest
 }
 
 // Boot is one action on the kernel container of a home (ADR-061 decisions 47 and 55, its

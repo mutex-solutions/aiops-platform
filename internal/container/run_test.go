@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -553,13 +552,6 @@ func TestBootStartsAgain(t *testing.T) {
 // decisions 54 and 55, its note of 2026-12-09).
 func TestHeldReadsTheNamesOfDockerHub(t *testing.T) {
 	d, e := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
-	marks := expectfail.Set{
-		"library in full on Docker": "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
-		"no library on Docker":      "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
-		"index.docker.io on Docker": "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
-		"an owner on Docker":        "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
-		"short on Podman":           "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
-	}
 	for _, c := range []struct {
 		name          string
 		podman        bool
@@ -580,10 +572,8 @@ func TestHeldReadsTheNamesOfDockerHub(t *testing.T) {
 		r := Runtime{Exec: func(context.Context, Cmd) ([]byte, error) {
 			return []byte(`["` + c.reported + `"] linux/amd64` + "\n"), nil
 		}}
-		marks.Run(t, c.name, func(tb testing.TB) {
-			if held, platform, err := r.held(t.Context(), c.podman, c.ref); err != nil || held != c.want || platform != "linux/amd64" {
-				tb.Errorf("%s: held of %s where the runtime reports %s = %t, %q, %v; want %t", c.name, c.ref, c.reported, held, platform, err, c.want)
-			}
-		})
+		if held, platform, err := r.held(t.Context(), c.podman, c.ref); err != nil || held != c.want || platform != "linux/amd64" {
+			t.Errorf("%s: held of %s where the runtime reports %s = %t, %q, %v; want %t", c.name, c.ref, c.reported, held, platform, err, c.want)
+		}
 	}
 }
