@@ -18,6 +18,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -386,6 +387,25 @@ func TestSmokeOfRemoteCode(t *testing.T) {
 		if !slices.Contains(reg.Requests(), "GET /v2/smoke/manifests/"+m[1]) {
 			t.Errorf("install fetched no %s, the spec that the push answered: %q", m[1], reg.Requests())
 		}
+	})
+	// The unit name is a function of the id alone: where the service manager loads a unit
+	// of it, a site's, which its start would run on the site's home, or the runtime holds
+	// a container or a network of it, smoke refuses, naming it, once install has rendered
+	// the throwaway home, and pulls, starts and boots nothing (G3-D38).
+	t.Run("smoke: a unit name that the host holds", func(t *testing.T) {
+		b := newRunBox()
+		l := Library{Box: b, LockWait: time.Second}
+		reg := ocitest.New(t, ocitest.Options{})
+		repo, _, against := smokeRelease(t, reg)
+		b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+		b.target = "systemd"
+		expectfail.Run(t, "plugin smoke starts the unit of a name that the service manager loads: round 3 of group 3 fixes it", func(tb testing.TB) {
+			_, _, err := smokeOf(t, l, pluginDir(t, remotePlugin), repo, against)
+			if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "a unit of the service manager") || !strings.Contains(err.Error(), "plugin smoke leaves untouched") ||
+				!slices.Equal(b.log, []string{"Image", "Unit state"}) {
+				tb.Errorf("smoke where the service manager loads the unit name: %v, calls %q; want a refusal that names it after the state read, and nothing pulled, started or booted", err, b.log)
+			}
+		})
 	})
 	t.Run("smoke: a refused push, a refused pull and the bound", func(t *testing.T) {
 		b := newRunBox()
