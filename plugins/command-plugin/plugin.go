@@ -499,7 +499,7 @@ func changed(inv commands.Invocation) func(operations.Change, error) error {
 // library writes the line of the 5 s wait after a first attach through the progress
 // writer, and the command holds those lines until the line of the instance, so the lines
 // keep the order of decision 45. A refusal prints what the write phase kept, and neither
-// the instance nor the kernel container.
+// the instance, nor those lines, nor the kernel container.
 func start(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
 	var progress bytes.Buffer
 	c, id := caller(inv), inv.Args[0]
@@ -508,8 +508,8 @@ func start(ctx context.Context, ops operations.Operations, inv commands.Invocati
 	changed(inv)(s.Change, nil)
 	if err == nil {
 		fmt.Fprintf(inv.Err, "%s %s: %s\n", s.Outcome, shown(id), shown(s.Image))
+		_, _ = inv.Err.Write(progress.Bytes())
 	}
-	_, _ = inv.Err.Write(progress.Bytes())
 	switch {
 	case err != nil:
 	case s.Kernel == "none":

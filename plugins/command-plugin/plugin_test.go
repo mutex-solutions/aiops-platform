@@ -26,7 +26,6 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -699,12 +698,10 @@ func TestStartRefusals(t *testing.T) {
 	// the run held for after the line of the instance, the wait of the undone attach among them.
 	s.prog = "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"
 	s.err = refused("the running container of acme/a has the image sha256:dd, and the locked artifact pins sha256:ab: the instance that this run started was stopped")
-	expectfail.Run(t, "plugin start prints the wait line of the attach on a refusal: round 3 of group 3 fixes it", func(tb testing.TB) {
-		want := "wrote /site/remote/pins/acme/a/cert.pem\n/site/remote/instances/acme/a: labelled container_file_t\naiopsctl: plugin start: " + s.err.Error() + "\n"
-		if code, out, errOut := dispatch(t, rec, "plugin", "start", "acme/a"); code != 1 || out != "" || errOut != want {
-			tb.Errorf("a refusal after the attach: exit %d, stdout %q, stderr %q; want exit 1 and stderr %q", code, out, errOut, want)
-		}
-	})
+	want := "wrote /site/remote/pins/acme/a/cert.pem\n/site/remote/instances/acme/a: labelled container_file_t\naiopsctl: plugin start: " + s.err.Error() + "\n"
+	if code, out, errOut := dispatch(t, rec, "plugin", "start", "acme/a"); code != 1 || out != "" || errOut != want {
+		t.Errorf("a refusal after the attach: exit %d, stdout %q, stderr %q; want exit 1 and stderr %q", code, out, errOut, want)
+	}
 	s.prog = ""
 	s.err = fmt.Errorf("%w: no home: %s is unset or empty", operations.ErrUsage, operations.HomeVar)
 	if code, _, errOut := dispatch(t, rec, "plugin", "start", "acme/a"); code != 2 || !strings.Contains(errOut, "usage: aiopsctl plugin start <id>") {
