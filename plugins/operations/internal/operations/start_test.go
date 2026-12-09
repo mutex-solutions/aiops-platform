@@ -595,13 +595,11 @@ func TestStartRefusesRootfulPodmanFirst(t *testing.T) {
 	before := tree(t, Home{Dir: home})
 	b.engine, b.rootful, b.calls = "Podman Engine", true, nil
 	b.fails = map[string]error{"start": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
-	expectfail.Run(t, "plugin start on rootful Podman refuses after the write phase: round 3 of group 3 fixes it", func(tb testing.TB) {
-		_, err := start(t, l, home, nil)
-		if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
-			!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) {
-			tb.Errorf("Start on rootful Podman: %v, calls %q; want the refusal after the state read alone, and nothing written", err, b.calls)
-		}
-	})
+	_, err := start(t, l, home, nil)
+	if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+		!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) {
+		t.Errorf("Start on rootful Podman: %v, calls %q; want the refusal after the state read alone, and nothing written", err, b.calls)
+	}
 }
 
 // A container of the unit name that binds another directory is the instance of another

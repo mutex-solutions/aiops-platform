@@ -221,8 +221,6 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 			who = "root"
 		}
 		what = fmt.Sprintf("the instance of %s runs as the uid %s on the host, which is %s", id, found, who)
-	case x.Point == launch.PointRootless:
-		return fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
 	case what == "":
 		what = fmt.Sprintf("the check %s of %s fails: %s", x.Point, x.Object, found)
 	}
@@ -231,7 +229,7 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 
 // Start is plugin start (ADR-061 decisions 45 and 46, its notes of 2026-11-28 and
 // 2026-12-07; G3-D13). First it reads the state of the unit: a host with no container
-// runtime ends there with nothing written. Then, under the lock, it evaluates check 5 on
+// runtime, and rootful Podman, end there with nothing written. Then, under the lock, it evaluates check 5 on
 // the locked artifact, holds the unit files to what install renders, checks and closes
 // the directories above the instance, writes a new pair and pin where the pin is absent
 // and the line of the endpoint table where the table lacks it, and labels the directory
@@ -253,6 +251,9 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 		return out, err
 	}
 	out.Target = st.Target
+	if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
+		return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+	}
 	running := st.Container != nil && st.Container.Running
 	var in locked
 	var made bool
