@@ -255,6 +255,14 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 		must(t, "podman", "network", "create", "--internal", network)
 		t.Cleanup(func() { _, _ = runtimeCmd(t, "podman", "network", "rm", "-f", network) })
 	}
+	// The unit name is a function of the id alone, so an engine that holds a container or
+	// a network of it holds an instance of the example that another home runs, which the
+	// case leaves untouched (ADR-047 decision 46; G3-D38).
+	for _, obj := range []string{"container", "network"} {
+		if _, err := runtimeCmd(t, prog, obj, "inspect", w.unit); err == nil {
+			t.Fatalf("the container runtime holds a %s named %s, the unit name of %s, which the case does not touch: run it on an engine that holds no unit of the example", obj, w.unit, w.id)
+		}
+	}
 	must(t, prog, append(append([]string{"run", "-d", "--name", w.kernel, "--network", network}, keep...), "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", home+":"+home+":ro", "-v", run+":"+run, "-e", "AIOPS_HOME="+home, kernelImage, "--profile", "u", "--home", home, "--limits", filepath.Join(home, "limits.yaml"))...)
 	t.Cleanup(func() {
@@ -263,8 +271,10 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 			t.Logf("the kernel container:\n%s", out)
 		}
 		_, _ = runtimeCmd(t, prog, "rm", "-f", w.kernel)
-		_, _ = runtimeCmd(t, prog, "rm", "-f", w.unit)
-		_, _ = runtimeCmd(t, prog, "network", "rm", w.unit)
+		_ = w.removeUnit(prog)
+		if out, err := runtimeCmd(t, prog, "ps", "-aq", "--filter", "network="+w.unit); err == nil && out == "" {
+			_, _ = runtimeCmd(t, prog, "network", "rm", w.unit)
+		}
 	})
 	w.until(time.Minute, "the kernel runs u with reload-socket ACTIVE", func(s teststate.State, phase string) bool {
 		return phase == "running" && rowState(s, "reload-socket") == "ACTIVE"
@@ -479,12 +489,35 @@ func (w *unitWorld) probeIn(network, user string, mounts []string, args ...strin
 	return docker(w.t, append(append(a, w.probe), args...)...)
 }
 
+// caseLabel is the label of each container of the unit name that a case runs itself,
+// beside the instance that plugin start runs: its value is the kernel container of the
+// site.
+const caseLabel = "org.aiops.case"
+
+// removeUnit removes the container of the unit name where the site made it, the
+// instance, which binds the home, or a container that a case ran, which carries the label
+// of the site, and refuses another: an instance of the example that another home runs
+// stays.
+func (w *unitWorld) removeUnit(prog string) error {
+	out, err := runtimeCmd(w.t, prog, "container", "inspect", "--format", "{{index .Config.Labels \""+caseLabel+"\"}} {{range .Mounts}}{{.Source}} {{end}}", w.unit)
+	if err != nil {
+		return nil
+	}
+	if f := strings.Fields(out); !slices.ContainsFunc(f, func(x string) bool { return x == w.kernel || strings.HasPrefix(x, w.home+"/") }) {
+		return fmt.Errorf("the container %s carries no label of the site and binds no directory of its home (%q), and the case leaves it", w.unit, out)
+	}
+	_, err = runtimeCmd(w.t, prog, "rm", "-f", w.unit)
+	return err
+}
+
 // fake replaces the instance with a container of the unit name on its network that runs
 // the probe with args, or the image of the unit on the credentials of dir.
 func (w *unitWorld) fake(dir string, args ...string) {
 	w.t.Helper()
-	docker(w.t, "rm", "-f", w.unit)
-	a := []string{"run", "-d", "--name", w.unit, "--network", w.unit}
+	if err := w.removeUnit("docker"); err != nil {
+		w.t.Fatal(err)
+	}
+	a := []string{"run", "-d", "--name", w.unit, "--label", caseLabel + "=" + w.kernel, "--network", w.unit}
 	if dir != "" {
 		a = append(a, "--user", "65532:65532", "--mount", "type=bind,src="+dir+",dst=/aiops/identity,readonly",
 			"-e", "AIOPS_REMOTE_LISTEN=0.0.0.0:7443", "-e", "AIOPS_REMOTE_CREDENTIALS=/aiops/identity", "--entrypoint", "./echoer-remote", w.imageRef())
@@ -855,7 +888,7 @@ var unitCases = []struct {
 		} {
 			docker(w.t, append(append([]string{"network", "create"}, c.network...), w.unit)...)
 			if c.run != nil {
-				docker(w.t, append([]string{"run", "-d", "--name", c.name, "--network", w.unit}, c.run...)...)
+				docker(w.t, append([]string{"run", "-d", "--name", c.name, "--label", caseLabel + "=" + w.kernel, "--network", w.unit}, c.run...)...)
 			}
 			r := w.try(w.env["PWD"], "plugin", "start", w.id)
 			if r.code != 1 || !strings.Contains(r.errOut, c.want) {
