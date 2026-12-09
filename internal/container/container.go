@@ -49,13 +49,18 @@ type Runtime struct {
 	Addrs func() ([]netip.Addr, error)
 }
 
-// run runs c through the seam.
+// run runs c through the seam. No variable COMPOSE_* of the environment of aiopsctl
+// reaches the program: Compose ranks COMPOSE_PROJECT_NAME above the top-level name of
+// the fragment, and COMPOSE_FILE and COMPOSE_PROFILES above what the command line and
+// the file give, so the project of a unit is the unit name whatever the shell of the
+// operator sets (G3-D19; ADR-047 decision 31).
 func (r Runtime) run(ctx context.Context, c Cmd) ([]byte, error) {
 	if r.Exec != nil {
 		return r.Exec(ctx, c)
 	}
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
-	cmd.Dir, cmd.Env = c.Dir, append(os.Environ(), c.Env...)
+	env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "COMPOSE_") })
+	cmd.Dir, cmd.Env = c.Dir, append(env, c.Env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
