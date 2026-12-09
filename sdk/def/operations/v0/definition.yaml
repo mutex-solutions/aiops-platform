@@ -55,10 +55,16 @@
 # code, O40, the last case of remote code of 0.5, which the operations row passes once
 # Smoke takes the path of remote code (ADR-061 decisions 55, 71 and 74; lane V3 of
 # group 3).
+# Suite revision 18 adds two cases of remote code that the round of review of group 3
+# found missing, O41, a Disable or a Remove whose submission keeps the change with no
+# confirmed result and whose stop fails gives ErrSubmission and ErrNotStopped, and O42,
+# a Remove whose submission is rolled back keeps the files and the pin and stops nothing
+# (ADR-061 decisions 46 and 49); and it names O34 by what it checks, that the unit is
+# stopped and the files deleted.
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 17
+suite: 18

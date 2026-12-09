@@ -14,7 +14,7 @@
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
-// of 0.5 among them, and from suite revision 9 to 17 the cases of remote code of 0.5,
+// of 0.5 among them, and from suite revision 9 to 18 the cases of remote code of 0.5,
 // each as the operations row passes it. Each case has an id, the first word of its
 // name. The package imports the standard library, sdk/kernel and definitions only.
 package conformance
@@ -982,7 +982,7 @@ func Run(t *testing.T, mount Mount) {
 			}
 		})
 
-		rec.Run(t, "operations.O34 plugin remove of a remote plugin stops its unit before it deletes its files, and leaves a unit that another profile enables", func(t *testing.T) {
+		rec.Run(t, "operations.O34 plugin remove of a remote plugin stops its unit and deletes its files, and leaves a unit that another profile enables", func(t *testing.T) {
 			id := EchoRemote.ID
 			dev := []string{"dev"}
 			both := []string{"dev", "ops"}
@@ -1138,6 +1138,41 @@ func Run(t *testing.T, mount Mount) {
 			}
 			if units := u.s.Units(); len(units) != 0 {
 				t.Errorf("smoke with a usage error called the runtime: %q", units)
+			}
+		})
+
+		rec.Run(t, "operations.O41 plugin disable and plugin remove of a remote plugin whose submission keeps the change with no confirmed result, and whose stop fails, give ErrSubmission and ErrNotStopped", func(t *testing.T) {
+			id := EchoRemote.ID
+			installed := map[string]Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}}
+			for _, method := range []string{"Disable", "Remove"} {
+				u := use(t, mount, Setup{Socket: operations.ReasonNoAnswer, Remote: installed})
+				u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}, StopFails: true})
+				var ch operations.Change
+				var err error
+				if method == "Disable" {
+					q := u.row(RemoteRow)
+					q.ConnectWait, q.Wait = time.Second, time.Second
+					ch, err = u.ops.Disable(t.Context(), q)
+				} else {
+					ch, err = u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id, ConnectWait: time.Second, Wait: time.Second})
+				}
+				if !errors.Is(err, operations.ErrSubmission) || !errors.Is(err, operations.ErrNotStopped) || ch.Outcome != operations.RestartRequired ||
+					ch.Unit.Outcome != operations.UnitNotStopped || ch.Unit.Command == "" || u.home().Remote.IDs[id].Pin != "" {
+					t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped, not-stopped with its command, and the pin deleted", method, ch, err)
+				}
+			}
+		})
+
+		rec.Run(t, "operations.O42 plugin remove of a remote plugin whose submission is rolled back keeps its files and its pin and stops nothing", func(t *testing.T) {
+			id := EchoRemote.ID
+			installed := map[string]Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}}
+			u := use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			before := u.home().Remote
+			_, err := u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id})
+			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) || slices.Contains(u.s.Units(), "stop "+id) ||
+				!strings.Contains(err.Error(), "rolled back") {
+				t.Errorf("Remove rolled back: %v, the runtime called %q; want ErrSubmission, the files and the pin kept and no stop", err, u.s.Units())
 			}
 		})
 	})

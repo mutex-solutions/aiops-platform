@@ -810,14 +810,16 @@ func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd 
 // unitAfter is what Disable and Remove do to the unit of the remote plugin id once the
 // write is done (ADR-061 decision 49): where the change revoked the credential and the
 // files are kept, the unit is stopped with no lock, and a stop that fails gives
-// ErrNotStopped with the words of kept; where an enabled row of another profile names the
-// plugin the unit is left. It returns the error of the method.
+// ErrNotStopped with the words of kept, joined after res, the error of a submission
+// that kept the change with no confirmed result, where there is one; where an enabled
+// row of another profile names the plugin the unit is left. It returns the error of the
+// method.
 func (l Library) unitAfter(ctx context.Context, h Home, id string, revoke, left bool, ch *def.Change, res error, kept string) error {
 	switch {
 	case left:
 		ch.Unit = def.UnitDone{ID: id, Outcome: def.UnitLeft}
-	case revoke && !l.stopUnit(ctx, h, id, ch) && ch.Unit.Outcome == def.UnitNotStopped && res == nil:
-		return notStopped(fmt.Sprintf("%s; its unit was not stopped: %s: run \"%s\"", kept, ch.Unit.Reason, ch.Unit.Command))
+	case revoke && !l.stopUnit(ctx, h, id, ch) && ch.Unit.Outcome == def.UnitNotStopped:
+		return errors.Join(res, notStopped(fmt.Sprintf("%s; its unit was not stopped: %s: run \"%s\"", kept, ch.Unit.Reason, ch.Unit.Command)))
 	}
 	return res
 }

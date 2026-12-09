@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -487,19 +486,17 @@ func TestDisableAndRemoveWithNoAnswerAndAStopThatFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.rows, b.running, b.fails = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}, true, map[string]error{"stop": errors.New("the stop fails")}
-		expectfail.Run(t, "unitAfter drops the not-stopped error where the submission returned one: round 2 of group 3 fixes it", func(t testing.TB) {
-			var ch def.Change
-			var err error
-			if method == "Disable" {
-				ch, err = l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo", ConnectWait: time.Millisecond})
-			} else {
-				ch, err = l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote", ConnectWait: time.Millisecond})
-			}
-			if !errors.Is(err, def.ErrSubmission) || !errors.Is(err, def.ErrNotStopped) || ch.Outcome != def.RestartRequired || ch.Unit.Outcome != def.UnitNotStopped ||
-				!strings.Contains(err.Error(), "its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
-				t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped with the stop to run", method, ch, err)
-			}
-		})
+		var ch def.Change
+		var err error
+		if method == "Disable" {
+			ch, err = l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo", ConnectWait: time.Millisecond})
+		} else {
+			ch, err = l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote", ConnectWait: time.Millisecond})
+		}
+		if !errors.Is(err, def.ErrSubmission) || !errors.Is(err, def.ErrNotStopped) || ch.Outcome != def.RestartRequired || ch.Unit.Outcome != def.UnitNotStopped ||
+			!strings.Contains(err.Error(), "its unit was not stopped: the stop fails: run \"docker stop "+name+"\"") {
+			t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped with the stop to run", method, ch, err)
+		}
 	}
 }
 

@@ -20,9 +20,6 @@ import (
 // The fake passes the suite that the operations row passes (ADR-061 decision 18).
 func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 
-// The fake passes the cases of remote code of 0.5 that Run does not run yet.
-func TestRemoteConformance(t *testing.T) { conformance.RunRemote(t, mount) }
-
 // mount mounts the fake on a root of its own with the config that s gives it.
 func mount(t *testing.T, s conformance.Setup) conformance.Subject {
 	const registry = "registry.fake"
