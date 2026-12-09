@@ -19,6 +19,7 @@ package authoring
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed" // spdx.txt
 	"encoding/json"
@@ -33,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -337,8 +339,13 @@ func goTest(ctx context.Context, dir string, env []string, args ...string) ([]ev
 	return evs, nil
 }
 
+// logged matches a line that a test logged, with its file and line.
+var logged = regexp.MustCompile(`^\S+_test\.go:\d+: `)
+
 // own is step 4, T1 alone: the plugin's own tests under -race, the generated ones among
-// them, but the suite that step 5 runs itself (07-c4-plugin-sdk.md:1570).
+// them, but the suite that step 5 runs itself (07-c4-plugin-sdk.md:1570). A test that
+// fails is named with the first subtest of it that failed and the first line that a
+// failure of it logged, so that a failure under load can be read from the report.
 func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 	evs, err := goTest(ctx, dir, nil, "-race", "-skip", "^TestConformance$", "./...")
 	if err != nil {
@@ -346,11 +353,25 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 	}
 	var r launch.SuiteResult
 	var build []string
+	said, sub := map[string]string{}, map[string]string{} // the first line logged under a top-level test; its first failed subtest
+	for _, e := range evs {
+		top, _, nested := strings.Cut(e.Test, "/")
+		if line := strings.TrimSpace(e.Output); e.Test != "" && said[top] == "" && logged.MatchString(line) {
+			said[top] = line
+		}
+		if nested && e.Action == "fail" && sub[top] == "" {
+			sub[top] = e.Test
+		}
+	}
 	for _, e := range evs {
 		top := e.Test != "" && !strings.Contains(e.Test, "/")
 		switch {
 		case top && e.Action == "fail":
-			r.Failed = append(r.Failed, e.Test)
+			name := cmp.Or(sub[e.Test], e.Test)
+			if said[e.Test] != "" {
+				name += " (" + said[e.Test] + ")"
+			}
+			r.Failed = append(r.Failed, name)
 		case top && e.Action == "skip":
 			r.Skipped = append(r.Skipped, e.Test)
 		case e.Test == "" && e.Action == "output":
