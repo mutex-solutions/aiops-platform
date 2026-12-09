@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -541,5 +542,48 @@ func TestBootStartsAgain(t *testing.T) {
 		if _, err := os.Stat(status); err == nil {
 			t.Errorf("Boot start on Podman %t left the status of the stopped boot", podman)
 		}
+	}
+}
+
+// The runtime holds an image under a reference of Docker Hub in whichever form its
+// RepoDigests name it: Docker reports alpine@<digest> for docker.io/library/alpine@<digest>,
+// and Podman the full form for alpine@<digest>. Another repository, another digest, or a
+// name of one part on another registry is not held. Boot's pulled label, the Held of
+// Unit pull and the preflight of the runner read held (ADR-047 decision 73; ADR-061
+// decisions 54 and 55, its note of 2026-12-09).
+func TestHeldReadsTheNamesOfDockerHub(t *testing.T) {
+	d, e := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	marks := expectfail.Set{
+		"library in full on Docker": "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
+		"no library on Docker":      "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
+		"index.docker.io on Docker": "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
+		"an owner on Docker":        "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
+		"short on Podman":           "held compares the reference to RepoDigests by its text: round 3 of group 3 fixes it",
+	}
+	for _, c := range []struct {
+		name          string
+		podman        bool
+		reported, ref string
+		want          bool
+	}{
+		{"library in full on Docker", false, "alpine@" + d, "docker.io/library/alpine@" + d, true},
+		{"no library on Docker", false, "alpine@" + d, "docker.io/alpine@" + d, true},
+		{"index.docker.io on Docker", false, "alpine@" + d, "index.docker.io/library/alpine@" + d, true},
+		{"an owner on Docker", false, "acme/echo-remote@" + d, "docker.io/acme/echo-remote@" + d, true},
+		{"short on Podman", true, "docker.io/library/alpine@" + d, "alpine@" + d, true},
+		{"in full on Podman", true, "docker.io/acme/echo-remote@" + d, "docker.io/acme/echo-remote@" + d, true},
+		{"another registry", false, "registry.test/acme/echo-remote@" + d, "registry.test/acme/echo-remote@" + d, true},
+		{"another repository", false, "alpine@" + d, "docker.io/library/other@" + d, false},
+		{"another digest", false, "alpine@" + d, "docker.io/library/alpine@" + e, false},
+		{"no library on another registry", false, "registry.test/alpine@" + d, "registry.test/library/alpine@" + d, false},
+	} {
+		r := Runtime{Exec: func(context.Context, Cmd) ([]byte, error) {
+			return []byte(`["` + c.reported + `"] linux/amd64` + "\n"), nil
+		}}
+		marks.Run(t, c.name, func(tb testing.TB) {
+			if held, platform, err := r.held(t.Context(), c.podman, c.ref); err != nil || held != c.want || platform != "linux/amd64" {
+				tb.Errorf("%s: held of %s where the runtime reports %s = %t, %q, %v; want %t", c.name, c.ref, c.reported, held, platform, err, c.want)
+			}
+		})
 	}
 }
