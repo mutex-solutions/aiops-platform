@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -492,6 +493,26 @@ func TestUnitPullAndRemoveImage(t *testing.T) {
 	if _, err := r.Unit(t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: "stop", RemoveImage: true}); err != nil || !w.ran("docker image rm "+caseRef) {
 		t.Errorf("stop with RemoveImage: %v, calls %q", err, w.calls)
 	}
+}
+
+// stop with RemoveImage removes the image that the run pulled also where the container
+// of the unit name is the instance of another home, which it leaves running: plugin
+// smoke refused at its start on a name that the engine holds leaves no image of its
+// pull (ADR-061 decision 55, its note of 2026-12-09).
+func TestUnitStopRemovesThePulledImageOnAHeldName(t *testing.T) {
+	expectfail.Run(t, "stop returns before it removes the image where the container of the name binds another home: round 2 of group 3 fixes it", func(tb testing.TB) {
+		w := newWorld(t)
+		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", project: caseUnit, running: true, pid: 3,
+			mounts: []mount{{"bind", "/another-site/remote/instances/acme/echo-remote", "/aiops/identity", false}}, networks: []string{caseUnit}})
+		if _, err := w.unit("pull"); err != nil {
+			tb.Fatal(err)
+		}
+		r := Runtime{Exec: w.exec, UID: func(int) (int, error) { return w.uid, nil }, Addrs: func() ([]netip.Addr, error) { return nil, nil }}
+		_, err := r.Unit(tb.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: "stop", RemoveImage: true})
+		if err == nil || !w.ran("docker image rm "+caseRef) || w.held || w.ran("docker rm") || !w.box(caseUnit).running {
+			tb.Errorf("stop with RemoveImage on the instance of another home: %v, calls %q; want the refusal, the image removed and that instance left", err, w.calls)
+		}
+	})
 }
 
 // Boot start of a home whose kernel container exists stops it, removes the status that
