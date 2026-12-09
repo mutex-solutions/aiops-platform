@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -21,12 +20,10 @@ func TestTheReadmeSaysToStartTheUnit(t *testing.T) {
 		strings.Index(readme, "aiopsctl plugin start acme/echo-loud") > strings.Index(readme, "aiopsctl plugin enable echo-loud:echo-loud") {
 		t.Errorf("the README of the remote form: %v\n%s", err, readme)
 	}
-	expectfail.Run(t, "the bundle.yaml of the remote form says to enable the row once installed: round 3 of group 3 fixes it", func(tb testing.TB) {
-		bundle := strings.ReplaceAll(string(files["bundle.yaml"]), "\n# ", " ")
-		if !strings.Contains(bundle, "installed and started (aiopsctl plugin start acme/echo-loud), aiopsctl plugin enable echo-loud:echo-loud enables it") {
-			tb.Errorf("the bundle.yaml of the remote form:\n%s", files["bundle.yaml"])
-		}
-	})
+	bundle := strings.ReplaceAll(string(files["bundle.yaml"]), "\n# ", " ")
+	if !strings.Contains(bundle, "installed and started (aiopsctl plugin start acme/echo-loud), aiopsctl plugin enable echo-loud:echo-loud enables it") {
+		t.Errorf("the bundle.yaml of the remote form:\n%s", files["bundle.yaml"])
+	}
 	d, err := templates.NewData("acme/echo-loud", "v0.3.0", false)
 	if err != nil {
 		t.Fatal(err)
