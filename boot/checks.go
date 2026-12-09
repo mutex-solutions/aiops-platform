@@ -65,6 +65,9 @@ type Artifact struct {
 	Kept                Kept
 	Record              Record
 	Err                 error
+	// Locked is set where plugins.lock names the digest of the id: remote code or a
+	// pack, which inserts no row of its own id (installedArtifact).
+	Locked bool
 }
 
 // subject is what checks 1, 2, 4, 5, 6 and 10 read for a row: the plugin of the
