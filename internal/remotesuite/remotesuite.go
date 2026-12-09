@@ -18,6 +18,7 @@ package remotesuite
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -53,6 +54,18 @@ const (
 	ReportFile = "report.json"
 )
 
+// The files of a run of plugin verify, whose run directory holds no socket (ADR-044
+// decision 33, its notes of 2026-11-28 and 2026-12-07; ADR-061 decision 76): the address
+// of the unit, <unit name>:7443, which is the one address that the binary dials, over the
+// mutual TLS of ADR-041 decision 20 with copies of the throwaway kernel pair and of the
+// pin of the instance.
+const (
+	Address    = "address"
+	KernelKey  = "kernel/key.pem"
+	KernelCert = "kernel/cert.pem"
+	Pin        = "pin/cert.pem"
+)
+
 // Contrib is a definition that the served data mark contrib: its name, its served suite
 // revision, the fake of its registry with the inventory of that fake, and the obligations
 // half of its suite on the fiber and the root that mount gives.
@@ -86,12 +99,13 @@ type Binary struct {
 	Callbacks []Callback
 }
 
-// run is the run directory and what the binary reads of it.
+// run is the run directory and what the binary reads of it: the socket, or for plugin
+// verify the address of the unit.
 type run struct {
-	dir, sock, attempt string
-	kept               []byte
-	man                boot.Manifest
-	signed             boot.Distribution
+	dir, sock, addr, attempt string
+	kept                     []byte
+	man                      boot.Manifest
+	signed                   boot.Distribution
 }
 
 func open(t testing.TB) run {
@@ -112,6 +126,9 @@ func open(t testing.TB) run {
 	if err == nil {
 		r.signed, err = boot.ReadDistribution(Signed, signed)
 	}
+	if b, aerr := os.ReadFile(filepath.Join(r.dir, Address)); err == nil && aerr == nil {
+		r.addr = strings.TrimSpace(string(b))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +138,15 @@ func open(t testing.TB) run {
 	return r
 }
 
-// dial is the Unix dial of the run: a connection of its own to the one socket of the run
-// directory, whatever endpoint and files the proxy names, served through the kernel side.
-func (r run) dial(_ context.Context, _ string, _ kernelside.Files) (*kernelside.Conn, error) {
+// dial is the dial of the run, whatever endpoint and files the proxy names: a connection
+// of its own to the one socket of the run directory, served through the kernel side; or
+// for plugin verify the TLS dial of the kernel side to the address of the unit, with the
+// copies of the kernel pair and of the pin in the run directory.
+func (r run) dial(ctx context.Context, _ string, _ kernelside.Files) (*kernelside.Conn, error) {
+	if r.addr != "" {
+		at := func(name string) string { return filepath.Join(r.dir, filepath.FromSlash(name)) }
+		return kernelside.Dial(ctx, r.addr, kernelside.Files{Plugin: r.man.ID, Key: at(KernelKey), Cert: at(KernelCert), Pin: at(Pin)}, kernelside.Timings{})
+	}
 	cc, err := grpc.NewClient("unix://"+r.sock, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, err
@@ -136,7 +159,7 @@ func (r run) dial(_ context.Context, _ string, _ kernelside.Files) (*kernelside.
 func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root, *kernel.Fiber) {
 	t.Helper()
 	root := b.Root(t)
-	ps := []kernel.Plugin{b.Sidecars(r.man.ID, r.sock, r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
+	ps := []kernel.Plugin{b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
 		h, err := boot.NewHandshake(r.signed, kept)
 		if err != nil {
 			return nil, err

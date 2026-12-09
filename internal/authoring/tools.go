@@ -100,10 +100,6 @@ func (t Tools) Build(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 	return launch.Built{Image: r.Image, Manifest: r.Manifest, Aiopsctl: r.Aiopsctl}, err
 }
 
-// errNotBuilt is the answer of each part of launch 0.5 that reaches a container runtime
-// until aiopsctl builds it (ADR-061 decision 47).
-var errNotBuilt = errors.New("this part of the toolbox of aiopsctl is not built yet")
-
 // Unit runs one action on the unit of a remote plugin on the container runtime at hand,
 // through internal/container (ADR-061 decisions 47 and 48).
 func (t Tools) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
@@ -116,8 +112,10 @@ func (t Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLa
 	return t.Runtime.Image(ctx, q)
 }
 
-func (Tools) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {
-	return launch.BootState{}, errNotBuilt
+// Boot is one action on the kernel container that boots a profile of a home on the
+// image of a release, through internal/container (ADR-061 decisions 47 and 55).
+func (t Tools) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
+	return t.Runtime.Boot(ctx, q)
 }
 
 // New returns the Tools of this binary: the SDK version it was built with, and no

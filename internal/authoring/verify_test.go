@@ -18,7 +18,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/internal/container"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Suite of plugin verify (ADR-044 decision 33, its notes of 2026-11-28 to 2026-12-07;
@@ -58,86 +57,83 @@ func verifyHome(t *testing.T) (string, string) {
 	return home, dir
 }
 
-var verifyFails = expectfail.Set{
-	"the run directory of plugin verify": "lane V3: Suite of plugin verify is not built",
-	"the bound of plugin verify":         "lane V3: Suite of plugin verify is not built",
+// With no embedded binary the answer is ErrNotCarried; with one, the run directory holds
+// what the binary reads, and the runner runs on the network of the unit.
+func TestSuiteOfPluginVerify(t *testing.T) {
+	home, dir := verifyHome(t)
+	q := launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.2"}, Halves: []string{"obligations"}, Runtime: "remote",
+		Image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32), RunnerImage: "registry.test/site/aiops@sha256:" + strings.Repeat("cd", 32), Home: home, ID: "acme/echo-remote"}
+	if _, err := (Tools{Signed: []byte("signed")}).Suite(t.Context(), q); !errors.Is(err, launch.ErrNotCarried) {
+		t.Errorf("Suite of plugin verify with no embedded binary: %v; want ErrNotCarried", err)
+	}
+	var run, network, test string
+	files := map[string]string{}
+	seam := func(_ context.Context, c container.Cmd) ([]byte, error) {
+		switch {
+		case c.Args[0] == "version":
+			return []byte(`{"Os":"linux","Arch":"amd64","Components":[{"Name":"Engine"}]}`), nil
+		case c.Args[0] == "image":
+			return []byte(`["` + q.RunnerImage + `"] linux/amd64`), nil
+		case c.Args[0] == "run":
+			for i, a := range c.Args {
+				switch {
+				case a == "--network":
+					network = c.Args[i+1]
+				case strings.HasPrefix(a, "-test.run="):
+					test = strings.TrimPrefix(a, "-test.run=")
+				case strings.HasSuffix(a, ",dst="+container.RunMount):
+					run = strings.TrimSuffix(strings.TrimPrefix(a, "type=bind,src="), ",dst="+container.RunMount)
+				}
+			}
+			_ = filepathWalk(run, files)
+			return nil, os.WriteFile(filepath.Join(run, "report.json"), []byte(`{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"]}]}`), 0o600)
+		}
+		return nil, nil
+	}
+	tl := Tools{Signed: []byte("signed"), Suites: fstest.MapFS{"suites/runtime-remote.test": {Data: staticBinary()}}, Runtime: container.Runtime{Exec: seam}}
+	rep, err := tl.Suite(t.Context(), q)
+	if err != nil || len(rep.Definitions) != 1 || rep.Definitions[0].Revision != 5 {
+		t.Fatalf("Suite of plugin verify = %+v, %v", rep, err)
+	}
+	want := map[string]string{"plugin.yaml": "id: acme/echo-remote\n", "distribution.yaml": "signed", "address": verifyUnit + ":7443\n",
+		"kernel/key.pem": "kernel key", "kernel/cert.pem": "kernel cert", "pin/cert.pem": "the pin"}
+	if network != verifyUnit || test != "^TestSuites$/^(echoers)$" || len(files) != len(want) {
+		t.Errorf("the run: network %q, tests %q, files %q", network, test, files)
+	}
+	for k, v := range want {
+		if files[k] != v {
+			t.Errorf("the run directory holds %s = %q; want %q", k, files[k], v)
+		}
+	}
 }
 
-func TestSuiteOfPluginVerify(t *testing.T) {
-	verifyFails.Run(t, "the run directory of plugin verify", func(tb testing.TB) {
-		home, dir := verifyHome(t)
-		q := launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.2"}, Halves: []string{"obligations"}, Runtime: "remote",
-			Image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32), RunnerImage: "registry.test/site/aiops@sha256:" + strings.Repeat("cd", 32), Home: home, ID: "acme/echo-remote"}
-		if _, err := (Tools{Signed: []byte("signed")}).Suite(t.Context(), q); !errors.Is(err, launch.ErrNotCarried) {
-			tb.Errorf("Suite of plugin verify with no embedded binary: %v; want ErrNotCarried", err)
+// A run past VerifyBound fails with the bound named, its runner container removed.
+func TestSuiteOfPluginVerifyBound(t *testing.T) {
+	home, dir := verifyHome(t)
+	bound := VerifyBound
+	VerifyBound = 50 * time.Millisecond
+	defer func() { VerifyBound = bound }()
+	var calls []string
+	seam := func(ctx context.Context, c container.Cmd) ([]byte, error) {
+		calls = append(calls, c.Args[0])
+		switch c.Args[0] {
+		case "version":
+			return []byte(`{"Os":"linux","Arch":"amd64","Components":[{"Name":"Engine"}]}`), nil
+		case "image":
+			return []byte(`["registry.test/site/aiops@sha256:` + strings.Repeat("cd", 32) + `"] linux/amd64`), nil
+		case "run":
+			<-ctx.Done()
+			return nil, ctx.Err()
 		}
-		var run, network, test string
-		files := map[string]string{}
-		seam := func(_ context.Context, c container.Cmd) ([]byte, error) {
-			switch {
-			case c.Args[0] == "version":
-				return []byte(`{"Os":"linux","Arch":"amd64","Components":[{"Name":"Engine"}]}`), nil
-			case c.Args[0] == "image":
-				return []byte(`["` + q.RunnerImage + `"] linux/amd64`), nil
-			case c.Args[0] == "run":
-				for i, a := range c.Args {
-					switch {
-					case a == "--network":
-						network = c.Args[i+1]
-					case strings.HasPrefix(a, "-test.run="):
-						test = strings.TrimPrefix(a, "-test.run=")
-					case strings.HasSuffix(a, ",dst="+container.RunMount):
-						run = strings.TrimSuffix(strings.TrimPrefix(a, "type=bind,src="), ",dst="+container.RunMount)
-					}
-				}
-				_ = filepathWalk(run, files)
-				return nil, os.WriteFile(filepath.Join(run, "report.json"), []byte(`{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"]}]}`), 0o600)
-			}
-			return nil, nil
-		}
-		tl := Tools{Signed: []byte("signed"), Suites: fstest.MapFS{"suites/runtime-remote.test": {Data: staticBinary()}}, Runtime: container.Runtime{Exec: seam}}
-		rep, err := tl.Suite(t.Context(), q)
-		if err != nil || len(rep.Definitions) != 1 || rep.Definitions[0].Revision != 5 {
-			tb.Fatalf("Suite of plugin verify = %+v, %v", rep, err)
-		}
-		want := map[string]string{"plugin.yaml": "id: acme/echo-remote\n", "distribution.yaml": "signed", "address": verifyUnit + ":7443\n",
-			"kernel/key.pem": "kernel key", "kernel/cert.pem": "kernel cert", "pin/cert.pem": "the pin"}
-		if network != verifyUnit || test != "^TestSuites$/^(echoers)$" || len(files) != len(want) {
-			tb.Errorf("the run: network %q, tests %q, files %q", network, test, files)
-		}
-		for k, v := range want {
-			if files[k] != v {
-				tb.Errorf("the run directory holds %s = %q; want %q", k, files[k], v)
-			}
-		}
-	})
-	verifyFails.Run(t, "the bound of plugin verify", func(tb testing.TB) {
-		home, dir := verifyHome(t)
-		bound := VerifyBound
-		VerifyBound = 50 * time.Millisecond
-		defer func() { VerifyBound = bound }()
-		var calls []string
-		seam := func(ctx context.Context, c container.Cmd) ([]byte, error) {
-			calls = append(calls, c.Args[0])
-			switch c.Args[0] {
-			case "version":
-				return []byte(`{"Os":"linux","Arch":"amd64","Components":[{"Name":"Engine"}]}`), nil
-			case "image":
-				return []byte(`["registry.test/site/aiops@sha256:` + strings.Repeat("cd", 32) + `"] linux/amd64`), nil
-			case "run":
-				<-ctx.Done()
-				return nil, ctx.Err()
-			}
-			return nil, nil
-		}
-		tl := Tools{Signed: []byte("signed"), Suites: fstest.MapFS{"suites/runtime-remote.test": {Data: staticBinary()}}, Runtime: container.Runtime{Exec: seam}}
-		_, err := tl.Suite(t.Context(), launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.2"}, Runtime: "remote",
-			Image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32), RunnerImage: "registry.test/site/aiops@sha256:" + strings.Repeat("cd", 32), Home: home, ID: "acme/echo-remote"})
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "the run passed its bound of 50ms, and its runner container was stopped and removed") ||
-			!slices.Contains(calls, "rm") {
-			tb.Errorf("a run past its bound: %v, calls %q; want the bound named and the container removed", err, calls)
-		}
-	})
+		return nil, nil
+	}
+	tl := Tools{Signed: []byte("signed"), Suites: fstest.MapFS{"suites/runtime-remote.test": {Data: staticBinary()}}, Runtime: container.Runtime{Exec: seam}}
+	_, err := tl.Suite(t.Context(), launch.SuiteRequest{Dir: dir, Definitions: map[string]string{"echoers": "0.2"}, Runtime: "remote",
+		Image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32), RunnerImage: "registry.test/site/aiops@sha256:" + strings.Repeat("cd", 32), Home: home, ID: "acme/echo-remote"})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "the run passed its bound of 50ms, and its runner container was stopped and removed") ||
+		!slices.Contains(calls, "rm") {
+		t.Errorf("a run past its bound: %v, calls %q; want the bound named and the container removed", err, calls)
+	}
 }
 
 // filepathWalk reads each file under dir into files, by its slash path under dir.

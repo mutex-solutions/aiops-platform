@@ -388,10 +388,7 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 	case "state":
 		return f.report, nil
 	case "pull":
-		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
-			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
-		}
-		return f.report, nil
+		return r.pull(ctx, s, f)
 	case "stop":
 		return r.stop(ctx, q, s, f)
 	case "start":
@@ -430,8 +427,37 @@ func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts
 			return f.report, fmt.Errorf("docker network rm %s: %w", s.name, err)
 		}
 	}
+	if q.RemoveImage {
+		prog := "docker"
+		if f.podman {
+			prog = "podman"
+		}
+		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", s.image}}); err != nil && !strings.Contains(err.Error(), "No such") && !strings.Contains(err.Error(), "not known") {
+			return f.report, fmt.Errorf("%s image rm %s: %w", prog, s.image, err)
+		}
+	}
 	f, err := r.read(ctx, q.Home, s)
 	return f.report, err
+}
+
+// pull pulls the image of the unit by its digest where the runtime does not hold it
+// under that reference, and then holds that it does: Held says whether it did before
+// (ADR-061 decision 54, the step image).
+func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, error) {
+	held, _, err := r.held(ctx, f.podman, s.image)
+	if err != nil {
+		return f.report, err
+	}
+	f.report.Held = held
+	if !held {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
+			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
+		}
+	}
+	if ok, _, err := r.held(ctx, f.podman, s.image); err != nil || !ok {
+		return f.report, fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
+	}
+	return f.report, nil
 }
 
 // binds reports whether c binds the directory of the instance of the unit, and nothing

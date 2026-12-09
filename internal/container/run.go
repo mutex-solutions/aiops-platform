@@ -3,17 +3,31 @@
 package container
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 
+	"github.com/mutex-solutions/aiops-platform/internal/runfile"
+	"github.com/mutex-solutions/aiops-platform/internal/serve"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
 // The part Boot of the toolbox and the runner container of Suite (ADR-061 decisions 47,
-// 55, 76 and 78 to 85; ADR-047 decisions 14, 15 and 69; G3-D10, G3-D14, G3-D37, G3-D40),
-// which stand in until they are built (lane V3 of group 3).
+// 55, 76 and 78 to 85; ADR-047 decisions 14, 15 and 69; G3-D10, G3-D14, G3-D37, G3-D40).
 
 // The fixed paths of the runner container (ADR-061 decision 82): the run directory, the
 // one writable bind, and the directory of the binary, bound read-only outside /aiops.
@@ -24,8 +38,14 @@ const (
 	SuiteBinary = "runtime-remote.test"
 )
 
-// errNotBuilt is the answer of Boot and Run until they are built.
-var errNotBuilt = errors.New("this part of the toolbox of aiopsctl is not built yet")
+// cleanupBound bounds the removal of what a run made, which runs on a context of its
+// own, so that an interrupt or a bound that has passed still removes it.
+const cleanupBound = time.Minute
+
+// detached is a context for the removal of what a run made, which outlives ctx.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupBound)
+}
 
 // kernelName is the name of the kernel container that Boot makes for a home, and on
 // Podman of its network too: aiops-kernel- and the first 16 hexadecimal digits of the
@@ -36,15 +56,176 @@ func kernelName(home string) string {
 	return "aiops-kernel-" + hex.EncodeToString(sum[:8])
 }
 
-// Boot is one action on the kernel container of a home (ADR-061 decisions 47 and 55).
-func (r Runtime) Boot(context.Context, launch.BootRequest) (launch.BootState, error) {
-	return launch.BootState{}, errNotBuilt
+// pulledLabel is the label of a kernel container that Boot started from an image that
+// the runtime did not hold, which stop then removes.
+const pulledLabel = "org.aiops.boot.pulled"
+
+// rootless reports whether the runtime of s runs as a user other than root; on Docker
+// by the component rootlesskit, on Podman as podman info reports it.
+func (r Runtime) rootless(ctx context.Context, s server) (bool, error) {
+	if !s.podman() {
+		return slices.ContainsFunc(s.Components, func(c struct{ Name string }) bool { return c.Name == "rootlesskit" }), nil
+	}
+	out, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"info", "--format", "{{.Host.Security.Rootless}}"}})
+	if err != nil {
+		return false, fmt.Errorf("%w: podman: %v", launch.ErrNoRuntime, err)
+	}
+	return strings.TrimSpace(string(out)) == "true", nil
+}
+
+// held reports whether the runtime holds the image ref under that reference by digest,
+// with the platform that it reports of the image, <os>/<arch>.
+func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, string, error) {
+	prog := "docker"
+	if podman {
+		prog = "podman"
+	}
+	out, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "inspect", "--format", "{{json .RepoDigests}} {{.Os}}/{{.Architecture}}", ref}})
+	if err != nil {
+		e := err.Error()
+		if strings.Contains(e, "No such") || strings.Contains(e, "no such") || strings.Contains(e, "not known") || strings.Contains(e, "unable to find") {
+			return false, "", nil
+		}
+		return false, "", fmt.Errorf("%s image inspect %s: %w", prog, ref, err)
+	}
+	digests, platform, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	var refs []string
+	if err := json.Unmarshal([]byte(digests), &refs); err != nil {
+		return false, "", fmt.Errorf("%s image inspect %s: %w", prog, ref, err)
+	}
+	return slices.Contains(refs, ref), platform, nil
+}
+
+// Boot is one action on the kernel container of a home (ADR-061 decisions 47 and 55, its
+// note of 2026-12-07; G3-D37):
+//   - start pulls the image of a release by digest and runs it in the container form of
+//     ADR-047 decision 15: the home read-only at its path, run/ over it read-write, the
+//     user of this process, AIOPS_HOME and the profile, with a --patch file that disables
+//     reload-socket, as nothing submits in smoke (ADR-062 decision 27). On Docker it has
+//     no network; on Podman it runs on the internal network of its own, which start makes
+//     (ADR-047 decision 69; G3-D40), with the mapping that keeps the user (decision 14);
+//   - state reads each row's state and what it waits for from run/status.json;
+//   - stop removes the container, its network on Podman, the directory of the patch and
+//     the image, where start pulled it.
+func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
+	name := kernelName(q.Home)
+	patch := filepath.Join(os.TempDir(), name)
+	switch q.Action {
+	case "state":
+		return r.bootState(q.Home, name)
+	case "stop":
+		return launch.BootState{Container: name}, r.bootStop(ctx, name, patch)
+	case "start":
+	default:
+		return launch.BootState{}, fmt.Errorf("Boot has no action %q", q.Action)
+	}
+	s, err := r.server(ctx)
+	if err != nil {
+		return launch.BootState{}, err
+	}
+	rootless, err := r.rootless(ctx, s)
+	if err != nil {
+		return launch.BootState{}, err
+	}
+	if s.podman() && !rootless {
+		return launch.BootState{}, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+	}
+	ref := strings.TrimPrefix(q.Image, "oci://")
+	had, _, err := r.held(ctx, s.podman(), ref)
+	if err != nil {
+		return launch.BootState{}, err
+	}
+	if !had {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", ref}}); err != nil {
+			return launch.BootState{}, fmt.Errorf("docker pull %s: %w", ref, err)
+		}
+	}
+	run := runfile.Dir(q.Home)
+	text := "# plugin smoke: reload-socket disabled, as nothing submits (ADR-062 decision 27).\n- {id: reload-socket, enabled: false}\n"
+	if err := errors.Join(os.MkdirAll(run, 0o700), os.MkdirAll(patch, 0o700), os.WriteFile(filepath.Join(patch, "smoke.patch.yml"), []byte(text), 0o600)); err != nil {
+		return launch.BootState{}, err
+	}
+	prog, network := "docker", "none"
+	var more []string
+	if s.podman() {
+		prog, network = "podman", name
+		// The kernel container is first-party and reads the home of the site user, whose
+		// files carry no label of a container: the operator's setup of ADR-047 decision 69.
+		more = []string{"--userns=keep-id", "--security-opt", "label=disable"}
+		if _, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "create", "--internal", name}}); err != nil {
+			return launch.BootState{}, fmt.Errorf("podman network create --internal %s: %w", name, err)
+		}
+	}
+	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had)}, more,
+		[]string{"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--mount", "type=bind,readonly," + csvField("src="+q.Home) + "," + csvField("dst="+q.Home),
+			"--mount", "type=bind," + csvField("src="+run) + "," + csvField("dst="+run), "--mount", "type=bind,readonly," + csvField("src="+patch) + "," + csvField("dst="+patch),
+			"-e", "AIOPS_HOME=" + q.Home, ref, "--profile", q.Profile, "--home", q.Home, "--patch", filepath.Join(patch, "smoke.patch.yml")})
+	if _, err := r.run(ctx, Cmd{Name: prog, Args: args}); err != nil {
+		cctx, cancel := detached(ctx)
+		defer cancel()
+		return launch.BootState{}, errors.Join(fmt.Errorf("%s run of %s: %w", prog, ref, err), r.bootStop(cctx, name, patch))
+	}
+	return launch.BootState{Container: name}, nil
+}
+
+// bootState reads run/status.json of the home: each row's state and what it waits for,
+// once boot has read them; a kernel that stopped is an error with its exit and detail.
+func (r Runtime) bootState(home, name string) (launch.BootState, error) {
+	st := launch.BootState{Container: name}
+	var s serve.Status
+	b, err := os.ReadFile(filepath.Join(runfile.Dir(home), serve.StatusFile))
+	if err != nil {
+		return st, nil // not written yet
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return st, nil // written part-way is not read
+	}
+	for _, row := range s.Rows {
+		st.Rows = append(st.Rows, launch.RowWait{ID: row.ID, State: kernel.State(row.State), WaitsFor: row.WaitsFor})
+	}
+	if s.Phase == "stopped" {
+		return st, fmt.Errorf("the kernel container %s stopped: exit %d: %s", name, s.Exit, s.Detail)
+	}
+	return st, nil
+}
+
+// bootStop removes the kernel container name, its network on Podman, the directory of
+// its patch, and the image that start pulled for it.
+func (r Runtime) bootStop(ctx context.Context, name, patch string) error {
+	s, err := r.server(ctx)
+	if err != nil {
+		return errors.Join(err, os.RemoveAll(patch))
+	}
+	prog := "docker"
+	if s.podman() {
+		prog = "podman"
+	}
+	out, ierr := r.run(ctx, Cmd{Name: prog, Args: []string{"container", "inspect", "--format", "{{index .Config.Labels \"" + pulledLabel + "\"}} {{.Config.Image}}", name}})
+	pulled, image, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	var errs []error
+	if ierr == nil {
+		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"rm", "-f", name}}); err != nil {
+			errs = append(errs, fmt.Errorf("%s rm -f %s: %w", prog, name, err))
+		}
+	}
+	if s.podman() {
+		if _, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "rm", "-f", name}}); err != nil {
+			errs = append(errs, fmt.Errorf("podman network rm -f %s: %w", name, err))
+		}
+	}
+	if ierr == nil && pulled == "true" && image != "" {
+		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", image}}); err != nil {
+			errs = append(errs, fmt.Errorf("%s image rm %s: %w", prog, image, err))
+		}
+	}
+	return errors.Join(append(errs, os.RemoveAll(patch))...)
 }
 
 // Runner is a run of the binary that drives a remote process in a runner container, the
-// form of Suite of plugin verify: the kernel image of the home by its reference of a
-// registry, the network of the unit that the binary dials, the binary, the files of the
-// run directory by their fixed names, and the tests that it runs.
+// form of Suite of plugin verify (ADR-061 decisions 76 and 78 to 85; ADR-044 decision
+// 33, its notes of 2026-11-28 to 2026-12-07): the kernel image of the home by its
+// reference of a registry, the network of the unit that the binary dials, the binary,
+// the files of the run directory by their fixed names, and the tests that it runs.
 type Runner struct {
 	Image, Network string
 	Binary         []byte
@@ -52,7 +233,141 @@ type Runner struct {
 	Test           string
 }
 
-// Run runs q in a runner container and returns the report that the binary wrote.
-func (r Runtime) Run(context.Context, Runner) (launch.SuiteReport, error) {
-	return launch.SuiteReport{}, errNotBuilt
+// reference is a reference of a registry by digest: a name that is no path, and a
+// digest of SHA-256.
+var reference = regexp.MustCompile(`^[a-z0-9][^@/]*(/[^@]+)?@sha256:[0-9a-f]{64}$`)
+
+// machines are the ELF machines that a platform of an image runs, by its architecture.
+var machines = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
+
+// fits holds the binary to the platform of the image, <os>/<arch>: its machine, and no
+// interpreter (ADR-061 decisions 81 and 85).
+func fits(bin []byte, platform string) error {
+	f, err := elf.NewFile(bytes.NewReader(bin))
+	if err != nil {
+		return fmt.Errorf("the binary that drives a remote process is no ELF file: %v", err)
+	}
+	defer f.Close()
+	goos, arch, _ := strings.Cut(platform, "/")
+	if m, ok := machines[arch]; goos != "linux" || !ok || m != f.Machine {
+		return fmt.Errorf("the binary is for the machine %s, and the image is for %s", f.Machine, platform)
+	}
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_INTERP {
+			b := make([]byte, p.Filesz)
+			_, _ = p.ReadAt(b, 0)
+			return fmt.Errorf("the binary names the interpreter %s, which an image with no base layer lacks", strings.TrimRight(string(b), "\x00"))
+		}
+	}
+	return nil
+}
+
+// Run runs q in a runner container and returns the report that the binary wrote
+// (ADR-061 decisions 76 and 78 to 85). Before anything starts it holds the reference to
+// the form of a registry, the image to one that the runtime holds under it, and the
+// binary to the platform of the image, each a failure that matches launch.ErrNoImage;
+// rootful Podman is launch.ErrNoRuntime (G3-D14). It makes the run directory and the
+// directory of the binary, of mode 0700, labelled where the host has SELinux before
+// anything is written into them; then runs the container: from the reference with
+// --pull=never, as the user of this process by number, with --userns=keep-id on
+// Podman, no capability, no gain of privilege, a read-only root, the network of the unit
+// as its one network, the run directory at /run/aiops as its one writable bind, the
+// directory of the binary read-only at /aiops-suite, the binary as its first process,
+// and AIOPS_REMOTE_RUN alone in its environment. An exit of 125 or above, or no report,
+// is launch.ErrNoRun. The container and both directories are removed when it returns, on
+// a pass, a failure, a refusal or an interrupt; no image is removed.
+func (r Runtime) Run(ctx context.Context, q Runner) (launch.SuiteReport, error) {
+	s, err := r.server(ctx)
+	if err != nil {
+		return launch.SuiteReport{}, err
+	}
+	rootless, err := r.rootless(ctx, s)
+	switch {
+	case err != nil:
+		return launch.SuiteReport{}, err
+	case s.podman() && !rootless:
+		return launch.SuiteReport{}, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+	case !reference.MatchString(q.Image):
+		return launch.SuiteReport{}, fmt.Errorf("%w: %s: no reference of a registry by digest, <name>@sha256:<digest>", launch.ErrNoImage, q.Image)
+	}
+	ok, platform, err := r.held(ctx, s.podman(), q.Image)
+	switch {
+	case err != nil:
+		return launch.SuiteReport{}, fmt.Errorf("%w: %s: %v", launch.ErrNoImage, q.Image, err)
+	case !ok:
+		return launch.SuiteReport{}, fmt.Errorf("%w: %s: the container runtime holds no image under this reference, and plugin verify pulls none", launch.ErrNoImage, q.Image)
+	}
+	if err := fits(q.Binary, platform); err != nil {
+		return launch.SuiteReport{}, fmt.Errorf("%w: %s: %v", launch.ErrNoImage, q.Image, err)
+	}
+	run, err := os.MkdirTemp("", "aiopsctl-run-")
+	if err != nil {
+		return launch.SuiteReport{}, err
+	}
+	defer os.RemoveAll(run)
+	bin, err := os.MkdirTemp("", "aiopsctl-suite-")
+	if err != nil {
+		return launch.SuiteReport{}, err
+	}
+	defer os.RemoveAll(bin)
+	if err := r.write(run, bin, q); err != nil {
+		return launch.SuiteReport{}, err
+	}
+	id := make([]byte, 8)
+	_, _ = rand.Read(id)
+	name := "aiops-runner-" + hex.EncodeToString(id)
+	prog := "docker"
+	var keep []string
+	if s.podman() {
+		prog, keep = "podman", []string{"--userns=keep-id"}
+	}
+	defer func() {
+		cctx, cancel := detached(ctx)
+		defer cancel()
+		_, _ = r.run(cctx, Cmd{Name: prog, Args: []string{"rm", "-f", name}})
+	}()
+	args := slices.Concat([]string{"run", "--name", name, "--pull=never", "--network", q.Network, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())}, keep,
+		[]string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+			"--mount", "type=bind," + csvField("src="+run) + ",dst=" + RunMount, "--mount", "type=bind,readonly," + csvField("src="+bin) + ",dst=" + SuiteMount,
+			"--entrypoint", SuiteMount + "/" + SuiteBinary, "-e", "AIOPS_REMOTE_RUN=" + RunMount, q.Image, "-test.count=1", "-test.run=" + q.Test})
+	_, err = r.run(ctx, Cmd{Name: prog, Args: args})
+	if cerr := ctx.Err(); cerr != nil {
+		return launch.SuiteReport{}, cerr
+	}
+	status := 0
+	if ee := (interface{ ExitCode() int })(nil); errors.As(err, &ee) {
+		status = ee.ExitCode()
+	} else if err != nil {
+		status = 125
+	}
+	b, rerr := os.ReadFile(filepath.Join(run, "report.json"))
+	switch {
+	case status >= 125:
+		return launch.SuiteReport{}, fmt.Errorf("%w: exit %d: %v", launch.ErrNoRun, status, err)
+	case rerr != nil:
+		return launch.SuiteReport{}, fmt.Errorf("%w: exit %d: no report", launch.ErrNoRun, status)
+	}
+	var rep launch.SuiteReport
+	if err := json.Unmarshal(b, &rep); err != nil {
+		return launch.SuiteReport{}, fmt.Errorf("%w: exit %d: the report does not read: %v", launch.ErrNoRun, status, err)
+	}
+	return rep, nil
+}
+
+// write labels the run directory and the directory of the binary, then writes the
+// files of q into the first, each of mode 0600 under directories of mode 0700, and the
+// binary into the second, of mode 0500 (ADR-061 decisions 76, 82 and 83).
+func (r Runtime) write(run, bin string, q Runner) error {
+	for _, d := range []string{run, bin} {
+		if err := label(d); err != nil {
+			return err
+		}
+	}
+	for name, data := range q.Files {
+		p := filepath.Join(run, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, data, 0o600)); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(bin, SuiteBinary), q.Binary, 0o500)
 }

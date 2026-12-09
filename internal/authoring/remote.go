@@ -47,10 +47,10 @@ var listenBound = 10 * time.Second
 // test, judged against the signed manifest at q.Against, the embedded one where empty;
 // elsewhere the answer is launch.ErrNotCarried. For a Go plugin step 4 also runs the
 // plugin's own tests under -race, and passes when both pass. A run with q.Image set is
-// plugin verify's, whose runner container is not built yet (ADR-061 decision 76).
+// plugin verify's, in a runner container (verifyRemote).
 func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
 	if q.Image != "" {
-		return launch.SuiteReport{}, errNotBuilt
+		return t.verifyRemote(ctx, q)
 	}
 	signed := t.Signed
 	kept, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml"))
