@@ -412,7 +412,8 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 // target the service manager stops the unit first (ADR-047 decision 37).
 func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
 	if f.c != nil && !r.binds(*f.c, s) {
-		return f.report, fmt.Errorf("a container named %s does not bind %s and is not the unit of %s of %s: nothing was stopped", s.name, s.source, q.ID, q.Home)
+		err := fmt.Errorf("a container named %s does not bind %s and is not the unit of %s of %s: nothing was stopped", s.name, s.source, q.ID, q.Home)
+		return f.report, errors.Join(err, r.removeImage(ctx, q, s, f.podman))
 	}
 	if f.report.Target == "systemd" {
 		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
@@ -451,17 +452,29 @@ func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts
 			return f.report, fmt.Errorf("docker network rm %s: %w", s.name, err)
 		}
 	}
-	if q.RemoveImage {
-		prog := "docker"
-		if f.podman {
-			prog = "podman"
-		}
-		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", s.image}}); err != nil && !strings.Contains(err.Error(), "No such") && !strings.Contains(err.Error(), "not known") {
-			return f.report, fmt.Errorf("%s image rm %s: %w", prog, s.image, err)
-		}
+	if err := r.removeImage(ctx, q, s, f.podman); err != nil {
+		return f.report, err
 	}
 	f, err := r.read(ctx, q.Home, s)
 	return f.report, err
+}
+
+// removeImage removes the image of the unit where q asks it, the image that a run pulled,
+// whether or not the container of the unit name was this home's: an image that the
+// runtime does not hold, or that another container uses, stays, which is no error.
+func (r Runtime) removeImage(ctx context.Context, q launch.UnitRequest, s spec, podman bool) error {
+	if !q.RemoveImage {
+		return nil
+	}
+	prog := "docker"
+	if podman {
+		prog = "podman"
+	}
+	_, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", s.image}})
+	if err == nil || slices.ContainsFunc([]string{"No such", "not known", "conflict", "in use"}, func(w string) bool { return strings.Contains(err.Error(), w) }) {
+		return nil
+	}
+	return fmt.Errorf("%s image rm %s: %w", prog, s.image, err)
 }
 
 // pull pulls the image of the unit by its digest where the runtime does not hold it
