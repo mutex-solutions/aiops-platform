@@ -68,6 +68,7 @@ type runner struct {
 	block    bool   // the runner runs until the context ends
 	calls    []string
 	seen     map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
+	dirs     []string               // the run directory and the directory of the binary that the runner bound
 	removed  bool                   // the container was removed
 	exists   bool                   // a kernel container of the home exists
 	labels   map[string]string      // the labels of the kernel container that run -d made
@@ -126,7 +127,7 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		return []byte("0123\n"), nil
 	case a[0] == "run":
 		run := mountSrc(a, RunMount)
-		f.seen = map[string]fs.FileMode{}
+		f.seen, f.dirs = map[string]fs.FileMode{}, []string{run, mountSrc(a, SuiteMount)}
 		_ = filepath.WalkDir(run, func(p string, d fs.DirEntry, err error) error {
 			if err == nil {
 				info, _ := d.Info()
@@ -296,12 +297,14 @@ func TestRunnerBound(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || !f.removed {
 		t.Errorf("a run past its bound: %v, removed %t; want the deadline and the container removed", err, f.removed)
 	}
-	left, _ := filepath.Glob(filepath.Join(os.TempDir(), "aiopsctl-run-*"))
-	for _, d := range left {
-		if _, ok := f.seen["."]; ok && strings.HasPrefix(d, os.TempDir()) {
-			if _, err := os.Stat(filepath.Join(d, "address")); err == nil {
-				t.Errorf("the run directory %s is left", d)
-			}
+	// The directories of this run alone, which the runner bound: other runs of the host
+	// make theirs in the same temporary directory.
+	if len(f.dirs) != 2 || f.dirs[0] == "" || f.dirs[1] == "" {
+		t.Fatalf("the runner bound %q; want the run directory and the directory of the binary", f.dirs)
+	}
+	for _, d := range f.dirs {
+		if _, err := os.Stat(d); err == nil {
+			t.Errorf("the directory %s of the run is left", d)
 		}
 	}
 }
