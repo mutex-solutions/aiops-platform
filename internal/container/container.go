@@ -229,6 +229,9 @@ func (r Runtime) compile(ctx context.Context, dir, ctxDir, entrypoint, arch stri
 	if mod := strings.TrimSpace(string(out)); mod == "" || mod == os.DevNull {
 		return nil
 	}
+	if _, err := os.Lstat(filepath.Join(ctxDir, name)); err == nil {
+		return fmt.Errorf("the plugin directory %s holds %s, where the binary of ./cmd/%s goes in the build context (ADR-048 decision 28): rename the plugin or that path", dir, name, name)
+	}
 	_, err = r.run(ctx, Cmd{Dir: dir, Name: "go", Args: []string{"build", "-trimpath", "-tags=grpcnotrace", "-o", filepath.Join(ctxDir, name), "./cmd/" + name},
 		Env: []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch, "GOFLAGS=-trimpath"}})
 	if err != nil {

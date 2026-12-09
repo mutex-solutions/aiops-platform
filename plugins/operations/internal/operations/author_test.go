@@ -14,7 +14,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -125,12 +124,10 @@ func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
 	for _, name := range []string{"cmd", "internal", "fixtures"} {
 		b := &templateBox{files: map[string][]byte{"cmd/" + name + "/main.go": nil, "internal/echo/echo.go": nil, "fixtures/echoers/README.md": nil}}
 		dir := filepath.Join(t.TempDir(), name)
-		expectfail.Run(t, "plugin new writes a remote form whose binary goes where its own directory stands: round 3 of group 3 fixes it", func(tb testing.TB) {
-			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "remote", Dir: dir})
-			if _, serr := os.Stat(dir); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "./cmd/"+name) || len(w.Paths) != 0 || serr == nil {
-				tb.Errorf("New of the remote form of acme/%s = %v, %v; want a refusal that names ./cmd/%s, and nothing written", name, w, err, name)
-			}
-		})
+		w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "remote", Dir: dir})
+		if _, serr := os.Stat(dir); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "./cmd/"+name) || len(w.Paths) != 0 || serr == nil {
+			t.Errorf("New of the remote form of acme/%s = %v, %v; want a refusal that names ./cmd/%s, and nothing written", name, w, err, name)
+		}
 		if _, err := (Library{Box: b}).New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "inproc", Dir: filepath.Join(t.TempDir(), name)}); err != nil {
 			t.Errorf("New of the in-process form of acme/%s: %v", name, err)
 		}

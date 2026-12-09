@@ -60,6 +60,14 @@ func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error)
 		}
 		return def.Written{}, refused("%v", err)
 	}
+	// The binary of the remote form goes at ./<name> of the build context, so a name that
+	// a path of the form begins with, as cmd, internal or fixtures, has no place for it
+	// (ADR-048 decision 28).
+	for p := range files {
+		if _, name, _ := strings.Cut(r.ID, "/"); r.Runtime == "remote" && strings.SplitN(p, "/", 2)[0] == name {
+			return def.Written{}, refused("the remote form of %s writes %s, and the binary of ./cmd/%s goes at ./%s of the build context of its image (ADR-048 decision 28): name the plugin otherwise", r.ID, p, name, name)
+		}
+	}
 	if r.Registry == def.Connector {
 		rel, err := l.Box.Release(ctx, r.Against)
 		if err != nil {

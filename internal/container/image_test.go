@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Image of the toolbox (ADR-047 decisions 24 and 41; G3-D16, G3-D36 and
@@ -222,15 +221,13 @@ func TestImage(t *testing.T) {
 			t.Fatal(err)
 		}
 		f := &fake{server: dockerServer, gomod: filepath.Join(filepath.Dir(dir), "go.mod")}
-		expectfail.Run(t, "the compile writes the binary into a directory of its name: round 3 of group 3 fixes it", func(tb testing.TB) {
-			_, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: filepath.Join(t.TempDir(), "image")})
-			if err == nil || !strings.Contains(err.Error(), "holds echoer-remote, where the binary of ./cmd/echoer-remote goes") ||
-				slices.ContainsFunc(f.calls, func(c Cmd) bool {
-					return c.Name == "go" && c.Args[0] == "build" || c.Name == "docker" && c.Args[0] == "buildx" && c.Args[1] == "build"
-				}) {
-				tb.Errorf("a plugin directory with a directory echoer-remote: %v, calls %+v; want a refusal that names it, before any build", err, f.calls)
-			}
-		})
+		_, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: filepath.Join(t.TempDir(), "image")})
+		if err == nil || !strings.Contains(err.Error(), "holds echoer-remote, where the binary of ./cmd/echoer-remote goes") ||
+			slices.ContainsFunc(f.calls, func(c Cmd) bool {
+				return c.Name == "go" && c.Args[0] == "build" || c.Name == "docker" && c.Args[0] == "buildx" && c.Args[1] == "build"
+			}) {
+			t.Errorf("a plugin directory with a directory echoer-remote: %v, calls %+v; want a refusal that names it, before any build", err, f.calls)
+		}
 	})
 	t.Run("an index", func(t *testing.T) {
 		f := &fake{server: dockerServer, gomod: os.DevNull, index: "application/vnd.oci.image.index.v1+json"}
