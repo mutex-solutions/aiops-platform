@@ -239,7 +239,8 @@ MACHINE_DIR   ?= $(RUNTIME_DIR)/machine
 # The job of the machine, which cloud-init runs as root from the seed: the pinned Docker
 # with its plugins, polkit, the site user with lingering, the rules of G3-D30 (polkit
 # for the start, stop and restart of remote-plugin-*.service; sudo for exactly the
-# install of a unit file, daemon-reload, enable --now and enable-linger), a line of the
+# install of a unit file, daemon-reload, enable --now and enable-linger, whose arguments
+# sudo matches as one regular expression each, so that no word spans words), a line of the
 # registries configuration that lets the site user's Podman pull from the registry of
 # a case on the loopback address, and the pinned engine as a service of the machine,
 # with the packet filter that the image has (nftables). Then, as the site user, the
@@ -263,8 +264,9 @@ printf '%s\n' 'polkit.addRule(function(action, subject) {' \
   '    return polkit.Result.YES;' \
   '  }' \
   '});' > /etc/polkit-1/rules.d/50-remote-plugin.rules
-printf '%s\n' 'site ALL=(root) NOPASSWD: /usr/bin/install -o root -g root -m 0644 * /etc/systemd/system/remote-plugin-*.service, /usr/bin/systemctl daemon-reload, /usr/bin/systemctl enable --now remote-plugin-*.service, /usr/bin/loginctl enable-linger site' > /etc/sudoers.d/50-remote-plugin
+printf '%s\n' 'site ALL=(root) NOPASSWD: /usr/bin/install ^-o root -g root -m 0644 /[A-Za-z0-9/._-]+ /etc/systemd/system/remote-plugin-[a-z0-9-]+[.]service$$, /usr/bin/systemctl daemon-reload, /usr/bin/systemctl ^enable --now remote-plugin-[a-z0-9-]+[.]service$$, /usr/bin/loginctl enable-linger site' > /etc/sudoers.d/50-remote-plugin
 chmod 0440 /etc/sudoers.d/50-remote-plugin
+visudo -c
 printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > /etc/containers/registries.conf.d/50-loopback.conf
 loginctl enable-linger site
 sysctl -w net.ipv4.ip_forward=1
