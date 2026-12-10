@@ -659,6 +659,15 @@ gaps:
     holds it alone, which the operator makes on the rootless Podman of the site user
     before starting it, and `plugin start` connects it to the network of each instance
     with no restart.
+    - Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (the tenth
+      repair round of group 3, S2b report §4 (ay) 1). The form passes a variable that
+      carries a value of the site to the runtime by its name alone, `-e KEY`, which docker
+      and podman resolve from the environment of `aiopsctl`: every `AIOPS_REF_*`, and
+      `AIOPS_AGENTS_PAUSED` and `AIOPS_TELEMETRY_DISABLED` where they are set, reach the
+      environment of the container as the form says, and no value of the site is on argv,
+      which `/proc` makes readable to every user of the host (decision 14). `AIOPS_HOME`
+      keeps its value, the path of the home and no secret. Not chosen: the values on
+      argv, which the form names but which expose them.
 
 ## Consequences
 

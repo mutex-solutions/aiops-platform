@@ -258,17 +258,20 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	// The variables of the container form (ADR-047 decision 15): AIOPS_HOME; every
 	// AIOPS_REF_* of the environment, which ${env:} reads and which an operator's profile
 	// or site layer may name for a pack row; and AIOPS_AGENTS_PAUSED and
-	// AIOPS_TELEMETRY_DISABLED where they are set. The form needs no other variable.
+	// AIOPS_TELEMETRY_DISABLED where they are set. The form needs no other variable, and
+	// each is passed by its name alone: docker and podman resolve it from the environment
+	// of this process, so no value of the site reaches argv, which /proc lets every user
+	// of the host read (ADR-047 decision 14; the note of 2026-12-11 at decision 15).
 	form := []string{"-e", "AIOPS_HOME=" + q.Home}
-	var formVars []string
+	var names []string
 	for _, e := range os.Environ() {
 		if k, _, ok := strings.Cut(e, "="); ok && formVar(k) {
-			formVars = append(formVars, e)
+			names = append(names, k)
 		}
 	}
-	slices.Sort(formVars)
-	for _, e := range formVars {
-		form = append(form, "-e", e)
+	slices.Sort(names)
+	for _, k := range names {
+		form = append(form, "-e", k)
 	}
 	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had),
 		"--label", patchLabel + "=" + patch}, more,

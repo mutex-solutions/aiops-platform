@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -643,29 +642,27 @@ func TestBootPassesTheVariablesOfTheForm(t *testing.T) {
 	t.Setenv("AIOPS_REMOTE_RUNTIME", "docker")
 	f, home := newRunner(t), t.TempDir()
 	f.held = false
-	expectfail.Run(t, "the kernel container gets the name of each variable of the form and argv carries no value: the tenth repair round of group 3 fixes it", func(tb testing.TB) {
-		if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: "oci://" + runnerRef, Home: home, Profile: "smoke"}); err != nil {
-			tb.Fatalf("Boot start: %v", err)
+	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: "oci://" + runnerRef, Home: home, Profile: "smoke"}); err != nil {
+		t.Fatalf("Boot start: %v", err)
+	}
+	i := slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "docker run ") })
+	if i < 0 {
+		t.Fatalf("Boot start ran no container: %q", f.calls)
+	}
+	for _, k := range []string{"AIOPS_REF_DB", "AIOPS_AGENTS_PAUSED", "AIOPS_TELEMETRY_DISABLED"} {
+		if !strings.Contains(f.calls[i], " -e "+k+" ") {
+			t.Errorf("the kernel container runs without -e %s: %s", k, f.calls[i])
 		}
-		i := slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "docker run ") })
-		if i < 0 {
-			tb.Fatalf("Boot start ran no container: %q", f.calls)
+		if strings.Contains(f.calls[i], " -e "+k+"=") {
+			t.Errorf("argv carries the value of %s: %s", k, f.calls[i])
 		}
-		for _, k := range []string{"AIOPS_REF_DB", "AIOPS_AGENTS_PAUSED", "AIOPS_TELEMETRY_DISABLED"} {
-			if !strings.Contains(f.calls[i], " -e "+k+" ") {
-				tb.Errorf("the kernel container runs without -e %s: %s", k, f.calls[i])
-			}
-			if strings.Contains(f.calls[i], " -e "+k+"=") {
-				tb.Errorf("argv carries the value of %s: %s", k, f.calls[i])
-			}
-		}
-		if strings.Contains(strings.Join(f.calls, "\n"), "hunter2") {
-			tb.Errorf("a value of the site is on argv: %q", f.calls)
-		}
-		if strings.Contains(f.calls[i], "AIOPS_REMOTE_RUNTIME") {
-			tb.Errorf("the kernel container runs with a variable outside the form: %s", f.calls[i])
-		}
-	})
+	}
+	if strings.Contains(strings.Join(f.calls, "\n"), "hunter2") {
+		t.Errorf("a value of the site is on argv: %q", f.calls)
+	}
+	if strings.Contains(f.calls[i], "AIOPS_REMOTE_RUNTIME") {
+		t.Errorf("the kernel container runs with a variable outside the form: %s", f.calls[i])
+	}
 }
 
 // A reference that carries a tag on its last name segment before the digest, which the
