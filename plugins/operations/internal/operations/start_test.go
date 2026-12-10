@@ -702,13 +702,11 @@ func TestRenewKernelStopsAUnitThatCheck5Denies(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.running, b.calls = true, nil
-	expectfail.Run(t, "plugin renew-kernel leaves a denied unit running and prints its restart: round 4 of group 3 fixes it", func(tb testing.TB) {
-		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
-		if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != "aiopsctl plugin start acme/echo-remote" ||
-			!strings.Contains(r.Units[0].Reason, "which trust.yaml does not list") || !slices.Contains(b.calls, "stop acme/echo-remote") || slices.Contains(b.calls, "start acme/echo-remote") || b.running {
-			tb.Errorf("RenewKernel of a unit that check 5 denies: %+v, %v, calls %q; want it stopped, not-restarted with aiopsctl plugin start", r.Units, err, b.calls)
-		}
-	})
+	r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != "aiopsctl plugin start acme/echo-remote" ||
+		!strings.Contains(r.Units[0].Reason, "which trust.yaml does not list") || !slices.Contains(b.calls, "stop acme/echo-remote") || slices.Contains(b.calls, "start acme/echo-remote") || b.running {
+		t.Errorf("RenewKernel of a unit that check 5 denies: %+v, %v, calls %q; want it stopped, not-restarted with aiopsctl plugin start", r.Units, err, b.calls)
+	}
 }
 
 // With no container runtime, Start of an id with no unit ends at the state read of step 1

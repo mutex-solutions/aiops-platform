@@ -439,9 +439,9 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change
 // with no remote/kernel/, checks the closed directories, makes a new pair of the kernel
 // with the function of install, writes its certificate as kernel.pem into the directory
 // of every instance, which it labels, and replaces remote/kernel/; then with no lock it
-// restarts each unit that ran, after the checks that Start makes before it starts
-// anything, and reports each id: restarted, not-running, or not-restarted with the
-// command to run, with ErrNotRestarted.
+// stops each unit that ran and starts it again after the checks that Start makes before
+// it starts anything, and reports each id: restarted, not-running, or not-restarted with
+// the command to run, with ErrNotRestarted.
 func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def.Renewed, error) {
 	h, err := l.home(r.Home)
 	if err != nil {
@@ -534,16 +534,18 @@ func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, s
 		u.Outcome = def.UnitNotRunning
 		return u
 	}
+	// The container is stopped first, and the checks of Start then meet the stopped unit:
+	// a refusal leaves it stopped until plugin start, which makes them again (decision 73).
+	if _, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "stop"}); err != nil {
+		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, err.Error(), again
+		return u
+	}
 	in, why := l.check5(ctx, h, id)
 	if why == "" {
 		why = l.held(h, &in)
 	}
 	if why != "" {
-		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, why, again
-		return u
-	}
-	if _, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "stop"}); err != nil {
-		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, err.Error(), again
+		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, why, "aiopsctl plugin start "+id
 		return u
 	}
 	s, err := l.run(ctx, c, h, in, def.Started{ID: id}, true)
