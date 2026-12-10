@@ -472,7 +472,8 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 // stop stops and removes the container of the unit name that binds the directory of the
 // instance of this home, detaches each kernel container of the home, a stopped one too,
 // and removes the network: on the systemd target the service manager stops the unit
-// first (ADR-047 decision 37). Every container that names the network is read before
+// first, where the file that it loads is the one that install rendered, as start asks
+// (ADR-047 decision 37, its decision 46). Every container that names the network is read before
 // anything is stopped, and another container than the instance and the kernel containers
 // keeps the network and the instance as they are, which stop names. A container of the
 // name that binds no directory of the instance of this home is the instance of another
@@ -506,6 +507,12 @@ func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts
 		}
 	}
 	if f.report.Target == "systemd" {
+		// A unit that the service manager loads from another file is the unit of another
+		// site of the same id, which no stop of this home stops or touches: it is left, and
+		// no error is the answer (ADR-047 decision 46).
+		if err := r.loaded(ctx, s, f.podman, "stopped"); err != nil {
+			return f.report, nil
+		}
 		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
 			return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
 		}
@@ -776,15 +783,12 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 	return f.report, nil
 }
 
-// systemdStart asks the service manager to start the unit, where the file that it loaded
-// is the one that install rendered beside the fragment, on Podman its podman/ form: the
-// unit name is a function of the id alone, and another is the unit of a site of the same
-// id, which would run on that site's home (ADR-047 decision 46). Where replace, it first
-// removes the container of the unit name that a run of the fragment of this home made,
-// in the compose form or in the form of that file: the docker run of the unit fails on
-// its name once systemctl start has returned. Then it waits for its container to run,
-// within unitBound.
-func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) error {
+// loaded holds the unit that the service manager loads for s to the file that install
+// rendered beside the fragment, on Podman its podman/ form: the unit name is a function
+// of the id alone, and another is the unit of a site of the same id, whose unit this home
+// neither starts nor stops (ADR-047 decision 46). what names the action in the words of a
+// refusal.
+func (r Runtime) loaded(ctx context.Context, s spec, podman bool, what string) error {
 	mine := filepath.Join(filepath.Dir(s.file), s.name+".service")
 	if podman {
 		mine = filepath.Join(filepath.Dir(s.file), "podman", s.name+".service")
@@ -797,7 +801,22 @@ func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool)
 		err = errors.New("the files differ")
 	}
 	if err != nil {
-		return fmt.Errorf("the service manager loads %s.service from %q, which is not the unit that install rendered at %s: nothing was started: %w", s.name, loaded, mine, err)
+		return fmt.Errorf("the service manager loads %s.service from %q, which is not the unit that install rendered at %s: nothing was %s: %w", s.name, loaded, mine, what, err)
+	}
+	return nil
+}
+
+// systemdStart asks the service manager to start the unit, where the file that it loaded
+// is the one that install rendered beside the fragment, on Podman its podman/ form: the
+// unit name is a function of the id alone, and another is the unit of a site of the same
+// id, which would run on that site's home (ADR-047 decision 46). Where replace, it first
+// removes the container of the unit name that a run of the fragment of this home made,
+// in the compose form or in the form of that file: the docker run of the unit fails on
+// its name once systemctl start has returned. Then it waits for its container to run,
+// within unitBound.
+func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) error {
+	if err := r.loaded(ctx, s, podman, "started"); err != nil {
+		return err
 	}
 	if replace {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil {
