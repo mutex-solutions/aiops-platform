@@ -467,6 +467,10 @@ func (c *checkRun) conformance() (string, []launch.Diagnostic, error) {
 		d.Suite, d.Halves = &n, res.Halves
 		c.defs[res.Name] = d
 		for _, id := range res.Failed {
+			if strings.Contains(id, " ") { // a reason of the run, as why the proxy failed, and no id
+				ds = append(ds, launch.Diagnostic{Check: "5", Text: id})
+				continue
+			}
 			ds = append(ds, launch.Diagnostic{Check: id, Text: id + ": the obligation failed"})
 		}
 		for _, id := range res.Skipped { // the suite records no half (ADR-060 decision 50)

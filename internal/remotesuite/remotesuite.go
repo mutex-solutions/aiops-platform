@@ -21,6 +21,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -29,6 +30,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -164,7 +166,7 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 		if err != nil {
 			return nil, err
 		}
-		return h, nil
+		return named{h, fmt.Sprintf("sha256:%x", sha256.Sum256(kept))}, nil
 	})}
 	var served []aiopsremote.Callback
 	for _, c := range b.Callbacks {
@@ -186,6 +188,26 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 	return root, root.Plugin(v, nil)
 }
 
+// named is the handshake entry of a run, whose denial of a first message with another
+// digest than the kept one also names the digest that the instance sent, where it is a
+// digest: the run is plugin check's or plugin verify's, whose output names both digests,
+// and boot's entry, which a server shares, names nothing that the peer sent (ADR-020
+// decision 34; ADR-061 decisions 52 and 61).
+type named struct {
+	launch.HandshakeEntry
+	kept string
+}
+
+var digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+func (n named) Verdict(kernelMajors, pluginMajors []uint32, sent string, definitions []string) error {
+	err := n.HandshakeEntry.Verdict(kernelMajors, pluginMajors, sent, definitions)
+	if err != nil && sent != n.kept && digest.MatchString(sent) {
+		return fmt.Errorf("%w: the instance sent %s", err, sent)
+	}
+	return err
+}
+
 func state(t testing.TB, f *kernel.Fiber) kernel.State {
 	st, _ := f.State(t.Context())
 	return st
@@ -193,7 +215,11 @@ func state(t testing.TB, f *kernel.Fiber) kernel.State {
 
 // why is the error of the snapshot of f.
 func why(t testing.TB, root *kernel.Root, f *kernel.Fiber) string {
-	ss, _ := root.Snapshots(t.Context())
+	return whyIn(t.Context(), root, f)
+}
+
+func whyIn(ctx context.Context, root *kernel.Root, f *kernel.Fiber) string {
+	ss, _ := root.Snapshots(ctx)
 	for _, s := range ss {
 		if s.ID == f.ID() {
 			return s.Error
@@ -238,23 +264,38 @@ func (b Binary) Activation(t *testing.T) {
 
 // Suites is step 5: one subtest per definition marked contrib, named by the definition,
 // the obligations half of its suite through its adapter, with a proxy fiber and a
-// connection of its own for each case that the suite mounts (ADR-063 decision 14).
+// connection of its own for each case that the suite mounts (ADR-063 decision 14). A case
+// that failed beside a proxy fiber that is FAILED records why the proxy failed, which the
+// report of the definition names beside the ids of its obligations.
 func (b Binary) Suites(t *testing.T) {
 	r := open(t)
 	for _, c := range b.Contribs {
 		t.Run(c.Name, func(t *testing.T) {
 			c.Run(t, func(t *testing.T) (*kernel.Fiber, *kernel.Root) {
 				root, f := b.mount(t, r)
+				t.Cleanup(func() { // after the context of t ends, before the root goes
+					ctx := context.Background()
+					if st, _ := f.State(ctx); t.Failed() && st == kernel.Failed {
+						msg := fmt.Sprintf("the proxy of %s is FAILED: %s", r.man.ID, whyIn(ctx, root, f))
+						mu.Lock()
+						if !slices.Contains(reasons[c.Name], msg) {
+							reasons[c.Name] = append(reasons[c.Name], msg)
+						}
+						mu.Unlock()
+					}
+				})
 				return f, root
 			})
 		})
 	}
 }
 
-// failures are the failures of TestActivation, which its report names.
+// failures are the failures of TestActivation, which its report names, and reasons the
+// failures of the proxy of the cases of TestSuites, by definition.
 var (
 	mu       sync.Mutex
 	failures []string
+	reasons  = map[string][]string{}
 )
 
 func fail(t testing.TB, format string, args ...any) {
@@ -270,8 +311,8 @@ func fail(t testing.TB, format string, args ...any) {
 // and reads the outcome of each test from its framed lines, then writes the report into
 // the run directory, a launch.SuiteReport: for TestActivation one result with no name,
 // which names each failure; for TestSuites one result per definition that ran, with its
-// served revision, the half obligations, each failed obligation by its id and each case
-// that skipped by its name. It returns the code of m.Run, or 2 when the report cannot be
+// served revision, the half obligations, each failed obligation by its id, then why the
+// proxy failed where a case failed beside it, and each case that skipped by its name. It returns the code of m.Run, or 2 when the report cannot be
 // written.
 func (b Binary) Main(m *testing.M) int {
 	r, w, err := os.Pipe()
@@ -320,6 +361,9 @@ func (b Binary) Main(m *testing.M) int {
 		if o == "FAIL" && len(res.Failed) == 0 {
 			res.Failed = []string{c.Name}
 		}
+		mu.Lock()
+		res.Failed = append(res.Failed, reasons[c.Name]...)
+		mu.Unlock()
 		rep.Definitions = append(rep.Definitions, res)
 	}
 	data, err := json.Marshal(rep)

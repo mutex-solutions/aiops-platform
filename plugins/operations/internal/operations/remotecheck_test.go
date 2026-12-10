@@ -11,7 +11,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -201,13 +200,11 @@ func TestConformanceWordsAReasonOfTheRun(t *testing.T) {
 	if err != nil || len(r.Steps) != 8 {
 		t.Fatalf("Check = %+v, %v", r.Steps, err)
 	}
-	expectfail.Run(t, "step 5 words a reason of the run as a failed obligation: round 4 of group 3 fixes it", func(tb testing.TB) {
-		var texts []string
-		for _, d := range r.Steps[4].Diagnostics {
-			texts = append(texts, d.Text)
-		}
-		if r.Steps[4].Outcome != def.StepFail || !slices.Contains(texts, proxyFailed) || !slices.ContainsFunc(texts, func(s string) bool { return strings.HasSuffix(s, "/register: the obligation failed") }) {
-			tb.Errorf("step 5 says %q (%s); want the obligation by its id and the reason as it is", texts, r.Steps[4].Outcome)
-		}
-	})
+	var texts []string
+	for _, d := range r.Steps[4].Diagnostics {
+		texts = append(texts, d.Text)
+	}
+	if r.Steps[4].Outcome != def.StepFail || !slices.Contains(texts, proxyFailed) || !slices.ContainsFunc(texts, func(s string) bool { return strings.HasSuffix(s, "/register: the obligation failed") }) {
+		t.Errorf("step 5 says %q (%s); want the obligation by its id and the reason as it is", texts, r.Steps[4].Outcome)
+	}
 }

@@ -21,7 +21,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // repoFile is the absolute path of p, a slash path below the root of the repository.
@@ -347,14 +346,12 @@ func TestSuitesNameTheFailureOfTheProxy(t *testing.T) {
 	}
 	defer stop()
 	sent, keptDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(served)), fmt.Sprintf("sha256:%x", sha256.Sum256(kept))
-	expectfail.Run(t, "the suites name no reason of the failure of the proxy and no digest: round 4 of group 3 fixes it", func(tb testing.TB) {
-		r, err := runBinary(t.Context(), run, bin, "^TestSuites$/^(echoers)$")
-		if err != nil || len(r.Definitions) != 1 || r.Definitions[0].Name != "echoers" || !slices.ContainsFunc(r.Definitions[0].Failed, func(f string) bool {
-			return strings.Contains(f, "gate check 3: ") && strings.Contains(f, keptDigest) && strings.Contains(f, sent)
-		}) {
-			tb.Errorf("the suites with another kept plugin.yaml: %+v, %v; want the denial with check 3 naming %s and %s", r, err, keptDigest, sent)
-		}
-	})
+	r, err := runBinary(t.Context(), run, bin, "^TestSuites$/^(echoers)$")
+	if err != nil || len(r.Definitions) != 1 || r.Definitions[0].Name != "echoers" || !slices.ContainsFunc(r.Definitions[0].Failed, func(f string) bool {
+		return strings.Contains(f, "gate check 3: ") && strings.Contains(f, keptDigest) && strings.Contains(f, sent)
+	}) {
+		t.Errorf("the suites with another kept plugin.yaml: %+v, %v; want the denial with check 3 naming %s and %s", r, err, keptDigest, sent)
+	}
 }
 
 // The fixture acme/prober embeds a copy of its plugin.yaml in its main, so that the
