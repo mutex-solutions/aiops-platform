@@ -411,18 +411,26 @@ func (r Runtime) addrs() ([]netip.Addr, error) {
 	return out, err
 }
 
-// Unit runs one action on the unit of q.ID in q.Home (ADR-061 decision 47).
+// Unit runs one action on the unit of q.ID in q.Home (ADR-061 decision 47). A read of
+// the fragment or of the runtime that fails reports the target with its error, for the
+// unit name of the fragment, or of the unit file that install rendered beside it where
+// the fragment does not read, so that the commands name the stop and the restart of
+// that target (decisions 48, 49 and 73).
 func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
 	s, err := r.spec(ctx, q.Home, q.ID)
 	if err == nil && q.Action != "state" {
 		err = s.odd
 	}
 	if err != nil {
-		return launch.UnitReport{}, err
+		var target string
+		if files, _ := filepath.Glob(filepath.Join(filepath.Dir(s.file), "*.service")); len(files) == 1 {
+			target = r.target(ctx, strings.TrimSuffix(filepath.Base(files[0]), ".service"))
+		}
+		return launch.UnitReport{Target: target}, err
 	}
 	f, err := r.read(ctx, q.Home, s)
 	if err != nil {
-		return launch.UnitReport{}, err
+		return launch.UnitReport{Target: r.target(ctx, s.name)}, err
 	}
 	if q.Action != "state" && f.podman && !f.report.Runtime.Rootless {
 		return f.report, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -793,10 +792,8 @@ func TestUnitStateThatFailsReportsTheTarget(t *testing.T) {
 	}{{"a fragment that does not read, compose", false, false, "compose"}, {"a fragment that does not read, systemd", true, false, "systemd"}, {"no engine, systemd", true, true, "systemd"}} {
 		w := newWorld(t)
 		w.systemd, w.none, w.badFragment = c.systemd, c.none, !c.none
-		expectfail.Run(t, "a state read that fails reports no target: round 5 of group 3 fixes it", func(tb testing.TB) {
-			if r, err := w.unit("state"); err == nil || r.Target != c.want {
-				tb.Errorf("%s: state = %+v, %v; want the error and the target %s", c.name, r, err, c.want)
-			}
-		})
+		if r, err := w.unit("state"); err == nil || r.Target != c.want {
+			t.Errorf("%s: state = %+v, %v; want the error and the target %s", c.name, r, err, c.want)
+		}
 	}
 }
