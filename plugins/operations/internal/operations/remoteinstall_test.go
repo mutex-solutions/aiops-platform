@@ -302,7 +302,13 @@ func TestInstallOfRemoteCode(t *testing.T) {
 	t.Run("the closed directories", func(t *testing.T) {
 		p, home, _ := setup(t, "remote")
 		for _, d := range []string{"remote", "remote/instances", "remote/instances/acme"} {
-			if err := os.Mkdir(filepath.Join(home, d), 0o755); err != nil {
+			path := filepath.Join(home, d)
+			// The premise of the case is a directory that is open, whatever the umask of
+			// the host, which decides the mode that os.Mkdir asks for.
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}

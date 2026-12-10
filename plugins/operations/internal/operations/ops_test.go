@@ -16,11 +16,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -431,4 +433,25 @@ func TestAddTrustRefusesTextBeforeTheBlock(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "trust.yaml")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a refused trust add wrote trust.yaml: %v", err)
 	}
+}
+
+// key generate decides the mode of its files itself, so that the umask of the host, 0077
+// among them, changes nothing: the private key file is 0600 and the public key file 0644,
+// as cosign writes them (ADR-020 decision 21). The umask is of the process, so this case
+// sets it and no other case runs beside it.
+func TestGenerateKeyDecidesTheModeOfItsFiles(t *testing.T) {
+	expectfail.Run(t, "the public key file is 0644 under a umask of 0077: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
+		old := syscall.Umask(0o077)
+		tb.Cleanup(func() { syscall.Umask(old) })
+		l := Library{LockWait: time.Second}
+		prefix := filepath.Join(t.TempDir(), "author")
+		if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {
+			tb.Fatalf("key generate under a umask of 0077: %v", err)
+		}
+		for name, mode := range map[string]os.FileMode{".key": 0o600, ".pub": 0o644} {
+			if st, err := os.Stat(prefix + name); err != nil || st.Mode().Perm() != mode {
+				tb.Errorf("%s under a umask of 0077: %v, %v; want mode %v", name, st, err, mode)
+			}
+		}
+	})
 }
