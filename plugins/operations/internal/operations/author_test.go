@@ -14,6 +14,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -99,6 +100,38 @@ func TestNewConnector(t *testing.T) {
 	}
 	if _, _, err := connectorRows(launch.Release{Digest: "sha256:cd"}, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "no instantiable plugin") {
 		t.Errorf("a release with no instantiable plugin: %v", err)
+	}
+}
+
+// fixturesPackBox is the toolbox of a pack whose template writes a path under fixtures/, as the
+// connector template does.
+type fixturesPackBox struct{ connectorBox }
+
+func (b *fixturesPackBox) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
+	files, err := b.connectorBox.Template(ctx, q)
+	if files != nil {
+		files["fixtures/README.md"] = []byte("# fixtures\n")
+	}
+	return files, err
+}
+
+// plugin new connector reads neither --lang nor --runtime: a pack named after a path of
+// its template, fixtures, is written with --runtime remote as without it (ADR-061
+// decision 50).
+func TestNewConnectorReadsNoRuntime(t *testing.T) {
+	for _, runtime := range []string{"", "remote"} {
+		dir := filepath.Join(t.TempDir(), "fixtures")
+		body := func(tb testing.TB) {
+			w, err := Library{Box: &fixturesPackBox{}}.New(t.Context(), def.NewRequest{Registry: def.Connector, ID: "acme/fixtures", Runtime: runtime, Dir: dir})
+			if err != nil || len(w.Paths) != 4 {
+				tb.Errorf("New of the pack acme/fixtures with the runtime %q = %v, %v; want its four files", runtime, w, err)
+			}
+		}
+		if runtime == "" {
+			body(t)
+			continue
+		}
+		expectfail.Run(t, "plugin new connector reads --runtime remote and refuses a pack named fixtures: round 5 of group 3 fixes it", body)
 	}
 }
 

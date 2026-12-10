@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -716,5 +717,61 @@ func TestStartWithNoRuntimeEndsBeforeTheNoUnitRefusal(t *testing.T) {
 	b.none = true
 	if _, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"}); !errors.Is(err, launch.ErrNoRuntime) {
 		t.Errorf("Start of an id with no unit and no runtime: %v; want ErrNoRuntime", err)
+	}
+}
+
+// A state read that fails on a fragment that docker compose config does not read meets
+// a unit that is not what install renders: Start refuses it with the words of ADR-061
+// decision 45 that name what differs, and writes nothing. Where the unit files are what
+// install renders, the error of the state read stays the error of Start.
+func TestStartRefusesAFragmentThatDoesNotRead(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	f := filepath.Join(home, "remote", "units", "acme", "echo-remote", "compose.yaml")
+	b.fails = map[string]error{"state": errors.New("docker compose config of " + f + ": exit status 15: validating " + f + ": services.instance.usr false schema")}
+	if _, err := start(t, l, home, nil); err == nil || !strings.Contains(err.Error(), "false schema") || errors.Is(err, def.ErrRefused) {
+		t.Errorf("Start where the state read fails on the rendered unit: %v; want the error of the read", err)
+	}
+	data, err := os.ReadFile(f)
+	if err != nil || !bytes.Contains(data, []byte("    user:")) {
+		t.Fatalf("compose.yaml: %q, %v", data, err)
+	}
+	if err := os.WriteFile(f, bytes.Replace(data, []byte("    user:"), []byte("    usr: x\n    user:"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, Home{Dir: home})
+	expectfail.Run(t, "plugin start answers a fragment that Compose refuses with the error of Compose: round 5 of group 3 fixes it", func(tb testing.TB) {
+		_, err := start(t, l, home, nil)
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "is not what install renders for the locked artifact") || !equal(tree(t, Home{Dir: home}), before) {
+			tb.Errorf("Start of a fragment that Compose refuses: %v; want the refusal of a unit that is not what install renders, and nothing written", err)
+		}
+	})
+}
+
+// A stop that fails after Start made a new pair while the instance ran leaves the
+// instance on the old key: the error says that the new credential is kept and that the
+// instance holds the old key until it restarts, and names the restart of its target, as
+// plugin renew-kernel does (ADR-061 decisions 45 and 73).
+func TestStartWhoseStopFailsAfterANewPair(t *testing.T) {
+	for _, target := range []string{"compose", "systemd"} {
+		b := newUnitBox()
+		b.target = target
+		l, home := site(t, b)
+		if err := os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")); err != nil {
+			t.Fatal(err)
+		}
+		b.running = true
+		b.fails = map[string]error{"stop": errors.New("docker: Error response from daemon: cannot stop container: context deadline exceeded")}
+		again := "docker restart " + unit.Name("acme/echo-remote")
+		if target == "systemd" {
+			again = "systemctl restart " + unit.Name("acme/echo-remote")
+		}
+		expectfail.Run(t, "a failed stop after a new pair names neither the old key nor the restart: round 5 of group 3 fixes it", func(tb testing.TB) {
+			_, err := start(t, l, home, nil)
+			if err == nil || !strings.Contains(err.Error(), "the new credential of acme/echo-remote is kept") || !strings.Contains(err.Error(), "cannot stop container") ||
+				!strings.Contains(err.Error(), "the instance holds the old key until it restarts: run \""+again+"\"") {
+				tb.Errorf("Start whose stop fails after a new pair, on the %s target: %v; want the kept credential, the old key and %q", target, err, again)
+			}
+		})
 	}
 }

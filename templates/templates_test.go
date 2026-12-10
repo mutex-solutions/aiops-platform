@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -276,6 +277,31 @@ func TestRefusals(t *testing.T) {
 	for _, id := range []string{"x", "Acme/x", "aiops/x", "contrib/x", "acme/"} {
 		if _, err := templates.NewData(id, "v0.3.0", false); err == nil {
 			t.Errorf("NewData(%q) = nil error", id)
+		}
+	}
+}
+
+// The Go package of a plugin is its name without hyphens, so a name that is a keyword of
+// Go, as select or default, has no Go form that compiles: Render refuses the in-process
+// and the remote Go form, naming the id, and the connector template, which writes no Go,
+// renders it (ADR-061 decision 51).
+func TestRefusesAKeywordOfGo(t *testing.T) {
+	for _, name := range []string{"select", "default", "range", "go", "type"} {
+		d, err := templates.NewData("acme/"+name, "v0.3.0", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectfail.Run(t, "plugin new writes a Go form whose package is a keyword of Go: round 5 of group 3 fixes it", func(tb testing.TB) {
+			for _, remote := range []bool{false, true} {
+				d.Remote = remote
+				if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), "acme/"+name) {
+					tb.Errorf("Render of the Go form of acme/%s, remote %t: %v; want a refusal that names the id", name, remote, err)
+				}
+			}
+		})
+		d.Remote = false
+		if _, err := templates.Render(templates.Connector, d); err != nil {
+			t.Errorf("Render of the connector template of acme/%s: %v", name, err)
 		}
 	}
 }
