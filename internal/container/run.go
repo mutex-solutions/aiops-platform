@@ -213,6 +213,12 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		return launch.BootState{Container: name}, nil
 	}
 	ref := strings.TrimPrefix(q.Image, "oci://")
+	// The kernel container starts from a reference of a registry by digest alone, the one
+	// that the preflight of the runner reads and that a tag is not (ADR-061 decision 81):
+	// a tag would otherwise be pulled and run here where the preflight refuses it.
+	if !reference(ref) {
+		return launch.BootState{}, fmt.Errorf("%w: %s: no reference of a registry by digest, <name>@sha256:<digest>", launch.ErrNoImage, ref)
+	}
 	had, _, err := r.held(ctx, s.podman(), ref)
 	if err != nil {
 		return launch.BootState{}, err
