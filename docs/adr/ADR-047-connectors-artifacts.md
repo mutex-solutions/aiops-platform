@@ -5363,6 +5363,16 @@ neither held the acceptance.
       of `Unit` `pull` and the preflight of the runner read both. Not chosen: a module
       that parses references, which would enter the register for what twelve lines of the
       standard library do.
+    - Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (the eighth
+      repair round of group 3, S2b report §4 (ax)). The form of a reference that the
+      preflight of the runner reads admits one optional tag on the last name segment
+      before the digest, as the grammar of a registry and Docker do:
+      `registry.test/site/aiops:2026.12.0@sha256:<digest>` is a reference of a registry
+      by digest, and a home whose `image.yaml` names it runs the step `suites`. The
+      reference part after `@` stays `sha256:` and 64 lower-case hexadecimal digits; a
+      tag in place of the digest is refused, as a path is. Not chosen: the shape of the
+      seventh round, which refused a tag and narrowed the accepted set without a written
+      refusal.
     - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
       review round of group 3, S2b report §4 (at) 8). "On Docker nothing changes" is read
       for the image store that the runs of this record held, the store of containerd,

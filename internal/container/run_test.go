@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -662,10 +661,8 @@ func TestRunnerReadsAReferenceThatCarriesATag(t *testing.T) {
 	for _, ref := range []string{"registry.test/site/aiops:1@" + d, "registry.test/site/aiops:2026.12.0@" + d, "registry.test:5000/site/aiops:1@" + d,
 		"[::1]:5000/site/aiops:1@" + d, "Registry.Test/site/aiops:1@" + d} {
 		f := newRunner(t)
-		expectfail.Run(t, "a reference that carries a tag before the digest is read as one of a registry by digest: the eighth repair round of group 3 fixes it", func(tb testing.TB) {
-			if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
-				tb.Errorf("Preflight(%s) = %v; want nil", ref, err)
-			}
-		})
+		if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
+			t.Errorf("Preflight(%s) = %v; want nil", ref, err)
+		}
 	}
 }
