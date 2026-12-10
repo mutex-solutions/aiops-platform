@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -671,4 +672,22 @@ func TestRunnerReadsAReferenceThatCarriesATag(t *testing.T) {
 			t.Errorf("Preflight(%s) = %v; want nil", ref, err)
 		}
 	}
+}
+
+// The form of a reference reads one port on a host at most: a doubled port on an IPv6
+// literal is no reference of a registry by digest, and the preflight refuses it with the
+// words of the step before the engine sees a name that it refuses as an invalid
+// reference format, where the single-port forms are admitted (ADR-061 decision 81;
+// ADR-047 decision 73, its note of 2026-12-11).
+func TestRunnerRefusesADoubledPort(t *testing.T) {
+	_, d, _ := strings.Cut(runnerRef, "@")
+	ref := "[::1]:5000:5000/site/aiops@" + d
+	f := newRunner(t)
+	expectfail.Run(t, "the form of a reference reads one port on an IPv6 literal: the ninth repair round of group 3 fixes it", func(tb testing.TB) {
+		err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, ""))
+		if !errors.Is(err, launch.ErrNoImage) || !strings.Contains(err.Error(), "no reference of a registry by digest") ||
+			slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "image inspect") }) {
+			tb.Errorf("Preflight(%s) = %v, ran %q; want ErrNoImage naming the form, with the engine asked nothing", ref, err, f.calls)
+		}
+	})
 }
