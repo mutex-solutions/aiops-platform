@@ -1808,6 +1808,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       the run of the fragment": a stopped container of an unchanged fragment is started
       again as the same container. After an attach of step 4 that takes the kernel
       container out of the no-network mode, `plugin start` waits before it returns.
+    - Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (the
+      seventh repair round of group 3, S2b report §4 (aw) 1). `docker compose config`
+      writes every `$` of the fragment as `$$`, the form that the renderer escaped it to
+      (ADR-048 decision 41), while the run of the fragment mounts and pulls the single
+      `$`: `Unit` reads the values that the tool gives back un-escaped, the volume source
+      and the image, so that the bind of the container of the fragment is the bind of
+      the home, and a home whose path holds a `$` starts and stops its unit. Not chosen:
+      the escape of the runtime's values instead, which would report a bind that no path
+      names.
     - **It is idempotent.** A second run starts nothing and attaches nothing. A kernel
       container that the operator starts or replaces after the instance, as after
       `dist use`, is attached by the same command, which is the exact command that

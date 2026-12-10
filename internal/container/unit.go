@@ -76,13 +76,19 @@ func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 	if !ok || len(in.Volumes) != 1 || in.ContainerName != c.Name {
 		s.odd = fmt.Errorf("%s is not the fragment that install renders", s.file)
 	}
-	s.name, s.image, s.user = c.Name, in.Image, in.User
+	s.name, s.image, s.user = c.Name, unescape(in.Image), in.User
 	if len(in.Volumes) > 0 {
-		s.source = in.Volumes[0].Source
+		s.source = unescape(in.Volumes[0].Source)
 	}
 	_, s.digest, _ = strings.Cut(s.image, "@")
 	return s, nil
 }
+
+// unescape is a value of the fragment as the runtime reads it: docker compose config
+// writes a $ that the renderer escaped as $$, the form of compose.yaml, and the run of
+// the fragment mounts and pulls the single $ (ADR-048 decision 41; ADR-047 decision 33,
+// its note of 2026-12-11).
+func unescape(v string) string { return strings.ReplaceAll(v, "$$", "$") }
 
 // inspected is what docker inspect reports of a container, in the fields that Unit
 // reads.

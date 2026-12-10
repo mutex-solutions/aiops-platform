@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -864,13 +863,11 @@ func TestUnitOfAHomeThatHoldsADollar(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newWorldIn(t, home)
-	expectfail.Run(t, "start of a home whose path holds a $ refuses the bind of the fragment's own container: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
-		r, err := w.unit("start")
-		if err != nil || r.Started == nil || r.Started.Instance != "started" || w.box(caseUnit) == nil || !w.box(caseUnit).running {
-			tb.Fatalf("start of the unit of a home at %s: %+v, %v; want the fragment started", home, r.Started, err)
-		}
-		if _, err := w.unit("stop"); err != nil || w.box(caseUnit) != nil && w.box(caseUnit).running {
-			tb.Errorf("stop of the unit of a home at %s: %v; want the instance stopped and removed", home, err)
-		}
-	})
+	r, err := w.unit("start")
+	if err != nil || r.Started == nil || r.Started.Instance != "started" || w.box(caseUnit) == nil || !w.box(caseUnit).running {
+		t.Fatalf("start of the unit of a home at %s: %+v, %v; want the fragment started", home, r.Started, err)
+	}
+	if _, err := w.unit("stop"); err != nil || w.box(caseUnit) != nil && w.box(caseUnit).running {
+		t.Errorf("stop of the unit of a home at %s: %v; want the instance stopped and removed", home, err)
+	}
 }
