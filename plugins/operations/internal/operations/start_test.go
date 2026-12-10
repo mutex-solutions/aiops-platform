@@ -685,11 +685,9 @@ func TestHeldReadsTheImageOfAnIPv6Registry(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		expectfail.Run(t, "the repository of the fragment is read back with the quotes of the encoder: round 4 of group 3 fixes it", func(tb testing.TB) {
-			if d := l.held(h, &in); d != "" || in.repo != repo {
-				tb.Errorf("the unit of the registry %s: %q, the repository %q; want no difference", repo, d, in.repo)
-			}
-		})
+		if d := l.held(h, &in); d != "" || in.repo != repo {
+			t.Errorf("the unit of the registry %s: %q, the repository %q; want no difference", repo, d, in.repo)
+		}
 	}
 }
 

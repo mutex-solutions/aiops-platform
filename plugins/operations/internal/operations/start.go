@@ -121,15 +121,17 @@ func (l Library) check5(ctx context.Context, h Home, id string) (locked, string)
 
 // held holds the unit files of the home to what install renders for the locked artifact
 // in, the repository taken from the fragment itself and never the digest (ADR-061
-// decision 45), and returns what differs, "" for none.
+// decision 45), and returns what differs, "" for none. The image is read by the decoder
+// of YAML, so the quotes that the encoder chose, as for a registry named by an IPv6
+// literal, are not part of it, and each $$ is the $ that the renderer escaped.
 func (l Library) held(h Home, in *locked) string {
 	dir := h.path("remote/units/" + in.id)
 	cur, _ := os.ReadFile(filepath.Join(dir, "compose.yaml"))
-	for _, ln := range strings.Split(string(cur), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(ln), "image: "); ok {
-			in.repo, _, _ = strings.Cut(v, "@")
-		}
+	var f struct {
+		Services map[string]struct{ Image string }
 	}
+	_ = yaml.Unmarshal(cur, &f)
+	in.repo, _, _ = strings.Cut(strings.ReplaceAll(f.Services["instance"].Image, "$$", "$"), "@")
 	uid, gid := l.system().ids()
 	files, err := unit.Render(unit.Input{ID: in.id, Image: in.repo + "@" + in.image, Entrypoint: in.entrypoint, Instance: h.path("remote/instances/" + in.id), UID: uid, GID: gid})
 	if err != nil {
