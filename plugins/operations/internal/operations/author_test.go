@@ -14,7 +14,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -449,14 +448,12 @@ func TestCheckStep7RefusesAVersionNoRegistryTagHolds(t *testing.T) {
 		b := &packBox{sum: sum, suite: &launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Halves: []string{"obligations"}}}},
 			scenario: &launch.ScenarioReport{Name: "echo", Version: "1", Halves: []string{"kernel"}}}
 		l := Library{Box: checkBox{b}}
-		expectfail.Run(t, "step 7 of plugin check refuses a version that no registry holds as a tag: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
-			r, err := l.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: pluginDir(t, pack)})
-			if err != nil || len(r.Steps) != 8 || r.Steps[6].Outcome != def.StepFail ||
-				!slices.ContainsFunc(r.Steps[6].Diagnostics, func(d launch.Diagnostic) bool {
-					return strings.Contains(d.Text, version) && strings.Contains(d.Text, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
-				}) {
-				tb.Errorf("Check of the version %q = %q %+v, %v; want step 7 failed with pack's words", version, steps(r), r.Steps, err)
-			}
-		})
+		r, err := l.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: pluginDir(t, pack)})
+		if err != nil || len(r.Steps) != 8 || r.Steps[6].Outcome != def.StepFail ||
+			!slices.ContainsFunc(r.Steps[6].Diagnostics, func(d launch.Diagnostic) bool {
+				return strings.Contains(d.Text, version) && strings.Contains(d.Text, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+			}) {
+			t.Errorf("Check of the version %q = %q %+v, %v; want step 7 failed with pack's words", version, steps(r), r.Steps, err)
+		}
 	}
 }

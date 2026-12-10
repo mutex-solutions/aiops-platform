@@ -294,6 +294,11 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 // throwaway key held in memory, each verified against the digest; and the verdict of
 // the gate at the entry plugin check on the artifact (ADR-060 decision 17).
 func (c *checkRun) seal(out string) (launch.Verdict, error) {
+	// Step 7 packs, so it holds the version to the refusal of plugin pack and plugin push:
+	// oras' layout tag admits what a registry does not.
+	if err := tagOfVersion(c.sum.Version); err != nil {
+		return launch.Verdict{}, err
+	}
 	a, err := c.l.layers(c.ctx, c.r.Dir, c.sum)
 	if a.image != nil {
 		defer os.RemoveAll(a.image.dir)
