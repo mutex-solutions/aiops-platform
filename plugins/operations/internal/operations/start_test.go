@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -715,9 +714,7 @@ func TestStartWithNoRuntimeEndsBeforeTheNoUnitRefusal(t *testing.T) {
 	b := newUnitBox()
 	l, home := site(t, b)
 	b.none = true
-	expectfail.Run(t, "plugin start refuses an id with no unit before it ends with no runtime: round 4 of group 3 fixes it", func(tb testing.TB) {
-		if _, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"}); !errors.Is(err, launch.ErrNoRuntime) {
-			tb.Errorf("Start of an id with no unit and no runtime: %v; want ErrNoRuntime", err)
-		}
-	})
+	if _, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"}); !errors.Is(err, launch.ErrNoRuntime) {
+		t.Errorf("Start of an id with no unit and no runtime: %v; want ErrNoRuntime", err)
+	}
 }

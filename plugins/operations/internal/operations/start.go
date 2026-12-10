@@ -254,9 +254,20 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 		return def.Started{}, err
 	}
 	out := def.Started{ID: r.ID}
+	none := func() error {
+		return refused("%s holds no unit of %s: no remote artifact of that id is installed", h.Dir, r.ID)
+	}
+	if !okID(r.ID) {
+		return out, none()
+	}
+	// A host with no container runtime ends at the state read, before the refusal of an id
+	// with no unit (ADR-061 decision 45, its note of 2026-12-07).
 	st, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: r.ID, Action: "state"})
-	if _, serr := os.Stat(h.path("remote/units/" + r.ID + "/compose.yaml")); !okID(r.ID) || errors.Is(serr, fs.ErrNotExist) {
-		return out, refused("%s holds no unit of %s: no remote artifact of that id is installed", h.Dir, r.ID)
+	if errors.Is(err, launch.ErrNoRuntime) || errors.Is(err, launch.ErrNotCarried) {
+		return out, err
+	}
+	if _, serr := os.Stat(h.path("remote/units/" + r.ID + "/compose.yaml")); errors.Is(serr, fs.ErrNotExist) {
+		return out, none()
 	}
 	if err != nil {
 		return out, err
