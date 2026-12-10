@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -291,14 +290,12 @@ func TestRefusesAKeywordOfGo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expectfail.Run(t, "plugin new writes a Go form whose package is a keyword of Go: round 5 of group 3 fixes it", func(tb testing.TB) {
-			for _, remote := range []bool{false, true} {
-				d.Remote = remote
-				if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), "acme/"+name) {
-					tb.Errorf("Render of the Go form of acme/%s, remote %t: %v; want a refusal that names the id", name, remote, err)
-				}
+		for _, remote := range []bool{false, true} {
+			d.Remote = remote
+			if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), "acme/"+name) {
+				t.Errorf("Render of the Go form of acme/%s, remote %t: %v; want a refusal that names the id", name, remote, err)
 			}
-		})
+		}
 		d.Remote = false
 		if _, err := templates.Render(templates.Connector, d); err != nil {
 			t.Errorf("Render of the connector template of acme/%s: %v", name, err)

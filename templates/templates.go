@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"go/token"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -80,12 +81,16 @@ func NewData(id, sdk string, contrib bool) (Data, error) {
 }
 
 // Render returns the files of the template of registry, a registry of Registries or
-// Connector, rendered with d, by slash path.
+// Connector, rendered with d, by slash path. A Go template refuses a plugin whose package
+// name is a keyword of Go, in which no Go form compiles (ADR-061 decision 51).
 func Render(registry string, d Data) (map[string][]byte, error) {
 	dirs := []string{"shared", Connector}
 	if registry != Connector {
 		if !slices.Contains(Registries, registry) {
 			return nil, fmt.Errorf("no template for the registry %q: the templates are %s and %s", registry, strings.Join(Registries, ", "), Connector)
+		}
+		if token.IsKeyword(d.Package) {
+			return nil, fmt.Errorf("the Go package of %s is %s, a keyword of Go, so its Go form does not compile: name the plugin otherwise", d.ID, d.Package)
 		}
 		dirs = []string{"shared", "go", registry}
 	}
