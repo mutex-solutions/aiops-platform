@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -660,4 +661,67 @@ func TestRenewKernelPastAStateThatFails(t *testing.T) {
 		!strings.Contains(r.Units[0].Reason, "exit status 15") || tree(t, Home{Dir: home})["remote/kernel/cert.pem"] == before["remote/kernel/cert.pem"] {
 		t.Errorf("RenewKernel past a state that fails: %+v, %v; want the pair renewed and the unit not-restarted with its reason and command", r.Units, err)
 	}
+}
+
+// The unit files of a registry named by an IPv6 literal hold to what install renders: the
+// encoder of compose.yaml quotes an image that begins with "[", and the repository is read
+// back as the value that it wrote (ADR-061 decision 45).
+func TestHeldReadsTheImageOfAnIPv6Registry(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	h := Home{Dir: home}
+	in, why := l.check5(t.Context(), h, "acme/echo-remote")
+	if why != "" {
+		t.Fatal(why)
+	}
+	uid, gid := l.system().ids()
+	for _, repo := range []string{"[::1]:5000/acme/echo-remote", "[2001:db8::1]:5000/acme/echo-remote"} {
+		files, err := unit.Render(unit.Input{ID: in.id, Image: repo + "@" + in.image, Entrypoint: in.entrypoint, Instance: h.path("remote/instances/" + in.id), UID: uid, GID: gid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for f, data := range files {
+			if err := os.WriteFile(filepath.Join(home, "remote", "units", "acme", "echo-remote", filepath.FromSlash(f)), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		expectfail.Run(t, "the repository of the fragment is read back with the quotes of the encoder: round 4 of group 3 fixes it", func(tb testing.TB) {
+			if d := l.held(h, &in); d != "" || in.repo != repo {
+				tb.Errorf("the unit of the registry %s: %q, the repository %q; want no difference", repo, d, in.repo)
+			}
+		})
+	}
+}
+
+// RenewKernel stops a running unit and then makes the checks of Start on it: a check 5
+// that denies leaves it stopped, not-restarted with the reason and aiopsctl plugin start,
+// which makes the checks again, and never the restart of the target (ADR-061 decisions
+// 70 and 73; ADR-020 decision 46).
+func TestRenewKernelStopsAUnitThatCheck5Denies(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	if err := os.WriteFile(filepath.Join(home, "trust.yaml"), []byte("signers: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.running, b.calls = true, nil
+	expectfail.Run(t, "plugin renew-kernel leaves a denied unit running and prints its restart: round 4 of group 3 fixes it", func(tb testing.TB) {
+		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+		if !errors.Is(err, def.ErrNotRestarted) || len(r.Units) != 1 || r.Units[0].Outcome != def.UnitNotRestarted || r.Units[0].Command != "aiopsctl plugin start acme/echo-remote" ||
+			!strings.Contains(r.Units[0].Reason, "which trust.yaml does not list") || !slices.Contains(b.calls, "stop acme/echo-remote") || slices.Contains(b.calls, "start acme/echo-remote") || b.running {
+			tb.Errorf("RenewKernel of a unit that check 5 denies: %+v, %v, calls %q; want it stopped, not-restarted with aiopsctl plugin start", r.Units, err, b.calls)
+		}
+	})
+}
+
+// With no container runtime, Start of an id with no unit ends at the state read of step 1
+// with ErrNoRuntime, as the fake does (ADR-061 decision 45, its note of 2026-12-07).
+func TestStartWithNoRuntimeEndsBeforeTheNoUnitRefusal(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	b.none = true
+	expectfail.Run(t, "plugin start refuses an id with no unit before it ends with no runtime: round 4 of group 3 fixes it", func(tb testing.TB) {
+		if _, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"}); !errors.Is(err, launch.ErrNoRuntime) {
+			tb.Errorf("Start of an id with no unit and no runtime: %v; want ErrNoRuntime", err)
+		}
+	})
 }
