@@ -240,15 +240,38 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 			return undo(fmt.Errorf("podman network create --internal %s: %w", name, err))
 		}
 	}
+	// The variables of the container form (ADR-047 decision 15): AIOPS_HOME; every
+	// AIOPS_REF_* of the environment, which ${env:} reads and which an operator's profile
+	// or site layer may name for a pack row; and AIOPS_AGENTS_PAUSED and
+	// AIOPS_TELEMETRY_DISABLED where they are set. The form needs no other variable.
+	form := []string{"-e", "AIOPS_HOME=" + q.Home}
+	var formVars []string
+	for _, e := range os.Environ() {
+		if k, _, ok := strings.Cut(e, "="); ok && formVar(k) {
+			formVars = append(formVars, e)
+		}
+	}
+	slices.Sort(formVars)
+	for _, e := range formVars {
+		form = append(form, "-e", e)
+	}
 	args := slices.Concat([]string{"run", "-d", "--name", name, "--pull=never", "--network", network, "--label", pulledLabel + "=" + strconv.FormatBool(!had),
 		"--label", patchLabel + "=" + patch}, more,
 		[]string{"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--mount", "type=bind,readonly," + csvField("src="+q.Home) + "," + csvField("dst="+q.Home),
-			"--mount", "type=bind," + csvField("src="+run) + "," + csvField("dst="+run), "--mount", "type=bind,readonly," + csvField("src="+patch) + "," + csvField("dst="+patch),
-			"-e", "AIOPS_HOME=" + q.Home, ref, "--profile", q.Profile, "--home", q.Home, "--patch", filepath.Join(patch, "smoke.patch.yml")})
+			"--mount", "type=bind," + csvField("src="+run) + "," + csvField("dst="+run), "--mount", "type=bind,readonly," + csvField("src="+patch) + "," + csvField("dst="+patch)},
+		form,
+		[]string{ref, "--profile", q.Profile, "--home", q.Home, "--patch", filepath.Join(patch, "smoke.patch.yml")})
 	if _, err := r.run(ctx, Cmd{Name: prog, Args: args}); err != nil {
 		return undo(fmt.Errorf("%s run of %s: %w", prog, ref, err))
 	}
 	return launch.BootState{Container: name}, nil
+}
+
+// formVar reports whether k is one of the variables of the container form of ADR-047
+// decision 15 beyond AIOPS_HOME: every AIOPS_REF_*, which ${env:} reads, and the two
+// flags that boot reads.
+func formVar(k string) bool {
+	return strings.HasPrefix(k, "AIOPS_REF_") || k == "AIOPS_AGENTS_PAUSED" || k == "AIOPS_TELEMETRY_DISABLED"
 }
 
 // bootState reads run/status.json of the home: each row's state and what it waits for,
