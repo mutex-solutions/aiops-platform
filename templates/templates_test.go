@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -316,11 +315,9 @@ func TestRefusesThePackageMain(t *testing.T) {
 		}
 		for _, remote := range []bool{false, true} {
 			d.Remote = remote
-			expectfail.Run(t, "the Go forms refuse a package name main: the eleventh repair round of group 3 fixes it", func(tb testing.TB) {
-				if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "main") {
-					tb.Errorf("Render of the Go form of %s, remote %t: %v; want a refusal that names the id and main", id, remote, err)
-				}
-			})
+			if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "main") {
+				t.Errorf("Render of the Go form of %s, remote %t: %v; want a refusal that names the id and main", id, remote, err)
+			}
 		}
 		d.Remote = false
 		if _, err := templates.Render(templates.Connector, d); err != nil {

@@ -92,6 +92,9 @@ func Render(registry string, d Data) (map[string][]byte, error) {
 		if token.IsKeyword(d.Package) {
 			return nil, fmt.Errorf("the Go package of %s is %s, a keyword of Go, so its Go form does not compile: name the plugin otherwise", d.ID, d.Package)
 		}
+		if d.Package == "main" {
+			return nil, fmt.Errorf("the Go package of %s is main, which no import may name, so its Go form does not compile: name the plugin otherwise", d.ID)
+		}
 		dirs = []string{"shared", "go", registry}
 	}
 	if d.Remote {
