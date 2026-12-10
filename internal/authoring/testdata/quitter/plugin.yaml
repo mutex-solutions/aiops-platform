@@ -1,0 +1,20 @@
+# A remote fixture of the cases of Suite in the runtime remote: its process prints a line
+# and exits 1 before it listens.
+manifestVersion: "1.0"
+id: acme/quitter
+version: 0.1.0
+title: Quitter
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [remote]
+entrypoint: ./quitter
+uses: []
+provides: []
+registers:
+  - {key: echoers, major: 0}
+hooks: []
+configSchema: {}
+durable: []
+requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}

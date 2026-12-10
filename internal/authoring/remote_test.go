@@ -19,6 +19,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // repoFile is the absolute path of p, a slash path below the root of the repository.
@@ -190,16 +191,6 @@ func TestSuiteInTheRuntimeRemote(t *testing.T) {
 				t.Errorf("a start with a file at the socket: %v", err)
 			}
 		}},
-		{"an entrypoint that never listens fails at the bound with its output", func(t testing.TB) {
-			defer func(b time.Duration) { listenBound = b }(listenBound)
-			listenBound = 2 * time.Second
-			quiet := step4
-			quiet.Dir = silent
-			_, err := tl.Suite(t.Context(), quiet)
-			if err == nil || !strings.Contains(err.Error(), "did not listen on ") || !strings.Contains(err.Error(), "within 2s: silent: up, and no socket") {
-				t.Errorf("an entrypoint that never listens: %v", err)
-			}
-		}},
 		{"a run directory with no socket fails and dials nothing else", func(t testing.TB) {
 			run := shortDir(t)
 			bin := filepath.Join(run, "runtime-remote.test")
@@ -290,6 +281,37 @@ func TestSuiteInTheRuntimeRemote(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.body(t) })
+	}
+}
+
+// A fault of the author's process fails the step with its output, in the report that the
+// step words, and is no error of aiopsctl: an entrypoint that ends before it listens, one
+// that does not listen within the bound, and a ./cmd/<name> that does not compile, each
+// one failure of step 4 (ADR-044 decisions 33 and 37; ADR-061 decision 53).
+func TestSuiteReportsAFaultOfTheProcess(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the cases start the processes of the fixtures")
+	}
+	signed, err := os.ReadFile(repoFile(t, "dist/distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl := Tools{Signed: signed}
+	defer func(b time.Duration) { listenBound = b }(listenBound)
+	listenBound = 2 * time.Second
+	for _, c := range []struct{ fixture, want, output string }{
+		{"quitter", "ended before it listened on ", "quitter: config missing"},
+		{"silent", "did not listen on ", "within 2s: silent: up, and no socket"},
+		{"broken", "go build ./cmd/broken in ", "undefined: undefinedThing"},
+	} {
+		q := launch.SuiteRequest{Dir: repoFile(t, "internal/authoring/testdata/"+c.fixture), Runtime: "remote", Against: repoFile(t, "test/dist/distribution.yaml")}
+		expectfail.Run(t, "a fault of the process of the author is an error of the run and no failure of the step: round 4 of group 3 fixes it", func(tb testing.TB) {
+			r, err := tl.Suite(t.Context(), q)
+			if err != nil || len(r.Definitions) != 1 || len(r.Definitions[0].Failed) != 1 || !strings.Contains(r.Definitions[0].Failed[0], c.want) ||
+				!strings.Contains(r.Definitions[0].Failed[0], c.output) {
+				tb.Errorf("step 4 of acme/%s: %+v, %v; want one failure that holds %q and the output %q", c.fixture, r, err, c.want, c.output)
+			}
+		})
 	}
 }
 
