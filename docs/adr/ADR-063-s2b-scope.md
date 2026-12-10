@@ -1216,6 +1216,17 @@ gaps:
     by the rule above. The Makefile, `ci.yml` and the caps list of `tools/kernelcheck`
     change together, before the code that needs the room. Not chosen: the cap held, with
     the code of the part compressed, or a fix left for later.
+    Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (the seventh
+    repair round of group 3, S2b report §4 (aw) 1 and 5). The provisional cap of
+    `internal/container` grows by the least whole hundred that fits, from 1,700 to 1,800
+    lines: the batch of that round takes the package from 1,695 at the record commit of
+    the sixth round to 1,727 at its head, and the two fixes that read the `$` of the
+    fragment as the runtime mounts it and pass the variables of the container form to the
+    kernel container take it past 1,700. The raise is the first commit of the batch,
+    before its test commit, so that every commit that needs the room has it. It stays
+    provisional and is settled at the S2b exit by the rule above. The Makefile, `ci.yml`
+    and the caps list of `tools/kernelcheck` change together. Not chosen: the cap held,
+    with the code of the part compressed, or one of the two fixes left for later.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|

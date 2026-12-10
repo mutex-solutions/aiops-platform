@@ -156,7 +156,7 @@ func capsOf(cmds []string, call string) []string {
 // suite of launch 600, provisional (500, fixed, until then), and adds two rows: the
 // toolbox package that runs the container runtime, internal/container, and the renderer
 // of the unit files, plugins/operations/internal/unit. The note of 2026-12-10 gives
-// internal/container 1,700 lines (1,600 until then).
+// internal/container 1,700 lines (1,600 until then), and the note of 2026-12-11 1,800.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -177,7 +177,7 @@ var caps = []string{
 	"sdk/def/stampers/v0/fake 300 provisional", "sdk/def/stampers/v0/conformance 700 provisional",
 	"sdk/testkit/expectfail 150 provisional", "sdk/def/launch/v0/conformance 600 provisional",
 	// The packages that S2b adds, each under its cap from its first commit.
-	"internal/remotesuite 800 provisional", "internal/container 1700 provisional",
+	"internal/remotesuite 800 provisional", "internal/container 1800 provisional",
 	"plugins/operations/internal/unit 700 provisional", "sdk/remotehost 2000 provisional",
 	"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
 	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",

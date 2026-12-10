@@ -184,8 +184,8 @@ jobs:
         # writes again, as the lines of the module sdk/remote do. The note of 2026-12-07
         # at decision 36 gives the operations library's internal package 7,600 lines
         # (6,200 until then), and two rows: internal/container, the toolbox package that
-        # runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
-        # the renderer of the unit files, 700.
+        # runs the container runtime, 1,800 lines by the note of 2026-12-11, and
+        # plugins/operations/internal/unit, the renderer of the unit files, 700.
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
@@ -203,7 +203,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 150 provisional
           go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
-          go run ./tools/kernelcheck lines internal/container 1700 provisional
+          go run ./tools/kernelcheck lines internal/container 1800 provisional
           go run ./tools/kernelcheck lines plugins/operations/internal/unit 700 provisional
           go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
           go run ./tools/kernelcheck lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
