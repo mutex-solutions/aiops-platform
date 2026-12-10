@@ -26,7 +26,6 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -361,13 +360,10 @@ func TestPrintsNoControlCharacterOfTheArtifact(t *testing.T) {
 		t.Errorf("plugin check printed a control character or a forged line: stdout %q, stderr %q", out, errOut)
 	}
 	// The JSON form escapes the C1 control characters too, which encoding/json writes raw.
-	expectfail.Run(t, "plugin check --json escapes the C1 control characters of the report: the eleventh repair round of group 3 fixes it", func(tb testing.TB) {
-		rec := world(t, s)
-		_, out, errOut := dispatch(t, rec, "plugin", "check", "--json", "dir")
-		if both := out + "\x00" + errOut; strings.ContainsAny(both, "\x1b\r\u009b") || strings.Contains(both, "\nsigner: release key") {
-			tb.Errorf("plugin check --json printed a control character or a forged line: stdout %q, stderr %q", out, errOut)
-		}
-	})
+	rec = world(t, s)
+	if _, out, errOut := dispatch(t, rec, "plugin", "check", "--json", "dir"); strings.ContainsAny(out+"\x00"+errOut, "\x1b\r\u009b") || strings.Contains(out+"\x00"+errOut, "\nsigner: release key") {
+		t.Errorf("plugin check --json printed a control character or a forged line: stdout %q, stderr %q", out, errOut)
+	}
 }
 
 // verify prints each step on stdout and exits 0 when every step passed, and 1 naming

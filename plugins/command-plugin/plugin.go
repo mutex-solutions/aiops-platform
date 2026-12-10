@@ -193,7 +193,7 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(inv.Out, "%s\n", b)
+		fmt.Fprintf(inv.Out, "%s\n", escapeC1(string(b)))
 	}
 	var failed string
 	for _, s := range r.Steps {
@@ -297,6 +297,22 @@ func inspect(ctx context.Context, ops operations.Operations, inv commands.Invoca
 		fmt.Fprintln(inv.Out, "content: "+shown(p))
 	}
 	return nil
+}
+
+// escapeC1 escapes U+007F and U+0080 to U+009F in s, the range that a terminal reads as a
+// control sequence and that encoding/json writes raw, as the JSON string escape of their
+// code points, so that the report of plugin check --json prints no such character
+// (ADR-060 decision 46).
+func escapeC1(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x7f || r > 0x9f {
+			b.WriteRune(r)
+			continue
+		}
+		fmt.Fprintf(&b, `\u%04x`, r)
+	}
+	return b.String()
 }
 
 // shown returns s, or s quoted where it is not UTF-8 or holds a control character: what
