@@ -14,7 +14,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -121,17 +120,10 @@ func (b *fixturesPackBox) Template(ctx context.Context, q launch.TemplateRequest
 func TestNewConnectorReadsNoRuntime(t *testing.T) {
 	for _, runtime := range []string{"", "remote"} {
 		dir := filepath.Join(t.TempDir(), "fixtures")
-		body := func(tb testing.TB) {
-			w, err := Library{Box: &fixturesPackBox{}}.New(t.Context(), def.NewRequest{Registry: def.Connector, ID: "acme/fixtures", Runtime: runtime, Dir: dir})
-			if err != nil || len(w.Paths) != 4 {
-				tb.Errorf("New of the pack acme/fixtures with the runtime %q = %v, %v; want its four files", runtime, w, err)
-			}
+		w, err := Library{Box: &fixturesPackBox{}}.New(t.Context(), def.NewRequest{Registry: def.Connector, ID: "acme/fixtures", Runtime: runtime, Dir: dir})
+		if err != nil || len(w.Paths) != 4 {
+			t.Errorf("New of the pack acme/fixtures with the runtime %q = %v, %v; want its four files", runtime, w, err)
 		}
-		if runtime == "" {
-			body(t)
-			continue
-		}
-		expectfail.Run(t, "plugin new connector reads --runtime remote and refuses a pack named fixtures: round 5 of group 3 fixes it", body)
 	}
 }
 
