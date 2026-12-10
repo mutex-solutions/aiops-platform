@@ -26,6 +26,7 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -343,7 +344,9 @@ func TestPrintsNoControlCharacterOfTheArtifact(t *testing.T) {
 		v:  operations.Verified{Digest: "sha256:ab", Signer: "unsigned", Steps: []operations.VerifyStep{{Name: "suites", Outcome: "fail", Reason: "plugin.yaml: " + esc}}},
 		vd: launch.Verdict{Clauses: []launch.Clause{{Check: 2, Clause: "unserved-definition", Outcome: launch.OutcomeDeny, Reason: "requires " + esc}}},
 		ch: operations.Change{Written: []string{"/site/bundles/acme/x" + esc}, Notes: []string{"kept " + esc},
-			DistLines: []string{"plugins:", "  - {module: example.com/x" + esc + ", version: v0.1.0" + esc + ", sum: h1:" + esc + "}"}}}
+			DistLines: []string{"plugins:", "  - {module: example.com/x" + esc + ", version: v0.1.0" + esc + ", sum: h1:" + esc + "}"}},
+		rep: operations.CheckReport{Steps: []operations.Step{{N: 1, Name: "manifest", Outcome: operations.StepFail,
+			Diagnostics: []launch.Diagnostic{{File: "plugin.yaml", Text: "id: acme/x" + esc}}}}}}
 	rec := world(t, s)
 	for _, argv := range [][]string{{"plugin", "inspect", "artifact"}, {"plugin", "verify", "artifact"},
 		{"plugin", "gate", "artifact", "--against", "rel/dist.yaml"}, {"plugin", "install", "artifact"}} {
@@ -352,6 +355,14 @@ func TestPrintsNoControlCharacterOfTheArtifact(t *testing.T) {
 			t.Errorf("%q printed a control character or a forged line: stdout %q, stderr %q", argv, out, errOut)
 		}
 	}
+	// plugin check prints the diagnostic of a step as the commands above print their text.
+	expectfail.Run(t, "plugin check prints a step diagnostic through shown(): the tenth repair round of group 3 fixes it", func(tb testing.TB) {
+		rec := world(t, s)
+		_, out, errOut := dispatch(t, rec, "plugin", "check", "dir")
+		if both := out + "\x00" + errOut; strings.ContainsAny(both, "\x1b\r\u009b") || strings.Contains(both, "\nsigner: release key") {
+			tb.Errorf("plugin check printed a control character or a forged line: stdout %q, stderr %q", out, errOut)
+		}
+	})
 }
 
 // verify prints each step on stdout and exits 0 when every step passed, and 1 naming
