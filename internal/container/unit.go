@@ -113,8 +113,11 @@ type inspected struct {
 	}
 	HostConfig struct {
 		// AutoRemove is the --rm of the docker run that made the container, which the unit
-		// file of a fragment writes and compose.yaml does not (ADR-047 decision 52, its
-		// note of 2026-12-10).
+		// file of a fragment writes and compose.yaml does not: a stopped container of the
+		// unit name that binds the instance and carries it is removed before the service
+		// manager starts the unit, and it does not tell a container of the unit file from
+		// an operator's, since docker create --rm writes it too (ADR-047 decision 52, its
+		// note of 2026-12-10, corrected 2026-12-11).
 		AutoRemove bool
 	}
 }

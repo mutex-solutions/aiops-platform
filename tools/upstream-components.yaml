@@ -756,7 +756,7 @@ entries:
       - {package: tini (docker-init), version: v0.19.0, licence: MIT}
       - {package: "GNU C Library, linked statically in runc and docker-init", version: as the two binaries link it, licence: LGPL-2.1-or-later}
       - {package: buildx (the client's build command), version: v0.39.1, licence: Apache-2.0}
-      - {package: "the 461 Go modules that the eight Go binaries link, by their build information (licence record 11.2)", version: as the binaries record them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016}
+      - {package: "the 461 Go modules that the seven Go binaries link, by their build information (licence record 11.2)", version: as the binaries record them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016}
     default: false
 
   # Compose (ADR-054 decisions 34, 48 and 51; ADR-063 decisions 35 and 50; G3-D23): the

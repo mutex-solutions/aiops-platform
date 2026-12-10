@@ -3011,23 +3011,24 @@ question they answer, and decision 53 writes what that fifth answer puts into de
       starts the unit through the service manager (ADR-061 decision 48). Not chosen: a
       refusal that names the container and the conflict, which leaves to the operator a
       step that this decision gives to `plugin start`.
-    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the sixth
-      repair round of group 3, S2b report §4 (av) 4). The fragment has a second form on
-      the systemd target, the unit file that install renders from it, and the field that
-      tells the container of that file from a foreign one is `HostConfig.AutoRemove`, the
-      `--rm` that its `docker run` writes and that neither `compose.yaml` nor a
-      `docker create` writes. A stopped container of the unit name that carries it is the
-      one that the unit of this fragment ran, and `Unit` removes it before the service
-      manager starts the unit, as it does with the container that the compose fragment
-      made. A stopped container that carries neither that field nor the project label of
-      Compose is no container of this fragment, and `Unit` refuses it with the difference
-      named, on the systemd target as on the compose target, instead of asking the
-      service manager, whose `docker run --name` fails on that name and leaves every
-      later start the same. The two forms of the fragment are both the fragment's: the
-      sentence above that refuses a container the fragment did not make stands. Not
-      chosen: the refusal of every container outside the project label of Compose, under
-      which a home whose engine stopped the container of its unit could never start it
-      again.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05, corrected
+      2026-12-11 (the sixth and seventh repair rounds of group 3, S2b report §4 (av) 4 and
+      (aw) 8). The fragment has a second form on the systemd target, the unit file that
+      install renders from it, and its `docker run` writes `--rm`, which the runtime
+      reports as `HostConfig.AutoRemove`. What that field admits is this: a stopped
+      container of the unit name that binds the instance of this home and carries it is
+      removed before the service manager starts the unit, as the container that the
+      compose fragment made is. It does not tell a container that the unit file made from
+      one that an operator made, since both runtimes admit `docker create --rm` and
+      `podman create --rm`, which write it. A stopped container that carries neither that
+      field nor the project label of Compose is no container of this fragment, and `Unit`
+      refuses it with the difference named, on the systemd target as on the compose
+      target, instead of asking the service manager, whose `docker run --name` fails on
+      that name and leaves every later start the same. The two forms of the fragment are
+      both the fragment's: the sentence above that refuses a container the fragment did
+      not make stands. Not chosen: the refusal of every container outside the project
+      label of Compose, under which a home whose engine stopped the container of its unit
+      could never start it again.
 
 53. **The endpoint table: the attempt value of a line, its writers, and when
     `sidecars-static` reads the file again.** This adds to decision 29. The owner's
