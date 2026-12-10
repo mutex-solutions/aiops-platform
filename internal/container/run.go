@@ -66,7 +66,7 @@ const (
 )
 
 // rootless reports whether the runtime of s runs as a user other than root; on Docker
-// by the component rootlesskit, on Podman as podman info reports it.
+// by the component rootlesskit, on Podman where podman info and the socket agree.
 func (r Runtime) rootless(ctx context.Context, s server) (bool, error) {
 	if !s.podman() {
 		return slices.ContainsFunc(s.Components, func(c struct{ Name string }) bool { return c.Name == "rootlesskit" }), nil
@@ -75,7 +75,24 @@ func (r Runtime) rootless(ctx context.Context, s server) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("%w: podman: %v", launch.ErrNoRuntime, err)
 	}
-	return strings.TrimSpace(string(out)) == "true", nil
+	sock, err := r.socketRootless(ctx)
+	return strings.TrimSpace(string(out)) == "true" && sock, err
+}
+
+// socketRootless reports whether the engine at the socket that docker and compose act on
+// runs rootless, by the security option name=rootless of its info. podman reads the store
+// of the user that runs it, which may be another engine than the socket's, so Podman is
+// rootless only where both say so (ADR-047 decision 68).
+func (r Runtime) socketRootless(ctx context.Context) (bool, error) {
+	out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"info", "--format", "{{json .SecurityOptions}}"}})
+	var opts []string
+	if err == nil {
+		err = json.Unmarshal(out, &opts)
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: docker info: %v", launch.ErrNoRuntime, err)
+	}
+	return slices.Contains(opts, "name=rootless"), nil
 }
 
 // held reports whether the runtime holds the image ref under that reference by digest,

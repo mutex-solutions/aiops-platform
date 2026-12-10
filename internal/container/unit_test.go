@@ -673,21 +673,19 @@ func TestUnitWithNoRuntime(t *testing.T) {
 func TestUnitReadsPodmanAtTheSocket(t *testing.T) {
 	w := newWorld(t)
 	w.podman, w.sockRootful = true, true
-	expectfail.Run(t, "Unit reads rootless Podman from podman info and not from the socket: round 4 of group 3 fixes it", func(tb testing.TB) {
-		if r, err := w.unit("state"); err != nil || r.Runtime.Rootless {
-			tb.Errorf("state on a rootful socket: %+v, %v; want the runtime rootful", r.Runtime, err)
-		}
-		w.calls = nil
-		if _, err := w.unit("start"); !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
-			slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) || w.box(caseUnit) != nil {
-			tb.Errorf("start on a rootful socket: %v, ran %q; want rootful Podman refused with nothing started", err, w.calls)
-		}
-		f := newRunner(t)
-		f.podman, f.sockRootful = true, true
-		if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); !errors.Is(err, launch.ErrNoRuntime) {
-			tb.Errorf("Boot on a rootful socket: %v; want ErrNoRuntime", err)
-		}
-	})
+	if r, err := w.unit("state"); err != nil || r.Runtime.Rootless {
+		t.Errorf("state on a rootful socket: %+v, %v; want the runtime rootful", r.Runtime, err)
+	}
+	w.calls = nil
+	if _, err := w.unit("start"); !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+		slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) || w.box(caseUnit) != nil {
+		t.Errorf("start on a rootful socket: %v, ran %q; want rootful Podman refused with nothing started", err, w.calls)
+	}
+	f := newRunner(t)
+	f.podman, f.sockRootful = true, true
+	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); !errors.Is(err, launch.ErrNoRuntime) {
+		t.Errorf("Boot on a rootful socket: %v; want ErrNoRuntime", err)
+	}
 }
 
 // An error of a read after the fragment ran stops the instance that this run started, as
@@ -695,13 +693,11 @@ func TestUnitReadsPodmanAtTheSocket(t *testing.T) {
 func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
 	w := newWorld(t)
 	w.breakAfterUp = true
-	expectfail.Run(t, "start leaves the instance that it started running on an error of a read: round 4 of group 3 fixes it", func(tb testing.TB) {
-		_, err := w.unit("start")
-		if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "the instance that this run started was stopped") ||
-			!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
-			tb.Errorf("start with a read that fails after the fragment: %v, ran %q; want the error and the instance stopped", err, w.calls)
-		}
-	})
+	_, err := w.unit("start")
+	if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "the instance that this run started was stopped") ||
+		!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
+		t.Errorf("start with a read that fails after the fragment: %v, ran %q; want the error and the instance stopped", err, w.calls)
+	}
 }
 
 // On the classic image store of Docker, container inspect reports the id of the image and

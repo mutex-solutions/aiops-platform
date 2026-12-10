@@ -156,7 +156,14 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 			return f, fmt.Errorf("%w: podman: %v", launch.ErrNoRuntime, err)
 		}
 		rootless, backend, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-		rep.Runtime.Rootless, rep.Runtime.Backend = rootless == "true", backend
+		sock, err := r.socketRootless(ctx)
+		if err != nil {
+			return f, err
+		}
+		rep.Runtime.Rootless, rep.Runtime.Backend = rootless == "true" && sock, backend
+		if !rep.Runtime.Rootless { // podman reads no fact of the engine at the socket then
+			return f, nil
+		}
 	} else {
 		rep.Runtime.Rootless = slices.ContainsFunc(srv.Components, func(c struct{ Name string }) bool { return c.Name == "rootlesskit" })
 	}
@@ -404,6 +411,9 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 	if err != nil {
 		return launch.UnitReport{}, err
 	}
+	if q.Action != "state" && f.podman && !f.report.Runtime.Rootless {
+		return f.report, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+	}
 	switch q.Action {
 	case "state":
 		return f.report, nil
@@ -611,11 +621,23 @@ func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 // started and leaves the kernel container unattached; only then is the kernel container
 // attached: on Docker by a detach from the no-network mode, once, and a connect
 // (decision 45), on Podman by a connect alone (decision 69), and the members are read
-// again. Rootful Podman runs no unit (decision 68).
-func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
-	if f.podman && !f.report.Runtime.Rootless {
-		return f.report, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
-	}
+// again. Any error once the fragment ran stops the instance that this run started.
+func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f facts) (_ launch.UnitReport, err error) {
+	started := false
+	defer func() {
+		var x *launch.UnitRefusal
+		if !started || err == nil {
+			return
+		}
+		dctx, cancel := detached(ctx)
+		defer cancel()
+		_, _ = r.run(dctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}})
+		if errors.As(err, &x) {
+			x.Stopped = true
+		} else {
+			err = fmt.Errorf("%w: the instance that this run started was stopped", err)
+		}
+	}()
 	if len(f.report.Kernels) > 1 {
 		return f.report, refusal(launch.PointKernels, filepath.Join(q.Home, "run"), f.report.Kernels...)
 	}
@@ -648,26 +670,18 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 			return f.report, err
 		}
 	}
-	started := instance == "started"
-	stopped := func(x *launch.UnitRefusal) (launch.UnitReport, error) {
-		if started {
-			_, _ = r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}})
-			x.Stopped = true
-		}
-		return f.report, x
-	}
-	f, err := r.read(ctx, q.Home, s)
-	if err != nil {
+	started = instance == "started"
+	if f, err = r.read(ctx, q.Home, s); err != nil {
 		return f.report, err
 	}
 	if f.report.Network == nil {
-		return stopped(refusal(launch.PointNotUnit, s.name, "no network"))
+		return f.report, refusal(launch.PointNotUnit, s.name, "no network")
 	}
 	if x := judgeNetwork(f, s.name); x != nil {
-		return stopped(x)
+		return f.report, x
 	}
 	if x := r.judgeContainer(f, s); x != nil {
-		return stopped(x)
+		return f.report, x
 	}
 	st := &launch.UnitStarted{Instance: instance, Kernel: "none"}
 	if len(f.kernels) == 1 {
@@ -695,7 +709,7 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 			}
 			if x := judgeNetwork(f, s.name); x != nil {
 				_, _ = r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, kname}})
-				return stopped(x)
+				return f.report, x
 			}
 		}
 	}

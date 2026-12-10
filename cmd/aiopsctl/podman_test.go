@@ -13,7 +13,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The case of plugin verify on Podman in the machine of make systemd-units. Its file sorts
@@ -102,15 +101,13 @@ func TestSystemdUnitsRootfulPodmanSocket(t *testing.T) {
 		_, _ = runtimeCmd(t, "docker", "network", "rm", w.unit)
 		_, _ = runtimeCmd(t, "docker", "image", "rm", "-f", w.imageRef())
 	})
-	expectfail.Run(t, "plugin start reads rootless Podman from podman info and runs the unit on a rootful socket: round 4 of group 3 fixes it", func(tb testing.TB) {
-		r := w.with(tb).try(w.env["PWD"], "plugin", "start", w.id)
-		if r.code != 1 || !strings.Contains(r.errOut, "rootful Podman runs no unit of remote code") {
-			tb.Errorf("plugin start on the rootful socket: exit %d, stderr %q; want rootful Podman refused by name", r.code, r.errOut)
-		}
-		if out, err := runtimeCmd(t, "docker", "ps", "-aq", "--filter", "name="+w.unit); err != nil || out != "" {
-			tb.Errorf("the rootful socket holds the containers %q of the unit name (%v); want none", out, err)
-		}
-	})
+	r := w.with(t).try(w.env["PWD"], "plugin", "start", w.id)
+	if r.code != 1 || !strings.Contains(r.errOut, "rootful Podman runs no unit of remote code") {
+		t.Errorf("plugin start on the rootful socket: exit %d, stderr %q; want rootful Podman refused by name", r.code, r.errOut)
+	}
+	if out, err := runtimeCmd(t, "docker", "ps", "-aq", "--filter", "name="+w.unit); err != nil || out != "" {
+		t.Errorf("the rootful socket holds the containers %q of the unit name (%v); want none", out, err)
+	}
 }
 
 // rowIs reports whether st holds the row id in state s.
