@@ -61,10 +61,14 @@
 # a Remove whose submission is rolled back keeps the files and the pin and stops nothing
 # (ADR-061 decisions 46 and 49); and it names O34 by what it checks, that the unit is
 # stopped and the files deleted.
+# Suite revision 19 has O31 and O35 require that the runtime stop the unit that ran and
+# start it after that stop, which a restart is: a provider that leaves the instance
+# running on its old key passed both (fifth review round of group 3; ADR-061 decisions
+# 45 and 73).
 key: operations
 version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 18
+suite: 19

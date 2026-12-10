@@ -910,8 +910,8 @@ func Run(t *testing.T, mount Mount) {
 			u := use(t, mount, Setup{Remote: lacks})
 			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
 			s, err := u.start(id)
-			if r := u.home().Remote.IDs[id]; err != nil || s.Outcome != "restarted" || len(s.Change.Written) == 0 || r.Pin == "" || r.Endpoint == "" {
-				t.Errorf("Start = %+v, %v, the home %+v; want restarted, with a pin and an endpoint written", s, err, r)
+			if r := u.home().Remote.IDs[id]; err != nil || s.Outcome != "restarted" || len(s.Change.Written) == 0 || r.Pin == "" || r.Endpoint == "" || !restarted(u.s.Units(), id) {
+				t.Errorf("Start = %+v, %v, the home %+v, the runtime %q; want restarted, a stop and then a start, with a pin and an endpoint written", s, err, r, u.s.Units())
 			}
 			u = use(t, mount, Setup{Remote: lacks, Held: "aiopsctl plugin enable", LockWait: 50 * time.Millisecond})
 			u.s.Runtime(Runtime{Kernel: "kernel"})
@@ -1033,8 +1033,8 @@ func Run(t *testing.T, mount Mount) {
 				after.Kernel != r.Fingerprint || len(r.Change.Written) == 0 || !slices.Equal(got, want) || !reflect.DeepEqual(after.IDs, before.IDs) {
 				t.Errorf("RenewKernel = %+v, %v, the home %+v, was %+v; want a new fingerprint, %q, and every pin as it was", r, err, after, before, want)
 			}
-			if slices.Contains(u.s.Units(), "start "+other) {
-				t.Errorf("RenewKernel started %s, which did not run: %q", other, u.s.Units())
+			if slices.Contains(u.s.Units(), "start "+other) || !restarted(u.s.Units(), id) {
+				t.Errorf("RenewKernel started %s, which did not run, or did not stop and then start %s: %q", other, id, u.s.Units())
 			}
 			u = use(t, mount, Setup{Remote: two})
 			u.s.Runtime(Runtime{Running: []string{id}, RestartFails: true})
@@ -1310,6 +1310,14 @@ func use(t *testing.T, mount Mount, s Setup) *user {
 }
 
 const password = "the suite's password"
+
+// restarted reports whether the actions of the runtime stop the unit of id and start it
+// after that stop, which a restart is: an instance that was never stopped keeps the key
+// that it was started with (ADR-061 decisions 45 and 73).
+func restarted(units []string, id string) bool {
+	i := slices.Index(units, "stop "+id)
+	return i >= 0 && slices.Contains(units[i+1:], "start "+id)
+}
 
 func env(m map[string]string) func(string) (string, bool) {
 	return func(name string) (string, bool) { v, ok := m[name]; return v, ok }
