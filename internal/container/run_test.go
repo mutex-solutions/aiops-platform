@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -648,5 +649,23 @@ func TestBootPassesTheVariablesOfTheForm(t *testing.T) {
 	}
 	if strings.Contains(f.calls[i], "AIOPS_REMOTE_RUNTIME") {
 		t.Errorf("the kernel container runs with a variable outside the form: %s", f.calls[i])
+	}
+}
+
+// A reference that carries a tag on its last name segment before the digest, which the
+// grammar of a registry and Docker admit, is a reference of a registry by digest: the
+// preflight reads it, and plugin verify of a home whose image.yaml names it runs its
+// suites. A tag in place of the digest and a path stay refused (ADR-061 decision 81;
+// ADR-047 decision 73, its note of 2026-12-11).
+func TestRunnerReadsAReferenceThatCarriesATag(t *testing.T) {
+	_, d, _ := strings.Cut(runnerRef, "@")
+	for _, ref := range []string{"registry.test/site/aiops:1@" + d, "registry.test/site/aiops:2026.12.0@" + d, "registry.test:5000/site/aiops:1@" + d,
+		"[::1]:5000/site/aiops:1@" + d, "Registry.Test/site/aiops:1@" + d} {
+		f := newRunner(t)
+		expectfail.Run(t, "a reference that carries a tag before the digest is read as one of a registry by digest: the eighth repair round of group 3 fixes it", func(tb testing.TB) {
+			if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
+				tb.Errorf("Preflight(%s) = %v; want nil", ref, err)
+			}
+		})
 	}
 }
