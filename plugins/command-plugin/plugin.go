@@ -208,7 +208,7 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 			if d.Warning {
 				line = "warning: " + line
 			}
-			fmt.Fprintln(inv.Err, "  "+line)
+			fmt.Fprintln(inv.Err, "  "+shown(line))
 		}
 		if s.Outcome == operations.StepFail && failed == "" {
 			failed = fmt.Sprintf("step %d %s failed", s.N, s.Name)
