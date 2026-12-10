@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -890,12 +889,10 @@ func TestUnitStopOfAnotherHomesUnit(t *testing.T) {
 	}
 	w.systemd, w.elsewhere = true, true
 	w.calls = nil
-	expectfail.Run(t, "stop beside the unit of another home removes this home's instance and network: the eleventh repair round of group 3 fixes it", func(tb testing.TB) {
-		r, err := w.unit("stop")
-		rm, disc := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.Index(w.calls, "docker network disconnect "+caseUnit+" aiops-kernel")
-		nrm := slices.Index(w.calls, "docker network rm "+caseUnit)
-		if err != nil || w.ran("systemctl stop") || rm < 0 || disc < rm || nrm < disc || r.Container != nil || r.Network != nil {
-			tb.Errorf("stop on the systemd target beside a unit of another home: %+v, %v, ran %q; want this home's instance, attachment and network removed and no unit stopped", r, err, w.calls)
-		}
-	})
+	r, err := w.unit("stop")
+	rm, disc := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.Index(w.calls, "docker network disconnect "+caseUnit+" aiops-kernel")
+	nrm := slices.Index(w.calls, "docker network rm "+caseUnit)
+	if err != nil || w.ran("systemctl stop") || rm < 0 || disc < rm || nrm < disc || r.Container != nil || r.Network != nil {
+		t.Errorf("stop on the systemd target beside a unit of another home: %+v, %v, ran %q; want this home's instance, attachment and network removed and no unit stopped", r, err, w.calls)
+	}
 }

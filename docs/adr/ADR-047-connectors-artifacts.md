@@ -1967,6 +1967,18 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     - The kernel container keeps no attachment to the network of a plugin that is
       disabled or removed. A kernel container that the operator replaces starts with no
       attachment at all and gains each by `plugin start` (decision 33).
+    - Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (the eleventh
+      repair round of group 3, S2b report §4 (az) 1). On the systemd target the service
+      manager stops the unit, but only where the file that it loads is the one that install
+      rendered: a unit that it loads from another file is the unit of another site of the
+      same id, and that one command is skipped. The three steps above go on either way,
+      the container of the unit name that binds the instance of this home, the detach of
+      the kernel container and the network, since no container outlives the files that
+      describe it; the state is ordinary, since decision 31 re-renders the unit file with
+      the new digest and leaves the old container running until the operator copies the
+      file again. Not chosen: the stop held back whole where the loaded file differs,
+      which leaves this home's instance and network behind while the command says the
+      unit is stopped and its caller deletes the unit files.
     - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D13 of
       the plan of group 3 of ADR-063 decision 30). The line by which `disable` and
       `remove` say so on the systemd target, where the container that they stopped was

@@ -507,14 +507,14 @@ func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts
 		}
 	}
 	if f.report.Target == "systemd" {
-		// A unit that the service manager loads from another file is the unit of another
-		// site of the same id, which no stop of this home stops or touches: it is left, and
-		// no error is the answer (ADR-047 decision 46).
-		if err := r.loaded(ctx, s, f.podman, "stopped"); err != nil {
-			return f.report, nil
-		}
-		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
-			return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
+		// The service manager stops the unit of this home; where the file that it loads is
+		// another file, the unit of another site of the same id, that one command is skipped
+		// and the stop goes on with the instance and the network, since no container outlives
+		// the files that describe it (ADR-047 decision 37, its decision 46).
+		if err := r.loaded(ctx, s, f.podman, "stopped"); err == nil {
+			if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
+				return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
+			}
 		}
 	}
 	if f.c != nil {
