@@ -4,7 +4,9 @@ package authoring
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // repoFile is the absolute path of p, a slash path below the root of the repository.
@@ -310,6 +313,48 @@ func TestSuiteReportsAFaultOfTheProcess(t *testing.T) {
 			t.Errorf("step 4 of acme/%s: %+v, %v; want one failure that holds %q and the output %q", c.fixture, r, err, c.want, c.output)
 		}
 	}
+}
+
+// Step 5, the suites, names why the proxy fiber failed where its cases failed: for a kept
+// plugin.yaml that is not the one that the instance serves, the denial with check 3 and
+// both digests, the kept one and the one that the instance sent, as plugin verify of a
+// suited definition runs it (ADR-020 decision 34; ADR-061 decision 54).
+func TestSuitesNameTheFailureOfTheProxy(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the case starts the process of the example")
+	}
+	signed, err := os.ReadFile(repoFile(t, "dist/distribution.yaml"))
+	raw, rerr := os.ReadFile(repoFile(t, "test/dist/distribution.yaml"))
+	echoer := repoFile(t, "examples/echoer-remote")
+	served, serr := os.ReadFile(filepath.Join(echoer, "plugin.yaml"))
+	if err = errors.Join(err, rerr, serr); err != nil {
+		t.Fatal(err)
+	}
+	run := shortDir(t)
+	bin := filepath.Join(run, "runtime-remote.test")
+	if err := (Tools{Signed: signed}).remoteBinary(t.Context(), echoer, raw, bin); err != nil {
+		t.Fatal(err)
+	}
+	kept := append(slices.Clone(served), "# another plugin.yaml\n"...)
+	args := []string{"./echoer-remote"}
+	if err := errors.Join(os.WriteFile(filepath.Join(run, runManifest), kept, 0o600), os.WriteFile(filepath.Join(run, runSigned), raw, 0o600),
+		os.Mkdir(filepath.Join(run, "socket"), 0o700), entry(t.Context(), echoer, run, args)); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := start(t.Context(), run, echoer, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	sent, keptDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(served)), fmt.Sprintf("sha256:%x", sha256.Sum256(kept))
+	expectfail.Run(t, "the suites name no reason of the failure of the proxy and no digest: round 4 of group 3 fixes it", func(tb testing.TB) {
+		r, err := runBinary(t.Context(), run, bin, "^TestSuites$/^(echoers)$")
+		if err != nil || len(r.Definitions) != 1 || r.Definitions[0].Name != "echoers" || !slices.ContainsFunc(r.Definitions[0].Failed, func(f string) bool {
+			return strings.Contains(f, "gate check 3: ") && strings.Contains(f, keptDigest) && strings.Contains(f, sent)
+		}) {
+			tb.Errorf("the suites with another kept plugin.yaml: %+v, %v; want the denial with check 3 naming %s and %s", r, err, keptDigest, sent)
+		}
+	})
 }
 
 // The fixture acme/prober embeds a copy of its plugin.yaml in its main, so that the

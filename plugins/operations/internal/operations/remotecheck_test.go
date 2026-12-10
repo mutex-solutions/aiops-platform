@@ -11,6 +11,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -169,4 +170,44 @@ func TestCheckOfRemoteCode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// reasonBox answers step 5 with a failed obligation and a failure that is a reason of the
+// run, as the binary that drives a remote process reports the failure of the proxy.
+type reasonBox struct{ checkRemoteBox }
+
+// proxyFailed is the reason of the run that reasonBox reports.
+const proxyFailed = "the proxy of acme/echo-remote is FAILED: gate check 3: Identify.manifest_digest is not sha256:aa"
+
+func (b reasonBox) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
+	if len(q.Definitions) == 0 {
+		return b.checkRemoteBox.Suite(ctx, q)
+	}
+	var rep launch.SuiteReport
+	for name := range q.Definitions {
+		rep.Definitions = append(rep.Definitions, launch.SuiteResult{Name: name, Revision: 5, Halves: []string{"obligations"}, Failed: []string{name + "/register", proxyFailed}})
+	}
+	return rep, nil
+}
+
+// Step 5 words a failed obligation by its id and prints a reason of the run as it is, so
+// that the denial of the proxy reads as itself and not as an obligation (ADR-020 decision
+// 34; ADR-061 decision 54).
+func TestConformanceWordsAReasonOfTheRun(t *testing.T) {
+	dir := pluginDir(t, remotePlugin)
+	against := pluginDir(t, map[string]string{"dist.yaml": "the release"})
+	b := reasonBox{checkRemoteBox{remoteBox: newRemoteBox()}}
+	r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
+	if err != nil || len(r.Steps) != 8 {
+		t.Fatalf("Check = %+v, %v", r.Steps, err)
+	}
+	expectfail.Run(t, "step 5 words a reason of the run as a failed obligation: round 4 of group 3 fixes it", func(tb testing.TB) {
+		var texts []string
+		for _, d := range r.Steps[4].Diagnostics {
+			texts = append(texts, d.Text)
+		}
+		if r.Steps[4].Outcome != def.StepFail || !slices.Contains(texts, proxyFailed) || !slices.ContainsFunc(texts, func(s string) bool { return strings.HasSuffix(s, "/register: the obligation failed") }) {
+			tb.Errorf("step 5 says %q (%s); want the obligation by its id and the reason as it is", texts, r.Steps[4].Outcome)
+		}
+	})
 }
