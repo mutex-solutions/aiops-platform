@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -376,12 +375,10 @@ func TestSystemdUnitsReplaceAStoppedContainerOfTheFragment(t *testing.T) {
 		"/etc/systemd/system/"+w.unit+".service")
 	must(t, "sudo", "-n", "systemctl", "daemon-reload")
 	_, _ = runtimeCmd(t, "sudo", "-n", "systemctl", "enable", "--now", w.unit+".service")
-	expectfail.Run(t, "plugin start on the systemd target waits out its bound beside a stopped container of the fragment: round 5 of group 3 fixes it", func(tb testing.TB) {
-		r := w.with(tb).try(w.env["PWD"], "plugin", "start", w.id)
-		if state := unitState(t, w.unit); r.code != 0 || !w.running() || !strings.Contains(state, "ActiveState=active") {
-			tb.Errorf("plugin start on the systemd target beside a stopped container of the fragment: exit %d, stderr %q, the unit %s; want it started by the service manager", r.code, r.errOut, state)
-		}
-	})
+	r := w.try(w.env["PWD"], "plugin", "start", w.id)
+	if state := unitState(t, w.unit); r.code != 0 || !w.running() || !strings.Contains(state, "ActiveState=active") {
+		t.Errorf("plugin start on the systemd target beside a stopped container of the fragment: exit %d, stderr %q, the unit %s; want it started by the service manager", r.code, r.errOut, state)
+	}
 }
 
 // TestSystemdUnits runs the cases of the systemd target in the machine, as the site

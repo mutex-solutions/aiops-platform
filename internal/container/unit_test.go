@@ -729,7 +729,7 @@ func TestUnitOnTheClassicImageStore(t *testing.T) {
 	}
 	w = newWorld(t)
 	w.classic = true
-	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", project: caseUnit, running: true, pid: 42,
+	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", running: true, pid: 42,
 		mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 	w.nets[caseUnit] = w.unitNet()
 	w.systemd = true
@@ -773,13 +773,11 @@ func TestUnitStartOnTheSystemdTargetReplacesAStoppedContainerOfTheFragment(t *te
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	w.ctx = ctx
-	expectfail.Run(t, "start on the systemd target waits out its bound beside a stopped container of the fragment: round 5 of group 3 fixes it", func(tb testing.TB) {
-		r, err := w.unit("start")
-		rm, start := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "systemctl start ") })
-		if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running || b.project != "" {
-			tb.Errorf("start on the systemd target beside a stopped container of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
-		}
-	})
+	r, err := w.unit("start")
+	rm, start := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "systemctl start ") })
+	if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running || b.project != "" {
+		t.Errorf("start on the systemd target beside a stopped container of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
+	}
 }
 
 // A state read that fails still reports the target, from the unit file that install
