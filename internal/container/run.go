@@ -96,8 +96,8 @@ func (r Runtime) socketRootless(ctx context.Context) (bool, error) {
 }
 
 // held reports whether the runtime holds the image ref under that reference by digest,
-// in whichever form its RepoDigests name it, with the platform that it reports of the
-// image, <os>/<arch>.
+// read as the repository and the digest of it and not its tag, in whichever form its
+// RepoDigests name it, with the platform that it reports of the image, <os>/<arch>.
 func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, string, error) {
 	prog := "docker"
 	if podman {
@@ -116,7 +116,22 @@ func (r Runtime) held(ctx context.Context, podman bool, ref string) (bool, strin
 	if err := json.Unmarshal([]byte(digests), &refs); err != nil {
 		return false, "", fmt.Errorf("%s image inspect %s: %w", prog, ref, err)
 	}
-	return slices.ContainsFunc(refs, func(x string) bool { return fullName(x) == fullName(ref) }), platform, nil
+	return slices.ContainsFunc(refs, func(x string) bool { return fullName(untagged(x)) == fullName(untagged(ref)) }), platform, nil
+}
+
+// untagged is the reference ref with one optional tag dropped from its last name
+// segment: the runtimes report an image in RepoDigests by its digest alone, with no tag
+// (ADR-061 row RD-IMAGE), so that a reference and a reported digest are the same
+// repository and digest (ADR-047 decision 73, its note of 2026-12-10).
+func untagged(ref string) string {
+	name, digest, ok := strings.Cut(ref, "@")
+	if !ok {
+		return ref
+	}
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	return name + "@" + digest
 }
 
 // fullName is the reference ref in the full form: a name whose first part has no dot or

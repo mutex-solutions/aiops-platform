@@ -238,7 +238,7 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 			uc.Digests, _ = r.repoDigests(ctx, "docker", c.Image)
 		}
 		for i, x := range uc.Digests {
-			if fullName(x) == fullName(s.image) {
+			if fullName(untagged(x)) == fullName(untagged(s.image)) {
 				uc.Digests[i] = s.image
 			}
 		}
