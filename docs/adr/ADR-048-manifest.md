@@ -111,6 +111,12 @@ as a closed reference (`boot/parse.go`).
    `08:1258`), so a comment or a hand-written field never fails it. The manifest digest of
    `plugins.lock`, of the handshake and of the index (`07:1121`, `:1905`) names this one
    file; where the file sits in an artifact is ADR-047's (ADR-060 decision 33).
+   - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the sixth
+     repair round of group 3, S2b report §4 (av) 2). The `version` field of decision 4
+     stays a Semantic Versioning 2.0.0 version, build metadata and a prerelease included.
+     What `plugin pack` and `plugin push` refuse is a version that no registry holds as
+     the tag that ADR-047 decision 1 writes into `index.json` of the layout: the note of
+     2026-12-10 there gives the rule and the alternative not chosen.
 2. **`manifestVersion` is the string `"1.0"`** (`07:84`, `:120`), written
    `"<major>.<minor>"` and quoted, so YAML never reads it as a number.
    - The schema is frozen-additive from the release that first ships it (`07:120`;

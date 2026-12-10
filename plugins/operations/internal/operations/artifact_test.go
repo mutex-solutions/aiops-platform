@@ -28,7 +28,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -1002,15 +1001,13 @@ func TestPackRefusesAVersionNoRegistryTagHolds(t *testing.T) {
 		}
 		l := Library{Box: &packBox{sum: launch.ManifestSummary{ID: "acme/connector-x", Version: version, Definitions: map[string][]string{"echoers": {"0.2"}}}}}
 		out := filepath.Join(t.TempDir(), "artifact")
-		expectfail.Run(t, "a version that a registry holds as no tag is refused at pack: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
-			_, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out})
-			if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), version) || !strings.Contains(err.Error(), "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") {
-				tb.Errorf("pack of the version %q: %v; want ErrRefused naming the version and the form of a tag", version, err)
-			}
-			if _, err := os.Stat(out); err == nil {
-				tb.Errorf("a refused pack wrote the layout %s", out)
-			}
-		})
+		_, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out})
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), version) || !strings.Contains(err.Error(), "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") {
+			t.Errorf("pack of the version %q: %v; want ErrRefused naming the version and the form of a tag", version, err)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("a refused pack wrote the layout %s", out)
+		}
 	}
 }
 
@@ -1032,13 +1029,11 @@ func TestPushRefusesAVersionNoRegistryTagHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := ocitest.New(t, ocitest.Options{})
-	expectfail.Run(t, "a version that a registry holds as no tag is refused at push: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
-		_, err := l.Push(t.Context(), def.PushRequest{Caller: caller(), Out: out, Registry: reg.Host + "/connector-x"})
-		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "0.1.0+build.1") || !strings.Contains(err.Error(), "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") {
-			tb.Errorf("push of a layout tagged 0.1.0+build.1: %v; want ErrRefused naming the version and the form of a tag", err)
-		}
-		if req := reg.Requests(); len(req) != 0 {
-			tb.Errorf("a refused push made %d requests of the registry: %q", len(req), req)
-		}
-	})
+	_, err = l.Push(t.Context(), def.PushRequest{Caller: caller(), Out: out, Registry: reg.Host + "/connector-x"})
+	if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "0.1.0+build.1") || !strings.Contains(err.Error(), "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") {
+		t.Errorf("push of a layout tagged 0.1.0+build.1: %v; want ErrRefused naming the version and the form of a tag", err)
+	}
+	if req := reg.Requests(); len(req) != 0 {
+		t.Errorf("a refused push made %d requests of the registry: %q", len(req), req)
+	}
 }

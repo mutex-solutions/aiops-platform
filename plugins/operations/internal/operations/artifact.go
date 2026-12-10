@@ -89,6 +89,9 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (def.Written, erro
 			return def.Written{}, refused("plugin.yaml: %s", d.Text)
 		}
 	}
+	if err := tagOfVersion(sum.Version); err != nil {
+		return def.Written{}, err
+	}
 	if err := buildFile(r.Dir); err != nil && slices.Contains(sum.Runtimes, "remote") {
 		return def.Written{}, err
 	}
@@ -529,6 +532,19 @@ func readable(pm pluginYAML, paths []string) error {
 	return nil
 }
 
+// tagOfVersion refuses a version that a registry holds as no tag: the artifact is tagged
+// with its version in index.json and plugin push copies that tag to the repository, while
+// a registry takes a tag of the form [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}, which a version
+// that is Semantic Versioning 2.0.0 need not be, with its build metadata or past 128
+// bytes (ADR-047 decision 1, its note of 2026-12-10; ADR-048 decision 1, its note of
+// 2026-12-10).
+func tagOfVersion(version string) error {
+	if !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`).MatchString(version) {
+		return refused("the version %q is no tag of a registry, which takes [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}, and the artifact is tagged with its version (ADR-047 decision 1, its note of 2026-12-10)", version)
+	}
+	return nil
+}
+
 // bundles returns the bundle of each referrer of d in src whose predicate type is
 // predicateType, in the bundle form of cosign (ADR-020 decision 2).
 func bundles(ctx context.Context, src source, d ocispec.Descriptor, predicateType string) ([][]byte, error) {
@@ -666,6 +682,9 @@ func (l Library) Push(ctx context.Context, r def.PushRequest) (def.Pushed, error
 	}
 	if repo.Reference.Reference != "" {
 		return def.Pushed{}, usage("plugin push takes a repository, %s, with no tag or digest", r.Registry)
+	}
+	if err := tagOfVersion(d.Annotations[ocispec.AnnotationRefName]); err != nil {
+		return def.Pushed{}, err
 	}
 	m, err := manifest(ctx, src, d)
 	if err != nil {

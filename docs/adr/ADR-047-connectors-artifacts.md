@@ -247,6 +247,18 @@ gaps:
    image so. The rule above stands: exactly one manifest of the `artifactType`
    `application/vnd.aiops.plugin.v1`.
 
+   Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the sixth
+   repair round of group 3, S2b report §4 (av) 2). The tag of the artifact in the registry
+   is the version that the descriptor above carries, so a version that a registry holds as
+   no tag is refused by `plugin pack`, before it writes the layout, and by `plugin push`,
+   before it writes the repository, `ErrRefused` naming the version and the form a
+   registry takes, `[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}`. A version that is Semantic
+   Versioning 2.0.0 may carry build metadata, as `0.1.0+build.1`, and may run past 128
+   bytes, and a registry holds neither; the version stays Semantic Versioning 2.0.0
+   (ADR-048 decision 1, its note of 2026-12-10). Not chosen: a documented encoding of the
+   tag that the version does not fix, with the version kept in `plugin.yaml`, which would
+   change decisions 1 and 25.
+
 2. **What each command fetches and verifies.** Every blob is checked against the digest of
    its descriptor before it is used. A command that verifies the signature over the image
    manifest, as ADR-020 fixes, fetches the image manifest and the signature first and uses
