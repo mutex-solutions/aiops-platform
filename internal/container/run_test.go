@@ -197,7 +197,7 @@ func request() Runner {
 }
 
 // The runner container: from the reference with --pull=never, as the user of this
-// process by number, with --userns=keep-id on rootless Podman, no capability, no gain of
+// process by number, with --userns=keep-id and --http-proxy=false on rootless Podman, no capability, no gain of
 // privilege, a read-only root, the network of the unit alone, the run directory at
 // /run/aiops as its one writable bind, the directory of the binary read-only at
 // /aiops-suite, the binary as its first process and AIOPS_REMOTE_RUN alone in its
@@ -213,7 +213,7 @@ func TestRunnerContainer(t *testing.T) {
 		}
 		prog, keep := "docker", ""
 		if podman {
-			prog, keep = "podman", " --userns=keep-id"
+			prog, keep = "podman", " --userns=keep-id --http-proxy=false"
 		}
 		i := slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, prog+" run ") })
 		if i < 0 {
@@ -306,13 +306,11 @@ func TestPodmanCopiesNoProxyVariable(t *testing.T) {
 	if _, err := (Runtime{Exec: b.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "podman run copies the proxy variables of aiopsctl into the runner and the kernel container: round 5 of group 3 fixes it", func(tb testing.TB) {
-		for _, calls := range [][]string{f.calls, b.calls} {
-			if i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "podman run ") }); i < 0 || !strings.Contains(calls[i], " --http-proxy=false ") {
-				tb.Errorf("podman run without --http-proxy=false: %q", calls)
-			}
+	for _, calls := range [][]string{f.calls, b.calls} {
+		if i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "podman run ") }); i < 0 || !strings.Contains(calls[i], " --http-proxy=false ") {
+			t.Errorf("podman run without --http-proxy=false: %q", calls)
 		}
-	})
+	}
 }
 
 // A run that did not happen is launch.ErrNoRun with the reason of ADR-061 decision 85: an
@@ -411,7 +409,7 @@ func TestBoot(t *testing.T) {
 		}
 		prog, net, more := "docker", "none", ""
 		if podman {
-			prog, net, more = "podman", name, " --userns=keep-id --security-opt label=disable"
+			prog, net, more = "podman", name, " --userns=keep-id --http-proxy=false --security-opt label=disable"
 		}
 		patch := patchDir(t, f.calls)
 		want := []string{"docker pull " + runnerRef}

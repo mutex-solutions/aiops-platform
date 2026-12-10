@@ -233,7 +233,9 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		network = name
 		// The kernel container is first-party and reads the home of the site user, whose
 		// files carry no label of a container: the operator's setup of ADR-047 decision 69.
-		more = []string{"--userns=keep-id", "--security-opt", "label=disable"}
+		// podman run copies the proxy variables of its environment unless told not to, and
+		// the form needs no other variable (decision 15).
+		more = []string{"--userns=keep-id", "--http-proxy=false", "--security-opt", "label=disable"}
 		if _, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "create", "--internal", name}}); err != nil {
 			return undo(fmt.Errorf("podman network create --internal %s: %w", name, err))
 		}
@@ -371,7 +373,8 @@ func fits(bin []byte, platform string) error {
 // directory of the binary, of mode 0700, labelled where the host has SELinux before
 // anything is written into them; then runs the container: from the reference with
 // --pull=never, as the user of this process by number, with --userns=keep-id on
-// Podman, no capability, no gain of privilege, a read-only root, the network of the unit
+// Podman and --http-proxy=false, as podman run copies the proxy variables of its
+// environment otherwise, no capability, no gain of privilege, a read-only root, the network of the unit
 // as its one network, the run directory at /run/aiops as its one writable bind, the
 // directory of the binary read-only at /aiops-suite, the binary as its first process,
 // and AIOPS_REMOTE_RUN alone in its environment. An exit of 125 or above, or no report,
@@ -401,7 +404,7 @@ func (r Runtime) Run(ctx context.Context, q Runner) (launch.SuiteReport, error) 
 	prog := "docker"
 	var keep []string
 	if s.podman() {
-		prog, keep = "podman", []string{"--userns=keep-id"}
+		prog, keep = "podman", []string{"--userns=keep-id", "--http-proxy=false"}
 	}
 	defer func() {
 		cctx, cancel := detached(ctx)
