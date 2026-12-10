@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -271,6 +272,47 @@ func TestRunnerRefusals(t *testing.T) {
 			t.Errorf("%s: a container started: %q", c.name, f.calls)
 		}
 	}
+}
+
+// A registry named by an IPv6 literal with its port, as dist use writes it into
+// image.yaml and the runtime reads it, and a registry host in capitals, which the
+// grammar of a reference admits, give a reference of a registry by digest (ADR-061
+// decision 81).
+func TestRunnerReadsAReferenceOfAnIPv6Registry(t *testing.T) {
+	_, d, _ := strings.Cut(runnerRef, "@")
+	for _, ref := range []string{"[::1]:5000/site/aiops@" + d, "[2001:db8::1]:5000/site/aiops@" + d, "Registry.Test/site/aiops@" + d} {
+		f := newRunner(t)
+		expectfail.Run(t, "the preflight refuses a reference of a registry named by an IPv6 literal: round 5 of group 3 fixes it", func(tb testing.TB) {
+			if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
+				tb.Errorf("Preflight(%s) = %v; want nil", ref, err)
+			}
+		})
+	}
+}
+
+// On Podman the runner container and the kernel container of Boot get no variable of
+// the proxy of the environment of aiopsctl, which podman run copies into a container
+// unless --http-proxy=false says otherwise: the environment of the runner holds
+// AIOPS_REMOTE_RUN alone, and the form of the kernel container needs no other variable
+// (ADR-061 decision 76; ADR-047 decision 15).
+func TestPodmanCopiesNoProxyVariable(t *testing.T) {
+	f := newRunner(t)
+	f.podman = true
+	if _, err := f.run(t.Context(), request()); err != nil {
+		t.Fatal(err)
+	}
+	b := newRunner(t)
+	b.podman, b.held = true, false
+	if _, err := (Runtime{Exec: b.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); err != nil {
+		t.Fatal(err)
+	}
+	expectfail.Run(t, "podman run copies the proxy variables of aiopsctl into the runner and the kernel container: round 5 of group 3 fixes it", func(tb testing.TB) {
+		for _, calls := range [][]string{f.calls, b.calls} {
+			if i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "podman run ") }); i < 0 || !strings.Contains(calls[i], " --http-proxy=false ") {
+				tb.Errorf("podman run without --http-proxy=false: %q", calls)
+			}
+		}
+	})
 }
 
 // A run that did not happen is launch.ErrNoRun with the reason of ADR-061 decision 85: an

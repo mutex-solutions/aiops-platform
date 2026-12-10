@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -356,10 +357,41 @@ var systemdCases = []struct {
 	}},
 }
 
+// TestSystemdUnitsReplaceAStoppedContainerOfTheFragment runs plugin start of the example
+// on the compose target, stops its container, as a reboot leaves it, and has root copy
+// and enable the unit, whose start fails on the name of that container: plugin start
+// then removes the container, which the fragment of this home made, and starts the unit
+// through the service manager, which runs the instance (ADR-047 decisions 33 and 52;
+// ADR-061 decision 48). It runs before TestSystemdUnits, while the service manager
+// holds no unit of the example.
+func TestSystemdUnitsReplaceAStoppedContainerOfTheFragment(t *testing.T) {
+	systemdUnits(t)
+	w := newUnitWorld(t, false)
+	t.Cleanup(func() { _, _ = runtimeCmd(t, "systemctl", "stop", w.unit+".service") })
+	if out := w.start(); !strings.Contains(out, "started "+w.id) {
+		t.Fatalf("plugin start on the compose target: %q", out)
+	}
+	docker(t, "stop", w.unit)
+	must(t, "sudo", "-n", "install", "-o", "root", "-g", "root", "-m", "0644", filepath.Join(w.home, "remote", "units", w.id, w.unit+".service"),
+		"/etc/systemd/system/"+w.unit+".service")
+	must(t, "sudo", "-n", "systemctl", "daemon-reload")
+	_, _ = runtimeCmd(t, "sudo", "-n", "systemctl", "enable", "--now", w.unit+".service")
+	expectfail.Run(t, "plugin start on the systemd target waits out its bound beside a stopped container of the fragment: round 5 of group 3 fixes it", func(tb testing.TB) {
+		r := w.with(tb).try(w.env["PWD"], "plugin", "start", w.id)
+		if state := unitState(t, w.unit); r.code != 0 || !w.running() || !strings.Contains(state, "ActiveState=active") {
+			tb.Errorf("plugin start on the systemd target beside a stopped container of the fragment: exit %d, stderr %q, the unit %s; want it started by the service manager", r.code, r.errOut, state)
+		}
+	})
+}
+
 // TestSystemdUnits runs the cases of the systemd target in the machine, as the site
 // user: the unit for Docker on the pinned Docker as a service of the machine, then the
 // unit for Podman on the rootless Podman of the site user, whose socket the cases start
 // (ADR-063 decision 50; ADR-061 decision 48; ADR-047 decisions 70 and 71).
+//
+// It runs after TestSystemdUnitsReplaceAStoppedContainerOfTheFragment, the case before
+// it in this file, which leaves root's copy of the unit of the example enabled and
+// stopped; enableUnit installs its own copy over it.
 func TestSystemdUnits(t *testing.T) {
 	systemdUnits(t)
 	for _, rt := range []string{"docker", "podman"} {

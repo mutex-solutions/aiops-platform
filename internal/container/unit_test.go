@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -86,6 +88,10 @@ type world struct {
 	classic bool
 	// breakAfterUp: every read of a network fails once the fragment has run
 	breakAfterUp, broken bool
+	// badFragment: docker compose config refuses the fragment, as it refuses a key that
+	// its schema lacks
+	badFragment bool
+	ctx         context.Context // the context of Unit, the case's where nil
 }
 
 func newWorld(t *testing.T) *world {
@@ -165,6 +171,10 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		return []byte(dockerServer), nil
 	case c.Name == "docker" && a[0] == "compose" && !w.compose:
 		return nil, errors.New(`exit status 1: docker: 'compose' is not a docker command.`)
+	case line == "docker compose version":
+		return []byte("Docker Compose version v5.8.1\n"), nil
+	case c.Name == "docker" && a[0] == "compose" && a[3] == "config" && w.badFragment:
+		return nil, errors.New("exit status 15: validating compose.yaml: services.instance.usr false schema")
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "config":
 		extra := ""
 		if w.extra {
@@ -209,6 +219,9 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		}
 		return []byte("not-found\n"), nil
 	case c.Name == "systemctl" && a[0] == "start":
+		if w.box(caseUnit) != nil { // docker run --rm --name of the unit fails on the name once systemctl has returned
+			return nil, nil
+		}
 		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", running: true, pid: 42,
 			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 		w.nets[caseUnit] = w.unitNet()
@@ -319,7 +332,11 @@ func (w *world) unit(action string) (launch.UnitReport, error) {
 		Addrs: func() ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("198.18.0.1")}, nil
 		}}
-	return r.Unit(w.t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: action})
+	ctx := w.ctx
+	if ctx == nil {
+		ctx = w.t.Context()
+	}
+	return r.Unit(ctx, launch.UnitRequest{Home: w.home, ID: caseID, Action: action})
 }
 
 // ran reports whether the world ran a command that begins with prefix.
@@ -737,5 +754,51 @@ func TestUnitStopRemovesNothingBesideAForeignMember(t *testing.T) {
 	_, err := w.unit("stop")
 	if err == nil || !strings.Contains(err.Error(), "foreign") || w.ran("docker rm") || w.ran("docker network disconnect") || w.ran("docker network rm") || w.box(caseUnit) == nil || !w.box(caseUnit).running {
 		t.Errorf("stop beside a foreign member: %v, ran %q; want it refused with the instance running and nothing removed", err, w.calls)
+	}
+}
+
+// On the systemd target a stopped container of the unit name that the fragment of this
+// home made, as a reboot leaves the unit of the compose target, is replaced: start
+// removes it before it asks the service manager to start the unit, whose docker run
+// --name would fail on that name once systemctl has returned (ADR-047 decisions 33 and
+// 52; ADR-061 decision 48).
+func TestUnitStartOnTheSystemdTargetReplacesAStoppedContainerOfTheFragment(t *testing.T) {
+	w := newWorld(t)
+	w.kernel("aiops-kernel")
+	if _, err := w.unit("start"); err != nil {
+		t.Fatal(err)
+	}
+	w.box(caseUnit).running = false
+	w.systemd, w.calls = true, nil
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	w.ctx = ctx
+	expectfail.Run(t, "start on the systemd target waits out its bound beside a stopped container of the fragment: round 5 of group 3 fixes it", func(tb testing.TB) {
+		r, err := w.unit("start")
+		rm, start := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "systemctl start ") })
+		if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running || b.project != "" {
+			tb.Errorf("start on the systemd target beside a stopped container of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
+		}
+	})
+}
+
+// A state read that fails still reports the target, from the unit file that install
+// rendered beside the fragment: systemd where the service manager holds a unit of its
+// name, so that the commands print the stop and the restart of that target, for a
+// fragment that docker compose config refuses and on a host with no engine (ADR-061
+// decisions 48, 49 and 73).
+func TestUnitStateThatFailsReportsTheTarget(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		systemd, none bool
+		want          string
+	}{{"a fragment that does not read, compose", false, false, "compose"}, {"a fragment that does not read, systemd", true, false, "systemd"}, {"no engine, systemd", true, true, "systemd"}} {
+		w := newWorld(t)
+		w.systemd, w.none, w.badFragment = c.systemd, c.none, !c.none
+		expectfail.Run(t, "a state read that fails reports no target: round 5 of group 3 fixes it", func(tb testing.TB) {
+			if r, err := w.unit("state"); err == nil || r.Target != c.want {
+				tb.Errorf("%s: state = %+v, %v; want the error and the target %s", c.name, r, err, c.want)
+			}
+		})
 	}
 }
