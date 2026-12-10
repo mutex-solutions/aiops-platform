@@ -240,7 +240,9 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 
 // Start is plugin start (ADR-061 decisions 45 and 46, its notes of 2026-11-28 and
 // 2026-12-07; G3-D13). First it reads the state of the unit: a host with no container
-// runtime, and rootful Podman, end there with nothing written. Then, under the lock, it evaluates check 5 on
+// runtime, and rootful Podman, end there with nothing written; a read that fails
+// otherwise answers the refusal of check 5 or of unit files that are not what install
+// renders, where there is one, before its own error. Then, under the lock, it evaluates check 5 on
 // the locked artifact, holds the unit files to what install renders, checks and closes
 // the directories above the instance, writes a new pair and pin where the pin is absent
 // and the line of the endpoint table where the table lacks it, and labels the directory
@@ -269,15 +271,27 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	if _, serr := os.Stat(h.path("remote/units/" + r.ID + "/compose.yaml")); errors.Is(serr, fs.ErrNotExist) {
 		return out, none()
 	}
-	if err != nil {
-		return out, err
+	var in locked
+	// gate makes the checks that come before anything is written: check 5 on the locked
+	// artifact, and the unit files held to what install renders.
+	gate := func() error {
+		var why string
+		if in, why = l.check5(ctx, h, r.ID); why != "" {
+			return refused("%s is denied with check 5: %s: nothing was started", r.ID, why)
+		}
+		if d := l.held(h, &in); d != "" {
+			return refused("the unit of %s in %s is not what install renders for the locked artifact: %s: remove the plugin from each profile that names it and install it again", r.ID, h.Dir, d)
+		}
+		return nil
+	}
+	if err != nil { // a fragment that the runtime does not read meets the gate first
+		return out, cmp.Or(gate(), err)
 	}
 	out.Target = st.Target
 	if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
 		return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
 	}
 	running := ours(h, r.ID, st)
-	var in locked
 	var made bool
 	var notes []string
 	label := func() error {
@@ -290,12 +304,8 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 			if _, err := os.Stat(h.path("remote/units/" + r.ID)); err != nil {
 				return nil, refused("%s holds no unit of %s: no remote artifact of that id is installed", h.Dir, r.ID)
 			}
-			var why string
-			if in, why = l.check5(ctx, h, r.ID); why != "" {
-				return nil, refused("%s is denied with check 5: %s: nothing was started", r.ID, why)
-			}
-			if d := l.held(h, &in); d != "" {
-				return nil, refused("the unit of %s in %s is not what install renders for the locked artifact: %s: remove the plugin from each profile that names it and install it again", r.ID, h.Dir, d)
+			if err := gate(); err != nil {
+				return nil, err
 			}
 			uid, _ := l.system().ids()
 			n, err := closed(h, r.ID, uid)

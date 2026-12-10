@@ -740,12 +740,9 @@ func TestStartRefusesAFragmentThatDoesNotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := tree(t, Home{Dir: home})
-	expectfail.Run(t, "plugin start answers a fragment that Compose refuses with the error of Compose: round 5 of group 3 fixes it", func(tb testing.TB) {
-		_, err := start(t, l, home, nil)
-		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "is not what install renders for the locked artifact") || !equal(tree(t, Home{Dir: home}), before) {
-			tb.Errorf("Start of a fragment that Compose refuses: %v; want the refusal of a unit that is not what install renders, and nothing written", err)
-		}
-	})
+	if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "is not what install renders for the locked artifact") || !equal(tree(t, Home{Dir: home}), before) {
+		t.Errorf("Start of a fragment that Compose refuses: %v; want the refusal of a unit that is not what install renders, and nothing written", err)
+	}
 }
 
 // A stop that fails after Start made a new pair while the instance ran leaves the
