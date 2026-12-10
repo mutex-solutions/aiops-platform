@@ -74,6 +74,9 @@ type runner struct {
 	labels   map[string]string      // the labels of the kernel container that run -d made
 	failRun  bool                   // run -d fails before it makes a container
 	failNet  bool                   // podman network create fails
+	// sockRootful: the socket that docker reaches is rootful Podman, while podman info
+	// reports the rootless store of the user that runs it
+	sockRootful bool
 }
 
 // labelArg matches a field of the format of container inspect that reads a label.
@@ -109,6 +112,11 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		return []byte(dockerServer), nil
 	case line == "podman info --format {{.Host.Security.Rootless}}":
 		return []byte(fmt.Sprintf("%t\n", !f.rootful)), nil
+	case line == "docker info --format {{json .SecurityOptions}}":
+		if f.podman && !f.rootful && !f.sockRootful {
+			return []byte(`["name=seccomp,profile=default","name=rootless"]` + "\n"), nil
+		}
+		return []byte(`["name=seccomp,profile=default"]` + "\n"), nil
 	case a[0] == "image" && a[1] == "inspect":
 		if !f.held {
 			return nil, errors.New("exit status 1: Error response from daemon: No such image: " + a[len(a)-1])

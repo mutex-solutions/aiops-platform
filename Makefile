@@ -280,6 +280,10 @@ printf '[Service]\nExecStart=/usr/local/bin/dockerd --group=site --firewall-back
 systemctl daemon-reload
 systemctl start polkit.service
 systemctl start docker.service
+systemctl start podman.socket
+chgrp site /run/podman /run/podman/podman.sock
+chmod 0710 /run/podman
+chmod 0660 /run/podman/podman.sock
 uid=$$(id -u site); home=$$(getent passwd site | cut -d: -f6)
 for i in $$(seq 60); do [ -S /run/user/$$uid/bus ] && [ -S /var/run/docker.sock ] && break; sleep 1; done
 systemctl --version | head -n 1
@@ -318,7 +322,10 @@ export MACHINE_JOB
 # test runs them. The test binary is race-built on the host, with cgo, and needs only the
 # C library of the machine; GORACE writes each race report into the machine, and the job
 # copies them into the share (ADR-063 decision 37, its note of 2026-12-07). The packages of polkit are checked by their SHA-256 before they
-# enter, since the image holds no key of Fedora to check their signatures. Its network
+# enter, since the image holds no key of Fedora to check their signatures. The job opens
+# the socket of rootful Podman to the group of the site user, a host where rootful Podman
+# answers on a socket that the site user reaches, on which a case refuses to start a
+# unit (S2b report §4 (at) 7). Its network
 # is QEMU's user network, restricted, so the machine reaches no other host. The target
 # fails on a skip, on a race report and on a count of top-level passes other than the
 # number of cases that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to

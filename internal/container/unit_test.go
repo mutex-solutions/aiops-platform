@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -30,6 +31,9 @@ const (
 	caseUnit   = "remote-plugin-acme--echo-remote-1076b3611030feea"
 	caseDigest = "sha256:abababababababababababababababababababababababababababababababab"
 	caseRef    = "registry.test/acme/echo-remote@" + caseDigest
+	// classicID is the id of the image of caseRef, which the classic image store of Docker
+	// reports as the image of a container in place of its manifest digest.
+	classicID = "sha256:60562901533333ece430c3a23f941f1ff1f389503808ce499cf70816093b43b4"
 )
 
 // mount is a mount of a container as docker inspect reports it.
@@ -75,6 +79,14 @@ type world struct {
 	// elsewhere: the unit that the service manager loads is another file than the one
 	// that install rendered in the home, a site's of the same id
 	elsewhere bool
+	// sockRootful: the socket that docker and compose reach is rootful Podman, while
+	// podman info, which reads the store of the user that runs it, reports rootless
+	sockRootful bool
+	// classic: Docker keeps the classic image store, whose container inspect reports the
+	// id of the image and not its manifest digest
+	classic bool
+	// breakAfterUp: every read of a network fails once the fragment has run
+	breakAfterUp, broken bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -162,6 +174,7 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		return fmt.Appendf(nil, `{"name":%q,"services":{"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}%s]}}}`,
 			caseUnit, caseUnit, caseRef, w.instance(), extra), nil
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "up":
+		w.broken = w.breakAfterUp
 		if w.nets[caseUnit] == nil {
 			w.nets[caseUnit] = w.unitNet()
 		}
@@ -172,6 +185,11 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: w.upUser, project: caseUnit, running: true, pid: 42,
 			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 		return nil, nil
+	case line == "docker info --format {{json .SecurityOptions}}":
+		if w.podman && !w.rootful && !w.sockRootful {
+			return []byte(`["name=seccomp,profile=default","name=rootless"]` + "\n"), nil
+		}
+		return []byte(`["name=seccomp,profile=default"]` + "\n"), nil
 	case line == "podman info --format {{.Host.Security.Rootless}} {{.Host.NetworkBackend}}":
 		return []byte(fmt.Sprintf("%t netavark\n", !w.rootful)), nil
 	case c.Name == "systemctl" && a[0] == "show" && a[3] == "FragmentPath":
@@ -230,6 +248,12 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		if w.podman {
 			image = "sha256:" + strings.Repeat("c", 64) // the id of the image, not its manifest digest
 		}
+		if w.classic { // the id of the image too, as the classic store of Docker reports it
+			image = "sha256:" + strings.Repeat("7", 64)
+			if b.digest == caseDigest {
+				image = classicID
+			}
+		}
 		return json.Marshal([]any{map[string]any{"Name": "/" + b.name, "Image": image, "State": map[string]any{"Running": b.running, "Pid": b.pid},
 			"Config": map[string]any{"Image": b.image, "User": b.user, "Labels": map[string]string{"com.docker.compose.project": b.project}},
 			"Mounts": b.mounts, "NetworkSettings": map[string]any{"Networks": nets, "Ports": map[string]any{"7443/tcp": nil}}}})
@@ -238,6 +262,13 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		return []byte(b.digest + " " + strings.Repeat("c", 64) + "\n"), nil
 	case c.Name == "podman" && a[0] == "image":
 		return []byte(`["` + caseRef + `"]`), nil
+	case c.Name == "docker" && a[0] == "image" && a[1] == "inspect" && a[3] == "{{json .RepoDigests}}":
+		if a[4] == classicID || a[4] == caseDigest {
+			return []byte(`["` + caseRef + `"]` + "\n"), nil
+		}
+		return []byte("[]\n"), nil
+	case c.Name == "docker" && a[0] == "network" && a[1] == "inspect" && w.broken:
+		return nil, errors.New("exit status 1: permission denied while trying to connect to the Docker daemon socket")
 	case c.Name == "docker" && a[0] == "network" && a[1] == "inspect":
 		n := w.nets[a[2]]
 		if n == nil {
@@ -632,4 +663,88 @@ func TestUnitWithNoRuntime(t *testing.T) {
 	if _, err := w.unit("state"); !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker compose: ") {
 		t.Errorf("no Compose: %v", err)
 	}
+}
+
+// Every fact of Podman is the engine's that docker and compose act on: podman info reads
+// the store of the user that runs it, which may be another engine than the socket's. On a
+// rootful socket that the site user reaches, while podman info reports its rootless
+// store, state reports the runtime rootful, and start refuses it by name with nothing run
+// (ADR-047 decisions 36 and 68; ADR-061 decision 45, its note of 2026-12-07).
+func TestUnitReadsPodmanAtTheSocket(t *testing.T) {
+	w := newWorld(t)
+	w.podman, w.sockRootful = true, true
+	expectfail.Run(t, "Unit reads rootless Podman from podman info and not from the socket: round 4 of group 3 fixes it", func(tb testing.TB) {
+		if r, err := w.unit("state"); err != nil || r.Runtime.Rootless {
+			tb.Errorf("state on a rootful socket: %+v, %v; want the runtime rootful", r.Runtime, err)
+		}
+		w.calls = nil
+		if _, err := w.unit("start"); !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+			slices.ContainsFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }) || w.box(caseUnit) != nil {
+			tb.Errorf("start on a rootful socket: %v, ran %q; want rootful Podman refused with nothing started", err, w.calls)
+		}
+		f := newRunner(t)
+		f.podman, f.sockRootful = true, true
+		if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); !errors.Is(err, launch.ErrNoRuntime) {
+			tb.Errorf("Boot on a rootful socket: %v; want ErrNoRuntime", err)
+		}
+	})
+}
+
+// An error of a read after the fragment ran stops the instance that this run started, as
+// a refusal does (ADR-047 decision 36).
+func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
+	w := newWorld(t)
+	w.breakAfterUp = true
+	expectfail.Run(t, "start leaves the instance that it started running on an error of a read: round 4 of group 3 fixes it", func(tb testing.TB) {
+		_, err := w.unit("start")
+		if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "the instance that this run started was stopped") ||
+			!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
+			tb.Errorf("start with a read that fails after the fragment: %v, ran %q; want the error and the instance stopped", err, w.calls)
+		}
+	})
+}
+
+// On the classic image store of Docker, container inspect reports the id of the image and
+// not its manifest digest: the container runs the pinned image where the runtime holds its
+// image under the reference of the unit by digest, which state reports, and start passes;
+// an image held under no such reference is refused (ADR-047 decision 73).
+func TestUnitOnTheClassicImageStore(t *testing.T) {
+	w := newWorld(t)
+	w.classic = true
+	expectfail.Run(t, "Unit reads the id of the image as its manifest digest on the classic store of Docker: round 4 of group 3 fixes it", func(tb testing.TB) {
+		r, err := w.unit("start")
+		if err != nil || r.Container == nil || r.Container.Digest != classicID || !slices.Equal(r.Container.Digests, []string{caseRef}) {
+			tb.Errorf("start on the classic store: %+v, %v; want started, with the reference of the unit among the references of its image", r.Container, err)
+		}
+	})
+	w = newWorld(t)
+	w.classic = true
+	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", project: caseUnit, running: true, pid: 42,
+		mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+	w.nets[caseUnit] = w.unitNet()
+	w.systemd = true
+	var x *launch.UnitRefusal
+	if _, err := w.unit("start"); !errors.As(err, &x) || x.Point != launch.PointImage {
+		t.Errorf("start on the classic store over a container of another image: %v; want the image refused", err)
+	}
+}
+
+// stop reads every container that names the network before it removes anything: a
+// container that is neither the instance nor a kernel container of the home refuses the
+// stop with the instance left running, so that the outcome and the command of the library
+// hold (ADR-047 decision 37; ADR-061 decisions 49 and 73).
+func TestUnitStopRemovesNothingBesideAForeignMember(t *testing.T) {
+	w := newWorld(t)
+	w.kernel("aiops-kernel")
+	if _, err := w.unit("start"); err != nil {
+		t.Fatal(err)
+	}
+	w.boxes = append(w.boxes, &box{name: "foreign", running: true, networks: []string{caseUnit}})
+	w.calls = nil
+	expectfail.Run(t, "stop removes the instance before it finds a foreign member of the network: round 4 of group 3 fixes it", func(tb testing.TB) {
+		_, err := w.unit("stop")
+		if err == nil || !strings.Contains(err.Error(), "foreign") || w.ran("docker rm") || w.ran("docker network disconnect") || w.ran("docker network rm") || w.box(caseUnit) == nil || !w.box(caseUnit).running {
+			tb.Errorf("stop beside a foreign member: %v, ran %q; want it refused with the instance running and nothing removed", err, w.calls)
+		}
+	})
 }

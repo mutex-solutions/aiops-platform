@@ -13,6 +13,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The case of plugin verify on Podman in the machine of make systemd-units. Its file sorts
@@ -83,6 +84,31 @@ func TestSystemdUnitsVerifyOnPodman(t *testing.T) {
 		}
 		if !rowIs(st, "echoer-remote:echoer-remote", kernel.Active) {
 			t.Errorf("the row is not ACTIVE within 2m: %+v, %v", st.Rows, err)
+		}
+	})
+}
+
+// TestSystemdUnitsRootfulPodmanSocket runs plugin start of the example on the socket of
+// rootful Podman, which the job opens to the site user, while podman info of the site
+// user reads its own rootless store: every fact of Podman is the socket's, so start
+// refuses rootful Podman by name and starts nothing there (ADR-047 decisions 32 and 68;
+// ADR-061 decision 45, its note of 2026-12-07).
+func TestSystemdUnitsRootfulPodmanSocket(t *testing.T) {
+	systemdUnits(t)
+	w := newUnitWorld(t, true)
+	t.Setenv("DOCKER_HOST", "unix:///run/podman/podman.sock")
+	t.Cleanup(func() {
+		_, _ = runtimeCmd(t, "docker", "rm", "-f", w.unit)
+		_, _ = runtimeCmd(t, "docker", "network", "rm", w.unit)
+		_, _ = runtimeCmd(t, "docker", "image", "rm", "-f", w.imageRef())
+	})
+	expectfail.Run(t, "plugin start reads rootless Podman from podman info and runs the unit on a rootful socket: round 4 of group 3 fixes it", func(tb testing.TB) {
+		r := w.with(tb).try(w.env["PWD"], "plugin", "start", w.id)
+		if r.code != 1 || !strings.Contains(r.errOut, "rootful Podman runs no unit of remote code") {
+			tb.Errorf("plugin start on the rootful socket: exit %d, stderr %q; want rootful Podman refused by name", r.code, r.errOut)
+		}
+		if out, err := runtimeCmd(t, "docker", "ps", "-aq", "--filter", "name="+w.unit); err != nil || out != "" {
+			tb.Errorf("the rootful socket holds the containers %q of the unit name (%v); want none", out, err)
 		}
 	})
 }
