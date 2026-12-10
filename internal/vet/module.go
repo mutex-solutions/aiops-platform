@@ -106,27 +106,45 @@ func moduleImport(root, mod, dir string, test, main bool, imp string) []string {
 	return out
 }
 
-// remoteMain returns cmd/<name>, the directory of the main package of a remote Go plugin,
-// where the manifest in dir lists the runtime remote and ./<name> is the first word of
-// its entrypoint; "" otherwise. Step 3 admits that main beside plugin.go and internal/,
-// with its imports of sdk/remotehost and sdk/remote/def/<name>/v<N>, and there alone
-// signal.NotifyContext and os.Exit; every other rule reads it as plugin code (ADR-061
-// decision 51, its note of 2026-12-07; G3-D35; 07-c4-plugin-sdk.md:34).
-func remoteMain(dir string) string {
+// entryForm reads the manifest in dir: whether its runtimes hold remote, and the
+// entrypoint as written; false and "" where it reads neither.
+func entryForm(dir string) (remote bool, entry string) {
 	var m struct {
 		Runtimes   []string
 		Entrypoint string
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
-	if err != nil || yaml.Unmarshal(b, &m) != nil || !slices.Contains(m.Runtimes, "remote") {
-		return ""
+	if err != nil || yaml.Unmarshal(b, &m) != nil {
+		return false, ""
 	}
-	first, _, _ := strings.Cut(m.Entrypoint, " ")
-	name, ok := strings.CutPrefix(first, "./")
+	return slices.Contains(m.Runtimes, "remote"), m.Entrypoint
+}
+
+// mainOf returns cmd/<name> where the first word of entry carries the prefix form and
+// the name that follows is one bare name; "" otherwise.
+func mainOf(entry, prefix string) string {
+	first, _, _ := strings.Cut(entry, " ")
+	name, ok := strings.CutPrefix(first, prefix)
 	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 		return ""
 	}
 	return "cmd/" + name
+}
+
+// remoteMain returns cmd/<name>, the directory of the main package of a remote Go plugin,
+// where the manifest in dir lists the runtime remote and ./<name> is the first word of
+// its entrypoint; "" otherwise. Step 3 admits that main beside plugin.go and internal/,
+// with its imports of sdk/remotehost and sdk/remote/def/<name>/v<N>, and there alone
+// signal.NotifyContext and os.Exit; every other rule reads it as plugin code, and a
+// remote manifest whose entrypoint names no main in that form gets one finding that names
+// the form (ADR-061 decision 51, its notes of 2026-12-07 and 2026-12-11; G3-D35;
+// 07-c4-plugin-sdk.md:34).
+func remoteMain(dir string) string {
+	remote, entry := entryForm(dir)
+	if !remote {
+		return ""
+	}
+	return mainOf(entry, "./")
 }
 
 // Module runs step 3 on the plugin in dir, a directory of any Go module: the import rule
@@ -150,6 +168,17 @@ func Module(dir string, std Std) ([]Finding, error) {
 	}
 	id, main := manifestID(dir, dir), remoteMain(dir)
 	var out []Finding
+	// One wrong form of the entrypoint is one finding, not the findings that the main
+	// under cmd/, which the form names, gives as plugin code (ADR-061 decision 51, its
+	// note of 2026-12-11).
+	if remote, entry := entryForm(dir); remote && main == "" {
+		first, _, _ := strings.Cut(entry, " ")
+		out = append(out, Finding{File: "plugin.yaml", Text: fmt.Sprintf("entrypoint %s: the first word of a remote Go plugin is ./<name>, which names cmd/<name>", first)})
+		main = mainOf(entry, "/")
+		if main == "" {
+			main = mainOf(entry, "")
+		}
+	}
 	pkgs := map[string]map[string]string{}
 	err = walkGo(dir, "", func(p, rel string, test bool) error {
 		fset := token.NewFileSet()

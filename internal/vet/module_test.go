@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -381,14 +379,12 @@ func TestModuleNamesTheFormOfARemoteEntrypoint(t *testing.T) {
 		"plugin.go":          plugin,
 		"cmd/echo-x/main.go": remoteMainSrc("")})
 	want := "plugin.yaml:0: entrypoint /echo-x: the first word of a remote Go plugin is ./<name>, which names cmd/<name>"
-	expectfail.Run(t, "step 3 names the form of a remote entrypoint that is not ./<name>: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
-		got, err := Module(dir, Std{})
-		var report []string
-		for _, f := range got {
-			report = append(report, f.String())
-		}
-		if err != nil || len(report) != 1 || report[0] != want {
-			tb.Errorf("Module = %q, %v; want the one finding %q", report, err, want)
-		}
-	})
+	got, err := Module(dir, Std{})
+	var report []string
+	for _, f := range got {
+		report = append(report, f.String())
+	}
+	if err != nil || len(report) != 1 || report[0] != want {
+		t.Errorf("Module = %q, %v; want the one finding %q", report, err, want)
+	}
 }

@@ -2752,6 +2752,20 @@ such runs can be made; none was made for this text.
       collides with a path of the form; the connector template, which writes no Go,
       takes it. Not chosen: another package name for such an id, as one with a suffix,
       which changes the rule of the package name.
+    - Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (the
+      seventh repair round of group 3, S2b report §4 (aw) 3). The grammar of the
+      entrypoint admits a first word that begins with `/` (ADR-048 decision 28), and the
+      note of 2026-12-07 above reads every main outside `cmd/<name>`, where `./<name>`
+      is the first word, as plugin code. Where the manifest lists `remote` and no
+      `cmd/<name>` matches the first word in that form, step 3 now answers one finding
+      that names the form, `plugin.yaml: entrypoint <e>: the first word of a remote Go
+      plugin is ./<name>, which names cmd/<name>`, and reads the main that the other
+      form names no further, so that one wrong word is one finding and not the five that
+      the import, layout and vet rules give it. A `cmd/` directory of an in-process
+      manifest, a main at another path and those imports outside the main stay refused.
+      Not chosen: the five findings as written, which name no form; and the first word
+      of another form read as the main, which admits a program that step 4 and the image
+      never run.
 
 #### The refusals of `plugin enable`
 
