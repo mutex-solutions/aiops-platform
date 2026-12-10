@@ -487,9 +487,10 @@ check:
 	@# sdk/remote/def/*/v* below. Their generated files are listed apart. The note of
 	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
 	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
-	@# the renderer of the unit files, 700.
+	@# the renderer of the unit files, 700; internal/container has 1,700 by the note of
+	@# 2026-12-10.
 	$(KC) lines internal/remotesuite 800 provisional
-	$(KC) lines internal/container 1600 provisional
+	$(KC) lines internal/container 1700 provisional
 	$(KC) lines plugins/operations/internal/unit 700 provisional
 	$(KC) lines sdk/remotehost 2000 provisional
 	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'

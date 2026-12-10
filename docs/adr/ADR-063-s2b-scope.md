@@ -1206,6 +1206,16 @@ gaps:
     room. Not chosen: no new package, with the library at 7,800, `internal/authoring` at
     2,600, the fake at 1,900 and the suite at 2,200; and every cap held, with the code
     compressed, which stalls the group.
+    Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
+    review round of group 3, S2b report §4 (at)). The provisional cap of
+    `internal/container` grows by the least whole hundred that fits, from 1,600 to 1,700
+    lines; it measures 1,590 at `e8c1eb1`, and the fixes of that round, which read every
+    fact of Podman from the engine at the socket, the references of the image on the
+    classic store of Docker, and every member of the network before a stop removes
+    anything, take it to about 1,650. It stays provisional and is settled at the S2b exit
+    by the rule above. The Makefile, `ci.yml` and the caps list of `tools/kernelcheck`
+    change together, before the code that needs the room. Not chosen: the cap held, with
+    the code of the part compressed, or a fix left for later.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|
@@ -1219,7 +1229,7 @@ gaps:
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional |
 | `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) |
 | the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional |
-| `internal/container` (note of 2026-12-07) | new | | 1,600, provisional |
+| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) |
 | `plugins/command-plugin` | 466 | 600 | 800, provisional |
 | `internal/authoring` | 827 | 1,000 | 1,500, provisional |
 | `internal/packsuite` | 310 | 400 | 800, provisional |
