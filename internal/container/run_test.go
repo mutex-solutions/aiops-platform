@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -695,4 +696,22 @@ func TestRunnerRefusesADoubledPort(t *testing.T) {
 		slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "image inspect") }) {
 		t.Errorf("Preflight(%s) = %v, ran %q; want ErrNoImage naming the form, with the engine asked nothing", ref, err, f.calls)
 	}
+}
+
+// Boot starts the kernel container only from a reference of a registry by digest, as the
+// preflight of the runner reads one: a tag is no such reference, and Boot answers
+// ErrNoImage naming the form instead of pulling and running it (ADR-061 decision 81).
+func TestBootRefusesAReferenceThatIsNoDigest(t *testing.T) {
+	f, home := newRunner(t), t.TempDir()
+	f.held = false
+	ref := "registry.test/site/aiops:2026.12.0"
+	expectfail.Run(t, "Boot refuses a reference that is a tag: the eleventh repair round of group 3 fixes it", func(tb testing.TB) {
+		_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: "oci://" + ref, Home: home, Profile: "smoke"})
+		if !errors.Is(err, launch.ErrNoImage) || !strings.Contains(err.Error(), "no reference of a registry by digest") ||
+			slices.ContainsFunc(f.calls, func(c string) bool {
+				return strings.Contains(c, "image inspect") || strings.Contains(c, "pull") || strings.Contains(c, " run ")
+			}) {
+			tb.Errorf("Boot of the tag %s = %v, ran %q; want ErrNoImage naming the form, with nothing pulled or run", ref, err, f.calls)
+		}
+	})
 }

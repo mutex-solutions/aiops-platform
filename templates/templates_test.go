@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -299,6 +300,31 @@ func TestRefusesAKeywordOfGo(t *testing.T) {
 		d.Remote = false
 		if _, err := templates.Render(templates.Connector, d); err != nil {
 			t.Errorf("Render of the connector template of acme/%s: %v", name, err)
+		}
+	}
+}
+
+// The package name main names no import, so a Go form whose package name is main, as
+// acme/main or acme/ma-in, does not build: Render refuses it beside the keyword guard,
+// naming the id and the reason, and the connector template, which writes no Go, renders
+// it (ADR-061 decision 51).
+func TestRefusesThePackageMain(t *testing.T) {
+	for _, id := range []string{"acme/main", "acme/ma-in"} {
+		d, err := templates.NewData(id, "v0.3.0", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, remote := range []bool{false, true} {
+			d.Remote = remote
+			expectfail.Run(t, "the Go forms refuse a package name main: the eleventh repair round of group 3 fixes it", func(tb testing.TB) {
+				if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "main") {
+					tb.Errorf("Render of the Go form of %s, remote %t: %v; want a refusal that names the id and main", id, remote, err)
+				}
+			})
+		}
+		d.Remote = false
+		if _, err := templates.Render(templates.Connector, d); err != nil {
+			t.Errorf("Render of the connector template of %s: %v", id, err)
 		}
 	}
 }
