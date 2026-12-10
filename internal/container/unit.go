@@ -213,6 +213,13 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 			if uc.Digest, uc.Digests, err = r.podmanImage(ctx, s.name); err != nil {
 				return f, err
 			}
+		} else { // the classic store of Docker reports the id of the image as .Image
+			uc.Digests, _ = r.repoDigests(ctx, "docker", c.Image)
+		}
+		for i, x := range uc.Digests {
+			if fullName(x) == fullName(s.image) {
+				uc.Digests[i] = s.image
+			}
 		}
 		if c.State.Running && c.State.Pid > 0 {
 			if uid, err := r.hostUID(c.State.Pid); err == nil {
@@ -262,15 +269,21 @@ func (r Runtime) podmanImage(ctx context.Context, name string) (string, []string
 		return "", nil, fmt.Errorf("podman container inspect %s: %w", name, err)
 	}
 	digest, image, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
-	out, err = r.run(ctx, Cmd{Name: "podman", Args: []string{"image", "inspect", "--format", "{{json .RepoDigests}}", image}})
+	refs, err := r.repoDigests(ctx, "podman", image)
+	return digest, refs, err
+}
+
+// repoDigests reads the references by digest under which the runtime prog holds image.
+func (r Runtime) repoDigests(ctx context.Context, prog, image string) ([]string, error) {
+	out, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "inspect", "--format", "{{json .RepoDigests}}", image}})
 	var refs []string
 	if err == nil {
 		err = json.Unmarshal(out, &refs)
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("podman image inspect %s: %w", image, err)
+		return nil, fmt.Errorf("%s image inspect %s: %w", prog, image, err)
 	}
-	return digest, refs, nil
+	return refs, nil
 }
 
 // hostUID is the uid of the process pid as the host sees it, from /proc, or the seam
@@ -578,7 +591,10 @@ func judgeNetwork(f facts, name string) *launch.UnitRefusal {
 	return nil
 }
 
-// judgeContainer makes the checks of the instance of ADR-047 decisions 30, 36 and 73.
+// judgeContainer makes the checks of the instance of ADR-047 decisions 30, 36 and 73. On
+// Docker the image is the pinned one where the container reports the pinned digest, or,
+// on the classic store, which reports the id of the image, where the runtime holds its
+// image under the reference of the unit.
 func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 	c := f.report.Container
 	if c == nil || !c.Running {
@@ -587,7 +603,7 @@ func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 	switch {
 	case f.podman && (c.Digest != s.digest || !slices.Contains(c.Digests, s.image)):
 		return refusal(launch.PointImage, s.name, append([]string{c.Digest}, c.Digests...)...)
-	case !f.podman && c.Digest != s.digest:
+	case !f.podman && c.Digest != s.digest && !slices.Contains(c.Digests, s.image):
 		return refusal(launch.PointImage, s.name, c.Digest)
 	case c.User != s.user:
 		return refusal(launch.PointUser, s.name, c.User)

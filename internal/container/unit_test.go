@@ -707,12 +707,10 @@ func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
 func TestUnitOnTheClassicImageStore(t *testing.T) {
 	w := newWorld(t)
 	w.classic = true
-	expectfail.Run(t, "Unit reads the id of the image as its manifest digest on the classic store of Docker: round 4 of group 3 fixes it", func(tb testing.TB) {
-		r, err := w.unit("start")
-		if err != nil || r.Container == nil || r.Container.Digest != classicID || !slices.Equal(r.Container.Digests, []string{caseRef}) {
-			tb.Errorf("start on the classic store: %+v, %v; want started, with the reference of the unit among the references of its image", r.Container, err)
-		}
-	})
+	r, err := w.unit("start")
+	if err != nil || r.Container == nil || r.Container.Digest != classicID || !slices.Equal(r.Container.Digests, []string{caseRef}) {
+		t.Errorf("start on the classic store: %+v, %v; want started, with the reference of the unit among the references of its image", r.Container, err)
+	}
 	w = newWorld(t)
 	w.classic = true
 	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", project: caseUnit, running: true, pid: 42,
