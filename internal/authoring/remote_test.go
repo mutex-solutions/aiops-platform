@@ -19,7 +19,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // repoFile is the absolute path of p, a slash path below the root of the repository.
@@ -305,13 +304,11 @@ func TestSuiteReportsAFaultOfTheProcess(t *testing.T) {
 		{"broken", "go build ./cmd/broken in ", "undefined: undefinedThing"},
 	} {
 		q := launch.SuiteRequest{Dir: repoFile(t, "internal/authoring/testdata/"+c.fixture), Runtime: "remote", Against: repoFile(t, "test/dist/distribution.yaml")}
-		expectfail.Run(t, "a fault of the process of the author is an error of the run and no failure of the step: round 4 of group 3 fixes it", func(tb testing.TB) {
-			r, err := tl.Suite(t.Context(), q)
-			if err != nil || len(r.Definitions) != 1 || len(r.Definitions[0].Failed) != 1 || !strings.Contains(r.Definitions[0].Failed[0], c.want) ||
-				!strings.Contains(r.Definitions[0].Failed[0], c.output) {
-				tb.Errorf("step 4 of acme/%s: %+v, %v; want one failure that holds %q and the output %q", c.fixture, r, err, c.want, c.output)
-			}
-		})
+		r, err := tl.Suite(t.Context(), q)
+		if err != nil || len(r.Definitions) != 1 || len(r.Definitions[0].Failed) != 1 || !strings.Contains(r.Definitions[0].Failed[0], c.want) ||
+			!strings.Contains(r.Definitions[0].Failed[0], c.output) {
+			t.Errorf("step 4 of acme/%s: %+v, %v; want one failure that holds %q and the output %q", c.fixture, r, err, c.want, c.output)
+		}
 	}
 }
 

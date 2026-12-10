@@ -43,13 +43,22 @@ var listenBound = 10 * time.Second
 // output a process outside its group holds open.
 const waitDelay = 2 * time.Second
 
+// fault is a fault of the author's process, with its output: a ./cmd/<name> that does
+// not compile, an entrypoint that does not start, ends before it listens or does not
+// listen within listenBound. It fails the step, and is no error of aiopsctl (ADR-044
+// decisions 33 and 37).
+type fault string
+
+func (f fault) Error() string { return string(f) }
+
 // remote is Suite in the runtime remote on a local process, plugin check (ADR-044
 // decision 33; ADR-061 decisions 47, 50 and 51): step 4 with no definition and step 5 on
 // the definitions of q, each one run of the binary that drives a remote process, against
 // the entrypoint of the manifest in q.Dir started anew for that run. The binary is the
 // embedded one, or inside the root module of the repository the overlay compile of its
 // test, judged against the signed manifest at q.Against, the embedded one where empty;
-// elsewhere the answer is launch.ErrNotCarried. For a Go plugin step 4 also runs the
+// elsewhere the answer is launch.ErrNotCarried. A fault of the author's process is the one
+// failure of the report, with its output. For a Go plugin step 4 also runs the
 // plugin's own tests under -race, and passes when both pass. A run with q.Image set is
 // plugin verify's, in a runner container (verifyRemote).
 func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
@@ -83,10 +92,14 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	if err == nil {
 		err = entry(ctx, q.Dir, run, args)
 	}
-	if err != nil {
-		return launch.SuiteReport{}, err
+	var stop func()
+	if err == nil {
+		stop, err = start(ctx, run, q.Dir, args)
 	}
-	stop, err := start(ctx, run, q.Dir, args)
+	var f fault
+	if errors.As(err, &f) {
+		return launch.SuiteReport{Definitions: []launch.SuiteResult{{Failed: []string{string(f)}}}}, nil
+	}
 	if err != nil {
 		return launch.SuiteReport{}, err
 	}
@@ -182,7 +195,7 @@ func entry(ctx context.Context, dir, run string, args []string) error {
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./cmd/"+name)
 	cmd.Dir = dir
 	if o, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build ./cmd/%s in %s, the entrypoint %s: %v: %s", name, dir, args[0], err, bytes.TrimSpace(o))
+		return fault(fmt.Sprintf("go build ./cmd/%s in %s, the entrypoint %s: %v: %s", name, dir, args[0], err, bytes.TrimSpace(o)))
 	}
 	args[0] = out
 	return nil
@@ -213,7 +226,7 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 	}
 	cmd.Env = append(cmd.Env, "AIOPS_REMOTE_LISTEN="+sock)
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("the entrypoint %s: %w", strings.Join(args, " "), err)
+		return nil, fault(fmt.Sprintf("the entrypoint %s: %v", strings.Join(args, " "), err))
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
@@ -236,7 +249,7 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 		select {
 		case <-exited:
 			stop()
-			return nil, fmt.Errorf("the entrypoint %s ended before it listened on %s: %s", strings.Join(args, " "), sock, bytes.TrimSpace(out.Bytes()))
+			return nil, fault(fmt.Sprintf("the entrypoint %s ended before it listened on %s: %s", strings.Join(args, " "), sock, bytes.TrimSpace(out.Bytes())))
 		case <-ctx.Done():
 			stop()
 			return nil, ctx.Err()
@@ -244,7 +257,7 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 		}
 		if time.Now().After(end) {
 			stop()
-			return nil, fmt.Errorf("the entrypoint %s did not listen on %s within %s: %s", strings.Join(args, " "), sock, listenBound, bytes.TrimSpace(out.Bytes()))
+			return nil, fault(fmt.Sprintf("the entrypoint %s did not listen on %s within %s: %s", strings.Join(args, " "), sock, listenBound, bytes.TrimSpace(out.Bytes())))
 		}
 	}
 }
