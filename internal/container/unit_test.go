@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -45,10 +46,13 @@ type mount struct {
 // box is a container of the fake runtime.
 type box struct {
 	name, image, digest, user, project string
-	mounts                             []mount
-	networks                           []string
-	running                            bool
-	pid                                int
+	// autoRemove is HostConfig.AutoRemove, the --rm that the docker run of a unit file
+	// writes and the run of the fragment does not.
+	autoRemove bool
+	mounts     []mount
+	networks   []string
+	running    bool
+	pid        int
 }
 
 // net is a network of the fake runtime.
@@ -221,7 +225,7 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		if w.box(caseUnit) != nil { // docker run --rm --name of the unit fails on the name once systemctl has returned
 			return nil, nil
 		}
-		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", running: true, pid: 42,
+		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", autoRemove: true, running: true, pid: 42,
 			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 		w.nets[caseUnit] = w.unitNet()
 		return nil, nil
@@ -266,8 +270,9 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			}
 		}
 		return json.Marshal([]any{map[string]any{"Name": "/" + b.name, "Image": image, "State": map[string]any{"Running": b.running, "Pid": b.pid},
-			"Config": map[string]any{"Image": b.image, "User": b.user, "Labels": map[string]string{"com.docker.compose.project": b.project}},
-			"Mounts": b.mounts, "NetworkSettings": map[string]any{"Networks": nets, "Ports": map[string]any{"7443/tcp": nil}}}})
+			"Config":     map[string]any{"Image": b.image, "User": b.user, "Labels": map[string]string{"com.docker.compose.project": b.project}},
+			"HostConfig": map[string]any{"AutoRemove": b.autoRemove},
+			"Mounts":     b.mounts, "NetworkSettings": map[string]any{"Networks": nets, "Ports": map[string]any{"7443/tcp": nil}}}})
 	case c.Name == "podman" && a[0] == "container":
 		b := w.box(a[4])
 		return []byte(b.digest + " " + strings.Repeat("c", 64) + "\n"), nil
@@ -728,7 +733,7 @@ func TestUnitOnTheClassicImageStore(t *testing.T) {
 	}
 	w = newWorld(t)
 	w.classic = true
-	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", running: true, pid: 42,
+	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: "sha256:" + strings.Repeat("e", 64), user: "65532:65532", autoRemove: true, running: true, pid: 42,
 		mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 	w.nets[caseUnit] = w.unitNet()
 	w.systemd = true
@@ -777,6 +782,54 @@ func TestUnitStartOnTheSystemdTargetReplacesAStoppedContainerOfTheFragment(t *te
 	if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running || b.project != "" {
 		t.Errorf("start on the systemd target beside a stopped container of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
 	}
+}
+
+// On the systemd target a stopped container of the unit name that the unit file of the
+// fragment ran is replaced as the one that Compose made is: the docker run of that file
+// writes --rm, which Docker reports as HostConfig.AutoRemove, so the container is the
+// one of this fragment in the form that the service manager runs, and start removes it
+// before the service manager starts the unit (ADR-047 decisions 33 and 52, their notes
+// of 2026-12-10).
+func TestUnitStartOnTheSystemdTargetReplacesAStoppedContainerOfItsUnit(t *testing.T) {
+	w := newWorld(t)
+	w.kernel("aiops-kernel")
+	w.systemd = true
+	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", autoRemove: true,
+		mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+	w.nets[caseUnit] = w.unitNet()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	w.ctx = ctx
+	expectfail.Run(t, "start on the systemd target waits out its bound beside a stopped container of the unit file of the fragment: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
+		r, err := w.unit("start")
+		rm, start := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "systemctl start ") })
+		if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running {
+			tb.Errorf("start on the systemd target beside a stopped container of the unit file of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
+		}
+	})
+}
+
+// On the systemd target a stopped container of the unit name that neither the fragment
+// nor the unit file of the fragment ran carries no HostConfig.AutoRemove, and start
+// refuses it with the difference named, as on the compose target, before it asks the
+// service manager: the docker run of the unit fails on its name and leaves every later
+// start the same (ADR-047 decisions 33 and 52; ADR-061 decision 45, row 4).
+func TestUnitStartOnTheSystemdTargetRefusesAStoppedContainerItDidNotMake(t *testing.T) {
+	w := newWorld(t)
+	w.systemd = true
+	w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", running: false,
+		mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+	w.nets[caseUnit] = w.unitNet()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	w.ctx = ctx
+	expectfail.Run(t, "start on the systemd target waits out its bound beside a stopped container that the fragment did not make: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
+		_, err := w.unit("start")
+		var x *launch.UnitRefusal
+		if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running"}) || w.ran("docker rm") || w.ran("systemctl start") || w.box(caseUnit) == nil {
+			tb.Errorf("start on the systemd target beside a stopped container that the fragment did not make: %v, ran %q; want the refusal of the container with nothing started or removed", err, w.calls)
+		}
+	})
 }
 
 // A state read that fails still reports the target, from the unit file that install
