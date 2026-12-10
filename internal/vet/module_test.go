@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // put writes each file under root, by slash path.
@@ -364,4 +366,29 @@ func TestModuleOfARemoteGoPlugin(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A remote Go plugin whose entrypoint's first word is /<name>, a form that the grammar
+// of the entrypoint admits: step 3 answers one finding that names the form of the
+// entrypoint, which is ./<name> and names cmd/<name>, and not the findings that the
+// main under cmd/ triggers as plugin code (ADR-048 decision 28; ADR-061 decision 51,
+// its note of 2026-12-11).
+func TestModuleNamesTheFormOfARemoteEntrypoint(t *testing.T) {
+	plugin := "package echox\n\nimport _ \"embed\"\n\n//go:embed plugin.yaml\n//kernelcheck:allow-var the bytes of plugin.yaml, embedded at build time\nvar Manifest []byte\n"
+	dir := t.TempDir()
+	put(t, dir, map[string]string{"go.mod": "module example.com/acme/echo-x\n\ngo 1.26.0\n",
+		"plugin.yaml":        "id: acme/echo-x\nruntimes: [remote]\nentrypoint: /echo-x --verbose\n",
+		"plugin.go":          plugin,
+		"cmd/echo-x/main.go": remoteMainSrc("")})
+	want := "plugin.yaml:0: entrypoint /echo-x: the first word of a remote Go plugin is ./<name>, which names cmd/<name>"
+	expectfail.Run(t, "step 3 names the form of a remote entrypoint that is not ./<name>: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
+		got, err := Module(dir, Std{})
+		var report []string
+		for _, f := range got {
+			report = append(report, f.String())
+		}
+		if err != nil || len(report) != 1 || report[0] != want {
+			tb.Errorf("Module = %q, %v; want the one finding %q", report, err, want)
+		}
+	})
 }

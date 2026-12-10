@@ -28,6 +28,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -554,6 +555,19 @@ func TestSmoke(t *testing.T) {
 	if len(b.builds) != 3 {
 		t.Errorf("a refused smoke built: %d builds", len(b.builds))
 	}
+	// A plugin.yaml that boot's reader refuses: the diagnostic is the answer of plugin
+	// smoke, as it is of plugin pack, before the dispatch on the runtimes (ADR-048
+	// decision 3).
+	b.builds = nil
+	b.sum, b.diags = launch.ManifestSummary{}, []launch.Diagnostic{{Check: "1", File: "plugin.yaml", Text: "x-unknown is not a field of manifest version 1.0"}}
+	r := q
+	r.ModCache = "" // a usage error of the form where the dispatch reads the in-process runtime
+	expectfail.Run(t, "plugin smoke answers the diagnostic of a refused plugin.yaml as pack does: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
+		_, err := l.Smoke(t.Context(), r)
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "plugin.yaml: x-unknown is not a field of manifest version 1.0") || len(b.builds) != 0 {
+			tb.Errorf("Smoke of a refused plugin.yaml = %v, %d builds; want pack's refusal and no build", err, len(b.builds))
+		}
+	})
 }
 
 // Pack refuses, and leaves no layout, where the gate denies a clause, where a content

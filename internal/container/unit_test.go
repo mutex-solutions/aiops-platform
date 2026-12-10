@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -96,8 +97,11 @@ type world struct {
 	ctx         context.Context // the context of Unit, the case's where nil
 }
 
-func newWorld(t *testing.T) *world {
-	home := t.TempDir()
+func newWorld(t *testing.T) *world { return newWorldIn(t, t.TempDir()) }
+
+// newWorldIn is newWorld on the home named, which a case gives where the path matters,
+// as one that holds a $.
+func newWorldIn(t *testing.T, home string) *world {
 	dir := filepath.Join(home, "remote", "units", "acme", "echo-remote")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -182,8 +186,11 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		if w.extra {
 			extra = `,{"type":"bind","source":"/etc","target":"/host-etc"}`
 		}
+		// docker compose config writes every $ of the fragment as $$, the form that the
+		// renderer escaped it to (ADR-048 decision 41).
+		esc := func(v string) string { return strings.ReplaceAll(v, "$", "$$") }
 		return fmt.Appendf(nil, `{"name":%q,"services":{"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}%s]}}}`,
-			caseUnit, caseUnit, caseRef, w.instance(), extra), nil
+			caseUnit, caseUnit, esc(caseRef), esc(w.instance()), extra), nil
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "up":
 		w.broken = w.breakAfterUp
 		if w.nets[caseUnit] == nil {
@@ -844,4 +851,26 @@ func TestUnitStateThatFailsReportsTheTarget(t *testing.T) {
 			t.Errorf("%s: state = %+v, %v; want the error and the target %s", c.name, r, err, c.want)
 		}
 	}
+}
+
+// A home whose path holds a $: the renderer escapes it as $$ in compose.yaml, docker
+// compose config writes that form back, and the runtime mounts the single $ of the
+// path. Unit reads the values of the fragment as the runtime mounts them, so the bind
+// of the fragment's own container is the bind of this home and start and stop find it
+// (ADR-048 decision 41; ADR-047 decision 33, its note of 2026-12-11).
+func TestUnitOfAHomeThatHoldsADollar(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "d$e")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldIn(t, home)
+	expectfail.Run(t, "start of a home whose path holds a $ refuses the bind of the fragment's own container: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
+		r, err := w.unit("start")
+		if err != nil || r.Started == nil || r.Started.Instance != "started" || w.box(caseUnit) == nil || !w.box(caseUnit).running {
+			tb.Fatalf("start of the unit of a home at %s: %+v, %v; want the fragment started", home, r.Started, err)
+		}
+		if _, err := w.unit("stop"); err != nil || w.box(caseUnit) != nil && w.box(caseUnit).running {
+			tb.Errorf("stop of the unit of a home at %s: %v; want the instance stopped and removed", home, err)
+		}
+	})
 }

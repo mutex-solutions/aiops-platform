@@ -14,6 +14,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -433,5 +434,29 @@ func TestCheckMapsAKeyByTheServesOfTheRelease(t *testing.T) {
 	r, err := (Library{Box: b}).Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: pluginDir(t, pack)})
 	if err != nil || len(r.Steps) != 8 || r.Steps[4].Outcome != def.StepPass || len(b.asked) != 1 || b.asked["launch"] != "0.2" {
 		t.Fatalf("Check = %v, %v; step 5 asked %v, want the suite of launch alone", steps(r), err, b.asked)
+	}
+}
+
+// Step 7 packs through the refusal of a version that no registry holds as a tag, which
+// plugin pack and plugin push make, and fails the step with pack's words where the
+// version carries build metadata or runs past 128 bytes; oras' local layout tag admits
+// both, so nothing else refuses them (ADR-047 decision 1, its note of 2026-12-10;
+// ADR-048 decision 1, its note of 2026-12-10).
+func TestCheckStep7RefusesAVersionNoRegistryTagHolds(t *testing.T) {
+	for _, version := range []string{"0.1.0+build.1", "0.1.0-" + strings.Repeat("a", 129)} {
+		sum := packSummary()
+		sum.Version = version
+		b := &packBox{sum: sum, suite: &launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Halves: []string{"obligations"}}}},
+			scenario: &launch.ScenarioReport{Name: "echo", Version: "1", Halves: []string{"kernel"}}}
+		l := Library{Box: checkBox{b}}
+		expectfail.Run(t, "step 7 of plugin check refuses a version that no registry holds as a tag: the seventh repair round of group 3 fixes it", func(tb testing.TB) {
+			r, err := l.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: pluginDir(t, pack)})
+			if err != nil || len(r.Steps) != 8 || r.Steps[6].Outcome != def.StepFail ||
+				!slices.ContainsFunc(r.Steps[6].Diagnostics, func(d launch.Diagnostic) bool {
+					return strings.Contains(d.Text, version) && strings.Contains(d.Text, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+				}) {
+				tb.Errorf("Check of the version %q = %q %+v, %v; want step 7 failed with pack's words", version, steps(r), r.Steps, err)
+			}
+		})
 	}
 }
