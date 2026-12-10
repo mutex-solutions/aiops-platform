@@ -1956,6 +1956,15 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       that marks such a container, which adds to `launch` 0.5 what its binds already
       report; and the refusal of the stop as before, under which a home whose unit never
       ran prints a stop or a restart of the instance of another home.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
+      review round of group 3, S2b report §4 (at) 9). The stop reads every container
+      that names the network of the unit, a stopped one too, before it stops, removes or
+      detaches anything. Beside a container that is neither the instance nor a kernel
+      container of the home it does none of them and names that container: the
+      instance runs on, so `plugin disable` and `plugin remove` report `not-stopped`
+      with a stop that works, and `plugin renew-kernel` `not-restarted` with a restart
+      that works. Not chosen: the instance removed and the network kept, with a report
+      that says so, which needs a field of `launch` and a third outcome in each command.
 
 38. **The parts of the toolbox that reach the container runtime.** The minor that
     `launch` gains at S2b adds two parts to `Tools`
@@ -4697,6 +4706,21 @@ part" that no chosen option names. The run that decision 69 asks for is due befo
       it changes that list and no other word of decision 38.
     - Options (b), (c) and (d) are not chosen: no filter table of the host, no network
       without a resolver and no hosts entry, and units on Podman stay in S2b.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
+      review round of group 3, S2b report §4 (at) 7). `host.security.rootless` is read
+      of the engine that `docker` and `docker compose` act on, the socket of the
+      invocation. `podman info` reads the store of the user that runs it, which may be
+      another engine: on a socket of rootful Podman that the site user reaches, it
+      reported the rootless store of that user, and `plugin start` ran the instance on
+      the rootful engine, whose network leaves the gateway address with the host. Podman
+      is rootless only where `podman info` says so and the info of the socket holds the
+      security option `name=rootless`, which the rootless Podman of the runs reports
+      through its compatible API; where they disagree the runtime is rootful, `Unit`
+      reads no other fact of Podman and its `start`, `stop` and `pull` refuse it with
+      the words of ADR-061 decision 45, as `Boot` and the runner do. Not chosen: every
+      call of `podman` sent to the socket of the invocation with `--url`, whose endpoint
+      would be read from the context of `docker`, which changes each call of `podman`
+      and its answers for one fact; and `podman info` alone, as before.
 
 69. **On Podman the kernel container starts on an internal network of its own** (Q30
     (a), which is option (b) of Q11 for Podman).
@@ -5278,6 +5302,18 @@ neither held the acceptance.
       of `Unit` `pull` and the preflight of the runner read both. Not chosen: a module
       that parses references, which would enter the register for what twelve lines of the
       standard library do.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
+      review round of group 3, S2b report §4 (at) 8). "On Docker nothing changes" is read
+      for the image store that the runs of this record held, the store of containerd,
+      whose container inspect reports the manifest digest as `.Image`. The classic store
+      of Docker, an engine before 29 and one upgraded to it, reports there the id of the
+      image. On Docker the state of `Unit` also reads the `RepoDigests` of the image of
+      the container, each in the form of the reference of the unit where the full names
+      agree, and the image is the pinned one where the container reports the pinned
+      digest, or where the runtime holds its image under the reference by digest of the
+      unit, which only a pull by that digest gives it. The check still fails closed: an
+      image held under no such reference is refused. Not chosen: the classic store
+      refused by name, which turns away every Docker engine that has not moved its store.
 
 #### What this record asks of the other texts
 

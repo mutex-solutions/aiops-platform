@@ -1563,6 +1563,18 @@ What the code holds at `bbfd839`:
       check 5; an image whose manifest does not hash to the pinned digest, with both
       digests; a first message whose digest differs, with check 3 and both digests; and
       suites that ran other than the attestation names, with both lists.
+      Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
+      review round of group 3, S2b report §4 (at) 1). Both digests of a first message
+      are named by the handshake entry of the binary that drives a remote process, which
+      adds the digest that the instance sent, where it is a SHA-256 digest, to the
+      denial of boot's entry; boot's entry, which a server shares, names the kept digest
+      alone, since a denial of a server names nothing that the peer sent but numbers
+      (ADR-061 decisions 52 and 61). Where the suites of a definition run, a case that
+      fails beside a proxy fiber that failed records why, so the step names check 3 and
+      both digests in that form too, the one that this step runs for a suited
+      definition. Not chosen: the sent digest named by boot's entry; and the handshake
+      run once more alone before the suites, which costs each run of the step a second
+      runner container.
     - **Without a container runtime** the suites step is reported as not run and names
       what it lacks, and `plugin verify` does not pass, since a step that did not run is
       a step that did not pass (`sdk/def/operations/v0/operations.go:502-507`;

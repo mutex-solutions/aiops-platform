@@ -1352,6 +1352,17 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     `remote-runtime`" of that note are read so. Not chosen: the variable set in
     `remote-runtime` too, which no case that it runs would read.
 
+    Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
+    review round of group 3, S2b report §4 (at) 10), on the note of 2026-12-07 above. The
+    cases that need a container runtime are the Go tests named `TestRemote*` and
+    `TestSystemdUnits*` of `cmd/aiopsctl` and `internal/container`, whatever file holds
+    each: on `e8c1eb1` they stand in `runtime_test.go`, `units_test.go`,
+    `verify_test.go`, `systemd_test.go`, `podman_test.go` and `sudorule_test.go` of
+    `cmd/aiopsctl` and in `image_test.go` of `internal/container`. The file names of the
+    first bullet of that note are read so; the targets list the cases with `go test
+    -list` over the packages, and name no file. Not chosen: a list of files kept in step
+    with the cases by hand, which the next case in a new file would make wrong again.
+
 ## Consequences
 
 - The S2b exit is decidable: eleven steps in three environments, the cases of decision
