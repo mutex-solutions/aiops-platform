@@ -22,7 +22,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -440,18 +439,16 @@ func TestAddTrustRefusesTextBeforeTheBlock(t *testing.T) {
 // as cosign writes them (ADR-020 decision 21). The umask is of the process, so this case
 // sets it and no other case runs beside it.
 func TestGenerateKeyDecidesTheModeOfItsFiles(t *testing.T) {
-	expectfail.Run(t, "the public key file is 0644 under a umask of 0077: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
-		old := syscall.Umask(0o077)
-		tb.Cleanup(func() { syscall.Umask(old) })
-		l := Library{LockWait: time.Second}
-		prefix := filepath.Join(t.TempDir(), "author")
-		if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {
-			tb.Fatalf("key generate under a umask of 0077: %v", err)
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	l := Library{LockWait: time.Second}
+	prefix := filepath.Join(t.TempDir(), "author")
+	if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {
+		t.Fatalf("key generate under a umask of 0077: %v", err)
+	}
+	for name, mode := range map[string]os.FileMode{".key": 0o600, ".pub": 0o644} {
+		if st, err := os.Stat(prefix + name); err != nil || st.Mode().Perm() != mode {
+			t.Errorf("%s under a umask of 0077: %v, %v; want mode %v", name, st, err, mode)
 		}
-		for name, mode := range map[string]os.FileMode{".key": 0o600, ".pub": 0o644} {
-			if st, err := os.Stat(prefix + name); err != nil || st.Mode().Perm() != mode {
-				tb.Errorf("%s under a umask of 0077: %v, %v; want mode %v", name, st, err, mode)
-			}
-		}
-	})
+	}
 }

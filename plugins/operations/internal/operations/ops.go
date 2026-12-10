@@ -222,13 +222,18 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	return def.Written{Paths: paths}, nil
 }
 
-// create writes data to the new file p with mode.
+// create writes data to the new file p with mode, which it sets itself: the umask of the
+// host decides the mode that os.OpenFile asks for, and key generate promises the modes
+// that cosign writes (ADR-020 decision 21).
 func create(p string, data []byte, mode os.FileMode) error {
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	err = os.Chmod(p, mode)
+	if err == nil {
+		_, err = f.Write(data)
+	}
 	if err == nil {
 		err = f.Sync()
 	}
