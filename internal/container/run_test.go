@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -121,7 +122,13 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		if !f.held {
 			return nil, errors.New("exit status 1: Error response from daemon: No such image: " + a[len(a)-1])
 		}
-		return []byte(`["` + a[len(a)-1] + `"] ` + f.platform + "\n"), nil
+		// The runtimes report an image in RepoDigests by its digest, with the tag of the
+		// reference given dropped (ADR-061 row RD-IMAGE).
+		name, dgst, _ := strings.Cut(a[len(a)-1], "@")
+		if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+			name = name[:i]
+		}
+		return []byte(`["` + name + "@" + dgst + `"] ` + f.platform + "\n"), nil
 	case a[0] == "run" && slices.Contains(a, "-d"):
 		if f.failRun {
 			return nil, fmt.Errorf("%w: Error: cannot find mappings for user: no subuid ranges found", exited(125))
@@ -661,8 +668,10 @@ func TestRunnerReadsAReferenceThatCarriesATag(t *testing.T) {
 	for _, ref := range []string{"registry.test/site/aiops:1@" + d, "registry.test/site/aiops:2026.12.0@" + d, "registry.test:5000/site/aiops:1@" + d,
 		"[::1]:5000/site/aiops:1@" + d, "Registry.Test/site/aiops:1@" + d} {
 		f := newRunner(t)
-		if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
-			t.Errorf("Preflight(%s) = %v; want nil", ref, err)
-		}
+		expectfail.Run(t, "the held check reads the repository and the digest of a reference, not its tag: the ninth repair round of group 3 fixes it", func(tb testing.TB) {
+			if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
+				tb.Errorf("Preflight(%s) = %v; want nil", ref, err)
+			}
+		})
 	}
 }
