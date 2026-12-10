@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -763,12 +762,10 @@ func TestStartWhoseStopFailsAfterANewPair(t *testing.T) {
 		if target == "systemd" {
 			again = "systemctl restart " + unit.Name("acme/echo-remote")
 		}
-		expectfail.Run(t, "a failed stop after a new pair names neither the old key nor the restart: round 5 of group 3 fixes it", func(tb testing.TB) {
-			_, err := start(t, l, home, nil)
-			if err == nil || !strings.Contains(err.Error(), "the new credential of acme/echo-remote is kept") || !strings.Contains(err.Error(), "cannot stop container") ||
-				!strings.Contains(err.Error(), "the instance holds the old key until it restarts: run \""+again+"\"") {
-				tb.Errorf("Start whose stop fails after a new pair, on the %s target: %v; want the kept credential, the old key and %q", target, err, again)
-			}
-		})
+		_, err := start(t, l, home, nil)
+		if err == nil || !strings.Contains(err.Error(), "the new credential of acme/echo-remote is kept") || !strings.Contains(err.Error(), "cannot stop container") ||
+			!strings.Contains(err.Error(), "the instance holds the old key until it restarts: run \""+again+"\"") {
+			t.Errorf("Start whose stop fails after a new pair, on the %s target: %v; want the kept credential, the old key and %q", target, err, again)
+		}
 	}
 }

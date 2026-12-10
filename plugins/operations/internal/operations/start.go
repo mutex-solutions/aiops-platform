@@ -247,7 +247,8 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 // the directories above the instance, writes a new pair and pin where the pin is absent
 // and the line of the endpoint table where the table lacks it, and labels the directory
 // of the instance. With no lock it starts the unit through Unit, after a stop where it
-// made a new pair while the instance ran, words a refusal of Unit, reads the digest of the
+// made a new pair while the instance ran, a stop that fails keeping the pair and naming
+// the restart of the target, words a refusal of Unit, reads the digest of the
 // running container back, and waits on Docker after the attach that takes the kernel
 // container out of the no-network mode.
 func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, error) {
@@ -342,9 +343,10 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	if err != nil {
 		return out, err
 	}
-	if made && running {
+	if made && running { // a stop that fails leaves the instance on the old key (decision 73)
 		if _, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: r.ID, Action: "stop"}); err != nil {
-			return out, err
+			return out, fmt.Errorf("the new credential of %s is kept, and its instance was not stopped: %w: the instance holds the old key until it restarts: run %q",
+				r.ID, err, restartCommand(st.Target, r.ID))
 		}
 	}
 	return l.run(ctx, r.Caller, h, in, out, made && running)
@@ -420,6 +422,15 @@ func stopCommand(target, id string) string {
 		return "systemctl stop " + unit.Name(id)
 	}
 	return "docker stop " + unit.Name(id)
+}
+
+// restartCommand is the restart of the unit of id on its target, as an operator runs it
+// (ADR-061 decision 73).
+func restartCommand(target, id string) string {
+	if target == "systemd" {
+		return "systemctl restart " + unit.Name(id)
+	}
+	return "docker restart " + unit.Name(id)
 }
 
 // stopUnit stops the unit of the remote plugin id with no lock, once a change that
@@ -543,10 +554,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 // not read, unread, is not-restarted with the restart to run.
 func (l Library) restart(ctx context.Context, c def.Caller, h Home, id string, st launch.UnitReport, unread error) def.UnitDone {
 	u := def.UnitDone{ID: id, Target: cmp.Or(st.Target, "compose")}
-	again := "docker restart " + unit.Name(id)
-	if u.Target == "systemd" {
-		again = "systemctl restart " + unit.Name(id)
-	}
+	again := restartCommand(u.Target, id)
 	switch {
 	case unread != nil:
 		u.Outcome, u.Reason, u.Command = def.UnitNotRestarted, unread.Error(), again
