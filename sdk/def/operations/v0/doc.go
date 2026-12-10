@@ -18,5 +18,8 @@
 // them, and a binary that does not carry them reports the suite step as not built
 // (ADR-060 decision 46). Build, added at 0.3, is dist build through the builder of
 // the toolbox (ADR-044); Smoke, added at 0.4, is plugin smoke through the same builder,
-// with which Verify builds in-process code since 0.4.
+// with which Verify builds in-process code since 0.4. Start and RenewKernel, added at
+// 0.5, are plugin start and plugin renew-kernel, through Unit of the toolbox (ADR-061
+// decisions 45, 46, 70 and 73); since 0.5 New, Check, Verify, Smoke and Inspect serve
+// remote code too (ADR-061 decisions 50, 51 and 53 to 56).
 package operations

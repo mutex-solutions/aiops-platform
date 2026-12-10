@@ -31,7 +31,9 @@ var (
 	// ErrRefused is a request that the rules refuse: a form of trust add that ADR-020
 	// decisions 5 and 6 do not allow, a key file of another kind, a key pair that
 	// exists, a signature that no trusted key verifies, a profile that the binary does
-	// not ship. A refused method writes nothing.
+	// not ship. A refused method writes nothing, but Start: a refusal of its run phase
+	// keeps the pair, the pin, the line of the endpoint table and the label that its write
+	// phase wrote (ADR-061 decision 45).
 	ErrRefused = errors.New("operations: refused")
 	// ErrLocked is a write that did not get the write lock of the home within its
 	// bound; its text names the holder from the record in write.lock (ADR-061
