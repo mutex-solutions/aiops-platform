@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -735,10 +734,8 @@ func TestUnitStopRemovesNothingBesideAForeignMember(t *testing.T) {
 	}
 	w.boxes = append(w.boxes, &box{name: "foreign", running: true, networks: []string{caseUnit}})
 	w.calls = nil
-	expectfail.Run(t, "stop removes the instance before it finds a foreign member of the network: round 4 of group 3 fixes it", func(tb testing.TB) {
-		_, err := w.unit("stop")
-		if err == nil || !strings.Contains(err.Error(), "foreign") || w.ran("docker rm") || w.ran("docker network disconnect") || w.ran("docker network rm") || w.box(caseUnit) == nil || !w.box(caseUnit).running {
-			tb.Errorf("stop beside a foreign member: %v, ran %q; want it refused with the instance running and nothing removed", err, w.calls)
-		}
-	})
+	_, err := w.unit("stop")
+	if err == nil || !strings.Contains(err.Error(), "foreign") || w.ran("docker rm") || w.ran("docker network disconnect") || w.ran("docker network rm") || w.box(caseUnit) == nil || !w.box(caseUnit).running {
+		t.Errorf("stop beside a foreign member: %v, ran %q; want it refused with the instance running and nothing removed", err, w.calls)
+	}
 }

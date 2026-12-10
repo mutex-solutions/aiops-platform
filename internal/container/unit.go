@@ -442,25 +442,18 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 
 // stop stops and removes the container of the unit name that binds the directory of the
 // instance of this home, detaches each kernel container of the home, a stopped one too,
-// and removes the network, which another container that names it keeps: on the systemd
-// target the service manager stops the unit first (ADR-047 decision 37). A container of
-// the name that binds no directory of the instance of this home is the instance of
-// another home, which it leaves with its network: no unit of this home runs, which is no
-// error (decision 33).
+// and removes the network: on the systemd target the service manager stops the unit
+// first (ADR-047 decision 37). Every container that names the network is read before
+// anything is stopped, and another container than the instance and the kernel containers
+// keeps the network and the instance as they are, which stop names. A container of the
+// name that binds no directory of the instance of this home is the instance of another
+// home, which it leaves with its network: no unit of this home runs, which is no error
+// (decision 33).
 func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
 	if f.c != nil && !slices.ContainsFunc(f.report.Container.Binds, func(b launch.Bind) bool { return b.Source == s.source }) {
 		return f.report, r.removeImage(ctx, q, s, f.podman)
 	}
-	if f.report.Target == "systemd" {
-		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
-			return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
-		}
-	}
-	if f.c != nil {
-		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil && !strings.Contains(err.Error(), "No such") {
-			return f.report, fmt.Errorf("docker rm -f %s: %w", s.name, err)
-		}
-	}
+	var kernels []string
 	if f.report.Network != nil {
 		// Every container that names the network, a stopped one too, which the members of
 		// the network do not list: a stopped kernel container that still names a network
@@ -475,15 +468,30 @@ func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts
 		}
 		for _, c := range named {
 			switch k := strings.TrimPrefix(c.Name, "/"); {
-			case k == s.name: // the instance, removed above
+			case k == s.name: // the instance, removed below
 			case !kernelOf(c, q.Home):
-				return f.report, fmt.Errorf("the container %s names the network %s and is neither the instance nor a kernel container of %s: the network was not removed", k, s.name, q.Home)
+				return f.report, fmt.Errorf("the container %s names the network %s and is neither the instance nor a kernel container of %s: nothing was stopped", k, s.name, q.Home)
 			default:
-				if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, k}}); err != nil {
-					return f.report, fmt.Errorf("docker network disconnect %s %s: %w", s.name, k, err)
-				}
+				kernels = append(kernels, k)
 			}
 		}
+	}
+	if f.report.Target == "systemd" {
+		if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
+			return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
+		}
+	}
+	if f.c != nil {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil && !strings.Contains(err.Error(), "No such") {
+			return f.report, fmt.Errorf("docker rm -f %s: %w", s.name, err)
+		}
+	}
+	for _, k := range kernels {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, k}}); err != nil {
+			return f.report, fmt.Errorf("docker network disconnect %s %s: %w", s.name, k, err)
+		}
+	}
+	if f.report.Network != nil {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "rm", s.name}}); err != nil {
 			return f.report, fmt.Errorf("docker network rm %s: %w", s.name, err)
 		}
