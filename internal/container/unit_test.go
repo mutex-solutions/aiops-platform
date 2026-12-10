@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -800,13 +799,11 @@ func TestUnitStartOnTheSystemdTargetReplacesAStoppedContainerOfItsUnit(t *testin
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	w.ctx = ctx
-	expectfail.Run(t, "start on the systemd target waits out its bound beside a stopped container of the unit file of the fragment: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
-		r, err := w.unit("start")
-		rm, start := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "systemctl start ") })
-		if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running {
-			tb.Errorf("start on the systemd target beside a stopped container of the unit file of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
-		}
-	})
+	r, err := w.unit("start")
+	rm, start := slices.Index(w.calls, "docker rm -f "+caseUnit), slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "systemctl start ") })
+	if b := w.box(caseUnit); err != nil || rm < 0 || start < rm || r.Started == nil || b == nil || !b.running {
+		t.Errorf("start on the systemd target beside a stopped container of the unit file of the fragment: %+v, %v, ran %q; want it removed, then the unit started", r.Started, err, w.calls)
+	}
 }
 
 // On the systemd target a stopped container of the unit name that neither the fragment
@@ -823,13 +820,11 @@ func TestUnitStartOnTheSystemdTargetRefusesAStoppedContainerItDidNotMake(t *test
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	w.ctx = ctx
-	expectfail.Run(t, "start on the systemd target waits out its bound beside a stopped container that the fragment did not make: the sixth repair round of group 3 fixes it", func(tb testing.TB) {
-		_, err := w.unit("start")
-		var x *launch.UnitRefusal
-		if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running"}) || w.ran("docker rm") || w.ran("systemctl start") || w.box(caseUnit) == nil {
-			tb.Errorf("start on the systemd target beside a stopped container that the fragment did not make: %v, ran %q; want the refusal of the container with nothing started or removed", err, w.calls)
-		}
-	})
+	_, err := w.unit("start")
+	var x *launch.UnitRefusal
+	if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running"}) || w.ran("docker rm") || w.ran("systemctl start") || w.box(caseUnit) == nil {
+		t.Errorf("start on the systemd target beside a stopped container that the fragment did not make: %v, ran %q; want the refusal of the container with nothing started or removed", err, w.calls)
+	}
 }
 
 // A state read that fails still reports the target, from the unit file that install

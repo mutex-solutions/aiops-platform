@@ -105,6 +105,12 @@ type inspected struct {
 		Networks map[string]struct{ IPAddress string }
 		Ports    map[string][]struct{ HostIP, HostPort string }
 	}
+	HostConfig struct {
+		// AutoRemove is the --rm of the docker run that made the container, which the unit
+		// file of a fragment writes and compose.yaml does not (ADR-047 decision 52, its
+		// note of 2026-12-10).
+		AutoRemove bool
+	}
 }
 
 // inspect returns what the runtime reports of the containers named, those that it holds.
@@ -135,6 +141,7 @@ type facts struct {
 	kernels   []inspected
 	subnets   []netip.Prefix
 	madeByFrg bool
+	unitMade  bool
 }
 
 // read reads the runtime, the target and the unit of s in home, as facts (ADR-047
@@ -193,6 +200,11 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 		// gives, so the fragment of this home made the container only where it binds the
 		// instance of this home too (ADR-047 decision 33).
 		f.c, f.madeByFrg = &c, c.Config.Labels["com.docker.compose.project"] == s.name && r.binds(c, s)
+		// The unit file that install renders from the fragment runs its instance through a
+		// docker run --rm, which docker reports as HostConfig.AutoRemove: the container of
+		// that file is told so from one that the fragment did not make (ADR-047 decision
+		// 52, its note of 2026-12-10).
+		f.unitMade = c.HostConfig.AutoRemove
 		uc := &launch.UnitContainer{Name: strings.TrimPrefix(c.Name, "/"), Running: c.State.Running, Image: c.Config.Image, Digest: c.Image, User: c.Config.User, HostUID: -1}
 		for _, m := range c.Mounts {
 			uc.Binds = append(uc.Binds, launch.Bind{Source: m.Source, Target: m.Destination, ReadOnly: !m.RW})
@@ -645,11 +657,11 @@ func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 // decision 33 with the checks of its decision 36 (G3-D39): the kernel containers of the
 // home and a network of the unit name that exists are read first, and a refusal there
 // starts nothing; then a container of the unit name that binds another directory is
-// refused, one that agrees with the fragment is left running, one that the fragment did
-// not make and that does not agree is refused where it runs, and on the compose target
-// where it does not, and otherwise the fragment runs, or on the systemd target the
-// service manager, once a container that the fragment made, which holds the name that
-// the docker run of the unit takes, is removed (decision 52); then the
+// refused, one that agrees with the fragment is left running, one that a run of the
+// fragment made, in the compose form of that file or in the form of the unit file that
+// install renders from it, is made again, and any other is refused with the difference
+// named; then the fragment runs, or on the systemd target the service manager, once the
+// container that its docker run --name holds is removed (decision 52); then the
 // network and the container are checked, and a refusal stops the instance that this run
 // started and leaves the kernel container unattached; only then is the kernel container
 // attached: on Docker by a detach from the no-network mode, once, and a connect
@@ -679,7 +691,7 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 			return f.report, x
 		}
 	}
-	instance := "started"
+	instance, replace := "started", false
 	if f.c != nil {
 		x := r.judgeContainer(f, s)
 		switch {
@@ -688,14 +700,19 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 		case x == nil:
 			instance = "running"
 		case f.madeByFrg: // the fragment makes it again
-		case f.c.State.Running || f.report.Target == "compose":
+			replace = true
+		case !f.c.State.Running && f.report.Target == "systemd" && f.unitMade:
+			// The unit file that install renders from the fragment makes it again: its
+			// docker run --rm holds the name, which docker reports as AutoRemove.
+			replace = true
+		default: // a container that the fragment did not make
 			return f.report, x
 		}
 	}
 	if instance == "started" {
 		var err error
 		if f.report.Target == "systemd" {
-			err = r.systemdStart(ctx, s, f.podman, f.c != nil && f.madeByFrg)
+			err = r.systemdStart(ctx, s, f.podman, replace)
 		} else if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
 			err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
 		}
@@ -753,11 +770,12 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 // systemdStart asks the service manager to start the unit, where the file that it loaded
 // is the one that install rendered beside the fragment, on Podman its podman/ form: the
 // unit name is a function of the id alone, and another is the unit of a site of the same
-// id, which would run on that site's home (ADR-047 decision 46). Where frg, it first
-// removes the container of the unit name that the fragment of this home made: the docker
-// run of the unit fails on its name once systemctl start has returned. Then it waits for
-// its container to run, within unitBound.
-func (r Runtime) systemdStart(ctx context.Context, s spec, podman, frg bool) error {
+// id, which would run on that site's home (ADR-047 decision 46). Where replace, it first
+// removes the container of the unit name that a run of the fragment of this home made,
+// in the compose form or in the form of that file: the docker run of the unit fails on
+// its name once systemctl start has returned. Then it waits for its container to run,
+// within unitBound.
+func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) error {
 	mine := filepath.Join(filepath.Dir(s.file), s.name+".service")
 	if podman {
 		mine = filepath.Join(filepath.Dir(s.file), "podman", s.name+".service")
@@ -772,7 +790,7 @@ func (r Runtime) systemdStart(ctx context.Context, s spec, podman, frg bool) err
 	if err != nil {
 		return fmt.Errorf("the service manager loads %s.service from %q, which is not the unit that install rendered at %s: nothing was started: %w", s.name, loaded, mine, err)
 	}
-	if frg {
+	if replace {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil {
 			return fmt.Errorf("docker rm -f %s, the container that the fragment made: %w", s.name, err)
 		}
