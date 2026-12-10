@@ -119,7 +119,9 @@ const imageManifest = "application/vnd.oci.image.manifest.v1+json"
 // build is docker buildx build of Containerfile with no attestation and an OCI export,
 // and its layout names exactly one image manifest. With no engine, or no buildx, the
 // answer is ErrNoRuntime; on the socket of Podman, where buildx does not build, a failed
-// build is ErrNoRuntime naming docker buildx and its error (G3-D40).
+// build is ErrNoRuntime naming docker buildx and its error (G3-D40), and so is the
+// refusal of the docker driver of buildx to export an OCI layout, as on the classic
+// image store of Docker, which comes before any step of the author's file.
 func (r Runtime) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
 	raw, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml"))
 	var m boot.Manifest
@@ -151,7 +153,7 @@ func (r Runtime) Image(ctx context.Context, q launch.ImageRequest) (launch.Image
 	_, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"buildx", "build", "--platform", platform, "--provenance=false",
 		"-f", filepath.Join(dir, "Containerfile"), "--output", "type=oci,tar=false," + csvField("dest="+q.Out), dir}})
 	switch {
-	case err != nil && s.podman():
+	case err != nil && (s.podman() || strings.Contains(err.Error(), "OCI exporter is not supported")):
 		return launch.ImageLayout{}, fmt.Errorf("%w: docker buildx: %v", launch.ErrNoRuntime, err)
 	case err != nil:
 		return launch.ImageLayout{}, fmt.Errorf("docker buildx build of %s: %w", q.Dir, err)

@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Image of the toolbox (ADR-047 decisions 24 and 41; G3-D16, G3-D36 and
@@ -279,12 +278,10 @@ func TestImageWithNoRuntime(t *testing.T) {
 		refusal := "exit status 1: ERROR: failed to build: OCI exporter is not supported for the docker driver. " +
 			"Switch to a different driver, or turn on the containerd image store, and try again."
 		f := &fake{server: dockerServer, gomod: os.DevNull, build: errors.New(refusal)}
-		expectfail.Run(t, "Image reports the refusal of buildx on the classic store as a failed build: round 5 of group 3 fixes it", func(tb testing.TB) {
-			_, err := Runtime{Exec: f.exec}.Image(t.Context(), q(t))
-			if !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker buildx: ") || !strings.Contains(err.Error(), "OCI exporter is not supported") {
-				tb.Errorf("Image on the classic store of Docker: %v; want ErrNoRuntime naming docker buildx and its error", err)
-			}
-		})
+		_, err := Runtime{Exec: f.exec}.Image(t.Context(), q(t))
+		if !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker buildx: ") || !strings.Contains(err.Error(), "OCI exporter is not supported") {
+			t.Errorf("Image on the classic store of Docker: %v; want ErrNoRuntime naming docker buildx and its error", err)
+		}
 	})
 }
 
