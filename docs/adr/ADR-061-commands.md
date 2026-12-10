@@ -2172,6 +2172,17 @@ such runs can be made; none was made for this text.
       Not chosen: (b) a field of `Started` that names the runtime or the network, which
       changes `operations` 0.5 and its suite; (c) the command printing the step in every
       line of none, with the hash of its home, which names a step of Podman on Docker.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fifth
+      review round of group 3, S2b report §4 (au) 9). Where step 3 made a new pair while
+      the instance ran and the stop before the start fails, or an interrupt cuts it off,
+      the new pair and the pin are kept and the instance runs on the old key; a later
+      `plugin start` finds the pin and cannot see that. `plugin start` then exits 1 with
+      the form that decision 73 gives `plugin renew-kernel`: the new credential of the id
+      is kept and its instance was not stopped, with the error of the stop, and the
+      instance holds the old key until it restarts, with the restart of its target to
+      run, `docker restart <unit name>` or `systemctl restart <unit name>`. Not chosen: a
+      later `plugin start` that finds an instance older than its pin, which needs a start
+      time that the report of `Unit` does not carry, and so a change of `launch` 0.5.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
     the version that `main` holds when the change merges, with `compatibleFrom: "0.1"`
@@ -2732,6 +2743,15 @@ such runs can be made; none was made for this text.
       form passes those two and fails each other one once. Not chosen: stubs that fail
       the two on purpose, which no plugin code can do through the remote protocol; and
       the sentence held as written, which no run can meet.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fifth
+      review round of group 3, S2b report §4 (au) 7). The Go package of a plugin is its
+      name without its hyphens, so a name that is a keyword of Go, as `select`,
+      `default` or `range`, gives a package clause that does not parse, and no Go form,
+      in-process or remote, compiles. `plugin new` refuses such an id before it writes
+      anything, naming the id and the keyword, as it refuses a remote name that
+      collides with a path of the form; the connector template, which writes no Go,
+      takes it. Not chosen: another package name for such an id, as one with a suffix,
+      which changes the rule of the package name.
 
 #### The refusals of `plugin enable`
 

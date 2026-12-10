@@ -1288,6 +1288,17 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       (ADR-061 decision 53). Not chosen: the check left to `plugin pack` alone, under
       which `plugin check` exits 0 for a directory that can never be packed, as one whose
       build file is named `Dockerfile`.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fifth
+      review round of group 3, S2b report §4 (au) 1). On Docker with the classic image
+      store the `docker` driver of `buildx` refuses an export of type `oci` before any
+      step of the build file ("OCI exporter is not supported for the docker driver"):
+      `buildx` cannot build against the socket of the invocation there, in the words of
+      the note of 2026-12-07 and of G3-D40, so `Image` returns `ErrNoRuntime` naming
+      `docker buildx` and that refusal, and step 7 of `plugin check` is `not run`. A
+      failed build of the author's file on Docker stays an error. Not chosen: the classic
+      store refused by name, which the note of 2026-12-10 at decision 73 does not take for
+      `Unit` either; and a build through a builder of the `docker-container` driver,
+      which changes the build command that the note of 2026-12-07 fixes.
 
 25. **What each command does with the image.** This adds to decision 2.
     - `plugin push` copies the image manifest and every blob it names to the repository
@@ -2968,6 +2979,17 @@ question they answer, and decision 53 writes what that fifth answer puts into de
     container that was started again as on any other, so it is held to the rendered unit
     in its image reference by digest, its user, its one bind and its network either way.
     A container that the fragment did not make is refused as written.
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fifth
+      review round of group 3, S2b report §4 (au) 2). On the systemd target the service
+      manager starts the unit, not Compose, and the `docker run --rm --name` of its unit
+      file fails on the name of a container that the fragment made, as a reboot leaves
+      the unit of the compose target, once `systemctl start` has returned. There such a
+      container, one that carries the project label of the fragment and binds the
+      instance of this home, is replaced: `Unit` removes it with `docker rm -f` once the
+      file that the service manager loads is the one that install rendered, and then
+      starts the unit through the service manager (ADR-061 decision 48). Not chosen: a
+      refusal that names the container and the conflict, which leaves to the operator a
+      step that this decision gives to `plugin start`.
 
 53. **The endpoint table: the attempt value of a line, its writers, and when
     `sidecars-static` reads the file again.** This adds to decision 29. The owner's
