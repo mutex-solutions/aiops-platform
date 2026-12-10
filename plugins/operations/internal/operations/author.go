@@ -660,8 +660,16 @@ func (l Library) Build(ctx context.Context, r def.BuildRequest) (launch.Built, e
 // the builder (ADR-061 decision 55, reading 3).
 func (l Library) Smoke(ctx context.Context, r def.BuildRequest) (launch.Built, error) {
 	if filepath.IsAbs(r.Plugin) {
-		if sum, _, err := l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: r.Plugin}); err == nil && slices.Contains(sum.Runtimes, "remote") {
-			return l.smokeRemote(ctx, r, sum)
+		sum, diags, err := l.Box.ReadManifest(ctx, launch.ManifestRequest{Dir: r.Plugin})
+		if err == nil {
+			for _, d := range diags {
+				if !d.Warning {
+					return launch.Built{}, refused("plugin.yaml: %s", d.Text)
+				}
+			}
+			if slices.Contains(sum.Runtimes, "remote") {
+				return l.smokeRemote(ctx, r, sum)
+			}
 		}
 	}
 	if err := def.SmokeForm(r); err != nil {
