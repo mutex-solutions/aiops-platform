@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -282,11 +281,9 @@ func TestRunnerReadsAReferenceOfAnIPv6Registry(t *testing.T) {
 	_, d, _ := strings.Cut(runnerRef, "@")
 	for _, ref := range []string{"[::1]:5000/site/aiops@" + d, "[2001:db8::1]:5000/site/aiops@" + d, "Registry.Test/site/aiops@" + d} {
 		f := newRunner(t)
-		expectfail.Run(t, "the preflight refuses a reference of a registry named by an IPv6 literal: round 5 of group 3 fixes it", func(tb testing.TB) {
-			if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
-				tb.Errorf("Preflight(%s) = %v; want nil", ref, err)
-			}
-		})
+		if err := (Runtime{Exec: f.exec}).Preflight(t.Context(), ref, elfOf(elf.EM_X86_64, "")); err != nil {
+			t.Errorf("Preflight(%s) = %v; want nil", ref, err)
+		}
 	}
 }
 

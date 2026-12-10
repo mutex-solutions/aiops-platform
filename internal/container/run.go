@@ -336,9 +336,20 @@ type Runner struct {
 	Test           string
 }
 
-// reference is a reference of a registry by digest: a name that is no path, and a
-// digest of SHA-256.
-var reference = regexp.MustCompile(`^[a-z0-9][^@/]*(/[^@]+)?@sha256:[0-9a-f]{64}$`)
+// reference reports whether image is a reference of a registry by digest, in its full
+// form: a registry whose host is a name, in capitals too, or an IPv6 literal in brackets
+// with its port, as dist use writes it into image.yaml and the runtime reads it; a name
+// that is no path; and a reference part that is a digest of SHA-256 (ADR-061 decision
+// 81).
+func reference(image string) bool {
+	return referenceForm.MatchString(fullName(image))
+}
+
+// referenceForm is the form of a reference of a registry by digest: a host, a name of one
+// or more segments under it, and a digest of SHA-256. The host is a name, whose capitals
+// a registry admits, or an IPv6 literal in brackets, each with an optional port; a
+// reference part that is a tag is refused, as a path is (ADR-061 decision 81).
+var referenceForm = regexp.MustCompile(`^(?:\[[0-9A-Fa-f:.]+\](?::[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._-]*)(?::[0-9]+)?(?:/[^@/:]+)+@sha256:[0-9a-f]{64}$`)
 
 // machines are the ELF machines that a platform of an image runs, by its architecture.
 var machines = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
@@ -461,7 +472,7 @@ func (r Runtime) preflight(ctx context.Context, image string, bin []byte) (serve
 		return s, err
 	case s.podman() && !rootless:
 		return s, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
-	case !reference.MatchString(image):
+	case !reference(image):
 		return s, fmt.Errorf("%w: %s: no reference of a registry by digest, <name>@sha256:<digest>", launch.ErrNoImage, image)
 	}
 	ok, platform, err := r.held(ctx, s.podman(), image)
