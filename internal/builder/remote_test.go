@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The test file of suites/runtime-remote.test is written from the signed manifest that
@@ -56,22 +55,20 @@ func TestRemoteSuiteTest(t *testing.T) {
 			}
 		}},
 		{"the text passes the dispatch of each hook marked remote", func(t testing.TB) {
-			expectfail.Run(t, "expectfail: the text passes a dispatch of each hook marked remote, which it does not yet", func(t testing.TB) {
-				src, err := RemoteSuiteTest(read(t, "test/dist/distribution.yaml"))
-				for _, want := range []string{
-					"Fake: func() (kernel.Plugin, map[string]remotesuite.Dispatch) {",
-					`"probe/seen": func(ctx context.Context, msg string) (any, error) { return f2.Dispatch(ctx, d2.Seen, msg) }`,
-					`"probe/signed": func(ctx context.Context, msg string) (any, error) { return f2.Dispatch(ctx, d2.Signed, msg) }`,
-				} {
-					if err != nil || !strings.Contains(string(src), want) {
-						t.Errorf("the test file of test/dist holds no %q (%v):\n%s", want, err, src)
-					}
+			src, err := RemoteSuiteTest(read(t, "test/dist/distribution.yaml"))
+			for _, want := range []string{
+				"Fake: func() (kernel.Plugin, map[string]remotesuite.Dispatch) {",
+				`"probe/seen": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d2.Seen, msg) }`,
+				`"probe/signed": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d2.Signed, msg) }`,
+			} {
+				if err != nil || !strings.Contains(string(src), want) {
+					t.Errorf("the test file of test/dist holds no %q (%v):\n%s", want, err, src)
 				}
-				// The serves of the release mark no hook remote, so its text holds no dispatch.
-				if src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml")); err != nil || strings.Contains(string(src), "remotesuite.Dispatch") {
-					t.Errorf("the test file of the release holds a dispatch (%v), and its serves mark no hook remote:\n%s", err, src)
-				}
-			})
+			}
+			// The serves of the release mark no hook remote, so its text holds no dispatch.
+			if src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml")); err != nil || strings.Contains(string(src), "remotesuite.Dispatch") {
+				t.Errorf("the test file of the release holds a dispatch (%v), and its serves mark no hook remote:\n%s", err, src)
+			}
 		}},
 		{"the release serves no callback", func(t testing.TB) {
 			src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml"))

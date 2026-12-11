@@ -246,11 +246,32 @@ func whyIn(ctx context.Context, root *kernel.Root, f *kernel.Fiber) string {
 // decision 51; G4-D44).
 var dispatchBound = 2 * time.Second
 
-// dispatchHooks returns one line for each hook of the run's plugin.yaml that the dispatch
-// fails: step 4 runs each hook once per stage, through the dispatch of its definition
-// (ADR-063 decision 51; G4-D44).
-func (Binary) dispatchHooks(testing.TB, []boot.ManifestHook, map[string]Dispatch) []string {
-	return nil
+// dispatchHooks runs each hook of the run's plugin.yaml once per stage through the
+// dispatch of its definition, under dispatchBound, and returns one line for each that
+// fails: a hook that no served definition dispatches, one that answers nothing, one that
+// errs, and one that passes its bound (ADR-063 decision 51; G4-D44). The chain of the
+// fake holds the listener that the proxy registered, so the call of the dispatch makes the
+// listener's call, and the callback that the listener makes inside it.
+func (Binary) dispatchHooks(t testing.TB, hooks []boot.ManifestHook, ds map[string]Dispatch) []string {
+	t.Helper()
+	var out []string
+	for _, h := range hooks {
+		d, ok := ds[h.Hook]
+		if !ok {
+			out = append(out, fmt.Sprintf("the hook %s at the stage %s: no served definition dispatches it", h.Hook, h.Stage))
+			continue
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), dispatchBound)
+		answer, err := d(ctx, h.Hook+"@"+h.Stage)
+		cancel()
+		switch {
+		case err != nil:
+			out = append(out, fmt.Sprintf("the hook %s at the stage %s: %v", h.Hook, h.Stage, err))
+		case answer == nil:
+			out = append(out, fmt.Sprintf("the hook %s at the stage %s: no listener answered the dispatch", h.Hook, h.Stage))
+		}
+	}
+	return out
 }
 
 // Activation is step 4 (ADR-063 decision 17): the handshake, one activation with the fakes

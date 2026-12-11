@@ -12,7 +12,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	probe "github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0"
 	probefake "github.com/mutex-solutions/aiops-platform/test/dist/def/probe/v0/fake"
@@ -24,7 +23,8 @@ var probeEvents = map[string]*kernel.Event[string]{"probe/seen": probe.Seen, "pr
 // probeListener mounts the fake of probe and a fiber that listens on each hook of hooks at
 // its stage, as the proxy's listener does through the wire form of probe, and answers with
 // answer. It returns the dispatch of each hook of probe, by its name, and what the
-// listeners heard, one line per call as "<hook>@<stage> <message>".
+// listeners heard, one line per call as "<hook>@<stage> <message>". A case gives it a root
+// of its own: a second kernel root in one test function reaches no listener.
 func probeListener(t testing.TB, hooks []boot.ManifestHook, answer func(ctx context.Context, stage, msg string) (string, error)) (map[string]Dispatch, func() []string) {
 	t.Helper()
 	fake, p := probefake.New()
@@ -69,8 +69,8 @@ func probeListener(t testing.TB, hooks []boot.ManifestHook, answer func(ctx cont
 // one that errs and one that passes its bound each fail step 4 with one line that names
 // the hook and the stage.
 func TestTheDispatchOfTheHooks(t *testing.T) {
-	expectfail.Run(t, "expectfail: step 4 dispatches the served remote hooks after Activated, which the runner does not yet", func(t testing.TB) {
-		hooks := []boot.ManifestHook{{Hook: "probe/seen", Stage: "early"}, {Hook: "probe/seen", Stage: "late"}}
+	hooks := []boot.ManifestHook{{Hook: "probe/seen", Stage: "early"}, {Hook: "probe/seen", Stage: "late"}}
+	t.Run("each hook is dispatched once per stage that the manifest lists", func(t *testing.T) {
 		// The listener of each stage answers the dispatch of its own stage and lets the
 		// dispatch of the other go on, as a listener that answers only its message does.
 		ds, heard := probeListener(t, hooks, func(_ context.Context, stage, msg string) (string, error) {
@@ -95,9 +95,9 @@ func TestTheDispatchOfTheHooks(t *testing.T) {
 		if !slices.Contains(heard(), "probe/seen@late probe/seen@late") {
 			t.Errorf("the listener of the late stage heard %q; want the dispatch of its stage", heard())
 		}
-
-		// A listener that errs answers nothing, so the dispatch of the hook fails with one
-		// line that names the hook and the stage.
+	})
+	t.Run("a listener that errs fails step 4 with one line naming the hook and the stage", func(t *testing.T) {
+		// A listener that errs answers nothing, so the dispatch of the hook fails.
 		bad, _ := probeListener(t, hooks[:1], func(context.Context, string, string) (string, error) {
 			return "", context.DeadlineExceeded
 		})
@@ -105,14 +105,16 @@ func TestTheDispatchOfTheHooks(t *testing.T) {
 			lines[0] != "the hook probe/seen at the stage early: no listener answered the dispatch" {
 			t.Errorf("the dispatch of a listener that errs = %q; want one line naming the hook and the stage", lines)
 		}
-
-		// A hook of the manifest that nothing of the served data dispatches fails, since
-		// the run lists it and no dispatch of the release answers it.
+	})
+	t.Run("a hook that no served definition dispatches fails step 4", func(t *testing.T) {
+		// The run lists a hook that nothing of the served data dispatches, and no dispatch
+		// of the release answers it.
 		if lines := (Binary{}).dispatchHooks(t, hooks[:1], map[string]Dispatch{}); len(lines) != 1 ||
 			lines[0] != "the hook probe/seen at the stage early: no served definition dispatches it" {
 			t.Errorf("the dispatch of a hook that nothing serves = %q; want one line naming the hook and the stage", lines)
 		}
-
+	})
+	t.Run("a dispatch passes its bound", func(t *testing.T) {
 		// A listener that passes the bound of the dispatch fails it with the bound's error.
 		defer func(b time.Duration) { dispatchBound = b }(dispatchBound)
 		dispatchBound = 50 * time.Millisecond
