@@ -498,6 +498,10 @@ check:
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/kernelside 2000 provisional
+	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
+	@# python/ except tests/ and the generated files, _build/ included, counted from the
+	@# commit that creates the directory (G4-D1).
+	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(KC) lines tools/adaptergen 2100 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
@@ -516,7 +520,9 @@ check:
 	$(KC) coverage sdk/kernel/cover.out $(MOD)/sdk/kernel
 	@# ADR-054 decision 13: the import boundary U2 reads the upstream register, and from
 	@# the first .proto file after the handshake file the imports of every .proto file,
-	@# resolved against the roots of tools/proto-roots.txt (decisions 39 and 44). ADR-060
+	@# resolved against the roots of tools/proto-roots.txt (decisions 39 and 44); from
+	@# the commit that creates python/ the imports of every Python file there, against
+	@# tools/python-stdlib.txt and imports.python (decision 38). ADR-060
 	@# decision 28: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl. ADR-061
 	@# decision 21: no part of the toolbox (plugingen, the analyzer, the templates, the
 	@# suites) in cmd/aiops. ADR-044, Consequences: no package of golang.org/x/mod in
@@ -535,8 +541,9 @@ check:
 	@# so it needs the network and linux/amd64, and fails on a generated file under
 	@# sdk/remote that differs from what it writes, is missing or is a stray.
 	go run ./tools/adaptergen .
-	@# ADR-054 decisions 12, 14, 15 and 22, ADR-060 decision 51: the register check U7,
-	@# the name lint U1 and suite neutrality U3.
+	@# ADR-054 decisions 12, 14, 15, 22, 37 and 44, ADR-060 decision 51: the register
+	@# check U7, the name lint U1 and suite neutrality U3, over python/ from the commit
+	@# that creates it.
 	go run ./tools/register .
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader

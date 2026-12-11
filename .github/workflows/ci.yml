@@ -187,7 +187,10 @@ jobs:
         # (6,200 until then), and two rows: internal/container, the toolbox package that
         # runs the container runtime, 1,800 lines by the note of 2026-12-11, and
         # plugins/operations/internal/unit, the renderer of the unit files, 700; the
-        # adapter generator has 2,100 lines by the group 4 note of the same day.
+        # adapter generator has 2,100 lines by the group 4 note of the same day. The
+        # hand-written Python of the SDK is counted from the commit that creates python/,
+        # every .py under it except tests/ and the generated files, at 2,500 provisional
+        # (G4-D1).
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
@@ -212,6 +215,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2000 provisional
+          go run ./tools/kernelcheck lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
           go run ./tools/kernelcheck lines tools/adaptergen 2100 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 800 provisional
@@ -227,7 +231,9 @@ jobs:
         # docs/architecture/07-c4-plugin-sdk.md:27-48; the import boundary U2 of ADR-054
         # decision 13 reads the modules, plugins and importers of the upstream register.
         # It reads the imports of every .proto file outside testdata too, resolved
-        # against the roots of tools/proto-roots.txt (ADR-054 decisions 39 and 44).
+        # against the roots of tools/proto-roots.txt (ADR-054 decisions 39 and 44), and
+        # from the commit that creates python/ the imports of every Python file there,
+        # against tools/python-stdlib.txt and imports.python (ADR-054 decision 38).
         # The closure of cmd/aiops holds no fake or sdk/testkit package, no part of the
         # toolbox that aiopsctl alone links (ADR-061 decision 21) and no package of
         # golang.org/x/mod but semver and sumdb/note, which sigstore-go links, since the
@@ -265,12 +271,12 @@ jobs:
         # ADR-054 decision 12, ADR-060 decisions 36 and 51: every module of the package
         # graphs has an entry of tools/upstream-components.yaml at its pin, and no entry
         # breaks the schema or a clause of decision 12. Reads the module cache only.
-        # ADR-054 decisions 14, 15 and 22: no name of an entry in sdk/, boot/, loader/,
-        # the ids of the plugins and the documentation places of 00-decisions.md outside
-        # the places the register gives it. From S2b the entries grpc-go and protobuf-go
-        # hold the wire of the remote protocol, whose tokens the item of ADR-054 decision
-        # 26 places (decisions 27 and 35), and the entry protoc the compiler release that
-        # the adapter generator runs (decision 33).
+        # ADR-054 decisions 14, 15, 22, 37 and 44: no name of an entry in sdk/, boot/,
+        # loader/, python/, the ids of the plugins and the documentation places of
+        # 00-decisions.md outside the places the register gives it. From S2b the entries
+        # grpc-go and protobuf-go hold the wire of the remote protocol, whose tokens the
+        # item of ADR-054 decision 26 places (decisions 27 and 35), and the entry protoc
+        # the compiler release that the adapter generator runs (decision 33).
         run: go run ./tools/register .
       - name: Boot and loader statement coverage profiles
         run: |

@@ -18,3 +18,11 @@ plugins/reload-socket/testdata/run/
 # The pinned programs and the machine of make systemd-units outside CI, where
 # RUNTIME_DIR keeps its default (Makefile).
 /.runtime/
+
+# The Python state and build output (ADR-063 decision 18; G4-D51): the caches of an
+# interpreter, and the per-checkout venv and wheel directory of the Makefile (G4-D45).
+__pycache__/
+*.pyc
+.pytest_cache/
+/.python/
+examples/*/wheels/

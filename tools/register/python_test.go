@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonRegister reads the register of the repository, whose entry river carries a name
@@ -70,34 +68,22 @@ func TestPythonPlaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := lint(r, ps)
-	expectfail.Run(t, "places does not read python/ yet", func(t testing.TB) {
-		t.Helper()
-		if !finding(bad, `python/work.py:1: U1: "river" is a name of the register entry river`) {
-			t.Errorf("U1 reads no name in a written Python file: %q", bad)
-		}
-	})
-	expectfail.Run(t, "neutral does not read a fake under python/ yet", func(t testing.TB) {
-		t.Helper()
-		if !finding(bad, `python/tests/fake/x.py:1: U3: "river" is a name of the register entry river`) {
-			t.Errorf("U3 reads no name in a fake under python/: %q", bad)
-		}
-	})
-	expectfail.Run(t, "a generated Python file is no place yet", func(t testing.TB) {
-		t.Helper()
-		if !slices.ContainsFunc(ps, func(p place) bool { return p.key == "python/aiops_sdk/defs/zz_glue.py" }) {
-			t.Errorf("the path of a generated Python file is no place")
-		}
-		if !finding(bad, `python/aiops_sdk/defs/zz_glue.py:3: U1: "river" is a name of the register entry river`) {
-			t.Errorf("the header of a generated Python file exempts it from U1: %q", bad)
-		}
-	})
-	expectfail.Run(t, "the item of decision 26 has no place under python/ yet", func(t testing.TB) {
-		t.Helper()
-		if !slices.ContainsFunc(ps, func(p place) bool { return p.key == "python/aiops_sdk/serve.py:1" }) {
-			t.Errorf("the serving module is no place of the item of decision 26")
-		}
-		if finding(bad, "serve.py") {
-			t.Errorf("a name that the item of decision 26 gives python/ is refused: %q", bad)
-		}
-	})
+	if !finding(bad, `python/work.py:1: U1: "river" is a name of the register entry river`) {
+		t.Errorf("U1 reads no name in a written Python file: %q", bad)
+	}
+	if !finding(bad, `python/tests/fake/x.py:1: U3: "river" is a name of the register entry river`) {
+		t.Errorf("U3 reads no name in a fake under python/: %q", bad)
+	}
+	if !slices.ContainsFunc(ps, func(p place) bool { return p.where == "python/aiops_sdk/defs/zz_glue.py:1" }) {
+		t.Errorf("the leading line of a generated Python file is no place")
+	}
+	if !finding(bad, `python/aiops_sdk/defs/zz_glue.py:3: U1: "river" is a name of the register entry river`) {
+		t.Errorf("the header of a generated Python file exempts it from U1: %q", bad)
+	}
+	if !slices.ContainsFunc(ps, func(p place) bool { return p.where == "python/aiops_sdk/serve.py:1" }) {
+		t.Errorf("the serving module is no place of the item of decision 26")
+	}
+	if finding(bad, "serve.py") {
+		t.Errorf("a name that the item of decision 26 gives python/ is refused: %q", bad)
+	}
 }

@@ -81,15 +81,17 @@ func within(key, s string) bool {
 	return s == "every place" || key == s || strings.HasSuffix(s, "/") && strings.HasPrefix(key, s)
 }
 
-// neutral reports whether the repository path is in a fake or a suite of a definition
-// or in sdk/testkit/sqlfake, the places of suite neutrality U3 (decision 15;
+// neutral reports whether the repository path is in a fake or a suite of a definition,
+// in sdk/testkit/sqlfake, or from the commit that creates it in python/, whose fake or
+// conformance directory is read as one under sdk/def/ (decisions 15 and 37;
 // 07-c4-plugin-sdk.md:28). Its other clause, no import of an entry's module there, is
 // the import analyzer's: the rule on the definitions refuses any module outside the
 // repository, and U2 any module whose entry does not list sdk/testkit. Its clause on
 // cassettes has no case before the first cassette (S8a).
 func neutral(key string) bool {
 	seg := strings.Split(key, "/")
-	return strings.HasPrefix(key, "sdk/def/") && (slices.Contains(seg, "fake") || slices.Contains(seg, "conformance")) ||
+	sdk := strings.HasPrefix(key, "sdk/def/") || strings.HasPrefix(key, "python/")
+	return sdk && (slices.Contains(seg, "fake") || slices.Contains(seg, "conformance")) ||
 		strings.HasPrefix(key, "sdk/testkit/sqlfake/")
 }
 
@@ -142,9 +144,10 @@ func splitCamel(s string) []string {
 	return append(parts, string(r[start:]))
 }
 
-// places returns what U1 reads at S2a (decisions 14 and 22): every file and its path
-// under sdk/, boot/ and loader/, the SDK tree holding every definition, hook, fake and
-// suite; the id and the configSchema of every plugin under plugins/, which at S2a are
+// places returns what U1 reads at S2a (decisions 14 and 22) and, from the commit that
+// creates it, python/ (decisions 37 and 44): every file and its path under sdk/, boot/,
+// loader/ and python/, the SDK tree holding every definition, hook, fake and suite; the
+// id and the configSchema of every plugin under plugins/, which at S2a are
 // the rows of aiops-core and aiops-cli, the schema read as JSON, its property names,
 // keywords and string values; each command path that a command row lists in
 // fixtures/commands/paths.json (ADR-061 decision 5), read as an id is; the row ids and
@@ -152,7 +155,7 @@ func splitCamel(s string) []string {
 // places of 00-decisions.md.
 func places(root string) ([]place, error) {
 	var out []place
-	for _, d := range []string{"sdk", "boot", "loader"} {
+	for _, d := range []string{"sdk", "boot", "loader", "python"} {
 		err := filepath.WalkDir(filepath.Join(root, d), func(p string, de fs.DirEntry, err error) error {
 			if err != nil || de.IsDir() {
 				return err
