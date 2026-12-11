@@ -1283,6 +1283,17 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 - (b) **The cap of `sdk/testkit/expectfail`.** On 2026-11-29 the owner set it at 150 lines, under decision 36, in place of the provisional cap of 100 lines that the table of the decision does not hold. The Makefile, `ci.yml` and the caps test hold it from `3eb10d7`. The commits before it keep the cap of 100 lines, since `0be42f2` keeps the package under that cap and says so; the package stands at 100 lines from that commit. The table of decision 36 holds the row from a dated note of 2026-11-29 on `main`.
 - (c) **ADR-061 Q18 and the S2b part of ADR-047**, as §2 has them: `sidecars` and `sidecars-static` are built again after both.
 - (d) **The licence record, 10.5 (g)**: an older permission notice on `third_party/cares/ares_build.h` of the `grpcio` sdist, which every build of the extension is compiled with and which 7.1 holds under no identifier (`60dd1a2`). ADR-063 decision 52 has the owner asked with the text before the first Python dependency merges.
+  Note of 2026-12-11, on the course taken on 10.5 (g): under the owner's
+  delegation of 2026-12-05 the conservative course of G4-D28 (a) is taken for
+  this point, and for the component alone. The notice is carried whole in
+  `THIRD_PARTY_LICENSES/` of the wheel, recorded by name under
+  `LicenseRef-cares-ares-build-h` (G4-D29), because
+  `third_party/cares/ares_build.h` is compiled with every Linux build of the
+  extension; the note of the course stands at 10.5 (g) of the licence record,
+  with the point of 10.5 (a) to (c) and (e) to (g), each for the owner's review
+  at the release. The first Python dependency merges with that record, whose
+  section 12 reads the interpreter, the standard library, the base image and the
+  action (ADR-063 decision 52).
 - (e) **ADR-041 question Q28**, how the version that `Identify.version` carries reaches `Serve`. It blocks the commit of `sdk/remotehost` that writes `remotehost.Serve`, which removes the three marks of `TestCross` (§1), and the remote Go form of the template in group 3.
   Answered 2026-12-01, in the owner answers of 2026-12-01 on group 1: (a). The entry is `remotehost.Serve(ctx, plugin kernel.Plugin, version string, manifest []byte, adapters ...remote.Adapter) error`. The `main` keeps the version in step with its `plugin.yaml`, and `plugin check` and `Identify` catch a drift. `ac01012` writes `Serve` and removes the three marks of `TestCross` (§1); the remote Go form of the template follows in group 3. The addition of 2026-12-01 under ADR-041 decision 35 records the answers of that set and where each is recorded.
 - (f) **ADR-041 question Q29**, the numbers of the fields of a definition's messages. The protos of `echoers` and `stampers` give each field the number 1, which holds under either option, and the generator reads the numbers from the proto and does not check them. Under (a) the generator gains the check, with a failing case first.
