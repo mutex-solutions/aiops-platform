@@ -575,19 +575,39 @@ def run_check(case: Path) -> dict:
 
 
 @pytest.mark.parametrize("case", sorted(path.name for path in CORPUS.iterdir() if path.is_dir()))
-def test_the_corpus_of_decision_27(tmp_path, case):
-    """Each case is written by the command and read back as the input of the case states it."""
+def test_the_corpus_of_decision_27(case):
+    """Each case is written by the command and read back as the input of the case states it.
+
+    The case is copied under the tests, inside the root module of the repository: step 4
+    of plugin check compiles the binary that drives a remote process there, and a case
+    outside the module answers launch.ErrNotCarried to the aiopsctl of the repository,
+    which then answers an error rather than a report (ADR-044 decisions 34 and 44;
+    G4-D38's note of 2026-12-11). Steps 1 to 3 are the ones the corpus holds; a step 4
+    that the case's process cannot serve fails the step and stands in the report.
+    """
     source = CORPUS / case
-    copy = tmp_path / case
-    shutil.copytree(source, copy)
-    written = copy / "plugin.yaml"
-    if written.exists():
-        written.unlink()
-    result = subprocess.run([str(console()), "manifest", str(copy)], capture_output=True, text=True, cwd=tmp_path)
-    assert result.returncode == 0, result.stderr
-    assert written.exists()
-    report = run_check(copy)
-    assert report["Manifest"] == expected(source)
+    work = TESTS / ".corpus"
+    copy = work / case
+    shutil.rmtree(copy, ignore_errors=True)
+    work.mkdir(exist_ok=True)
+    try:
+        shutil.copytree(source, copy)
+        written = copy / "plugin.yaml"
+        if written.exists():
+            written.unlink()
+        result = subprocess.run([str(console()), "manifest", str(copy)], capture_output=True, text=True, cwd=work)
+        assert result.returncode == 0, result.stderr
+        assert written.exists()
+        report = run_check(copy)
+        assert report["Manifest"] == expected(source)
+        for step in report["Steps"][:3]:
+            assert step["Outcome"] == "pass", (step, report["Steps"][3])
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+        try:
+            work.rmdir()
+        except OSError:
+            pass
 
 
 def test_the_corpus_holds_each_string_of_decision_27():

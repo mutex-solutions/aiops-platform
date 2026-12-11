@@ -330,17 +330,17 @@ func TestPythonActivation(t *testing.T) {
 			if len(stages) != 2 || stages[0] == stages[1] {
 				tb.Fatalf("the listeners' stages: %v, want two", stages)
 			}
-			// The listener of each stage calls Echo through the callback envelope and raises
-			// unless the answer is its word, so a call that returns without an error is the
-			// callback and the listener both having arrived; a listener that answers nothing
-			// answers the empty reply of its call (ADR-041 decision 14).
-			for _, effect := range []uint64{2, 3} {
+			// The listener of each stage calls Echo through the callback envelope, raises
+			// unless the answer is its word, and answers its call with that word, so a call
+			// that returns the stage's word is the callback and the listener both having
+			// arrived (ADR-041 decision 14; ADR-063 decision 51).
+			for i, effect := range []uint64{2, 3} {
 				var reply probe.EchoReply
 				if err := conn.Invoke(ctx, effect, probePath, &probe.EchoRequest{Msg: "seen"}, &reply); err != nil {
 					tb.Fatalf("the listener call of effect %d: %v", effect, err)
 				}
-				if reply.GetResult() != "" {
-					tb.Fatalf("the listener call of effect %d answered %q, want the empty answer", effect, reply.GetResult())
+				if reply.GetResult() != stages[i] {
+					tb.Fatalf("the listener call of effect %d answered %q, want the word of its stage %q", effect, reply.GetResult(), stages[i])
 				}
 			}
 			if callbacks != 2 {

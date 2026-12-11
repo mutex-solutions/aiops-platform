@@ -46,20 +46,26 @@ class Echoer(echoers_v0.Echoer):
         return msg
 
 
-@listens(probe_v0.PROBE_SEEN, "early", config=Config)
+@listens(probe_v0.PROBE_SEEN, "early", wants=(probe_v0.PROBE,), config=Config)
 def seen_early(ctx, msg):
-    ctx.probe = client(ctx)
-    echo(ctx, "early")
+    return echo(ctx, "early")
 
 
 @listens(probe_v0.PROBE_SEEN, "late", wants=(probe_v0.PROBE,), config=Config)
 def seen_late(ctx, msg):
-    ctx.probe = client(ctx)
-    echo(ctx, "late")
+    return echo(ctx, "late")
 
 
 def echo(ctx, word):
-    """echo calls Echo through the client and raises unless the answer is the message."""
+    """echo calls Echo through the client and answers the call with its answer.
+
+    Step 4 dispatches each hook that the manifest lists, once per stage, and fails a hook
+    that no listener answers (ADR-063 decision 51; G4-D44): the listener answers with the
+    answer of the callback that it makes inside its call, and raises unless that answer is
+    the message it asked for.
+    """
+    ctx.probe = client(ctx)
     reply = ctx.probe.echo(word)
     if reply != word:
         raise RuntimeError(f"the callback answered {reply!r} to {word!r}")
+    return reply
