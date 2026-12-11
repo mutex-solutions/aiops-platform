@@ -1,25 +1,40 @@
-# The fixture acme/pyprobe, a Python plugin of the test definition probe: a directory
-# that holds plugin.toml is the directory of a Python plugin, and this file is what
-# aiops-sdk manifest writes from it (ADR-048 decisions 25 to 27; ADR-061 decision 51).
-# Its entrypoint starts the package as written, and it listens on probe/seen at the two
-# stages of the hook, as python/tests/plugins/probe_user does (ADR-063 decision 51).
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
 manifestVersion: "1.0"
-id: acme/pyprobe
-version: 0.1.0
-title: Pyprobe
-license: Apache-2.0
-publisher: {id: acme}
-stability: experimental
-scope: [process]
-runtimes: [remote]
-entrypoint: python -m acme_pyprobe
+id: "acme/pyprobe"
+version: "0.1.0"
+title: "Pyprobe"
+license: "Apache-2.0"
+publisher:
+  id: "acme"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m acme_pyprobe"
 uses:
-  - {key: probe, major: 0, as: need}
+  - key: "probe"
+    major: 0
+    as: "need"
 provides: []
 registers: []
 hooks:
-  - {hook: probe/seen, stage: early}
-  - {hook: probe/seen, stage: late}
-configSchema: {}
+  - hook: "probe/seen"
+    stage: "early"
+  - hook: "probe/seen"
+    stage: "late"
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties":
+    "name":
+      "default": "pyprobe"
+      "type": "string"
+  "type": "object"
 durable: []
-requires: {remoteProtocol: [0], definitions: {probe: ["0.1"]}}
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "probe":
+      - "0.1"

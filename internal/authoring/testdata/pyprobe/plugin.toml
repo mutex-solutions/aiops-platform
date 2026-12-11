@@ -16,4 +16,4 @@ entrypoint = "python -m acme_pyprobe"
 id = "acme"
 
 [python]
-module = "acme_pyprobe.__main__"
+module = "acme_pyprobe"
