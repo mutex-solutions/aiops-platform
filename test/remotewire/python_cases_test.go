@@ -21,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	probe "github.com/mutex-solutions/aiops-platform/test/remotewire/probe/v0"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
@@ -73,7 +72,7 @@ func TestPythonHandshake(t *testing.T) {
 	})
 	t.Run("a second Hello on one Unix socket is a new connection", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() refuses a new connection on one Unix socket", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			r.hello(kernelHello())
@@ -91,7 +90,7 @@ func TestPythonHandshake(t *testing.T) {
 			if f := r.recv(); f.GetIdentify() == nil || f.GetRe() != id {
 				tb.Fatalf("the answer to Open: %v, want an Identify answering %d", f, id)
 			}
-		})
+		}(t)
 	})
 	t.Run("a second Hello on one TLS connection is refused", func(t *testing.T) {
 		python(t)

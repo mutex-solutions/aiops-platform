@@ -100,7 +100,7 @@ class Activation:
 class Session:
     """The session of one connection."""
 
-    def __init__(self, host, grpc_ctx, requests):
+    def __init__(self, host, grpc_ctx, requests, ended=None):
         self.host = host
         self.grpc = grpc_ctx
         self.requests = requests
@@ -111,6 +111,7 @@ class Session:
         self.waiting: set[str] = set()
         self.next_id = 0
         self.pending: dict[int, queue.Queue] = {}
+        self._ended = ended
         self.done = threading.Event()
         self.status: errors.Status | None = None
         self.open: str | None = None
@@ -408,6 +409,8 @@ class Session:
         self._end(None)
         self.changer.join(timeout=5)
         self._dispose()
+        if self._ended is not None:
+            self._ended()
         status = self.status
         if status is not None and not status.ok():
             if status.reason:

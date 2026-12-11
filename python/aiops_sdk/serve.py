@@ -43,12 +43,15 @@ MAJORS = zz_glue.MAJORS
 class Conn:
     """The state of one connection of the transport, which carries one Hello and one session (decisions 2 and 5)."""
 
-    __slots__ = ("hello", "major", "session")
+    __slots__ = ("hello", "major", "session", "ended")
 
     def __init__(self):
         self.hello = False
         self.major = False
         self.session = False
+        #: ended is set when a session of the connection has ended, so that a new Hello on
+        #: a connection that the transport reuses is a new connection (decision 5).
+        self.ended = False
 
 
 class Host:
@@ -114,10 +117,16 @@ class Host:
     def hello(self, raw: bytes, grpc_ctx) -> bytes:
         """hello answers the call of the handshake (decisions 2, 3 and 19)."""
         conn = self.conn(grpc_ctx)
-        if conn.hello:
+        # With TLS each connection has a peer of its own, and one connection carries one
+        # Hello exchange (decisions 2 and 5), so a second Hello on one connection is
+        # refused. On a Unix socket every connection has the same peer string, so two
+        # connections cannot be told apart (the ceiling of G4-D48, reading 10 of the
+        # addition of 2026-12-01 under decision 35): a Hello there is a new connection,
+        # and the kernel side's reconnect is a new Hello.
+        if self.credentials is not None and conn.hello and not conn.ended:
             self.log.warning("refused a second Hello on its connection: peer %s", grpc_ctx.peer())
             _calls.abort(grpc_ctx, errors.protocol("a second Hello on its connection"))
-        conn.hello = True
+        conn.hello, conn.ended = True, False
         name, size = hello_bound(raw)
         if name:
             self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
@@ -143,10 +152,19 @@ class Host:
     def session(self, requests, grpc_ctx):
         """session serves the one session of a connection (decisions 4 and 5)."""
         conn = self.connections.get(grpc_ctx.peer())
-        if conn is None or not conn.hello or not conn.major or conn.session:
+        if conn is None or not conn.hello or not conn.major:
             _calls.abort(grpc_ctx, errors.protocol("a session that does not follow one Hello with a common major on its connection"))
+        if self.credentials is not None and conn.session:
+            _calls.abort(grpc_ctx, errors.protocol("a second session on its connection"))
         conn.session = True
-        return _session.Session(self, grpc_ctx, requests).run()
+        return _session.Session(self, grpc_ctx, requests, ended=lambda: self.ended(grpc_ctx.peer())).run()
+
+    def ended(self, peer: str) -> None:
+        """ended marks the end of a session of peer: a Hello after it is a new connection."""
+        with self.lock:
+            conn = self.connections.get(peer)
+            if conn is not None:
+                conn.session, conn.ended = False, True
 
 
 def modules(definitions: list) -> list:
