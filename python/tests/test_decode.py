@@ -37,7 +37,6 @@ def config(fields: list[tuple], name: str = "Config") -> type:
     return dataclasses.make_dataclass(name, made)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_float_field_takes_an_integer():
     """A float field takes an integer, and the value it holds is a float."""
     _schema = schema()
@@ -48,7 +47,6 @@ def test_a_float_field_takes_an_integer():
     assert _schema.decode(Config, {"ratio": 1.5}).ratio == 1.5
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_an_int_field_takes_neither_a_float_nor_a_boolean():
     """An int field takes an integer alone, with the path of the key in the refusal."""
     _schema = schema()
@@ -60,7 +58,6 @@ def test_an_int_field_takes_neither_a_float_nor_a_boolean():
         assert "config.count" in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_boolean_field_takes_no_integer_and_a_string_takes_no_number():
     """A bool field takes true or false alone, and a str field takes a string alone."""
     _schema = schema()
@@ -72,7 +69,6 @@ def test_a_boolean_field_takes_no_integer_and_a_string_takes_no_number():
         assert "config." in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_the_refusals_carry_the_key_path():
     """An unknown key, a wrong value and a tree that is no mapping each name the path."""
     _schema = schema()
@@ -96,7 +92,6 @@ def test_the_refusals_carry_the_key_path():
     assert "config" in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_an_absent_key_takes_the_default_or_the_empty_value():
     """A key that the config leaves out takes its default, or the empty value of its type."""
     _schema = schema()
@@ -118,7 +113,6 @@ def test_an_absent_key_takes_the_default_or_the_empty_value():
     assert decoded.table == {}
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_mapping_of_strings_decodes_each_value():
     """A dict[str, T] field takes a mapping and decodes each value as T."""
     _schema = schema()
@@ -129,7 +123,6 @@ def test_a_mapping_of_strings_decodes_each_value():
     assert "config.table.a" in str(error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_marked_field_decodes_to_the_value_it_holds():
     """A Volatile[T] or a Tenant[T] field holds the plain value of T."""
     _schema = schema()
@@ -140,7 +133,6 @@ def test_a_marked_field_decodes_to_the_value_it_holds():
     assert (decoded.note, decoded.tenant) == ("a", "b")
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_plugin_that_names_no_config_decodes_to_none():
     """A plugin with no config class takes no config, and its tree is ignored."""
     assert schema().decode(None, {"anything": [1, 2]}) is None

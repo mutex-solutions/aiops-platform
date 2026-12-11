@@ -76,7 +76,6 @@ def config_class():
     return Config
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_contributes_takes_the_key_from_the_base_class():
     """A contribution registers under the key that its base class carries."""
     _decl, generated = decl(), echoers()
@@ -95,7 +94,6 @@ def test_contributes_takes_the_key_from_the_base_class():
     assert contribution.needs == () and contribution.wants == ()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_contributes_refuses_a_class_with_no_contribution_base():
     """A class that derives from no contribution base class has no key to register under."""
     _decl, generated = decl(), echoers()
@@ -109,7 +107,6 @@ def test_contributes_refuses_a_class_with_no_contribution_base():
     assert "Plain" in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_contributes_refuses_a_class_with_two_contribution_bases():
     """A class that derives from two definitions has no one key to register under."""
     _decl, echo, stamp = decl(), echoers(), stampers()
@@ -123,7 +120,6 @@ def test_contributes_refuses_a_class_with_two_contribution_bases():
     assert "Both" in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_contributes_refuses_the_base_class_of_another_definition():
     """The definition that the decorator names is the one of the base class."""
     _decl, echo, stamp = decl(), echoers(), stampers()
@@ -137,7 +133,6 @@ def test_contributes_refuses_the_base_class_of_another_definition():
     assert "stampers@0.2" in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_contributes_refuses_a_name_that_is_no_object_of_a_module():
     """A definition and a key are objects of a generated module, never strings."""
     _decl, generated = decl(), echoers()
@@ -152,7 +147,6 @@ def test_contributes_refuses_a_name_that_is_no_object_of_a_module():
         _decl.contributes(generated.DEFINITION, needs=[Key(name="probe", major=0)])(Echoer)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_needs_and_wants_stand_on_both_decorators():
     """Both decorators name the callbacks that the plugin calls, and a need wins."""
     _decl = decl()
@@ -180,7 +174,6 @@ def test_needs_and_wants_stand_on_both_decorators():
     assert declared.definitions == (echo.DEFINITION, probe_module.DEFINITION)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_want_alone_is_written_as_a_want():
     """A key that only a want names is a want, with the key and the major of its object."""
     _decl, probe_module = decl(), probe()
@@ -193,7 +186,6 @@ def test_a_want_alone_is_written_as_a_want():
     assert (use.key, use.kind) == (probe_module.PROBE, "want")
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_one_config_class_per_module():
     """Every decorator of a module that names a config class names the same one."""
     _decl, generated = decl(), echoers()
@@ -228,7 +220,6 @@ def test_one_config_class_per_module():
         _decl.listens(probe().PROBE_SEEN, "early", config=object)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_listens_refuses_a_stage_that_the_hook_does_not_carry():
     """A listener is registered at a stage that the hook declares, by name."""
     _decl, probe_module = decl(), probe()
@@ -253,7 +244,6 @@ def test_listens_refuses_a_stage_that_the_hook_does_not_carry():
     assert listener.definition == probe_module.DEFINITION
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_the_markers_are_exported_and_stand_in_a_config_class():
     """Volatile[T] and Tenant[T] are annotations of the package, and a class may hold both."""
     package, _decl = sdk(), decl()

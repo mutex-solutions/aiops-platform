@@ -66,20 +66,17 @@ def classes():
 
 
 @pytest.mark.parametrize("name", sorted(CASES), ids=sorted(CASES))
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_the_case_of_the_shared_file_is_the_schema_of_its_class(name):
     """Each case of sdk/plugin/testdata/derivation.json is the schema of the same class."""
     assert schema().derive(classes()[name]) == CASES[name]["schema"]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_the_shared_file_holds_each_type_of_the_map():
     """The shared file names every type of the map of ADR-048 decision 35 and no other."""
     assert sorted(CASES) == sorted(classes())
     assert DERIVATION["version"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_plugin_that_names_no_config_takes_the_closed_empty_object():
     """No config class gives the closed empty object, never the schema every value takes."""
     empty = {
@@ -92,7 +89,6 @@ def test_a_plugin_that_names_no_config_takes_the_closed_empty_object():
     assert schema().derive(config([])) == empty
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_only_a_scalar_default_is_written():
     """A bool, an int, a float and a str default are written; no other default is."""
     _schema = schema()
@@ -117,7 +113,6 @@ def test_only_a_scalar_default_is_written():
     assert properties["table"] == {"type": "object", "additionalProperties": {"type": "string"}}
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_the_two_markers_mark_the_field():
     """Volatile marks a field volatile, and Tenant marks it tenant and volatile."""
     _schema = schema()
@@ -150,7 +145,6 @@ def test_the_two_markers_mark_the_field():
     assert _schema.volatile_paths(marked) == (("listed",), ("tenant",), ("volatile",))
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_a_nested_marker_is_found_where_the_subschema_stands():
     """A marker below a list or a nested class is at the path that the subschema names."""
     _schema = schema()
@@ -223,7 +217,6 @@ def refused(name):
 
 
 @pytest.mark.parametrize("name", REFUSALS)
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 declarations")
 def test_the_map_refuses_what_it_does_not_name(name):
     """A union, an optional type, Any, a tuple, a set, a non-dataclass and a self-holding class are refused."""
     with pytest.raises(schema().SchemaError) as refused_error:

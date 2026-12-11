@@ -5,3 +5,8 @@ A plugin imports this package, declares its contributions with the decorators, a
 ``serve()``. The manifest writer, the fixture and the generated module of each definition
 and major land with the tests that need them.
 """
+
+from ._decl import contributes, listens
+from ._schema import Tenant, Volatile
+
+__all__ = ["Tenant", "Volatile", "contributes", "listens"]
