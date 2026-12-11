@@ -1,0 +1,35 @@
+# The corpus case of ADR-048 decision 27: one file with every key of decision 25.
+manifestVersion = "1.0"
+id = "aiops-test/ticket-connector-jira"
+version = "0.4.0"
+title = "Ticket connector for jira"
+description = "Feeds a ticket row into jira."
+license = "Apache-2.0"
+source = "https://example.com/ticket-connector"
+stability = "preview"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m plugin"
+
+[publisher]
+id = "aiops-test"
+name = "The test publisher"
+url = "https://example.com"
+
+[support]
+url = "https://example.com/support"
+email = "support@example.com"
+
+[capabilities]
+network = ["config:/endpoint"]
+secrets = ["jira-token"]
+
+[[integrates]]
+system = "jira"
+versions = "9"
+tested = ["9.4"]
+credential = "read-only"
+license = "Apache-2.0"
+
+[python]
+module = "plugin"

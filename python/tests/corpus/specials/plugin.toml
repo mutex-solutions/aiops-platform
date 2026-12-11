@@ -1,0 +1,23 @@
+# The corpus case of ADR-048 decision 27: one string of the special characters, in the
+# description of the manifest, in the one tested entry of the integration and in the
+# note default of the configSchema.
+manifestVersion = "1.0"
+id = "aiops-test/specials-jira"
+version = "0.1.0"
+title = "Special characters for jira"
+description = " a # b: c\t\"d\"\\ \u00e9\nz "
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m plugin"
+
+[[integrates]]
+system = "jira"
+versions = "9"
+tested = [" a # b: c\t\"d\"\\ \u00e9\nz "]
+credential = "read-only"
+
+[python]
+module = "plugin"

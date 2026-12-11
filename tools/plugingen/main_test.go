@@ -15,6 +15,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 )
 
@@ -243,4 +244,34 @@ func TestTheTableHandsOnItsFactory(t *testing.T) {
 	if _, err := table(root, input("bare")); err == nil || !strings.Contains(err.Error(), modPath+"/plugins/bare declares aiops/remote and no func Proxy") {
 		t.Errorf("aiops/remote with no factory: %v", err)
 	}
+}
+
+// A directory that holds a plugin.toml is the directory of a plugin of another language:
+// its plugin.yaml is written by aiops-sdk manifest from plugin.toml and the decorators,
+// not from a Go value, so plugingen neither reads it nor writes a generated half into it
+// (ADR-048 decision 26; ADR-063 decision 17; G4-D46).
+func TestADirectoryThatHoldsAPluginTomlIsSkipped(t *testing.T) {
+	expectfail.Run(t, "plugingen reads every plugin.yaml, and a plugin of another language has one", func(t testing.TB) {
+		root := t.TempDir()
+		goPlugin := filepath.Join(root, "go-plugin")
+		otherPlugin := filepath.Join(root, "other-plugin")
+		for _, dir := range []string{goPlugin, otherPlugin} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("manifestVersion: \"1.0\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(otherPlugin, "plugin.toml"), []byte("manifestVersion = \"1.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dirs, err := pluginDirs([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{goPlugin}; !slices.Equal(dirs, want) {
+			t.Fatalf("pluginDirs reads %v, want %v: the directory that holds plugin.toml is a plugin of another language and is skipped", dirs, want)
+		}
+	})
 }
