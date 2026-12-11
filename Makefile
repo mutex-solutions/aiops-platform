@@ -471,7 +471,7 @@ python-env: $(PYFETCHED)
 	rm -f $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl; \
 	$(PY) -I -m pip wheel --no-deps --no-index --no-build-isolation ./python \
 		-w $(PYLOCAL)/wheelhouse || exit 1; \
-	$(PY) -I -m pip install --no-deps --no-index $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl || exit 1; \
+	$(PY) -I -m pip install --no-deps --no-index --find-links $(PYLOCAL)/wheelhouse aiops-sdk || exit 1; \
 	$(PY) -I -m pip check || exit 1; \
 	printf 'PATH=%s/venv/bin:$$PATH\nAIOPS_PYTHON=%s\nAIOPS_SDK=%s/venv/bin/aiops-sdk\nPYTHONDONTWRITEBYTECODE=1\n' \
 		$(PYLOCAL) $(PY) $(PYLOCAL) > $(PYENV); \
