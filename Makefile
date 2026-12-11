@@ -500,7 +500,7 @@ python: python-env
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
 	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
 	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
-	$(KC) lines python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 3000 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
 	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
@@ -517,11 +517,12 @@ python: python-env
 	@mkdir -p $(PYLOCAL)/bin
 	go build -trimpath -tags=grpcnotrace -o $(AIOPSCTL) ./cmd/aiopsctl
 	AIOPS_TEST_HOME=$(PYHOME) go test -count=1 -run '^TestPythonHome$$' ./cmd/aiopsctl
-	@# -p no:aiops_sdk keeps pytest from loading the plugin of aiops_sdk.testing, which the
-	@# wheel declares and whose module the lane that tests the fixture adds; the step fails
-	@# on a skip, since the job runs every case.
+	@# -p pytester gives the case of the fixture the pytester plugin, and the pytest11
+	@# entry point of the wheel loads aiops_sdk.testing._plugin, which registers the fixture
+	@# named host (ADR-041 decision 33; G4-D14). The step fails on a skip, since the job
+	@# runs every case.
 	@out=$$(AIOPSCTL=$(AIOPSCTL) AIOPS_SDK=$(AIOPSSDK) AIOPS_HOME=$(PYHOME) PYTHONPATH=$(CURDIR)/python/tests \
-		$(PY) -I -B -m pytest -p no:cacheprovider -p no:aiops_sdk -q python/tests 2>&1); s=$$?; echo "$$out"; \
+		$(PY) -I -B -m pytest -p no:cacheprovider -p pytester -q python/tests 2>&1); s=$$?; echo "$$out"; \
 	[ $$s -eq 0 ] || exit $$s; \
 	if echo "$$out" | grep -qE '[0-9]+ skipped'; then \
 		echo 'python: a case of python/tests skipped, and the Python job runs every case'; exit 1; fi
@@ -653,7 +654,7 @@ check:
 	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
 	@# python/ except tests/ and the generated files, _build/ included, counted from the
 	@# commit that creates the directory (G4-D1).
-	$(KC) lines python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 3000 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(KC) lines tools/adaptergen 2100 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional

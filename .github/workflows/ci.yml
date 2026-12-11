@@ -215,7 +215,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2000 provisional
-          go run ./tools/kernelcheck lines python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+          go run ./tools/kernelcheck lines python 3000 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
           go run ./tools/kernelcheck lines tools/adaptergen 2100 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 800 provisional

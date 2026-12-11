@@ -202,7 +202,7 @@ var caps = []string{
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2000 provisional",
 	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2100 provisional",
-	"python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
+	"python 3000 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
@@ -227,7 +227,7 @@ func TestLineCapsInStep(t *testing.T) {
 	// make python runs the same line of the hand-written Python as the check target, and
 	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
 	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
-	if pad := []string{"python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+	if pad := []string{"python 3000 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
 		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {

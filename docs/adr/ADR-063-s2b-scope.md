@@ -1363,6 +1363,16 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     a cap of 2,800, which the count passes; and a second count for `serve()` alone, which
     the round rule of this decision does not admit.
 
+    Note of 2026-12-12, group 4, the fixture of `aiops-sdk`'s tests, decided under the
+    owner's delegation of 2026-12-05 (G4-D1, G4-D14). The hand-written Python of
+    `aiops-sdk` measures 2,962 lines at the commit that adds `aiops_sdk.testing`, over
+    the provisional cap of 2,900 that the note above fixes: the fixture holds 137 of them
+    (`testing/__init__.py` 115 and `testing/_plugin.py` 22), the rest being what the
+    notes above count. The provisional cap rises to 3,000, the least whole hundred above
+    the count, in the Makefile, `ci.yml` and the caps list of `tools/kernelcheck`
+    together, and the same line of the Python job. Not chosen: a cap of 2,900, which the
+    count passes.
+
 ### CI jobs
 
 37. Added to `.github/workflows/ci.yml` and mirrored in the Makefile, as at S2a (ADR-060

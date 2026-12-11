@@ -38,15 +38,10 @@ NAMES = ["manifest", "parity", "static", "alone", "conformance", "effects", "pac
 
 
 def host():
-    """host returns the fixture that the package declares, host().
+    """host returns the fixture that the package declares, host()."""
+    from aiops_sdk.testing import host as fixture
 
-    The module is named where the tree holds it, in an import that the boundary check of
-    the SDK does not read as a statement, since the fixture lands with the commit after
-    this one.
-    """
-    import importlib
-
-    return importlib.import_module("aiops_sdk.testing").host
+    return fixture
 
 
 def home() -> str:
@@ -91,7 +86,6 @@ def a_binary(directory: Path, report: dict, code: int = 0) -> tuple[Path, Path]:
     return path, calls
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_host_is_a_context_manager_that_reads_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     binary, calls = a_binary(tmp_path / "bin", a_report())
     monkeypatch.setenv("AIOPSCTL", str(binary))
@@ -103,7 +97,6 @@ def test_host_is_a_context_manager_that_reads_the_report(tmp_path: Path, monkeyp
     assert calls.read_text() == f"plugin check {tmp_path} --json\n"
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_the_pytest_fixture_yields_the_same_callable(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(
         test_host="""
@@ -117,7 +110,6 @@ def test_the_pytest_fixture_yields_the_same_callable(pytester: pytest.Pytester) 
     result.assert_outcomes(passed=1)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_aiopsctl_names_the_binary_before_the_search_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     first, first_calls = a_binary(tmp_path / "first", a_report("acme/first"))
     second, second_calls = a_binary(tmp_path / "path", a_report("acme/second"))
@@ -133,7 +125,6 @@ def test_aiopsctl_names_the_binary_before_the_search_path(tmp_path: Path, monkey
     assert second_calls.read_text() == f"plugin check {tmp_path} --json\n"
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_plugin_check_runs_once_and_the_report_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     binary, calls = a_binary(tmp_path / "bin", a_report())
     monkeypatch.setenv("AIOPSCTL", str(binary))
@@ -146,7 +137,6 @@ def test_plugin_check_runs_once_and_the_report_is_read(tmp_path: Path, monkeypat
     assert "--against" in first.command and str(AGAINST) in first.command
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_run_conformance_passes_when_steps_four_and_five_passed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -156,7 +146,6 @@ def test_run_conformance_passes_when_steps_four_and_five_passed(
         h.run_conformance()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_run_conformance_names_each_obligation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     failed = [
         {"Check": "echoers/ok", "File": "", "Line": 0, "Text": "echoers/ok: the obligation failed", "Warning": False},
@@ -170,14 +159,12 @@ def test_run_conformance_names_each_obligation(tmp_path: Path, monkeypatch: pyte
     assert str(raised.value).splitlines() == [d["Text"] for d in failed]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_echoer_ok_passes_conformance() -> None:
     home()
     with host()(plugin=PLUGINS / "echoer_ok", against=AGAINST) as h:
         h.run_conformance()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_the_stub_fails_with_one_line_per_obligation() -> None:
     home()
     with host()(plugin=PLUGINS / "stub", against=AGAINST) as h:
@@ -187,7 +174,6 @@ def test_the_stub_fails_with_one_line_per_obligation() -> None:
     assert str(raised.value).splitlines() == obligations
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: aiops_sdk.testing.host is not written yet")
 def test_probe_user_drives_the_listener_and_the_callback() -> None:
     home()
     with host()(plugin=PLUGINS / "probe_user", against=AGAINST) as h:
