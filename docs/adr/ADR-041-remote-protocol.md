@@ -146,8 +146,8 @@
   The points that the plan of group 4 of ADR-063 decision 30 puts to this ADR, the
   shapes of the Python SDK that decisions 29 to 34 name and the readings that a Python
   contribution gives to decisions 11 to 19, 31 and 37, are decided under the owner's
-  delegation of 2026-12-05 and recorded by a fourteenth dated addition under decision
-  35, of 2026-12-11.
+  delegation of 2026-12-05 and recorded by a dated addition under decision 35 of
+  2026-12-11 on the Python SDK's shapes.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -2951,8 +2951,8 @@ list against the code and the texts at `bbfd839` shows these facts:
       passes `--against`. Not chosen: a fixture only, a context manager only, and an
       environment variable for `--against`, which hides a value that a test case should
       show; `tenant`, `secrets` and `calls()` wait for S3, as decision 33 proposes.
-    - **The manifest as read, and its JSON form** (decisions 27, 35 and 41; G4-D15,
-      G4-D43). A test reads a `plugin.yaml` with boot's strict reader through the
+    - **The manifest as read, and its JSON form** (ADR-048 decisions 27, 35 and 41;
+      G4-D15, G4-D43). A test reads a `plugin.yaml` with boot's strict reader through the
       command that the fixture wraps: `plugin check --json` gains the manifest as read
       at step 1, in `CheckReport.Manifest`, which the library fills from
       `ManifestSummary.Manifest` of launch 0.5 (G4-D42), and the compile of
@@ -3070,7 +3070,8 @@ list against the code and the texts at `bbfd839` shows these facts:
       then disposes of the activation, and the session stays until the kernel ends it.
       Not chosen: ignoring the refusal and answering `Activated` OK, which reports an
       activation that holds a registration the kernel refused.
-    - **The tie of a call to its connection's `Hello`** (decision 37; G4-D48). `serve()`
+    - **The tie of a call to its connection's `Hello`** (the case of decision 37;
+      G4-D48). `serve()`
       records the peer string of each connection whose `Hello` it accepted, and refuses
       a `Session` or a definition call from any other with `protocol`; it compares
       `x509_pem_cert` with `kernel.pem` in every generated handler, not in `Hello`
