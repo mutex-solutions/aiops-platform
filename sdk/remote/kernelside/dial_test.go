@@ -259,12 +259,11 @@ func TestDial(t *testing.T) {
 	notPinned := func(expected, saw pair) string {
 		return fmt.Sprintf("the peer at the endpoint of acme/echo is not the pinned instance: expected %s, saw %s", expected.fingerprint(), saw.fingerprint())
 	}
-	// refused runs a dial of acme/echo, whose pin is pin, against an instance that serves
-	// with cfg, and wants the refusal text before Hello and, unless it is empty, seen in
-	// the log of the kernel side.
-	refused := func(t testing.TB, pin pair, cfg *tls.Config, text, seen string) {
-		p, hellos := counted()
-		addr, _ := serveTCP(t, p, cfg)
+	// refusedAt runs a dial of acme/echo, whose pin is pin, against an instance at addr
+	// whose Hello calls hellos counts, and wants the refusal text before Hello, a line of
+	// the log of the kernel side that warns of the refusal with the plugin id and the
+	// endpoint, and, unless it is empty, seen in that log (decision 21).
+	refusedAt := func(t testing.TB, addr string, hellos *atomic.Int32, pin pair, text, seen string) {
 		l := logged(t)
 		c, err := Dial(ctx(t), addr, home(t, ids.kernel, &pin), Timings{})
 		if c != nil {
@@ -273,9 +272,20 @@ func TestDial(t *testing.T) {
 		if !identityRefused(err, text) || hellos.Load() != 0 {
 			t.Errorf("Dial: %#v after %d Hello calls, want UNAUTHENTICATED with %q and none", err, hellos.Load(), text)
 		}
+		if !slices.ContainsFunc(strings.Split(l.String(), "\n"), func(s string) bool {
+			return strings.Contains(s, "level=WARN") && strings.Contains(s, "plugin=acme/echo") && strings.Contains(s, "endpoint="+addr)
+		}) {
+			t.Errorf("the log of the kernel side holds no line that warns of the refusal with the plugin id and the endpoint %s:\n%s", addr, l)
+		}
 		if seen != "" && !strings.Contains(l.String(), seen) {
 			t.Errorf("the log of the kernel side does not name the certificate that it saw, %s:\n%s", seen, l)
 		}
+	}
+	// refused is refusedAt against an instance that serves with cfg.
+	refused := func(t testing.TB, pin pair, cfg *tls.Config, text, seen string) {
+		p, hellos := counted()
+		addr, _ := serveTCP(t, p, cfg)
+		refusedAt(t, addr, hellos, pin, text, seen)
 	}
 	for _, tc := range []struct {
 		name string
@@ -499,6 +509,25 @@ func TestDial(t *testing.T) {
 			cfg.ClientAuth, cfg.VerifyPeerCertificate = tls.NoClientCert, nil
 			refused(t, ids.instance, cfg, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
 		}},
+		// An instance that completes the TLS handshake and closes the connection with no
+		// alert before its first bytes has not shown that it accepted the kernel's
+		// certificate, so it did not complete the TLS handshake.
+		{"a peer that closes before its first bytes", func(t testing.TB) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { lis.Close() })
+			cfg := instanceTLS(ids.instance, ids.kernel)
+			cfg.NextProtos = []string{"h2"} // the protocol that gRPC asks for
+			go func() {
+				for raw, err := lis.Accept(); err == nil; raw, err = lis.Accept() {
+					tls.Server(raw, cfg).Handshake()
+					raw.Close()
+				}
+			}()
+			refusedAt(t, lis.Addr().String(), new(atomic.Int32), ids.instance, "the peer at the endpoint of acme/echo did not complete the TLS handshake", "")
+		}},
 		{"an endpoint where nothing listens", func(t testing.TB) {
 			// A socket bound to the port that does not listen holds it, so that no other
 			// process takes it before the dial.
@@ -538,6 +567,10 @@ func TestDial(t *testing.T) {
 			files := home(t, ids.kernel, &ids.instance)
 			// A dial that keeps another bound, the 2 s of a release among them, passes
 			// the most of its row, or ends with the end of ctx, which is no handshake bound.
+			// One that cuts it short, as a part of Timings.Handshake would, ends before the
+			// bound of decision 16 reckoned from before the call, which the dial, whose own
+			// start is later, cannot end before: the smaller of Timings.Handshake and four
+			// fifths of what is left of the deadline of ctx (decision 16).
 			for _, b := range []struct {
 				what      string
 				tm        Timings
@@ -546,10 +579,13 @@ func TestDial(t *testing.T) {
 				{"Timings.Handshake", Timings{Handshake: 300 * time.Millisecond}, 10 * time.Second, time.Second},
 				{"four fifths of the deadline of ctx", Timings{Handshake: 30 * time.Second}, 2 * time.Second, 2 * time.Second},
 			} {
+				ctx := timeout(t, b.ctx)
+				dl, _ := ctx.Deadline()
 				start := time.Now()
-				_, err := Dial(timeout(t, b.ctx), lis.Addr().String(), files, b.tm)
-				if took := time.Since(start); !errors.Is(err, errBound) || took >= b.most {
-					t.Errorf("a dial bounded by %s: %v after %v, want the handshake bound", b.what, err, took)
+				least := start.Add(min(b.tm.Handshake, dl.Sub(start)*4/5))
+				_, err := Dial(ctx, lis.Addr().String(), files, b.tm)
+				if end := time.Now(); !errors.Is(err, errBound) || end.Sub(start) >= b.most || end.Before(least) {
+					t.Errorf("a dial bounded by %s: %v after %v, want the handshake bound, %v after the call at the least", b.what, err, end.Sub(start), least.Sub(start))
 				}
 			}
 			if n := held.n.Load(); n != 2 {

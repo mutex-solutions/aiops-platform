@@ -347,14 +347,22 @@ func TestHello(t *testing.T) {
 			}
 		}},
 		// The bound runs from the connection, which Over is given: a handshake that
-		// starts late has what is left of it (decision 16).
+		// starts late has what is left of it (decision 16; reading 8 of the addition of
+		// 2026-12-01 under decision 35). The Hello call carries the end of the bound as
+		// its deadline, which the case reads and compares with the time of Over, so no
+		// wall-clock slack that load can pass holds it.
 		{"the bound runs from Over", func(t testing.TB) {
-			c := over(t, &plugin{hello: stalls}, Timings{Handshake: time.Second})
+			deadlines := make(chan time.Time, 1)
+			c := over(t, &plugin{hello: stalls}, Timings{Handshake: time.Second}, grpc.WithUnaryInterceptor(
+				func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+					d, _ := ctx.Deadline()
+					deadlines <- d
+					return invoke(ctx, method, req, reply, cc, opts...)
+				}))
 			time.Sleep(600 * time.Millisecond)
-			start := time.Now()
 			err := c.Handshake(context.Background(), row(nil))
-			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 700*time.Millisecond {
-				t.Errorf("a handshake 600ms after Over, with a bound of 1s: %v after %v, want the bound passed at 400ms", err, took)
+			if d, want := next(t, deadlines), c.start.Add(time.Second); !errors.Is(err, context.DeadlineExceeded) || !d.Equal(want) || time.Now().Before(d) {
+				t.Errorf("a handshake 600ms after Over, with a bound of 1s: %v, the Hello call with the deadline %v; want the bound passed at %v, 1s after Over", err, d, want)
 			}
 		}},
 	} {

@@ -56,9 +56,13 @@ func TestSeam(t *testing.T) {
 // 2026-12-05; answer G2-Q4 of the owner answers of 2026-12-05 on group 2): its own
 // package and internal/remotesuite reference it, tests included, and nothing else does,
 // the internal package of the proxy and the test distribution among them. The factories
-// of the package, Proxy and Factory, take no connection and are no seam.
+// of the package, Proxy and Factory, take no connection and are no seam. A //go:linkname
+// into the package of the seam or a package below it reaches the code of the proxy, and
+// a dial that its caller chooses, with no Over, and is refused outside the fence
+// (s2b-report §4 (ae) 8).
 func TestSeamOfTheProxy(t *testing.T) {
 	const imp = "import \"" + mp + "/plugins/remote\"\n"
+	const link = "package main\n\nimport _ \"unsafe\"\n\n//go:linkname newProxy " + mp
 	for _, tc := range []struct {
 		name, file, src string
 		fail            bool
@@ -69,6 +73,9 @@ func TestSeamOfTheProxy(t *testing.T) {
 		{"the test distribution", "test/dist/dist.go", "package testdist\n" + imp + "var _ = remote.Over\n", true},
 		{"the internal package of the proxy", "plugins/remote/internal/proxy/p.go", "package proxy\n" + imp + "var _ = remote.Over\n", true},
 		{"a test outside", "test/remotewire/cmd/echo/main_test.go", "package main\nimport r \"" + mp + "/plugins/remote\"\nvar _ = r.Over\n", true},
+		{"a go:linkname to the seam", "cmd/aiopsctl/link.go", link + "/plugins/remote.Over\nfunc newProxy()\n", true},
+		{"a go:linkname into the internal package of the proxy", "cmd/aiopsctl/link.go", link + "/plugins/remote/internal/proxy.New\nfunc newProxy()\n", true},
+		{"a go:linkname to a look-alike package below", "cmd/aiopsctl/link.go", link + "/plugins/remotex/internal/proxy.New\nfunc newProxy()\n", false},
 	} {
 		d := t.TempDir()
 		write(t, d, "plugins/remote/plugin.go", "package remote\n")

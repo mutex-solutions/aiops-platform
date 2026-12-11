@@ -475,10 +475,11 @@ check:
 	@# ADR-063 decision 36: the packages that S2b adds, each under its provisional cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
 	@# kernel side of the protocol and the adapter generator, whose directories the
-	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 1,900 and 1,600 lines
-	@# by the note of 2026-12-05 at decision 36 (1,500 each until then). The proxy plugin
-	@# with its internal package, plugins/remote and plugins/remote/internal/proxy, which
-	@# that note and ADR-044 decision 39 name, has 1,500 from its first commit, its
+	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 2,000 and 1,600 lines
+	@# by the notes of 2026-12-07 and 2026-12-05 at decision 36 (1,500 each until
+	@# 2026-12-05, and the kernel side 1,900 until 2026-12-07). The proxy plugin with its
+	@# internal package, plugins/remote and plugins/remote/internal/proxy, which the note
+	@# of 2026-12-05 and ADR-044 decision 39 name, has 1,500 from its first commit, its
 	@# internal package counted with it. The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
@@ -496,7 +497,7 @@ check:
 	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
-	$(KC) lines sdk/remote/kernelside 1900 provisional
+	$(KC) lines sdk/remote/kernelside 2000 provisional
 	$(KC) lines tools/adaptergen 1600 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional

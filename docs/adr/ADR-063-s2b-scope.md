@@ -1206,6 +1206,19 @@ gaps:
     room. Not chosen: no new package, with the library at 7,800, `internal/authoring` at
     2,600, the fake at 1,900 and the suite at 2,200; and every cap held, with the code
     compressed, which stalls the group.
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G5-D29 of the
+    plan of group 5 of decision 30): the provisional cap of the kernel side of the
+    protocol, `sdk/remote/kernelside`, goes from 1,900 to 2,000 lines. At `aae9209f`,
+    `main` with group 2 merged, it measures 1,889 lines, and the fixes of the findings of
+    low severity that the kernel side owes before the exit
+    (`docs/design/s2b-report.md` §4 (x), the fault owed under (ac) and (ae) 3) need
+    about 35 more. Growth past a provisional cap needs the owner's word, which the
+    delegation gives. The cap stays provisional and is settled at the S2b exit by the
+    rule above. The Makefile, `ci.yml` and the caps list of `tools/kernelcheck` change
+    together, before the code that needs the room. Not chosen: the fixes squeezed into
+    the 11 lines left, which trades the clarity of the code for a number that the exit
+    settles by the rule anyway; and the findings left open, against the note of
+    2026-12-04 at decision 30, by which each is fixed before the exit.
     Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fourth
     review round of group 3, S2b report §4 (at)). The provisional cap of
     `internal/container` grows by the least whole hundred that fits, from 1,600 to 1,700
@@ -1252,7 +1265,7 @@ gaps:
 | each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional |
 | `templates` | 121 | 200 | 300, provisional |
 | each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional |
-| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then) |
+| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 |
 | `sdk/remotehost`, hand-written | new | | 2,000, provisional |
 | the proxy plugin, with its internal package | new | | 1,500, provisional |
 | the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) |

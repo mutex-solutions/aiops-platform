@@ -144,8 +144,9 @@ func capsOf(cmds []string, call string) []string {
 // fail is a package that S2b adds, with a provisional cap that the note of 2026-11-29
 // adds to the table. The kernel side of the protocol and the adapter generator, in the
 // directories that the addition of 2026-11-30 under ADR-041 decision 35 names, have
-// 1,900 and 1,600 lines by the note of 2026-12-05 (1,500 each until then); the proxy
-// plugin with its internal package, which that note and ADR-044 decision 39 name, has
+// 2,000 and 1,600 lines by the notes of 2026-12-07 and 2026-12-05 (1,500 each until
+// 2026-12-05, and the kernel side 1,900 until 2026-12-07); the proxy plugin with its
+// internal package, which the note of 2026-12-05 and ADR-044 decision 39 name, has
 // 1,500 from its first commit. The module sdk/remote has the four rows of the note of
 // 2026-11-30: the root package, with every package of its own skipped and any other
 // refused; the handshake; the messages of aiops.remote.v0; and each
@@ -184,7 +185,7 @@ var caps = []string{
 	"plugins/remote:plugins/remote/internal/proxy 1500 provisional internal",
 	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
-	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 1900 provisional",
+	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2000 provisional",
 	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1600 provisional",
 }
 

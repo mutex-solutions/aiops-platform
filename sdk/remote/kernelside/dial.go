@@ -69,7 +69,8 @@ type Files struct {
 //     the kernel side logs with the rule and the fingerprint that it saw, "... refused the
 //     kernel's certificate <fingerprint>" or "... did not complete the TLS handshake", as a
 //     listener in plaintext, one of TLS 1.2 alone and one that asks for no certificate
-//     do not. A certificate of the peer that the x509 parser of Go refuses, as one with a
+//     do not; each such refusal is a line of the log that names the plugin id and the
+//     endpoint. A certificate of the peer that the x509 parser of Go refuses, as one with a
 //     negative serial number, is one that did not complete the TLS handshake: crypto/tls
 //     parses the chain before it calls the comparison, and gives no hook before that, so
 //     no fingerprint is compared or logged, and the kernel side logs the plugin id, the
@@ -206,6 +207,13 @@ func (d *dialing) refused(what string) error {
 	return remote.Status{Code: codes.Unauthenticated, Message: "the peer at the endpoint of " + d.files.Plugin + " " + what}.Err()
 }
 
+// refuse reports the refusal of row 4 whose text ends with what, and logs it with the rule
+// that the peer broke.
+func (d *dialing) refuse(rule, what string) {
+	slog.Default().Warn("kernelside: refused the peer at the endpoint of a plugin", "plugin", d.files.Plugin, "endpoint", d.endpoint, "rule", rule)
+	d.report(d.refused(what))
+}
+
 // dial makes the TCP connection of the dial, to the endpoint that hostPort checked, which
 // gRPC, whose target is a fixed name, never reads as a URL: an endpoint that cannot be
 // reached is UNAVAILABLE.
@@ -261,7 +269,7 @@ func (p pinned) ClientHandshake(ctx context.Context, authority string, raw net.C
 	case err == nil && p.d.asked.Load() == asked:
 		conn.Close()
 		err = errors.New("kernelside: the instance asked for no certificate")
-		p.d.report(p.d.refused("did not complete the TLS handshake"))
+		p.d.refuse("it asked for no certificate of the kernel", "did not complete the TLS handshake")
 	case err == nil:
 		return &first{Conn: conn, d: p.d, read: make(chan struct{})}, info, nil
 	case errors.As(err, &seen):
@@ -300,9 +308,9 @@ func (f *first) Read(b []byte) (int, error) {
 			slog.Default().Info("kernelside: the identity of a plugin", "plugin", f.d.files.Plugin, "fingerprint", fingerprint(f.d.pin.Raw))
 			f.d.report(nil)
 		case errors.As(err, &op) && op.Op == "remote error":
-			f.d.report(f.d.refused("refused the kernel's certificate " + fingerprint(f.d.kernel)))
+			f.d.refuse("it refused the kernel's certificate: "+err.Error(), "refused the kernel's certificate "+fingerprint(f.d.kernel))
 		default:
-			f.d.report(f.d.refused("did not complete the TLS handshake"))
+			f.d.refuse("it sent no bytes after the TLS handshake: "+err.Error(), "did not complete the TLS handshake")
 		}
 	})
 	return n, err
