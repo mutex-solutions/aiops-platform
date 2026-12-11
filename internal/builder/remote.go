@@ -65,7 +65,7 @@ func RemoteSuiteTest(d boot.Distribution) ([]byte, error) {
 			}
 			fmt.Fprintf(&imports, "\td%d %q\n\tf%d %q\n", n, pkg, n, pkg+"/fake")
 			fmt.Fprintf(&callbacks, `		{Definition: %[1]q, Need: kernel.Need(d%[2]d.Key), Want: kernel.Want(d%[2]d.Key), Hooks: []kernel.HookUse{%[3]s},
-			Of: func(c *kernel.Context) any { return d%[2]d.Key.Of(c) }, Fake: func() kernel.Plugin { _, p := f%[2]d.New(); return p }},
+			Of: func(c *kernel.Context) any { return d%[2]d.Key.Of(c) }, Fake: func() (kernel.Plugin, map[string]remotesuite.Dispatch) { _, p := f%[2]d.New(); return p, nil }},
 `, name, n, strings.Join(hooks, ", "))
 		}
 	}
