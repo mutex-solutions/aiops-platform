@@ -344,10 +344,11 @@ jobs:
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, with their provisional caps of S2b (ADR-063
         # decision 36); the suite has 1,900 lines by the note of 2026-12-07 at decision
-        # 36 (1,600 until then).
+        # 36 (1,600 until then), and the fake has 1,600 by the note of 2026-12-11
+        # (1,500 until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1600 provisional
           go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1900 provisional
       - name: Pinned container runtime
         # ADR-061 decision 62: the step below runs plugin check on remote code, whose step

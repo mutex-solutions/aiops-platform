@@ -160,7 +160,8 @@ func capsOf(cmds []string, call string) []string {
 // internal/container 1,700 lines (1,600 until then), the note of 2026-12-11 1,800, and
 // the group 4 note of that day the adapter generator 2,100. The same note gives the
 // hand-written Python of the SDK its count, every .py under python/ except tests/ and the
-// generated files, at 2,500 provisional (G4-D1).
+// generated files, at 2,500 provisional (G4-D1). The note of 2026-12-11 of lane D4 gives
+// the fake of the operations definition 1,600 lines (1,500 until then).
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -174,7 +175,7 @@ var caps = []string{
 	// ADR-063 decision 36, provisional during S2b.
 	"boot 11800 provisional", "sdk/plugin 1800 provisional", "internal/plugingen 1400 provisional",
 	"internal/builder 4400 provisional", "plugins/operations/internal/operations 7600 provisional",
-	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1500 provisional",
+	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1600 provisional",
 	"sdk/def/operations/v0/conformance 1900 provisional", "plugins/command-plugin 800 provisional",
 	"internal/authoring 1500 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
 	"sdk/def/echoers/v0/fake 300 provisional", "sdk/def/echoers/v0/conformance 700 provisional",

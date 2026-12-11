@@ -79,4 +79,4 @@ stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 19
+suite: 20

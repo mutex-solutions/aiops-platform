@@ -48,9 +48,7 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
 // pendingFails marks the cases of operations 0.6 that the row does not pass yet, each
 // with why (ADR-063 decision 29).
 var pendingFails = expectfail.Set{
-	"operations.O43 plugin new refuses Python in process, a Python form of a registry not marked contrib, and a language with no template, and writes nothing": "New refuses every language but Go, and a refusal names neither the language nor the runtime",
-	"operations.O44 plugin new writes the Python template of echoers, with and without --runtime remote":                                                       "the Python template of echoers lands with the template and the example (T4)",
-	"operations.O45 plugin check carries the manifest as read in its report":                                                                                   "the report carries no manifest as read at step 1",
+	"operations.O44 plugin new writes the Python template of echoers, with and without --runtime remote": "the Python template of echoers lands with the template and the example (T4)",
 }
 
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, which the
@@ -256,10 +254,22 @@ func idOf(manifest []byte, id string) string {
 }
 
 func (b box) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
-	if q.Registry != "echoers" || q.Lang != "go" {
+	if q.Registry != "echoers" {
+		if q.Lang == "python" {
+			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of echoers", q.Registry)
+		}
 		return nil, fmt.Errorf("no template for %s in %s", q.Registry, q.Lang)
 	}
-	return b.s.Template, ctx.Err()
+	switch q.Lang {
+	case "python":
+		if b.s.PyTemplate == nil {
+			return nil, fmt.Errorf("no Python template of echoers: this case carries none")
+		}
+		return b.s.PyTemplate, ctx.Err()
+	case "go":
+		return b.s.Template, ctx.Err()
+	}
+	return nil, fmt.Errorf("no template for %s in %s", q.Registry, q.Lang)
 }
 
 func (box) Generate(ctx context.Context, _ launch.GenerateRequest) ([]launch.Diagnostic, error) {

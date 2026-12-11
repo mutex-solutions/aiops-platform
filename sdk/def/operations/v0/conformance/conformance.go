@@ -1185,6 +1185,9 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("Remove rolled back: %v, the runtime called %q; want ErrSubmission, the files and the pin kept and no stop", err, u.s.Units())
 			}
 		})
+		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
+
+		rec.Run(t, caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {

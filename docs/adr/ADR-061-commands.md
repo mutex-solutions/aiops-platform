@@ -1063,6 +1063,25 @@
     step 2, which give a test no fields as read; and a new command, or a Go test
     of `boot` outside `aiopsctl`.
 
+    Note of 2026-12-11, group 4, lane D4 (G4-D15, G4-D49). The minor is 0.6, with
+    `compatibleFrom: "0.1"`, and suite revision 20: group 3's `operations` 0.5 stands
+    at 19, and the two cases of this lane join `Run` with the revision it raises
+    (ADR-060 decision 10) in the commit whose code makes the row pass them, while the
+    case of the Python template joins with T4. `plugin check --json` carries the
+    manifest as read at step 1 in `CheckReport.Manifest`, which the library fills from
+    `ManifestSummary.Manifest` of `launch` 0.6 (the note of this date at decision 47),
+    in the form of G4-D43. `New` takes an empty `--runtime` as the language's —
+    `inproc` for `go` and `remote` for `python` — and refuses, before the first write,
+    `python` with `inproc`, a Python form of a registry not marked `contrib`, and a
+    language outside the two, each with the value and the forms that exist. The suite
+    case "a language with no template" moves to `rust`, the Python template case of
+    echoers waits for T4, and the help golden of `plugin new` names `go|python`. The
+    cases of the minor are `operations.O43` to `O45`, beside `Run` until each passes,
+    since a case of `Run` that the row fails takes the suite out of its statement
+    (ADR-060 decision 50). Not chosen: extending `operations.O14` in `Run` with the
+    report's manifest, whose skip would void the same statement; and a minor number
+    of 0.5, which group 3 took.
+
 ### Tests
 
 31. Beside the suites of decisions 5 and 18, and under the standing rules of ADR-060
@@ -2664,6 +2683,17 @@ such runs can be made; none was made for this text.
     golden of `plugin new` names the empty default. Not chosen: a per-language
     default inside `command-plugin`; and keeping a flag default of `inproc`,
     under which step P1 is refused.
+
+    Note of 2026-12-11, group 4, lane D4 (G4-D49), on the same delegation. The rule
+    lands in the library and `command-plugin` prints it: `--runtime` defaults to empty,
+    `New` answers `inproc` for `go` and `remote` for `python`, and the help golden of
+    `plugin new` names `--lang go|python`. The cases are `operations.O43`, the three
+    refusals, and `operations.O44`, the Python template of echoers, which waits for T4;
+    they stand beside `Run` until each passes, rather than inside `operations.O13`,
+    whose body keeps its case "a language with no template" on `rust`, because a case
+    of `Run` that the row fails takes the suite out of its statement (ADR-060 decision
+    50). Not chosen: the cases inside `O13`, as this note first had them, which void
+    the statement.
 
 51. **What each remote template writes, and what builds it.** Both write a plugin of
     one registry that declares `scope: [process]` (ADR-063 decision 54, reading 1) and a

@@ -66,8 +66,11 @@ type Config struct {
 	Images map[string][]byte
 	// Artifact is what the fake packs of every plugin directory, its digest aside.
 	Artifact operations.Inspected
-	// Template is the toolbox's Go template of echoers, its only template, by path.
-	Template map[string][]byte
+	// Template is the toolbox's Go template of echoers, its only Go template, by path,
+	// and PyTemplate the Python template of echoers, by path; nil PyTemplate answers a
+	// refusal, as a toolbox that carries no Python template (ADR-061 decision 51).
+	Template   map[string][]byte
+	PyTemplate map[string][]byte
 	// Summary, Failed and Skipped are what plugin check finds in any plugin: the
 	// summary that ReadManifest answers, the obligations of its suite that fail, and the
 	// generated tests that skip.

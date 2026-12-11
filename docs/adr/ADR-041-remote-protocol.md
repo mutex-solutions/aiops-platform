@@ -3108,6 +3108,14 @@ list against the code and the texts at `bbfd839` shows these facts:
       `Majors()`, which needs a U2 admission for `tools/` that ADR-054 decision 57
       refuses.
 
+    Note of 2026-12-11, group 4, lane D4 (G4-D15, G4-D42, G4-D43). The chain of the
+    manifest as read is whole: boot's strict reader writes `plugin.yaml` as JSON in
+    `ManifestSummary.Manifest` of `launch` 0.6, the operations library copies it to
+    `CheckReport.Manifest` of `operations` 0.6 at step 1, and `plugin check --json`
+    prints it, so a test that wraps the command receives the fields as read (decision
+    41), in the form of G4-D43. boot's case and the suite's `operations.O45` hold the
+    chain, and the compile of `configSchema` stays step 3's outcome.
+
     Made with this addition: the status of this ADR, and notes of this date at ADR-034's
     S2b point 17 and at its "How the work is run", at ADR-044 decision 37, at ADR-048
     decisions 31 and 37, at ADR-054 decisions 9, 31, 38, 41, 42, 50 and 54, at ADR-061

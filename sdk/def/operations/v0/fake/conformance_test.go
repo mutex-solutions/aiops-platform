@@ -24,9 +24,7 @@ func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 // pendingFails marks the cases of operations 0.6 that the fake does not pass yet, each
 // with why (ADR-063 decision 29).
 var pendingFails = expectfail.Set{
-	"operations.O43 plugin new refuses Python in process, a Python form of a registry not marked contrib, and a language with no template, and writes nothing": "New refuses every language but Go, and a refusal names neither the language nor the runtime",
-	"operations.O44 plugin new writes the Python template of echoers, with and without --runtime remote":                                                       "the Python template of echoers lands with the template and the example (T4)",
-	"operations.O45 plugin check carries the manifest as read in its report":                                                                                   "the report carries no manifest as read at step 1",
+	"operations.O44 plugin new writes the Python template of echoers, with and without --runtime remote": "the Python template of echoers lands with the template and the example (T4)",
 }
 
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, until each

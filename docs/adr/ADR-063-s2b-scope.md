@@ -1273,6 +1273,16 @@ gaps:
     provisional and is settled at the S2b exit by the rule above. The Makefile, `ci.yml`
     and the caps list of `tools/kernelcheck` change together. Not chosen: the cap held,
     with the code of the part compressed, or one of the two fixes left for later.
+    Note of 2026-12-11, decided under the owner's delegation of 2026-12-05 (G4-D15,
+    G4-D43 and G4-D49, lane D4 of the plan of group 4 of decision 30). The provisional
+    cap of the fake of the operations definition, `sdk/def/operations/v0/fake`, grows by
+    the least whole hundred that fits, from 1,500 to 1,600 lines: the manifest as read
+    of step 1 and the Python template that plugin new takes, which the fake answers,
+    take the package past 1,500. It stays provisional and is settled at the S2b exit by
+    the rule above. The Makefile, `ci.yml` and the caps list of `tools/kernelcheck`
+    change together, in the commit whose code needs the room. Not chosen: the cap held,
+    with the code of the fake compressed, or the fake's Python template left to T4 with
+    the case of the template.
 
 | Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
 |---|---|---|---|

@@ -26,7 +26,6 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -175,13 +174,7 @@ func MountCommands(t *testing.T) (conformance.Subject, *kernel.Root) {
 func TestObligations(t *testing.T) { conformance.Run(t, MountCommands) }
 
 // The help of each command is the CLI spec (ADR-061 decision 30).
-// The help of plugin new names the languages of a plugin, go and python, which its
-// golden holds (G4-D49).
-func TestHelp(t *testing.T) {
-	expectfail.Test(t, "the help of plugin new names go and python, which the command row prints after --lang gains python", func(t *testing.T) {
-		conformance.Help(t, MountCommands, *update)
-	})
-}
+func TestHelp(t *testing.T) { conformance.Help(t, MountCommands, *update) }
 
 // world is the row mounted on ops, with the recording dispatcher in the working
 // directory /work and the home /site.

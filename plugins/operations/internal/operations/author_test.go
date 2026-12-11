@@ -14,7 +14,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -165,41 +164,40 @@ func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
 // write a runtime outside inproc and remote and python in process (ADR-061 decision 50;
 // G4-D49).
 func TestNewReadsTheRuntime(t *testing.T) {
-	expectfail.Run(t, "New passes no runtime to the template and refuses Python with remote: the language's default lands with the feat", func(t testing.TB) {
-		b := &templateBox{}
-		l := Library{Box: b}
-		if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/r", Lang: "go", Runtime: "remote", Dir: filepath.Join(t.TempDir(), "r")}); err != nil ||
-			len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
-			t.Errorf("New of the remote Go form: %v; the template was asked %+v, want the runtime remote", err, b.asked)
-		}
-		b.asked = nil
-		if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/i", Lang: "go", Dir: filepath.Join(t.TempDir(), "i")}); err != nil ||
-			len(b.asked) != 1 || b.asked[0].Runtime != "inproc" {
-			t.Errorf("New of the Go form with no runtime: %v; the template was asked %+v, want the runtime inproc", err, b.asked)
-		}
-		b.asked = nil
-		if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/p", Lang: "python", Dir: filepath.Join(t.TempDir(), "p")}); err != nil ||
-			len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
-			t.Errorf("New of the Python form with no runtime: %v; the template was asked %+v, want the runtime remote", err, b.asked)
-		}
-		b.asked = nil
-		dir := filepath.Join(t.TempDir(), "w")
-		if w, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm", Dir: dir}); !errors.Is(err, def.ErrRefused) ||
-			!strings.Contains(err.Error(), "wasm") || len(w.Paths) != 0 || len(b.asked) != 0 {
-			t.Errorf("New of the runtime wasm = %v, %v, the template asked %+v; want a refusal that names it, before the template", w, err, b.asked)
-		}
-		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("a refused plugin new wrote %s", dir)
-		}
-		dir = filepath.Join(t.TempDir(), "py")
-		if w, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/py", Lang: "python", Runtime: "inproc", Dir: dir}); !errors.Is(err, def.ErrRefused) ||
-			!strings.Contains(err.Error(), "in process") || len(w.Paths) != 0 || len(b.asked) != 0 {
-			t.Errorf("New of Python in process = %v, %v, the template asked %+v; want a refusal that names the process, before the template", w, err, b.asked)
-		}
-		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("a refused plugin new wrote %s", dir)
-		}
-	})
+	b := &templateBox{}
+	l := Library{Box: b}
+	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/r", Lang: "go", Runtime: "remote", Dir: filepath.Join(t.TempDir(), "r")}); err != nil ||
+		len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
+		t.Errorf("New of the remote Go form: %v; the template was asked %+v, want the runtime remote", err, b.asked)
+	}
+	b.asked = nil
+	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/i", Lang: "go", Dir: filepath.Join(t.TempDir(), "i")}); err != nil ||
+		len(b.asked) != 1 || b.asked[0].Runtime != "inproc" {
+		t.Errorf("New of the Go form with no runtime: %v; the template was asked %+v, want the runtime inproc", err, b.asked)
+	}
+	b.asked = nil
+	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/p", Lang: "python", Dir: filepath.Join(t.TempDir(), "p")}); err != nil ||
+		len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
+		t.Errorf("New of the Python form with no runtime: %v; the template was asked %+v, want the runtime remote", err, b.asked)
+	}
+	b.asked = nil
+	dir := filepath.Join(t.TempDir(), "w")
+	if w, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm", Dir: dir}); !errors.Is(err, def.ErrRefused) ||
+		!strings.Contains(err.Error(), "wasm") || len(w.Paths) != 0 || len(b.asked) != 0 {
+		t.Errorf("New of the runtime wasm = %v, %v, the template asked %+v; want a refusal that names it, before the template", w, err, b.asked)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused plugin new wrote %s", dir)
+	}
+	dir = filepath.Join(t.TempDir(), "py")
+	if w, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/py", Lang: "python", Runtime: "inproc", Dir: dir}); !errors.Is(err, def.ErrRefused) ||
+		!strings.Contains(err.Error(), "in process") || len(w.Paths) != 0 || len(b.asked) != 0 {
+		t.Errorf("New of Python in process = %v, %v, the template asked %+v; want a refusal that names the process, before the template", w, err, b.asked)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused plugin new wrote %s", dir)
+	}
+
 }
 
 // connector writes the pack of TestNewConnector and returns its directory.

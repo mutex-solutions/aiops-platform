@@ -366,7 +366,7 @@ plugins:
         definitions:
           launch: ["0.6"]
           operations: ["0.6"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.6"},"operations":{"version":"0.6","suite":19,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"89b7b3ef6eae08188133c58212d61f5526c6b72b9daf6d4f6e39cffb96ff578c"},"name":"aiops/operations@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.6"},"operations":{"version":"0.6","suite":20,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"89b7b3ef6eae08188133c58212d61f5526c6b72b9daf6d4f6e39cffb96ff578c"},"name":"aiops/operations@0.1.0"}]}'
   aiops/readiness:
     package: github.com/mutex-solutions/aiops-platform/plugins/readiness
     manifest: |
@@ -1817,7 +1817,7 @@ serves:
     operations:
       - version: "0.6"
         compatibleFrom: "0.1"
-        suite: 19
+        suite: 20
         remote: "no"
         classes:
           operations:

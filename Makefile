@@ -590,9 +590,10 @@ check:
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
 	@# at their provisional caps of S2b; the suite has 1,900 lines by the note of
-	@# 2026-12-07 at decision 36 (1,600 until then).
+	@# 2026-12-07 at decision 36 (1,600 until then), and the fake has 1,600 by the note of
+	@# 2026-12-11 (1,500 until then).
 	$(KC) lines sdk/def/operations/v0 1100 provisional fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 1500 provisional
+	$(KC) lines sdk/def/operations/v0/fake 1600 provisional
 	$(KC) lines sdk/def/operations/v0/conformance 1900 provisional
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check

@@ -12,7 +12,5 @@ import "testing"
 // suite revision raised (ADR-060 decision 10), in the commit whose code makes the row
 // pass it (ADR-063 decision 29). Nothing here records a suite (deftest.Ran).
 func RunPending(t *testing.T, mount Mount) {
-	t.Run(caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
 	t.Run(caseNewPython, func(t *testing.T) { newPythonTemplate(t, mount) })
-	t.Run(caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
 }

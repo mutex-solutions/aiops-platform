@@ -89,10 +89,10 @@ func specs() []commands.Spec {
 	connect := commands.Flag{Name: "connect-wait", Kind: commands.String, Value: "<duration>", Usage: "how long to try the socket of a running process (default: 60s)"}
 	wait := commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the final result (default: 10m)"}
 	return []commands.Spec{
-		// --runtime is read by the library, whose default is the language's: inproc for Go
-		// (ADR-061 decision 50).
+		// --runtime is read by the library, whose default is the language's: inproc for go
+		// and remote for python (ADR-061 decision 50; G4-D49).
 		spec("new", "Write a new plugin from the template of a registry, or a connector pack of a release.", []string{"<registry>", "<id>"}, 2, 2,
-			commands.Flag{Name: "lang", Kind: commands.String, Value: "go", Usage: "the language of the plugin"},
+			commands.Flag{Name: "lang", Kind: commands.String, Value: "go|python", Usage: "the language of the plugin"},
 			commands.Flag{Name: "runtime", Kind: commands.String, Value: "inproc|remote", Usage: "run the plugin in the server's process, or as remote code in a process of its own"},
 			commands.Flag{Name: "contrib", Kind: commands.Bool, Usage: "write the plugin under the owner contrib"},
 			against, commands.Flag{Name: "plugin", Kind: commands.List, Value: "<id>", Usage: "an instantiable plugin of the release that a connector pack rows"}),

@@ -32,20 +32,24 @@ import (
 // New is plugin new: the template of the toolbox written into r.Dir, and for a
 // connector pack its bundle, one disabled row per instantiable plugin of the release,
 // and its requires, the definitions of the registries the rows feed (ADR-047 decision
-// 12). For the runtime remote it is the remote Go form of the registry, which the
-// template of the toolbox refuses for a registry with no remote contribution; a pack
-// reads neither the language nor the runtime (ADR-061 decision 50). Every refusal comes
-// before the first write.
+// 12). An empty runtime is the language's — inproc for go and remote for python, the one
+// rule that serves every caller and the fake (ADR-061 decision 50; G4-D49). For the
+// runtime remote it is the remote form of the registry, which the template of the
+// toolbox refuses for a registry with no remote contribution, a pack reads neither the
+// language nor the runtime, and python runs in no process. Every refusal comes before
+// the first write.
 func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error) {
 	if err := absolute("the plugin directory", r.Dir); err != nil {
 		return def.Written{}, err
 	}
 	switch {
 	case r.Registry == def.Connector:
-	case r.Lang != "go":
-		return def.Written{}, refused("no template in %q: plugin new writes Go, and the Python template arrives with the Python SDK at S2b", r.Lang)
+	case r.Lang != "go" && r.Lang != "python":
+		return def.Written{}, refused("no template in %q: plugin new writes go and python", r.Lang)
 	case r.Runtime != "" && r.Runtime != "inproc" && r.Runtime != "remote":
-		return def.Written{}, refused("%q is not a runtime of plugin new: --runtime is inproc or remote, and the remote Go forms are those of the registries with a remote contribution", r.Runtime)
+		return def.Written{}, refused("%q is not a runtime of plugin new: --runtime is inproc or remote, and the remote forms are those of the registries with a remote contribution", r.Runtime)
+	case r.Lang == "python" && r.Runtime == "inproc":
+		return def.Written{}, refused("python in process is no form of plugin new: python runs as remote code, its one runtime")
 	}
 	switch es, err := os.ReadDir(r.Dir); {
 	case err == nil && len(es) > 0:
@@ -53,7 +57,11 @@ func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return def.Written{}, err
 	}
-	files, err := l.Box.Template(ctx, launch.TemplateRequest{Registry: r.Registry, ID: r.ID, Lang: r.Lang, Contrib: r.Contrib, Runtime: r.Runtime})
+	runtime := ""
+	if r.Registry != def.Connector {
+		runtime = cmp.Or(r.Runtime, languageRuntime(r.Lang))
+	}
+	files, err := l.Box.Template(ctx, launch.TemplateRequest{Registry: r.Registry, ID: r.ID, Lang: r.Lang, Contrib: r.Contrib, Runtime: runtime})
 	if err != nil {
 		if ctx.Err() != nil {
 			return def.Written{}, ctx.Err()
@@ -64,7 +72,7 @@ func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error)
 	// a path of the form begins with, as cmd, internal or fixtures, has no place for it
 	// (ADR-048 decision 28). A connector pack reads no runtime (ADR-061 decision 50).
 	for p := range files {
-		if _, name, _ := strings.Cut(r.ID, "/"); r.Runtime == "remote" && r.Registry != def.Connector && strings.SplitN(p, "/", 2)[0] == name {
+		if _, name, _ := strings.Cut(r.ID, "/"); runtime == "remote" && r.Registry != def.Connector && strings.SplitN(p, "/", 2)[0] == name {
 			return def.Written{}, refused("the remote form of %s writes %s, and the binary of ./cmd/%s goes at ./%s of the build context of its image (ADR-048 decision 28): name the plugin otherwise", r.ID, p, name, name)
 		}
 	}
@@ -203,8 +211,10 @@ func outcome(ds []launch.Diagnostic) string {
 // through the toolbox, as ADR-060 decision 23 has them. With r.Write the generated
 // half and the generated tests are written first. The check stops at the first failed
 // step and reports the steps after it as skipped; the attestation it would sign is in
-// the report when no step failed and every step ran. Step 7 of remote code on a host
-// with no container runtime is not run, and NotRun names it (ADR-061 decision 53).
+// the report when no step failed and every step ran; and the report carries the manifest
+// as read at step 1 (ADR-048 decision 41; ADR-061 decision 30, its note of 2026-12-11).
+// Step 7 of remote code on a host with no container runtime is not run, and NotRun names
+// it (ADR-061 decision 53).
 func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport, error) {
 	if err := absolute("the plugin directory", r.Dir); err != nil {
 		return def.CheckReport{}, err
@@ -252,7 +262,19 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 	if !failed && len(rep.NotRun) == 0 {
 		rep.Attestation = c.attestation
 	}
+	// The manifest as boot's strict reader read it at step 1, in the form of G4-D43, so
+	// that a test reads the fields as read (ADR-048 decision 41; ADR-061 decision 30).
+	rep.Manifest = c.sum.Manifest
 	return rep, nil
+}
+
+// languageRuntime is the runtime that plugin new takes when --runtime is empty: inproc
+// for go and remote for python (ADR-061 decision 50; G4-D49).
+func languageRuntime(lang string) string {
+	if lang == "python" {
+		return "remote"
+	}
+	return "inproc"
 }
 
 // manifest is step 1: boot's strict reader with the lints of step 1, through the
