@@ -44,6 +44,7 @@ type Change struct {
 type Write struct {
 	Command string                          // the holder's command, recorded in write.lock
 	Plan    func() ([]Change, error)        // reads the home under the lock: the changes, in rename order; none writes and submits nothing
+	Applied func(*Done) error               // runs once the renames are done, before the submission; an error restores
 	Submit  func(ctx context.Context) error // the submission once the renames are done; an error restores
 	After   func(*Done)                     // runs under the lock once a kept write dropped its snapshot, so no restore undoes it
 }
@@ -108,6 +109,9 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 		return done, errors.Join(err, os.RemoveAll(h.path(snapshotNew)))
 	}
 	err = h.apply(ctx, changes, &done)
+	if err == nil && w.Applied != nil {
+		err = w.Applied(&done)
+	}
 	if err == nil {
 		err = ctx.Err()
 	}

@@ -151,7 +151,12 @@ func capsOf(cmds []string, call string) []string {
 // refused; the handshake; the messages of aiops.remote.v0; and each
 // sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
 // apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
-// suite.
+// suite. The note of 2026-12-07 gives the internal package of the operations library
+// 7,600 lines (6,200 until then), the suite of operations 1,900 (1,600 until then) and the
+// suite of launch 600, provisional (500, fixed, until then), and adds two rows: the
+// toolbox package that runs the container runtime, internal/container, and the renderer
+// of the unit files, plugins/operations/internal/unit. The note of 2026-12-10 gives
+// internal/container 1,700 lines (1,600 until then), and the note of 2026-12-11 1,800.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -159,20 +164,21 @@ var caps = []string{
 	"sdk/testkit/ocitest 400", `. 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')`, "sdk/kernel 8200",
 	"loader 1300", "sdk/def/echoers/v0 100 fake conformance", "sdk/def/stampers/v0 100 fake conformance",
 	"sdk/def/clock/v0/conformance 200", "sdk/def/composition/v0/conformance 200", "sdk/def/configrefs/v0/conformance 300",
-	"sdk/def/reload/v0/conformance 200", "sdk/def/launch/v0/conformance 500", "sdk/def/commands/v0 700 fake conformance",
+	"sdk/def/reload/v0/conformance 200", "sdk/def/commands/v0 700 fake conformance",
 	"sdk/def/commands/v0/fake 200", "sdk/def/commands/v0/conformance 800", "plugins/cli 200", "plugins/command-profile 300",
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
 	// ADR-063 decision 36, provisional during S2b.
 	"boot 11800 provisional", "sdk/plugin 1800 provisional", "internal/plugingen 1400 provisional",
-	"internal/builder 4400 provisional", "plugins/operations/internal/operations 6200 provisional",
+	"internal/builder 4400 provisional", "plugins/operations/internal/operations 7600 provisional",
 	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1500 provisional",
-	"sdk/def/operations/v0/conformance 1600 provisional", "plugins/command-plugin 800 provisional",
+	"sdk/def/operations/v0/conformance 1900 provisional", "plugins/command-plugin 800 provisional",
 	"internal/authoring 1500 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
 	"sdk/def/echoers/v0/fake 300 provisional", "sdk/def/echoers/v0/conformance 700 provisional",
 	"sdk/def/stampers/v0/fake 300 provisional", "sdk/def/stampers/v0/conformance 700 provisional",
-	"sdk/testkit/expectfail 150 provisional",
+	"sdk/testkit/expectfail 150 provisional", "sdk/def/launch/v0/conformance 600 provisional",
 	// The packages that S2b adds, each under its cap from its first commit.
-	"internal/remotesuite 800 provisional", "sdk/remotehost 2000 provisional",
+	"internal/remotesuite 800 provisional", "internal/container 1800 provisional",
+	"plugins/operations/internal/unit 700 provisional", "sdk/remotehost 2000 provisional",
 	"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
 	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
 	"plugins/remote:plugins/remote/internal/proxy 1500 provisional internal",
@@ -186,7 +192,7 @@ var caps = []string{
 // directory is not in the tree holds nothing, so only these may have one, and each leaves
 // the list in the commit that lands it: a package that moves does not leave its cap
 // behind, and a package is under its cap from its first commit (ADR-063 decision 36).
-var added = []string{"internal/remotesuite"}
+var added []string
 
 // make check and the test job of CI run the same line caps, those of caps (the Makefile:
 // "Keep the two in step"), and the directory of each is in the tree unless it is a

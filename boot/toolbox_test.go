@@ -487,6 +487,8 @@ func TestToolboxReadManifest(t *testing.T) {
 	b.extra["plug/plugin.yaml"] = &fstest.MapFile{Data: []byte(manifestText("acme/echo", "registers: [{key: echoers, major: 0}]",
 		"provides: [{key: store, major: 0}]", "requires: {pluginApi: \"0.1\", definitions: {echoers: [\"0.2\"]}}"))}
 	b.extra["bad/plugin.yaml"] = &fstest.MapFile{Data: []byte("manifestVersion: \"1.0\"\nid: [\n")}
+	b.extra["remote/plugin.yaml"] = &fstest.MapFile{Data: []byte(withEntrypoint(manifestText("acme/echo", "runtimes: [remote]",
+		"requires: {remoteProtocol: [0], definitions: {}}"), `"./echo-remote --mode=a"`))}
 	tb := b.start(t, nil)
 	ctx := t.Context()
 	s, ds, err := tb.ReadManifest(ctx, launch.ManifestRequest{Dir: "/x/plug"})
@@ -503,6 +505,12 @@ func TestToolboxReadManifest(t *testing.T) {
 		if _, _, err := tb.ReadManifest(ctx, launch.ManifestRequest{Dir: dir}); err == nil {
 			t.Errorf("ReadManifest(%s) = nil error", dir)
 		}
+	}
+	// Step 1 of plugin check reads entrypoint, which the summary carries (ADR-048 decision
+	// 43; G3-D5).
+	s, ds, err = tb.ReadManifest(ctx, launch.ManifestRequest{Dir: "/x/remote"})
+	if err != nil || len(ds) != 0 || s.Entrypoint != "./echo-remote --mode=a" || !slices.Equal(s.Runtimes, []string{"remote"}) {
+		t.Errorf("ReadManifest of remote code = %+v, %+v, %v", s, ds, err)
 	}
 }
 

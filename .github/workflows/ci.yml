@@ -181,14 +181,18 @@ jobs:
         # each contrib definition, every sdk/remote/def/<name>/v<N> in the tree. A
         # generated file counts against no cap and is listed apart (decision 53), where
         # its line names it with generated=<pattern> as a file that a parity check
-        # writes again, as the lines of the module sdk/remote do.
+        # writes again, as the lines of the module sdk/remote do. The note of 2026-12-07
+        # at decision 36 gives the operations library's internal package 7,600 lines
+        # (6,200 until then), and two rows: internal/container, the toolbox package that
+        # runs the container runtime, 1,800 lines by the note of 2026-12-11, and
+        # plugins/operations/internal/unit, the renderer of the unit files, 700.
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
           go run ./tools/kernelcheck lines internal/builder 4400 provisional
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 6200 provisional
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7600 provisional
           go run ./tools/kernelcheck lines internal/vet 1300
           go run ./tools/kernelcheck lines internal/packsuite 800 provisional
           go run ./tools/kernelcheck lines internal/authoring 1500 provisional
@@ -199,6 +203,8 @@ jobs:
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 150 provisional
           go run ./tools/kernelcheck lines internal/remotesuite 800 provisional
+          go run ./tools/kernelcheck lines internal/container 1800 provisional
+          go run ./tools/kernelcheck lines plugins/operations/internal/unit 700 provisional
           go run ./tools/kernelcheck lines sdk/remotehost 2000 provisional
           go run ./tools/kernelcheck lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
@@ -304,13 +310,14 @@ jobs:
           done
       - name: Definition suite line caps
         # ADR-060 decision 35: a definition's suite is a package of its own, with the cap
-        # fixed at the S2a exit.
+        # fixed at the S2a exit; the suite of launch has 600 lines, provisional, by the
+        # note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/clock/v0/conformance 200
           go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 200
           go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 300
           go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 500
+          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 600 provisional
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
@@ -328,11 +335,20 @@ jobs:
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, with their provisional caps of S2b (ADR-063
-        # decision 36).
+        # decision 36); the suite has 1,900 lines by the note of 2026-12-07 at decision
+        # 36 (1,600 until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1600 provisional
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1900 provisional
+      - name: Pinned container runtime
+        # ADR-061 decision 62: the step below runs plugin check on remote code, whose step
+        # 7 packs its image on a container runtime, so the job holds the pinned one of the
+        # remote-runtime job (ADR-063 decision 37; G3-D7) and hands its client's
+        # environment to the later steps.
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
       - name: plugin check and T3 boot of every plugin
         # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
         # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
@@ -340,7 +356,11 @@ jobs:
         # plugin under plugins/ and examples/, the five core plugins of S1 included; a T3
         # boot runs a row of each, in the test binary or in the cli profile of that
         # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
-        # skip, when they do not run (see the plugin-check target of the Makefile).
+        # skip, when they do not run (see the plugin-check target of the Makefile). The
+        # switch of ADR-061 decision 62 makes a step that plugin check reports not run
+        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime.
+        env:
+          AIOPS_PLUGIN_CHECK_RUNTIME: required
         run: make plugin-check
       - name: Failure matrix, the cells of S2b
         # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
@@ -485,6 +505,60 @@ jobs:
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
       - run: make templates
+
+  remote-runtime:
+    name: Remote code on the pinned container runtime
+    # ADR-063 decision 37; ADR-054 decision 34, its note of 2026-12-07 (G3-D7 and G3-D8):
+    # make container-runtime fetches the Docker static release 29.10.0, buildx v0.39.1
+    # and Compose v5.8.1 by version and SHA-256, stops the runner's own daemon and starts
+    # the pinned one with sudo on a socket and a data root of its own; make remote-runtime
+    # runs the cases TestRemote* on it, race-built, and fails on a skip, a race report or
+    # a count of passes other than go test -list gives (see both targets of the
+    # Makefile). The registry is the cases' own, on the loopback interface; nothing is
+    # pushed or published outside the job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: make container-runtime
+      - run: make remote-runtime
+
+  systemd-units:
+    name: Both systemd units on a pinned Fedora machine
+    # ADR-063 decisions 37 and 50 (G3-D9 and G3-D30): make systemd-units boots the
+    # pinned Fedora Cloud Base 45 image under QEMU, with KVM where the runner has it and
+    # emulation otherwise, and runs the cases TestSystemdUnits* inside it as the site
+    # user, on the pinned Docker as a service of the machine and on the site user's
+    # rootless Podman (see the target of the Makefile). The target needs no sudo; the
+    # steps before it give /dev/kvm to the runner user, install the pinned QEMU, which
+    # apt checks through the signed archive, and start the pinned container runtime, on
+    # which the target packs the remote example and builds the test release on the host
+    # (G3-D7; ADR-054 decision 34, its note of 2026-12-09). The machine's network reaches
+    # no other host; nothing is pushed or published outside the job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: KVM for the runner user, where the runner has it
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
+      - name: The pinned QEMU
+        run: |
+          v=$(sed -n 's/^QEMU_PACKAGE *:= *//p' Makefile)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86="$v" qemu-system-common="$v" qemu-system-data="$v" qemu-utils="$v"
+      - run: make container-runtime
+      - run: make systemd-units
 
   postgres:
     name: PostgreSQL probes

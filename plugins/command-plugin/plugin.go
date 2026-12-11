@@ -12,10 +12,14 @@
 // within --connect-wait and --wait, and print the outcome (ADR-061 decisions 17 and
 // 44). plugin smoke calls Smoke, which builds a throwaway distribution with the builder
 // of ADR-044 and boots its test-only profile, and prints each row (ADR-060 decision 58,
-// reading 1). plugin purge joins at S3 (ADR-060 decision 47).
+// reading 1). plugin purge joins at S3 (ADR-060 decision 47). plugin start and plugin
+// renew-kernel call Start and RenewKernel, which start the unit of a remote plugin and
+// renew the kernel's key pair through the container runtime of the host, and print
+// what each did (ADR-061 decisions 45, 70 and 72).
 package commandplugin
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -50,7 +54,7 @@ var Plugin = plugin.Define(plugin.Spec[Config]{
 		r, ops := commands.Key.Of(c), operations.Key.Of(c)
 		runs := map[string]func(context.Context, operations.Operations, commands.Invocation) error{
 			"new": newPlugin, "check": check, "smoke": smoke, "pack": pack, "sign": sign, "push": push, "inspect": inspect, "verify": verify,
-			"gate": gate, "install": install, "enable": enable, "disable": disable, "remove": remove}
+			"gate": gate, "install": install, "enable": enable, "disable": disable, "remove": remove, "start": start, "renew-kernel": renewKernel}
 		for _, s := range specs() {
 			if err := r.Register(c, s, library(ops, runs[s.Path[1]])); err != nil {
 				return err
@@ -85,15 +89,22 @@ func specs() []commands.Spec {
 	connect := commands.Flag{Name: "connect-wait", Kind: commands.String, Value: "<duration>", Usage: "how long to try the socket of a running process (default: 60s)"}
 	wait := commands.Flag{Name: "wait", Kind: commands.String, Value: "<duration>", Usage: "how long to wait for the final result (default: 10m)"}
 	return []commands.Spec{
+		// --runtime is read by the library, whose default is the language's: inproc for Go
+		// (ADR-061 decision 50).
 		spec("new", "Write a new plugin from the template of a registry, or a connector pack of a release.", []string{"<registry>", "<id>"}, 2, 2,
 			commands.Flag{Name: "lang", Kind: commands.String, Value: "go", Usage: "the language of the plugin"},
+			commands.Flag{Name: "runtime", Kind: commands.String, Value: "inproc|remote", Usage: "run the plugin in the server's process, or as remote code in a process of its own"},
 			commands.Flag{Name: "contrib", Kind: commands.Bool, Usage: "write the plugin under the owner contrib"},
 			against, commands.Flag{Name: "plugin", Kind: commands.List, Value: "<id>", Usage: "an instantiable plugin of the release that a connector pack rows"}),
 		spec("check", "Run the eight steps of the plugin check on a plugin directory.", []string{"[<dir>]"}, 0, 1,
 			commands.Flag{Name: "write", Kind: commands.Bool, Usage: "write the generated half of plugin.yaml and the generated tests"},
 			commands.Flag{Name: "json", Kind: commands.Bool, Usage: "print the report as JSON"}, against),
+		// The library requires --modcache for in-process code and --repository for remote
+		// code, and reads neither for the other (ADR-061 decisions 55, 71 and 74).
 		spec("smoke", "Build a throwaway distribution with the plugin and boot its test-only profile.", []string{"<dir>"}, 1, 1,
-			required(release), required(modcache), mirror, builder),
+			required(release), commands.Flag{Name: "repository", Kind: commands.String, Value: "<repository>",
+				Usage: "where smoke of remote code pushes its artifact: a registry and a repository, with no tag and no digest"},
+			modcache, mirror, builder),
 		spec("pack", "Pack a plugin directory into the layout of an artifact.", []string{"[<dir>]"}, 0, 1, out),
 		spec("sign", "Sign the packed artifact and its attestation.", nil, 0, 0,
 			required(commands.Flag{Name: "key", Kind: commands.String, Value: "<file>", Usage: "the private key file"}), out),
@@ -105,6 +116,10 @@ func specs() []commands.Spec {
 		spec("enable", "Enable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
 		spec("disable", "Disable a row in a profile of the home.", []string{"<row>"}, 1, 1, profile, connect, wait),
 		spec("remove", "Remove an installed plugin from a profile of the home.", []string{"<id>"}, 1, 1, profile, connect, wait),
+		// A unit and the kernel's pair are of the site, not of a profile, and neither
+		// command takes a flag (ADR-061 decisions 45 and 70).
+		spec("start", "Start the unit of an installed remote plugin and attach the kernel container to its network.", []string{"<id>"}, 1, 1),
+		spec("renew-kernel", "Renew the key pair of the kernel and restart the units of remote plugins that run.", nil, 0, 0),
 	}
 }
 
@@ -147,7 +162,7 @@ func newPlugin(ctx context.Context, ops operations.Operations, inv commands.Invo
 		return fmt.Errorf("%w: %q is not a plugin id <owner>/<name>", commands.ErrUsage, inv.Args[1])
 	}
 	w, err := ops.New(ctx, operations.NewRequest{Caller: caller(inv), Registry: inv.Args[0], ID: inv.Args[1],
-		Lang: cmp.Or(inv.Value("lang"), "go"), Contrib: inv.Bool("contrib"), Against: abs(inv, inv.Value("against")),
+		Lang: cmp.Or(inv.Value("lang"), "go"), Runtime: inv.Value("runtime"), Contrib: inv.Bool("contrib"), Against: abs(inv, inv.Value("against")),
 		Plugins: inv.List("plugin"), Dir: abs(inv, name)})
 	if err != nil {
 		return err
@@ -159,8 +174,10 @@ func newPlugin(ctx context.Context, ops operations.Operations, inv commands.Invo
 }
 
 // check is plugin check [<dir>]: each step on stderr with its findings, one line per
-// failed obligation, and the attestation it would sign; with --json the report alone on
-// stdout (07-c4-plugin-sdk.md:1565; ADR-061 decision 11). A failed step is an error.
+// failed obligation, and the attestation it would sign, or none where a step did not run
+// for want of a container runtime, which is no failed step; with --json the report alone
+// on stdout (07-c4-plugin-sdk.md:1565; ADR-061 decisions 11, 53 and 62). A failed step
+// is an error.
 func check(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
 	dir := "."
 	if len(inv.Args) > 0 {
@@ -176,7 +193,7 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(inv.Out, "%s\n", b)
+		fmt.Fprintf(inv.Out, "%s\n", escapeC1(string(b)))
 	}
 	var failed string
 	for _, s := range r.Steps {
@@ -191,7 +208,7 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 			if d.Warning {
 				line = "warning: " + line
 			}
-			fmt.Fprintln(inv.Err, "  "+line)
+			fmt.Fprintln(inv.Err, "  "+shown(line))
 		}
 		if s.Outcome == operations.StepFail && failed == "" {
 			failed = fmt.Sprintf("step %d %s failed", s.N, s.Name)
@@ -200,7 +217,12 @@ func check(ctx context.Context, ops operations.Operations, inv commands.Invocati
 	if failed != "" {
 		return errors.New(failed)
 	}
-	fmt.Fprintf(inv.Err, "the attestation it would sign: %s\n", r.Attestation)
+	for _, n := range r.NotRun {
+		fmt.Fprintf(inv.Err, "no attestation: step %d did not run\n", n)
+	}
+	if len(r.NotRun) == 0 {
+		fmt.Fprintf(inv.Err, "the attestation it would sign: %s\n", r.Attestation)
+	}
 	return nil
 }
 
@@ -263,6 +285,9 @@ func inspect(ctx context.Context, ops operations.Operations, inv commands.Invoca
 		return err
 	}
 	fmt.Fprintf(inv.Out, "digest: %s\nid: %s\nversion: %s\nruntimes: [%s]\n", in.Digest, shown(in.ID), shown(in.Version), shown(strings.Join(in.Runtimes, ", ")))
+	if in.Image != "" { // remote code: the image reference by digest (ADR-061 decision 56)
+		fmt.Fprintln(inv.Out, "image: "+shown(in.Image))
+	}
 	fmt.Fprintln(inv.Out, "signer: not verified") // install verifies the signature over the digest (ADR-047 decision 2)
 	for _, r := range in.Rows {
 		config, _ := json.Marshal(r.Config)
@@ -272,6 +297,23 @@ func inspect(ctx context.Context, ops operations.Operations, inv commands.Invoca
 		fmt.Fprintln(inv.Out, "content: "+shown(p))
 	}
 	return nil
+}
+
+// escapeC1 escapes U+007F and U+0080 to U+009F in s, the range that a terminal reads as a
+// control sequence and that encoding/json writes raw, as the JSON string escape of their
+// code points, so that the report of plugin check --json prints no such character (the
+// paragraph "What a peer supplies never reads as a command" of ADR-061, which names the
+// function that quotes a control character).
+func escapeC1(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x7f || r > 0x9f {
+			b.WriteRune(r)
+			continue
+		}
+		fmt.Fprintf(&b, `\u%04x`, r)
+	}
+	return b.String()
 }
 
 // shown returns s, or s quoted where it is not UTF-8 or holds a control character: what
@@ -305,7 +347,8 @@ func smoke(ctx context.Context, ops operations.Operations, inv commands.Invocati
 		return err
 	}
 	b, err := ops.Smoke(ctx, operations.BuildRequest{Caller: caller(inv), BuildRequest: launch.BuildRequest{Plugin: abs(inv, inv.Args[0]),
-		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m, Builder: inv.Value("builder")}})
+		Against: inv.Value("against"), ModCache: abs(inv, inv.Value("modcache")), Mirrors: m, Builder: inv.Value("builder")},
+		Repository: inv.Value("repository")})
 	for _, r := range b.Rows {
 		line := fmt.Sprintf("row %s: %s", shown(r.ID), cmp.Or(string(r.State), "-"))
 		if len(r.WaitsFor) > 0 {
@@ -464,4 +507,64 @@ func changed(inv commands.Invocation) func(operations.Change, error) error {
 		}
 		return err
 	}
+}
+
+// start is plugin start <id>, on stderr alone: the paths and the notes of the write
+// phase, the instance, started, running or restarted, with the image reference that the
+// running container has, the progress lines of the run, and the kernel container
+// (ADR-061 decision 45, its notes of 2026-11-28 and 2026-12-07; ADR-047 decision 44). The
+// library writes the line of the 5 s wait after a first attach through the progress
+// writer, and the command holds those lines until the line of the instance, so the lines
+// keep the order of decision 45. A refusal prints what the write phase kept, and neither
+// the instance, nor those lines, nor the kernel container.
+func start(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
+	var progress bytes.Buffer
+	c, id := caller(inv), inv.Args[0]
+	c.Progress = &progress
+	s, err := ops.Start(ctx, operations.StartRequest{Caller: c, Home: inv.Home, ID: id})
+	changed(inv)(s.Change, nil)
+	if err == nil {
+		fmt.Fprintf(inv.Err, "%s %s: %s\n", s.Outcome, shown(id), shown(s.Image))
+		_, _ = inv.Err.Write(progress.Bytes())
+	}
+	switch {
+	case err != nil:
+	case s.Kernel == "none":
+		fmt.Fprintf(inv.Err, "no kernel container of %s runs on this container runtime: run \"aiopsctl plugin start %s\" again once it runs; "+
+			"a kernel that runs on the host does not reach the network of a unit\n", inv.Home, shown(id))
+	default: // attached, already-attached
+		fmt.Fprintf(inv.Err, "kernel container %s: %s\n", shown(s.KernelContainer), strings.ReplaceAll(s.Kernel, "-", " "))
+	}
+	return err
+}
+
+// renewKernel is plugin renew-kernel, on stderr alone: the paths and the note of the
+// write phase, then one line per installed remote plugin id; where a unit that ran was
+// not restarted, the new pair stays and the command exits 1, naming the home and those
+// units (ADR-061 decisions 70 and 73). A line names the command that restarts a unit,
+// and, where its container was not stopped, that it trusts the old certificate till then.
+func renewKernel(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
+	r, err := ops.RenewKernel(ctx, operations.RenewKernelRequest{Caller: caller(inv), Home: inv.Home})
+	changed(inv)(r.Change, nil)
+	var failed []string
+	for _, u := range r.Units {
+		id := shown(u.ID)
+		switch u.Outcome {
+		case operations.UnitRestarted:
+			fmt.Fprintf(inv.Err, "restarted %s: %s\n", id, shown(u.Image))
+		case operations.UnitNotRunning:
+			fmt.Fprintf(inv.Err, "not running %s: the instance reads the new certificate at its next start\n", id)
+		default:
+			failed = append(failed, id)
+			old := ""
+			if !strings.HasPrefix(u.Command, "aiopsctl ") { // a restart of the target: the container runs
+				old = ": the instance trusts the old certificate until it restarts"
+			}
+			fmt.Fprintf(inv.Err, "not restarted %s: %s%s: run %q\n", id, shown(u.Reason), old, u.Command)
+		}
+	}
+	if errors.Is(err, operations.ErrNotRestarted) && len(failed) > 0 {
+		return fmt.Errorf("the new kernel pair of %s is kept, and these units were not restarted: %s", inv.Home, strings.Join(failed, ", "))
+	}
+	return err
 }

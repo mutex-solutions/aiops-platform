@@ -511,6 +511,50 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// requires.remoteProtocol is what the plugin's own build speaks (ADR-048 decisions 12 and
+// 37; ADR-063 decision 17): for a manifest whose runtimes hold remote, plugingen writes
+// it, sorted, from Majors of the root package of sdk/remote in the plugin's build list,
+// which its driver prints, and writes no pluginApi; the manifest that plugin check
+// --write writes, and the committed one, hold it. A manifest of in-process code keeps
+// pluginApi and no remoteProtocol, and its driver imports no package of sdk/remote. A
+// remote manifest whose build list lacks the module fails with that reason.
+func TestRequiresRemoteProtocol(t *testing.T) {
+	dir := filepath.Join("testdata", "remote")
+	r, err := Generate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := r.Generated.Requires; q.PluginAPI != "" || !slices.Equal(q.RemoteProtocol, []int{0}) {
+		t.Errorf("requires = %+v", q)
+	}
+	if m := string(r.Manifest); !strings.Contains(m, "  remoteProtocol: [0]\n") || strings.Contains(m, "pluginApi") {
+		t.Errorf("the manifest that plugin check --write writes:\n%s", m)
+	}
+	if err := Check(dir); err != nil {
+		t.Errorf("Check of the committed files: %v", err)
+	}
+	if src := driver(mod+"/x", "Plugin", true); !strings.Contains(src, `remote "`+mod+`/sdk/remote"`) || !strings.Contains(src, "remote.Majors()") {
+		t.Errorf("the driver of a remote manifest:\n%s", src)
+	}
+	e, err := Generate(filepath.Join("testdata", "echo"))
+	if err != nil || e.Generated.Requires.PluginAPI == "" || e.Generated.Requires.RemoteProtocol != nil {
+		t.Errorf("in-process code: %v, requires %+v", err, e.Generated.Requires)
+	}
+	if src := driver(mod+"/x", "Plugin", false); strings.Contains(src, "sdk/remote") {
+		t.Errorf("the driver of in-process code imports sdk/remote:\n%s", src)
+	}
+	lone := t.TempDir()
+	for name, src := range map[string]string{"go.mod": "module example.test/lone\n\ngo 1.26\n", "plugin.go": "package lone\n\nvar Plugin = 0\n",
+		"plugin.yaml": "manifestVersion: \"1.0\"\nid: test/lone\nruntimes: [remote]\n"} {
+		if err := os.WriteFile(filepath.Join(lone, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Generate(lone); err == nil || !strings.Contains(err.Error(), "the build list of the plugin lacks the module "+mod+"/sdk/remote") {
+		t.Errorf("Generate of a remote plugin outside every build list of sdk/remote = %v", err)
+	}
+}
+
 // testdata/cycle.yaml is read as a layer reads a row config, so the cycle test
 // mounts only a config that the launcher would hand the plugin: the layer parser's
 // typing of plain scalars, no anchor or alias, and no reference, which nothing

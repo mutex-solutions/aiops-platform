@@ -21,10 +21,54 @@
 # adds the case of an install of an artifact of the name of one the profile holds under
 # another owner, which is refused and writes nothing (ADR-047 decision 17; owner answer
 # of 2026-11-26).
+# 0.5 adds Start and RenewKernel, plugin start and plugin renew-kernel; the errors
+# ErrNotStopped and ErrNotRestarted; NewRequest.Runtime; the outcome not run of a step of
+# plugin check with CheckReport.NotRun; the step image and the outcome not-run of plugin
+# verify; Inspected.Image; Change.Unit; Home.Remote; and BuildRequest.Repository of
+# plugin smoke (ADR-061 decisions 46, 70 and 71; G3-D3). compatibleFrom stays 0.1.
+# Suite revision 8 adds the cases of those three decisions.
+# Suite revision 9 moves into Run the case of plugin inspect of remote code, O39, which
+# the operations row passes once pack writes the image layer (ADR-047 decisions 23 and
+# 25; lane A3 of group 3).
+# Suite revision 10 moves into Run the case of Home of remote code, O28, which the
+# operations row passes once install writes the unit, the credential and the endpoint
+# of remote code (ADR-047 decisions 28, 29 and 35; lane A3 of group 3).
+# Suite revision 11 moves into Run the cases of plugin start, O29 to O31, which the
+# operations row passes once Start is built (ADR-061 decisions 45 and 46; lane U3 of
+# group 3).
+# Suite revision 12 moves into Run the cases of plugin enable, disable and remove of a
+# remote row, O32 to O34, which the operations row passes once they refuse, revoke and
+# stop as ADR-061 decisions 49 and 52 have it (lane U3 of group 3).
+# Suite revision 13 moves into Run the case of plugin renew-kernel, O35, which the
+# operations row passes once RenewKernel is built (ADR-061 decisions 70 and 73; lane U3
+# of group 3).
+# Suite revision 14 moves into Run the case of plugin new of remote code, O36, which
+# the operations row passes once New reads the runtime and the templates write the
+# remote Go form (ADR-061 decisions 50 and 51; lane T3 of group 3).
+# Suite revision 15 moves into Run the case of plugin check of remote code with no
+# container runtime, O37, which the operations row passes once Check runs remote code
+# and reports step 7 not run (ADR-061 decisions 53 and 62; lane T3 of group 3).
+# Suite revision 16 moves into Run the case of plugin verify of remote code with no
+# container runtime, O38, which the operations row passes once Verify runs the steps
+# image and suites of remote code (ADR-061 decisions 54 and 76; lane V3 of group 3).
+# Suite revision 17 moves into Run the case of the usage errors of plugin smoke of remote
+# code, O40, the last case of remote code of 0.5, which the operations row passes once
+# Smoke takes the path of remote code (ADR-061 decisions 55, 71 and 74; lane V3 of
+# group 3).
+# Suite revision 18 adds two cases of remote code that the round of review of group 3
+# found missing, O41, a Disable or a Remove whose submission keeps the change with no
+# confirmed result and whose stop fails gives ErrSubmission and ErrNotStopped, and O42,
+# a Remove whose submission is rolled back keeps the files and the pin and stops nothing
+# (ADR-061 decisions 46 and 49); and it names O34 by what it checks, that the unit is
+# stopped and the files deleted.
+# Suite revision 19 has O31 and O35 require that the runtime stop the unit that ran and
+# start it after that stop, which a restart is: a provider that leaves the instance
+# running on its old key passed both (fifth review round of group 3; ADR-061 decisions
+# 45 and 73).
 key: operations
-version: "0.4"
+version: "0.5"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 7
+suite: 19

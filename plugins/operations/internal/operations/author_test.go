@@ -5,6 +5,7 @@ package operations
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -98,6 +99,94 @@ func TestNewConnector(t *testing.T) {
 	}
 	if _, _, err := connectorRows(launch.Release{Digest: "sha256:cd"}, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "no instantiable plugin") {
 		t.Errorf("a release with no instantiable plugin: %v", err)
+	}
+}
+
+// fixturesPackBox is the toolbox of a pack whose template writes a path under fixtures/, as the
+// connector template does.
+type fixturesPackBox struct{ connectorBox }
+
+func (b *fixturesPackBox) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
+	files, err := b.connectorBox.Template(ctx, q)
+	if files != nil {
+		files["fixtures/README.md"] = []byte("# fixtures\n")
+	}
+	return files, err
+}
+
+// plugin new connector reads neither --lang nor --runtime: a pack named after a path of
+// its template, fixtures, is written with --runtime remote as without it (ADR-061
+// decision 50).
+func TestNewConnectorReadsNoRuntime(t *testing.T) {
+	for _, runtime := range []string{"", "remote"} {
+		dir := filepath.Join(t.TempDir(), "fixtures")
+		w, err := Library{Box: &fixturesPackBox{}}.New(t.Context(), def.NewRequest{Registry: def.Connector, ID: "acme/fixtures", Runtime: runtime, Dir: dir})
+		if err != nil || len(w.Paths) != 4 {
+			t.Errorf("New of the pack acme/fixtures with the runtime %q = %v, %v; want its four files", runtime, w, err)
+		}
+	}
+}
+
+// templateBox answers the files of a template for any request and records each.
+type templateBox struct {
+	box
+	asked []launch.TemplateRequest
+	files map[string][]byte // what the template writes beside plugin.yaml
+}
+
+func (b *templateBox) Template(_ context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
+	b.asked = append(b.asked, q)
+	files := map[string][]byte{"plugin.yaml": []byte("id: " + q.ID + "\n")}
+	maps.Copy(files, b.files)
+	return files, nil
+}
+
+// The remote Go form refuses, before its first write, a name that is the first part of
+// a path that the form writes, cmd, internal or fixtures: the binary of ./cmd/<name> goes
+// at ./<name> in the build context of the image, where that directory stands (ADR-048
+// decision 28). The in-process form, which builds no binary, writes it.
+func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
+	for _, name := range []string{"cmd", "internal", "fixtures"} {
+		b := &templateBox{files: map[string][]byte{"cmd/" + name + "/main.go": nil, "internal/echo/echo.go": nil, "fixtures/echoers/README.md": nil}}
+		dir := filepath.Join(t.TempDir(), name)
+		w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "remote", Dir: dir})
+		if _, serr := os.Stat(dir); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "./cmd/"+name) || len(w.Paths) != 0 || serr == nil {
+			t.Errorf("New of the remote form of acme/%s = %v, %v; want a refusal that names ./cmd/%s, and nothing written", name, w, err, name)
+		}
+		if _, err := (Library{Box: b}).New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "inproc", Dir: filepath.Join(t.TempDir(), name)}); err != nil {
+			t.Errorf("New of the in-process form of acme/%s: %v", name, err)
+		}
+	}
+}
+
+// plugin new passes the runtime to the template of the toolbox, and refuses before the
+// first write a runtime outside inproc and remote and the language python, whose
+// template arrives with the Python SDK in group 4, in process or not (ADR-061 decision
+// 50).
+func TestNewReadsTheRuntime(t *testing.T) {
+	b := &templateBox{}
+	l := Library{Box: b}
+	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/r", Lang: "go", Runtime: "remote", Dir: filepath.Join(t.TempDir(), "r")}); err != nil ||
+		len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
+		t.Errorf("New of the remote Go form: %v; the template was asked %+v, want the runtime remote", err, b.asked)
+	}
+	b.asked = nil
+	dir := filepath.Join(t.TempDir(), "w")
+	if w, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm", Dir: dir}); !errors.Is(err, def.ErrRefused) ||
+		!strings.Contains(err.Error(), "wasm") || len(w.Paths) != 0 || len(b.asked) != 0 {
+		t.Errorf("New of the runtime wasm = %v, %v, the template asked %+v; want a refusal that names it, before the template", w, err, b.asked)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused plugin new wrote %s", dir)
+	}
+	for _, rt := range []string{"inproc", "remote"} {
+		dir := filepath.Join(t.TempDir(), "p")
+		if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/p", Lang: "python", Runtime: rt, Dir: dir}); !errors.Is(err, def.ErrRefused) {
+			t.Errorf("New of Python in the runtime %s: %v; want a refusal", rt, err)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a refused plugin new wrote %s", dir)
+		}
 	}
 }
 
@@ -218,6 +307,21 @@ func TestCheckStep7Packs(t *testing.T) {
 	}
 }
 
+// A manifest that lists inproc and remote together fails step 1 with the words of
+// ADR-048 decision 45, before any suite runs, so nothing packs or installs one: steps 2
+// to 8 are skipped, and the toolbox is asked for no suite.
+func TestCheckDeniesInprocWithRemoteAtStep1(t *testing.T) {
+	sum := packSummary()
+	sum.Runtimes = []string{"inproc", "remote"}
+	b, dir := &packBox{sum: sum}, pluginDir(t, pack) // its Suite answers ErrNotCarried, which a run of step 4 returns
+	r, err := Library{Box: checkBox{b}}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir})
+	if err != nil || len(r.Steps) != 8 || r.Steps[0].Outcome != def.StepFail || len(r.Steps[0].Diagnostics) == 0 ||
+		!strings.Contains(r.Steps[0].Diagnostics[len(r.Steps[0].Diagnostics)-1].Text, "inproc and remote together") ||
+		slices.ContainsFunc(r.Steps[1:], func(s def.Step) bool { return s.Outcome != def.StepSkipped }) || r.Attestation != nil {
+		t.Errorf("Check of a manifest of inproc and remote = %q %+v, %v; want step 1 failed with the words of decision 45 and the others skipped", steps(r), r.Steps, err)
+	}
+}
+
 // The attestation that plugin pack records for in-process code names the generated
 // tests that did not run in step 4, as the one plugin check would sign does (ADR-060
 // decisions 18 and 43; ADR-020 decision 9).
@@ -241,6 +345,37 @@ func TestPackOfCodeNamesWhatDidNotRun(t *testing.T) {
 	if refs := layoutReferrers(t, out, desc, "application/vnd.in-toto+json"); len(refs) != 1 ||
 		!strings.Contains(string(blob(refs[0].Layers[0])), `"notRun":["TestTenants"]`) {
 		t.Errorf("the attestation that pack recorded does not name TestTenants as not run")
+	}
+}
+
+// The statement that plugin check signs and plugin pack records names the runtimes in
+// which step 5 ran its suites: inproc for in-process code, the one runtime in which
+// Suite runs here; and a pack's statement names none (ADR-020 decision 42).
+func TestPackWritesTheRuntimesInWhichStep5Ran(t *testing.T) {
+	sum := packSummary()
+	sum.Runtimes = []string{"inproc"}
+	b := &packBox{sum: sum, suite: &launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Halves: []string{"obligations"}}}},
+		mod: launch.Module{Path: "example.test/echo", Sum: echoSum}}
+	l := Library{Box: checkBox{b}}
+	dir := pluginDir(t, map[string]string{"plugin.yaml": strings.Replace(packManifest, "runtimes: []", "runtimes: [inproc]", 1),
+		"bundle.yaml": "[]\n", "go.mod": "module example.test/echo\n\ngo 1.26\n", "echo.go": "package echo\n"})
+	r, err := l.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir})
+	if err != nil || !strings.Contains(string(r.Attestation), `"runtimes":["inproc"]`) {
+		t.Errorf("Check of in-process code = %v, %s, %v; want an attestation that names the runtime inproc", steps(r), r.Attestation, err)
+	}
+	out := filepath.Join(t.TempDir(), "artifact")
+	if _, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: dir, Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	desc, _, blob := layout(t, out)
+	if refs := layoutReferrers(t, out, desc, "application/vnd.in-toto+json"); len(refs) != 1 ||
+		!strings.Contains(string(blob(refs[0].Layers[0])), `"runtimes":["inproc"]`) {
+		t.Errorf("the attestation that pack recorded does not name the runtime inproc")
+	}
+	p := &connectorBox{sum: launch.ManifestSummary{ID: "acme/connector-x", Version: "0.1.0", Definitions: map[string][]string{"echoers": {"0.2"}}}}
+	r, err = (Library{Box: p}).Check(t.Context(), def.CheckRequest{Dir: connector(t, p)})
+	if err != nil || r.Attestation == nil || strings.Contains(string(r.Attestation), "runtimes") {
+		t.Errorf("Check of a pack = %v, %s, %v; want an attestation that names no runtime", steps(r), r.Attestation, err)
 	}
 }
 
@@ -301,11 +436,24 @@ func TestCheckMapsAKeyByTheServesOfTheRelease(t *testing.T) {
 	}
 }
 
-// Step 1 refuses a manifest that lists remote until S2b (ADR-060 decision 23).
-func TestCheckRefusesRemote(t *testing.T) {
-	b := &connectorBox{sum: launch.ManifestSummary{ID: "acme/x", Version: "0.1.0", Runtimes: []string{"inproc", "remote"}}}
-	r, err := (Library{Box: b}).Check(t.Context(), def.CheckRequest{Dir: t.TempDir()})
-	if err != nil || r.Steps[0].Outcome != def.StepFail || !strings.Contains(r.Steps[0].Diagnostics[0].Text, "S2b") {
-		t.Errorf("remote: %v, %+v", err, r.Steps)
+// Step 7 packs through the refusal of a version that no registry holds as a tag, which
+// plugin pack and plugin push make, and fails the step with pack's words where the
+// version carries build metadata or runs past 128 bytes; oras' local layout tag admits
+// both, so nothing else refuses them (ADR-047 decision 1, its note of 2026-12-10;
+// ADR-048 decision 1, its note of 2026-12-10).
+func TestCheckStep7RefusesAVersionNoRegistryTagHolds(t *testing.T) {
+	for _, version := range []string{"0.1.0+build.1", "0.1.0-" + strings.Repeat("a", 129)} {
+		sum := packSummary()
+		sum.Version = version
+		b := &packBox{sum: sum, suite: &launch.SuiteReport{Definitions: []launch.SuiteResult{{Name: "echoers", Revision: 1, Halves: []string{"obligations"}}}},
+			scenario: &launch.ScenarioReport{Name: "echo", Version: "1", Halves: []string{"kernel"}}}
+		l := Library{Box: checkBox{b}}
+		r, err := l.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: pluginDir(t, pack)})
+		if err != nil || len(r.Steps) != 8 || r.Steps[6].Outcome != def.StepFail ||
+			!slices.ContainsFunc(r.Steps[6].Diagnostics, func(d launch.Diagnostic) bool {
+				return strings.Contains(d.Text, version) && strings.Contains(d.Text, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+			}) {
+			t.Errorf("Check of the version %q = %q %+v, %v; want step 7 failed with pack's words", version, steps(r), r.Steps, err)
+		}
 	}
 }

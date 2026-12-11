@@ -31,6 +31,32 @@ func TestTemplate(t *testing.T) {
 	}
 }
 
+// Template writes the remote Go form for the runtime remote of a registry marked contrib,
+// and the in-process form for inproc or none; it refuses the remote form of commands,
+// which has no remote contribution, and a runtime outside the two, and the connector
+// template reads no runtime (ADR-061 decisions 50 and 51).
+func TestTemplateOfTheRemoteGoForm(t *testing.T) {
+	tl := Tools{SDK: "v0.3.0"}
+	files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "echoers", ID: "acme/echo", Lang: "go", Runtime: "remote"})
+	if _, ok := files["cmd/echo/main.go"]; err != nil || !ok || !strings.Contains(string(files["plugin.yaml"]), "runtimes: [remote]") {
+		t.Errorf("Template of the remote Go form of echoers = %d files, %v", len(files), err)
+	}
+	for _, q := range []launch.TemplateRequest{{Registry: "commands", ID: "acme/c", Lang: "go", Runtime: "remote"}, {Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm"}} {
+		if files, err := tl.Template(t.Context(), q); err == nil || !strings.Contains(err.Error(), q.Runtime) && !strings.Contains(err.Error(), q.Registry) {
+			t.Errorf("Template(%+v) = %d files, %v; want an error that names the runtime or the registry", q, len(files), err)
+		}
+	}
+	for _, q := range []launch.TemplateRequest{{Registry: "echoers", ID: "acme/echo", Lang: "go"}, {Registry: "echoers", ID: "acme/echo", Lang: "go", Runtime: "inproc"}} {
+		files, err := tl.Template(t.Context(), q)
+		if _, ok := files["cmd/echo/main.go"]; err != nil || ok || !strings.Contains(string(files["plugin.yaml"]), "runtimes: [inproc]") {
+			t.Errorf("Template(%+v) = %d files, %v; want the in-process form", q, len(files), err)
+		}
+	}
+	if files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "connector", ID: "acme/connector-x", Runtime: "remote"}); err != nil || !strings.Contains(string(files["plugin.yaml"]), "runtimes: []") {
+		t.Errorf("the connector template with a runtime: %v", err)
+	}
+}
+
 // Vet is step 3: the import analyzer and plugin vet of the shared package on a plugin of
 // any module, and for every artifact the refusal of a dashboard-server plugin.json
 // (08-profiles-roadmap-adrs.md:391).

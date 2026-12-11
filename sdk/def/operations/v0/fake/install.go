@@ -5,6 +5,7 @@ package fake
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -92,7 +93,10 @@ func (s served) Enable(ctx context.Context, r operations.RowRequest) (operations
 }
 
 func (s served) Disable(ctx context.Context, r operations.RowRequest) (operations.Change, error) {
-	return do(s, "Disable", func() (operations.Change, error) { return s.f.row(ctx, r, false) })
+	return do(s, "Disable", func() (operations.Change, error) {
+		ch, err := s.f.row(ctx, r, false)
+		return s.f.stop(r.Home, s.f.originOf(r.Profile, r.Row), "aiopsctl plugin disable "+r.Row, ch, err)
+	})
 }
 
 // row writes the enabled departure of r.Row from the Rendered of the config, or drops
@@ -111,12 +115,20 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 		return operations.Change{}, err
 	}
 	var ch operations.Change
-	return f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, _ *state) error {
+	id := f.originOf(r.Profile, r.Row)
+	return f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
+		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
+		if x, ok := st.remote[id]; on && ok && (x.endpoint == "" || x.pin == "") {
+			return refused("%s holds no endpoint or no pin of %s: run \"aiopsctl plugin start %s\"", r.Home, id, id)
+		}
 		// A value that the bundle layers give the row is no departure (08:375).
 		if i := slices.IndexFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == r.Row }); rd.Composition.Rows[i].Enabled == on {
 			delete(l.enabled, r.Row)
 		} else {
 			l.enabled[r.Row] = on
+		}
+		if !on {
+			st.revoke(id, r.Profile, r.Row)
 		}
 		return nil
 	})
@@ -129,7 +141,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operations.Change, error) {
 	return do(s, "Remove", func() (operations.Change, error) {
 		var ch operations.Change
-		return s.f.change(ctx, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
+		ch, err := s.f.change(ctx, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
 			i, err := slices.Index(l.bundles, r.ID), cmp.Or(operations.CannotRemove(s.f.cfg.Rendered[r.Profile], r.Profile, r.ID), s.f.composes(r.Profile))
 			switch _, kept := st.kept[r.ID]; {
 			case i < 0:
@@ -145,8 +157,11 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 			if len(st.holders(r.Profile, r.ID)) == 0 && (s.f.cfg.Result == nil || operations.Shows(s.f.cfg.Result, reload.CommandRemove, r.ID)) {
 				delete(st.kept, r.ID)
 			}
+			st.revoke(r.ID, r.Profile, s.f.rowOf(r.ID))
 			return nil
 		})
+		ch, err = s.f.stop(r.Home, r.ID, "aiopsctl plugin remove "+r.ID+" --profile "+r.Profile, ch, err)
+		return ch, errors.Join(err, s.f.unrender(ctx, r.Home, r.ID, ch))
 	})
 }
 
@@ -159,6 +174,23 @@ func (f *Fake) composes(profile string) error {
 		}
 	}
 	return nil
+}
+
+// copyProfile copies the shipped profile into st where the home holds none, and says
+// whether it did.
+func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
+	if slices.Contains(st.profiles, profile) {
+		return false, nil
+	}
+	b, ok := f.cfg.Shipped["profiles/"+profile+"/profile.yaml"]
+	if !ok {
+		return false, refused("neither the home nor the binary holds the profile %s", profile)
+	}
+	st.profiles = append(st.profiles, profile)
+	slices.Sort(st.profiles)
+	list := strings.Trim(strings.TrimSpace(strings.TrimPrefix(string(b), "bundles:")), "[]")
+	st.layers[profile] = layer{bundles: strings.Split(list, ", ")}
+	return true, nil
 }
 
 // change runs edit on the layer of profile under the lock of the home, after a copy of
@@ -177,15 +209,9 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 	var notes []string
 	var kept error // the outcome of a submission that keeps the files
 	written, err := f.write(ctx, home, func(st *state) error {
-		if !slices.Contains(st.profiles, profile) {
-			b, ok := f.cfg.Shipped["profiles/"+profile+"/profile.yaml"]
-			if !ok {
-				return refused("neither the home nor the binary holds the profile %s", profile)
-			}
-			st.profiles = append(st.profiles, profile)
-			slices.Sort(st.profiles)
-			list := strings.Trim(strings.TrimSpace(strings.TrimPrefix(string(b), "bundles:")), "[]")
-			st.layers[profile] = layer{bundles: strings.Split(list, ", ")}
+		if copied, err := f.copyProfile(st, profile); err != nil {
+			return err
+		} else if copied {
 			notes = append(notes, "copied the shipped profile "+profile)
 		}
 		l := st.layers[profile]

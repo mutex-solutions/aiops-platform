@@ -6,11 +6,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
@@ -26,6 +28,7 @@ type artifact struct {
 	in      operations.Inspected
 	signers []string
 	module  [3]string
+	image   string // the digest of the image of remote code, "" for other code
 }
 
 // artifactAt returns the artifact at a layout or a spec, or a refusal.
@@ -68,6 +71,16 @@ func (s served) Pack(_ context.Context, r operations.PackRequest) (operations.Wr
 		})
 		in.Digest = digestOf(in.ID + "@" + in.Version + strings.Join(parts, "\x00"))
 		a := &artifact{in: in}
+		// Remote code is packed with its image, built from its Containerfile (ADR-047 decision 24).
+		if s.f.remote() {
+			if _, err := os.Stat(filepath.Join(r.Dir, "Containerfile")); err != nil {
+				return operations.Written{}, refused("remote code is packed with its image, built from its Containerfile: %v", err)
+			}
+			if s.f.runtime().None {
+				return operations.Written{}, fmt.Errorf("%w: the fake holds none", launch.ErrNoRuntime)
+			}
+			a.in.Runtimes, a.image = []string{"remote"}, digestOf("image "+in.Digest)
+		}
 		if b, err := os.ReadFile(filepath.Join(r.Dir, "go.mod")); err == nil {
 			for _, l := range strings.Split(string(b), "\n") {
 				if p, ok := strings.CutPrefix(strings.TrimSpace(l), "module "); ok {
@@ -112,6 +125,10 @@ func (s served) Push(_ context.Context, r operations.PushRequest) (operations.Pu
 		}
 		repo := strings.TrimPrefix(r.Registry, "oci://")
 		spec := "oci://" + repo + "@" + a.in.Digest
+		if a.image != "" { // the image is pushed beside the artifact, which names it (ADR-061 decision 56)
+			pushed := *a
+			pushed.in.Image, a = repo+"@"+a.image, &pushed
+		}
 		s.f.mu.Lock()
 		s.f.artifacts[spec], s.f.artifacts["oci://"+repo+":"+a.in.Version] = a, a
 		s.f.mu.Unlock()
@@ -137,8 +154,18 @@ func (s served) Verify(_ context.Context, r operations.SpecRequest) (operations.
 		if err != nil {
 			return operations.Verified{}, err
 		}
-		return operations.Verified{Digest: a.in.Digest, Signer: signer, Steps: []operations.VerifyStep{{Name: "signature", Outcome: "pass"},
-			{Name: "attestation", Outcome: "pass"}, {Name: "suites", Outcome: "not-built", Reason: "the fake runs no suite"}}}, nil
+		v := operations.Verified{Digest: a.in.Digest, Signer: signer, Steps: []operations.VerifyStep{{Name: "signature", Outcome: "pass"},
+			{Name: "attestation", Outcome: "pass"}, {Name: "suites", Outcome: "not-built", Reason: "the fake runs no suite"}}}
+		// Remote code has the step image, which with suites needs a runtime (ADR-061 decision 54).
+		if a.image != "" {
+			image := operations.VerifyStep{Name: "image", Outcome: "pass"}
+			if s.f.runtime().None {
+				image = operations.VerifyStep{Name: "image", Outcome: "not-run", Reason: "no container runtime: the fake holds none"}
+				v.Steps[2] = operations.VerifyStep{Name: "suites", Outcome: "not-run", Reason: image.Reason}
+			}
+			v.Steps = slices.Insert(v.Steps, 2, image)
+		}
+		return v, nil
 	})
 }
 

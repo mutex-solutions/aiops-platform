@@ -1478,6 +1478,18 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       Where the host has SELinux, `Suite` writes the type `container_file_t`, at the
       level `s0`, on both directories when it makes them and before it writes into them.
       For `plugin check`, where `Image` is empty, this decision holds as written.
+    - Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D2 and
+      G3-D4 of the plan of group 3 of ADR-063 decision 30). Under "The toolbox", the
+      fields of `SuiteRequest` belong to the minor of `launch` that carries the parts of
+      group 3, 0.5 with suite revision 5, and not to `0.3`: group 2 merged first and
+      took 0.3 and 0.4 (ADR-061 decision 47, its note of this date). That minor carries
+      `Runtime`, `Against` and `Image`, `RunnerImage` (ADR-061 decision 84), and two
+      fields more for a run with `Image` set: `Home`, the throwaway home of `plugin
+      verify`, and `ID`, the plugin id. From them `Suite` copies the throwaway kernel
+      pair and the pin into the run directory and gives the binary `<unit name>:7443`,
+      as `Unit` takes the same two inputs. Not chosen: `Dir` reused for the throwaway
+      home, with the id read from its kept manifest, while `Dir` names a plugin
+      directory in every other form; and no field, which leaves the copy unbuilt.
 34. **Which `aiopsctl` carries the binary, and what the binary adds to the reports.**
     - A release build embeds the binary. An `aiopsctl` built in the repository, or by
       a site's build, embeds no suite binary (ADR-060 decision 46). For the runtime

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/conformance"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
@@ -40,7 +41,7 @@ type checkReport struct {
 // templateJob runs the aiopsctl built in the repository on a home that trusts it with a
 // throwaway key, from the module cache alone.
 type templateJob struct {
-	t                  *testing.T
+	t                  testing.TB
 	bin, home, against string
 }
 
@@ -98,7 +99,11 @@ func ids(texts []string, suffix string) []string {
 // template writes a pack of the rows of the instantiable echoer of the test
 // distribution, which plugin check holds to the suite binaries that this aiopsctl does
 // not carry; the job that builds the test release, builder, runs its case against the
-// aiopsctl of that release (TestTestRelease). It builds and runs Go in modules of their
+// aiopsctl of that release (TestTestRelease). The remote Go form of each registry that
+// has one compiles, passes T0 and the generated tests, and its check stops at step 4,
+// which names the binary that drives a remote process, which only a release aiopsctl
+// embeds; the builder job runs steps 4 and 5 of the form on the aiopsctl of the test
+// release (ADR-061 decision 51; G3-D33). It builds and runs Go in modules of their
 // own, so -short skips it: make templates and the CI job templates run it.
 func TestTemplateJob(t *testing.T) {
 	if testing.Short() {
@@ -134,11 +139,12 @@ func TestTemplateJob(t *testing.T) {
 	j := templateJob{t: t, bin: bin, home: home, against: against}
 	ran := map[string]bool{} // the templates the job ran a case of
 	defer func() {
-		// Every template is a case of the job: one left out is never generated.
+		// Every template is a case of the job: one left out is never generated. go/ and
+		// remote/ are parts of the Go templates and of their remote forms.
 		es, err := fs.ReadDir(templates.FS, ".")
 		var all []string
 		for _, e := range es {
-			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" {
+			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" && e.Name() != "remote" {
 				all = append(all, e.Name())
 			}
 		}
@@ -241,5 +247,46 @@ func TestTemplateJob(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, reg := range templates.RemoteRegistries {
+		t.Run(reg+"-remote", func(t *testing.T) {
+			j.t = t
+			remoteJob(j, repo, sum, reg)
+		})
+	}
+}
+
+// remoteJob is the case of the remote Go form of reg in the template job: plugin new
+// --runtime remote, the steps of the README, then the build, go vet and the plugin's own
+// tests under -race, the generated ones among them, but the suite, which step 5 runs.
+// plugin check passes steps 1 to 3 and stops at step 4, which names the binary that this
+// aiopsctl lacks: a failed step before it would end the check with that step instead.
+func remoteJob(j templateJob, repo string, sum []byte, reg string) {
+	t := j.t
+	work := t.TempDir()
+	id := "acme/job-" + reg + "-remote"
+	if r := j.run(work, j.bin, "plugin", "new", reg, id, "--lang", "go", "--runtime", "remote"); r.code != 0 {
+		t.Fatalf("plugin new %s --runtime remote: exit %d\n%s", reg, r.code, r.errOut)
+	}
+	dir := filepath.Join(work, "job-"+reg+"-remote")
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	for _, m := range []string{"sdk", "sdk/kernel", "sdk/testkit", "sdk/remote", "sdk/remotehost"} {
+		mod = append(mod, []byte("\nreplace github.com/mutex-solutions/aiops-platform/"+m+" => "+filepath.Join(repo, m)+"\n")...)
+	}
+	if err != nil || os.WriteFile(filepath.Join(dir, "go.mod"), mod, 0o644) != nil || os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644) != nil {
+		t.Fatalf("the go.mod and go.sum of the plugin: %v", err)
+	}
+	w := j.run(dir, j.bin, "plugin", "check", "--write", "--against", j.against)
+	for _, args := range [][]string{{"mod", "tidy", "-e"}, {"build", "./..."}, {"vet", "./..."}, {"test", "-race", "-count=1", "-skip", "^TestConformance$", "./..."}} {
+		if r := j.run(dir, "go", args...); r.code != 0 {
+			t.Fatalf("go %s: exit %d\n%s%s", strings.Join(args, " "), r.code, r.out, r.errOut)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "plugin.yaml")); err != nil || !strings.Contains(string(b), "remoteProtocol: [0]") || strings.Contains(string(b), "pluginApi") {
+		t.Errorf("plugin check --write wrote plugin.yaml with no remoteProtocol, or with pluginApi: %v\n%s\n%s", err, b, w.errOut)
+	}
+	r := j.run(dir, j.bin, "plugin", "check", "--against", j.against)
+	if want := "this aiopsctl embeds no binary suites/" + builder.RemoteBinary + ".test"; r.code != 1 || !strings.Contains(r.errOut, want) {
+		t.Errorf("plugin check of the remote Go form of %s: exit %d; want step 4 naming the binary that this aiopsctl lacks, %q\n%s", reg, r.code, want, r.errOut)
 	}
 }

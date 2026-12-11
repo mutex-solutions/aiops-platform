@@ -165,6 +165,10 @@ func Build(ctx context.Context, q Request) (Result, error) {
 		fmt.Fprintln(b.progress, "bump: "+line)
 	}
 	l, lerr := ScanLicences(pkgs)
+	var rerr error
+	if b.release == nil && lerr == nil { // a release, in both phases (ADR-044 decision 31)
+		rerr = b.passed("remote: the binary that drives a remote process, held to the marks of the serves", b.remoteSuite(ctx, pkgs, l))
+	}
 	findings, ferr := ScanInits(ctx, scratch, b.g.Env, "./cmd/aiops")
 	for _, f := range findings {
 		ferr = errors.Join(ferr, fmt.Errorf("init deny-list: %s (ADR-044 decision 11)", f))
@@ -184,7 +188,7 @@ func Build(ctx context.Context, q Request) (Result, error) {
 		}
 	}
 	res.Manifest, merr = m.Write()
-	if err = errors.Join(b.passed("versions: the strict-version check", err), lerr, b.passed("init: the deny-list scan", ferr), aerr, b.passed("licences: the licence scan of aiops",
+	if err = errors.Join(b.passed("versions: the strict-version check", err), lerr, rerr, b.passed("init: the deny-list scan", ferr), aerr, b.passed("licences: the licence scan of aiops",
 		CheckLicences(l, b.site.AcceptLicenses)), b.passed("manifest: the module table and the ids of its plugins", merr), b.passed("graph: no fake, sdk/testkit or testdata package", fakes(pkgs))); err != nil {
 		return res, err
 	}
@@ -787,12 +791,16 @@ func requirers(graph, target string) string {
 }
 
 // fakes refuses a fake or sdk/testkit package in the package graph of the server
-// (07:47; ADR-060 decisions 22 and 58), and a package under testdata/, which go builds
-// once a package imports it and which neither the module table nor plugin vet reads.
+// (07:47; ADR-060 decisions 22 and 58), a package under testdata/, which go builds
+// once a package imports it and which neither the module table nor plugin vet reads, and
+// internal/remotesuite, whose Unix dial no server holds: Go admits an import of an
+// internal package by path from the scratch module (ADR-044 decisions 32 and 45).
 func fakes(pkgs []Package) error {
 	var errs []error
 	for _, p := range pkgs {
 		switch elems := strings.Split(p.ImportPath, "/"); {
+		case p.ImportPath == rootModule+"/internal/remotesuite" || strings.HasPrefix(p.ImportPath, rootModule+"/internal/remotesuite/"):
+			errs = append(errs, fmt.Errorf("the server links %s, the runner of the binary that drives a remote process, whose Unix dial no server holds (ADR-044 decisions 32 and 45)", p.ImportPath))
 		case slices.Contains(elems, "fake") || strings.HasPrefix(p.ImportPath, rootModule+"/sdk/testkit"):
 			errs = append(errs, fmt.Errorf("the server links %s, a fake or sdk/testkit package (07:47; ADR-060 decision 58)", p.ImportPath))
 		case slices.Contains(elems, "testdata"):

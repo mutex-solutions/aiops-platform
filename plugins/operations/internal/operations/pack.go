@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 // The layers that plugin pack reads from a plugin directory (ADR-047 decisions 1 and
@@ -115,26 +117,30 @@ type sbom struct {
 }
 
 type sbomPackage struct {
-	SPDXID           string `json:"SPDXID"`
-	Name             string `json:"name"`
-	VersionInfo      string `json:"versionInfo"`
-	DownloadLocation string `json:"downloadLocation"`
-	FilesAnalyzed    bool   `json:"filesAnalyzed"`
-	LicenseConcluded string `json:"licenseConcluded"`
-	LicenseDeclared  string `json:"licenseDeclared"`
-	CopyrightText    string `json:"copyrightText"`
-	Comment          string `json:"comment,omitempty"`
+	SPDXID           string     `json:"SPDXID"`
+	Name             string     `json:"name"`
+	VersionInfo      string     `json:"versionInfo"`
+	DownloadLocation string     `json:"downloadLocation"`
+	FilesAnalyzed    bool       `json:"filesAnalyzed"`
+	LicenseConcluded string     `json:"licenseConcluded"`
+	LicenseDeclared  string     `json:"licenseDeclared"`
+	CopyrightText    string     `json:"copyrightText"`
+	Comment          string     `json:"comment,omitempty"`
+	Checksums        []checksum `json:"checksums,omitempty"`
+}
+
+type checksum struct {
+	Algorithm string `json:"algorithm"`
+	Value     string `json:"checksumValue"`
 }
 
 type sbomFile struct {
-	SPDXID    string `json:"SPDXID"`
-	FileName  string `json:"fileName"`
-	Checksums []struct {
-		Algorithm string `json:"algorithm"`
-		Value     string `json:"checksumValue"`
-	} `json:"checksums"`
-	LicenseConcluded string `json:"licenseConcluded"`
-	CopyrightText    string `json:"copyrightText"`
+	SPDXID           string     `json:"SPDXID"`
+	FileName         string     `json:"fileName"`
+	Checksums        []checksum `json:"checksums"`
+	LicenseConcluded string     `json:"licenseConcluded"`
+	CopyrightText    string     `json:"copyrightText"`
+	Comment          string     `json:"comment,omitempty"`
 }
 
 const noAssertion = "NOASSERTION"
@@ -171,9 +177,21 @@ func (s *sbom) module(path, version, sum string) {
 func (s *sbom) file(name string, data []byte, license string) {
 	f := sbomFile{SPDXID: fmt.Sprintf("SPDXRef-File-%d", len(s.Files)), FileName: name, LicenseConcluded: license, CopyrightText: noAssertion}
 	sum := sha256.Sum256(data)
-	f.Checksums = append(f.Checksums, struct {
-		Algorithm string `json:"algorithm"`
-		Value     string `json:"checksumValue"`
-	}{"SHA256", hex.EncodeToString(sum[:])})
+	f.Checksums = append(f.Checksums, checksum{"SHA256", hex.EncodeToString(sum[:])})
 	s.Files = append(s.Files, f)
+}
+
+// image makes the package of the artifact the plugin image of remote code, d its image
+// manifest m: the digest of the manifest is its checksum, and its config and each layer
+// are files with the SHA-256 and the size that m gives them, their licence not asserted.
+// It is no inventory of what the image holds (ADR-047 decision 26).
+func (s *sbom) image(d ocispec.Descriptor, m ocispec.Manifest) {
+	p := &s.Packages[0]
+	p.Checksums = []checksum{{"SHA256", d.Digest.Encoded()}}
+	p.Comment = "the plugin image " + d.Digest.String() + "; the declared licence is what the publisher declares for the plugin's own code"
+	for _, b := range append([]ocispec.Descriptor{m.Config}, m.Layers...) {
+		s.Files = append(s.Files, sbomFile{SPDXID: fmt.Sprintf("SPDXRef-File-%d", len(s.Files)), FileName: "./image/" + b.Digest.Encoded(),
+			Checksums: []checksum{{"SHA256", b.Digest.Encoded()}}, LicenseConcluded: noAssertion, CopyrightText: noAssertion,
+			Comment: fmt.Sprintf("%s, %d bytes", b.MediaType, b.Size)})
+	}
 }

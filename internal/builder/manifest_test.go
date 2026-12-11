@@ -114,6 +114,26 @@ func TestASuiteThatFailsAttestsNothing(t *testing.T) {
 	}
 }
 
+// The statement that the builder writes for an entry of a module table names the runtime
+// inproc, in which the suites ran on its package, the entry aiops/remote of the proxy
+// code included (ADR-020 decisions 32 and 42).
+func TestTheStatementOfAnEntryNamesInproc(t *testing.T) {
+	for _, dir := range []string{"remote", "clock"} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "plugins", dir, "plugin.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := boot.ReadManifest(dir, src, boot.ManifestStrict)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := boot.ReadAttestation(dir, []byte(statement(m, src, plugingen.ServesData{}, nil)))
+		if err != nil || !slices.Equal(st.Runtimes, []string{"inproc"}) {
+			t.Errorf("the statement of %s names the runtimes %q (%v), want [inproc]", m.ID, st.Runtimes, err)
+		}
+	}
+}
+
 // What a site build adds, boot reads: the site's entries apart from the release's
 // bindings, a raised pin beside the release's version, a hash checked against nothing,
 // and the accepted licences (ADR-044 decisions 8, 10 and 13; ADR-060 decision 20).

@@ -65,6 +65,9 @@ type Artifact struct {
 	Kept                Kept
 	Record              Record
 	Err                 error
+	// Locked is set where plugins.lock names the digest of the id: remote code or a
+	// pack, which inserts no row of its own id (installedArtifact).
+	Locked bool
 }
 
 // subject is what checks 1, 2, 4, 5, 6 and 10 read for a row: the plugin of the
@@ -241,6 +244,17 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	for _, b := range g.faults {
 		f(b.check, b.rule, "row %q: %s", r.ID, b.why)
 	}
+	// A denial of a remote row by check 5 or 10 mounts no proxy and stops no process, so
+	// where a unit may run, at boot, in a live generation and in profile render, it says
+	// so and names the command that stops it, in words of this code alone (ADR-020
+	// decisions 32 and 40; ADR-061 decision 52, its note of 2026-12-07).
+	if (len(code) > 0 || g.remote(art)) && (g.in.Entry == EntryBoot || g.in.Entry == EntryRender) {
+		for i, x := range out {
+			if x.Check == CheckTrust || x.Check == CheckAttestation {
+				out[i].Reason += `: its unit may still run: run "aiopsctl plugin disable ` + r.ID + `"`
+			}
+		}
+	}
 	return out
 }
 
@@ -271,6 +285,9 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 	q := s.man.Requires
 	if slices.Contains(s.man.Runtimes, "wasm") {
 		f(CheckManifest, RuleAuthorAPI, "runtimes lists wasm, a runtime this schema version does not serve (ADR-060 decision 58)")
+	}
+	if slices.Contains(s.man.Runtimes, "inproc") && slices.Contains(s.man.Runtimes, "remote") {
+		f(CheckManifest, RuleAuthorAPI, "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)")
 	}
 	if q.PluginAPI != "" && !minorServed(q.PluginAPI, serves.PluginAPI, "") {
 		f(CheckManifest, RuleAuthorAPI, "requires.pluginApi %s is not the author API %s that the distribution serves", q.PluginAPI, serves.PluginAPI)
@@ -586,8 +603,8 @@ func Licensed(e string, accepted []string) bool {
 	return e != "" && okSPDX(e) && or()
 }
 
-// attested is check 10 for one subject (08-profiles-roadmap-adrs.md:506; ADR-060
-// decisions 55 and 56; ADR-020 decisions 9 and 12).
+// attested is check 10 for one subject (08-profiles-roadmap-adrs.md:510; ADR-060
+// decisions 55 and 56; ADR-020 decisions 9, 12 and 42).
 func (g *gate) attested(r ComposedRow, s *subject, what string) []RowResult {
 	var out []RowResult
 	f := func(format string, a ...any) {
@@ -606,6 +623,9 @@ func (g *gate) attested(r ComposedRow, s *subject, what string) []RowResult {
 	case at.Name != m.ID+"@"+m.Version || at.Digest != s.digest:
 		f("the attestation names another subject, %s at %s, and the subject is %s@%s at %s", at.Name, at.Digest, m.ID, m.Version, s.digest)
 		return out
+	}
+	if slices.ContainsFunc(m.Runtimes, func(rt string) bool { return !slices.Contains(at.Runtimes, rt) }) {
+		f("the attestation names the runtimes %v in which its suites ran, which lack one of the runtimes %v that the manifest lists (ADR-020 decision 42)", at.Runtimes, m.Runtimes)
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.Requires.Definitions)) {
 		if v := at.Definitions[name].Version; !slices.Contains(m.Requires.Definitions[name], v) {
@@ -659,10 +679,12 @@ func (g *gate) suites(s *subject) map[string]int {
 // 19; ADR-060 decision 57), on the bundle that install kept: it holds insert items only;
 // each row is of the artifact's own plugin or of a first-party plugin whose manifest
 // says instantiable, sets only id, plugin, roles, enabled: false and config, and holds
-// no ${env:} or ${file:} reference. A breach denies every row the bundle inserted, under
-// the group that Compose adds. An artifact whose group id was taken (Composition.Clashes)
-// or whose kept bundle does not read (Composition.Unread) is denied by its plugin id,
-// since none of its rows was inserted.
+// no ${env:} or ${file:} reference; and the bundle of remote code holds exactly one row,
+// of its own plugin (ADR-047 decision 27). A breach denies every row the bundle inserted,
+// under the group that Compose adds, or the group, by its plugin id, where the bundle
+// inserted no row. An artifact whose group id was taken (Composition.Clashes) or whose kept
+// bundle does not read (Composition.Unread) is denied by its plugin id, since none of its
+// rows was inserted.
 func (g *gate) installed(c Composition) []RowResult {
 	var out []RowResult
 	for _, id := range slices.Sorted(maps.Keys(g.feeds)) {
@@ -680,11 +702,17 @@ func (g *gate) installed(c Composition) []RowResult {
 		if !ok || a.Err != nil {
 			continue
 		}
-		why := g.bundleRule(id, a.Kept.Bundle)
+		why, inserted := g.bundleRule(id, a.Kept.Bundle), false
 		for _, r := range c.Rows {
-			if why != "" && installedBundle(r) == id && r.ID != name {
-				out = append(out, g.fail(CheckLayerRules, r.Row, RuleInstalled, false, "row %q: the bundle of the installed artifact %s %s", r.ID, id, why))
+			if installedBundle(r) == id && r.ID != name {
+				inserted = true
+				if why != "" {
+					out = append(out, g.fail(CheckLayerRules, r.Row, RuleInstalled, false, "row %q: the bundle of the installed artifact %s %s", r.ID, id, why))
+				}
 			}
+		}
+		if why != "" && !inserted {
+			out = append(out, g.fail(CheckLayerRules, Row{ID: id}, RuleInstalled, false, "the bundle of the installed artifact %s %s", id, why))
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.Unread)) {
@@ -713,12 +741,19 @@ func (g *gate) bundleRule(id string, data []byte) string {
 	if err != nil {
 		return err.Error()
 	}
+	remote := g.remote(id)
+	const one = "and the bundle of remote code holds exactly one row, of its own plugin (ADR-047 decision 27)"
+	var rows []string
 	for _, it := range items {
 		if it.Patch != nil {
 			return fmt.Sprintf("holds a patch of %q: it holds insert items only", it.Patch.ID)
 		}
 		for _, r := range it.Insert {
 			own := r.Plugin == id
+			rows = append(rows, strconv.Quote(r.ID))
+			if remote && !own {
+				return fmt.Sprintf("inserts row %q of plugin %s, %s", r.ID, r.Plugin, one)
+			}
 			if s := g.subject(r.Plugin, false); !own && (s.err != nil || !s.man.Instantiable || !strings.HasPrefix(r.Plugin, "aiops/")) {
 				return fmt.Sprintf("inserts row %q of plugin %s, which is neither its own nor a first-party plugin marked instantiable", r.ID, r.Plugin)
 			}
@@ -732,6 +767,12 @@ func (g *gate) bundleRule(id string, data []byte) string {
 				}
 			}
 		}
+	}
+	switch {
+	case remote && len(rows) == 0:
+		return "holds no row, " + one
+	case remote && len(rows) > 1:
+		return "holds the rows " + strings.Join(rows, ", ") + ", " + one
 	}
 	return ""
 }

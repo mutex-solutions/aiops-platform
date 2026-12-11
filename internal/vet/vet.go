@@ -385,8 +385,9 @@ func allowedVarCall(e ast.Expr, imports map[string]string) bool {
 }
 
 // vetFile checks one non-test file of the plugin pluginID. boot relaxes the bare go
-// rule to a //kernelcheck:allow-go comment.
-func vetFile(p, rel string, boot bool, pluginID string) (vetResult, error) {
+// rule to a //kernelcheck:allow-go comment, and allow names the forbidden calls,
+// "<import path>.<name>", that the file may make.
+func vetFile(p, rel string, boot bool, pluginID string, allow ...string) (vetResult, error) {
 	var r vetResult
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, p, nil, parser.ParseComments|parser.SkipObjectResolution)
@@ -473,7 +474,7 @@ func vetFile(p, rel string, boot bool, pluginID string) (vetResult, error) {
 			path := imports[id.Name]
 			for _, name := range forbiddenCalls[path] {
 				only, isOnly := strings.CutPrefix(name, "!")
-				if (isOnly && x.Sel.Name != only) || (!isOnly && x.Sel.Name == name) {
+				if (isOnly && x.Sel.Name != only) || (!isOnly && x.Sel.Name == name && !slices.Contains(allow, path+"."+name)) {
 					bad(x.Pos(), fmt.Sprintf("%s.%s is forbidden", id.Name, x.Sel.Name), docVet)
 					break
 				}

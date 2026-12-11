@@ -554,6 +554,16 @@ func TestSmoke(t *testing.T) {
 	if len(b.builds) != 3 {
 		t.Errorf("a refused smoke built: %d builds", len(b.builds))
 	}
+	// A plugin.yaml that boot's reader refuses: the diagnostic is the answer of plugin
+	// smoke, as it is of plugin pack, before the dispatch on the runtimes (ADR-048
+	// decision 3).
+	b.builds = nil
+	b.sum, b.diags = launch.ManifestSummary{}, []launch.Diagnostic{{Check: "1", File: "plugin.yaml", Text: "x-unknown is not a field of manifest version 1.0"}}
+	r := q
+	r.Plugin, r.ModCache = pluginDir(t, pack), "" // a usage error of the form where the dispatch reads the in-process runtime
+	if _, err := l.Smoke(t.Context(), r); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "plugin.yaml: x-unknown is not a field of manifest version 1.0") || len(b.builds) != 0 {
+		t.Errorf("Smoke of a refused plugin.yaml = %v, %d builds; want pack's refusal and no build", err, len(b.builds))
+	}
 }
 
 // Pack refuses, and leaves no layout, where the gate denies a clause, where a content
@@ -984,4 +994,56 @@ func mustHex(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// A version that no registry holds as a tag is refused at pack, before a layout is
+// written, and at push, so that a layout that an older tool wrote does not fail there
+// with the raw error of the registry: a tag is [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}, so
+// build metadata, and a version past 128 bytes, is no tag (ADR-047 decision 1, its note
+// of 2026-12-10; ADR-048 decision 1, its note of 2026-12-10).
+func TestPackRefusesAVersionNoRegistryTagHolds(t *testing.T) {
+	for _, version := range []string{"0.1.0+build.1", "0.1.0-" + strings.Repeat("a", 129)} {
+		files := map[string]string{"plugin.yaml": strings.Replace(packManifest, "version: 0.1.0", "version: "+version, 1)}
+		for name, data := range pack {
+			if name != "plugin.yaml" {
+				files[name] = data
+			}
+		}
+		l := Library{Box: &packBox{sum: launch.ManifestSummary{ID: "acme/connector-x", Version: version, Definitions: map[string][]string{"echoers": {"0.2"}}}}}
+		out := filepath.Join(t.TempDir(), "artifact")
+		_, err := l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out})
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), version) || !strings.Contains(err.Error(), "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") {
+			t.Errorf("pack of the version %q: %v; want ErrRefused naming the version and the form of a tag", version, err)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("a refused pack wrote the layout %s", out)
+		}
+	}
+}
+
+// An artifact whose layout is tagged with a version that no registry holds as a tag is
+// refused at push, before a request of the repository, so that a layout that an older
+// tool wrote fails there with the refusal of this code and not with the raw error of the
+// registry (ADR-047 decision 1, its note of 2026-12-10).
+func TestPushRefusesAVersionNoRegistryTagHolds(t *testing.T) {
+	l, out, _, _ := signed(t)
+	desc, _, _ := layout(t, out)
+	s, err := oci.NewWithContext(t.Context(), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Untag(t.Context(), "0.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Tag(t.Context(), desc, "0.1.0+build.1"); err != nil {
+		t.Fatal(err)
+	}
+	reg := ocitest.New(t, ocitest.Options{})
+	_, err = l.Push(t.Context(), def.PushRequest{Caller: caller(), Out: out, Registry: reg.Host + "/connector-x"})
+	if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "0.1.0+build.1") || !strings.Contains(err.Error(), "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") {
+		t.Errorf("push of a layout tagged 0.1.0+build.1: %v; want ErrRefused naming the version and the form of a tag", err)
+	}
+	if req := reg.Requests(); len(req) != 0 {
+		t.Errorf("a refused push made %d requests of the registry: %q", len(req), req)
+	}
 }

@@ -19,6 +19,7 @@ package authoring
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed" // spdx.txt
 	"encoding/json"
@@ -33,12 +34,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	"github.com/mutex-solutions/aiops-platform/internal/vet"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -61,6 +64,9 @@ type Tools struct {
 	Suites   fs.FS     // the embedded binaries, suites/<definition>.test and suites/scenario-<name>.test; nil for none
 	Signed   []byte    // the signed manifest this binary embeds, the release dist build builds on
 	Progress io.Writer // where dist build prints, stderr in aiopsctl; nil drops it
+	// Runtime is the container runtime of Unit, Image, Boot and the runner container of
+	// Suite: the one at hand, the zero value, or the seam of a test.
+	Runtime container.Runtime
 }
 
 // Build is dist build, the builder of internal/builder (ADR-044; ADR-060 decision 22),
@@ -94,6 +100,24 @@ func (t Tools) Build(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 		return launch.Built{}, fmt.Errorf("the builder is image or local, not %q", q.Builder)
 	}
 	return launch.Built{Image: r.Image, Manifest: r.Manifest, Aiopsctl: r.Aiopsctl}, err
+}
+
+// Unit runs one action on the unit of a remote plugin on the container runtime at hand,
+// through internal/container (ADR-061 decisions 47 and 48).
+func (t Tools) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
+	return t.Runtime.Unit(ctx, q)
+}
+
+// Image builds the plugin image of a plugin directory on the container runtime at hand,
+// through internal/container (ADR-047 decision 24).
+func (t Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLayout, error) {
+	return t.Runtime.Image(ctx, q)
+}
+
+// Boot is one action on the kernel container that boots a profile of a home on the
+// image of a release, through internal/container (ADR-061 decisions 47 and 55).
+func (t Tools) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
+	return t.Runtime.Boot(ctx, q)
 }
 
 // New returns the Tools of this binary: the SDK version it was built with, and no
@@ -131,7 +155,9 @@ func Lint() boot.ManifestLint {
 }
 
 // Template returns the files of the template of a registry, or of the connector pack,
-// for the plugin q.ID (ADR-060 decision 24).
+// for the plugin q.ID (ADR-060 decision 24): for the runtime remote, the remote Go form,
+// which a registry marked contrib has; the connector template reads no runtime (ADR-061
+// decisions 50 and 51).
 func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -142,6 +168,15 @@ func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[stri
 	d, err := templates.NewData(q.ID, t.SDK, q.Contrib)
 	if err != nil {
 		return nil, err
+	}
+	if q.Registry != templates.Connector {
+		switch q.Runtime {
+		case "", "inproc":
+		case "remote":
+			d.Remote = true
+		default:
+			return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
+		}
 	}
 	return templates.Render(q.Registry, d)
 }
@@ -162,18 +197,20 @@ func lines(check string, err error) []launch.Diagnostic {
 // Generate is plugingen on the plugin in q.Dir: with q.Write it writes the generated
 // half of plugin.yaml and the generated tests; otherwise it is step 2, the parity check.
 // A fresh plugin has a go.mod and no go.sum, and plugingen builds the plugin's package,
-// so with q.Write the modules of that package are first resolved into go.mod and
-// go.sum through the author's GOPROXY, as -mod=mod resolves them; go mod tidy then
-// adds those of the tests (ADR-060 decision 30, step A1 as edited on 2026-11-25).
+// so with q.Write the modules of the plugin's packages are first resolved into go.mod
+// and go.sum through the author's GOPROXY, as -mod=mod resolves them; go mod tidy then
+// adds those of the tests (ADR-060 decision 30, step A1 as edited on 2026-11-25). The
+// packages are those of ./..., so that the main of a remote Go plugin brings
+// sdk/remote, whose majors the driver of plugingen prints (ADR-048 decision 37).
 func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.Diagnostic, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if q.Write {
-		cmd := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-deps", ".")
+		cmd := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-deps", "./...")
 		cmd.Dir = q.Dir
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return lines("2", fmt.Errorf("go list -mod=mod -deps . in %s, which resolves the modules of the plugin's package: %v: %s", q.Dir, err, bytes.TrimSpace(out))), nil
+			return lines("2", fmt.Errorf("go list -mod=mod -deps ./... in %s, which resolves the modules of the plugin's packages: %v: %s", q.Dir, err, bytes.TrimSpace(out))), nil
 		}
 		return lines("2", plugingen.Write(q.Dir)), nil
 	}
@@ -302,8 +339,13 @@ func goTest(ctx context.Context, dir string, env []string, args ...string) ([]ev
 	return evs, nil
 }
 
+// logged matches a line that a test logged, with its file and line.
+var logged = regexp.MustCompile(`^\S+_test\.go:\d+: `)
+
 // own is step 4, T1 alone: the plugin's own tests under -race, the generated ones among
-// them, but the suite that step 5 runs itself (07-c4-plugin-sdk.md:1570).
+// them, but the suite that step 5 runs itself (07-c4-plugin-sdk.md:1570). A test that
+// fails is named with the first subtest of it that failed and the first line that a
+// failure of it logged, so that a failure under load can be read from the report.
 func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 	evs, err := goTest(ctx, dir, nil, "-race", "-skip", "^TestConformance$", "./...")
 	if err != nil {
@@ -311,11 +353,25 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 	}
 	var r launch.SuiteResult
 	var build []string
+	said, sub := map[string]string{}, map[string]string{} // the first line logged under a top-level test; its first failed subtest
+	for _, e := range evs {
+		top, _, nested := strings.Cut(e.Test, "/")
+		if line := strings.TrimSpace(e.Output); e.Test != "" && said[top] == "" && logged.MatchString(line) {
+			said[top] = line
+		}
+		if nested && e.Action == "fail" && sub[top] == "" {
+			sub[top] = e.Test
+		}
+	}
 	for _, e := range evs {
 		top := e.Test != "" && !strings.Contains(e.Test, "/")
 		switch {
 		case top && e.Action == "fail":
-			r.Failed = append(r.Failed, e.Test)
+			name := cmp.Or(sub[e.Test], e.Test)
+			if said[e.Test] != "" {
+				name += " (" + said[e.Test] + ")"
+			}
+			r.Failed = append(r.Failed, name)
 		case top && e.Action == "skip":
 			r.Skipped = append(r.Skipped, e.Test)
 		case e.Test == "" && e.Action == "output":
@@ -435,8 +491,12 @@ func recorded(dir, name string) []string {
 }
 
 // Suite runs step 4, with no definition, or step 5 on the definitions of q: in the
-// author's module for Go code, and from the embedded binaries for a pack.
+// author's module for Go code, and from the embedded binaries for a pack; in the runtime
+// remote through the binary that drives a remote process (remote).
 func (t Tools) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
+	if q.Runtime == "remote" {
+		return t.remote(ctx, q)
+	}
 	if !hasGo(q.Dir) {
 		var rep launch.SuiteReport
 		for _, name := range slices.Sorted(maps.Keys(q.Definitions)) {

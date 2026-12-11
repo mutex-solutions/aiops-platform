@@ -13,9 +13,10 @@
 // go.mod of a module outside that graph. It reads with -mod=readonly from the module
 // cache, outside any workspace, and looks up nothing on the network.
 //
-// Two readings of decision 3: an entry whose modes are only tool or none fills no
-// container role, since a program CI runs and an item refused by name have none; and
-// a condition names the L or T row that enforces it in its row key.
+// Two readings of decision 3: an entry whose modes are only tool, none or user-installs
+// fills no container role, since a program CI runs, an item refused by name and a
+// program the user installs have none (decision 48); and a condition names the L or T
+// row that enforces it in its row key.
 //
 // The clause on baked-in tools reads the definition of each image the repository
 // builds, dist/<image>/image.yaml: at S2a the builder image, which bakes in the Go
@@ -221,7 +222,7 @@ func check(r register, in inputs) []string {
 				fail(id, "%s is required", k)
 			}
 		}
-		deployed := slices.ContainsFunc(e.Modes, func(m string) bool { return m != "tool" && m != "none" })
+		deployed := slices.ContainsFunc(e.Modes, func(m string) bool { return m != "tool" && m != "none" && m != "user-installs" })
 		switch {
 		case (e.Form == "process" || e.Form == "service") && deployed && e.Role == "":
 			fail(id, "role is required for a process or a service")

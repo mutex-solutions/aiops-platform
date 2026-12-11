@@ -9,7 +9,9 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +108,92 @@ func TestContrib(t *testing.T) {
 	}
 }
 
+// remoteData returns the data of the remote Go form of the plugin id.
+func remoteData(t testing.TB, id string, contrib bool) templates.Data {
+	d, err := templates.NewData(id, "v0.3.0", contrib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Remote = true
+	return d
+}
+
+// The remote Go form of plugin new (ADR-061 decisions 50, 51 and 75; G3-D17): for each
+// registry whose definition is marked contrib, the files of the Go template, and
+// cmd/<name>/main.go, which serves the package's Plugin through sdk/remotehost with the
+// generated adapter of the registry and the version of plugin.yaml as a constant, and
+// Containerfile, from no base image; plugin.go embeds plugin.yaml under the marker of
+// plugin vet; plugin.yaml lists the runtime remote with the entrypoint ./<name>; go.mod
+// also requires the two remote modules; and the README tells the author to name a
+// repository that is kept for smoke. --contrib writes the contrib owner and module. A
+// registry with no remote contribution has no remote form, and the error names the
+// forms that exist.
+func TestRemoteGoForm(t *testing.T) {
+	for _, reg := range templates.Registries {
+		src, err := os.ReadFile(filepath.Join("..", "sdk", "def", reg, "v0", "definition.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		contrib := strings.Contains(string(src), "\nremote: contrib\n")
+		t.Run(reg, func(t *testing.T) {
+			files, err := templates.Render(reg, remoteData(t, "acme/echo-loud", false))
+			if !contrib {
+				if err == nil || !strings.Contains(err.Error(), "echoers and stampers") {
+					t.Errorf("%s, with no remote contribution: %d files, %v; want an error that names the remote forms", reg, len(files), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", reg, err)
+			}
+			want := slices.Sorted(slices.Values(append(slices.Concat(common, goFiles[reg]), "cmd/echo-loud/main.go", "Containerfile")))
+			if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
+				t.Errorf("%s writes %v, want %v", reg, got, want)
+			}
+			for name, b := range files {
+				if !strings.HasSuffix(name, ".go") {
+					continue
+				}
+				if f, err := format.Source(b); err != nil || string(f) != string(b) {
+					t.Errorf("%s/%s does not parse or is not gofmt-formatted: %v\n%s", reg, name, err, b)
+				}
+			}
+			for file, ws := range map[string][]string{
+				"plugin.yaml":           {"id: acme/echo-loud", "version: 0.1.0", "runtimes: [remote]\nentrypoint: ./echo-loud\n", "scope: [process]"},
+				"go.mod":                {"/sdk v0.3.0", "/sdk/kernel v0.3.0", "/sdk/testkit v0.3.0", "/sdk/remote v0.3.0", "/sdk/remotehost v0.3.0"},
+				"plugin.go":             {"import (\n\t_ \"embed\"\n", "//go:embed plugin.yaml\n//kernelcheck:allow-var ", "var Manifest []byte"},
+				"cmd/echo-loud/main.go": {"package main", `const version = "0.1.0"`, `"github.com/mutex-solutions/aiops-platform/sdk/remotehost"`, `"github.com/mutex-solutions/aiops-platform/sdk/remote/def/` + reg + `/v0"`, "signal.NotifyContext(", "remotehost.Serve(ctx, plug.Plugin, version, plug.Manifest, remote" + reg + ".Adapter)", "os.Exit(1)"},
+				"Containerfile":         {"FROM scratch\nCOPY echo-loud /echo-loud\nWORKDIR /\n"},
+				"README.md":             {"--runtime remote", "kept for smoke", "Containerfile"},
+				"bundle.yaml":           {"plugin: acme/echo-loud", "enabled: false"},
+			} {
+				for _, w := range ws {
+					if !strings.Contains(string(files[file]), w) {
+						t.Errorf("%s: %s lacks %q:\n%s", reg, file, w, files[file])
+					}
+				}
+			}
+			if strings.Contains(string(files["plugin.yaml"]), "inproc") || strings.Contains(string(files["plugin.yaml"]), "requires:") {
+				t.Errorf("%s: plugin.yaml lists inproc or holds a generated field:\n%s", reg, files["plugin.yaml"])
+			}
+		})
+	}
+	t.Run("contrib", func(t *testing.T) {
+		files, err := templates.Render("echoers", remoteData(t, "acme/echo-loud", true))
+		if err != nil || !strings.Contains(string(files["plugin.yaml"]), "id: contrib/echo-loud") ||
+			!strings.Contains(string(files["go.mod"]), "module github.com/mutex-solutions/aiops-platform/contrib/echo-loud") ||
+			!strings.Contains(string(files["cmd/echo-loud/main.go"]), `plug "github.com/mutex-solutions/aiops-platform/contrib/echo-loud"`) {
+			t.Errorf("the remote Go form with --contrib: %v\n%s\n%s", err, files["plugin.yaml"], files["go.mod"])
+		}
+	})
+	// The in-process form is unchanged: no main, no build file and no embed.
+	d, _ := templates.NewData("acme/echo-loud", "v0.3.0", false)
+	inproc, ierr := templates.Render("echoers", d)
+	if _, ok := inproc["Containerfile"]; ierr != nil || ok || strings.Contains(string(inproc["plugin.go"]), "embed") {
+		t.Errorf("the in-process form of echoers: %d files, %v; want no Containerfile and no embed", len(inproc), ierr)
+	}
+}
+
 // The connector template writes a pack with no code: runtimes: [], a README, LICENSE,
 // fixtures/README.md and the workflow; plugin new writes its bundle from the release
 // (ADR-047 decision 12).
@@ -188,6 +276,52 @@ func TestRefusals(t *testing.T) {
 	for _, id := range []string{"x", "Acme/x", "aiops/x", "contrib/x", "acme/"} {
 		if _, err := templates.NewData(id, "v0.3.0", false); err == nil {
 			t.Errorf("NewData(%q) = nil error", id)
+		}
+	}
+}
+
+// The Go package of a plugin is its name without hyphens, so a name that is a keyword of
+// Go, as select or default, has no Go form that compiles: Render refuses the in-process
+// and the remote Go form, naming the id, and the connector template, which writes no Go,
+// renders it (ADR-061 decision 51).
+func TestRefusesAKeywordOfGo(t *testing.T) {
+	for _, name := range []string{"select", "default", "range", "go", "type"} {
+		d, err := templates.NewData("acme/"+name, "v0.3.0", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, remote := range []bool{false, true} {
+			d.Remote = remote
+			if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), "acme/"+name) {
+				t.Errorf("Render of the Go form of acme/%s, remote %t: %v; want a refusal that names the id", name, remote, err)
+			}
+		}
+		d.Remote = false
+		if _, err := templates.Render(templates.Connector, d); err != nil {
+			t.Errorf("Render of the connector template of acme/%s: %v", name, err)
+		}
+	}
+}
+
+// The package name main names no import, so a Go form whose package name is main, as
+// acme/main or acme/ma-in, does not build: Render refuses it beside the keyword guard,
+// naming the id and the reason, and the connector template, which writes no Go, renders
+// it (ADR-061 decision 51).
+func TestRefusesThePackageMain(t *testing.T) {
+	for _, id := range []string{"acme/main", "acme/ma-in"} {
+		d, err := templates.NewData(id, "v0.3.0", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, remote := range []bool{false, true} {
+			d.Remote = remote
+			if _, err := templates.Render("echoers", d); err == nil || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "main") {
+				t.Errorf("Render of the Go form of %s, remote %t: %v; want a refusal that names the id and main", id, remote, err)
+			}
+		}
+		d.Remote = false
+		if _, err := templates.Render(templates.Connector, d); err != nil {
+			t.Errorf("Render of the connector template of %s: %v", id, err)
 		}
 	}
 }

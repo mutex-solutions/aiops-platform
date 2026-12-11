@@ -1,0 +1,842 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package container
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+)
+
+// The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30 to 33,
+// 36 to 38, 45, 50 to 52 and 68 to 73; G3-D10, G3-D39): one action on the unit that
+// install rendered under remote/units/<id>/ of a home. state reports facts and judges
+// nothing; start makes the checks of ADR-047 decision 36 in the order of its decision 33
+// before it attaches the kernel container, and returns a *launch.UnitRefusal for a check
+// that fails; stop stops and removes the instance, detaches the kernel container and
+// removes the network; pull pulls the image by its digest.
+
+const (
+	identity   = "/aiops/identity" // where a unit binds the directory of its instance
+	unitUser   = "65532:65532"     // the user of every unit (ADR-047 decision 30)
+	podmanName = "Podman Engine"   // the component that the server of Podman reports
+	// unitBound is how long start waits for the service manager to run the container.
+	unitBound = 2 * time.Minute
+)
+
+// spec is what the rendered fragment fixes, as docker compose config reads it: the
+// unit name, which names the project, the container and the network; the image by
+// digest; the user; and the one bind. odd says how a fragment is not of the shape that
+// install renders, nil where it is.
+type spec struct {
+	file, name, image, digest, user, source string
+	odd                                     error
+}
+
+// spec reads the fragment of the plugin id of home through docker compose config, the
+// reader of the program that runs it; no Compose is ErrNoRuntime. A fragment of another
+// shape than install renders is read as far as it goes and noted in odd, which the
+// actions that run the fragment refuse and state, which judges nothing, does not.
+func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
+	s := spec{file: filepath.Join(home, "remote", "units", filepath.FromSlash(id), "compose.yaml")}
+	if _, err := os.Stat(s.file); err != nil {
+		return s, err
+	}
+	out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "config", "--format", "json"}})
+	if err != nil {
+		if _, verr := r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "version"}}); verr != nil {
+			return s, fmt.Errorf("%w: docker compose: %v", launch.ErrNoRuntime, verr)
+		}
+		return s, fmt.Errorf("docker compose config of %s: %w", s.file, err)
+	}
+	var c struct {
+		Name     string
+		Services map[string]struct {
+			ContainerName string `json:"container_name"`
+			Image, User   string
+			Volumes       []struct{ Type, Source, Target string }
+		}
+	}
+	if err := json.Unmarshal(out, &c); err != nil {
+		return s, fmt.Errorf("docker compose config of %s: %w", s.file, err)
+	}
+	in, ok := c.Services["instance"]
+	if !ok || len(in.Volumes) != 1 || in.ContainerName != c.Name {
+		s.odd = fmt.Errorf("%s is not the fragment that install renders", s.file)
+	}
+	s.name, s.image, s.user = c.Name, unescape(in.Image), in.User
+	if len(in.Volumes) > 0 {
+		s.source = unescape(in.Volumes[0].Source)
+	}
+	_, s.digest, _ = strings.Cut(s.image, "@")
+	return s, nil
+}
+
+// unescape is a value of the fragment as the runtime reads it: docker compose config
+// writes a $ that the renderer escaped as $$, the form of compose.yaml, and the run of
+// the fragment mounts and pulls the single $ (ADR-048 decision 41; ADR-047 decision 33,
+// its note of 2026-12-11).
+func unescape(v string) string { return strings.ReplaceAll(v, "$$", "$") }
+
+// inspected is what docker inspect reports of a container, in the fields that Unit
+// reads.
+type inspected struct {
+	Name  string
+	Image string
+	State struct {
+		Running bool
+		Pid     int
+	}
+	Config struct {
+		Image, User string
+		Labels      map[string]string
+	}
+	Mounts []struct {
+		Type, Source, Destination string
+		RW                        bool
+	}
+	NetworkSettings struct {
+		Networks map[string]struct{ IPAddress string }
+		Ports    map[string][]struct{ HostIP, HostPort string }
+	}
+	HostConfig struct {
+		// AutoRemove is the --rm of the docker run that made the container, which the unit
+		// file of a fragment writes and compose.yaml does not: a stopped container of the
+		// unit name that binds the instance and carries it is removed before the service
+		// manager starts the unit, and it does not tell a container of the unit file from
+		// an operator's, since docker create --rm writes it too (ADR-047 decision 52, its
+		// note of 2026-12-10, corrected 2026-12-11).
+		AutoRemove bool
+	}
+}
+
+// inspect returns what the runtime reports of the containers named, those that it holds.
+func (r Runtime) inspect(ctx context.Context, names ...string) ([]inspected, error) {
+	var all []inspected
+	for _, n := range names {
+		out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"container", "inspect", n}})
+		if err != nil {
+			if strings.Contains(err.Error(), "No such") || strings.Contains(err.Error(), "no such") {
+				continue
+			}
+			return nil, fmt.Errorf("docker container inspect %s: %w", n, err)
+		}
+		var c []inspected
+		if err := json.Unmarshal(out, &c); err != nil {
+			return nil, fmt.Errorf("docker container inspect %s: %w", n, err)
+		}
+		all = append(all, c...)
+	}
+	return all, nil
+}
+
+// facts is what one read of the runtime found.
+type facts struct {
+	podman    bool
+	report    launch.UnitReport
+	c         *inspected
+	kernels   []inspected
+	subnets   []netip.Prefix
+	madeByFrg bool
+	unitMade  bool
+}
+
+// read reads the runtime, the target and the unit of s in home, as facts (ADR-047
+// decision 38, its note of 2026-12-07).
+func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
+	srv, err := r.server(ctx)
+	if err != nil {
+		return facts{}, err
+	}
+	f := facts{podman: srv.podman()}
+	rep := &f.report
+	rep.Target = r.target(ctx, s.name)
+	if len(srv.Components) > 0 {
+		rep.Runtime.Engine = srv.Components[0].Name
+	}
+	if f.podman {
+		out, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"info", "--format", "{{.Host.Security.Rootless}} {{.Host.NetworkBackend}}"}})
+		if err != nil {
+			return f, fmt.Errorf("%w: podman: %v", launch.ErrNoRuntime, err)
+		}
+		rootless, backend, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		sock, err := r.socketRootless(ctx)
+		if err != nil {
+			return f, err
+		}
+		rep.Runtime.Rootless, rep.Runtime.Backend = rootless == "true" && sock, backend
+		if !rep.Runtime.Rootless { // podman reads no fact of the engine at the socket then
+			return f, nil
+		}
+	} else {
+		rep.Runtime.Rootless = slices.ContainsFunc(srv.Components, func(c struct{ Name string }) bool { return c.Name == "rootlesskit" })
+	}
+	// The kernel containers: the running containers with a read-write bind of <home>/run
+	// at the same path (ADR-047 decision 33).
+	out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"ps", "-q", "--no-trunc"}})
+	if err != nil {
+		return f, fmt.Errorf("docker ps: %w", err)
+	}
+	all, err := r.inspect(ctx, strings.Fields(string(out))...)
+	if err != nil {
+		return f, err
+	}
+	for _, c := range all {
+		if c.State.Running && kernelOf(c, home) {
+			f.kernels = append(f.kernels, c)
+			rep.Kernels = append(rep.Kernels, strings.TrimPrefix(c.Name, "/"))
+		}
+	}
+	cs, err := r.inspect(ctx, s.name)
+	if err != nil {
+		return f, err
+	}
+	if len(cs) == 1 {
+		c := cs[0]
+		// Every home's fragment names its project by the unit name, which the id alone
+		// gives, so the fragment of this home made the container only where it binds the
+		// instance of this home too (ADR-047 decision 33).
+		f.c, f.madeByFrg = &c, c.Config.Labels["com.docker.compose.project"] == s.name && r.binds(c, s)
+		// The unit file that install renders from the fragment runs its instance through a
+		// docker run --rm, which docker reports as HostConfig.AutoRemove: the container of
+		// that file is told so from one that the fragment did not make (ADR-047 decision
+		// 52, its note of 2026-12-10).
+		f.unitMade = c.HostConfig.AutoRemove
+		uc := &launch.UnitContainer{Name: strings.TrimPrefix(c.Name, "/"), Running: c.State.Running, Image: c.Config.Image, Digest: c.Image, User: c.Config.User, HostUID: -1}
+		for _, m := range c.Mounts {
+			uc.Binds = append(uc.Binds, launch.Bind{Source: m.Source, Target: m.Destination, ReadOnly: !m.RW})
+		}
+		for n, nw := range c.NetworkSettings.Networks {
+			uc.Networks = append(uc.Networks, n)
+			if n == s.name {
+				uc.Address = nw.IPAddress
+			}
+		}
+		slices.Sort(uc.Networks)
+		for p, bs := range c.NetworkSettings.Ports {
+			if slices.ContainsFunc(bs, func(b struct{ HostIP, HostPort string }) bool { return b.HostPort != "" }) {
+				uc.Ports = append(uc.Ports, p)
+			}
+		}
+		if f.podman {
+			if uc.Digest, uc.Digests, err = r.podmanImage(ctx, s.name); err != nil {
+				return f, err
+			}
+		} else { // the classic store of Docker reports the id of the image as .Image
+			uc.Digests, _ = r.repoDigests(ctx, "docker", c.Image)
+		}
+		for i, x := range uc.Digests {
+			if fullName(untagged(x)) == fullName(untagged(s.image)) {
+				uc.Digests[i] = s.image
+			}
+		}
+		if c.State.Running && c.State.Pid > 0 {
+			if uid, err := r.hostUID(c.State.Pid); err == nil {
+				uc.HostUID = uid
+			}
+		}
+		rep.Container = uc
+	}
+	if rep.Network, f.subnets, err = r.network(ctx, s.name, f.podman, all); err != nil {
+		return f, err
+	}
+	if rep.Network != nil {
+		for _, k := range rep.Kernels {
+			rep.Attached = rep.Attached || slices.Contains(rep.Network.Members, k)
+		}
+	}
+	return f, nil
+}
+
+// kernelOf reports whether the container c is a kernel container of home, by its
+// read-write bind of <home>/run at the same path (ADR-047 decision 33).
+func kernelOf(c inspected, home string) bool {
+	run := filepath.Join(home, "run")
+	return slices.ContainsFunc(c.Mounts, func(m struct {
+		Type, Source, Destination string
+		RW                        bool
+	}) bool {
+		return m.Type == "bind" && m.RW && m.Source == run && m.Destination == run
+	})
+}
+
+// target is systemd where the service manager holds a unit of the name, and compose
+// otherwise, a host with no systemctl among them (ADR-061 decision 48).
+func (r Runtime) target(ctx context.Context, name string) string {
+	out, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"show", name + ".service", "--property", "LoadState", "--value"}})
+	if err == nil && strings.TrimSpace(string(out)) == "loaded" {
+		return "systemd"
+	}
+	return "compose"
+}
+
+// podmanImage reads the manifest digest of the image of the container name and the
+// references by digest under which Podman holds it (ADR-047 decision 73).
+func (r Runtime) podmanImage(ctx context.Context, name string) (string, []string, error) {
+	out, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"container", "inspect", "--format", "{{.ImageDigest}} {{.Image}}", name}})
+	if err != nil {
+		return "", nil, fmt.Errorf("podman container inspect %s: %w", name, err)
+	}
+	digest, image, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	refs, err := r.repoDigests(ctx, "podman", image)
+	return digest, refs, err
+}
+
+// repoDigests reads the references by digest under which the runtime prog holds image.
+func (r Runtime) repoDigests(ctx context.Context, prog, image string) ([]string, error) {
+	out, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "inspect", "--format", "{{json .RepoDigests}}", image}})
+	var refs []string
+	if err == nil {
+		err = json.Unmarshal(out, &refs)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s image inspect %s: %w", prog, image, err)
+	}
+	return refs, nil
+}
+
+// hostUID is the uid of the process pid as the host sees it, from /proc, or the seam
+// of a test.
+func (r Runtime) hostUID(pid int) (int, error) {
+	if r.UID != nil {
+		return r.UID(pid)
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return -1, err
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "Uid:"); ok && len(strings.Fields(v)) > 0 {
+			return strconv.Atoi(strings.Fields(v)[0])
+		}
+	}
+	return -1, errors.New("no Uid line")
+}
+
+// network reports the network name, nil where the runtime holds none: whether it is
+// internal, an address of the host in one of its subnets, its members, and on Podman
+// the fields of ADR-047 decision 68, read with podman, whose compatible API answers no
+// inspect of a network with no gateway. On Podman the members are the running containers
+// of all that the network names.
+func (r Runtime) network(ctx context.Context, name string, podman bool, all []inspected) (*launch.UnitNetwork, []netip.Prefix, error) {
+	absent := func(err error) bool {
+		e := err.Error()
+		return strings.Contains(e, "not found") || strings.Contains(e, "No such") || strings.Contains(e, "no such") || strings.Contains(e, "unable to find")
+	}
+	var u *launch.UnitNetwork
+	var subnets []netip.Prefix
+	if podman {
+		out, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "inspect", name}})
+		if err != nil && absent(err) {
+			return nil, nil, nil
+		}
+		var raw []map[string]any
+		if err == nil {
+			err = json.Unmarshal(out, &raw)
+		}
+		if err != nil || len(raw) != 1 {
+			return nil, nil, fmt.Errorf("podman network inspect %s: %v", name, err)
+		}
+		m := raw[0]
+		u = &launch.UnitNetwork{Name: name, Options: map[string]string{}}
+		u.Driver, _ = m["driver"].(string)
+		u.Internal, _ = m["internal"].(bool)
+		u.IPv6, _ = m["ipv6_enabled"].(bool)
+		u.Resolver, _ = m["dns_enabled"].(bool)
+		sub, _ := m["subnets"].([]any)
+		u.Subnets = len(sub)
+		for _, s := range sub {
+			if sm, ok := s.(map[string]any); ok {
+				if p, err := netip.ParsePrefix(fmt.Sprint(sm["subnet"])); err == nil {
+					subnets = append(subnets, p)
+				}
+			}
+		}
+		if o, ok := m["options"].(map[string]any); ok {
+			for k, v := range o {
+				u.Options[k] = fmt.Sprint(v)
+			}
+		}
+		for _, c := range all {
+			if _, on := c.NetworkSettings.Networks[name]; on && c.State.Running {
+				u.Members = append(u.Members, strings.TrimPrefix(c.Name, "/"))
+			}
+		}
+	} else {
+		out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "inspect", name}})
+		if err != nil && absent(err) {
+			return nil, nil, nil
+		}
+		var ns []struct {
+			Name, Driver         string
+			Internal, EnableIPv6 bool
+			Options              map[string]string
+			IPAM                 struct{ Config []struct{ Subnet string } }
+			Containers           map[string]struct{ Name string }
+		}
+		if err == nil {
+			err = json.Unmarshal(out, &ns)
+		}
+		if err != nil || len(ns) != 1 {
+			return nil, nil, fmt.Errorf("docker network inspect %s: %v", name, err)
+		}
+		n := ns[0]
+		u = &launch.UnitNetwork{Name: n.Name, Internal: n.Internal, Driver: n.Driver, IPv6: n.EnableIPv6, Resolver: true, Options: n.Options}
+		for _, c := range n.IPAM.Config {
+			if p, err := netip.ParsePrefix(c.Subnet); err == nil {
+				subnets = append(subnets, p)
+			}
+		}
+		u.Subnets = len(subnets)
+		for _, c := range n.Containers {
+			u.Members = append(u.Members, c.Name)
+		}
+	}
+	slices.Sort(u.Members)
+	addrs, err := r.addrs()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, a := range addrs {
+		if slices.ContainsFunc(subnets, func(p netip.Prefix) bool { return p.Contains(a) }) {
+			u.HostAddress = a.String()
+		}
+	}
+	return u, subnets, nil
+}
+
+// addrs are the addresses of the interfaces of the host, or the seam of a test.
+func (r Runtime) addrs() ([]netip.Addr, error) {
+	if r.Addrs != nil {
+		return r.Addrs()
+	}
+	as, err := net.InterfaceAddrs()
+	var out []netip.Addr
+	for _, a := range as {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			out = append(out, p.Addr())
+		}
+	}
+	return out, err
+}
+
+// Unit runs one action on the unit of q.ID in q.Home (ADR-061 decision 47). A read of
+// the fragment or of the runtime that fails reports the target with its error, for the
+// unit name of the fragment, or of the unit file that install rendered beside it where
+// the fragment does not read, so that the commands name the stop and the restart of
+// that target (decisions 48, 49 and 73).
+func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
+	s, err := r.spec(ctx, q.Home, q.ID)
+	if err == nil && q.Action != "state" {
+		err = s.odd
+	}
+	if err != nil {
+		var target string
+		if files, _ := filepath.Glob(filepath.Join(filepath.Dir(s.file), "*.service")); len(files) == 1 {
+			target = r.target(ctx, strings.TrimSuffix(filepath.Base(files[0]), ".service"))
+		}
+		return launch.UnitReport{Target: target}, err
+	}
+	f, err := r.read(ctx, q.Home, s)
+	if err != nil {
+		return launch.UnitReport{Target: r.target(ctx, s.name)}, err
+	}
+	if q.Action != "state" && f.podman && !f.report.Runtime.Rootless {
+		return f.report, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+	}
+	switch q.Action {
+	case "state":
+		return f.report, nil
+	case "pull":
+		return r.pull(ctx, s, f)
+	case "stop":
+		return r.stop(ctx, q, s, f)
+	case "start":
+		return r.start(ctx, q, s, f)
+	}
+	return launch.UnitReport{}, fmt.Errorf("Unit has no action %q", q.Action)
+}
+
+// stop stops and removes the container of the unit name that binds the directory of the
+// instance of this home, detaches each kernel container of the home, a stopped one too,
+// and removes the network: on the systemd target the service manager stops the unit
+// first, where the file that it loads is the one that install rendered, as start asks
+// (ADR-047 decision 37, its decision 46). Every container that names the network is read before
+// anything is stopped, and another container than the instance and the kernel containers
+// keeps the network and the instance as they are, which stop names. A container of the
+// name that binds no directory of the instance of this home is the instance of another
+// home, which it leaves with its network: no unit of this home runs, which is no error
+// (decision 33).
+func (r Runtime) stop(ctx context.Context, q launch.UnitRequest, s spec, f facts) (launch.UnitReport, error) {
+	if f.c != nil && !slices.ContainsFunc(f.report.Container.Binds, func(b launch.Bind) bool { return b.Source == s.source }) {
+		return f.report, r.removeImage(ctx, q, s, f.podman)
+	}
+	var kernels []string
+	if f.report.Network != nil {
+		// Every container that names the network, a stopped one too, which the members of
+		// the network do not list: a stopped kernel container that still names a network
+		// that is gone does not start again.
+		out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"ps", "-aq", "--no-trunc", "--filter", "network=" + s.name}})
+		if err != nil {
+			return f.report, fmt.Errorf("docker ps -a of the network %s: %w", s.name, err)
+		}
+		named, err := r.inspect(ctx, strings.Fields(string(out))...)
+		if err != nil {
+			return f.report, err
+		}
+		for _, c := range named {
+			switch k := strings.TrimPrefix(c.Name, "/"); {
+			case k == s.name: // the instance, removed below
+			case !kernelOf(c, q.Home):
+				return f.report, fmt.Errorf("the container %s names the network %s and is neither the instance nor a kernel container of %s: nothing was stopped", k, s.name, q.Home)
+			default:
+				kernels = append(kernels, k)
+			}
+		}
+	}
+	if f.report.Target == "systemd" {
+		// The service manager stops the unit of this home; where the file that it loads is
+		// another file, the unit of another site of the same id, that one command is skipped
+		// and the stop goes on with the instance and the network, since no container outlives
+		// the files that describe it (ADR-047 decision 37, its decision 46).
+		if err := r.loaded(ctx, s, f.podman, "stopped"); err == nil {
+			if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"stop", s.name + ".service"}}); err != nil {
+				return f.report, fmt.Errorf("systemctl stop %s.service: %w", s.name, err)
+			}
+		}
+	}
+	if f.c != nil {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil && !strings.Contains(err.Error(), "No such") {
+			return f.report, fmt.Errorf("docker rm -f %s: %w", s.name, err)
+		}
+	}
+	for _, k := range kernels {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, k}}); err != nil {
+			return f.report, fmt.Errorf("docker network disconnect %s %s: %w", s.name, k, err)
+		}
+	}
+	if f.report.Network != nil {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "rm", s.name}}); err != nil {
+			return f.report, fmt.Errorf("docker network rm %s: %w", s.name, err)
+		}
+	}
+	if err := r.removeImage(ctx, q, s, f.podman); err != nil {
+		return f.report, err
+	}
+	f, err := r.read(ctx, q.Home, s)
+	return f.report, err
+}
+
+// removeImage removes the image of the unit where q asks it, the image that a run pulled,
+// whether or not the container of the unit name was this home's: an image that the
+// runtime does not hold, or that another container uses, stays, which is no error.
+func (r Runtime) removeImage(ctx context.Context, q launch.UnitRequest, s spec, podman bool) error {
+	if !q.RemoveImage {
+		return nil
+	}
+	prog := "docker"
+	if podman {
+		prog = "podman"
+	}
+	_, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", s.image}})
+	if err == nil || slices.ContainsFunc([]string{"No such", "not known", "conflict", "in use"}, func(w string) bool { return strings.Contains(err.Error(), w) }) {
+		return nil
+	}
+	return fmt.Errorf("%s image rm %s: %w", prog, s.image, err)
+}
+
+// pull pulls the image of the unit by its digest where the runtime does not hold it
+// under that reference, and then holds that it does: Held says whether it did before
+// (ADR-061 decision 54, the step image).
+func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, error) {
+	held, _, err := r.held(ctx, f.podman, s.image)
+	if err != nil {
+		return f.report, err
+	}
+	f.report.Held = held
+	if !held {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
+			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
+		}
+	}
+	if ok, _, err := r.held(ctx, f.podman, s.image); err != nil || !ok {
+		return f.report, fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
+	}
+	return f.report, nil
+}
+
+// binds reports whether c binds the directory of the instance of the unit, and nothing
+// else, read-only at /aiops/identity.
+func (r Runtime) binds(c inspected, s spec) bool {
+	return len(c.Mounts) == 1 && c.Mounts[0].Type == "bind" && c.Mounts[0].Source == s.source && c.Mounts[0].Destination == identity && !c.Mounts[0].RW
+}
+
+// refusal is a check of start that failed.
+func refusal(point, object string, found ...string) *launch.UnitRefusal {
+	return &launch.UnitRefusal{Point: point, Object: object, Found: found}
+}
+
+// judgeNetwork makes the network checks of ADR-047 decision 36 on n, with the list of its
+// decision 68 on Podman: the members may be the instance and the kernel containers.
+func judgeNetwork(f facts, name string) *launch.UnitRefusal {
+	n := f.report.Network
+	if f.podman {
+		rt := f.report.Runtime
+		switch {
+		case rt.Backend != "netavark":
+			return refusal(launch.PointBackend, name, rt.Backend)
+		case n.Driver != "bridge":
+			return refusal(launch.PointDriver, name, n.Driver)
+		case !n.Internal:
+			return refusal(launch.PointInternal, name)
+		case n.IPv6:
+			return refusal(launch.PointIPv6, name)
+		case !n.Resolver:
+			return refusal(launch.PointResolver, name)
+		case n.Subnets != 1:
+			return refusal(launch.PointSubnets, name, strconv.Itoa(n.Subnets))
+		case len(n.Options) > 0:
+			var o []string
+			for k, v := range n.Options {
+				o = append(o, k+"="+v)
+			}
+			slices.Sort(o)
+			return refusal(launch.PointOptions, name, o...)
+		}
+	} else {
+		switch {
+		case !n.Internal:
+			return refusal(launch.PointInternal, name)
+		case n.HostAddress != "":
+			return refusal(launch.PointHostAddress, name, n.HostAddress)
+		case len(f.subnets) == 0:
+			r := refusal(launch.PointHostAddress, name)
+			r.Unreported = true
+			return r
+		}
+	}
+	for _, m := range n.Members {
+		if m != name && !slices.Contains(f.report.Kernels, m) {
+			return refusal(launch.PointMember, name, m)
+		}
+	}
+	return nil
+}
+
+// judgeContainer makes the checks of the instance of ADR-047 decisions 30, 36 and 73. On
+// Docker the image is the pinned one where the container reports the pinned digest, or,
+// on the classic store, which reports the id of the image, where the runtime holds its
+// image under the reference of the unit.
+func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
+	c := f.report.Container
+	if c == nil || !c.Running {
+		return refusal(launch.PointNotUnit, s.name, "not running")
+	}
+	switch {
+	case f.podman && (c.Digest != s.digest || !slices.Contains(c.Digests, s.image)):
+		return refusal(launch.PointImage, s.name, append([]string{c.Digest}, c.Digests...)...)
+	case !f.podman && c.Digest != s.digest && !slices.Contains(c.Digests, s.image):
+		return refusal(launch.PointImage, s.name, c.Digest)
+	case c.User != s.user:
+		return refusal(launch.PointUser, s.name, c.User)
+	case !r.binds(*f.c, s):
+		var b []string
+		for _, x := range c.Binds {
+			b = append(b, x.Source)
+		}
+		return refusal(launch.PointBinds, s.name, b...)
+	case !slices.Equal(c.Networks, []string{s.name}) || len(c.Ports) > 0:
+		return refusal(launch.PointNotUnit, s.name, append(c.Networks, c.Ports...)...)
+	case c.HostUID < 0:
+		x := refusal(launch.PointUID, s.name)
+		x.Unreported = true
+		return x
+	case c.HostUID == 0 || c.HostUID == os.Getuid():
+		return refusal(launch.PointUID, s.name, strconv.Itoa(c.HostUID))
+	}
+	return nil
+}
+
+// start runs the unit and attaches the kernel container in the order of ADR-047
+// decision 33 with the checks of its decision 36 (G3-D39): the kernel containers of the
+// home and a network of the unit name that exists are read first, and a refusal there
+// starts nothing; then a container of the unit name that binds another directory is
+// refused, one that agrees with the fragment is left running, one that a run of the
+// fragment made, in the compose form of that file or in the form of the unit file that
+// install renders from it, is made again, and any other is refused with the difference
+// named; then the fragment runs, or on the systemd target the service manager, once the
+// container that its docker run --name holds is removed (decision 52); then the
+// network and the container are checked, and a refusal stops the instance that this run
+// started and leaves the kernel container unattached; only then is the kernel container
+// attached: on Docker by a detach from the no-network mode, once, and a connect
+// (decision 45), on Podman by a connect alone (decision 69), and the members are read
+// again. Any error once the fragment ran stops the instance that this run started.
+func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f facts) (_ launch.UnitReport, err error) {
+	started := false
+	defer func() {
+		var x *launch.UnitRefusal
+		if !started || err == nil {
+			return
+		}
+		dctx, cancel := detached(ctx)
+		defer cancel()
+		_, _ = r.run(dctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}})
+		if errors.As(err, &x) {
+			x.Stopped = true
+		} else {
+			err = fmt.Errorf("%w: the instance that this run started was stopped", err)
+		}
+	}()
+	if len(f.report.Kernels) > 1 {
+		return f.report, refusal(launch.PointKernels, filepath.Join(q.Home, "run"), f.report.Kernels...)
+	}
+	if f.report.Network != nil {
+		if x := judgeNetwork(f, s.name); x != nil {
+			return f.report, x
+		}
+	}
+	instance, replace := "started", false
+	if f.c != nil {
+		x := r.judgeContainer(f, s)
+		switch {
+		case !r.binds(*f.c, s):
+			return f.report, refusal(launch.PointNotUnit, s.name, "another bind")
+		case x == nil:
+			instance = "running"
+		case f.madeByFrg: // the fragment makes it again
+			replace = true
+		case !f.c.State.Running && f.report.Target == "systemd" && f.unitMade:
+			// The unit file that install renders from the fragment makes it again: its
+			// docker run --rm holds the name, which docker reports as AutoRemove.
+			replace = true
+		default: // a container that the fragment did not make
+			return f.report, x
+		}
+	}
+	if instance == "started" {
+		var err error
+		if f.report.Target == "systemd" {
+			err = r.systemdStart(ctx, s, f.podman, replace)
+		} else if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
+			err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
+		}
+		if err != nil {
+			return f.report, err
+		}
+	}
+	started = instance == "started"
+	if f, err = r.read(ctx, q.Home, s); err != nil {
+		return f.report, err
+	}
+	if f.report.Network == nil {
+		return f.report, refusal(launch.PointNotUnit, s.name, "no network")
+	}
+	if x := judgeNetwork(f, s.name); x != nil {
+		return f.report, x
+	}
+	if x := r.judgeContainer(f, s); x != nil {
+		return f.report, x
+	}
+	st := &launch.UnitStarted{Instance: instance, Kernel: "none"}
+	if len(f.kernels) == 1 {
+		k := f.kernels[0]
+		kname := strings.TrimPrefix(k.Name, "/")
+		if f.report.Attached {
+			st.Kernel = "already-attached"
+		} else {
+			if _, none := k.NetworkSettings.Networks["none"]; none && !f.podman {
+				if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", "none", kname}}); err != nil {
+					return f.report, fmt.Errorf("docker network disconnect none %s: %w", kname, err)
+				}
+				st.FromNone = true
+			}
+			prog := "docker"
+			if f.podman {
+				prog = "podman"
+			}
+			if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"network", "connect", s.name, kname}}); err != nil {
+				return f.report, fmt.Errorf("%s network connect %s %s: %w", prog, s.name, kname, err)
+			}
+			st.Kernel = "attached"
+			if f, err = r.read(ctx, q.Home, s); err != nil {
+				return f.report, err
+			}
+			if x := judgeNetwork(f, s.name); x != nil {
+				_, _ = r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, kname}})
+				return f.report, x
+			}
+		}
+	}
+	f.report.Started = st
+	return f.report, nil
+}
+
+// loaded holds the unit that the service manager loads for s to the file that install
+// rendered beside the fragment, on Podman its podman/ form: the unit name is a function
+// of the id alone, and another is the unit of a site of the same id, whose unit this home
+// neither starts nor stops (ADR-047 decision 46). what names the action in the words of a
+// refusal.
+func (r Runtime) loaded(ctx context.Context, s spec, podman bool, what string) error {
+	mine := filepath.Join(filepath.Dir(s.file), s.name+".service")
+	if podman {
+		mine = filepath.Join(filepath.Dir(s.file), "podman", s.name+".service")
+	}
+	out, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"show", s.name + ".service", "--property", "FragmentPath", "--value"}})
+	loaded := strings.TrimSpace(string(out))
+	a, aerr := os.ReadFile(loaded)
+	b, berr := os.ReadFile(mine)
+	if err = errors.Join(err, aerr, berr); err == nil && !bytes.Equal(a, b) {
+		err = errors.New("the files differ")
+	}
+	if err != nil {
+		return fmt.Errorf("the service manager loads %s.service from %q, which is not the unit that install rendered at %s: nothing was %s: %w", s.name, loaded, mine, what, err)
+	}
+	return nil
+}
+
+// systemdStart asks the service manager to start the unit, where the file that it loaded
+// is the one that install rendered beside the fragment, on Podman its podman/ form: the
+// unit name is a function of the id alone, and another is the unit of a site of the same
+// id, which would run on that site's home (ADR-047 decision 46). Where replace, it first
+// removes the container of the unit name that a run of the fragment of this home made,
+// in the compose form or in the form of that file: the docker run of the unit fails on
+// its name once systemctl start has returned. Then it waits for its container to run,
+// within unitBound.
+func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) error {
+	if err := r.loaded(ctx, s, podman, "started"); err != nil {
+		return err
+	}
+	if replace {
+		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil {
+			return fmt.Errorf("docker rm -f %s, the container that the fragment made: %w", s.name, err)
+		}
+	}
+	if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"start", s.name + ".service"}}); err != nil {
+		return fmt.Errorf("systemctl start %s.service: %w", s.name, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, unitBound)
+	defer cancel()
+	for {
+		cs, err := r.inspect(ctx, s.name)
+		if err == nil && len(cs) == 1 && cs[0].State.Running {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the service manager started %s.service, and no container %s ran within %v", s.name, s.name, unitBound)
+		case <-time.After(time.Second):
+		}
+	}
+}

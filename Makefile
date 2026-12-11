@@ -60,7 +60,8 @@ templates:
 # test/release/dist.yaml built in two phases with a throwaway release key (ADR-060
 # decision 38). Both modules come from the module proxy into the module cache, so `make
 # check` (-short) skips these cases; here they fail, and do not skip, when they do not
-# run.
+# run. The assertions on the binary that drives a remote process, which the test release
+# embeds, are inside TestTestRelease and start no test, so the count stays 7 (G3-D33).
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder
@@ -135,6 +136,248 @@ cosign:
 	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^TestCosignInterop$$' ./cmd/aiopsctl 2>&1) || s=$$?; \
 	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop'
 
+# The pinned container runtime of the jobs that pack, start and verify remote code
+# (ADR-054 decision 34, its note of 2026-12-07; ADR-063 decision 37; G3-D7): the Docker
+# static release with its engine, client, containerd, runc and docker-init, its build
+# plugin buildx and Compose, each fetched by version and by the SHA-256 that its release
+# publishes into $(RUNTIME_DIR), outside the checkout on a runner of CI. The sum of the
+# archive covers each program in it, whose own sums the register entry
+# container-runtime records.
+DOCKER_VERSION  := 29.10.0
+DOCKER_SHA256   := 7c1ebadc65c716cdc6d35fc78759ed0e4317debf43c21dd12f066f2006999def
+BUILDX_VERSION  := v0.39.1
+BUILDX_SHA256   := 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+COMPOSE_VERSION := v5.8.1
+COMPOSE_SHA256  := cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+RUNTIME_DIR     ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/aiops-runtime,$(CURDIR)/.runtime)
+PLUGINS_DIR     := $(RUNTIME_DIR)/config/cli-plugins
+# The packages whose cases TestRemote* make remote-runtime runs; a package joins the
+# list in the commit that creates it (G3-D8).
+REMOTE_PKGS     := ./cmd/aiopsctl ./internal/container
+# The stamp of a fetch names the pins, so that a pin that moves fetches again where
+# $(RUNTIME_DIR) persists, as .runtime/ does on a developer's machine.
+FETCHED         := $(RUNTIME_DIR)/fetched-$(DOCKER_VERSION)-$(BUILDX_VERSION)-$(COMPOSE_VERSION)
+
+$(FETCHED):
+	mkdir -p $(RUNTIME_DIR)/bin $(PLUGINS_DIR)
+	curl -fsSLo $(RUNTIME_DIR)/docker.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$(DOCKER_VERSION).tgz
+	curl -fsSLo $(PLUGINS_DIR)/docker-buildx https://github.com/docker/buildx/releases/download/$(BUILDX_VERSION)/buildx-$(BUILDX_VERSION).linux-amd64
+	curl -fsSLo $(PLUGINS_DIR)/docker-compose https://github.com/docker/compose/releases/download/$(COMPOSE_VERSION)/docker-compose-linux-x86_64
+	printf '%s  %s\n' $(DOCKER_SHA256) $(RUNTIME_DIR)/docker.tgz $(BUILDX_SHA256) $(PLUGINS_DIR)/docker-buildx \
+		$(COMPOSE_SHA256) $(PLUGINS_DIR)/docker-compose | sha256sum -c -
+	tar -xzf $(RUNTIME_DIR)/docker.tgz -C $(RUNTIME_DIR)/bin --strip-components=1
+	chmod 0755 $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose
+	touch $@
+
+# `make container-runtime` is the first step of each job that needs a container runtime
+# (G3-D7): it fetches the pinned programs, stops the runner's own docker.service and
+# docker.socket, which avoids two daemons over the bridge and the packet filter, and
+# starts the pinned engine with sudo as a transient unit of the service manager, on a
+# socket, a configuration, a data root, an exec root and a pidfile of its own, the
+# socket's group the user's. It writes $(RUNTIME_DIR)/env, the client's environment:
+# DOCKER_HOST, the pinned client first on PATH, and DOCKER_CONFIG, which holds the two
+# plugins; and it fails unless docker, docker buildx and docker compose report the
+# pinned versions. Since it stops the docker service of the machine, it refuses to run
+# unless CI is "true": it is for the runners of CI alone (decided under the owner's
+# delegation of 2026-12-05, S2b report §4).
+.PHONY: container-runtime
+container-runtime:
+	@[ "$$CI" = true ] || { echo 'container-runtime: it stops the docker service of the machine, so it runs where CI is "true" alone'; exit 1; }
+	$(MAKE) --no-print-directory $(FETCHED)
+	sudo systemctl stop docker.socket docker.service
+	echo '{}' > $(RUNTIME_DIR)/daemon.json
+	sudo systemd-run --unit=aiops-dockerd --setenv=PATH=$(RUNTIME_DIR)/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+		$(RUNTIME_DIR)/bin/dockerd --config-file=$(RUNTIME_DIR)/daemon.json --host=unix://$(RUNTIME_DIR)/docker.sock \
+		--data-root=$(RUNTIME_DIR)/data --exec-root=$(RUNTIME_DIR)/exec --pidfile=$(RUNTIME_DIR)/docker.pid --group=$$(id -gn)
+	printf 'DOCKER_HOST=unix://%s/docker.sock\nDOCKER_CONFIG=%s/config\nPATH=%s/bin:%s\n' \
+		$(RUNTIME_DIR) $(RUNTIME_DIR) $(RUNTIME_DIR) "$$PATH" > $(RUNTIME_DIR)/env
+	set -a; . $(RUNTIME_DIR)/env; set +a; \
+	for i in $$(seq 60); do docker version >/dev/null 2>&1 && break; sleep 1; done; \
+	docker version && docker buildx version && docker compose version && \
+	[ "$$(docker version --format '{{.Client.Version}} {{.Server.Version}}')" = '$(DOCKER_VERSION) $(DOCKER_VERSION)' ] && \
+	docker buildx version | grep -q ' $(BUILDX_VERSION) ' && [ "$$(docker compose version --short)" = '$(COMPOSE_VERSION:v%=%)' ] || \
+		{ sudo journalctl -u aiops-dockerd --no-pager | tail -n 50; echo 'container-runtime: the pinned runtime does not answer at its versions'; exit 1; }
+
+# `make remote-runtime` is the remote-runtime job (ADR-063 decision 37; G3-D8): the cases
+# TestRemote* of $(REMOTE_PKGS), on the client and the engine that $(RUNTIME_DIR)/env
+# names where make container-runtime wrote it, and on the default engine otherwise, so
+# that it runs on a developer's machine too (decided under the owner's delegation of
+# 2026-12-05, S2b report §4). AIOPS_REMOTE_RUNTIME=docker makes the cases run, which
+# -short and `make check` skip. The test binaries are race-built and GORACE writes every
+# race report to a file; the target fails on a skip, on a race report, and on a count
+# of top-level passes other than the number of cases that go test -list lists over the
+# same packages, so no count is written by hand. The toolchain module that
+# TestRemoteVerifyAndSmoke builds the test release with is downloaded first, as the
+# builder target does.
+.PHONY: remote-runtime
+remote-runtime:
+	go mod download $(TOOLCHAIN)
+	r=$$(mktemp -d); s=0; \
+	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
+	docker version --format 'docker: client {{.Client.Version}}, engine {{.Server.Version}}' && docker buildx version && \
+		docker compose version || s=1; \
+	want=$$(go test -list '^TestRemote' $(REMOTE_PKGS) | grep -c '^TestRemote'); \
+	out=$$(AIOPS_REMOTE_RUNTIME=docker GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
+		go test -count=1 -v -timeout 110m -run '^TestRemote' $(REMOTE_PKGS) 2>&1) || s=$$?; \
+	echo "$$out"; got=$$(echo "$$out" | grep -c -- '^--- PASS: TestRemote'); \
+	if echo "$$out" | grep -q -- '--- SKIP'; then echo 'remote-runtime: a case skipped'; s=1; fi; \
+	if [ "$$want" -eq 0 ] || [ "$$got" -ne "$$want" ]; then echo "remote-runtime: $$got cases passed of the $$want that go test -list lists"; s=1; fi; \
+	if ls $$r/report.* >/dev/null 2>&1; then cat $$r/report.*; echo 'remote-runtime: a race-built process reported a data race'; s=1; fi; \
+	rm -rf $$r; exit $$s
+
+# The pinned machine of the systemd job (ADR-063 decision 50; G3-D9): Fedora Cloud Base
+# 45, the image of the runs of ADR-047, by the SHA-256 that its release's checksum
+# file, signed by the Fedora 45 key, lists; the two packages of polkit of the release
+# of Fedora 45, which the image lacks, so that the policy rule of G3-D30 has the
+# service that reads it; and QEMU, the package of Ubuntu 24.04 at the revision of its
+# release pocket, which the job installs with apt-get, so that apt checks it through
+# the signed archive. FEDORA_DIR is where the image is read from, or fetched to where
+# it is absent; MACHINE_DIR holds one machine, which the target deletes at its end.
+FEDORA_IMAGE  := Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+FEDORA_SHA256 := 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
+FEDORA_URL    := https://dl.fedoraproject.org/pub/fedora/linux/releases/45
+POLKIT_RPMS   := polkit-127-5.fc45.x86_64.rpm:c4a3f94ce1f1af0dcd1ebefe53e80e8ea70d007c5441a04dbfd3b589051bd6a1 \
+	polkit-libs-127-5.fc45.x86_64.rpm:79523b708e6a0bcec060f2b946e5554cf798315b72d6f3d78d1523d345d7198d
+QEMU_PACKAGE  := 1:8.2.2+ds-0ubuntu1
+FEDORA_DIR    ?= $(RUNTIME_DIR)
+MACHINE_DIR   ?= $(RUNTIME_DIR)/machine
+
+# The job of the machine, which cloud-init runs as root from the seed: the pinned Docker
+# with its plugins, polkit, the site user with lingering, the rules of G3-D30 (polkit
+# for the start, stop and restart of remote-plugin-*.service; sudo for exactly the
+# install of a unit file, daemon-reload, enable --now and enable-linger, whose arguments
+# sudo matches as one regular expression each, so that no word spans words), a line of the
+# registries configuration that lets the site user's Podman pull from the registry of
+# a case on the loopback address, and the pinned engine as a service of the machine,
+# with the packet filter that the image has (nftables). Then, as the site user, the
+# cases TestSystemdUnits* and their list, with the systemd version in the log (ADR-054
+# decision 53), and the journal, all into the share.
+define MACHINE_JOB
+s=/mnt/share
+exec > $$s/job.log 2>&1
+set -x
+mkdir -p $(CURDIR)
+mount -t 9p -o trans=virtio,version=9p2000.L,ro repo $(CURDIR)
+install -m 0755 $$s/docker/* /usr/local/bin/
+mkdir -p /usr/local/lib/docker/cli-plugins
+install -m 0755 $$s/docker-buildx $$s/docker-compose /usr/local/lib/docker/cli-plugins/
+rpm -i --nosignature $$s/rpms/*.rpm
+useradd -m site
+printf '%s\n' 'polkit.addRule(function(action, subject) {' \
+  '  if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "site" &&' \
+  '      /^remote-plugin-[^\/]*\.service$$/.test(action.lookup("unit")) &&' \
+  '      ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {' \
+  '    return polkit.Result.YES;' \
+  '  }' \
+  '});' > /etc/polkit-1/rules.d/50-remote-plugin.rules
+printf '%s\n' 'site ALL=(root) NOPASSWD: /usr/bin/install ^-o root -g root -m 0644 /[A-Za-z0-9/._-]+ /etc/systemd/system/remote-plugin-[a-z0-9-]+[.]service$$, /usr/bin/systemctl daemon-reload, /usr/bin/systemctl ^enable --now remote-plugin-[a-z0-9-]+[.]service$$, /usr/bin/loginctl enable-linger site' > /etc/sudoers.d/50-remote-plugin
+chmod 0440 /etc/sudoers.d/50-remote-plugin
+visudo -c
+printf '[[registry]]\nlocation = "127.0.0.1"\ninsecure = true\n' > /etc/containers/registries.conf.d/50-loopback.conf
+loginctl enable-linger site
+sysctl -w net.ipv4.ip_forward=1
+printf '[Service]\nExecStart=/usr/local/bin/dockerd --group=site --firewall-backend=nftables\n' > /etc/systemd/system/docker.service
+systemctl daemon-reload
+systemctl start polkit.service
+systemctl start docker.service
+systemctl start podman.socket
+chgrp site /run/podman /run/podman/podman.sock
+chmod 0710 /run/podman
+chmod 0660 /run/podman/podman.sock
+uid=$$(id -u site); home=$$(getent passwd site | cut -d: -f6)
+for i in $$(seq 60); do [ -S /run/user/$$uid/bus ] && [ -S /var/run/docker.sock ] && break; sleep 1; done
+systemctl --version | head -n 1
+docker version; docker buildx version; docker compose version
+rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}\n' podman netavark aardvark-dns crun conmon passt polkit polkit-libs systemd
+cd $(CURDIR)/cmd/aiopsctl
+as() { runuser -u site -- env -i HOME=$$home USER=site PATH=$$s/go/bin:/usr/local/bin:/usr/bin XDG_RUNTIME_DIR=/run/user/$$uid \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GORACE=log_path=$$home/race/report GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=$$s/mod AIOPS_CASE_PACKED=$$s/case AIOPS_CASE_RELEASED=$$s/release AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
+as podman version
+install -d -o site -m 0700 $$home/race
+as $$s/aiopsctl.test -test.list '^TestSystemdUnits' > $$s/list.txt
+as $$s/aiopsctl.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestSystemdUnits' > $$s/test.log 2>&1
+echo $$? > $$s/test.exit
+mkdir -p $$s/race && cp $$home/race/report.* $$s/race/
+journalctl -b --no-pager > $$s/journal.txt
+endef
+export MACHINE_JOB
+
+# `make systemd-units` is the systemd-units job (ADR-063 decisions 37 and 50; G3-D9 and
+# G3-D30): the cases TestSystemdUnits* of cmd/aiopsctl, as the site user, inside one
+# throwaway machine of the pinned image under QEMU, with KVM where /dev/kvm can be
+# opened and with emulation otherwise. The machine runs on an overlay of the image,
+# with a NoCloud seed that SMBIOS names and that QEMU gives as a FAT disk of a directory,
+# and two 9p shares: one carries in the test binary and aiopsctl, built static, the
+# pinned programs, the packages of polkit and a copy of the Go toolchain of the job,
+# which builds the stand-in of the cases, with the modules of the build list of the root
+# module, copied from the module cache of the job with no proxy, so that the cases of the
+# unit build the kernel image there, and the artifact of the remote example, which the
+# aiopsctl of the job packs and signs on the host, since step 4 of the pack runs the tests
+# of the plugin under -race, which needs a C toolchain that the machine lacks; the test
+# release, which the job builds on the host with the pinned toolchain module of its module
+# cache, and whose aiopsctl, which embeds the binary that drives a remote process, runs
+# plugin verify of the example on Podman in the machine (G3-D25); and carries out the
+# report and the journal;
+# the other is the checkout, read-only, at its own path, in which the cases run as go
+# test runs them. The test binary is race-built on the host, with cgo, and needs only the
+# C library of the machine; GORACE writes each race report into the machine, and the job
+# copies them into the share (ADR-063 decision 37, its note of 2026-12-07). The packages of polkit are checked by their SHA-256 before they
+# enter, since the image holds no key of Fedora to check their signatures. The job opens
+# the socket of rootful Podman to the group of the site user, a host where rootful Podman
+# answers on a socket that the site user reaches, on which a case refuses to start a
+# unit (S2b report §4 (at) 7). Its network
+# is QEMU's user network, restricted, so the machine reaches no other host. The target
+# fails on a skip, on a race report and on a count of top-level passes other than the
+# number of cases that -test.list lists. It needs no sudo on the host: the rule that gives /dev/kvm to
+# the user and the install of QEMU are steps of the job (decided under the owner's
+# delegation of 2026-12-05, S2b report §4). The steps on the host, the pack of the
+# example, whose image buildx builds, and the test release, run on the client and the
+# engine that $(RUNTIME_DIR)/env names where make container-runtime wrote it, as the job
+# of CI does before this target, and on the default engine otherwise, as remote-runtime
+# does; the toolchain module that the test release builds with is downloaded first.
+.PHONY: systemd-units
+systemd-units:
+	$(MAKE) --no-print-directory $(FETCHED)
+	go mod download $(TOOLCHAIN)
+	@# Each download lands under a temporary name, and only one whose SHA-256 is the pinned
+	@# one is renamed into place, so that a download cut off leaves no file that a later
+	@# run takes as fetched.
+	[ -f $(FEDORA_DIR)/$(FEDORA_IMAGE) ] || { curl -fsSLo $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_URL)/Cloud/x86_64/images/$(FEDORA_IMAGE) && \
+		echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE).part' | sha256sum -c - && mv $(FEDORA_DIR)/$(FEDORA_IMAGE).part $(FEDORA_DIR)/$(FEDORA_IMAGE); }
+	echo '$(FEDORA_SHA256)  $(FEDORA_DIR)/$(FEDORA_IMAGE)' | sha256sum -c -
+	for p in $(POLKIT_RPMS); do f=$(RUNTIME_DIR)/$${p%%:*}; \
+		[ -f $$f ] || { curl -fsSLo $$f.part $(FEDORA_URL)/Everything/x86_64/os/Packages/p/$${p%%:*} && echo "$${p##*:}  $$f.part" | sha256sum -c - && mv $$f.part $$f; } || exit 1; \
+		echo "$${p##*:}  $$f" | sha256sum -c - || exit 1; done
+	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
+	m=$(MACHINE_DIR); s=0; rm -rf $$m; mkdir -p $$m/seed $$m/share/docker $$m/share/rpms && \
+	cp $(RUNTIME_DIR)/bin/* $$m/share/docker/ && cp $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose $$m/share/ && \
+	for p in $(POLKIT_RPMS); do cp $(RUNTIME_DIR)/$${p%%:*} $$m/share/rpms/ || exit 1; done && \
+	go test -race -c -o $$m/share/aiopsctl.test ./cmd/aiopsctl && CGO_ENABLED=0 go build -o $$m/share/aiopsctl ./cmd/aiopsctl && \
+	cp -RL $$(go env GOROOT) $$m/share/go && chmod -R u+w $$m/share/go && \
+	mkdir -p $$m/share/case && AIOPS_CASE_PACK=$$m/share/case go test -count=1 -run '^TestPackTheRemoteExample$$' ./cmd/aiopsctl && \
+	mkdir -p $$m/share/release && AIOPS_CASE_RELEASE=$$m/share/release go test -count=1 -timeout 40m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl && chmod -R a+rX $$m/share/release && \
+	src=$$(go env GOMODCACHE) && GOMODCACHE=$$m/share/mod GOPROXY=file://$$src/cache/download GOSUMDB=off GOFLAGS=-modcacherw go mod download && chmod -R a+rX $$m/share/mod && \
+	printf '%s\n' "$$MACHINE_JOB" > $$m/share/job.sh && \
+	printf 'instance-id: aiops-systemd-units\nlocal-hostname: aiops-machine\n' > $$m/seed/meta-data && \
+	printf '%s\n' '#cloud-config' 'runcmd:' "  - [sh, -c, 'mkdir -p /mnt/share && mount -t 9p -o trans=virtio,version=9p2000.L share /mnt/share; sh /mnt/share/job.sh; sync; poweroff']" > $$m/seed/user-data && \
+	qemu-img create -q -f qcow2 -F qcow2 -b $(abspath $(FEDORA_DIR))/$(FEDORA_IMAGE) $$m/disk.qcow2 20G || s=1; \
+	if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then a='-machine q35,accel=kvm -cpu host'; else a='-machine q35,accel=tcg -cpu max'; fi; \
+	echo "systemd-units: $$a; $$(qemu-system-x86_64 --version | head -n 1)"; \
+	[ $$s -ne 0 ] || timeout 80m qemu-system-x86_64 $$a -smp 4 -m 6144 -display none -monitor none -serial file:$$m/console.log \
+		-drive if=virtio,file=$$m/disk.qcow2 \
+		-drive if=virtio,format=raw,readonly=on,file.driver=vvfat,file.dir=$$m/seed,file.label=CIDATA \
+		-virtfs local,path=$$m/share,mount_tag=share,security_model=none \
+		-virtfs local,path=$(CURDIR),mount_tag=repo,security_model=none,readonly=on \
+		-smbios type=1,serial=ds=nocloud -netdev user,id=n0,restrict=on -device virtio-net-pci,netdev=n0,romfile= || s=1; \
+	cat $$m/share/job.log $$m/share/test.log 2>/dev/null; \
+	want=$$(grep -c '^TestSystemdUnits' $$m/share/list.txt 2>/dev/null); got=$$(grep -c -- '^--- PASS: TestSystemdUnits' $$m/share/test.log 2>/dev/null); \
+	if [ "$$(cat $$m/share/test.exit 2>/dev/null)" != 0 ]; then echo 'systemd-units: the cases did not pass in the machine'; s=1; fi; \
+	if grep -q -- '--- SKIP' $$m/share/test.log 2>/dev/null; then echo 'systemd-units: a case skipped'; s=1; fi; \
+	if [ "$${want:-0}" -eq 0 ] || [ "$${got:-0}" -ne "$$want" ]; then echo "systemd-units: $$got cases passed of the $$want that -test.list lists"; s=1; fi; \
+	if ls $$m/share/race/report.* >/dev/null 2>&1; then cat $$m/share/race/report.*; echo 'systemd-units: the race-built test binary reported a data race'; s=1; fi; \
+	if [ $$s -ne 0 ]; then tail -n 200 $$m/share/journal.txt $$m/console.log 2>/dev/null; fi; \
+	rm -rf $$m; exit $$s
+
 # `make peer-check` is the peer-credential step of the `test` job (ADR-062 decision 18):
 # a client run as root is refused by reload-socket and one run as another user cannot
 # open its socket. It needs passwordless sudo, so `make check` does not run it. It fails,
@@ -150,7 +393,11 @@ peer-check:
 # embeds through a key made in the test, and runs plugin check on every plugin under
 # plugins/ and examples/; a T3 boot runs a row of each, in the test binary or in the cli
 # profile of that aiopsctl. -short skips both cases, so this target fails, and does not
-# skip, when they do not run.
+# skip, when they do not run. make check needs no container runtime: on a host with
+# none, step 7 of plugin check of remote code is not run, which the case prints and
+# passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
+# decision 62 that the test job of CI sets, with the pinned runtime, so that a step
+# that did not run fails it.
 .PHONY: plugin-check
 plugin-check:
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
@@ -208,9 +455,10 @@ check:
 	$(KC) lines internal/builder 4400 provisional
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
-	@# decision 16), each.
+	@# decision 16), each. The internal package has 7,600 lines by the note of 2026-12-07
+	@# at ADR-063 decision 36 (6,200 until then).
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 6200 provisional
+	$(KC) lines plugins/operations/internal/operations 7600 provisional
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300
@@ -236,8 +484,14 @@ check:
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
 	@# a Go file anywhere else below it refused; the generated handshake; the messages of
 	@# aiops.remote.v0; and the generated Go of each contrib definition, in the loop over
-	@# sdk/remote/def/*/v* below. Their generated files are listed apart.
+	@# sdk/remote/def/*/v* below. Their generated files are listed apart. The note of
+	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
+	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
+	@# the renderer of the unit files, 700; internal/container has 1,800 by the note of
+	@# 2026-12-11.
 	$(KC) lines internal/remotesuite 800 provisional
+	$(KC) lines internal/container 1800 provisional
+	$(KC) lines plugins/operations/internal/unit 700 provisional
 	$(KC) lines sdk/remotehost 2000 provisional
 	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
@@ -306,11 +560,14 @@ check:
 	for p in sdk/remote/def/*/v*; do \
 		$(KC) lines $$p 100 provisional generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
+	@# ADR-060 decision 35: the suite of each other definition, a package of its own, at
+	@# the cap fixed at the S2a exit; the suite of launch has 600 lines, provisional, by
+	@# the note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 200
 	$(KC) lines sdk/def/configrefs/v0/conformance 300
 	$(KC) lines sdk/def/reload/v0/conformance 200
-	$(KC) lines sdk/def/launch/v0/conformance 500
+	$(KC) lines sdk/def/launch/v0/conformance 600 provisional
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
 	@# suite; the cli row and each command row. command-plugin has its provisional cap of
 	@# S2b (ADR-063 decision 36).
@@ -324,10 +581,11 @@ check:
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
-	@# at their provisional caps of S2b.
+	@# at their provisional caps of S2b; the suite has 1,900 lines by the note of
+	@# 2026-12-07 at decision 36 (1,600 until then).
 	$(KC) lines sdk/def/operations/v0 1100 provisional fake conformance
 	$(KC) lines sdk/def/operations/v0/fake 1500 provisional
-	$(KC) lines sdk/def/operations/v0/conformance 1600 provisional
+	$(KC) lines sdk/def/operations/v0/conformance 1900 provisional
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race

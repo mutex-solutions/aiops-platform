@@ -38,5 +38,5 @@ requires:
   definitions:
     clock: ["0.1"]
     echoers: ["0.2"]
-    launch: ["0.4"]
+    launch: ["0.5"]
     stampers: ["0.2"]

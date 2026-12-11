@@ -33,6 +33,14 @@ func packManifestText(id string) string {
 		`requires: {definitions: {echoers: ["0.2"]}}`)
 }
 
+// inprocRan and remoteRan are the runtimes in which the suites of a statement of
+// in-process code and of remote code ran, an extra field of statementOf (ADR-020
+// decision 42).
+const (
+	inprocRan = `, "runtimes": ["inproc"]`
+	remoteRan = `, "runtimes": ["remote"]`
+)
+
 // statementOf writes a statement of subject name at the digest sha256:<hex>, with the
 // JSON of definitions and the extra fields of the predicate.
 func statementOf(name, hex, definitions, extra string) string {
@@ -83,7 +91,7 @@ func newGateFix() *gateFix {
 			"acme/echoer": {ID: "acme/echoer", Digest: "sha256:" + hexB,
 				Kept: Kept{Manifest: []byte(echoer), Bundle: []byte("- insert:\n    - {id: e2, plugin: acme/echoer, enabled: false}\n")},
 				Record: Record{Kind: "artifact", Digest: "sha256:" + hexB, Signer: keyP256ID, ID: "acme/echoer", Version: "0.1.0",
-					Runtimes: []string{"inproc"}, Module: &GoModule{Path: testModule}, Attestation: []byte(statementOf("acme/echoer@0.1.0", hexB, echoAttested, ""))}},
+					Runtimes: []string{"inproc"}, Module: &GoModule{Path: testModule}, Attestation: []byte(statementOf("acme/echoer@0.1.0", hexB, echoAttested, inprocRan))}},
 		},
 		trust:   Trust{Signers: []TrustSigner{{KeyID: keyP256ID, IDs: []string{"acme/*"}, Runtimes: []string{"inproc"}, Signed: []string{"toy/signed"}}}},
 		bundles: map[string]string{"b": rows("id: plain, plugin: o/plain", "id: user, plugin: o/user", "id: prov, plugin: o/prov")},
@@ -109,7 +117,7 @@ func (fx *gateFix) reserve(id string) {
 
 // run composes the profile, whose bundles are b and each installed artifact's, and runs
 // the gate on it.
-func (fx *gateFix) run(t *testing.T) GateResult {
+func (fx *gateFix) run(t testing.TB) GateResult {
 	t.Helper()
 	home := fstest.MapFS{"bundles/b/bundle.yaml": {Data: []byte(fx.bundles["b"])}}
 	ids := slices.Sorted(maps.Keys(fx.arts))
@@ -191,7 +199,10 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 		{"a malformed manifest", func(fx *gateFix) {
 			fx.dist.plugins["o/plain"] = [2]string{manifestText("o/plain", "stability: bogus"), "-"}
 		}, []string{"1 plain manifest stop=false"}},
-		{"wasm", func(fx *gateFix) { fx.dist.add(manifestText("o/plain", "runtimes: [inproc, wasm]"), "") }, []string{"1 plain author-api stop=false"}},
+		// No step runs a suite in wasm, so no statement names it, and check 10 denies too
+		// (ADR-020 decision 42).
+		{"wasm", func(fx *gateFix) { fx.dist.add(manifestText("o/plain", "runtimes: [inproc, wasm]"), "") },
+			[]string{"1 plain author-api stop=false", "10 plain attestation stop=false"}},
 		{"another author API", func(fx *gateFix) {
 			fx.dist.add(manifestText("o/plain", `requires: {pluginApi: "0.2", definitions: {}}`), "")
 		}, []string{"1 plain author-api stop=false"}},
@@ -465,6 +476,79 @@ func TestGateS2aChecksAtBoot(t *testing.T) {
 	}
 }
 
+// withRuntimes adds the runtimes in which the suites ran, the JSON list list, to the
+// predicate of the statement st.
+func withRuntimes(st, list string) string {
+	return strings.TrimSuffix(st, "}}") + `, "runtimes": ` + list + "}}"
+}
+
+// Check 10 holds the runtimes in which the suites of a statement ran to the runtimes
+// that the manifest of its subject lists (ADR-020 decision 42): a statement with no list,
+// and one whose list lacks a runtime of the manifest, are denied at plugin install, plugin
+// gate --against, profile render and boot, on a plugin of the module table, an installed
+// in-process artifact and a remote artifact alike. A pack's statement carries none.
+func TestCheck10ReadsTheRuntimesOfAStatement(t *testing.T) {
+	entries := []Entry{EntryInstall, EntryOffline, EntryRender, EntryBoot}
+	plain := manifestText("o/plain")
+	bare := statementOf("o/plain@0.1.0", strings.TrimPrefix(digestOf([]byte(plain)), "sha256:"), "{}", "") // no list
+	for _, c := range []struct {
+		name string
+		edit func(fx *gateFix)
+		row  string // the row that check 10 denies, "" for none
+	}{
+		{"the runtimes of the manifest", func(fx *gateFix) {
+			fx.dist.plugins["o/plain"] = [2]string{plain, withRuntimes(bare, `["inproc"]`)}
+			fx.art("acme/echoer", func(a *Artifact) {
+				a.Record.Attestation = []byte(withRuntimes(statementOf("acme/echoer@0.1.0", hexB, echoAttested, ""), `["inproc"]`))
+			})
+		}, ""},
+		{"a statement with no list", func(fx *gateFix) { fx.dist.plugins["o/plain"] = [2]string{plain, bare} }, "plain"},
+		{"a list that lacks the runtime", func(fx *gateFix) {
+			fx.dist.plugins["o/plain"] = [2]string{plain, withRuntimes(bare, `["remote"]`)}
+		}, "plain"},
+		{"an artifact with no list", func(fx *gateFix) {
+			fx.art("acme/echoer", func(a *Artifact) {
+				a.Record.Attestation = []byte(statementOf("acme/echoer@0.1.0", hexB, echoAttested, ""))
+			})
+		}, "echoer:e2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, entry := range entries {
+				fx := newGateFix()
+				fx.in.Entry = entry
+				c.edit(fx)
+				g := fx.run(t)
+				for _, row := range []string{"plain", "echoer:e2", "pack:e1"} {
+					r := g.Result(CheckAttestation, row)
+					if denied := r.Status == StatusFail; denied != (row == c.row) || denied && !strings.Contains(r.Reason, "ADR-020 decision 42") {
+						t.Errorf("%s at %s: check 10 on %s gives %+v", c.name, entry, row, r)
+					}
+				}
+			}
+		})
+	}
+	for _, c := range []struct {
+		name, list string
+		denied     bool
+	}{{"a remote artifact listing remote", `["remote"]`, false}, {"a remote artifact with no list", "", true},
+		{"a remote artifact listing inproc", `["inproc"]`, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, entry := range entries {
+				fx := newRemoteFix(remoteText("acme/echo"))
+				st := statementOf("acme/echo@0.1.0", strings.TrimPrefix(fx.digest, "sha256:"), "{}", "")
+				if c.list != "" {
+					st = withRuntimes(st, c.list)
+				}
+				fx.home["verified/"+strings.Replace(fx.digest, ":", "-", 1)+"/attestation.json"].Data = []byte(st)
+				got := slotFails(fx.gateAt(t, entry), CheckAttestation, "echo:e1")
+				if c.denied != (len(got) == 1 && strings.Contains(got[0], "ADR-020 decision 42")) || !c.denied && len(got) > 0 {
+					t.Errorf("%s at %s: check 10 gives %q", c.name, entry, got)
+				}
+			}
+		})
+	}
+}
+
 // The denial of check 10 for an in-process artifact that pins other code than the binary
 // runs names both modules with their sums, which the clause compares (ADR-020 decision
 // 12).
@@ -524,7 +608,7 @@ func (fx *gateFix) signedEchoer() {
 	defs := `{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`
 	fx.dist.add(m, defs)
 	fx.art("acme/echoer", func(a *Artifact) {
-		a.Kept.Manifest, a.Record.Attestation = []byte(m), []byte(statementOf("acme/echoer@0.1.0", hexB, defs, ""))
+		a.Kept.Manifest, a.Record.Attestation = []byte(m), []byte(statementOf("acme/echoer@0.1.0", hexB, defs, inprocRan))
 	})
 }
 
@@ -647,7 +731,7 @@ func TestGateInstallBeforeTheRebuild(t *testing.T) {
 		fx.art("acme/echoer", func(a *Artifact) {
 			a.Kept.Manifest = []byte(m)
 			a.Record.Attestation = []byte(statementOf("acme/echoer@0.1.0", hexB,
-				`{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`, ""))
+				`{"echoers": {"version": "0.2", "suite": 1, "halves": ["obligations", "guard"]}, "toy": {"version": "0.2"}}`, inprocRan))
 		})
 	}
 	for _, tc := range []struct {

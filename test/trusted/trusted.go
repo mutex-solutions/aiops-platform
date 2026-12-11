@@ -13,9 +13,10 @@
 // Install writes what plugin install keeps and records of an in-process artifact, in
 // the format that boot reads (boot.ReadKept), by hand: until plugin install lands its
 // Sigstore bundles (signature.sigstore.json and attestation.sigstore.json) are
-// placeholders that say so, and boot verifies no signature. InstallRemote writes the
-// same of a remote artifact that no install made, with its lock entry (ADR-020 decision
-// 32). It is test code: no shipped distribution links it.
+// placeholders that say so, and boot verifies no signature. RemoteRow writes a remote
+// artifact that no install made through the code of install, operations.RemoteRow, with
+// its lock entry (ADR-020 decision 32; G3-D20). It is test code: no shipped
+// distribution links it.
 package trusted
 
 import (
@@ -30,7 +31,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,11 +77,15 @@ func digest(b []byte) string {
 }
 
 // statement writes the conformance attestation of the plugin manifest m whose subject
-// digest is the hex subject and whose definitions are a JSON object (ADR-020 decision
-// 9).
+// digest is the hex subject and whose definitions are a JSON object, with the runtimes
+// that m lists as those in which its suites ran (ADR-020 decisions 9 and 42).
 func statement(m boot.Manifest, subject, definitions string) string {
-	return fmt.Sprintf(`{"_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "%s@%s", "digest": {"sha256": "%s"}}], "predicateType": %q, "predicate": {"definitions": %s}}`,
-		m.ID, m.Version, subject, boot.AttestationType, definitions)
+	var ran string
+	if len(m.Runtimes) > 0 {
+		ran = `, "runtimes": ["` + strings.Join(m.Runtimes, `", "`) + `"]`
+	}
+	return fmt.Sprintf(`{"_type": "https://in-toto.io/Statement/v1", "subject": [{"name": "%s@%s", "digest": {"sha256": "%s"}}], "predicateType": %q, "predicate": {"definitions": %s%s}}`,
+		m.ID, m.Version, subject, boot.AttestationType, definitions, ran)
 }
 
 // Files returns the files, by slash path under the home, that Write writes into a
@@ -144,16 +148,7 @@ func image(tb testing.TB, ops def.Operations, manifest []byte) (string, string) 
 	tb.Helper()
 	signer.Lock()
 	defer signer.Unlock()
-	dir := tb.TempDir()
-	key, pub := filepath.Join(dir, "dist.key"), filepath.Join(dir, "dist.pub")
-	if signer.pub == nil {
-		if _, err := ops.GenerateKey(tb.Context(), def.KeyRequest{Caller: caller(), Prefix: filepath.Join(dir, "dist")}); err != nil {
-			tb.Fatal(err)
-		}
-		signer.key, signer.pub, signer.bundles = readFile(tb, key), readFile(tb, pub), map[string][]byte{}
-	} else if err := write(dir, map[string][]byte{"dist.key": signer.key, "dist.pub": signer.pub}); err != nil {
-		tb.Fatal(err)
-	}
+	key, pub := keys(tb, ops)
 	reg := ocitest.New(tb, ocitest.Options{})
 	d, ref := digest(manifest), reg.Host+"/dist:1"
 	img := reg.Artifact("dist", "1", "application/vnd.example.image.v1", nil)
@@ -184,6 +179,24 @@ func image(tb testing.TB, ops def.Operations, manifest []byte) (string, string) 
 	}
 	signer.bundles[d], signer.imageSig = bundles[0], bundles[1]
 	return ref, pub
+}
+
+// keys writes the throwaway key pair of the process into a temporary directory of tb,
+// made on first need with key generate of ops, and returns the private and the public
+// key file. The caller holds the lock of signer.
+func keys(tb testing.TB, ops def.Operations) (string, string) {
+	tb.Helper()
+	dir := tb.TempDir()
+	key, pub := filepath.Join(dir, "dist.key"), filepath.Join(dir, "dist.pub")
+	if signer.pub == nil {
+		if _, err := ops.GenerateKey(tb.Context(), def.KeyRequest{Caller: caller(), Prefix: filepath.Join(dir, "dist")}); err != nil {
+			tb.Fatal(err)
+		}
+		signer.key, signer.pub, signer.bundles = readFile(tb, key), readFile(tb, pub), map[string][]byte{}
+	} else if err := write(dir, map[string][]byte{"dist.key": signer.key, "dist.pub": signer.pub}); err != nil {
+		tb.Fatal(err)
+	}
+	return key, pub
 }
 
 // Sign returns the bundle of a signature of manifest by the throwaway key of the
@@ -263,11 +276,79 @@ func write(home string, files map[string][]byte) error {
 // pulls it: its generated manifest, its bundle and the definitions its statement
 // names, a JSON object. Unsigned and Subject are the defects of a fault of the failure
 // matrix (ADR-060 decision 31): no verified signer, and a statement whose subject is
-// Subject, the hex of another digest.
+// Subject, the hex of another digest. Release signs a remote artifact of RemoteRow with
+// the release key of a test release.
 type Artifact struct {
 	Manifest, Bundle     []byte
 	Definitions, Subject string
-	Unsigned             bool
+	Unsigned, Release    bool
+}
+
+// RemoteRow writes into home, after Write, a remote row of a that no install made,
+// through the code of install, for profile (ADR-020 decisions 32 and 38; G3-D20): a,
+// packed by hand as plugin pack packs remote code into an OCI image layout of tb
+// (remoteLayout); signed with the throwaway key of the process through the operations
+// row, as plugin sign signs it; and written by operations.RemoteRow, which lists that key
+// in trust.yaml for its id and the runtime remote or, where a.Release, takes it as the
+// release key that Sign gives a test release, which alone signs an id under aiops/ or
+// contrib/. The pairs of the instance are the one function's, operations.Pair, which the
+// caller runs (ADR-041 decision 27).
+func RemoteRow(tb testing.TB, home, profile string, a Artifact) error {
+	tb.Helper()
+	m, err := boot.ReadManifest("plugin.yaml", a.Manifest, boot.ManifestLenient)
+	if err != nil {
+		return err
+	}
+	ops := mount(tb)
+	signer.Lock()
+	key, pub := keys(tb, ops)
+	signer.Unlock()
+	out := filepath.Join(tb.TempDir(), "artifact")
+	if err := remoteLayout(out, m, a); err != nil {
+		return err
+	}
+	if _, err := ops.Sign(tb.Context(), def.SignRequest{Caller: caller(), Out: out, Key: key}); err != nil {
+		return err
+	}
+	return operations.RemoteRow(tb.Context(), home, profile, out, pub, a.Release)
+}
+
+// remoteLayout writes the OCI image layout out of the remote artifact of a, with the
+// manifest m, as plugin pack writes one (ADR-047 decisions 1 and 23): the artifact of
+// plugin.yaml, bundle.yaml and image.json, which names an image that no registry holds,
+// tagged with its version, and the statement of the definitions of a and the runtimes of
+// m, unsigned, as its referrer.
+func remoteLayout(out string, m boot.Manifest, a Artifact) error {
+	blobs := filepath.Join(out, "blobs", "sha256")
+	err := os.MkdirAll(blobs, 0o755)
+	put := func(media string, b []byte, more string) string {
+		d := digest(b)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(blobs, strings.TrimPrefix(d, "sha256:")), b, 0o644)
+		}
+		return fmt.Sprintf(`{"mediaType": %q, "digest": %q, "size": %d%s}`, media, d, len(b), more)
+	}
+	title := func(name string) string {
+		return fmt.Sprintf(`, "annotations": {"org.opencontainers.image.title": %q}`, name)
+	}
+	const manifest, artifact, intoto = "application/vnd.oci.image.manifest.v1+json", "application/vnd.aiops.plugin.v1", "application/vnd.in-toto+json"
+	img := digest([]byte("the image of " + m.ID))
+	ref := fmt.Appendf(nil, `{"mediaType":%q,"digest":%q,"size":1024}`, manifest, img)
+	empty := put("application/vnd.oci.empty.v1+json", []byte("{}"), "")
+	art := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": %q, "artifactType": %q, "config": %s, "layers": [%s, %s, %s]}`,
+		manifest, artifact, empty, put("application/vnd.aiops.plugin.manifest.v1+yaml", a.Manifest, title("plugin.yaml")),
+		put("application/vnd.aiops.plugin.bundle.v1+yaml", a.Bundle, title("bundle.yaml")),
+		put("application/vnd.aiops.plugin.image.v1+json", ref, fmt.Sprintf(`, "annotations": {"org.opencontainers.image.title": "image.json", "aiops.plugin.image.digest": %q}`, img)))
+	tagged := put(manifest, art, fmt.Sprintf(`, "artifactType": %q, "annotations": {"org.opencontainers.image.ref.name": %q}`, artifact, m.Version))
+	st := []byte(statement(m, strings.TrimPrefix(digest(art), "sha256:"), a.Definitions))
+	referrer := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": %q, "artifactType": %q, "config": %s, "layers": [%s], "subject": %s}`,
+		manifest, intoto, empty, put(intoto, st, ""), put(manifest, art, fmt.Sprintf(`, "artifactType": %q`, artifact)))
+	index := fmt.Appendf(nil, `{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [%s, %s]}`,
+		tagged, put(manifest, referrer, fmt.Sprintf(`, "artifactType": %q`, intoto)))
+	if err == nil {
+		err = write(out, map[string][]byte{"index.json": index, "oci-layout": []byte(`{"imageLayoutVersion": "1.0.0"}`)})
+	}
+	return err
 }
 
 // Install writes into home, once per home and after Write, what plugin install keeps
@@ -279,19 +360,7 @@ type Artifact struct {
 // repository's root module by its path, as the signed manifest of a build inside the
 // repository lists it (ADR-020 decision 28). In-process code has no entry in
 // plugins.lock.
-func Install(home string, a Artifact) error { return install(home, "", a) }
-
-// InstallRemote writes into home, once per home and after Write, what plugin install
-// keeps and records of the remote artifact a, as Install does of an in-process one, and
-// its lock entry in profiles/<profile>/plugins.lock, by the digest of artifact.json
-// (ADR-020 decision 32; ADR-063 decisions 12 and 31, the note of 2026-12-05 at the
-// latter): the record names the runtime remote and no module, and trust.yaml lists its
-// throwaway signer for the id and the runtime remote. The pairs of the instance are the
-// one function's, operations.Pair, which the caller runs (ADR-041 decision 27).
-func InstallRemote(home, profile string, a Artifact) error { return install(home, profile, a) }
-
-// install is Install, and with a profile InstallRemote.
-func install(home, profile string, a Artifact) error {
+func Install(home string, a Artifact) error {
 	m, err := boot.ReadManifest("plugin.yaml", a.Manifest, boot.ManifestLenient)
 	if err != nil {
 		return err
@@ -319,19 +388,12 @@ func install(home, profile string, a Artifact) error {
 		return err
 	}
 	dir, kept := "verified/"+strings.Replace(d, ":", "-", 1), "bundles/"+m.ID
-	runtime, module := "inproc", "module: {path: github.com/mutex-solutions/aiops-platform}\n"
-	files := map[string][]byte{}
-	if profile != "" {
-		runtime, module = "remote", ""
-		files["profiles/"+profile+"/plugins.lock"] = fmt.Appendf(nil, "lockVersion: 1\nartifacts:\n  - {id: %s, digest: %s}\n", m.ID, d)
-	}
-	maps.Copy(files, map[string][]byte{
+	return write(home, map[string][]byte{
 		kept + "/artifact.json": art, kept + "/plugin.yaml": a.Manifest, kept + "/bundle.yaml": a.Bundle,
-		dir + "/record.yaml": fmt.Appendf(nil, "kind: artifact\ndigest: %s\nsigner: %s\nid: %s\nversion: %s\nruntimes: [%s]\n%s",
-			d, signer, m.ID, m.Version, runtime, module),
+		dir + "/record.yaml": fmt.Appendf(nil, "kind: artifact\ndigest: %s\nsigner: %s\nid: %s\nversion: %s\nruntimes: [inproc]\nmodule: {path: github.com/mutex-solutions/aiops-platform}\n",
+			d, signer, m.ID, m.Version),
 		dir + "/attestation.json":        []byte(statement(m, subject, a.Definitions)),
 		dir + "/signature.sigstore.json": placeholder, dir + "/attestation.sigstore.json": placeholder,
-		"trust.yaml": fmt.Appendf(trust, "signers:\n  - key: |\n      %s\n    ids: [%s]\n    runtimes: [%s]\n", pub, m.ID, runtime),
+		"trust.yaml": fmt.Appendf(trust, "signers:\n  - key: |\n      %s\n    ids: [%s]\n    runtimes: [inproc]\n", pub, m.ID),
 	})
-	return write(home, files)
 }

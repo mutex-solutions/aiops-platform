@@ -328,7 +328,7 @@ func installedArtifact(home fs.FS, profile, id string, lock []LockEntry, lerr er
 	a := Artifact{ID: id, Err: lerr}
 	i := slices.IndexFunc(lock, func(e LockEntry) bool { return e.ID == id })
 	if i >= 0 {
-		a.Digest, a.Content = lock[i].Digest, lock[i].Content
+		a.Digest, a.Content, a.Locked = lock[i].Digest, lock[i].Content, true
 	} else if a.Err == nil {
 		art, err := readFile(File{FS: home, Path: path.Join("bundles", id, "artifact.json")})
 		if errors.Is(err, fs.ErrNotExist) { // as the bundle of an S1 profile so named is read

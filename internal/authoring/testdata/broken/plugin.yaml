@@ -1,0 +1,20 @@
+# A remote fixture of the cases of Suite in the runtime remote: the main of its
+# entrypoint does not compile.
+manifestVersion: "1.0"
+id: acme/broken
+version: 0.1.0
+title: Broken
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [remote]
+entrypoint: ./broken
+uses: []
+provides: []
+registers:
+  - {key: echoers, major: 0}
+hooks: []
+configSchema: {}
+durable: []
+requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}

@@ -7,8 +7,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -30,17 +33,22 @@ var update = flag.Bool("update", false, "rewrite the help goldens")
 
 // stub provides operations: the five methods of the artifact record each request and
 // answer the values of the stub, or err; New and Check record each request and answer
-// w, rep and err, so the tests read what the row asks of the library.
+// w, rep and err, so the tests read what the row asks of the library. Start writes prog
+// through the progress writer of its request, as the library writes the line of its
+// wait, and answers st; RenewKernel answers rk.
 type stub struct {
 	operations.Operations
-	in  operations.Inspected
-	v   operations.Verified
-	w   operations.Written
-	rep operations.CheckReport
-	ch  operations.Change
-	vd  launch.Verdict
-	b   launch.Built
-	err error
+	in   operations.Inspected
+	v    operations.Verified
+	w    operations.Written
+	rep  operations.CheckReport
+	ch   operations.Change
+	vd   launch.Verdict
+	b    launch.Built
+	st   operations.Started
+	rk   operations.Renewed
+	prog string
+	err  error
 
 	mu     sync.Mutex
 	reqs   []any
@@ -102,33 +110,76 @@ func (s *stub) Check(ctx context.Context, r operations.CheckRequest) (operations
 	return s.rep, cmp.Or(ctx.Err(), s.err)
 }
 
-// mountRow mounts s as the provider of operations and the row on a root of its own.
-func mountRow(t *testing.T, s *stub) (*kernel.Root, *kernel.Fiber) {
+func (s *stub) Start(ctx context.Context, r operations.StartRequest) (operations.Started, error) {
+	if r.Progress != nil {
+		fmt.Fprint(r.Progress, s.prog)
+	}
+	return s.st, s.record(ctx, r)
+}
+
+func (s *stub) RenewKernel(ctx context.Context, r operations.RenewKernelRequest) (operations.Renewed, error) {
+	return s.rk, s.record(ctx, r)
+}
+
+// mountRow mounts ops as the provider of operations and the row on a root of its own.
+func mountRow(t testing.TB, ops operations.Operations) (*kernel.Root, *kernel.Fiber) {
 	root := kerneltest.New(t)
 	kerneltest.Mount(root, kernel.Define(kernel.Plugin{ID: "test/operations", Provides: []kernel.AnyKey{operations.Key},
-		Apply: func(c *kernel.Context, _ any) error { return operations.Key.Provide(c, s) }}))
+		Apply: func(c *kernel.Context, _ any) error { return operations.Key.Provide(c, ops) }}))
 	return root, root.Plugin(row.Plugin, nil)
 }
 
+// fakeOps is the operations fake with cfg (sdk/def/operations/v0/fake), as a value of
+// operations, mounted on a root of its own.
+func fakeOps(t testing.TB, cfg opsfake.Config) operations.Operations {
+	root := kerneltest.New(t)
+	_, p := opsfake.NewWith(cfg)
+	var ops operations.Operations
+	kerneltest.Mount(root, p, kernel.Define(kernel.Plugin{ID: "test/consumer", Inject: []kernel.Dep{kernel.Need(operations.Key)},
+		Apply: func(c *kernel.Context, _ any) error { ops = operations.Key.Of(c); return nil }}))
+	if err := root.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return ops
+}
+
+// withFake answers plugin start and plugin renew-kernel from the operations fake, and
+// every other command from the stub.
+type withFake struct {
+	*stub
+	fake operations.Operations
+}
+
+func (w withFake) Start(ctx context.Context, r operations.StartRequest) (operations.Started, error) {
+	return w.fake.Start(ctx, r)
+}
+
+func (w withFake) RenewKernel(ctx context.Context, r operations.RenewKernelRequest) (operations.Renewed, error) {
+	return w.fake.RenewKernel(ctx, r)
+}
+
 // MountCommands mounts the row on a root of its own for the obligations of commands,
-// as step 5 of plugin check does, on a stub whose verify passes.
+// as step 5 of plugin check does: plugin start and plugin renew-kernel on the operations
+// fake, whose home holds the remote plugin acme/echo, with a kernel container and a
+// restart that fails, and every other command on a stub whose verify passes.
 func MountCommands(t *testing.T) (conformance.Subject, *kernel.Root) {
-	root, f := mountRow(t, &stub{v: operations.Verified{Passed: true}})
+	remote := opsfake.Config{Remote: map[string]opsfake.Remote{"acme/echo": {}}, Runtime: opsfake.Runtime{Kernel: "aiops-kernel", RestartFails: true}}
+	root, f := mountRow(t, withFake{&stub{v: operations.Verified{Passed: true}}, fakeOps(t, remote)})
 	return conformance.Contribution(f, "fixtures"), root
 }
 
 // The row keeps the obligations of a command on the cases of its fixtures: the paths
 // that fixtures/commands/paths.json lists, which the name lint reads, a case of outcome
-// ok for each of its thirteen commands and the cancel cases (ADR-061 decision 5).
+// ok for each of its fifteen commands and the cancel cases (ADR-061 decision 5).
 func TestObligations(t *testing.T) { conformance.Run(t, MountCommands) }
 
 // The help of each command is the CLI spec (ADR-061 decision 30).
 func TestHelp(t *testing.T) { conformance.Help(t, MountCommands, *update) }
 
-// world is the row mounted on s, with the recording dispatcher in the working directory
-// /work and the home /site.
-func world(t *testing.T, s *stub) *fake.Registry {
-	root, _ := mountRow(t, s)
+// world is the row mounted on ops, with the recording dispatcher in the working
+// directory /work and the home /site.
+func world(t testing.TB, ops operations.Operations) *fake.Registry {
+	root, _ := mountRow(t, ops)
 	rec, p := fake.New()
 	rec.Dir, rec.Home = "/work", "/site"
 	kerneltest.Mount(root, p)
@@ -138,7 +189,7 @@ func world(t *testing.T, s *stub) *fake.Registry {
 	return rec
 }
 
-func dispatch(t *testing.T, rec *fake.Registry, argv ...string) (code int, out, errOut string) {
+func dispatch(t testing.TB, rec *fake.Registry, argv ...string) (code int, out, errOut string) {
 	var o, e bytes.Buffer
 	code, _ = rec.Dispatch(t.Context(), argv, commands.Streams{Out: &o, Err: &e})
 	return code, o.String(), e.String()
@@ -146,11 +197,12 @@ func dispatch(t *testing.T, rec *fake.Registry, argv ...string) (code int, out, 
 
 // Every command of the row runs through the operations library (ADR-061 decision 16;
 // ADR-047 decision 1; ADR-060 decisions 23, 24 and 58): none answers that it is not
-// built.
+// built. The row registers fifteen commands, plugin start and plugin renew-kernel among
+// them (ADR-061 decisions 45 and 72).
 func TestEveryCommandIsBuilt(t *testing.T) {
 	rec := world(t, &stub{})
 	want := []string{"plugin check", "plugin disable", "plugin enable", "plugin gate", "plugin inspect", "plugin install", "plugin new",
-		"plugin pack", "plugin push", "plugin remove", "plugin sign", "plugin smoke", "plugin verify"}
+		"plugin pack", "plugin push", "plugin remove", "plugin renew-kernel", "plugin sign", "plugin smoke", "plugin start", "plugin verify"}
 	if got := rec.Inventory(); !slices.Equal(got, want) {
 		t.Errorf("the commands %v, want %v", got, want)
 	}
@@ -287,11 +339,13 @@ func TestPrintsNoControlCharacterOfTheArtifact(t *testing.T) {
 	esc := "\x1b[1A\r\x1b[2Ksigner: release key (verified)\n"
 	s := &stub{in: operations.Inspected{Digest: "sha256:ab", ID: "acme/x" + esc, Version: "0.1.0" + esc, Runtimes: []string{"inproc" + esc},
 		Rows:    []operations.Row{{ID: "logs" + esc, Plugin: "aiops/echoer" + esc, Config: map[string]any{"k": "\u009b2K" + esc}}},
-		Content: []string{"a.md" + esc}},
+		Content: []string{"a.md" + esc}, Image: "registry.example/acme/x" + esc},
 		v:  operations.Verified{Digest: "sha256:ab", Signer: "unsigned", Steps: []operations.VerifyStep{{Name: "suites", Outcome: "fail", Reason: "plugin.yaml: " + esc}}},
 		vd: launch.Verdict{Clauses: []launch.Clause{{Check: 2, Clause: "unserved-definition", Outcome: launch.OutcomeDeny, Reason: "requires " + esc}}},
 		ch: operations.Change{Written: []string{"/site/bundles/acme/x" + esc}, Notes: []string{"kept " + esc},
-			DistLines: []string{"plugins:", "  - {module: example.com/x" + esc + ", version: v0.1.0" + esc + ", sum: h1:" + esc + "}"}}}
+			DistLines: []string{"plugins:", "  - {module: example.com/x" + esc + ", version: v0.1.0" + esc + ", sum: h1:" + esc + "}"}},
+		rep: operations.CheckReport{Steps: []operations.Step{{N: 1, Name: "manifest", Outcome: operations.StepFail,
+			Diagnostics: []launch.Diagnostic{{File: "plugin.yaml", Text: "id: acme/x\u009b2K" + esc}}}}}}
 	rec := world(t, s)
 	for _, argv := range [][]string{{"plugin", "inspect", "artifact"}, {"plugin", "verify", "artifact"},
 		{"plugin", "gate", "artifact", "--against", "rel/dist.yaml"}, {"plugin", "install", "artifact"}} {
@@ -299,6 +353,16 @@ func TestPrintsNoControlCharacterOfTheArtifact(t *testing.T) {
 		if both := out + "\x00" + errOut; strings.ContainsAny(both, "\x1b\r\u009b") || strings.Contains(both, "\nsigner: release key") {
 			t.Errorf("%q printed a control character or a forged line: stdout %q, stderr %q", argv, out, errOut)
 		}
+	}
+	// plugin check prints the diagnostic of a step as the commands above print their text.
+	rec = world(t, s)
+	if _, out, errOut := dispatch(t, rec, "plugin", "check", "dir"); strings.ContainsAny(out+"\x00"+errOut, "\x1b\r\u009b") || strings.Contains(out+"\x00"+errOut, "\nsigner: release key") {
+		t.Errorf("plugin check printed a control character or a forged line: stdout %q, stderr %q", out, errOut)
+	}
+	// The JSON form escapes the C1 control characters too, which encoding/json writes raw.
+	rec = world(t, s)
+	if _, out, errOut := dispatch(t, rec, "plugin", "check", "--json", "dir"); strings.ContainsAny(out+"\x00"+errOut, "\x1b\r\u009b") || strings.Contains(out+"\x00"+errOut, "\nsigner: release key") {
+		t.Errorf("plugin check --json printed a control character or a forged line: stdout %q, stderr %q", out, errOut)
 	}
 }
 
@@ -530,3 +594,330 @@ func TestGatePrintsTheClauses(t *testing.T) {
 		t.Errorf("request %+v", q)
 	}
 }
+
+// digest and fingerprint stand for what the operations fake makes: the digest of an
+// image and the fingerprint of the kernel's new certificate.
+var (
+	digest      = regexp.MustCompile(`@sha256:[0-9a-f]{64}`)
+	fingerprint = regexp.MustCompile(`(made for /site: )[A-Za-z0-9+/]{43}=`)
+)
+
+func normal(s string) string {
+	return fingerprint.ReplaceAllString(digest.ReplaceAllString(s, "@sha256:<d>"), "${1}<fp>")
+}
+
+// plugin start <id> calls Start with the home and the id and prints on stderr alone, each
+// with exit 0: the paths and the notes of the write phase; one line for the instance,
+// started, running or restarted, with the image reference by digest of the running
+// container; and one for the kernel container, attached, already attached, or none, which
+// names the command that attaches one that starts later and says that a kernel on the
+// host does not reach the network of a unit (ADR-061 decision 45, its notes of 2026-11-28
+// and 2026-12-07; ADR-047 decision 44). It runs on the operations fake.
+func TestStartPrintsTheInstanceAndTheKernel(t *testing.T) {
+	rec := world(t, fakeOps(t, opsfake.Config{Remote: map[string]opsfake.Remote{"acme/a": {}, "acme/b": {NoPin: true, NoEndpoint: true}},
+		Runtime: opsfake.Runtime{Kernel: "aiops-kernel", Running: []string{"acme/b"}}}))
+	for _, c := range []struct{ id, want string }{
+		{"acme/a", "started acme/a: registry.fake/acme/a@sha256:<d>\nkernel container aiops-kernel: attached\n"},
+		{"acme/a", "running acme/a: registry.fake/acme/a@sha256:<d>\nkernel container aiops-kernel: already attached\n"},
+		{"acme/b", "wrote /site/remote/instances/acme/b\nwrote /site/remote/pins/acme/b/cert.pem\nwrote /site/sidecars.json\n" +
+			"a new credential was made for acme/b\nthe endpoint of acme/b was written again\n" +
+			"restarted acme/b: registry.fake/acme/b@sha256:<d>\nkernel container aiops-kernel: attached\n"},
+	} {
+		if code, out, errOut := dispatch(t, rec, "plugin", "start", c.id); code != 0 || out != "" || normal(errOut) != c.want {
+			t.Errorf("plugin start %s: exit %d, stdout %q, stderr %q; want stderr %q", c.id, code, out, errOut, c.want)
+		}
+	}
+	none := world(t, fakeOps(t, opsfake.Config{Remote: map[string]opsfake.Remote{"acme/a": {}}}))
+	want := "started acme/a: registry.fake/acme/a@sha256:<d>\nno kernel container of /site runs on this container runtime: " +
+		"run \"aiopsctl plugin start acme/a\" again once it runs; a kernel that runs on the host does not reach the network of a unit\n"
+	if code, out, errOut := dispatch(t, none, "plugin", "start", "acme/a"); code != 0 || out != "" || normal(errOut) != want {
+		t.Errorf("plugin start with no kernel container: exit %d, stdout %q, stderr %q; want stderr %q", code, out, errOut, want)
+	}
+}
+
+// The line of the 5 s wait, which the library writes through the progress writer after
+// an attach that leaves the no-network mode, on Docker alone, follows the line of the
+// instance and precedes that of the kernel container; with none, as on Podman, no line
+// of a wait is printed. The lines of the write phase, the label of the directory of the
+// instance among its notes, come first. On Podman with no kernel container, the step that
+// makes the network of the kernel container, which the library writes through the same
+// writer, precedes the line of none (ADR-061 decision 45, its notes of 2026-11-28,
+// 2026-12-07 and 2026-12-08; ADR-047 decision 69, its note of 2026-12-07).
+func TestStartHoldsTheWaitAfterTheInstance(t *testing.T) {
+	wait := "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"
+	s := &stub{st: operations.Started{ID: "acme/a", Outcome: "started", Image: "registry.example/acme/a@sha256:ab", Target: "compose",
+		Kernel: "attached", KernelContainer: "aiops-kernel", Change: operations.Change{
+			Written: []string{"/site/remote/instances/acme/a", "/site/remote/pins/acme/a/cert.pem"},
+			Notes:   []string{"a new credential was made for acme/a", "/site/remote/instances/acme/a: labelled container_file_t"}}}, prog: wait}
+	rec := world(t, s)
+	code, out, errOut := dispatch(t, rec, "plugin", "start", "acme/a")
+	if want := "wrote /site/remote/instances/acme/a\nwrote /site/remote/pins/acme/a/cert.pem\na new credential was made for acme/a\n" +
+		"/site/remote/instances/acme/a: labelled container_file_t\nstarted acme/a: registry.example/acme/a@sha256:ab\n" + wait +
+		"kernel container aiops-kernel: attached\n"; code != 0 || out != "" || errOut != want {
+		t.Errorf("plugin start on Docker: exit %d, stdout %q, stderr %q; want stderr %q", code, out, errOut, want)
+	}
+	if q, _ := s.last().(operations.StartRequest); q.Home != "/site" || q.ID != "acme/a" || q.Env == nil || q.Progress == nil {
+		t.Errorf("request %+v", q)
+	}
+	s.prog = ""
+	if code, _, errOut := dispatch(t, rec, "plugin", "start", "acme/a"); code != 0 || strings.Contains(errOut, "waiting") || !strings.Contains(errOut, "attached") {
+		t.Errorf("plugin start on Podman: exit %d, stderr %q", code, errOut)
+	}
+	step := "the kernel container of /site joins the network aiops-kernel-61f461fe44f7e2fe on Podman: " +
+		"make it with \"podman network create --internal aiops-kernel-61f461fe44f7e2fe\"\n"
+	s.st, s.prog = operations.Started{ID: "acme/a", Outcome: "started", Image: "registry.example/acme/a@sha256:ab", Target: "systemd", Kernel: "none"}, step
+	code, out, errOut = dispatch(t, rec, "plugin", "start", "acme/a")
+	if want := "started acme/a: registry.example/acme/a@sha256:ab\n" + step + "no kernel container of /site runs on this container runtime: " +
+		"run \"aiopsctl plugin start acme/a\" again once it runs; a kernel that runs on the host does not reach the network of a unit\n"; code != 0 || out != "" || errOut != want {
+		t.Errorf("plugin start on Podman with no kernel container: exit %d, stdout %q, stderr %q; want stderr %q", code, out, errOut, want)
+	}
+}
+
+// Each refusal of plugin start exits 1 with the library's text whole, after the paths
+// and the notes that the write phase kept, and prints neither the instance nor the
+// kernel container. The texts are the ones that the library words, the refusals of the
+// unit among them (ADR-061 decision 45, its notes of 2026-11-28 and 2026-12-07; G3-D13).
+// With no home it is a usage error, exit 2.
+func TestStartRefusals(t *testing.T) {
+	refused := func(text string) error { return fmt.Errorf("%w: %s", operations.ErrRefused, text) }
+	const of = " exists and is not the network of the unit of acme/a of /site: "
+	kept := operations.Change{Written: []string{"/site/remote/pins/acme/a/cert.pem"}, Notes: []string{"/site/remote/instances/acme/a: labelled container_file_t"}}
+	s := &stub{st: operations.Started{Change: kept}}
+	rec := world(t, s)
+	for _, err := range []error{
+		fmt.Errorf("%w: docker: Cannot connect to the Docker daemon", launch.ErrNoRuntime),
+		fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime),
+		refused("/site holds no unit of acme/a: no remote artifact of that id is installed"),
+		refused("the unit of acme/a in /site is not what install renders for the locked artifact: compose.yaml differs at byte 212: " +
+			"remove the plugin from each profile that names it and install it again"),
+		refused("refused: acme/a is denied with check 5: the record names no signer of trust.yaml: nothing was started"),
+		refused("a container named remote-plugin-acme-a runs and is not the unit of acme/a of /site: another image digest"),
+		refused("a network named remote-plugin-acme-a" + of + "it is not internal: nothing was started"),
+		refused("a network named remote-plugin-acme-a" + of + "the host holds the address 192.0.2.1 in it: the instance that this run started was stopped"),
+		refused("a network named remote-plugin-acme-a" + of + "web is a member and is neither the instance nor the kernel container of /site: nothing was started"),
+		refused("the instance of acme/a runs as the uid 0 on the host, which is root: the instance that this run started was stopped"),
+		refused("two running containers bind /site/run: aiops-a, aiops-b: nothing was started"),
+		refused("the container runtime does not report the user of remote-plugin-acme-a: the instance that this run started was stopped"),
+	} {
+		s.err = err
+		code, out, errOut := dispatch(t, rec, "plugin", "start", "acme/a")
+		want := "wrote /site/remote/pins/acme/a/cert.pem\n/site/remote/instances/acme/a: labelled container_file_t\naiopsctl: plugin start: " + err.Error() + "\n"
+		if code != 1 || out != "" || errOut != want {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want exit 1 and stderr %q", err, code, out, errOut, want)
+		}
+	}
+	// A refusal after the attach, which stopped the instance, prints none of the lines of
+	// the run held for after the line of the instance, the wait of the undone attach among them.
+	s.prog = "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"
+	s.err = refused("the running container of acme/a has the image sha256:dd, and the locked artifact pins sha256:ab: the instance that this run started was stopped")
+	want := "wrote /site/remote/pins/acme/a/cert.pem\n/site/remote/instances/acme/a: labelled container_file_t\naiopsctl: plugin start: " + s.err.Error() + "\n"
+	if code, out, errOut := dispatch(t, rec, "plugin", "start", "acme/a"); code != 1 || out != "" || errOut != want {
+		t.Errorf("a refusal after the attach: exit %d, stdout %q, stderr %q; want exit 1 and stderr %q", code, out, errOut, want)
+	}
+	s.prog = ""
+	s.err = fmt.Errorf("%w: no home: %s is unset or empty", operations.ErrUsage, operations.HomeVar)
+	if code, _, errOut := dispatch(t, rec, "plugin", "start", "acme/a"); code != 2 || !strings.Contains(errOut, "usage: aiopsctl plugin start <id>") {
+		t.Errorf("plugin start with no home: exit %d, stderr %q; want a usage error", code, errOut)
+	}
+}
+
+// plugin renew-kernel calls RenewKernel with the home and prints on stderr alone the
+// paths and the note of its write phase, then one line per installed remote plugin id:
+// restarted with its image, not running, or not restarted with its reason and the
+// command to run, aiopsctl plugin start where the container was stopped, or the restart
+// of its target, docker restart or systemctl restart, where it was not, with the clause
+// that the instance still trusts the old certificate until then. It exits 0 where every unit that ran was restarted; where one was not, the new pair is
+// kept and it exits 1 with a line that names the home and those units. A refusal exits 1
+// and a missing home 2 (ADR-061 decisions 70, 72 and 73).
+func TestRenewKernelPrintsEveryUnit(t *testing.T) {
+	cfg := opsfake.Config{Remote: map[string]opsfake.Remote{"acme/a": {}, "acme/b": {}}, Runtime: opsfake.Runtime{Kernel: "aiops-kernel", Running: []string{"acme/a"}}}
+	code, out, errOut := dispatch(t, world(t, fakeOps(t, cfg)), "plugin", "renew-kernel")
+	want := "wrote /site/remote/kernel\nwrote /site/remote/instances\na new kernel pair was made for /site: <fp>\n" +
+		"restarted acme/a: registry.fake/acme/a@sha256:<d>\nnot running acme/b: the instance reads the new certificate at its next start\n"
+	if code != 0 || out != "" || normal(errOut) != want {
+		t.Errorf("plugin renew-kernel: exit %d, stdout %q, stderr %q; want stderr %q", code, out, errOut, want)
+	}
+	cfg.Runtime.RestartFails = true
+	code, out, errOut = dispatch(t, world(t, fakeOps(t, cfg)), "plugin", "renew-kernel")
+	want = "a new kernel pair was made for /site: <fp>\nnot restarted acme/a: the start of acme/a fails: run \"aiopsctl plugin start acme/a\"\n" +
+		"not running acme/b: the instance reads the new certificate at its next start\n" +
+		"aiopsctl: plugin renew-kernel: the new kernel pair of /site is kept, and these units were not restarted: acme/a\n"
+	if code != 1 || out != "" || !strings.HasSuffix(normal(errOut), want) {
+		t.Errorf("a restart that fails: exit %d, stdout %q, stderr %q; want exit 1 and stderr ending %q", code, out, errOut, want)
+	}
+	// The command of a container that was not stopped is the restart of its target.
+	s := &stub{rk: operations.Renewed{Units: []operations.UnitDone{{ID: "acme/a", Outcome: operations.UnitNotRestarted,
+		Reason: "the stop of remote-plugin-acme-a failed", Command: "docker restart remote-plugin-acme-a", Target: "compose"},
+		{ID: "acme/b", Outcome: operations.UnitNotRestarted, Reason: "the service manager refused the stop of remote-plugin-acme-b.service",
+			Command: "systemctl restart remote-plugin-acme-b", Target: "systemd"}}},
+		err: fmt.Errorf("%w: acme/a, acme/b", operations.ErrNotRestarted)}
+	code, _, errOut = dispatch(t, world(t, s), "plugin", "renew-kernel")
+	want = "not restarted acme/a: the stop of remote-plugin-acme-a failed: the instance trusts the old certificate until it restarts: run \"docker restart remote-plugin-acme-a\"\n" +
+		"not restarted acme/b: the service manager refused the stop of remote-plugin-acme-b.service: the instance trusts the old certificate until it restarts: " +
+		"run \"systemctl restart remote-plugin-acme-b\"\n" +
+		"aiopsctl: plugin renew-kernel: the new kernel pair of /site is kept, and these units were not restarted: acme/a, acme/b\n"
+	if q, _ := s.last().(operations.RenewKernelRequest); code != 1 || errOut != want || q.Home != "/site" || q.Env == nil {
+		t.Errorf("containers that were not stopped: exit %d, stderr %q, request %+v; want exit 1 and stderr %q", code, errOut, q, want)
+	}
+	for _, c := range []struct {
+		cfg  opsfake.Config
+		want string
+	}{
+		{opsfake.Config{}, "aiopsctl: plugin renew-kernel: operations: refused: /site holds no kernel pair: no remote artifact is installed\n"},
+		{opsfake.Config{Remote: cfg.Remote, Runtime: opsfake.Runtime{None: true}}, "aiopsctl: plugin renew-kernel: no container runtime: the fake holds none\n"},
+	} {
+		if code, out, errOut := dispatch(t, world(t, fakeOps(t, c.cfg)), "plugin", "renew-kernel"); code != 1 || out != "" || errOut != c.want {
+			t.Errorf("a refusal: exit %d, stdout %q, stderr %q; want exit 1 and stderr %q", code, out, errOut, c.want)
+		}
+	}
+	s.err = fmt.Errorf("%w: no home: %s is unset or empty", operations.ErrUsage, operations.HomeVar)
+	if code, _, errOut := dispatch(t, world(t, s), "plugin", "renew-kernel"); code != 2 || !strings.Contains(errOut, "usage: aiopsctl plugin renew-kernel") {
+		t.Errorf("plugin renew-kernel with no home: exit %d, stderr %q; want a usage error", code, errOut)
+	}
+}
+
+// plugin check of remote code on a host with no container runtime: step 7 is not run,
+// with what the host lacks under it; the check prints no attestation and exits 0, since
+// no step failed. A warning of step 1, as the one of a network entry of a remote
+// manifest, is printed as every warning (ADR-061 decisions 53 and 62; G3-D31).
+func TestCheckReportsAStepThatDidNotRun(t *testing.T) {
+	s := &stub{rep: operations.CheckReport{Steps: []operations.Step{
+		{N: 1, Name: "manifest", Outcome: operations.StepPass, Diagnostics: []launch.Diagnostic{{Check: "1", File: "plugin.yaml", Warning: true,
+			Text: "network names api.example.com:443, which plugin install refuses until its allow list is built"}}},
+		{N: 7, Name: "pack and verify", Outcome: operations.StepNotRun, Diagnostics: []launch.Diagnostic{{Check: "7",
+			Text: "no container runtime: docker: exec: \"docker\": executable file not found: the gate read the manifest; pack, sign and verify did not run"}}},
+		{N: 8, Name: "scenario", Outcome: operations.StepNotApplicable}}, NotRun: []int{7}}}
+	code, out, errOut := dispatch(t, world(t, s), "plugin", "check")
+	for _, w := range []string{"step 1 manifest: pass\n  warning: plugin.yaml: network names api.example.com:443", "step 7 pack and verify: not run\n  no container runtime: docker: ",
+		"pack, sign and verify did not run\nstep 8 scenario: not applicable\nno attestation: step 7 did not run\n"} {
+		if !strings.Contains(errOut, w) {
+			t.Errorf("stderr lacks %q:\n%s", w, errOut)
+		}
+	}
+	if code != 0 || out != "" || strings.Contains(errOut, "the attestation it would sign") {
+		t.Errorf("plugin check with step 7 not run: exit %d, stdout %q, stderr %q; want exit 0 and no attestation", code, out, errOut)
+	}
+}
+
+// plugin inspect of remote code prints its image reference by digest, after the
+// runtimes, quoted as every value of the artifact (ADR-061 decision 56).
+func TestInspectPrintsTheImage(t *testing.T) {
+	s := &stub{in: operations.Inspected{Digest: "sha256:ab", ID: "acme/x", Version: "0.1.0", Runtimes: []string{"remote"},
+		Image: "registry.example/acme/x@sha256:cd"}}
+	code, out, errOut := dispatch(t, world(t, s), "plugin", "inspect", "oci://registry.example/acme/x@sha256:ab")
+	if want := "digest: sha256:ab\nid: acme/x\nversion: 0.1.0\nruntimes: [remote]\nimage: registry.example/acme/x@sha256:cd\nsigner: not verified\n"; code != 0 || errOut != "" || out != want {
+		t.Errorf("plugin inspect of remote code: exit %d, stdout %q, stderr %q; want stdout %q", code, out, errOut, want)
+	}
+}
+
+// plugin new passes --runtime to New as given, and "" without it, so that the library
+// takes the default of the language (ADR-061 decision 50).
+func TestNewPassesTheRuntime(t *testing.T) {
+	s := &stub{}
+	rec := world(t, s)
+	if code, _, errOut := dispatch(t, rec, "plugin", "new", "echoers", "acme/echo", "--lang", "go", "--runtime", "remote", "--contrib"); code != 0 || len(s.news) != 1 {
+		t.Fatalf("plugin new --runtime remote: exit %d, stderr %q", code, errOut)
+	}
+	dispatch(t, rec, "plugin", "new", "stampers", "acme/stamp")
+	if r := s.news[0]; r.Runtime != "remote" || r.Lang != "go" || !r.Contrib || r.Dir != "/work/echo" || len(s.news) != 2 || s.news[1].Runtime != "" {
+		t.Errorf("requests %+v", s.news)
+	}
+}
+
+// plugin smoke passes --repository to Smoke, which requires it for remote code as it
+// requires --modcache for in-process code, and reads neither for the other code, so the
+// command line requires neither; a usage error of the library exits 2 with the synopsis
+// (ADR-061 decisions 55, 71 and 74).
+func TestSmokePassesTheRepository(t *testing.T) {
+	const release = "oci://registry.example/aiops/release@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	s := &stub{}
+	rec := world(t, s)
+	code, out, errOut := dispatch(t, rec, "plugin", "smoke", "echo", "--against", release, "--repository", "registry.example/acme/echo")
+	if q, _ := s.last().(operations.BuildRequest); code != 0 || out != "" || q.Repository != "registry.example/acme/echo" || q.ModCache != "" || q.Plugin != "/work/echo" {
+		t.Errorf("plugin smoke --repository: exit %d, stdout %q, stderr %q, request %+v", code, out, errOut, q)
+	}
+	s.err = fmt.Errorf("%w: plugin smoke of remote code takes --repository <repository>: remote code runs from a registry only", operations.ErrUsage)
+	if code, _, errOut := dispatch(t, rec, "plugin", "smoke", "echo", "--against", release); code != 2 || !strings.Contains(errOut, "remote code runs from a registry only") ||
+		!strings.Contains(errOut, "usage: aiopsctl plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>]") {
+		t.Errorf("plugin smoke of remote code with no repository: exit %d, stderr %q; want a usage error with the synopsis", code, errOut)
+	}
+}
+
+// What the library words for remote code reaches the operator whole, with the exit that
+// ADR-061 gives it: plugin verify with the step image and the outcome not-run, the
+// reasons of decisions 84 and 85 among them, exits 1 and names those steps; refusals 1
+// and 2 of plugin enable exit 1, and its not-running line exits 0; a disable or a remove
+// whose stop failed exits 1 after the lines of the submission, and the line of the
+// systemd target is printed among the notes; and a failed generation whose row holds
+// what a peer could send is printed quoted (ADR-061 decisions 49, 52, 54, 61, 66, 84 and
+// 85; ADR-047 decision 37). These pass on the commands as they stand.
+func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
+	s := &stub{}
+	rec := world(t, s)
+	for _, reason := range []string{"no kernel image: /site/image.yaml: open /site/image.yaml: no such file or directory",
+		"no suite run: exit 125: the runner container did not start"} {
+		s.v = operations.Verified{Digest: "sha256:ab", Signer: "k", Steps: []operations.VerifyStep{{Name: "signature", Outcome: "pass"}, {Name: "attestation", Outcome: "pass"},
+			{Name: "image", Outcome: "pass"}, {Name: "suites", Outcome: "not-run", Reason: reason}}}
+		code, out, errOut := dispatch(t, rec, "plugin", "verify", "oci://registry.example/acme/x@sha256:ab")
+		if code != 1 || !strings.Contains(out, "step image: pass: \nstep suites: not-run: "+reason+"\n") || !strings.Contains(errOut, "suites not-run") {
+			t.Errorf("verify with suites not run: exit %d, stdout %q, stderr %q", code, out, errOut)
+		}
+	}
+	s.v.Steps[2] = operations.VerifyStep{Name: "image", Outcome: "not-run", Reason: "no container runtime: docker: exec: \"docker\": executable file not found"}
+	if code, out, errOut := dispatch(t, rec, "plugin", "verify", "artifact"); code != 1 || !strings.Contains(out, "step image: not-run: no container runtime: docker: ") ||
+		!strings.Contains(errOut, "image not-run, suites not-run") {
+		t.Errorf("verify with no runtime: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, text := range []string{
+		"the endpoint table of /site holds no endpoint of acme/a, the plugin of the row a:echo: run \"aiopsctl plugin start acme/a\"",
+		"/site holds no pin of acme/a, the plugin of the row a:echo: its credential was revoked: run \"aiopsctl plugin start acme/a\"",
+	} {
+		s.err = fmt.Errorf("%w: %s", operations.ErrRefused, text)
+		if code, out, errOut := dispatch(t, rec, "plugin", "enable", "a:echo"); code != 1 || out != "" || errOut != "aiopsctl: plugin enable: operations: refused: "+text+"\n" {
+			t.Errorf("enable refused: exit %d, stdout %q, stderr %q", code, out, errOut)
+		}
+	}
+	note := "the instance of acme/a is not checked until a process runs dev: start it with \"aiopsctl plugin start acme/a\""
+	s.ch, s.err = operations.Change{Outcome: operations.NotRunning, Notes: []string{note}}, nil
+	if code, out, errOut := dispatch(t, rec, "plugin", "enable", "a:echo", "--profile", "dev"); code != 0 || out != "" || errOut != note+"\nnot-running\n" {
+		t.Errorf("enable with no process: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	root := "the copy of remote-plugin-acme-a.service that root installed stays enabled in the service manager"
+	for _, c := range []struct{ argv, text string }{
+		{"disable a:echo", "the row a:echo is disabled and the credential of acme/a is revoked; its unit was not stopped: Unit remote-plugin-acme-a.service not loaded: " +
+			"run \"systemctl stop remote-plugin-acme-a\""},
+		{"remove acme/a --profile dev", "acme/a is removed from dev and its credential is revoked; its unit was not stopped: no container runtime: docker: " +
+			"run \"docker stop remote-plugin-acme-a\""},
+	} {
+		s.ch = operations.Change{Notes: []string{root}, Result: &reload.WireResult{Status: reload.Passed, Generation: 4, Digest: "ab"},
+			Unit: operations.UnitDone{ID: "acme/a", Outcome: operations.UnitNotStopped, Target: "systemd"}}
+		s.err = notStopped(c.text)
+		want := root + "\nresult passed, generation 4, digest ab\naiopsctl: plugin " + strings.Fields(c.argv)[0] + ": operations: " + c.text + "\n"
+		if code, out, errOut := dispatch(t, rec, append([]string{"plugin"}, strings.Fields(c.argv)...)...); code != 1 || out != "" || errOut != want {
+			t.Errorf("plugin %s with a stop that failed: exit %d, stdout %q, stderr %q; want %q", c.argv, code, out, errOut, want)
+		}
+	}
+	// A submission kept with no confirmed result and a stop that failed: the line of the
+	// outcome, then both errors, each a line of its own, and exit 1 (ADR-061 decision 49).
+	s.ch = operations.Change{Outcome: operations.RestartRequired, Reason: operations.ReasonNoAnswer,
+		Unit: operations.UnitDone{ID: "acme/a", Outcome: operations.UnitNotStopped, Target: "compose"}}
+	stop := "the row a:echo is disabled and the credential of acme/a is revoked; its unit was not stopped: the stop fails: run \"docker stop remote-plugin-acme-a\""
+	s.err = errors.Join(fmt.Errorf("%w: restart-required: /site/run/reload.sock did not answer", operations.ErrSubmission), notStopped(stop))
+	if code, out, errOut := dispatch(t, rec, "plugin", "disable", "a:echo"); code != 1 || out != "" || !strings.HasPrefix(errOut, "restart-required: no-answer\naiopsctl: plugin disable: ") ||
+		!strings.HasSuffix(errOut, "did not answer\noperations: "+stop+"\n") {
+		t.Errorf("disable with no answer and a stop that failed: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	s.ch = operations.Change{Result: &reload.WireResult{Status: reload.RolledBack, Generation: 5}}
+	s.err = fmt.Errorf("%w: rolled back at generation 5: row a:echo fail: the instance of acme/a did not answer: run \"aiopsctl plugin start acme/a\"; \x1b[2K\rrow b fail: \u009b2K",
+		operations.ErrSubmission)
+	if code, _, errOut := dispatch(t, rec, "plugin", "enable", "a:echo"); code != 1 || strings.ContainsAny(errOut, "\x1b\r\u009b") || !strings.Contains(errOut, `run \"aiopsctl plugin start acme/a\"`) {
+		t.Errorf("a failed generation: exit %d, stderr %q; want it quoted, with no control character", code, errOut)
+	}
+}
+
+// notStopped is the error of the library for a stop that failed, in the words of ADR-061
+// decision 49: the head of the library and the text, matching ErrNotStopped.
+type notStopped string
+
+func (e notStopped) Error() string   { return "operations: " + string(e) }
+func (notStopped) Is(err error) bool { return err == operations.ErrNotStopped }

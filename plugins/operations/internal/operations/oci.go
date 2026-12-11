@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -51,6 +52,22 @@ const (
 // registryWait bounds the dial of a registry and the wait for the headers of each of
 // its answers.
 const registryWait = 30 * time.Second
+
+// imageRepo holds name, the <registry>/<repository> of the image of remote code as
+// remoteRepo reads a spec, to the reading of Docker, which takes the first component of a
+// name for a registry only where it holds "." or ":" or is localhost, and reads any other
+// name as a repository of Docker Hub. Such a registry is refused, with the form to write,
+// so that the unit and plugin verify pull from the registry from which install read the
+// artifact (ADR-047 decision 31). Decided under the owner's delegation of 2026-12-05: a
+// refusal and not a rewrite to <host>:443, which Docker would reach with no credential
+// that a login to <host> stored.
+func imageRepo(name string) error {
+	host, _, _ := strings.Cut(name, "/")
+	if strings.ContainsAny(host, ".:") || host == "localhost" {
+		return nil
+	}
+	return refused("the registry %s of %s holds no \".\" and no \":\" and is not localhost, so Docker reads the name of its image as a repository of Docker Hub: write the registry with its port, %s:443, in the spec (ADR-047 decision 31)", host, name, host)
+}
 
 // remoteRepo returns the repository of ref, an OCI reference with oci:// optional,
 // that reads the credentials of config.json under DOCKER_CONFIG, or under .docker/ of
@@ -145,13 +162,22 @@ func resolve(ctx context.Context, r *remote.Repository) (ocispec.Descriptor, err
 // digest that the signed manifest records.
 func fetch(ctx context.Context, src content.Fetcher, d ocispec.Descriptor) ([]byte, error) {
 	limit := int64(maxBlob)
-	if slices.Contains([]string{layerManifest, layerBundle, bundleType, def.DistributionLayer, ocispec.MediaTypeImageManifest}, d.MediaType) {
+	if slices.Contains([]string{layerManifest, layerBundle, layerImage, bundleType, def.DistributionLayer, ocispec.MediaTypeImageManifest}, d.MediaType) {
 		limit = maxFile
 	}
 	if d.Size > limit {
 		return nil, refused("%s is %d bytes, more than the %d a %s may hold", d.Digest, d.Size, limit, d.MediaType)
 	}
 	b, err := content.FetchAll(ctx, src, d)
+	if errors.Is(err, content.ErrMismatchedDigest) {
+		// The bytes again, unverified, so that the refusal names both digests (ADR-020
+		// decision 34, "It fails and names what differs").
+		if rc, ferr := src.Fetch(ctx, d); ferr == nil {
+			raw, _ := io.ReadAll(io.LimitReader(rc, limit))
+			_ = rc.Close()
+			err = fmt.Errorf("%w: the bytes served hash to sha256:%x, and the descriptor names %s", err, sha256.Sum256(raw), d.Digest)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", d.MediaType, d.Digest, err)
 	}

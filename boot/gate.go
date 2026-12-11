@@ -576,12 +576,28 @@ func (g *gate) resolve(r Row) (RowResult, bool) {
 		return RowResult{}, true
 	}
 	why := ", and plugins.lock locks no remote code of that id"
-	if a, ok := g.in.Artifacts[r.Plugin]; ok && a.Err != nil {
+	a, ok := g.in.Artifacts[r.Plugin]
+	_, merr := ReadManifest("plugin.yaml of "+r.Plugin, a.Kept.Manifest, ManifestLenient)
+	unit := ok && a.Locked && (a.Err != nil || g.remote(r.Plugin) || merr != nil)
+	switch {
+	case ok && a.Err != nil:
 		why = ", and its installed artifact does not read: " + a.Err.Error()
-	} else if g.remote(r.Plugin) {
+	case g.remote(r.Plugin):
 		why = ": plugins.lock locks it as remote code, and the module table holds no " + RemoteID + ", whose code runs it"
+	case unit: // the reader's text quotes what the artifact supplied, so the check is named
+		why = ": plugins.lock locks it, and its kept plugin.yaml does not read as the manifest of remote code under the reader of this release"
 	}
-	return g.fail(checkResolve, r, RuleModuleMissing, false, "plugin %q is not in the module table%s (ADR-063 decision 12)", r.Plugin, why), false
+	f := g.fail(checkResolve, r, RuleModuleMissing, false, "plugin %q is not in the module table%s (ADR-063 decision 12)", r.Plugin, why)
+	// A row of an id that plugins.lock locks is a row of remote code, since a pack inserts
+	// no row of its own id: where its kept files, its record or its kept manifest no
+	// longer read, or the proxy plugin is absent, a unit that an earlier boot had started
+	// may still run, so at boot and in profile render the denial says so as a denial of
+	// checks 5 and 10 does (ADR-020 decision 32; ADR-061 decision 52, its note of
+	// 2026-12-07).
+	if unit && (g.in.Entry == EntryBoot || g.in.Entry == EntryRender) {
+		f.Reason += `: its unit may still run: run "aiopsctl plugin disable ` + r.ID + `"`
+	}
+	return f, false
 }
 
 // classes is gate check 7 for one enabled row whose plugin resolved: the

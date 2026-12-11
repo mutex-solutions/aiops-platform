@@ -56,7 +56,7 @@ func (h Home) pairs(id string) ([]Change, error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && errors.Is(kerr, fs.ErrNotExist):
 		var key []byte
-		if key, kernel, err = newPair("aiops-kernel", &url.URL{Scheme: "aiops", Host: "kernel"}, x509.ExtKeyUsageClientAuth); err != nil {
+		if key, kernel, err = newKernelPair(); err != nil {
 			return nil, err
 		}
 		changes = append(changes, Change{Path: "remote/kernel", Files: map[string][]byte{"key.pem": key, "cert.pem": kernel}})
@@ -70,6 +70,11 @@ func (h Home) pairs(id string) ([]Change, error) {
 	return append(changes,
 		Change{Path: "remote/instances/" + id, Files: map[string][]byte{"key.pem": key, "cert.pem": cert, "kernel.pem": kernel}, Instance: true},
 		Change{Path: "remote/pins/" + id + "/cert.pem", Data: cert}), nil
+}
+
+// newKernelPair makes a pair of the kernel, with newPair.
+func newKernelPair() (key, cert []byte, err error) {
+	return newPair("aiops-kernel", &url.URL{Scheme: "aiops", Host: "kernel"}, x509.ExtKeyUsageClientAuth)
 }
 
 // newPair makes a key pair and its certificate in the form of ADR-041 decision 20, with

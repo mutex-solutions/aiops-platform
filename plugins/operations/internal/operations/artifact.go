@@ -45,6 +45,8 @@ const (
 	layerContent   = "application/vnd.aiops.plugin.content.v1.tar"
 	layerFixtures  = "application/vnd.aiops.plugin.fixtures.v1.tar"
 	layerSBOM      = "application/spdx+json"
+	layerImage     = "application/vnd.aiops.plugin.image.v1+json"
+	imageDigestKey = "aiops.plugin.image.digest"
 	contentPaths   = "aiops.plugin.content.paths"
 	attestationURI = "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
 	signURI        = "https://sigstore.dev/cosign/sign/v1"
@@ -87,8 +89,11 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (def.Written, erro
 			return def.Written{}, refused("plugin.yaml: %s", d.Text)
 		}
 	}
-	if slices.Contains(sum.Runtimes, "remote") {
-		return def.Written{}, refused("a remote plugin is packed from S2b, with the remote runtime (ADR-060 decision 29)")
+	if err := tagOfVersion(sum.Version); err != nil {
+		return def.Written{}, err
+	}
+	if err := buildFile(r.Dir); err != nil && slices.Contains(sum.Runtimes, "remote") {
+		return def.Written{}, err
 	}
 	c := &checkRun{l: l, ctx: ctx, r: def.CheckRequest{Caller: r.Caller, Dir: r.Dir}, sum: sum, code: len(sum.Runtimes) > 0}
 	ran, ds, err := c.attested()
@@ -130,11 +135,78 @@ func (l Library) Pack(ctx context.Context, r def.PackRequest) (def.Written, erro
 	return def.Written{Paths: []string{r.Out}}, nil
 }
 
-// packed is what a plugin directory packs to before its digest is known.
+// packed is what a plugin directory packs to before its digest is known, with the
+// plugin image of remote code, nil for other code.
 type packed struct {
 	manifest, bundle []byte
 	layers           []blob
+	image            *built
 }
+
+// built is the plugin image that the toolbox's Image wrote into the OCI image layout dir
+// of its own, which its caller removes: the store of the layout, the descriptor of its
+// one image manifest, and the manifest.
+type built struct {
+	dir  string
+	src  *oci.ReadOnlyStore
+	desc ocispec.Descriptor
+	m    ocispec.Manifest
+}
+
+// buildFile refuses a plugin directory of remote code with no build file, Containerfile,
+// at its root, on every host (ADR-047 decision 24).
+func buildFile(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, "Containerfile")); err != nil {
+		return refused("remote code is packed from its build file, Containerfile, at the root of the plugin directory (ADR-047 decision 24): %v", err)
+	}
+	return nil
+}
+
+// image builds the plugin image of the plugin directory dir through the toolbox's Image,
+// on the container runtime at hand, into a layout of its own outside dir, and reads its
+// one image manifest (ADR-047 decision 24). A directory with no build file refuses first,
+// so that step 7 of plugin check fails it as plugin pack does; a host with no runtime
+// refuses, and the error matches launch.ErrNoRuntime and names what lacks.
+func (l Library) image(ctx context.Context, dir string) (*built, error) {
+	if err := buildFile(dir); err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "aiops-image-")
+	if err != nil {
+		return nil, err
+	}
+	b := &built{dir: tmp}
+	img, err := l.Box.Image(ctx, launch.ImageRequest{Dir: dir, Out: tmp})
+	if err != nil {
+		return b, imageError{err}
+	}
+	var index ocispec.Index
+	raw, err := os.ReadFile(filepath.Join(tmp, ocispec.ImageIndexFile))
+	if err == nil {
+		err = json.Unmarshal(raw, &index)
+	}
+	if err == nil {
+		b.src, err = oci.NewFromFS(ctx, os.DirFS(tmp))
+	}
+	if i := slices.IndexFunc(index.Manifests, func(d ocispec.Descriptor) bool { return d.Digest.String() == img.Digest }); err == nil && i >= 0 {
+		b.desc = index.Manifests[i]
+		b.m, err = manifest(ctx, b.src, b.desc)
+	} else if err == nil {
+		err = refused("the layout of the image of %s names no manifest %s", dir, img.Digest)
+	}
+	return b, err
+}
+
+// imageError is a refusal of plugin pack whose image the toolbox did not build, err; step
+// 7 of plugin check reads it apart, where err is launch.ErrNoRuntime (ADR-061 decision
+// 53).
+type imageError struct{ err error }
+
+func (e imageError) Error() string {
+	return fmt.Sprintf("%v: plugin pack of remote code builds its image on a container runtime: %v", def.ErrRefused, e.err)
+}
+
+func (e imageError) Unwrap() []error { return []error{def.ErrRefused, e.err} }
 
 // layers reads the layers of the plugin directory: plugin.yaml and bundle.yaml, the
 // module of in-process code, for a pack the content and the fixtures as canonical tars,
@@ -154,6 +226,21 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 	}
 	p.layers = []blob{{layerManifest, p.manifest, title("plugin.yaml")}, {layerBundle, p.bundle, title("bundle.yaml")}}
 	doc := newSBOM(sum.ID, sum.Version, m.License)
+	if slices.Contains(sum.Runtimes, "remote") {
+		// image.json, exactly the three members of a descriptor of the image manifest, with
+		// its digest in an annotation of its own (ADR-047 decision 23).
+		if p.image, err = l.image(ctx, dir); err != nil {
+			return p, err
+		}
+		d := p.image.desc
+		ref, _ := json.Marshal(struct {
+			MediaType string `json:"mediaType"`
+			Digest    string `json:"digest"`
+			Size      int64  `json:"size"`
+		}{ocispec.MediaTypeImageManifest, d.Digest.String(), d.Size})
+		p.layers = append(p.layers, blob{layerImage, ref, map[string]string{ocispec.AnnotationTitle: "image.json", imageDigestKey: d.Digest.String()}})
+		doc.image(d, p.image.m)
+	}
 	if slices.Contains(sum.Runtimes, "inproc") {
 		// module.json, {"path", "version", "sum"}, and the build list in the SBOM, licences
 		// not asserted (ADR-047 decision 1), from the module zip of the toolbox.
@@ -207,7 +294,15 @@ func (l Library) layers(ctx context.Context, dir string, sum launch.ManifestSumm
 // throwaway key held in memory, each verified against the digest; and the verdict of
 // the gate at the entry plugin check on the artifact (ADR-060 decision 17).
 func (c *checkRun) seal(out string) (launch.Verdict, error) {
+	// Step 7 packs, so it holds the version to the refusal of plugin pack and plugin push:
+	// oras' layout tag admits what a registry does not.
+	if err := tagOfVersion(c.sum.Version); err != nil {
+		return launch.Verdict{}, err
+	}
 	a, err := c.l.layers(c.ctx, c.r.Dir, c.sum)
+	if a.image != nil {
+		defer os.RemoveAll(a.image.dir)
+	}
 	if err != nil {
 		return launch.Verdict{}, err
 	}
@@ -229,7 +324,7 @@ func (c *checkRun) seal(out string) (launch.Verdict, error) {
 			return launch.Verdict{}, refused("step 7: the signature and the attestation of %s, signed with a throwaway key, do not verify: %v", d.Digest, err)
 		}
 	}
-	if err := writeLayout(c.ctx, out, d, raw, a.layers, c.sum.Version, c.attestation); err != nil {
+	if err := writeLayout(c.ctx, out, d, raw, a.layers, c.sum.Version, c.attestation, a.image); err != nil {
 		return launch.Verdict{}, err
 	}
 	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
@@ -279,10 +374,17 @@ func mustDecode(s string) []byte {
 	return b
 }
 
-// writeLayout writes the OCI image layout dir: the artifact tagged with version, and
-// the statement as its referrer.
-func writeLayout(ctx context.Context, dir string, d ocispec.Descriptor, raw []byte, layers []blob, version string, st []byte) error {
+// writeLayout writes the OCI image layout dir: the plugin image img of remote code,
+// none where nil, with its blobs copied as streams and tagged image-<hex> (ADR-047
+// decisions 24 and 47), the artifact tagged with version, and the statement as its
+// referrer.
+func writeLayout(ctx context.Context, dir string, d ocispec.Descriptor, raw []byte, layers []blob, version string, st []byte, img *built) error {
 	s, err := oci.NewWithContext(ctx, dir)
+	if err == nil && img != nil {
+		if err = oras.CopyGraph(ctx, img.src, s, img.desc, oras.DefaultCopyGraphOptions); err == nil {
+			err = s.Tag(ctx, img.desc, "image-"+img.desc.Digest.Encoded())
+		}
+	}
 	if err == nil {
 		err = push(ctx, s, d, raw, layers)
 	}
@@ -366,6 +468,24 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 		return def.Inspected{}, refused("%s is not a plugin artifact with plugin.yaml and a bundle (ADR-047 decision 1)", r.Spec)
 	}
 	in := def.Inspected{Digest: d.Digest.String()}
+	// The image reference of remote code from the annotation of its layer, which signs
+	// with the manifest, and no fetch of image.json or of the image (ADR-047 decision 25).
+	if l := layer(m, layerImage); l != nil {
+		if in.Image = l.Annotations[imageDigestKey]; !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(in.Image) {
+			return def.Inspected{}, refused("%s: the annotation %s of image.json is %q, which is no digest sha256:<64 hex> (ADR-047 decision 23)", r.Spec, imageDigestKey, in.Image)
+		}
+		if strings.HasPrefix(r.Spec, "oci://") {
+			repo, err := remoteRepo(r.Caller, r.Spec)
+			if err != nil {
+				return def.Inspected{}, err
+			}
+			name := repo.Reference.Registry + "/" + repo.Reference.Repository
+			if err := imageRepo(name); err != nil {
+				return def.Inspected{}, err
+			}
+			in.Image = name + "@" + in.Image
+		}
+	}
 	var items []struct {
 		Insert []struct {
 			ID, Plugin string
@@ -417,6 +537,19 @@ func readable(pm pluginYAML, paths []string) error {
 	return nil
 }
 
+// tagOfVersion refuses a version that a registry holds as no tag: the artifact is tagged
+// with its version in index.json and plugin push copies that tag to the repository, while
+// a registry takes a tag of the form [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}, which a version
+// that is Semantic Versioning 2.0.0 need not be, with its build metadata or past 128
+// bytes (ADR-047 decision 1, its note of 2026-12-10; ADR-048 decision 1, its note of
+// 2026-12-10).
+func tagOfVersion(version string) error {
+	if !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`).MatchString(version) {
+		return refused("the version %q is no tag of a registry, which takes [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}, and the artifact is tagged with its version (ADR-047 decision 1, its note of 2026-12-10)", version)
+	}
+	return nil
+}
+
 // bundles returns the bundle of each referrer of d in src whose predicate type is
 // predicateType, in the bundle form of cosign (ADR-020 decision 2).
 func bundles(ctx context.Context, src source, d ocispec.Descriptor, predicateType string) ([][]byte, error) {
@@ -432,11 +565,14 @@ func bundles(ctx context.Context, src source, d ocispec.Descriptor, predicateTyp
 	return out, err
 }
 
-// pluginYAML is what the library reads of the plugin.yaml of an artifact, and the file.
+// pluginYAML is what the library reads of the plugin.yaml of an artifact, and the file:
+// for remote code its entrypoint and the network entries of its capabilities.
 type pluginYAML struct {
-	ID, Version string
-	Runtimes    []string
-	file        []byte
+	ID, Version  string
+	Runtimes     []string
+	Entrypoint   string
+	Capabilities struct{ Network []string }
+	file         []byte
 }
 
 // pluginOf reads plugin.yaml of the artifact m in src.
@@ -552,6 +688,21 @@ func (l Library) Push(ctx context.Context, r def.PushRequest) (def.Pushed, error
 	if repo.Reference.Reference != "" {
 		return def.Pushed{}, usage("plugin push takes a repository, %s, with no tag or digest", r.Registry)
 	}
+	if err := tagOfVersion(d.Annotations[ocispec.AnnotationRefName]); err != nil {
+		return def.Pushed{}, err
+	}
+	m, err := manifest(ctx, src, d)
+	if err != nil {
+		return def.Pushed{}, err
+	}
+	// The plugin image of remote code goes first, tagged image-<hex>, so that the
+	// repository holds no artifact without its image (ADR-047 decisions 25 and 47).
+	if l := layer(m, layerImage); l != nil {
+		img := l.Annotations[imageDigestKey]
+		if _, err := oras.Copy(ctx, src, img, repo, "image-"+strings.TrimPrefix(img, "sha256:"), oras.DefaultCopyOptions); err != nil {
+			return def.Pushed{}, refused("the image %s of the artifact in %s: %v", img, r.Out, err)
+		}
+	}
 	if _, err := oras.ExtendedCopy(ctx, src, d.Digest.String(), repo, d.Annotations[ocispec.AnnotationRefName], oras.DefaultExtendedCopyOptions); err != nil {
 		return def.Pushed{}, err
 	}
@@ -588,8 +739,15 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (def.Verified, e
 		return v, err
 	}
 	id := a.ID + "@" + a.Version
+	remote := slices.Contains(a.Runtimes, "remote")
+	if remote && !strings.HasPrefix(r.Spec, "oci://") {
+		return def.Verified{}, refused("%s is remote code, which plugin verify reads from a registry alone, where its image is: plugin push the layout %s and verify the spec that the push answers (ADR-047 decision 42; ADR-020 decision 34)", id, r.Spec)
+	}
 	v.Steps = []def.VerifyStep{{Name: "signature", Outcome: "pass", Reason: "signer " + v.Signer},
 		{Name: "attestation", Outcome: "pass", Reason: "names " + id + " at " + d.Digest.String()}}
+	if remote {
+		return v, l.verifyRemote(ctx, r, h, src, a, &v)
+	}
 	st, err := l.verifySuites(ctx, r, src, a)
 	v.Steps = append(v.Steps, st)
 	v.Passed = st.Outcome == "pass"
@@ -599,7 +757,8 @@ func (l Library) Verify(ctx context.Context, r def.SpecRequest) (def.Verified, e
 // trusted is an artifact whose signature and attestation verified: its image
 // manifest, raw and read, plugin.yaml as pluginOf reads it, the signer's key id or
 // unsigned, and the bundles and the statement that install records (ADR-020 decision
-// 10); and for install the module of in-process code.
+// 10); and for install the module of in-process code and the digest of the image of
+// remote code.
 type trusted struct {
 	m   ocispec.Manifest
 	raw []byte
@@ -607,6 +766,7 @@ type trusted struct {
 	signer              string
 	sig, att, statement []byte
 	mod                 *launch.Module
+	image               string
 }
 
 // verified verifies the signature of d with each signer of trust.yaml of h, then the
@@ -617,12 +777,18 @@ type trusted struct {
 // names <id>@<version>, as plugin sign writes it, or nothing, as cosign sign writes it;
 // the digest it signs fixes plugin.yaml either way (ADR-020 decision 2). An artifact
 // with no module under a reserved owner is refused (ADR-047 decision 2; ADR-020
-// decisions 8, 13 and 14).
-func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor) (trusted, error) {
+// decisions 8, 13 and 14), but for one of remote code that release, the release key of
+// the binary under test that RemoteRow alone hands in, signs (ADR-020 decision 38).
+func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trustKey) (trusted, error) {
 	var a trusted
 	t, err := readTrust(h.path("trust.yaml"))
 	if err != nil {
 		return a, err
+	}
+	listed := len(t.signers) // the signers of trust.yaml, before the release key
+	for _, k := range release {
+		t.signers = append(t.signers, def.Signer{KeyID: k.id, IDs: []string{"aiops/*", "contrib/*"}, Runtimes: []string{"remote"}})
+		t.signerKeys = append(t.signerKeys, k.pub)
 	}
 	sigs, err := bundles(ctx, src, d, signURI)
 	if err != nil {
@@ -661,15 +827,26 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor) (tr
 	i := slices.IndexFunc(found, func(f signed) bool {
 		return (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
 	})
-	switch owner, _, _ := strings.Cut(a.ID, "/"); {
+	owner, _, _ := strings.Cut(a.ID, "/")
+	reserved := !slices.Contains(a.Runtimes, "inproc") && (owner == "aiops" || owner == "contrib")
+	if reserved { // only the release key signs it
+		i = slices.IndexFunc(found, func(f signed) bool {
+			return f.signer >= listed && (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
+		})
+	}
+	switch {
 	case slices.Contains(a.Runtimes, "wasm"): // no signer covers what the schema does not serve
 		return a, refused("check 1: %s lists the runtime wasm, which this schema version does not serve (ADR-060 decision 58)", id)
-	case !slices.Contains(a.Runtimes, "inproc") && (owner == "aiops" || owner == "contrib"):
+	case reserved && i < 0:
 		// As the gate's check 5: only the release key signs such an artifact, and no
 		// binary built at S2a carries one (ADR-020 decision 13).
 		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, which only the release key the binary carries signs (ADR-048 decision 14)", id, owner)
 	case i >= 0:
 		key, a.signer, a.sig = t.signerKeys[found[i].signer], t.signers[found[i].signer].KeyID, found[i].bundle
+	case slices.Contains(t.allow, a.ID) && slices.Contains(a.Runtimes, "remote"):
+		// No remote code runs unless a key that the site lists vouches for it (ADR-020
+		// decision 45).
+		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtime remote, and allowUnsigned covers no remote code (ADR-020 decision 45)", d.Digest, id)
 	case slices.Contains(t.allow, a.ID):
 		a.signer = "unsigned"
 	default:

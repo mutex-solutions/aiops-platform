@@ -14,3 +14,7 @@ plugins/reload-socket/testdata/run/
 # Binaries that go build writes at the repository root.
 /aiops
 /aiopsctl
+
+# The pinned programs and the machine of make systemd-units outside CI, where
+# RUNTIME_DIR keeps its default (Makefile).
+/.runtime/

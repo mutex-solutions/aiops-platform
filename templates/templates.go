@@ -10,13 +10,16 @@
 // A Go template writes the files of 07-c4-plugin-sdk.md:1551-1559 but the two generated
 // tests and the generated half of plugin.yaml, which plugin check --write writes from
 // the plugin's value. The connector template writes the files of a pack but its bundle,
-// whose rows plugin new takes from the release it runs against.
+// whose rows plugin new takes from the release it runs against. The remote Go form of a
+// registry of RemoteRegistries is its Go template with the files of remote/, its main
+// at cmd/<name>/ and its build file (ADR-061 decisions 50 and 51).
 package templates
 
 import (
 	"bytes"
 	"embed"
 	"fmt"
+	"go/token"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -25,13 +28,18 @@ import (
 )
 
 // FS holds the template files: shared/ for every template, go/ for every Go template,
-// one directory per registry, and connector/.
+// one directory per registry, remote/ for every remote Go form, in which the directory
+// _name_ is written as the plugin's name, and connector/.
 //
-//go:embed all:shared all:go all:echoers all:stampers all:commands all:connector
+//go:embed all:shared all:go all:echoers all:stampers all:commands all:connector all:remote
 var FS embed.FS
 
 // Registries are the registries that have a Go template, sorted.
 var Registries = []string{"commands", "echoers", "stampers"}
+
+// RemoteRegistries are those that have a remote Go form, the registries whose definition
+// is marked contrib (ADR-061 decision 50; ADR-063 decisions 14 and 48), sorted.
+var RemoteRegistries = []string{"echoers", "stampers"}
 
 // Connector names the template of a connector pack.
 const Connector = "connector"
@@ -44,6 +52,7 @@ type Data struct {
 	SDK             string // the version of the SDK modules that go.mod requires
 	Registry        string // the registry, or Connector
 	Contrib         bool   // whether the plugin lives under contrib/ of this repository
+	Remote          bool   // the remote Go form (ADR-061 decisions 50 and 51)
 }
 
 const repo = "github.com/mutex-solutions/aiops-platform"
@@ -72,14 +81,27 @@ func NewData(id, sdk string, contrib bool) (Data, error) {
 }
 
 // Render returns the files of the template of registry, a registry of Registries or
-// Connector, rendered with d, by slash path.
+// Connector, rendered with d, by slash path. A Go template refuses a plugin whose package
+// name is a keyword of Go, in which no Go form compiles (ADR-061 decision 51).
 func Render(registry string, d Data) (map[string][]byte, error) {
 	dirs := []string{"shared", Connector}
 	if registry != Connector {
 		if !slices.Contains(Registries, registry) {
 			return nil, fmt.Errorf("no template for the registry %q: the templates are %s and %s", registry, strings.Join(Registries, ", "), Connector)
 		}
+		if token.IsKeyword(d.Package) {
+			return nil, fmt.Errorf("the Go package of %s is %s, a keyword of Go, so its Go form does not compile: name the plugin otherwise", d.ID, d.Package)
+		}
+		if d.Package == "main" {
+			return nil, fmt.Errorf("the Go package of %s is main, which no import may name, so its Go form does not compile: name the plugin otherwise", d.ID)
+		}
 		dirs = []string{"shared", "go", registry}
+	}
+	if d.Remote {
+		if !slices.Contains(RemoteRegistries, registry) {
+			return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, strings.Join(RemoteRegistries, " and "))
+		}
+		dirs = append(dirs, "remote")
 	}
 	d.Registry = registry
 	out := map[string][]byte{}
@@ -100,7 +122,7 @@ func Render(registry string, d Data) (map[string][]byte, error) {
 			if err := t.Execute(&b, d); err != nil {
 				return err
 			}
-			out[strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl")] = b.Bytes()
+			out[strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl"), "_name_", d.Name)] = b.Bytes()
 			return nil
 		})
 		if err != nil {

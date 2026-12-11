@@ -13,4 +13,5 @@ source: https://example.com/{{.Owner}}/{{.Name}}
 support: {url: https://example.com/{{.Owner}}/{{.Name}}/issues}
 stability: experimental
 scope: [process]
-runtimes: [inproc]
+runtimes: [{{if .Remote}}remote]
+entrypoint: ./{{.Name}}{{else}}inproc]{{end}}

@@ -19,8 +19,8 @@ import (
 
 // spec is every command of the CLI spec (ADR-061 decision 30).
 var spec = []string{"dist build", "dist sign", "dist use", "key generate", "plugin check", "plugin disable", "plugin enable",
-	"plugin gate", "plugin inspect", "plugin install", "plugin new", "plugin pack", "plugin push", "plugin remove", "plugin sign",
-	"plugin smoke", "plugin verify", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"}
+	"plugin gate", "plugin inspect", "plugin install", "plugin new", "plugin pack", "plugin push", "plugin remove", "plugin renew-kernel",
+	"plugin sign", "plugin smoke", "plugin start", "plugin verify", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"}
 
 // trustedHome is a home, under home/ of a file system, whose current distribution is the
 // release manifest, as dist use records it (test/trusted; ADR-060 decision 28).

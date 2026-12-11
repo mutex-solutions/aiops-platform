@@ -131,7 +131,7 @@ func handPack(t *testing.T, l Library, home string, layers ...blob) string {
 	out := filepath.Join(t.TempDir(), "artifact")
 	d, raw, err := manifestOf(artifactType, nil, nil, layers)
 	if err == nil {
-		err = writeLayout(t.Context(), out, d, raw, layers, "0.1.0", def.Statement("acme/connector-x", "0.1.0", d.Digest.Encoded(), nil, nil, nil))
+		err = writeLayout(t.Context(), out, d, raw, layers, "0.1.0", def.Statement("acme/connector-x", "0.1.0", d.Digest.Encoded(), nil, nil, nil), nil)
 	}
 	if err != nil {
 		t.Fatal(err)

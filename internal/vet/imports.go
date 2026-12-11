@@ -44,10 +44,13 @@ const (
 // toolbox are the packages that aiopsctl alone links and hands to boot (ADR-061
 // decision 21): plugingen, the import analyzer and plugin vet, the suites, the runner
 // of the suite binaries it embeds (ADR-060 decision 46) and the templates, the
-// builder, and the launcher of aiopsctl; builderLibs are the modules
+// builder, the launcher of aiopsctl, and the part that runs the container runtime
+// (ADR-047 decision 38), with the runner of the binary that drives a remote process,
+// which holds the Unix dial (ADR-044 decisions 32 and 45); builderLibs are the modules
 // that only the builder links (ADR-044, Consequences).
 var (
-	toolbox     = []string{"internal/plugingen", "internal/vet", "internal/authoring", "internal/packsuite", "templates", "internal/builder", "internal/aiopsctl"}
+	toolbox = []string{"internal/plugingen", "internal/vet", "internal/authoring", "internal/packsuite", "templates", "internal/builder", "internal/aiopsctl",
+		"internal/container", "internal/remotesuite"}
 	builderLibs = []string{"golang.org/x/tools", "github.com/google/licenseclassifier/v2", "github.com/sergi/go-diff", "github.com/davecgh/go-spew"}
 )
 
@@ -245,11 +248,14 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		}
 	case hasPath(rel, "examples"):
 		// The tests, and the list examples/examples.go that the definition lint reads,
-		// may also import the other examples.
+		// may also import the other examples. The main package of a remote example,
+		// examples/<name>/cmd/<name>/, also imports sdk/remotehost and the generated
+		// adapters, its tests included (07 §1.1 and its note of 2026-12-01; G3-D15).
 		own := len(seg) > 2 && hasPath(imp, modPath+"/examples/"+seg[1])
 		all := (test || rel == "examples/examples.go") && hasPath(imp, modPath+"/examples")
-		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || tk) {
-			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
+		remote := main && len(seg) == 5 && seg[2] == "cmd" && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if !(std || isKernel(imp) || isDef(imp) || isSDKPlugin(imp) || own || all || remote || tk) {
+			add("an example imports the SDK and its own packages only (the other examples too in tests and in examples/examples.go, and the main package of a remote example at cmd/<name>/ also sdk/remotehost and sdk/remote/def/<name>/v<N>); never internal, a plugin, boot, loader, cmd, test, dist", docExample)
 		}
 	default:
 		// Every package outside the two remote modules is in-process code: cmd/,
@@ -258,9 +264,12 @@ func importReasons(rel string, test, main bool, imp string, reg []Upstream) []st
 		// of the tests imports the root package of sdk/remote, v0, handshake and kernelside,
 		// and a main package there, a remote test plugin, also sdk/remotehost and the
 		// generated adapters (decisions 56 and 57, their notes of 2026-12-01 and 2026-12-05).
+		// The runner of the binary that drives a remote process imports those four and the
+		// generated adapters, and never sdk/remotehost (ADR-044 decisions 32 and 45).
 		plugin := main && (isHost(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
-		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) {
-			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>", docInProc)
+		suite := hasPath(rel, "internal/remotesuite") && (remoteLib(imp) || hasPath(imp, modPath+"/sdk/remote/def"))
+		if (isRemote(imp) || isHost(imp)) && !(hasPath(rel, "test/remotewire") && (remoteLib(imp) || plugin)) && !suite {
+			add("in-process code imports neither sdk/remote nor sdk/remotehost, tests included; test/remotewire imports the root package of sdk/remote, v0, handshake and kernelside, and a main package there also sdk/remotehost and sdk/remote/def/<name>/v<N>; internal/remotesuite those four and sdk/remote/def/<name>/v<N>", docInProc)
 		}
 	}
 	if hasPath(rel, "cmd") && isDef(imp, "commands", "operations") {
@@ -356,9 +365,15 @@ func boundary(root string, dirs []string, reg []Upstream) ([]string, error) {
 			if m := pluginLayout(rel); m != "" && !test {
 				bad = append(bad, fmt.Sprintf("%s:1: %s", rel, m))
 			}
+			// Under examples/ a main is that of a remote example only at the directory that
+			// the entrypoint of its plugin.yaml names (remoteMain).
+			main := f.Name.Name == "main"
+			if seg := strings.Split(rel, "/"); main && seg[0] == "examples" && len(seg) > 2 {
+				main = remoteMain(filepath.Join(root, "examples", seg[1])) == path.Dir(strings.Join(seg[2:], "/"))
+			}
 			for _, im := range f.Imports {
 				imp, _ := strconv.Unquote(im.Path.Value)
-				for _, r := range importReasons(rel, test, f.Name.Name == "main", imp, reg) {
+				for _, r := range importReasons(rel, test, main, imp, reg) {
 					bad = append(bad, fmt.Sprintf("%s:%d: imports %s: %s", rel, fset.Position(im.Pos()).Line, imp, r))
 				}
 			}

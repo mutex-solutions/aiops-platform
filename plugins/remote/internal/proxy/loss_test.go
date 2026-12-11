@@ -81,11 +81,13 @@ func TestLoss(t *testing.T) {
 			a, _ := w.echo.Contribution("a")
 			close(lose)
 			until(t, "a second Hello", func() bool { return in.hellos.Load() >= 2 })
+			// No session holds until the case releases the second Hello after the call, so a
+			// call that waited for one would end with the deadline of the call: the code alone
+			// says that it failed at once, with no bound of the clock that a loaded host passes.
 			call, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			start := time.Now()
-			if _, err := a.Echo(call, "hi"); remote.StatusOf(err).Code != codes.Unavailable || time.Since(start) > 500*time.Millisecond {
-				t.Errorf("a call while no session holds: %v after %v, want UNAVAILABLE at once", err, time.Since(start))
+			if _, err := a.Echo(call, "hi"); remote.StatusOf(err).Code != codes.Unavailable {
+				t.Errorf("a call while no session holds: %v, want UNAVAILABLE at once", err)
 			}
 			close(release)
 			second := next(t, in.opens)
@@ -288,11 +290,14 @@ func TestLoss(t *testing.T) {
 		// loses a session that was ACTIVE on the wire and not held, at load as on a
 		// reconnect: the eighth such loss within the window fails the proxy as flapping, and
 		// none is reported, or logged, as an instance that did not answer (ADR-041
-		// decisions 9, 18 and 37).
+		// decisions 9, 18 and 37). At load the budget runs from the first dial and a loss
+		// does not start it again, so the eight sessions there would race the short budget
+		// of 1.5 s under load; the case holds the count of losses, so its budget is the
+		// window of that count, which ends the case first where the losses are slow.
 		{"a peer that closes after Activate fails as flapping", func(t testing.TB) {
 			for _, reconnect := range []bool{false, true} {
 				w := newWorld(t)
-				w.timings.Held = 2 * time.Second
+				w.timings.Held, w.timings.Budget = 2*time.Second, w.timings.LossWindow
 				in := w.serve(&instance{play: func(n int, p *peer) error {
 					if reconnect && n == 1 {
 						p.activate(nil)

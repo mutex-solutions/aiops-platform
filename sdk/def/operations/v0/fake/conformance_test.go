@@ -18,22 +18,28 @@ import (
 )
 
 // The fake passes the suite that the operations row passes (ADR-061 decision 18).
-func TestConformance(t *testing.T) {
-	conformance.Run(t, func(t *testing.T, s conformance.Setup) conformance.Subject {
-		const registry = "registry.fake"
-		images := map[string][]byte{}
-		for name, manifest := range s.Images {
-			images[registry+"/"+name+":dist"] = manifest
-		}
-		_, p := fake.NewWith(fake.Config{LockWait: s.LockWait, Held: s.Held, Interrupted: s.Interrupted, Shipped: s.Shipped, Rendered: s.Rendered,
-			Images: images, Artifact: s.Artifact,
-			Template: s.Template, Summary: s.Plugin.Summary, Failed: s.Plugin.Failed, Skipped: s.Plugin.Skipped,
-			Verdict: s.Verdict, Result: s.Result, Socket: s.Socket, Built: s.Built, Running: s.Result != nil || s.Socket != ""})
-		root := kerneltest.New(t)
-		f := root.Plugin(p, nil)
-		deftest.Active(t, f)
-		return conformance.Subject{Root: root, Provider: f, Home: filepath.Join(t.TempDir(), "home"), Dir: t.TempDir(), Registry: registry}
-	})
+func TestConformance(t *testing.T) { conformance.Run(t, mount) }
+
+// mount mounts the fake on a root of its own with the config that s gives it.
+func mount(t *testing.T, s conformance.Setup) conformance.Subject {
+	const registry = "registry.fake"
+	images := map[string][]byte{}
+	for name, manifest := range s.Images {
+		images[registry+"/"+name+":dist"] = manifest
+	}
+	remote := map[string]fake.Remote{}
+	for id, r := range s.Remote {
+		remote[id] = fake.Remote(r)
+	}
+	f, p := fake.NewWith(fake.Config{LockWait: s.LockWait, Held: s.Held, Interrupted: s.Interrupted, Shipped: s.Shipped, Rendered: s.Rendered,
+		Images: images, Artifact: s.Artifact,
+		Template: s.Template, Summary: s.Plugin.Summary, Failed: s.Plugin.Failed, Skipped: s.Plugin.Skipped,
+		Verdict: s.Verdict, Result: s.Result, Socket: s.Socket, Built: s.Built, Running: s.Result != nil || s.Socket != "", Remote: remote})
+	root := kerneltest.New(t)
+	fb := root.Plugin(p, nil)
+	deftest.Active(t, fb)
+	return conformance.Subject{Root: root, Provider: fb, Home: filepath.Join(t.TempDir(), "home"), Dir: t.TempDir(), Registry: registry,
+		Runtime: func(r conformance.Runtime) { f.SetRuntime(fake.Runtime(r)) }, Units: f.Units}
 }
 
 // The fake refuses a remove from a profile whose Rendered holds an error, as the row

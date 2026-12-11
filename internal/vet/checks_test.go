@@ -258,6 +258,45 @@ func TestImports(t *testing.T) {
 	}
 }
 
+// The main package of a remote example, examples/<name>/cmd/<name>/, imports
+// sdk/remotehost and the generated adapter sdk/remote/def/<name>/v<N> of the registry
+// that it serves, as a main of test/remotewire does, its tests included (07-c4-plugin-sdk.md
+// §1.1, the examples row and its note of 2026-12-01; ADR-054 decision 57, its note of
+// 2026-12-01). Every other package of examples/ stays refused, tests included, and so do
+// a main elsewhere under an example and any other package of the two remote modules. The
+// main is that of the remote example at the directory that the entrypoint of its
+// plugin.yaml names.
+func TestImportsOfARemoteExample(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, src string
+		want            string // substring of the report; empty means pass
+	}{
+		{"a remote example main imports remotehost and an adapter", "examples/x-remote/cmd/x-remote/main.go",
+			mainImp("context", "os/signal", mp+"/sdk/remotehost", mp+"/sdk/remote/def/echoers/v0", mp+"/examples/x-remote"), ""},
+		{"a test of a remote example main imports remotehost", "examples/x-remote/cmd/x-remote/main_test.go", mainImp(mp + "/sdk/remotehost"), ""},
+		{"a package of an example imports remotehost", "examples/x-remote/plugin.go", imp(mp + "/sdk/remotehost"), "an example imports"},
+		{"a test of an example imports an adapter", "examples/x-remote/plugin_test.go", imp(mp + "/sdk/remote/def/echoers/v0"), "an example imports"},
+		{"an internal package of an example imports an adapter", "examples/x-remote/internal/echo/echo.go", imp(mp + "/sdk/remote/def/echoers/v0"), "an example imports"},
+		{"a remote example main imports the root package of sdk/remote", "examples/x-remote/cmd/x-remote/main.go", mainImp(mp + "/sdk/remote"), "an example imports"},
+		{"a remote example main imports v0", "examples/x-remote/cmd/x-remote/main.go", mainImp(mp + "/sdk/remote/v0"), "an example imports"},
+		{"a remote example main imports internal", "examples/x-remote/cmd/x-remote/main.go", mainImp(mp + "/internal/runfile"), "an example imports"},
+		{"a main at the root of an example imports remotehost", "examples/x-remote/main.go", mainImp(mp + "/sdk/remotehost"), "an example imports"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := t.TempDir()
+			write(t, d, "examples/x-remote/plugin.yaml", "id: example/x-remote\nruntimes: [remote]\nentrypoint: ./x-remote\n")
+			write(t, d, tc.file, tc.src)
+			err := Imports(d, testRegister, noList)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatal(err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestImportsReportFormatAndOrder(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "plugins/b/plugin.go", imp(mp+"/plugins/a", "fmt"))
@@ -365,6 +404,25 @@ func TestImportsServerClosureLinksNoToolbox(t *testing.T) {
 	}
 	if err := Imports(d, testRegister, closure(map[string][]string{"./cmd/aiops": {mp + "/internal/vetx", mp + "/templatesx"}})); err != nil {
 		t.Errorf("a look-alike path: %v", err)
+	}
+}
+
+// internal/container, which runs the container runtime, is a part of the toolbox: no
+// server process builds an image, starts or stops a unit or changes a network (ADR-047
+// decision 38).
+func TestImportsServerClosureLinksNoContainer(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "cmd/aiops/main.go", "package main\n")
+	write(t, d, "cmd/aiopsctl/main.go", "package main\n")
+	deps := func(m map[string][]string) ListDeps {
+		return func(_, pkg string) ([]string, error) { return m[pkg], nil }
+	}
+	if err := Imports(d, testRegister, deps(map[string][]string{"./cmd/aiopsctl": {mp + "/internal/container"}})); err != nil {
+		t.Fatalf("internal/container in aiopsctl: %v", err)
+	}
+	err := Imports(d, testRegister, deps(map[string][]string{"./cmd/aiops": {"fmt", mp + "/internal/container"}}))
+	if err == nil || !strings.Contains(err.Error(), "cmd/aiops: dependency closure contains "+mp+"/internal/container: no part of the toolbox in a server binary") {
+		t.Errorf("aiops links internal/container: %v", err)
 	}
 }
 

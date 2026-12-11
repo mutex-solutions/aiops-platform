@@ -1,8 +1,12 @@
 // Package {{.Package}} is the plugin {{.ID}}: an echoer, a contribution to the echoers
-// registry (sdk/def/echoers/v0). The echoer itself is in internal/echo.
+// registry (sdk/def/echoers/v0). The echoer itself is in internal/echo.{{if .Remote}} Its main,
+// cmd/{{.Name}}, serves Plugin over the remote protocol.{{end}}
 package {{.Package}}
 
 import (
+{{- if .Remote}}
+	_ "embed"
+{{end}}
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
@@ -12,6 +16,15 @@ import (
 
 // ID is the plugin id.
 const ID = "{{.ID}}"
+{{- if .Remote}}
+
+// Manifest is plugin.yaml, which the main passes to sdk/remotehost, so that the
+// handshake names its digest.
+//
+//go:embed plugin.yaml
+//kernelcheck:allow-var the bytes of plugin.yaml, embedded at build time and never written
+var Manifest []byte
+{{- end}}
 
 // Config is the row config; plugin check --write derives its schema.
 type Config struct {

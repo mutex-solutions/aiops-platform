@@ -25,6 +25,9 @@ import (
 type Library struct {
 	LockWait time.Duration  // how long a second writer waits for write.lock
 	Box      launch.Toolbox // the launcher's toolbox, which renders and ships the profiles
+	host     *host          // the site user and SELinux of the host; nil for this process and host
+	attach   time.Duration  // the wait after an attach that leaves the no-network mode; attachWait where zero
+	smoke    time.Duration  // the bound of step 6 of plugin smoke of remote code; smokeBound where zero
 }
 
 // bundleFile is the name of the bundle of a distribution manifest: beside it in the
@@ -70,7 +73,7 @@ func password(c def.Caller) ([]byte, error) {
 }
 
 // Home reads what the home holds, each file whole and without the lock (ADR-061
-// decision 19).
+// decision 19), what it holds of remote code among it (remoteOf).
 func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	h, err := l.home(r.Home)
 	if err != nil {
@@ -108,6 +111,9 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 	out.Image = img.Image
 	_, err = os.Stat(h.path(snapshotDir))
 	out.Snapshot = err == nil
+	if out.Remote, err = remoteOf(h); err != nil {
+		return def.Home{}, err
+	}
 	if r.Profile == "" {
 		return out, nil
 	}
@@ -216,13 +222,18 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	return def.Written{Paths: paths}, nil
 }
 
-// create writes data to the new file p with mode.
+// create writes data to the new file p with mode, which it sets itself: the umask of the
+// host decides the mode that os.OpenFile asks for, and key generate promises the modes
+// that cosign writes (ADR-020 decision 21).
 func create(p string, data []byte, mode os.FileMode) error {
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	err = os.Chmod(p, mode)
+	if err == nil {
+		_, err = f.Write(data)
+	}
 	if err == nil {
 		err = f.Sync()
 	}

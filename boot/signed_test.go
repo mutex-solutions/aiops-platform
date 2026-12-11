@@ -27,9 +27,11 @@ const testModule = "example.test"
 
 // manifestText writes a plugin.yaml of schema 1.0 for id: in-process code at 0.1.0,
 // stability ga, that requires the author API 0.1 and no definition. Each of set is
-// "<field>: <value>" and replaces that field; a value of "-" drops the field.
+// "<field>: <value>" and replaces that field; a value of "-" drops the field. Runtimes
+// that hold remote bring the entrypoint ./<name> after them, as the schema has it
+// (ADR-048 decision 43), unless set gives one or drops it.
 func manifestText(id string, set ...string) string {
-	owner, _, _ := strings.Cut(id, "/")
+	owner, name, _ := strings.Cut(id, "/")
 	fields := []string{"manifestVersion: \"1.0\"", "id: " + id, "version: 0.1.0", "title: t", "license: Apache-2.0",
 		"publisher: {id: " + owner + "}", "stability: ga", "scope: [process]", "runtimes: [inproc]", "uses: []", "provides: []",
 		"registers: []", "hooks: []", "configSchema: {}", "durable: []", "requires: {pluginApi: \"0.1\", definitions: {}}"}
@@ -37,13 +39,18 @@ func manifestText(id string, set ...string) string {
 		k, v, _ := strings.Cut(s, ": ")
 		i := slices.IndexFunc(fields, func(f string) bool { return strings.HasPrefix(f, k+": ") })
 		switch {
-		case i < 0:
+		case i < 0 && v != "-":
 			fields = append(fields, s)
+		case i < 0:
 		case v == "-":
 			fields = slices.Delete(fields, i, i+1)
 		default:
 			fields[i] = s
 		}
+	}
+	i := slices.IndexFunc(fields, func(f string) bool { return strings.HasPrefix(f, "runtimes: ") })
+	if i >= 0 && strings.Contains(fields[i], "remote") && !slices.ContainsFunc(set, func(s string) bool { return strings.HasPrefix(s, "entrypoint: ") }) {
+		fields = slices.Insert(fields, i+1, "entrypoint: ./"+name)
 	}
 	return strings.Join(fields, "\n") + "\n"
 }
@@ -77,8 +84,9 @@ func cmpOr(a, b string) string {
 	return a
 }
 
-// attest writes the conformance attestation of a manifest: its subject, and
-// definitions as JSON (nil: {}).
+// attest writes the conformance attestation of a manifest: its subject, definitions as
+// JSON (nil: {}), and the runtimes that the manifest lists, in which the suites ran, but
+// wasm, in which none runs.
 func attest(manifest string, definitions string) string {
 	m, err := ReadManifest("t", []byte(manifest), ManifestLenient)
 	if err != nil {
@@ -87,8 +95,18 @@ func attest(manifest string, definitions string) string {
 	if definitions == "" {
 		definitions = "{}"
 	}
-	return fmt.Sprintf(`{"_type": %q, "subject": [{"name": "%s@%s", "digest": {"sha256": %q}}], "predicateType": %q, "predicate": {"definitions": %s}}`,
-		statementType, m.ID, m.Version, strings.TrimPrefix(digestOf([]byte(manifest)), "sha256:"), AttestationType, definitions)
+	return fmt.Sprintf(`{"_type": %q, "subject": [{"name": "%s@%s", "digest": {"sha256": %q}}], "predicateType": %q, "predicate": {"definitions": %s%s}}`,
+		statementType, m.ID, m.Version, strings.TrimPrefix(digestOf([]byte(manifest)), "sha256:"), AttestationType, definitions, ranOf(m))
+}
+
+// ranOf is the field runtimes of a statement of m, with each runtime that m lists but
+// wasm, in which no suite runs, and nothing for a pack (ADR-020 decision 42).
+func ranOf(m Manifest) string {
+	rts := slices.DeleteFunc(slices.Clone(m.Runtimes), func(rt string) bool { return rt == "wasm" })
+	if len(rts) == 0 {
+		return ""
+	}
+	return `, "runtimes": ["` + strings.Join(rts, `", "`) + `"]`
 }
 
 // testDist is a signed distribution manifest as text. Plugins maps an id to its

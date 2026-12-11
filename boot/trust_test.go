@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -64,7 +65,7 @@ func TestReadAttestation(t *testing.T) {
 		{"subject version", []string{"@0.1.0", "@v0.1.0"}, "subject"},
 		{"no sha256", []string{`"sha256": "` + hexA + `", `, ""}, "subject"},
 		{"short digest", []string{hexA, "aa"}, "subject"},
-		{"definition name", []string{`"clock"`, `"Clock"`}, "definitions Clock"},
+		{"definition name", []string{`"clock"`, `"Clock"`}, "definitions names a definition that is not kebab-case"},
 		{"definition version", []string{`"0.2"`, `"0.2.0"`}, "definitions clock"},
 		{"negative suite", []string{`"suite": 0`, `"suite": -1`}, "definitions toy"},
 		{"halves without suite", []string{`{"version": "0.2"}`, `{"version": "0.2", "halves": []}`}, "definitions clock"},
@@ -90,6 +91,28 @@ func TestReadAttestation(t *testing.T) {
 	}
 	if _, err := ReadAttestation("a.json", make([]byte, MaxFileBytes+1)); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("too large: %v", err)
+	}
+}
+
+// The predicate names, in runtimes, the runtimes in which step 5 ran the suites that the
+// statement names: a set of inproc and remote, written sorted, each once (ADR-020
+// decision 42). A statement of a pack carries none.
+func TestReadAttestationReadsTheRuntimes(t *testing.T) {
+	for list, want := range map[string][]string{`["inproc"]`: {"inproc"}, `["remote"]`: {"remote"}, `["inproc", "remote"]`: {"inproc", "remote"}, "": nil} {
+		src := statement
+		if list != "" {
+			src = strings.Replace(statement, `"level": "later"`, `"level": "later", "runtimes": `+list, 1)
+		}
+		got, err := ReadAttestation("attestation.json", []byte(src))
+		if err != nil || !slices.Equal(got.Runtimes, want) {
+			t.Errorf("runtimes %s: %v, read %q", list, err, got.Runtimes)
+		}
+	}
+	for _, list := range []string{`["remote", "inproc"]`, `["inproc", "inproc"]`, `["wasm"]`, `[""]`, `"inproc"`} {
+		src := strings.Replace(statement, `"level": "later"`, `"level": "later", "runtimes": `+list, 1)
+		if _, err := ReadAttestation("attestation.json", []byte(src)); err == nil || !strings.Contains(err.Error(), "runtimes") && !strings.Contains(err.Error(), "not a statement") {
+			t.Errorf("runtimes %s: %v", list, err)
+		}
 	}
 }
 

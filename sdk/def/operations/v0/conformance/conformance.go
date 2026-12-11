@@ -13,7 +13,9 @@
 // toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
-// refuses once released, with no side door. Each case has an id, the first word of its
+// refuses once released, with no side door; at suite revision 8, Start and RenewKernel
+// of 0.5 among them, and from suite revision 9 to 18 the cases of remote code of 0.5,
+// each as the operations row passes it. Each case has an id, the first word of its
 // name. The package imports the standard library, sdk/kernel and definitions only.
 package conformance
 
@@ -87,6 +89,31 @@ type Setup struct {
 	Socket string
 	// Built is what the toolbox's builder answers for dist build. use sets the suite's.
 	Built launch.Built
+	// Remote are the remote artifacts that the home holds, by plugin id, with the pair of
+	// the kernel (suite revision 8).
+	Remote map[string]Remote
+}
+
+// Remote is a remote artifact of the home of a case, as install of remote code leaves it
+// (ADR-047 decision 35): installed into each profile of Profiles, with its row enabled
+// in each of Enabled, its unit, its line of the endpoint table and its pin, but for what
+// a No field removes; Tampered makes its unit file one byte off what install renders.
+type Remote struct {
+	Profiles, Enabled         []string
+	NoUnit, NoEndpoint, NoPin bool
+	Tampered                  bool
+}
+
+// Runtime is what the container runtime answers to a subject, the toolbox of the row and
+// the config of the fake (suite revision 8): None, that the host has none; Kernel, the
+// kernel container of the home, "" for none; Running, the plugin ids whose unit runs;
+// Systemd, those whose target is systemd; and that a stop, or the start of a restart,
+// fails.
+type Runtime struct {
+	None                    bool
+	Kernel                  string
+	Running, Systemd        []string
+	StopFails, RestartFails bool
 }
 
 // Built is what the builder of the suite builds, and the rows that plugin smoke boots:
@@ -130,17 +157,35 @@ var Template = map[string][]byte{"plugin.go": []byte("package echo\n"), "interna
 var Echo = launch.ManifestSummary{ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"inproc"},
 	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}}
 
+// EchoRemote is the remote plugin of the suite, acme/echo-remote, which contributes to
+// echoers as remote code (suite revision 8); RemoteRow is its row once installed, and
+// RemotePlugin its plugin directory, by path.
+var EchoRemote = launch.ManifestSummary{ID: "acme/echo-remote", Version: "0.1.0", Runtimes: []string{"remote"},
+	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}, Entrypoint: "./echo-remote"}
+
+const RemoteRow = "echo-remote:echo"
+
+var RemotePlugin = map[string][]byte{
+	"plugin.yaml": []byte("manifestVersion: \"1.0\"\nid: acme/echo-remote\nversion: 0.1.0\ntitle: Acme remote echoer\nlicense: Apache-2.0\n" +
+		"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: [remote]\nentrypoint: ./echo-remote\n" +
+		"requires: {definitions: {echoers: [\"0.2\"]}}\n"),
+	"bundle.yaml":   []byte("- insert: [{id: echo, plugin: acme/echo-remote, enabled: false}]\n"),
+	"Containerfile": []byte("FROM scratch\nCOPY echo-remote /echo-remote\nWORKDIR /\n"),
+}
+
 // Shipped are the shipped profiles of the suite, cli, dev and ops, which renders no row.
 var Shipped = map[string][]byte{"profiles/cli/profile.yaml": []byte("bundles: [aiops-core, aiops-cli]\n"),
 	"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n"), "profiles/ops/profile.yaml": []byte("bundles: [aiops-core]\n")}
 
 // Rendered is what the toolbox of the suite renders: cli with one departure from the
 // release bindings and one dump, and dev with a required row, the one provider of a
-// bound key, the row of the pack and a warning, which refuses nothing.
+// bound key, the row of the pack, from suite revision 8 the row of the remote plugin,
+// and a warning, which refuses nothing.
 var Rendered = map[string]launch.Rendered{"cli": {Departures: []string{"the site adds consumers of appExit: acme/x"},
 	Dumps: map[string]string{"--dump": "the dump of cli\n"}, Distribution: "sha256:ab"},
 	"dev": {Composition: launch.Composition{Rows: []launch.Row{{ID: "loader", Plugin: "aiops/loader", Required: true},
-		{ID: "store", Plugin: "acme/store"}, {ID: Row, Plugin: "aiops/echoer", Origin: "acme/connector-x"}}},
+		{ID: "store", Plugin: "acme/store"}, {ID: Row, Plugin: "aiops/echoer", Origin: "acme/connector-x"},
+		{ID: RemoteRow, Plugin: EchoRemote.ID, Origin: EchoRemote.ID}}},
 		Keys:        []launch.KeyProviders{{Name: "toy.policy", Provider: "bound", Consumer: "open", Rows: []string{"store"}}},
 		Diagnostics: []launch.Diagnostic{{Check: "compose", File: "profiles/dev/aiops.patch.yml", Line: 1, Text: "a departure of no effect", Warning: true}}}}
 
@@ -158,6 +203,12 @@ type Subject struct {
 	Home     string        // the home of the case, absolute; it exists only where Setup asks for a state
 	Dir      string        // an existing directory outside the home, for key files
 	Registry string        // the host of a registry that holds the images of Setup
+	// Runtime sets what the container runtime answers from then on: the zero Runtime,
+	// with no kernel container and no unit running, until a case sets one. Units returns
+	// the actions of the toolbox's Unit so far, in order, each "<action> <plugin id>"
+	// (suite revision 8).
+	Runtime func(Runtime)
+	Units   func() []string
 }
 
 // Mount mounts a provider of operations.Key on a root of its own, its home in the
@@ -766,6 +817,364 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("install of beta/connector-x into dev, which holds acme/connector-x: %v; want ErrRefused naming acme/connector-x, and nothing written", err)
 			}
 		})
+
+		rec.Run(t, "operations.O39 plugin inspect of remote code answers the image reference by digest", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{})
+			spec := u.remote(true)
+			in, err := u.ops.Inspect(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: spec})
+			if repo := u.s.Registry + "/echo-remote"; err != nil || in.ID != EchoRemote.ID || !slices.Equal(in.Runtimes, []string{"remote"}) || !strings.HasPrefix(in.Image, repo+"@sha256:") {
+				t.Errorf("inspect %s = %+v, %v; want the image %s@sha256:<digest>", spec, in, err, repo)
+			}
+		})
+
+		rec.Run(t, "operations.O28 Home reads what the home holds of each remote plugin and the fingerprint of the kernel", func(t *testing.T) {
+			id, other, dev := EchoRemote.ID, "acme/other-remote", []string{"dev"}
+			u := use(t, mount, Setup{Remote: map[string]Remote{id: {Profiles: dev, Enabled: dev}, other: {Profiles: []string{"ops"}, NoEndpoint: true, NoPin: true}}})
+			r := u.home().Remote
+			a, b := r.IDs[id], r.IDs[other]
+			if r.Kernel == "" || len(r.IDs) != 2 || !a.Unit || a.Endpoint == "" || a.Pin == "" || a.Pin == r.Kernel || !b.Unit || b.Endpoint != "" || b.Pin != "" {
+				t.Errorf("Home.Remote = %+v; want the kernel's fingerprint, the unit, the endpoint and the pin of %s, and the unit alone of %s", r, id, other)
+			}
+			if h := u.homeOf("dev"); !slices.Contains(h.Bundles, id) || !h.Enabled[RemoteRow] {
+				t.Errorf("dev = %+v; want %s installed and %s enabled", h, id, RemoteRow)
+			}
+			if r := use(t, mount, Setup{}).home().Remote; r.Kernel != "" || len(r.IDs) != 0 {
+				t.Errorf("Home.Remote of a home with no remote code = %+v, want nothing", r)
+			}
+		})
+
+		rec.Run(t, "operations.O29 plugin start refuses an id with no unit, a unit that install does not render, no runtime and no home, and writes and starts nothing", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			for why, c := range map[string]struct {
+				r    Remote
+				rt   Runtime
+				want error
+			}{
+				"no unit":                             {Remote{Profiles: dev, NoUnit: true, NoPin: true}, Runtime{Kernel: "kernel"}, operations.ErrRefused},
+				"a unit that install does not render": {Remote{Profiles: dev, Tampered: true, NoPin: true}, Runtime{Kernel: "kernel"}, operations.ErrRefused},
+				"no container runtime":                {Remote{Profiles: dev, NoPin: true}, Runtime{None: true}, launch.ErrNoRuntime},
+			} {
+				u := use(t, mount, Setup{Remote: installed(c.r)})
+				u.s.Runtime(c.rt)
+				before := u.home()
+				if _, err := u.start(id); !errors.Is(err, c.want) || !reflect.DeepEqual(u.home(), before) || slices.Contains(u.s.Units(), "start "+id) {
+					t.Errorf("%s: %v, the runtime called %q; want %v, nothing written and nothing started", why, err, u.s.Units(), c.want)
+				}
+			}
+			u := use(t, mount, Setup{})
+			u.s.Runtime(Runtime{})
+			if _, err := u.start("acme/none"); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("start of an id that the home does not hold: %v, want ErrRefused", err)
+			}
+			if _, err := u.ops.Start(t.Context(), operations.StartRequest{Caller: u.caller(), ID: id}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("start with no home: %v, want ErrUsage", err)
+			}
+		})
+
+		rec.Run(t, "operations.O30 plugin start runs the unit and attaches the kernel container once, and a second start starts nothing", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			u := use(t, mount, Setup{Remote: installed(Remote{Profiles: dev})})
+			u.s.Runtime(Runtime{Kernel: "kernel"})
+			s, err := u.start(id)
+			if err != nil || s.ID != id || s.Outcome != "started" || !strings.Contains(s.Image, "@sha256:") || s.Target != "compose" ||
+				s.Kernel != "attached" || s.KernelContainer != "kernel" || len(s.Change.Written) != 0 {
+				t.Errorf("Start = %+v, %v; want started by digest on compose, the kernel container attached, and nothing written", s, err)
+			}
+			if s, err := u.start(id); err != nil || s.Outcome != "running" || s.Kernel != "already-attached" {
+				t.Errorf("a second Start = %+v, %v; want running and already-attached", s, err)
+			}
+			u = use(t, mount, Setup{Remote: installed(Remote{Profiles: dev})})
+			u.s.Runtime(Runtime{})
+			if s, err := u.start(id); err != nil || s.Outcome != "started" || s.Kernel != "none" {
+				t.Errorf("Start with no kernel container = %+v, %v; want started and none", s, err)
+			}
+			// A kernel container that started after the instance is attached by the same
+			// command, and the target is the one found on the host (ADR-061 decision 48).
+			u = use(t, mount, Setup{Remote: installed(Remote{Profiles: dev})})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}, Systemd: []string{id}})
+			if s, err := u.start(id); err != nil || s.Outcome != "running" || s.Kernel != "attached" || s.Target != "systemd" {
+				t.Errorf("Start of a running unit of the systemd target = %+v, %v; want running, attached and systemd", s, err)
+			}
+		})
+
+		rec.Run(t, "operations.O31 plugin start writes a pin and an endpoint that the home lacks under the lock, and restarts an instance that ran", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			lacks := installed(Remote{Profiles: dev, Enabled: dev, NoPin: true, NoEndpoint: true})
+			u := use(t, mount, Setup{Remote: lacks})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			s, err := u.start(id)
+			if r := u.home().Remote.IDs[id]; err != nil || s.Outcome != "restarted" || len(s.Change.Written) == 0 || r.Pin == "" || r.Endpoint == "" || !restarted(u.s.Units(), id) {
+				t.Errorf("Start = %+v, %v, the home %+v, the runtime %q; want restarted, a stop and then a start, with a pin and an endpoint written", s, err, r, u.s.Units())
+			}
+			u = use(t, mount, Setup{Remote: lacks, Held: "aiopsctl plugin enable", LockWait: 50 * time.Millisecond})
+			u.s.Runtime(Runtime{Kernel: "kernel"})
+			before := u.home()
+			if _, err := u.start(id); !errors.Is(err, operations.ErrLocked) || !reflect.DeepEqual(u.home(), before) || slices.Contains(u.s.Units(), "start "+id) {
+				t.Errorf("Start while another writer holds the lock: %v; want ErrLocked, nothing written and nothing started", err)
+			}
+		})
+
+		rec.Run(t, "operations.O32 plugin enable of a remote row whose endpoint or pin the home lacks is refused, and writes and submits nothing", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			for why, r := range map[string]Remote{"no endpoint": {Profiles: dev, NoEndpoint: true}, "no pin": {Profiles: dev, NoPin: true}} {
+				u := use(t, mount, Setup{Result: Passed, Remote: installed(r)})
+				before := u.homeOf("dev")
+				if ch, err := u.ops.Enable(t.Context(), u.row(RemoteRow)); !errors.Is(err, operations.ErrRefused) || ch.Result != nil || !reflect.DeepEqual(u.homeOf("dev"), before) {
+					t.Errorf("enable with %s: %+v, %v; want ErrRefused, no submission and nothing written", why, ch, err)
+				}
+			}
+		})
+
+		rec.Run(t, "operations.O33 plugin disable of the last enabled row of a remote plugin deletes its pin, submits, and then stops its unit", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			both := []string{"dev", "ops"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			// ops renders the row of the remote plugin enabled, for a case whose ops enables it.
+			opsEnabled := map[string]launch.Rendered{"ops": {Composition: launch.Composition{Rows: []launch.Row{{ID: RemoteRow, Plugin: id, Origin: id, Enabled: true}}}}}
+			running := Runtime{Kernel: "kernel", Running: []string{id}}
+			u := use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(running)
+			ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow))
+			if units := u.s.Units(); err != nil || ch.Unit.Outcome != operations.UnitStopped || u.home().Remote.IDs[id].Pin != "" ||
+				len(units) == 0 || units[len(units)-1] != "stop "+id {
+				t.Errorf("Disable = %+v, %v, the runtime called %q; want the pin deleted and the unit stopped last", ch.Unit, err, units)
+			}
+			// A submission that is rolled back restores the pin and stops nothing.
+			u = use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(running)
+			before := u.home().Remote
+			if _, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) ||
+				slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Disable rolled back: %v, the runtime called %q; want ErrSubmission, the pin back and no stop", err, u.s.Units())
+			}
+			// A stop that fails, or no runtime, keeps the change with the pin deleted.
+			for why, rt := range map[string]Runtime{"a stop that fails": {Running: running.Running, StopFails: true}, "no container runtime": {None: true}} {
+				u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+				u.s.Runtime(rt)
+				ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow))
+				if _, on := u.homeOf("dev").Enabled[RemoteRow]; !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped ||
+					ch.Unit.Reason == "" || ch.Unit.Command == "" || on || u.home().Remote.IDs[id].Pin != "" {
+					t.Errorf("%s: %+v, %v; want ErrNotStopped with a reason and a command, the change kept and the pin deleted", why, ch.Unit, err)
+				}
+			}
+			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(Runtime{})
+			if ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); err != nil || ch.Unit.Outcome != operations.UnitNotRunning {
+				t.Errorf("Disable of a unit that does not run = %+v, %v; want not-running", ch.Unit, err)
+			}
+			// An enabled row of another profile keeps the pin and the unit.
+			u = use(t, mount, Setup{Result: Passed, Rendered: opsEnabled, Remote: installed(Remote{Profiles: both, Enabled: both})})
+			u.s.Runtime(running)
+			pin := u.home().Remote.IDs[id].Pin
+			if ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); err != nil || ch.Unit.Outcome != operations.UnitLeft ||
+				u.home().Remote.IDs[id].Pin != pin || slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Disable while ops enables the row = %+v, %v; want left, the pin kept and no stop", ch.Unit, err)
+			}
+		})
+
+		rec.Run(t, "operations.O34 plugin remove of a remote plugin stops its unit and deletes its files, and leaves a unit that another profile enables", func(t *testing.T) {
+			id := EchoRemote.ID
+			dev := []string{"dev"}
+			both := []string{"dev", "ops"}
+			installed := func(r Remote) map[string]Remote { return map[string]Remote{id: r} }
+			// ops renders the row of the remote plugin enabled, for a case whose ops enables it.
+			opsEnabled := map[string]launch.Rendered{"ops": {Composition: launch.Composition{Rows: []launch.Row{{ID: RemoteRow, Plugin: id, Origin: id, Enabled: true}}}}}
+			remove := func(u *user) (operations.Change, error) {
+				return u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id})
+			}
+			running := Runtime{Kernel: "kernel", Running: []string{id}}
+			u := use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(running)
+			ch, err := remove(u)
+			if r := u.home().Remote; err != nil || ch.Unit.Outcome != operations.UnitStopped || len(r.IDs) != 0 || r.Kernel != "" || !slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Remove = %+v, %v, the home %+v; want the unit stopped, and its files and the kernel's pair, of the last remote plugin, deleted", ch.Unit, err, r)
+			}
+			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(Runtime{Running: running.Running, StopFails: true})
+			if ch, err := remove(u); !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped || slices.Contains(u.homeOf("dev").Bundles, id) {
+				t.Errorf("Remove with a stop that fails = %+v, %v; want ErrNotStopped with the change kept", ch.Unit, err)
+			}
+			u = use(t, mount, Setup{Result: Passed, Rendered: opsEnabled, Remote: installed(Remote{Profiles: both, Enabled: both})})
+			u.s.Runtime(running)
+			before := u.home().Remote.IDs[id]
+			if ch, err := remove(u); err != nil || ch.Unit.Outcome != operations.UnitLeft || u.home().Remote.IDs[id] != before || slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("Remove while ops enables the row = %+v, %v; want left, with the unit, the endpoint and the pin kept and no stop", ch.Unit, err)
+			}
+		})
+
+		rec.Run(t, "operations.O35 plugin renew-kernel makes a new kernel pair, restarts each unit that runs and changes no pin", func(t *testing.T) {
+			id := EchoRemote.ID
+			other := "acme/other-remote"
+			dev := []string{"dev"}
+			two := map[string]Remote{id: {Profiles: dev}, other: {Profiles: []string{"ops"}}}
+			renew := func(u *user) (operations.Renewed, error) {
+				return u.ops.RenewKernel(t.Context(), operations.RenewKernelRequest{Caller: u.caller(), Home: u.s.Home})
+			}
+			u := use(t, mount, Setup{Remote: two})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			before := u.home().Remote
+			r, err := renew(u)
+			after := u.home().Remote
+			var got []string
+			for _, x := range r.Units {
+				got = append(got, x.ID+" "+x.Outcome)
+			}
+			if want := []string{id + " restarted", other + " not-running"}; err != nil || r.Fingerprint == "" || r.Fingerprint == before.Kernel ||
+				after.Kernel != r.Fingerprint || len(r.Change.Written) == 0 || !slices.Equal(got, want) || !reflect.DeepEqual(after.IDs, before.IDs) {
+				t.Errorf("RenewKernel = %+v, %v, the home %+v, was %+v; want a new fingerprint, %q, and every pin as it was", r, err, after, before, want)
+			}
+			if slices.Contains(u.s.Units(), "start "+other) || !restarted(u.s.Units(), id) {
+				t.Errorf("RenewKernel started %s, which did not run, or did not stop and then start %s: %q", other, id, u.s.Units())
+			}
+			u = use(t, mount, Setup{Remote: two})
+			u.s.Runtime(Runtime{Running: []string{id}, RestartFails: true})
+			before = u.home().Remote
+			r, err = renew(u)
+			if !errors.Is(err, operations.ErrNotRestarted) || len(r.Units) == 0 || r.Units[0].Outcome != operations.UnitNotRestarted ||
+				r.Units[0].Reason == "" || r.Units[0].Command == "" || u.home().Remote.Kernel == before.Kernel {
+				t.Errorf("RenewKernel with a restart that fails = %+v, %v; want ErrNotRestarted, the unit not-restarted with a reason and a command, and the new pair kept", r, err)
+			}
+			for why, c := range map[string]struct {
+				s    Setup
+				rt   Runtime
+				want error
+			}{
+				"no remote artifact":   {Setup{}, Runtime{}, operations.ErrRefused},
+				"no container runtime": {Setup{Remote: two}, Runtime{None: true}, launch.ErrNoRuntime},
+			} {
+				u := use(t, mount, c.s)
+				u.s.Runtime(c.rt)
+				before := u.home()
+				if _, err := renew(u); !errors.Is(err, c.want) || !reflect.DeepEqual(u.home(), before) {
+					t.Errorf("%s: %v; want %v and nothing written", why, err, c.want)
+				}
+			}
+			if _, err := u.ops.RenewKernel(t.Context(), operations.RenewKernelRequest{Caller: u.caller()}); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("RenewKernel with no home: %v, want ErrUsage", err)
+			}
+		})
+
+		rec.Run(t, "operations.O36 plugin new refuses a remote form of a registry with no remote contribution, a runtime outside its flag and Python in process, and writes nothing", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			for why, r := range map[string]operations.NewRequest{
+				"a remote form of commands": {Registry: "commands", ID: "acme/c", Lang: "go", Runtime: "remote"},
+				"the runtime wasm":          {Registry: "echoers", ID: "acme/w", Lang: "go", Runtime: "wasm"},
+				"Python in process":         {Registry: "echoers", ID: "acme/p", Lang: "python", Runtime: "inproc"},
+			} {
+				r.Caller, r.Dir = u.caller(), filepath.Join(u.s.Dir, r.Registry+"-"+r.Lang+"-"+r.Runtime)
+				if w, err := u.ops.New(t.Context(), r); !errors.Is(err, operations.ErrRefused) || len(w.Paths) != 0 {
+					t.Errorf("%s: %v, %v; want ErrRefused and nothing written", why, w, err)
+				}
+				if _, err := os.Stat(r.Dir); err == nil {
+					t.Errorf("%s wrote %s", why, r.Dir)
+				}
+			}
+		})
+
+		rec.Run(t, "operations.O37 plugin check of remote code with no container runtime reports step 7 not run and names it, with no attestation, and a check 9 denial fails it", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{None: true})
+			r := u.check()
+			want := []string{operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass,
+				operations.StepNotApplicable, operations.StepNotRun, operations.StepNotApplicable}
+			if got := outcomes(r); !slices.Equal(got, want) || !slices.Equal(r.NotRun, []int{7}) || r.Attestation != nil || !r.Passed() {
+				t.Errorf("plugin check = %q, NotRun %v, attestation %s; want %q, step 7 named, no attestation, and no step failed", got, r.NotRun, r.Attestation, want)
+			}
+			// A remote manifest that provides a key is denied with check 9 on the manifest
+			// alone (ADR-061 decision 53).
+			provides := EchoRemote
+			provides.Provides = []string{"echoers"}
+			u = use(t, mount, Setup{Plugin: Plugin{Summary: provides}})
+			u.s.Runtime(Runtime{None: true})
+			r = u.check()
+			if s := r.Steps[6]; s.Outcome != operations.StepFail || len(r.NotRun) != 0 || r.Passed() ||
+				!slices.ContainsFunc(s.Diagnostics, func(d launch.Diagnostic) bool { return d.Check == "9" && !d.Warning }) {
+				t.Errorf("plugin check of a remote manifest that provides a key: step 7 %+v, NotRun %v; want it failed with check 9", s, r.NotRun)
+			}
+		})
+
+		rec.Run(t, "operations.O38 plugin verify of remote code with no container runtime runs neither the step image nor suites, and does not pass", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{})
+			spec := u.remote(true)
+			u.s.Runtime(Runtime{None: true})
+			v, err := u.verify(spec)
+			var got []string
+			for _, s := range v.Steps {
+				got = append(got, s.Name+" "+s.Outcome)
+			}
+			if want := []string{"signature pass", "attestation pass", "image not-run", "suites not-run"}; err != nil || v.Passed || !slices.Equal(got, want) {
+				t.Errorf("verify = %q, passed %v, %v; want %q and no pass", got, v.Passed, err, want)
+			}
+			// An artifact with no verified signature runs neither step (ADR-020 decision 45).
+			u = use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{})
+			if v, err := u.verify(u.remote(false)); !errors.Is(err, operations.ErrRefused) || len(v.Steps) != 0 {
+				t.Errorf("verify of an unsigned remote artifact = %+v, %v; want ErrRefused and no step", v, err)
+			}
+		})
+
+		rec.Run(t, "operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox", func(t *testing.T) {
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			u.s.Runtime(Runtime{Kernel: "kernel"})
+			q := operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{Plugin: u.remotePlugin(),
+				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: filepath.Join(u.s.Dir, "modcache")}}
+			if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) || !strings.Contains(err.Error(), "--repository") {
+				t.Errorf("smoke with no repository: %v; want ErrUsage naming --repository", err)
+			}
+			q.Repository = u.s.Registry + "/echo-remote:0.1.0"
+			if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) {
+				t.Errorf("smoke with a repository that holds a tag: %v; want ErrUsage", err)
+			}
+			if units := u.s.Units(); len(units) != 0 {
+				t.Errorf("smoke with a usage error called the runtime: %q", units)
+			}
+		})
+
+		rec.Run(t, "operations.O41 plugin disable and plugin remove of a remote plugin whose submission keeps the change with no confirmed result, and whose stop fails, give ErrSubmission and ErrNotStopped", func(t *testing.T) {
+			id := EchoRemote.ID
+			installed := map[string]Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}}
+			for _, method := range []string{"Disable", "Remove"} {
+				u := use(t, mount, Setup{Socket: operations.ReasonNoAnswer, Remote: installed})
+				u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}, StopFails: true})
+				var ch operations.Change
+				var err error
+				if method == "Disable" {
+					q := u.row(RemoteRow)
+					q.ConnectWait, q.Wait = time.Second, time.Second
+					ch, err = u.ops.Disable(t.Context(), q)
+				} else {
+					ch, err = u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id, ConnectWait: time.Second, Wait: time.Second})
+				}
+				if !errors.Is(err, operations.ErrSubmission) || !errors.Is(err, operations.ErrNotStopped) || ch.Outcome != operations.RestartRequired ||
+					ch.Unit.Outcome != operations.UnitNotStopped || ch.Unit.Command == "" || u.home().Remote.IDs[id].Pin != "" {
+					t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped, not-stopped with its command, and the pin deleted", method, ch, err)
+				}
+			}
+		})
+
+		rec.Run(t, "operations.O42 plugin remove of a remote plugin whose submission is rolled back keeps its files and its pin and stops nothing", func(t *testing.T) {
+			id := EchoRemote.ID
+			installed := map[string]Remote{id: {Profiles: []string{"dev"}, Enabled: []string{"dev"}}}
+			u := use(t, mount, Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}, Remote: installed})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			before := u.home().Remote
+			_, err := u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id})
+			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) || slices.Contains(u.s.Units(), "stop "+id) ||
+				!strings.Contains(err.Error(), "rolled back") {
+				t.Errorf("Remove rolled back: %v, the runtime called %q; want ErrSubmission, the files and the pin kept and no stop", err, u.s.Units())
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
@@ -858,6 +1267,9 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Build"] = u.ops.Build(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), Builder: "local"}})
 			_, calls["Smoke"] = u.ops.Smoke(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: u.s.Dir,
 				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: u.s.Dir, Builder: "local"}})
+			// Suite revision 8: the methods of 0.5.
+			_, calls["Start"] = u.ops.Start(ctx, operations.StartRequest{Caller: c, Home: u.s.Home, ID: EchoRemote.ID})
+			_, calls["RenewKernel"] = u.ops.RenewKernel(ctx, operations.RenewKernelRequest{Caller: c, Home: u.s.Home})
 			for name, err := range calls {
 				if !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("%s after release: %v, want ErrInactive", name, err)
@@ -898,6 +1310,14 @@ func use(t *testing.T, mount Mount, s Setup) *user {
 }
 
 const password = "the suite's password"
+
+// restarted reports whether the actions of the runtime stop the unit of id and start it
+// after that stop, which a restart is: an instance that was never stopped keeps the key
+// that it was started with (ADR-061 decisions 45 and 73).
+func restarted(units []string, id string) bool {
+	i := slices.Index(units, "stop "+id)
+	return i >= 0 && slices.Contains(units[i+1:], "start "+id)
+}
 
 func env(m map[string]string) func(string) (string, bool) {
 	return func(name string) (string, bool) { v, ok := m[name]; return v, ok }
@@ -1078,8 +1498,9 @@ func (u *user) check() operations.CheckReport {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		u.t.Fatal(err)
 	}
-	// In-process code, packed by step 7 from the root of its module.
-	for name, body := range map[string]string{"plugin.yaml": "id: acme/echo\n", "bundle.yaml": "- insert: []\n", "go.mod": "module example.test/echo\n"} {
+	// In-process code, packed by step 7 from the root of its module, and remote code from
+	// its build file (ADR-047 decision 24).
+	for name, body := range map[string]string{"plugin.yaml": "id: acme/echo\n", "bundle.yaml": "- insert: []\n", "go.mod": "module example.test/echo\n", "Containerfile": "FROM scratch\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			u.t.Fatal(err)
 		}

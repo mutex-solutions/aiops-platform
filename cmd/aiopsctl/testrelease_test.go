@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
+	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -38,12 +40,12 @@ import (
 // clause it does not evaluate, and the source pass, the import boundary and the suites
 // and generated tests of each plugin, as on every release; its manifest's module table
 // is the input's, the release table plus the dispatcher, the instantiable echoer, the
-// caller and teststate; and its pins hold the hashes of each of the six modules that it
+// caller, teststate and the provider of probe; and its pins hold the hashes of each of the six modules that it
 // serves, sdk/remotehost among them, which no binary links. The second writes the server
-// and the aiopsctl of that distribution, and that aiopsctl boots on its built-in record
-// with no trust.yaml and runs the case of the connector template of the template job on
-// its pack. It
-// builds from nothing with the pinned toolchain module, so -short skips it and the CI job
+// and the aiopsctl of that distribution, which embeds the binary that drives a remote
+// process (G3-D33), and that aiopsctl boots on its built-in record with no trust.yaml and
+// runs the case of the connector template of the template job on its pack, and that of
+// the remote Go form of each registry that has one. It builds from nothing with the pinned toolchain module, so -short skips it and the CI job
 // builder runs it.
 func TestTestRelease(t *testing.T) {
 	if testing.Short() {
@@ -147,6 +149,20 @@ func TestTestRelease(t *testing.T) {
 			t.Errorf("the SBOM %s names %s, or does not read: %v", f, remotehost, err)
 		}
 	}
+	// The binary that drives a remote process (ADR-044 decisions 31, 32, 34 and 37): the
+	// serves of the test release mark the test definition probe callback, which a plugin of
+	// its table provides; the second phase compiled the binary and held it to the marks of
+	// the serves, which fail closed on a callback whose fake it does not link; and the SBOM
+	// of the builder image names it with its build list.
+	sbom := tagged(t, filepath.Join(q.Out, "image"), "builder")["builder.spdx.json"]
+	if s := d.Serves.Definitions["probe"]; len(s) != 1 || s[0].Remote != "callback" {
+		t.Errorf("the test release serves probe as %+v, want one major marked callback", s)
+	}
+	for _, w := range []string{`"aiopsctl/suites/runtime-remote.test"`, `"google.golang.org/grpc"`} {
+		if !bytes.Contains(sbom, []byte(w)) {
+			t.Errorf("the SBOM of the builder image lists no %s", w)
+		}
+	}
 	cmd := exec.Command(filepath.Join(q.Out, "aiopsctl", "aiopsctl"), "profile", "verify")
 	cmd.Env = []string{"AIOPS_HOME=" + t.TempDir(), "HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	b, err := cmd.CombinedOutput()
@@ -186,4 +202,88 @@ func TestTestRelease(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "step 5 conformance: fail\n") || !slices.Equal(failed, echoers.Obligations) {
 		t.Errorf("plugin check of the connector pack: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", code, failed, echoers.Obligations, out)
 	}
+
+	// The case of the remote Go form of the template job (ADR-061 decision 51; G3-D33):
+	// on the aiopsctl of the test release, which embeds the binary that drives a remote
+	// process, the form of each registry that has one, its modules from the module
+	// source of the release, passes steps 1 to 4, step 4 in the runtime remote with the
+	// entrypoint compiled from ./cmd/<name>, and fails step 5 with one line per obligation
+	// of its suite that the stubs of the form fail. In the runtime remote the kernel side
+	// meets two obligations of each suite whatever the plugin does: it ends a call whose
+	// context is cancelled before the call leaves the kernel (<registry>/cancel), and
+	// drops the contribution of a released fiber from the registry (<registry>/release),
+	// so those two pass on the stubs (section 4 (an) 6 of the S2b report). No step needs a
+	// container runtime.
+	env := []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "GOPROXY=file://" + src, "GOSUMDB=off", "GOFLAGS=-mod=mod -modcacherw",
+		"GOTOOLCHAIN=local", "GOCACHE=" + goEnv(t, "GOCACHE"), "GOMODCACHE=" + t.TempDir()}
+	run := func(dir, name string, args ...string) (int, string) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir, cmd.Env = dir, append([]string{"AIOPS_HOME=" + t.TempDir()}, env...)
+		b, err := cmd.CombinedOutput()
+		if err != nil && cmd.ProcessState == nil {
+			t.Fatal(err)
+		}
+		return cmd.ProcessState.ExitCode(), string(b)
+	}
+	bin := filepath.Join(q.Out, "aiopsctl", "aiopsctl")
+	for reg, obligations := range map[string][]string{"echoers": echoers.Obligations, "stampers": stampers.Obligations} {
+		if code, out := run(work, bin, "plugin", "new", reg, "acme/job-"+reg+"-remote", "--lang", "go", "--runtime", "remote"); code != 0 {
+			t.Fatalf("plugin new %s --runtime remote of the test release: exit %d\n%s", reg, code, out)
+		}
+		dir := filepath.Join(work, "job-"+reg+"-remote")
+		run(dir, bin, "plugin", "check", "--write")
+		if code, out := run(dir, "go", "mod", "tidy", "-e"); code != 0 {
+			t.Fatalf("go mod tidy of the remote Go form of %s: exit %d\n%s", reg, code, out)
+		}
+		code, out := run(dir, bin, "plugin", "check")
+		var failed []string
+		for _, l := range strings.Split(out, "\n") {
+			if id, ok := strings.CutSuffix(strings.TrimSpace(l), ": the obligation failed"); ok {
+				failed = append(failed, id)
+			}
+		}
+		for _, w := range []string{"step 1 manifest: pass\n", "step 2 parity: pass\n", "step 3 static: pass\n", "step 4 alone: pass\n", "step 5 conformance: fail\n"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("plugin check of the remote Go form of %s prints no %q", reg, w)
+			}
+		}
+		want := slices.DeleteFunc(slices.Clone(obligations), func(id string) bool { return id == reg+"/cancel" || id == reg+"/release" })
+		slices.Sort(want)
+		if code != 1 || !slices.Equal(slices.Sorted(slices.Values(failed)), want) {
+			t.Errorf("plugin check of the remote Go form of %s: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", reg, code, failed, want, out)
+		}
+	}
+}
+
+// tagged returns, by layerNames, the files of the one layer of the image that the OCI
+// image layout dir tags tag.
+func tagged(t *testing.T, dir, tag string) map[string][]byte {
+	t.Helper()
+	var index struct {
+		Manifests []struct {
+			Digest      string
+			Annotations map[string]string
+		}
+	}
+	var m struct{ Layers []struct{ Digest string } }
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &index)
+	}
+	digest := ""
+	for _, e := range index.Manifests {
+		if e.Annotations["org.opencontainers.image.ref.name"] == tag {
+			digest = e.Digest
+		}
+	}
+	if err == nil && digest != "" {
+		raw, err = os.ReadFile(filepath.Join(dir, "blobs", "sha256", strings.TrimPrefix(digest, "sha256:")))
+	}
+	if err == nil && digest != "" {
+		err = json.Unmarshal(raw, &m)
+	}
+	if err != nil || digest == "" || len(m.Layers) != 1 {
+		t.Fatalf("the layout %s holds no image of one layer tagged %s: %v", dir, tag, err)
+	}
+	return layerNames(t, dir, m.Layers[0].Digest)
 }

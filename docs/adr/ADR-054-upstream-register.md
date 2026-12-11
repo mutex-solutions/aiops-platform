@@ -1357,6 +1357,31 @@ compiler release, Compose and the container runtime, each read before its entry 
     with pins (decision 7). Whether the init of the runner on which the systemd job
     starts a unit is an entry is question Q18.
 
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D7 of the
+    plan of group 3 of ADR-063 decision 30). The CI jobs that need a container runtime
+    run the pinned Docker static release 29.10.0, `docker-29.10.0.tgz`, with the build
+    plugin `buildx` v0.39.1 and Compose v5.8.1, each fetched by version and SHA-256 into
+    a directory of the job: the versions that ADR-047 decision 39 read and ran. The
+    recipe stops the runner's own daemon, which avoids the conflict of two daemons over
+    the bridge and the packet filter, and starts the pinned one with `sudo` on a socket,
+    a data root, an exec root and a pidfile of its own. So the pin of the entry of the
+    container runtime is that release, no job runs the runner's runtime at an unpinned
+    version, and the work does not stop on the point above. Each entry, with its reading
+    and its row of the licence record, comes with the commit that first runs it. Not
+    chosen: the runner's preinstalled runtime at an unpinned version, which this
+    decision refuses; and the image `docker:29.10.0-dind` by digest, whose layers would
+    all need reading.
+
+    Note of 2026-12-09, decided under the owner's delegation of 2026-12-05 (finding 27
+    of the review round of group 3, S2b report §4 (aq)), on the note of 2026-12-07
+    above: "no job runs the runner's runtime at an unpinned version" holds for the jobs
+    of group 3, `test`, `remote-runtime` and `systemd-units`. The S2a jobs
+    `builder-image`, `s2a-exit` and `s2a-exit-local` still run the runner's own engine,
+    as the body of this decision accepts for the S2a exit until the harness of the S2b
+    exit replaces them. Not chosen: the step `make
+    container-runtime` in those jobs now, which changes jobs whose definitions group 3
+    keeps (plan of group 3, "CI and make").
+
 #### The names
 
 35. **The `names` of each entry**, under the rule of decision 3, every name of the

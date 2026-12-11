@@ -5,6 +5,8 @@ package launch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -18,6 +20,22 @@ import (
 // ErrNotCarried is the error of a part of Tools that the binary does not link: every
 // part in aiops, which links neither the builder nor what it links, nor the module zip.
 var ErrNotCarried = errors.New("launch: this binary does not carry the tool")
+
+// The errors of the parts that reach the container runtime (added at 0.5; ADR-061
+// decisions 47, 84 and 85). Each text is the head of the reason that a command prints,
+// and the part that returns one adds the program that it ran and the error, which no
+// text of this package names.
+var (
+	// ErrNoRuntime: the host has no container runtime, or none that answers, or for
+	// Unit no Compose.
+	ErrNoRuntime = errors.New("no container runtime")
+	// ErrNoImage: the kernel image of a run of Suite with RunnerImage set is not held
+	// by the runtime, is named by a path, or cannot run the binary of the suites.
+	ErrNoImage = errors.New("no kernel image")
+	// ErrNoRun: the runner container of such a run exited with a status of 125 or
+	// above, or left no report.
+	ErrNoRun = errors.New("no suite run")
+)
 
 // Toolbox is the launcher's toolbox. Render, Gate, ReadManifest, Shipped and Release
 // are boot's; Tools are the parts that only aiopsctl links and hands to boot.
@@ -62,6 +80,15 @@ type Tools interface {
 	// Module reads the module of in-process code for the module layer and the SBOM of
 	// plugin pack (ADR-047 decision 1): the h1 sum of its module zip and its build list.
 	Module(ctx context.Context, r ModuleRequest) (Module, error)
+	// Unit is one action on the unit of a remote plugin that install rendered (added at
+	// 0.5; ADR-061 decision 47; ADR-047 decision 38).
+	Unit(ctx context.Context, r UnitRequest) (UnitReport, error)
+	// Image builds the plugin image of a plugin directory into an OCI image layout
+	// (added at 0.5; ADR-047 decision 24).
+	Image(ctx context.Context, r ImageRequest) (ImageLayout, error)
+	// Boot boots a profile on the image of a release, in a container, reads its rows and
+	// removes it (added at 0.5; ADR-061 decisions 47 and 55).
+	Boot(ctx context.Context, r BootRequest) (BootState, error)
 }
 
 // NoTools is the Tools of a binary that links none of them: every part answers
@@ -85,6 +112,15 @@ func (NoTools) Scenario(context.Context, ScenarioRequest) (ScenarioReport, error
 	return ScenarioReport{}, ErrNotCarried
 }
 func (NoTools) Module(context.Context, ModuleRequest) (Module, error) { return Module{}, ErrNotCarried }
+func (NoTools) Unit(context.Context, UnitRequest) (UnitReport, error) {
+	return UnitReport{}, ErrNotCarried
+}
+func (NoTools) Image(context.Context, ImageRequest) (ImageLayout, error) {
+	return ImageLayout{}, ErrNotCarried
+}
+func (NoTools) Boot(context.Context, BootRequest) (BootState, error) {
+	return BootState{}, ErrNotCarried
+}
 
 // Diagnostic is one finding. Check is a gate check, a step of plugin check or an
 // obligation id; File and Line are where, when known.
@@ -196,12 +232,15 @@ type ManifestRequest struct {
 	Dir, Against string
 }
 
-// ManifestSummary holds six fields of boot's own reading of a manifest, so that the
-// reader stays boot's (ADR-048 decision 15). Definitions is requires.definitions.
+// ManifestSummary holds fields of boot's own reading of a manifest, so that the reader
+// stays boot's (ADR-048 decision 15). Definitions is requires.definitions, and
+// Entrypoint the hand-written entrypoint of remote code, "" for none (added at 0.5;
+// ADR-048 decisions 28 and 43).
 type ManifestSummary struct {
 	ID, Version                   string
 	Runtimes, Provides, Registers []string
 	Definitions                   map[string][]string
+	Entrypoint                    string
 }
 
 // Release is a signed distribution manifest: its digest, its bytes, and its
@@ -266,11 +305,30 @@ type GenerateRequest struct {
 // halves to run and the fixtures directory. With no definition it runs the plugin's own
 // tests under -race, step 4 of plugin check, and reports them as one result with no
 // name.
+//
+// Added at 0.5 (ADR-044 decision 33 and its notes; ADR-061 decisions 78 and 84):
+// Runtime is the runtime that the suites run in, inproc where empty. With remote they
+// run through the binary that drives a remote process, judged against the signed
+// manifest at Against, the embedded one where empty: with Image empty on the entrypoint
+// of the manifest in Dir, started as a local process (plugin check); with Image, the
+// plugin image by digest, on the container of its unit in the throwaway home Home for
+// the plugin id ID, dialled from a runner container of RunnerImage, the kernel image
+// (plugin verify). Preflight, with RunnerImage, runs nothing: it makes the checks that
+// come before the runner container starts, the binary carried, the reference of
+// RunnerImage of a registry by digest, the image held under it and the binary fit to
+// its platform, and answers an empty report or the error of the first that fails, so
+// that plugin verify starts no unit for a run that cannot happen (ADR-061 decision 81).
 type SuiteRequest struct {
 	Dir         string
 	Definitions map[string]string
 	Halves      []string
 	Fixtures    string
+	Runtime     string
+	Against     string
+	Image       string
+	RunnerImage string
+	Home, ID    string
+	Preflight   bool
 }
 
 // SuiteReport is per definition its suite revision, the halves that ran and each
@@ -290,10 +348,12 @@ type SuiteResult struct {
 }
 
 // TemplateRequest names a template: a registry or "connector", the plugin id, the
-// language and whether the plugin is under contrib/.
+// language, whether the plugin is under contrib/ and, from 0.5, the runtime of the code,
+// inproc or remote, the language's default where empty (ADR-061 decision 50).
 type TemplateRequest struct {
 	Registry, ID, Lang string
 	Contrib            bool
+	Runtime            string
 }
 
 // ScenarioRequest is the pack directory and the scenario's name.
@@ -323,4 +383,159 @@ type ModuleRequest struct {
 type Module struct {
 	Path, Version, Sum string
 	Deps               []Module
+}
+
+// UnitRequest is one Action on the unit of the plugin ID that install rendered under
+// remote/units/<ID>/ of Home (added at 0.5; ADR-061 decision 47; ADR-047 decision 38):
+//   - "state" reports the facts below and judges nothing;
+//   - "pull" pulls the image of the unit by its digest;
+//   - "start" reads a network of the unit name that exists, runs the fragment or asks
+//     the service manager, checks the network and the container (ADR-047 decision 36),
+//     and only then attaches the kernel container, in the order of ADR-047 decision 33;
+//     a failed check returns a *UnitRefusal;
+//   - "stop" stops and removes the container, detaches the kernel container and removes
+//     the network (ADR-047 decision 37), and with RemoveImage the image of the unit
+//     too, which plugin verify and plugin smoke set where pull found the image not held
+//     (ADR-020 decision 34, "What it leaves").
+type UnitRequest struct {
+	Home, ID, Action string
+	RemoveImage      bool
+}
+
+// UnitReport is what the container runtime reports of a unit, as facts (ADR-047
+// decision 38, its note of 2026-12-07). Target is compose or systemd, where the service
+// manager holds a unit of the name (ADR-061 decision 48). Kernels are the running
+// containers with a read-write bind of <home>/run, by name, and Attached says whether
+// one is a member of the network. Started is what start did, nil for another action, and
+// Held, for pull, whether the runtime held the image of the unit under its reference by
+// digest before the pull.
+type UnitReport struct {
+	Target    string
+	Runtime   UnitRuntime
+	Container *UnitContainer // nil where the runtime holds no container of the unit name
+	Network   *UnitNetwork   // nil where it holds no network of the unit name
+	Kernels   []string
+	Attached  bool
+	Started   *UnitStarted
+	Held      bool
+}
+
+// UnitRuntime is the runtime that the part ran: the server component it reports by
+// name, whether it runs as a user other than root, and its network backend where it
+// reports one (ADR-047 decision 68).
+type UnitRuntime struct {
+	Engine, Backend string
+	Rootless        bool
+}
+
+// UnitContainer is the container of the unit name: its image reference, the manifest
+// digest of its image, and the references by digest under which the runtime holds that
+// image where it reports them (ADR-047 decision 73); its user, binds, networks and
+// published ports; the uid of its first process as the host sees it, -1 where the
+// runtime does not report it; and its address on the network of the unit.
+type UnitContainer struct {
+	Name            string
+	Running         bool
+	Image, Digest   string
+	Digests         []string
+	User            string
+	Binds           []Bind
+	HostUID         int
+	Networks, Ports []string
+	Address         string
+}
+
+// Bind is one bind of a container: its source on the host, its target and whether it
+// is read-only.
+type Bind struct {
+	Source, Target string
+	ReadOnly       bool
+}
+
+// UnitNetwork is the network of the unit name: whether it is internal, the address that
+// the host holds in it, "" for none, and its members by name; and, on a runtime that
+// reports no address of the host, the fields that ADR-047 decision 68 reads in its
+// place: the driver, IPv6, the resolver, the number of subnets and the options.
+type UnitNetwork struct {
+	Name           string
+	Internal       bool
+	HostAddress    string
+	Members        []string
+	Driver         string
+	IPv6, Resolver bool
+	Subnets        int
+	Options        map[string]string
+}
+
+// UnitStarted is what start did: Instance is started, or running where a container of
+// the unit ran, agreed with the unit and was left; Kernel is attached, already-attached
+// or none, where no kernel container runs; and FromNone says whether the attach took the
+// kernel container out of the no-network mode, after which the command waits (ADR-047
+// decisions 45 and 51).
+type UnitStarted struct {
+	Instance, Kernel string
+	FromNone         bool
+}
+
+// The points of a UnitRefusal, the checks of ADR-047 decisions 33, 36 and 68.
+const (
+	PointInternal    = "internal"     // the network is not internal
+	PointHostAddress = "host-address" // the host holds an address in it
+	PointMember      = "member"       // a member is neither the instance nor the kernel container
+	PointImage       = "image"        // the image is not the digest of the unit
+	PointUser        = "user"         // the user is not the user of the unit
+	PointBinds       = "binds"        // the binds are not the one bind of the unit
+	PointUID         = "uid"          // the host sees the first process as root or as the site user
+	PointKernels     = "kernels"      // two running containers bind <home>/run
+	PointNotUnit     = "not-unit"     // a container of the name runs and is not this unit
+	PointRootless    = "rootless"     // the runtime is not rootless
+	PointBackend     = "backend"      // its network backend is not the one read
+	PointDriver      = "driver"       // the driver of the network is not bridge
+	PointIPv6        = "ipv6"         // the network has IPv6
+	PointResolver    = "resolver"     // the network has no resolver
+	PointSubnets     = "subnets"      // the network has other than one subnet
+	PointOptions     = "options"      // the network has an option
+)
+
+// UnitRefusal is a check of start that failed (G3-D39): the point, the network or
+// container that it read, what the runtime reported there, names and numbers alone,
+// and whether the run stopped the instance that it started, where it started one.
+// Unreported says that the runtime does not report the point. It holds no text: the
+// command words it (ADR-061 decision 45, its note of 2026-12-07).
+type UnitRefusal struct {
+	Point, Object       string
+	Found               []string
+	Stopped, Unreported bool
+}
+
+func (e *UnitRefusal) Error() string {
+	return fmt.Sprintf("launch: unit refusal: %s of %s: %q, stopped %t, unreported %t", e.Point, e.Object, e.Found, e.Stopped, e.Unreported)
+}
+
+// ImageRequest is the plugin directory Dir, whose build file Image builds, and Out, the
+// directory of the OCI image layout it writes, which does not exist or is empty.
+type ImageRequest struct {
+	Dir, Out string
+}
+
+// ImageLayout is the layout that Image wrote: the digest of its one image manifest and
+// the platform, <os>/<arch>, of the image.
+type ImageLayout struct {
+	Layout, Digest, Platform string
+}
+
+// BootRequest is one Action of Boot (G3-D37): "start" pulls Image, the image of a
+// release by digest, and boots Profile of Home on it in the container form of ADR-047
+// decision 15, within Bound; "state" reads the rows of run/status.json; "stop" stops and
+// removes what start made.
+type BootRequest struct {
+	Action, Image, Home, Profile string
+	Bound                        time.Duration
+}
+
+// BootState is the kernel container that start made, by name, and each row's state with
+// the keys it waits for.
+type BootState struct {
+	Container string
+	Rows      []RowWait
 }

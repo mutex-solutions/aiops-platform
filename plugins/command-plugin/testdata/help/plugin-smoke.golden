@@ -1,9 +1,10 @@
-usage: aiopsctl plugin smoke <dir> --against <release> --modcache <dir> [--mirror <prefix>=<site prefix>]... [--builder image|local]
+usage: aiopsctl plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--builder image|local]
 
 Build a throwaway distribution with the plugin and boot its test-only profile.
 
 Flags:
   --against <release>              the release artifact, by digest, to build against
+  --repository <repository>        where smoke of remote code pushes its artifact: a registry and a repository, with no tag and no digest
   --modcache <dir>                 the module cache the build reads
   --mirror <prefix>=<site prefix>  read the modules under a prefix from the site's mirror
   --builder image|local            the builder: the builder image, or the local toolchain

@@ -16,7 +16,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -37,13 +36,22 @@ type checkReport struct {
 		}
 	}
 	Attestation []byte
+	NotRun      []int
 }
 
 // The outcomes of a step.
 const (
 	stepPass          = "pass"
 	stepNotApplicable = "not applicable"
+	stepNotRun        = "not run"
 )
+
+// runtimeSwitch is the switch of ADR-061 decision 62: where the environment sets it to
+// "required", a step that plugin check reports not run, as step 7 of remote code on a
+// host with no container runtime, fails the case, and the check runs it. The CI jobs
+// that hold a container runtime set it; make check needs none, and without the switch
+// the case passes such a step and prints it.
+const runtimeSwitch = "AIOPS_PLUGIN_CHECK_RUNTIME"
 
 // plugins returns, by slash path from the repository root, each directory under plugins/
 // and examples/ that holds a plugin.yaml: the plugins that standing rule 2 holds to plugin
@@ -84,9 +92,6 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 	return bin, home
 }
 
-// checkFails marks the plugins whose check fails on this commit (ADR-063 decision 29).
-var checkFails = expectfail.Set{}
-
 // Standing rule 2 (ADR-060 decisions 32 and 36; ADR-061 decision 23): the aiopsctl
 // built in the repository, on a home that trusts it with a throwaway key, runs plugin
 // check on every plugin under plugins/ and examples/, the five core plugins of S1
@@ -96,7 +101,12 @@ var checkFails = expectfail.Set{}
 // of examples/ is the filled-in echoer of step A2 of the exit (ADR-060 decision 30):
 // steps 1 to 5 and 7 pass, step 4 reports the generated two-tenant case that did not
 // run, which the attestation names (question Q7), steps 6 and 8 are not applicable, and
-// the report that --json prints is kept, with the attestation it would sign.
+// the report that --json prints is kept, with the attestation it would sign. The remote
+// Go echoer, examples/echoer-remote, passes steps 1 to 5 in the runtime remote, and step
+// 7 packs its image on the container runtime of the host, so that the attestation names
+// the runtime remote; on a host with none, step 7 is not run, which passes and is
+// printed unless the switch of ADR-061 decision 62, runtimeSwitch, is "required"
+// (ADR-063 decision 31; G3-D15).
 func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -105,7 +115,7 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	bin, home := builtAiopsctl(t, repo)
 	against := filepath.Join(repo, "test", "dist", "distribution.yaml")
 	checkEach(t, plugins(t, repo), func(t *testing.T, dir string) {
-		checkFails.Run(t, dir, func(t testing.TB) { checkOne(t, bin, home, repo, against, dir) })
+		checkOne(t, bin, home, repo, against, dir)
 	})
 }
 
@@ -123,15 +133,29 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
 		t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
 	}
-	outcomes := map[int]string{}
+	outcomes, required := map[int]string{}, os.Getenv(runtimeSwitch) == "required"
 	for _, s := range rep.Steps {
-		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable {
+		notRun := s.Outcome == stepNotRun && slices.Contains(rep.NotRun, s.N) && !required
+		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable && !notRun {
 			t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
 		}
+	}
+	if dir == "examples/echoer-remote" {
+		remoteOne(t, dir, outcomes, rep)
+	}
+	if len(rep.NotRun) > 0 {
+		t.Logf("%s: step %v not run, and no attestation: %s is %q", dir, rep.NotRun, runtimeSwitch, os.Getenv(runtimeSwitch))
+		if required || rep.Attestation != nil {
+			t.Errorf("%s: step %v not run, with the attestation %s, under %s=%q", dir, rep.NotRun, rep.Attestation, runtimeSwitch, os.Getenv(runtimeSwitch))
+		}
+		return
 	}
 	st, err := boot.ReadAttestation(dir, rep.Attestation)
 	if err != nil {
 		t.Fatalf("%s: the attestation it would sign: %v", dir, err)
+	}
+	if dir == "examples/echoer-remote" && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions["echoers"].Suite == nil) {
+		t.Errorf("%s: the attestation names the runtimes %v and echoers %+v; want the runtime remote and the suite of echoers", dir, st.Runtimes, st.Definitions["echoers"])
 	}
 	if dir != "examples/echoer" {
 		return
@@ -159,6 +183,77 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	}
 	if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
 		t.Errorf("step A2: the kept --json report does not read back: %v", err)
+	}
+}
+
+// stepOf returns the lines of the step named name of the job of ci.yml whose block job
+// holds, and its index among the steps of the job; -1 where the job has no such step.
+func stepOf(job []string, name string) (int, string) {
+	n := -1
+	for i, l := range job {
+		if !strings.HasPrefix(l, "      - ") {
+			continue
+		}
+		n++
+		if strings.TrimSpace(l) != "- name: "+name {
+			continue
+		}
+		end := i + 1
+		for end < len(job) && !strings.HasPrefix(job[end], "      - ") {
+			end++
+		}
+		return n, strings.Join(job[i:end], "\n")
+	}
+	return -1, ""
+}
+
+// The switch of ADR-061 decision 62 in CI: the test job holds the pinned container
+// runtime, the step "Pinned container runtime", which runs make container-runtime and
+// appends the environment that it writes to $GITHUB_ENV, before the step that runs make
+// plugin-check, whose environment sets the switch to "required", so that step 7 of
+// plugin check of remote code runs on every commit; and the plugin-check target of the
+// Makefile names the switch and says that make check needs no container runtime.
+func TestTheTestJobRequiresStep7(t *testing.T) {
+	repo := abs(t, filepath.Join("..", ".."))
+	ci, err := os.ReadFile(filepath.Join(repo, ".github", "workflows", "ci.yml"))
+	mk, merr := os.ReadFile(filepath.Join(repo, "Makefile"))
+	if err != nil || merr != nil {
+		t.Fatal(err, merr)
+	}
+	_, rest, _ := strings.Cut(string(ci), "\n  test:\n")
+	var job []string
+	for _, l := range strings.Split(rest, "\n") {
+		if len(l) > 2 && l[2] != ' ' && strings.HasPrefix(l, "  ") {
+			break
+		}
+		job = append(job, l)
+	}
+	i, pinned := stepOf(job, "Pinned container runtime")
+	j, check := stepOf(job, "plugin check and T3 boot of every plugin")
+	if i < 0 || j < 0 || i > j || !strings.Contains(pinned, "make container-runtime") || !strings.Contains(pinned, `>> "$GITHUB_ENV"`) {
+		t.Errorf("the test job runs the pinned runtime at step %d and plugin check at step %d; want the runtime first, its environment in $GITHUB_ENV:\n%s", i, j, pinned)
+	}
+	if !strings.Contains(check, runtimeSwitch+": required") || !strings.Contains(check, "run: make plugin-check") {
+		t.Errorf("the step of plugin check sets no %s: required:\n%s", runtimeSwitch, check)
+	}
+	_, target, _ := strings.Cut(string(mk), "# `make plugin-check` is standing rule 2")
+	target, _, _ = strings.Cut(target, ".PHONY: plugin-check")
+	if !strings.Contains(target, runtimeSwitch) || !strings.Contains(target, "needs no container runtime") {
+		t.Errorf("the comment of the plugin-check target names no %s, or no make check that needs no container runtime:\n%s", runtimeSwitch, target)
+	}
+}
+
+// remoteOne holds the report of plugin check on the remote Go echoer: steps 1 to 5
+// pass, the suite of echoers in the runtime remote among them, steps 6 and 8 do not
+// apply, and step 7 passes or, on a host with no container runtime, is not run.
+func remoteOne(t testing.TB, dir string, outcomes map[int]string, rep checkReport) {
+	for n, want := range map[int]string{1: stepPass, 2: stepPass, 3: stepPass, 4: stepPass, 5: stepPass, 6: stepNotApplicable, 8: stepNotApplicable} {
+		if outcomes[n] != want {
+			t.Errorf("%s: step %d is %s, want %s", dir, n, outcomes[n], want)
+		}
+	}
+	if o := outcomes[7]; o != stepPass && (o != stepNotRun || !slices.Equal(rep.NotRun, []int{7})) {
+		t.Errorf("%s: step 7 is %s, NotRun %v; want pass, or not run and named", dir, o, rep.NotRun)
 	}
 }
 
@@ -203,9 +298,6 @@ func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
 	}
 }
 
-// bootFails marks the plugins whose T3 boot fails on this commit (ADR-063 decision 29).
-var bootFails = expectfail.Set{}
-
 // The T3 boot of each plugin's row (ADR-060 decisions 32 and 36; 07-c4-plugin-sdk.md
 // T3): the test binary, which links every plugin of plugins/ and examples/, boots on a
 // home that trusts its manifest with a composition that holds a row of each plugin that
@@ -216,7 +308,9 @@ var bootFails = expectfail.Set{}
 // examples/ is a row of one of the two. The proxy plugin, which has no row of its own,
 // is the proxy row of a locked remote test plugin that the harness installs into the
 // throwaway home, with its instance started as the test's own process (ADR-063 decision
-// 31, its note of 2026-12-05).
+// 31, its note of 2026-12-05); so is the remote example, examples/echoer-remote, whose
+// row is its own. Both are written through the code of install (test/trusted.RemoteRow;
+// ADR-020 decision 32).
 func TestBootOfEachPluginsRow(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -225,25 +319,29 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
-		"examples/stamper": "stamper", "examples/caller": "caller"}
+		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
 		if _, ok := server[dir]; !ok && !slices.Contains(cli, dir) {
-			bootFails.Run(t, dir, func(t testing.TB) { t.Errorf("%s has no row in either T3 boot of this case", dir) })
+			t.Errorf("%s has no row in either T3 boot of this case", dir)
 		}
 	}
 	enable := filepath.Join(t.TempDir(), "enable.yml")
-	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n"), 0o644); err != nil {
+	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
-		if err := harness.Remote(t, home, "t3", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 5}}`); err != nil {
+		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
+		if err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
+			return err
+		}
+		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "echoer-remote"), defs); err != nil {
 			return err
 		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo]\n",
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +

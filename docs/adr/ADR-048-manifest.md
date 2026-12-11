@@ -111,6 +111,12 @@ as a closed reference (`boot/parse.go`).
    `08:1258`), so a comment or a hand-written field never fails it. The manifest digest of
    `plugins.lock`, of the handshake and of the index (`07:1121`, `:1905`) names this one
    file; where the file sits in an artifact is ADR-047's (ADR-060 decision 33).
+   - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the sixth
+     repair round of group 3, S2b report §4 (av) 2). The `version` field of decision 4
+     stays a Semantic Versioning 2.0.0 version, build metadata and a prerelease included.
+     What `plugin pack` and `plugin push` refuse is a version that no registry holds as
+     the tag that ADR-047 decision 1 writes into `index.json` of the layout: the note of
+     2026-12-10 there gives the rule and the alternative not chosen.
 2. **`manifestVersion` is the string `"1.0"`** (`07:84`, `:120`), written
    `"<major>.<minor>"` and quoted, so YAML never reads it as a number.
    - The schema is frozen-additive from the release that first ships it (`07:120`;
@@ -1079,6 +1085,16 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       address, no socket path and no path of a credential. The unit and the check runner
       give those, from the first-party template and from the runner alone (ADR-063
       decision 25). How a started process learns them is asked of ADR-041 (decision 41).
+    - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the third
+      review round of group 3, S2b report §4 (as) 9). The binary of `./cmd/<name>` of the
+      remote Go form goes at `./<name>` of the build context, so a plugin directory that
+      holds a path of that name has no place for it: `go build` would write the binary
+      inside a directory, and the image would run a directory. `Image` refuses such a
+      directory before any build, naming the path, and `plugin new` refuses, before its
+      first write, the remote form of a name that a path of the form begins with, `cmd`,
+      `internal` or `fixtures`; the in-process form, which builds no binary, writes it.
+      Not chosen: the binary under a fixed name, as `/aiops-entrypoint`, which changes the
+      grammar of the entrypoint of the form.
 29. **The id as a unit takes it** is the `id` of decision 4: exactly one `/` between two
     kebab-case segments (`boot/manifest.go:580-590`), so it holds lowercase ASCII letters,
     digits, single hyphens inside a segment and the one slash, and nothing else. That
@@ -1802,6 +1818,13 @@ decision of the S2b part leaves a point to a question, the decision here settles
     by step 4 (decision 28). The table of decision 4 is read with decision 28, and the
     install paragraph of decision 16 (ADR-048:437-441) with decision 40. With this answer
     the owner accepted the amendment of plugin record §4 and §14.
+    Note of 2026-12-07, decided under the owner's delegation of 2026-12-05 (G3-D5 of the
+    plan of group 3 of ADR-063 decision 30): the operations library reads `entrypoint`
+    through `Toolbox.ReadManifest`, whose `launch.ManifestSummary` gains the field
+    `Entrypoint` in `launch` 0.5 (ADR-061 decision 47, its note of this date).
+    `sdk/plugin.Manifest` does not change, since `entrypoint` is hand-written and
+    `plugingen` does not write it, so `pluginApi` is not raised. Not chosen: the field in
+    `plugin.Manifest`, which raises `pluginApi`.
 
 44. **`@contributes` takes the key from the base class** (Q6 (a)). The generated module
     of a definition holds one base class per registry key of the definition, each

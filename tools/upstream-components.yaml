@@ -523,6 +523,7 @@ entries:
       - {source: "google.golang.org/grpc@v1.82.1 LICENSE, NOTICE.txt and AUTHORS, and the modules that its packages grpc and credentials reach in the build list of the root module (licence record 10.2)", read: "2026-11-27", version: v1.82.1}
     mark: needs-approval
     importers:
+      - {dir: internal/remotesuite, decision: "ADR-063 decision 42 and ADR-044 decisions 32, 33 and 45: the runner of suites/runtime-remote.test, whose Unix dial makes the connection of the binary to the socket of its run"}
       - {dir: plugins/remote, decision: "ADR-063 decisions 11 and 42 and ADR-044 decision 39: the proxy plugin, whose internal package reads the codes of the statuses of the remote protocol and whose tests play a scripted instance over TLS"}
       - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
       - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
@@ -715,6 +716,141 @@ entries:
     evidence:
       - {source: "github.com/distribution/distribution/v3@v3.1.2 LICENSE, the Apache License 2.0 with its appendix left as the template, SHA-256 cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14, and no NOTICE; module h1:/Bv2YIqqSR00HiO49FT93hovy6r9IlrzwUDsJjCN5qg=", read: "2026-11-25", version: v3.1.2}
       - {source: "/lib/apk/db/installed of the linux/amd64 image sha256:52b489ad8e6f40d1a676702e3ce398ec796ce38f08fbb786e1f324baa12d84b8 of that index, on alpine:3.24, whose /bin/registry reports github.com/distribution/distribution/v3 3.1.2", read: "2026-11-25", version: v3.1.2}
+    mark: needs-approval
+    default: false
+
+  # The container runtime (ADR-054 decisions 34, 48 and 52, the note of 2026-12-07 at
+  # decision 34; ADR-063 decisions 35 and 37; G3-D7 and G3-D34): the Docker static release
+  # 29.10.0, its engine, its client, containerd, runc, docker-init and docker-proxy, with
+  # buildx v0.39.1 as the build command of the client. make container-runtime fetches
+  # each by version and SHA-256 and starts the engine inside the job; on an author's or
+  # an operator's host it is the program that the toolbox runs, which the user installs.
+  # The programs that it holds are in contains, read on 2026-12-07 (licence record 11.2):
+  # every Go module that each binary links, by the build information of the binary, and
+  # the C libraries that runc and docker-init link statically. The one name is docker,
+  # which no definition, no file of boot/ and loader/ and no id may hold (decision 52).
+  - id: container-runtime
+    names: [docker]
+    form: process
+    behind: none
+    pin: 29.10.0
+    licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016 AND LGPL-2.1-only AND LGPL-2.1-or-later
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by version and by the SHA-256 that each release publishes, of docker-29.10.0.tgz and of buildx-v0.39.1.linux-amd64, into a directory of the job; run unmodified, never copied into the repository, never mirrored and baked into no image of the project, since runc and docker-init link LGPL code statically (08 §5.3; ADR-054 decision 34)", row: L5}
+    evidence:
+      - {source: "docker-29.10.0.tgz of download.docker.com/linux/static/stable/x86_64, SHA-256 7c1ebadc65c716cdc6d35fc78759ed0e4317debf43c21dd12f066f2006999def, equal to its published .sha256; the SHA-256 of its programs: docker 5f04c9b96fc08fcf50295fb5c3dc3992f62224c7b053ecedbd86486f10844131, dockerd 125c939917ed57559a909cbc959f77ed689430087d052f6a61fe7e18dfd0b4e5, docker-proxy d0727526f9fa30146c3b7ae260912d48bfd71903ec653524aaea68cca734a366, containerd 1e5311df910371308f33084e4733bb38ae12efac44d7f961b722f909d24c79e9, containerd-shim-runc-v2 4e737e85858957940d3f2099234d86883b68be6f800c7d5864d3b328d1c90ab7, ctr 67188d2a113a8d4ef41645787e60cc65e9eafc99e746b0cde334f92465be154b, runc c6c2009187c28b2b2c3d481ece4fbb38148d89e2cb2453dacd3ec24a159be8fe, docker-init 5ccb076690ac3d060511c63d02194bd5cefaba8dbf225fd60b26283eb1055e4b; and the build information of each Go binary (licence record 11.2)", read: "2026-12-07", version: 29.10.0}
+      - {source: "github.com/moby/moby/v2 at the commit 06db173 of the engine, LICENSE and NOTICE (Apache-2.0, with an MIT work and two BSD-3-Clause works); docker/cli v29.10.0 LICENSE and NOTICE (Apache-2.0) and vendor/modules.txt; read first on 2026-11-27 (ADR-047 decision 39) and again on 2026-12-07 with the modules of each binary", read: "2026-12-07", version: 29.10.0}
+      - {source: "github.com/containerd/containerd/v2@v2.4.2 LICENSE and NOTICE (Apache-2.0); github.com/opencontainers/runc@v1.5.3 LICENSE and NOTICE (Apache-2.0), with libseccomp v2.6.0 LICENSE (LGPL-2.1-only), which runc links statically with the GNU C Library; krallin/tini v0.19.0 LICENSE (MIT), the program docker-init, which links the GNU C Library statically", read: "2026-12-07", version: 29.10.0}
+      - {source: "buildx-v0.39.1.linux-amd64, SHA-256 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4, equal to the release's checksums.txt; github.com/docker/buildx@v0.39.1 LICENSE (Apache-2.0, the appendix left as the template) and no NOTICE; the 210 modules of its build information", read: "2026-12-07", version: v0.39.1}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/testkit/ocitest, decision: "ADR-054 decision 52: the header Docker-Content-Digest, which the wire of the distribution protocol fixes"}
+    contains:
+      - {package: Docker Engine (dockerd and docker-proxy), version: 29.10.0, licence: Apache-2.0}
+      - {package: Docker CLI (docker), version: 29.10.0, licence: Apache-2.0}
+      - {package: "containerd (containerd, containerd-shim-runc-v2 and ctr)", version: v2.4.2, licence: Apache-2.0}
+      - {package: runc, version: v1.5.3, licence: Apache-2.0}
+      - {package: "libseccomp, linked statically in runc", version: 2.6.0, licence: LGPL-2.1-only}
+      - {package: tini (docker-init), version: v0.19.0, licence: MIT}
+      - {package: "GNU C Library, linked statically in runc and docker-init", version: as the two binaries link it, licence: LGPL-2.1-or-later}
+      - {package: buildx (the client's build command), version: v0.39.1, licence: Apache-2.0}
+      - {package: "the 461 Go modules that the seven Go binaries link, by their build information (licence record 11.2)", version: as the binaries record them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016}
+    default: false
+
+  # Compose (ADR-054 decisions 34, 48 and 51; ADR-063 decisions 35 and 50; G3-D23): the
+  # release binary v5.8.1, the plugin of the pinned client, the compose target of Unit.
+  # The unpinned row licence:60 gives way to it (ADR-054 decision 7). Its name is
+  # docker-compose and never the bare word compose (decision 51).
+  - id: docker-compose
+    names: [docker-compose]
+    form: process
+    behind: none
+    pin: v5.8.1
+    licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by version and by the SHA-256 that its release publishes, of docker-compose-linux-x86_64, into a directory of the job; run unmodified, never copied into the repository, never mirrored and baked into no image of the project (08 §5.3; ADR-054 decision 34)", row: L5}
+    evidence:
+      - {source: "docker-compose-linux-x86_64 of the release v5.8.1, SHA-256 cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359, equal to its published .sha256; github.com/docker/compose/v5@v5.8.1 LICENSE (Apache-2.0) and NOTICE (\"Docker Compose V2, Copyright 2020 Docker Compose authors\"); the 110 modules of its build information (licence record 11.2)", read: "2026-12-07", version: v5.8.1}
+    mark: needs-approval
+    contains:
+      - {package: "the 110 Go modules that the binary links, by its build information (licence record 11.2)", version: as the binary records them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND MPL-2.0}
+    default: false
+
+  # The rootless Podman of the site user (ADR-054 decision 53 for the machine; ADR-063
+  # decision 50; G3-D9, G3-D10 and G3-D34): the Podman of the pinned Fedora Cloud Base 45
+  # image with its network stack and its runtime, run inside the machine of the CI job
+  # systemd-units; on an operator's host a program that Unit and Boot run, which the
+  # operator installs. The helpers are in contains, each read in the image's own licence
+  # files (licence record 11.3).
+  - id: podman
+    names: [podman]
+    form: process
+    behind: none
+    pin: 6.1.3
+    licence: Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND MPL-2.0 AND Zlib AND GPL-2.0-only AND GPL-2.0-or-later
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Run as the image of fedora-cloud-base ships it, inside the machine of the CI job systemd-units, and by an operator who installs it; never linked, shipped, mirrored or baked into an image of the project, since crun and passt are GPL-2.0 (08 §5.3)", row: L5}
+    evidence:
+      - {source: "The RPM headers and /usr/share/licenses/ of podman 6.1.3-1.fc45 (LICENSE, modules.txt), netavark 2.1.0-1.fc45 and aardvark-dns 2.1.0-1.fc45 (LICENSE, LICENSE.dependencies, cargo-vendor.txt), crun 1.29.1-1.fc45 (COPYING), conmon 2.2.1-2.fc45 (LICENSE) and passt 0^20260728.gf8df3f1-2.fc45 (GPL-2.0-or-later.txt, BSD-3-Clause.txt), in the image of fedora-cloud-base (licence record 11.3)", read: "2026-12-07", version: 6.1.3}
+    mark: needs-approval
+    contains:
+      - {package: netavark, version: 2.1.0-1.fc45, licence: Apache-2.0 AND BSD-3-Clause AND MIT}
+      - {package: aardvark-dns, version: 2.1.0-1.fc45, licence: Apache-2.0 AND MIT AND Zlib}
+      - {package: crun, version: 1.29.1-1.fc45, licence: GPL-2.0-only}
+      - {package: conmon, version: 2.2.1-2.fc45, licence: Apache-2.0}
+      - {package: passt (pasta), version: 0^20260728.gf8df3f1-2.fc45, licence: GPL-2.0-or-later AND BSD-3-Clause}
+    default: false
+
+  # The machine of the CI job systemd-units (ADR-063 decision 50; G3-D9 and G3-D34): the
+  # Fedora Cloud Base 45 image, whose init is systemd 262-3 and whose SELinux is
+  # enforcing, by its file and SHA-256, with the two packages of polkit of the release
+  # of Fedora 45, which the image lacks, so that the rule of the job's policy has the
+  # service that reads it (G3-D30). make systemd-units fetches them by checksum and runs
+  # each machine on an overlay that it deletes. The licence is the expression over the
+  # RPM database of the image, which licence record 11.3 lists as read.
+  - id: fedora-cloud-base
+    names: [fedora]
+    form: process
+    behind: none
+    images:
+      - {ref: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0", key: the machine of the CI job systemd-units}
+    pin: 45-1.4
+    licence: LicenseRef-Fedora-Cloud-Base-45-RPM-database
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched by checksum in CI alone and run as a throwaway machine on an overlay; never shipped, mirrored or baked into an image of the project, since its packages hold GPL, LGPL and other copyleft texts (L5; 08 §5.3)", row: L5}
+    evidence:
+      - {source: "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 of the release tree of Fedora 45, SHA-256 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0, equal to the checksum file of the release signed by the Fedora 45 key 4F50A6114CD5C6976A7F1179655A4B02F577861E (ADR-047, the run of decision 59); rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE} %{LICENSE}' of the booted image, 448 packages (licence record 11.3)", read: "2026-12-07", version: 45-1.4}
+      - {source: "polkit-127-5.fc45.x86_64.rpm, SHA-256 c4a3f94ce1f1af0dcd1ebefe53e80e8ea70d007c5441a04dbfd3b589051bd6a1, and polkit-libs-127-5.fc45.x86_64.rpm, SHA-256 79523b708e6a0bcec060f2b946e5554cf798315b72d6f3d78d1523d345d7198d, of the release tree of Fedora 45, and their RPM headers", read: "2026-12-07", version: 127-5.fc45}
+    mark: needs-approval
+    contains:
+      - {package: polkit and polkit-libs, version: 127-5.fc45, licence: LGPL-2.0-or-later}
+    default: false
+
+  # The emulator of the CI job systemd-units (G3-D9 and G3-D34): the package
+  # qemu-system-x86 of Ubuntu 24.04 at the revision of its release pocket, with
+  # qemu-system-common, qemu-system-data and qemu-utils at the same revision, which the
+  # job installs with apt-get, checked through the signed archive. It boots the machine
+  # with KVM where the runner has it and with emulation otherwise.
+  - id: qemu
+    names: [qemu]
+    form: process
+    behind: none
+    pin: 1:8.2.2+ds-0ubuntu1
+    licence: GPL-2.0-only AND LGPL-2.0-or-later AND BSD-1-Clause AND MIT AND CC-BY-3.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Installed by apt-get from the signed archive of Ubuntu 24.04 at the pinned revision in the CI job systemd-units alone, run unmodified, never shipped, mirrored or baked into an image of the project (08 §5.3)", row: L5}
+    evidence:
+      - {source: "qemu-system-x86_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 9c54530778c8def3ed8dedc056b58045564a9af7dce258de49ea434cdf043603, and qemu-system-common_8.2.2+ds-0ubuntu1_amd64.deb, SHA-256 5621403c1d41428f832aa33cc0e030615aa7f6aa3086c4f6e90882caf90cc9d9, as the Packages index of the noble pocket lists them; /usr/share/doc/qemu-system-common/copyright, to which the documentation of qemu-system-x86 links, SHA-256 38ed9e4ca12a9c52ff69079d7098672b2c9eb5a1f728cae402b57b268ec49767 (licence record 11.3)", read: "2026-12-07", version: 1:8.2.2+ds-0ubuntu1}
     mark: needs-approval
     default: false
 

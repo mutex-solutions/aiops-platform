@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -84,16 +86,19 @@ func recorded(ctx context.Context, src source, d ocispec.Descriptor) ([]byte, er
 }
 
 // Install is plugin install: under the lock it verifies the signature and the
-// attestation as Verify does, refuses remote code until S2b and a pack or remote code
-// into the profile cli (ADR-061 decision 40), refuses an id that another profile names
-// at another digest, since a site holds one (ADR-047 decision 7), refuses an artifact
-// of the name of one the profile holds, of whatever owner, or the same artifact again,
-// renders the profile with the artifact's bundle appended, which refuses a group that
-// clashes, and runs every clause of the entry point plugin install. A denial and
-// rebuild-required write nothing. Then it writes the kept files, which it reuses where
-// another profile names them and which replace, with a note, a leftover that no
-// profile names (decision 10), the record, plugins.lock for a pack and the bundle
-// list, and submits.
+// attestation as Verify does, refuses a pack or remote code into the profile cli
+// (ADR-061 decision 40), and remote code from a local path, which names plugin push
+// (ADR-047 decision 42), or with a network entry (ADR-063 decision 56), refuses an id
+// that another profile names at another digest, since a site holds one (ADR-047
+// decision 7), refuses an artifact of the name of one the profile holds, of whatever
+// owner, or the same artifact again, renders the profile with the artifact's bundle
+// appended, which refuses a group that clashes, and runs every clause of the entry
+// point plugin install. A denial and rebuild-required write nothing. Then it writes the
+// kept files, which it reuses where another profile names them and which replace, with
+// a note, a leftover that no profile names (decision 10), the record, for remote code
+// the rows of the home of its unit, credential and endpoint (remoteChanges) and the
+// label of the directory of its instance, plugins.lock for a pack and remote code, and
+// the bundle list, and submits.
 func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change, error) {
 	h, err := l.home(r.Home)
 	if err == nil {
@@ -110,17 +115,26 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	var res error
 	var a trusted
 	var copied string
+	var remote bool // remote code
 	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
 		Plan: func() ([]Change, error) {
 			if a, err = verified(ctx, h, src, d); err == nil {
+				a.image, err = imageOf(ctx, src, a)
+			}
+			if err == nil {
 				a.mod, err = moduleOf(ctx, src, a)
 			}
 			if err != nil {
 				return nil, err
 			}
+			remote = slices.Contains(a.Runtimes, "remote")
 			switch code := len(a.Runtimes) > 0; {
-			case slices.Contains(a.Runtimes, "remote"):
-				return nil, refused("remote code installs from S2b, with the remote runtime (ADR-060 decision 29)")
+			case remote && !strings.HasPrefix(r.Spec, "oci://"):
+				return nil, refused("%s is remote code, which installs from a registry alone, where its image is: plugin push the layout %s and install the spec that the push answers (ADR-047 decision 42)", a.ID, r.Spec)
+			case remote && r.Profile == "cli":
+				return nil, refused("into the profile cli no remote code installs: aiopsctl dials no instance, and a remote row contributes no command (ADR-061 decision 40)")
+			case remote && len(a.Capabilities.Network) > 0:
+				return nil, refused("%s lists the network entries %q, which install refuses until the allow-list side of the network policy is built (ADR-063 decision 56)", a.ID, a.Capabilities.Network)
 			case r.Profile == "cli" && !code:
 				return nil, refused("into the profile cli only in-process code installs, since a pack's rows contribute no command (ADR-061 decision 40)")
 			case code && layer(a.m, layerContent) != nil:
@@ -186,12 +200,46 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 					}
 				}
 			}
-			if len(a.Runtimes) == 0 {
+			// Install into a second profile of an id that the site holds at the same digest
+			// reuses its unit files, its instance and its line, and writes no pin again, so
+			// a revoked certificate is never pinned again (ADR-047 decision 35); it still
+			// checks and closes the directories above the instance (decision 43).
+			reused := len(held) > 0 && keptAt == d.Digest.String() // its files of another profile at the same digest
+			if remote && reused {
+				uid, _ := l.system().ids()
+				notes, err := closed(h, a.ID, uid)
+				if err != nil {
+					return nil, err
+				}
+				ch.Notes = append(ch.Notes, notes...)
+			} else if remote {
+				repo, err := remoteRepo(r.Caller, r.Spec)
+				if err != nil {
+					return nil, err
+				}
+				rc, notes, err := l.remoteChanges(h, a, repo.Reference.Registry+"/"+repo.Reference.Repository)
+				if err != nil {
+					return nil, err
+				}
+				ch.Notes, changes = append(ch.Notes, notes...), append(changes, rc...)
+			}
+			if !slices.Contains(a.Runtimes, "inproc") { // a pack, and remote code, by digest
 				var lock []byte
 				lock, err = withLock(h, r.Profile, entry.ID, &entry)
 				changes = append(changes, Change{Path: "profiles/" + r.Profile + "/plugins.lock", Data: lock})
 			}
 			return append(changes, Change{Path: "profiles/" + r.Profile + "/profile.yaml", Data: list}), err
+		},
+		// The label goes on the directory of the instance and its files once they are in
+		// place, a reused instance among them, and a refusal restores the snapshot
+		// (ADR-047 decision 56).
+		Applied: func(d *Done) error {
+			if !remote {
+				return nil
+			}
+			notes, err := l.system().label(h.path("remote/instances/" + a.ID))
+			d.Notes = append(d.Notes, notes...)
+			return err
 		},
 		Submit: submitted(h, r.Profile, reload.CommandInstall, "", [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, nil),
 		After: func(d *Done) {
@@ -329,6 +377,72 @@ func moduleOf(ctx context.Context, src source, a trusted) (*launch.Module, error
 		return nil, refused("the module layer of %s: %v", a.ID, err)
 	}
 	return &mod, nil
+}
+
+// imageOf holds the layer image.json of the artifact a to ADR-047 decision 23 and returns
+// the digest of the image manifest that it names, "" for code that does not list remote:
+// the layer is present exactly when the manifest lists remote, it is one JSON object of
+// exactly mediaType, the image manifest's, digest and size, read under the bound of
+// plugin.yaml, and its annotation aiops.plugin.image.digest is that digest.
+func imageOf(ctx context.Context, src source, a trusted) (string, error) {
+	l, remote, id := layer(a.m, layerImage), slices.Contains(a.Runtimes, "remote"), a.ID+"@"+a.Version
+	switch {
+	case l == nil && !remote:
+		return "", nil
+	case l == nil:
+		return "", refused("%s lists the runtime remote and carries no layer image.json (ADR-047 decision 23)", id)
+	case !remote:
+		return "", refused("%s carries the layer image.json and does not list the runtime remote (ADR-047 decision 23)", id)
+	}
+	var ref struct {
+		MediaType, Digest *string
+		Size              *int64
+	}
+	b, err := fetch(ctx, src, *l)
+	if err == nil {
+		err = members(b, map[string]any{"mediaType": &ref.MediaType, "digest": &ref.Digest, "size": &ref.Size})
+	}
+	switch {
+	case err != nil || ref.MediaType == nil || ref.Digest == nil || ref.Size == nil || *ref.MediaType != ocispec.MediaTypeImageManifest ||
+		!regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(*ref.Digest) || *ref.Size <= 0:
+		return "", refused("the layer image.json of %s is not one object of exactly mediaType %s, digest and size (ADR-047 decision 23): %s %v", id, ocispec.MediaTypeImageManifest, b, err)
+	case l.Annotations[imageDigestKey] != *ref.Digest:
+		return "", refused("the annotation %s of the layer image.json of %s is %q, and the layer names %s (ADR-047 decision 23)", imageDigestKey, id, l.Annotations[imageDigestKey], *ref.Digest)
+	}
+	return *ref.Digest, nil
+}
+
+// members decodes b, one JSON object, into to by the names of its members, which match by
+// their case, each once, and none other; encoding/json alone matches a name in any case
+// and keeps the last of two members of one name.
+func members(b []byte, to map[string]any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return fmt.Errorf("no object: %v", err)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		name, _ := t.(string)
+		if v, ok := to[name]; !ok || seen[name] {
+			return fmt.Errorf("the member %q is unknown or repeated", name)
+		} else if err := dec.Decode(v); err != nil {
+			return err
+		}
+		seen[name] = true
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return err
+	}
+	// Nothing but white space follows the object: at the top level a stray } or ] is no
+	// error to More, and a second value is no error to Token.
+	if t, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("more than one value: %v %v", t, err)
+	}
+	return nil
 }
 
 // fetchLayer returns the layer of mediaType of m, nil for none.
@@ -550,7 +664,8 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 	}
 	var ch def.Change
 	var res error
-	var copied, overridden string
+	var copied, overridden, remote string // remote: the plugin id of a remote row
+	var revoke, left bool
 	layer, on := "profiles/"+r.Profile+"/aiops.patch.yml", command == reload.CommandEnable
 	shows := func(rd launch.Rendered) {
 		if x := rowOf(rd, r.Row); x != nil && x.Enabled != on {
@@ -575,6 +690,28 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			}
 			if err != nil {
 				return nil, err
+			}
+			if x := rowOf(rd, r.Row); x != nil && remoteCode(h, x.Plugin) {
+				remote = x.Plugin
+			}
+			// The refusals 1 and 2 of a remote row come before the snapshot, and write and
+			// submit nothing (ADR-061 decision 52).
+			var attempt []byte
+			if remote != "" && on {
+				t, err := readTable(h)
+				if err != nil {
+					return nil, err
+				}
+				i := slices.IndexFunc(t.Endpoints, func(x line) bool { return x.Name == remote })
+				if i < 0 {
+					return nil, refused("the endpoint table of %s holds no endpoint of %s, the plugin of the row %s: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
+				}
+				if _, err := os.Stat(h.path("remote/pins/" + remote + "/cert.pem")); err != nil {
+					return nil, refused("%s holds no pin of %s, the plugin of the row %s: its credential was revoked: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
+				}
+				if attempt, err = withLine(h, remote, t.Endpoints[i].Address); err != nil {
+					return nil, err
+				}
 			}
 			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
 			var patch []byte
@@ -604,15 +741,106 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				rd, err = l.composes(ctx, Home{Dir: dir}, r.Profile)
 				shows(rd)
 			}
-			return changes, errors.Join(err, os.RemoveAll(dir))
+			if err = errors.Join(err, os.RemoveAll(dir)); err != nil {
+				return nil, err
+			}
+			switch {
+			case attempt != nil: // the attempt value of the line, replaced with the other changes (ADR-061 decision 66)
+				changes = append(changes, Change{Path: tableFile, Data: attempt})
+			case remote != "" && !on:
+				// The credential is revoked only where no enabled row of any profile of the
+				// site names the plugin once the change is made, and its pin goes with the
+				// changes, before the submission (ADR-061 decision 49; ADR-041 decision 26).
+				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, remote, rd); !left {
+					revoke, changes = true, append(changes, revoked(h, remote)...)
+				}
+			}
+			return changes, nil
 		},
 		Submit: submitted(h, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden),
 		After: func(d *Done) {
 			d.Notes = append(d.Notes, slices.DeleteFunc([]string{copied}, func(n string) bool { return n == "" })...)
 		},
 	})
+	if remote != "" && err == nil && on && ch.Outcome == def.NotRunning {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("the instance of %s is not checked until a process runs %s: start it with \"aiopsctl plugin start %s\"", remote, r.Profile, remote))
+	}
+	if remote != "" && err == nil && !on {
+		res = l.unitAfter(ctx, h, remote, revoke, left, &ch, res, fmt.Sprintf("the row %s is disabled and the credential of %s is revoked", r.Row, remote))
+	}
 	return changed(done, ch, err, res)
 }
+
+// remoteCode reports whether the kept plugin.yaml of the plugin id lists the runtime
+// remote, which makes its rows remote rows (ADR-061 decision 52).
+func remoteCode(h Home, id string) bool {
+	var pm pluginYAML
+	return okID(id) && readYAML(h.path("bundles/"+id+"/plugin.yaml"), &pm) == nil && slices.Contains(pm.Runtimes, "remote")
+}
+
+// revoked is the change that revokes the credential of the remote plugin id: its pin
+// removed, where the home holds one.
+func revoked(h Home, id string) []Change {
+	if _, err := os.Stat(h.path("remote/pins/" + id)); err != nil {
+		return nil
+	}
+	return []Change{{Path: "remote/pins/" + id, Remove: true}}
+}
+
+// enabledElsewhere reports whether an enabled row names the plugin id in rd, the render
+// of the profile p as the change leaves it, or in a render of another profile of the
+// home (ADR-061 decision 49). A profile that does not render is read as naming none,
+// since boot admits no process on it, and a note says so.
+func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd launch.Rendered) (bool, []string) {
+	names := func(rd launch.Rendered) bool {
+		return slices.ContainsFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.Plugin == id && x.Enabled })
+	}
+	if names(rd) {
+		return true, nil
+	}
+	var notes []string
+	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	for _, f := range files {
+		q := filepath.Base(filepath.Dir(f))
+		if q == p || q == "cli" {
+			continue
+		}
+		other, err := l.composes(ctx, h, q)
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("%s does not render, so no row of it is read as naming %s: %v", q, id, err))
+			continue
+		}
+		if names(other) {
+			return true, notes
+		}
+	}
+	return false, notes
+}
+
+// unitAfter is what Disable and Remove do to the unit of the remote plugin id once the
+// write is done (ADR-061 decision 49): where the change revoked the credential and the
+// files are kept, the unit is stopped with no lock, and a stop that fails gives
+// ErrNotStopped with the words of kept, joined after res, the error of a submission
+// that kept the change with no confirmed result, where there is one; where an enabled
+// row of another profile names the plugin the unit is left. It returns the error of the
+// method.
+func (l Library) unitAfter(ctx context.Context, h Home, id string, revoke, left bool, ch *def.Change, res error, kept string) error {
+	switch {
+	case left:
+		ch.Unit = def.UnitDone{ID: id, Outcome: def.UnitLeft}
+	case revoke && !l.stopUnit(ctx, h, id, ch) && ch.Unit.Outcome == def.UnitNotStopped:
+		return errors.Join(res, notStopped(fmt.Sprintf("%s; its unit was not stopped: %s: run \"%s\"", kept, ch.Unit.Reason, ch.Unit.Command)))
+	}
+	return res
+}
+
+// notStopped is the error of a Disable or a Remove whose stop failed, in the words of
+// ADR-061 decision 49: the head of the library, the change that is kept, and the stop to
+// run, with no second head; it matches ErrNotStopped.
+type notStopped string
+
+func (e notStopped) Error() string   { return "operations: " + string(e) }
+func (notStopped) Is(err error) bool { return err == def.ErrNotStopped }
 
 // rowOf returns the row id of rd, nil for none.
 func rowOf(rd launch.Rendered, id string) *launch.Row {
@@ -786,8 +1014,9 @@ func field(n *yaml.Node, key string) *yaml.Node {
 // keeps the change only when the changed profile renders
 // as boot would admit it, and submits. After a final result that shows the change, or
 // with no process on the profile, once the snapshot is dropped and when no profile
-// names the id, it deletes bundles/<id>/ and content/<id>/, so a restore always finds
-// them, and names one that stays (ADR-062 decision 11).
+// names the id, it deletes bundles/<id>/ and content/<id>/, and of remote code what
+// install wrote of its unit, credential and endpoint (removeRemote), so a restore always
+// finds them, and names one that stays (ADR-062 decision 11; ADR-047 decision 35).
 func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, error) {
 	h, err := l.home(r.Home)
 	if err == nil {
@@ -798,6 +1027,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	}
 	var ch def.Change
 	var res error
+	var remote, revoke, left, gone bool
 	list, layer := "profiles/"+r.Profile+"/profile.yaml", "profiles/"+r.Profile+"/aiops.patch.yml"
 	submit := submitted(h, r.Profile, reload.CommandRemove, r.ID, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, nil)
 	done, err := h.Write(ctx, Write{Command: "plugin remove " + r.ID,
@@ -842,6 +1072,11 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 			if patch != nil {
 				changes = append(changes, Change{Path: layer, Data: patch})
 			}
+			if remote = remoteCode(h, r.ID); remote {
+				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, r.ID, launch.Rendered{}); !left {
+					revoke, changes = true, append(changes, revoked(h, r.ID)...)
+				}
+			}
 			return changes, nil
 		},
 		Submit: func(ctx context.Context) error {
@@ -869,7 +1104,26 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 					d.Notes = append(d.Notes, fmt.Sprintf("%s stays, and no profile names %s; a later install removes it: %v", dir, r.ID, err))
 				}
 			}
+			gone = true
 		},
 	})
+	if !remote || err != nil {
+		return changed(done, ch, err, res)
+	}
+	// The unit is stopped with no lock, before its files go, so no container outlives the
+	// files that describe it; they go under the lock again, once no profile names the id
+	// (ADR-061 decision 49; ADR-047 decisions 35 and 37). A unit that was not stopped,
+	// or that a process with no Unit could not stop, keeps them, since the command run on
+	// the host needs them to stop it, and a note names them.
+	res = l.unitAfter(ctx, h, r.ID, revoke, left, &ch, res, fmt.Sprintf("%s is removed from %s and its credential is revoked", r.ID, r.Profile))
+	if gone && (ch.Unit.Outcome == def.UnitStopped || ch.Unit.Outcome == def.UnitNotRunning) {
+		more, werr := h.Write(ctx, Write{Command: "plugin remove " + r.ID, Plan: func() ([]Change, error) { return removedRemote(h, r.ID) }})
+		done.Written, ch.Notes = append(done.Written, more.Written...), append(ch.Notes, more.Notes...)
+		if werr != nil {
+			ch.Notes = append(ch.Notes, fmt.Sprintf("the unit files, the instance and the endpoint of %s stay, and no profile names it: %v", r.ID, werr))
+		}
+	} else if gone {
+		ch.Notes = append(ch.Notes, fmt.Sprintf("the unit files, the instance and the endpoint of %s stay until its unit is stopped and %s is installed and removed again", r.ID, r.ID))
+	}
 	return changed(done, ch, err, res)
 }

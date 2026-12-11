@@ -197,6 +197,116 @@ func TestCheck9ReadsTheMarkOfAHookAtTheRequiredMajors(t *testing.T) {
 	}
 }
 
+// Check 1 reads entrypoint at every entry point that reads a remote manifest: one that
+// carries it is admitted at plugin check, plugin gate --against, install, boot and
+// profile render. A manifest that lists inproc and remote together validates, and check
+// 1 denies it at every entry point with the words of ADR-048 decision 45
+// (08-profiles-roadmap-adrs.md:501).
+func TestCheck1ReadsTheFieldsOfRemoteCode(t *testing.T) {
+	entries := []Entry{EntryCheck, EntryOffline, EntryInstall, EntryRender, EntryBoot}
+	t.Run("admitted at every entry point", func(t *testing.T) {
+		m := withEntrypoint(remoteText("acme/echo"), "./echo-remote")
+		for _, entry := range entries {
+			fx := newRemoteFix(m)
+			if got := slotFails(fx.gateAt(t, entry), CheckManifest, "echo:e1"); len(got) != 0 {
+				t.Errorf("at %s: check 1 gives %q", entry, got)
+			}
+		}
+	})
+	t.Run("inproc with remote", func(t *testing.T) {
+		dual := withEntrypoint(manifestText("o/plain", "runtimes: [inproc, remote]", `requires: {pluginApi: "0.1", remoteProtocol: [0], definitions: {}}`), "./plain")
+		for _, mode := range modes {
+			if _, err := ReadManifest("plugin.yaml", []byte(dual), mode); err != nil {
+				t.Errorf("mode %d: %v", mode, err)
+			}
+		}
+		for _, entry := range append(entries, EntryBuild) {
+			fx := newGateFix()
+			fx.in.Entry = entry
+			fx.dist.plugins["o/plain"] = [2]string{dual, statementOf("o/plain@0.1.0", strings.TrimPrefix(digestOf([]byte(dual)), "sha256:"), "{}",
+				`, "runtimes": ["inproc", "remote"]`)}
+			if r := fx.run(t).Result(CheckManifest, "plain"); r.Status != StatusFail ||
+				!strings.Contains(r.Reason, "runtimes lists inproc and remote together, a pair that no step serves yet (ADR-048 decision 45)") {
+				t.Errorf("at %s: check 1 on plain gives %+v", entry, r)
+			}
+		}
+	})
+}
+
+// The bundle of a remote artifact holds exactly one row, of its own plugin (ADR-047
+// decision 27; ADR-063 decision 67). Check 8 denies a bundle with no row, one with a
+// second row and one whose row is of another plugin, a first-party instantiable plugin
+// among them, and names the rows: through the Gate of the toolbox at plugin check, which
+// step 7 runs, at plugin gate --against and at install, and at boot and in profile render.
+func TestCheck8HoldsARemoteBundleToOneRowOfItsOwn(t *testing.T) {
+	b := newBox(t)
+	b.extra["clean/profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
+	b.extra["clean/bundles/b/bundle.yaml"] = &fstest.MapFile{Data: []byte(boxBundle)}
+	tb := b.start(t, nil)
+	inst := manifestText("aiops/inst", "instantiable: true", "registers: [{key: toy.store, major: 0}]", remoteToy)
+	inst = strings.Replace(inst, "{remoteProtocol: [0],", `{pluginApi: "0.1",`, 1)
+	own := "- insert:\n    - {id: e1, plugin: acme/echo, roles: [api], enabled: false}\n"
+	for _, c := range []struct {
+		name, bundle string
+		names        []string // what each denial names; nil for none
+	}{
+		{"one row of its own", own, nil},
+		{"no row", "[]\n", []string{"acme/echo", "no row"}},
+		{"a second row", own + "    - {id: e2, plugin: acme/echo, roles: [api], enabled: false}\n", []string{"e1", "e2"}},
+		{"a row of another plugin", "- insert:\n    - {id: e1, plugin: aiops/inst, roles: [api], enabled: false}\n", []string{"e1", "aiops/inst"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			check := func(where string, reasons []string) {
+				var ours []string
+				for _, r := range reasons {
+					if strings.Contains(r, "ADR-047 decision 27") {
+						ours = append(ours, r)
+					}
+				}
+				if (len(ours) > 0) != (c.names != nil) {
+					t.Errorf("%s at %s: check 8 denies %q", c.name, where, reasons)
+				}
+				for _, r := range ours {
+					for _, n := range c.names {
+						if !strings.Contains(r, n) {
+							t.Errorf("%s at %s: the denial %q does not name %s", c.name, where, r, n)
+						}
+					}
+				}
+			}
+			man, _, att, digest := artifact("acme/echo", "runtimes: [remote]", "requires: {remoteProtocol: [0], definitions: {}}")
+			for _, q := range []launch.GateRequest{
+				{Entry: string(EntryCheck), Manifest: man, Bundle: []byte(c.bundle), Attestation: att, Digest: digest, Signer: "throwaway"},
+				{Entry: string(EntryOffline), Manifest: man, Bundle: []byte(c.bundle), Attestation: att, Digest: digest, Against: b.opt.Signed},
+				{Entry: string(EntryInstall), Manifest: man, Bundle: []byte(c.bundle), Attestation: att, Digest: digest, Signer: Unsigned, Home: "/x/clean", Profile: "p"},
+			} {
+				v, err := tb.Gate(t.Context(), q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var reasons []string
+				for _, cl := range v.Clauses {
+					if cl.Check == CheckLayerRules && cl.Outcome == launch.OutcomeDeny {
+						reasons = append(reasons, cl.Reason)
+					}
+				}
+				check(q.Entry, reasons)
+			}
+			for _, entry := range []Entry{EntryBoot, EntryRender} {
+				fx := newRemoteFix(remoteText("acme/echo"))
+				fx.dist.add(inst, `{"toy": {"version": "0.1", "suite": 1}}`)
+				fx.digest, fx.patch = installRemote(fx.home, remoteText("acme/echo"), c.bundle), ""
+				g := fx.gateAt(t, entry)
+				var reasons []string
+				for _, f := range g.Slots[CheckLayerRules-1].Fails {
+					reasons = append(reasons, f.Reason)
+				}
+				check(string(entry), reasons)
+			}
+		})
+	}
+}
+
 // At plugin check, plugin gate --against and install, through the toolbox, the verdict
 // on a remote artifact denies with check 3 a requires.remoteProtocol that shares no major
 // with the signed manifest, and with check 9 a declaration outside the contribution set,

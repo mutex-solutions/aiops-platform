@@ -276,3 +276,115 @@ func TestModuleErrors(t *testing.T) {
 		t.Errorf("a missing directory: %v", got)
 	}
 }
+
+// remoteMainSrc is the main of a remote Go plugin at cmd/echo-x/ of the module
+// example.com/acme/echo-x, as the remote Go form writes it, with the extra lines body.
+func remoteMainSrc(body string) string {
+	return `package main
+
+import (
+	"context"
+	"os"
+	"os/signal"
+	"syscall"
+
+	echox "example.com/acme/echo-x"
+	remoteechoers "` + sdk + `/sdk/remote/def/echoers/v0"
+	"` + sdk + `/sdk/remotehost"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := remotehost.Serve(ctx, echox.Plugin, "0.1.0", echox.Manifest, remoteechoers.Adapter)
+	stop()
+	if err != nil {
+		os.Exit(1)
+	}
+` + body + `}
+`
+}
+
+// Step 3 on a remote Go plugin (ADR-061 decision 51, its note of 2026-12-07; G3-D35;
+// 07-c4-plugin-sdk.md:34, its note of that date): for a manifest whose runtimes hold
+// remote, the main package at cmd/<name>/, where ./<name> is the first word of
+// entrypoint, passes the layout rule, imports sdk/remotehost and
+// sdk/remote/def/<name>/v<N>, its tests included, and calls signal.NotifyContext and
+// os.Exit; the embed of plugin.yaml under //kernelcheck:allow-var in plugin.go passes.
+// A cmd/ directory of an in-process manifest, a main at another path, those imports
+// outside the main, and signal.Notify, os.Exit or a bare go elsewhere stay refused.
+func TestModuleOfARemoteGoPlugin(t *testing.T) {
+	remote := "id: acme/echo-x\nruntimes: [remote]\nentrypoint: ./echo-x --verbose\n"
+	plugin := "package echox\n\nimport _ \"embed\"\n\n//go:embed plugin.yaml\n//kernelcheck:allow-var the bytes of plugin.yaml, embedded at build time\nvar Manifest []byte\n"
+	repo, err := filepath.Abs(filepath.Join("..", "..", "examples", "echoer-remote"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  []string // the findings, by prefix, in any order
+	}{
+		{"the main of a remote manifest", map[string]string{"plugin.yaml": remote, "plugin.go": plugin, "cmd/echo-x/main.go": remoteMainSrc(""),
+			"cmd/echo-x/main_test.go": "package main\n\nimport _ \"" + sdk + "/sdk/remotehost\"\n"}, nil},
+		{"examples/echoer-remote of the repository", nil, nil},
+		{"cmd/ of an in-process manifest", map[string]string{"plugin.yaml": "id: acme/echo-x\nruntimes: [inproc]\n", "plugin.go": "package echox\n",
+			"cmd/echo-x/main.go": remoteMainSrc("")}, []string{
+			"cmd/echo-x/main.go:1: everything of a plugin but plugin.go is under internal/", "cmd/echo-x/main.go:10: imports " + sdk + "/sdk/remote/def/echoers/v0",
+			"cmd/echo-x/main.go:11: imports " + sdk + "/sdk/remotehost", "cmd/echo-x/main.go:15: signal.NotifyContext is forbidden", "cmd/echo-x/main.go:19: os.Exit is forbidden"}},
+		{"a main at another path", map[string]string{"plugin.yaml": remote, "plugin.go": plugin, "cmd/other/main.go": remoteMainSrc("")}, []string{
+			"cmd/other/main.go:1: everything of a plugin but plugin.go is under internal/", "cmd/other/main.go:10: imports " + sdk + "/sdk/remote/def/echoers/v0",
+			"cmd/other/main.go:11: imports " + sdk + "/sdk/remotehost", "cmd/other/main.go:15: signal.NotifyContext is forbidden", "cmd/other/main.go:19: os.Exit is forbidden"}},
+		{"those imports and calls outside the main", map[string]string{"plugin.yaml": remote,
+			"plugin.go":          "package echox\n\nimport _ \"" + sdk + "/sdk/remotehost\"\n",
+			"internal/x/x.go":    "package x\n\nimport (\n\t\"os\"\n\t\"os/signal\"\n\n\t_ \"" + sdk + "/sdk/remote/def/echoers/v0\"\n)\n\nfunc F() { signal.NotifyContext(nil); os.Exit(1) }\n",
+			"cmd/echo-x/main.go": remoteMainSrc("\tsignal.Notify(nil)\n\tgo stop()\n")}, []string{
+			"plugin.go:3: imports " + sdk + "/sdk/remotehost", "internal/x/x.go:7: imports " + sdk + "/sdk/remote/def/echoers/v0",
+			"internal/x/x.go:10: signal.NotifyContext is forbidden", "internal/x/x.go:10: os.Exit is forbidden",
+			"cmd/echo-x/main.go:21: signal.Notify is forbidden", "cmd/echo-x/main.go:22: bare go statement"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := repo
+			if c.files != nil {
+				dir = t.TempDir()
+				put(t, dir, c.files)
+				put(t, dir, map[string]string{"go.mod": "module example.com/acme/echo-x\n\ngo 1.26.0\n"})
+			}
+			got, err := Module(dir, Std{})
+			var report []string
+			for _, f := range got {
+				report = append(report, f.String())
+			}
+			if err != nil || len(report) != len(c.want) {
+				t.Fatalf("%s: Module = %v, %d findings; want %d:\n%s", c.name, err, len(report), len(c.want), strings.Join(report, "\n"))
+			}
+			for _, w := range c.want {
+				if !slices.ContainsFunc(report, func(f string) bool { return strings.HasPrefix(f, w) }) {
+					t.Errorf("%s: no finding %q in:\n%s", c.name, w, strings.Join(report, "\n"))
+				}
+			}
+		})
+	}
+}
+
+// A remote Go plugin whose entrypoint's first word is /<name>, a form that the grammar
+// of the entrypoint admits: step 3 answers one finding that names the form of the
+// entrypoint, which is ./<name> and names cmd/<name>, and not the findings that the
+// main under cmd/ triggers as plugin code (ADR-048 decision 28; ADR-061 decision 51,
+// its note of 2026-12-11).
+func TestModuleNamesTheFormOfARemoteEntrypoint(t *testing.T) {
+	plugin := "package echox\n\nimport _ \"embed\"\n\n//go:embed plugin.yaml\n//kernelcheck:allow-var the bytes of plugin.yaml, embedded at build time\nvar Manifest []byte\n"
+	dir := t.TempDir()
+	put(t, dir, map[string]string{"go.mod": "module example.com/acme/echo-x\n\ngo 1.26.0\n",
+		"plugin.yaml":        "id: acme/echo-x\nruntimes: [remote]\nentrypoint: /echo-x --verbose\n",
+		"plugin.go":          plugin,
+		"cmd/echo-x/main.go": remoteMainSrc("")})
+	want := "plugin.yaml:0: entrypoint /echo-x: the first word of a remote Go plugin is ./<name>, which names cmd/<name>"
+	got, err := Module(dir, Std{})
+	var report []string
+	for _, f := range got {
+		report = append(report, f.String())
+	}
+	if err != nil || len(report) != 1 || report[0] != want {
+		t.Errorf("Module = %q, %v; want the one finding %q", report, err, want)
+	}
+}

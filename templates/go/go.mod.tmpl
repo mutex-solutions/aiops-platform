@@ -5,5 +5,9 @@ go 1.26.0
 require (
 	github.com/mutex-solutions/aiops-platform/sdk {{.SDK}}
 	github.com/mutex-solutions/aiops-platform/sdk/kernel {{.SDK}}
+{{- if .Remote}}
+	github.com/mutex-solutions/aiops-platform/sdk/remote {{.SDK}}
+	github.com/mutex-solutions/aiops-platform/sdk/remotehost {{.SDK}}
+{{- end}}
 	github.com/mutex-solutions/aiops-platform/sdk/testkit {{.SDK}}
 )

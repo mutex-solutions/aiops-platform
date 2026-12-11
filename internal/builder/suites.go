@@ -35,9 +35,9 @@ const echoScenario = "scenario-echo"
 
 // SuiteBinaries are the test binaries that a release's aiopsctl embeds under suites/,
 // each <name>.test: the suite of each registry, then the echo scenario (ADR-060 decision
-// 46).
+// 46), then the binary that drives a remote process (ADR-044 decision 31).
 func SuiteBinaries() []string {
-	return append(sortedKeys(registries), echoScenario)
+	return append(sortedKeys(registries), echoScenario, RemoteBinary)
 }
 
 // SuitePlugin is a first-party instantiable plugin that the suite binaries run a pack's

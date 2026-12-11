@@ -1,0 +1,20 @@
+# A remote fixture of the cases of Suite in the runtime remote: its process prints a line
+# and never listens.
+manifestVersion: "1.0"
+id: acme/silent
+version: 0.1.0
+title: Silent
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [remote]
+entrypoint: ./silent
+uses: []
+provides: []
+registers:
+  - {key: echoers, major: 0}
+hooks: []
+configSchema: {}
+durable: []
+requires: {remoteProtocol: [0], definitions: {echoers: ["0.2"]}}
