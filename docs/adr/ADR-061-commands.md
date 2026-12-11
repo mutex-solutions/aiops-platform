@@ -1048,6 +1048,21 @@
     `plugin start` and the S2b forms of `plugin new` and `plugin smoke` (decisions 45, 50
     and 55). The help goldens change with the code that builds each.
 
+    Note of 2026-12-11, group 4, decided under the owner's delegation of
+    2026-12-05 (G4-D15). The command that a test wraps to receive a manifest's
+    fields as `boot`'s strict reader read them is `plugin check --json`, whose
+    report gains the manifest as read at step 1 in `CheckReport.Manifest` of
+    `operations` 0.6, the minor after group 3's 0.5, filled by the library from
+    `ManifestSummary.Manifest` of launch 0.5 (the note of this date at decision
+    47), and the compile of `configSchema` is step 3's outcome. The minor also
+    changes the suite case "a language with no template" to `rust` and carries
+    the Python refusals and the runtime default of `New`, at suite revision 9.
+    The manifest's JSON form names the keys as `plugin.yaml` names them, leaves
+    an absent optional field out, sorts the sets and holds `configSchema` as
+    parsed. Not chosen: hand-written expected `plugin.yaml` files compared at
+    step 2, which give a test no fields as read; and a new command, or a Go test
+    of `boot` outside `aiopsctl`.
+
 ### Tests
 
 31. Beside the suites of decisions 5 and 18, and under the standing rules of ADR-060
@@ -2450,6 +2465,17 @@ such runs can be made; none was made for this text.
       refuses the mapping that keeps the user (decision 80). Not chosen: a fifth action,
       against this decision.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D42).
+    `launch` goes to 0.5 after group 3's 0.4: `ManifestSummary` gains
+    `Manifest`, a `json.RawMessage` written by boot's toolbox from its strict
+    reading of `plugin.yaml`, so that the operations library reaches `boot`'s
+    reader only through this part's `ReadManifest` and never imports `boot`; the
+    launch fake answers it from its config, the suite revision rises, and every
+    manifest that names `launch` is written again by plugingen. Not chosen: the
+    library decoding `plugin.yaml` itself, which makes a second reader; and
+    `internal/authoring` writing the JSON beside the report, which puts library
+    output into a `Tools` part that has no such contract.
+
 #### The systemd target, and the stop of a unit
 
 48. **On a site that runs the systemd unit, `aiopsctl` does what question Q14 decides.**
@@ -2617,6 +2643,15 @@ such runs can be made; none was made for this text.
       compiled into `aiopsctl` (`07:1556`), and writing the Python template runs no
       Python.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D49).
+    `--runtime` defaults to empty in `command-plugin` and the library sets
+    `inproc` for `go` and `remote` for `python`, so one rule serves every caller
+    and the fake, and exit step P1, "plugin new stampers <id> --lang python", is
+    not refused; an O13 case covers each language without the flag, and the help
+    golden of `plugin new` names the empty default. Not chosen: a per-language
+    default inside `command-plugin`; and keeping a flag default of `inproc`,
+    under which step P1 is refused.
+
 51. **What each remote template writes, and what builds it.** Both write a plugin of
     one registry that declares `scope: [process]` (ADR-063 decision 54, reading 1) and a
     bundle of exactly one row, disabled (`08:393`; ADR-063 decision 67).
@@ -2766,6 +2801,22 @@ such runs can be made; none was made for this text.
       Not chosen: the five findings as written, which name no form; and the first word
       of another form read as the main, which admits a program that step 4 and the image
       never run.
+
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D24,
+    G4-D37). The image of a Python plugin installs from `wheels/` in the plugin
+    directory: the hashed run-time pins from `constraints.txt`, then
+    `aiops-sdk==<v>` with `--no-deps`, then `pip check`, all with `--no-index`;
+    the author fills `wheels/`, and `make` fills the example's from the
+    wheelhouses. `internal/container`'s `Image` compiles nothing when the first
+    word of `entrypoint` is not `./<name>`, and its context is the plugin
+    directory without `artifact/` and without any directory that holds
+    `oci-layout`. Not chosen: a package index URL in the `Containerfile`, though
+    no index exists before L14; and a build argument or a second context, which
+    `plugin pack` does not pass. The template's steps 4 and 5 assert their state
+    on a release binary inside `TestTestRelease`, in an `expectfail.Run` block,
+    as G3-D33 did for the remote Go form, while `TestTemplateJob` asserts steps
+    1 to 3, so `make builder` keeps its PASS count of 7 and the test release is
+    not built twice (G4-D37).
 
 #### The refusals of `plugin enable`
 
@@ -3345,6 +3396,17 @@ such runs can be made; none was made for this text.
       artifact: ADR-020 decisions 42 and 45, and decision 54, its note of this date;
     - when `sidecars-static` reads the endpoint table: ADR-047 decisions 54 and 62.
     Not chosen: the rows left as written, against decision 69.
+
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D13,
+    G4-D46). The open row "The command line of `aiops-sdk manifest`" of decision
+    59 is closed by ADR-041's addition of this date: `aiops-sdk manifest [--out
+    FILE] [DIR]`, which writes `DIR/plugin.yaml` or FILE and leaves DIR as it
+    was, exits 0, 1 with one line per refusal, and 2 on a usage error, and which
+    puts DIR first on `sys.path` before importing the module that `plugin.toml`
+    names. It answers the two calls that decision 51 has `plugin check` make and
+    no other. Not chosen: a form that prints the document on standard output;
+    and `python -m aiops_sdk manifest`, which makes `aiopsctl` start an
+    interpreter.
 
 ### Consequences of the S2b part
 

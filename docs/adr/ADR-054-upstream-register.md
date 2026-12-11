@@ -332,6 +332,23 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
    ask, as decision 26 says of its item. A later place of either item is added by a note
    here.
 
+    Note of 2026-12-11, group 4, decided under the owner's delegation of
+    2026-12-05 (G4-D23, G4-D40, G4-D54). Group 4 adds no item to this list and
+    edits no line of the table. The item of `python` and `cpython` that decision
+    45 added on 2026-11-27 is the one its entries use: `python/` and
+    `sdk/def/operations/`, the fake and the suite of that definition included,
+    and never an id. The example of standing rule 2 is
+    `examples/stamper-remote`, id `example/stamper-remote`, in no module table
+    and out of `examples.Plugins()` and `Manifests`, as group 3's
+    `examples/echoer-remote` is; the base image entry never carries the bare
+    word `python`; and the package `packaging` carries the plain English word as
+    one of its `names`, under decision 35, listed for the owner at the release
+    because U1 then refuses it in `sdk/`, `boot/`, `loader/`, ids and the doc
+    places of `00`. Not chosen: `examples/stamper-python`, which puts the word
+    `python` in an id; an `aiops/` owner for the example, which reading 5 of
+    ADR-020 refuses for remote code at install and verify; and a bare name
+    withheld from `packaging`, as decision 51 did for `compose`.
+
 ### The base provider allow-list
 
 10. **The allow-list is the eight rows that `00:267` and `03:93` describe**, each the
@@ -1290,6 +1307,22 @@ compiler release, Compose and the container runtime, each read before its entry 
     binary links". Question Q19 asks whether the Python standard library is such an
     entry or a part of the interpreter that the user installs.
 
+    Note of 2026-12-11, group 4 (G4-D2, G4-D25). The interpreter entry's reading
+    is made:
+    `cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz` of
+    `python-build-standalone` release `20261201`, 68,214,832 bytes at SHA-256
+    `ed82eead…`, equal to the release's `SHA256SUMS`, read whole and never run
+    (licence record section 12). Its `licence` is the expression over CPython's
+    `LICENSE.txt` and the texts of the eleven libraries it links and of Tcl/Tk,
+    and its `contains` names those libraries and pip with the vendors of pip.
+    Its modes are `tool` and `user-installs`, and it carries no role (decision
+    48). The reading of the base image of decision 32 is made in the same
+    section, layer by layer over the 87 packages of `python:3.12.16-slim-trixie`
+    at the digest of G4-D25. Not chosen: the `actions/python-versions` archive,
+    which needs glibc 2.39 and the 24.04 libraries and whose digest no checksum
+    list confirms; and the full `python:3.12.16-trixie`, which has more layers
+    to read.
+
 32. **A plugin base image.** The Python template names a base image by digest, read
     before the template merges (ADR-063 decisions 19 and 35), and the Go template names
     none. Its entry has `form: process`; `role: remote-plugin`, the container of `00`
@@ -1470,6 +1503,19 @@ compiler release, Compose and the container runtime, each read before its entry 
     analyzer that `tools/kernelcheck` and `aiopsctl` share (decision 13), `plugin check`
     never runs them, and `aiopsctl` parses no Python (ADR-063 decision 54, reading 6).
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D3). The
+    sentence of this decision, "`make check` runs no interpreter and reads the
+    file", is read as the U2 clause alone: the clause reads
+    `tools/python-stdlib.txt`, a committed data file, and says nothing of a
+    target. `make plugin-check` therefore gains `python-env` and runs
+    `examples/stamper-remote`, as ADR-063 decision 31 and ADR-044's Q18
+    consequence have it, and the reading is for the owner's review at the
+    release. The data file itself comes from the group 4 reading:
+    `sys.stdlib_module_names` of CPython 3.12.16, taken from
+    `Python/stdlib_module_names.h` at tag `v3.12.16` (301 names, licence record
+    12.3), since a reading runs no downloaded program, and the Python job fails
+    when the file differs from what the pinned interpreter reports.
+
 39. **U2 over the imports of `.proto` files.** U2 reads the `import` statements of every
     `.proto` file of the repository outside a `testdata` directory.
     - A `.proto` file under `sdk/def/` imports nothing (ADR-063 decision 44; `08:1256`).
@@ -1525,6 +1571,24 @@ compiler release, Compose and the container runtime, each read before its entry 
     pinned apart and is a tool. Reading 1 of question Q12 asks the owner to confirm the
     line between the two.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D28 to
+    G4-D31). The clauses widen to the by-name records that the first Python
+    dependency needs, each recorded for its component alone: `GPL-3.0-or-later
+    WITH GCC-exception-3.1` for the runtime library inside each of the two
+    native extensions, whose `COPYING3` and `COPYING.RUNTIME` the wheel carries;
+    `APSL-2.0` for one header of c-ares that no Linux build compiles, kept
+    beside the unmodified `grpcio` sdist; `dtoa` for the notice of Lucent
+    Technologies on two files of RE2; `LicenseRef-public-domain` for the
+    statements of public domain; `LicenseRef-cares-ares-build-h` for the notice
+    on the header beside the c-ares tree; and `Python-2.0.1 AND 0BSD` for
+    `typing-extensions` and for `cpython-stdlib`. The check also fails on
+    `exceptiongroup` in any pin file, since the exit supports CPython 3.12
+    alone. Each is listed for the owner's review at the release. Not chosen:
+    blocking the dependency until the owner answers; an `aiops-sdk` without the
+    gRPC runtime, question Q15 (c) of ADR-063; and `LicenseRef-` identifiers for
+    every new record, which departs from the list that the builder's classifier
+    reads.
+
 42. **The register check gains these clauses** (U7; ADR-063 decisions 37 and 52). It
     reads the pin files and the register and nothing on the network (decision 1). It
     fails when:
@@ -1556,6 +1620,19 @@ compiler release, Compose and the container runtime, each read before its entry 
     mode `link` (`08:1342`: shipped artifacts "are scanned separately from build
     tooling"), so the entry of an interpreter, of a base image or of a tool package
     carries the id that its reading finds, a Python licence included, and passes.
+
+    Note of 2026-12-11, group 4 (G4-D5, G4-D6). No tool package enters: the
+    build backend of `aiops-sdk` is `python/_build/backend.py`, an in-tree PEP
+    517 backend on the standard library with `requires = []`, so `setuptools`,
+    `flit_core` and `hatchling` are read nowhere, pinned nowhere and recorded
+    nowhere, and every install runs with `--no-build-isolation --no-index`. The
+    dependency set is one file, `python/constraints.txt` in requirements form
+    with the SHA-256 of each file read, from which `python-env` fills a shared
+    wheelhouse with `--require-hashes --only-binary=:all:`, and every install
+    then uses `-r --require-hashes --no-index --only-binary=:all: --no-deps
+    --find-links` followed by `pip check`, which is the check of the installed
+    set. Not chosen: the four third-party backends; two pin files under
+    `python/`; and a pytest test of the installed set.
 
 43. **What stays with the reading and with review.** The check cannot tell that a text
     was read. Before the first Python dependency merges, the licence text of each
@@ -2015,6 +2092,20 @@ decisions below continue the numbering of this ADR.
     source, until the question Q7 that L8 names says whether a pointer to upstream is
     enough (`08:1505`). No written line is edited.
 
+    Note of 2026-12-11, group 4 (G4-D32). L8 binds as written for the file and
+    for the one artifact that requires it: `python-env` fetches
+    `grpcio-1.85.4.tar.gz` by its SHA-256 into the shared cache, `make
+    python-dist` copies it unmodified into `mpl-sources/` beside the `APSL-2.0`
+    and `dtoa` texts of the licence record, and the Python job checks its hash;
+    the template carries only the base image's texts and the `roots.pem` line of
+    `NOTICE`. The wheel of `aiops-sdk` carries `LICENSE`, `NOTICE` and
+    `THIRD_PARTY_LICENSES/` in `dist-info/licenses`, with the nine libraries of
+    the extension, utf8_range, the single-file notices of c-ares and of
+    BoringSSL's fiat, the `AUTHORS` file of Pygments, both licence files of
+    `packaging`, the GCC runtime and the notices of the points of licence record
+    10.5. Not chosen: the template carrying every text, which is a second copy
+    to drift; and a pointer to upstream while question Q7 of L8 is unanswered.
+
 51. **`compose` is not a name of the Compose entry** (Q16 (a)). The entry carries the
     other names that its reading finds and not the bare word, as the owner's word of
     2026-11-26 kept `distribution` and `registry` out of the names of the registry image
@@ -2043,6 +2134,19 @@ decisions below continue the numbering of this ADR.
     it. licence:24 and decision 8 stand as written. The entry carries the id that the
     owner records for it, under a clause of the same form as the clause of decision 42
     on `typing-extensions`.
+
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D31). The
+    standard library's link entry stands under the id `cpython-stdlib`, and its
+    expression is the one the `LICENSE` reading finds: `Python-2.0.1 AND 0BSD`,
+    the PSF-2.0 terms with the BeOpen, CNRI and CWI agreements and the
+    Zero-Clause BSD licence of the documentation's code, in CPython's one
+    licence file at SHA-256 `3b2f81fe…` (licence record 12.3). It is recorded by
+    name in L7 (`08:1344`) and in the row 'Allowed with a recorded condition' of
+    7.1, under the delegation, and listed for the owner's review at the release,
+    with the clause of decision 42 widened to it. The data file
+    `tools/python-stdlib.txt` holds the 301 module names of that version. Not
+    chosen: waiting for the owner before the Python job lands, which blocks
+    every Python commit of group 4.
 
 55. **The name recorded for `typing-extensions` covers the file as read** (Q20 (a)). The
     entry records `Python-2.0.1 AND 0BSD`, with the declared `PSF-2.0` in `evidence`.

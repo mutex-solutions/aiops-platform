@@ -978,6 +978,24 @@ gaps:
     failure matrix and the exit test stay group 5's. Not chosen: a Python form of
     `Generate` built in group 3 against a stand-in program, whose command line no text
     fixes (ADR-061 decision 59).
+
+    Note of 2026-12-11, group 4, opened under the owner's delegation of
+    2026-12-05. Group 4 is the Python SDK of decision 18: the plan of this group
+    lists eleven lanes, from R4, which records, to W4, which records the group
+    and runs its confirmation round, and decides 54 points that it numbers G4-D1
+    to G4-D54. The order differs from the build plan in four places, each
+    removing a dependency that would fail a gate or break test first: R4 lands
+    whole, its readings included, before K4, because P4's stdlib list and G4's
+    keyword list come from the readings of the source files at tag `v3.12.16`;
+    F4's fixture commits rebase onto S4 as well as M4, because `run_conformance`
+    needs `serve()`; the corpus's step 2 and 3 assertions and the schema compile
+    through `aiopsctl` land with F4, which builds those steps on a Python
+    plugin; and D4 carries the launch minor before the operations minor, because
+    `CheckReport.Manifest` needs `ManifestSummary.Manifest`. Not chosen: the
+    build plan's order as written, under which those commits would fail or rest
+    on unread data. The decisions are recorded at the text each amends, under
+    the same delegation, and listed in the working record.
+
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
     `plugins/` and `examples/`, the remote examples in Go and in Python included; the T3
@@ -1011,6 +1029,21 @@ gaps:
     runner would lack; the example in the last commit of the lane of the check, which
     the lane of the unit needs before; an id under `aiops/`, which nothing installs at
     S2b; and no example, against this decision and ADR-044 decision 37.
+
+    Note of 2026-12-11, group 4, decided under the delegation of 2026-12-05
+    (G4-D3, G4-D23). Standing rule 2 runs `examples/stamper-remote`, id
+    `example/stamper-remote`, package `example_stamper_remote`, `stampers` 0.2,
+    in no module table and out of `examples.Plugins()` and `Manifests`; a
+    non-reserved owner lets T3, verify and smoke all run on it, and the word
+    `python` enters no id (ADR-054 decision 45). `make plugin-check` holds the
+    interpreter: it gains `python-env` and runs the example through it, failing
+    and never skipping when `aiops-sdk` or the interpreter is absent, which is
+    the reading of "`make check` runs no interpreter" that ADR-044 decision 37
+    and ADR-054 decision 38 record, for the owner at the release. Not chosen:
+    `examples/stamper-python`, which puts the word in an id; an `aiops/` owner,
+    which ADR-020 reading 5 refuses for remote code; and a `plugin check` that
+    skips the Python example outside CI.
+
 32. **Branch, commits, report.** S2b work lands on the branch `s2b/integration` and
     reaches `main` by merge. Commits follow Conventional Commits. Nothing is published
     outside the private repository: the exit's registry, module proxy, package
@@ -1274,6 +1307,21 @@ gaps:
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D1). The
+    hand-written Python of `aiops-sdk` is capped at 2,500 provisional lines,
+    over every `.py` under `python/` except `tests/` and generated files,
+    `_build/` included, counted by `kernelcheck lines python 2500 provisional
+    lang=python`, in `make check` and the test job from P4, the package's first
+    commit, and in the Python job from X4. `tools/adaptergen` goes from 1,600 to
+    2,100 provisional. `internal/authoring`, `internal/remotesuite` and `boot`
+    are measured at G3M, and each rises to the sum rounded up to the next
+    hundred only if its count plus group 4's estimate (130, 40, 60) passes its
+    cap; every other package keeps group 3's cap. Not chosen: a new `pylines`
+    subcommand over `python/aiops_sdk` in `make check` alone, which leaves the
+    backend uncounted; the count in the Python job alone, which counts nothing
+    from P4 until X4; and holding `adaptergen` at 1,600 with a compressed
+    generator.
+
 ### CI jobs
 
 37. Added to `.github/workflows/ci.yml` and mirrored in the Makefile, as at S2a (ADR-060
@@ -1386,6 +1434,27 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     first bullet of that note are read so; the targets list the cases with `go test
     -list` over the packages, and name no file. Not chosen: a list of files kept in step
     with the cases by hand, which the next case in a new file would make wrong again.
+
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D2,
+    G4-D21, G4-D22). The jobs fetch one interpreter, CPython 3.12.16 on Linux
+    x86-64 with glibc, as the `install_only` archive of
+    `python-build-standalone` release `20261201`, by URL and SHA-256
+    (`ed82eead…`, confirmed against the release's `SHA256SUMS`) into a cache
+    outside the tree; it is self-contained, needs glibc 2.17 and no
+    `LD_LIBRARY_PATH`, and runs on CI and on a developer's machine alike
+    (`licence record section 12). The Python job reads the archive's key, so
+    `make check` and CI run the same interpreter. A failing Python test is
+    marked `@pytest.mark.xfail(strict=True, reason="expectfail: …")`, which
+    `kernelcheck expectfail` lists and counts in `make check` and refuses
+    without `strict=True`, and the Python job runs the marks strictly, so an
+    unexpected pass fails until the mark is removed. The cases of "every row
+    sent by one side and read by the other, through `serve()`", the count cases
+    and group 4's cases of ADR-034 are Go `TestPython*` cases of
+    `test/remotewire` and `test/recomposition`, race-built under `make python`,
+    which refuses a SKIP. Not chosen: the `actions/python-versions` archive, run
+    with `LD_LIBRARY_PATH`; `actions/setup-python` in this repository's jobs,
+    which checks no checksum; the runner's own `python3`; skip marks; and a
+    scripted kernel written in Python.
 
 ## Consequences
 
@@ -2328,6 +2397,19 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     proxy serves the definition in a server of the test distribution and in the check
     binary (ADR-041 decision 35, the addition of that date on group 2).
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D44). The
+    test definition of decision 51 is a `callback` definition that owns a test
+    hook marked remote, and the fixture drives both through step 4 of `plugin
+    check` against `test/dist`: `internal/remotesuite` dispatches each hook that
+    the judged `serves` marks remote, once per stage of the manifest's `hooks`
+    list, under a 2 s deadline on the `kerneltest` root, so the proxy's listener
+    makes the listener call, and the test definition's listener on `probe/seen`
+    calls `Echo` through `ctx.probe` inside that call, served by the probe fake,
+    and raises unless the echo matches. Step 4 therefore passes only when the
+    listener and the callback both arrived. Not chosen: a dated reading that the
+    fixture proves only registration and check 9; and a suite for the probe
+    definition.
+
 52. **The dependency set of `aiops-sdk` is held to L7** (Q15 (a)), on a condition.
     PSF-2.0 is recorded by name for `typing-extensions`, and the MPL-2.0 file is under
     the condition of L8. Each package has a register entry and a licence-record row, and
@@ -2342,6 +2424,20 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     PSF-2.0. The register entry records `Python-2.0.1 AND 0BSD`, and L7 and the licence
     record name `Python-2.0.1` for `typing-extensions` in the commit that adds the
     entry.
+
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D28 to
+    G4-D32). The condition is met by the conservative course, for each point of
+    licence record 10.5 for its named component alone, and each is for the
+    owner's review at the release: GCC's `COPYING3` and `COPYING.RUNTIME` with
+    the runtime library recorded by name; installs from `manylinux2014_x86_64`
+    wheels alone with the `grpcio` sdist kept unmodified beside the `APSL-2.0`
+    text; the notice of Lucent Technologies under `dtoa`; CPython 3.12 alone, so
+    `exceptiongroup` never enters and the register check fails on it; the
+    statements of public domain; and the notice on the header beside the c-ares
+    tree. The first Python dependency merges with the licence record's section
+    12, which reads the interpreter, its standard library, the base image and
+    the action. Not chosen: blocking the dependency until the owner answers, and
+    an `aiops-sdk` without the gRPC runtime, question Q15 (c).
 
 53. **A generated file counts against no line cap** (Q16 (a)). A file that the adapter
     parity check regenerates is listed and summed apart, as `dist/modules.go` counts

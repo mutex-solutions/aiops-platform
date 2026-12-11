@@ -143,6 +143,11 @@
   are decided under the same delegation and recorded by a dated addition under
   decision 35 of 2026-12-07 on the lows of the exit, with notes of that date at
   readings 2 and 9 of the addition of 2026-12-01 and at decision 18.
+  The points that the plan of group 4 of ADR-063 decision 30 puts to this ADR, the
+  shapes of the Python SDK that decisions 29 to 34 name and the readings that a Python
+  contribution gives to decisions 11 to 19, 31 and 37, are decided under the owner's
+  delegation of 2026-12-05 and recorded by a fourteenth dated addition under decision
+  35, of 2026-12-11.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -2901,6 +2906,216 @@ list against the code and the texts at `bbfd839` shows these facts:
     Made with this addition: the status of this ADR; notes of this date at readings 2
     and 9 of the addition of 2026-12-01 and at decision 18; and the record of the
     decisions in the working record `docs/design/s2b-report.md` §4 (x) and (ae) 2.
+
+    Addition of 2026-12-11, the Python SDK's shapes, decided under the owner's
+    delegation of 2026-12-05. The plan of group 4 of ADR-063 decision 30 lists the
+    points of the Python SDK that decisions 29 to 34 leave to group 4, and the
+    readings that decisions 11 to 19, 31 and 37 name for a Python contribution, and
+    each is decided here by the option that keeps every written requirement whole. Each
+    governs code of group 4, built after its failing case or held by a guard (ADR-063
+    decision 29), and this record is made with that code, before it merges (ADR-063
+    decisions 2 and 33).
+    - **The layout** (decision 29; G4-D4). `python/` is flat: `pyproject.toml`,
+      `_build/backend.py`, `aiops_sdk/` with the serving module at `aiops_sdk/serve.py`,
+      `tests/`, `constraints.txt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES/`. Not
+      chosen: a `src/` layout, which puts a second directory between the package and the
+      tree that U2 reads; and a serving module named `_serve.py`, which
+      `tools/register/remote_test.go:58` and ADR-054 decision 30 contradict, both naming
+      `python/aiops_sdk/serve.py`.
+    - **The command line of `aiops-sdk manifest`** (decision 29; the open row of
+      ADR-061 decision 59; G4-D13). `aiops-sdk manifest [--out FILE] [DIR]`, with DIR
+      defaulting to `.`: it writes `DIR/plugin.yaml`, or with `--out` writes FILE and
+      leaves DIR as it was, and it exits 0 on success, 1 with one line per refusal on
+      stderr, and 2 on a usage error. These are exactly the two calls of ADR-061
+      decision 51, and `aiopsctl` starts the console script through `AIOPS_SDK` or the
+      search path, a program and not an interpreter. Not chosen: a form that prints the
+      document on standard output, which gives step 2 no file to compare and sends a
+      document of many bytes through a pipe; and `python -m aiops_sdk manifest`, which
+      makes `aiopsctl` start an interpreter and fixes the program's arguments in a
+      second place.
+    - **DIR first on `sys.path`** (G4-D46). The command puts DIR, and nothing else, first
+      on `sys.path` before it imports the module that `plugin.toml` names, so that the
+      plugin's own package and a definition module under `python/tests` are importable
+      without a copy; `make python` exports `PYTHONPATH=<repository>/python/tests`, and
+      `python/tests/conftest.py` sets it when absent, so every process they start
+      inherits it, `aiopsctl` and its step-4 `python -m <package>`, the command, the Go
+      cross tests and the harness alike, while pytest itself runs under `-I` and takes
+      its paths from `conftest`. Not chosen: a generated copy of the test definition in
+      each test plugin, which is one more generated file to hold at parity and one more
+      import for U2 to admit.
+    - **The fixture** (decision 33; G4-D14). `aiops_sdk.testing.host(plugin, *,
+      against=None)` is a context manager returning a `Host` with `run_conformance()`
+      and the report as read, and a `pytest11` entry point registers a fixture named
+      `host` that yields the same callable, in the one module of the package that
+      imports pytest. `AIOPSCTL` or the search path finds the binary, and `against`
+      passes `--against`. Not chosen: a fixture only, a context manager only, and an
+      environment variable for `--against`, which hides a value that a test case should
+      show; `tenant`, `secrets` and `calls()` wait for S3, as decision 33 proposes.
+    - **The manifest as read, and its JSON form** (decisions 27, 35 and 41; G4-D15,
+      G4-D43). A test reads a `plugin.yaml` with boot's strict reader through the
+      command that the fixture wraps: `plugin check --json` gains the manifest as read
+      at step 1, in `CheckReport.Manifest`, which the library fills from
+      `ManifestSummary.Manifest` of launch 0.5 (G4-D42), and the compile of
+      `configSchema` is step 3's outcome. The JSON form names the keys as `plugin.yaml`
+      names them, leaves an absent optional field out — an empty string reads as absent
+      — sorts the sets, and holds `configSchema` as parsed, written by one function of
+      `boot` from `boot.Manifest`. Not chosen: hand-written expected `plugin.yaml`
+      files compared at step 2, which give the test no fields as read; a new command or
+      a Go test of `boot` outside `aiopsctl`; and `encoding/json` of `boot.Manifest`,
+      which carries Go field names and no tags (`boot/manifest.go:49-73`).
+    - **`registration_name`** (decision 31 of ADR-048 and this ADR's decision 29;
+      G4-D11). The class is called with no argument, and the config reaches the object
+      through `ctx.config` and `config_updated(config)`; the name comes from
+      `registration_name(self, config)` of the generated base class, whose default is
+      the class name, and the template and the example return `config.name`, as the Go
+      examples register under `Config.Name`. Both method names are reserved. Not
+      chosen: a fourth keyword `name=` on `@contributes`, which changes ADR-048
+      decision 47; and the plugin id, which cannot tell two classes of one definition
+      apart.
+    - **The method form** (decision 31; G4-D8). A generated base-class method takes
+      `ctx`, then one parameter per request field in field-number order, named as the
+      field, and returns the one result, or a tuple in field order, which the handler
+      packs. Not chosen: the request message in and the reply message out, which puts
+      the protocol's own types in an author's signature and hides the error's place
+      that Q29 fixed.
+    - **The call context** (decision 32; G4-D12). `ctx.config`, as at the start of the
+      call; `ctx.time_remaining()`, in seconds or `None`; `ctx.cancelled()`;
+      `ctx.activation`, `hex replica/epoch`; `ctx.log`; and one attribute per callback
+      key that the plugin declares, named as the key's object in lower case, holding
+      the callback envelope of decision 13 bound to that key, with `call(method,
+      payload, *, handle=None) -> bytes`. An undeclared key has no attribute, so the
+      call fails in the SDK. Not chosen: one generic `ctx.call(key, method, payload)`,
+      which writes the key as a string at every call; and leaving the names to S3,
+      which the SDK cannot do, since it ships names at S2b.
+    - **The reader and the sender** (decision 31; G4-D16). The `Session` handler runs
+      on its pool thread as the sender and yields from an outbound queue, while a
+      reader thread per session reads the request iterator and enqueues answers, with
+      at most one pending `Pong` and one pending `Result` of an unknown kind. Not
+      chosen: the reader on the handler's thread with the sends from another, which
+      grpcio cannot build, since it consumes the response iterator on the handler's
+      thread; and the asyncio server, which is not the synchronous model of decision
+      31.
+    - **The exception readings** (the additions of 2026-12-04 and 2026-12-05; G4-D17).
+      An `Exception` from a method, a constructor, `registration_name`, the decoder, a
+      listener or `config_updated` is the plugin's own error and crosses as `UNKNOWN`
+      with `str(exc)`, read inside the guard, whatever its chain holds, `RemoteError`
+      included; the SDK's `Cancelled` and `DeadlineExceeded` keep their codes only when
+      the call's own context has ended; `RemoteError`'s code crosses only for the SDK's
+      own refusals, an unknown effect, the count and the bounds. These are read as a
+      panic, giving `INTERNAL` with no reason and a log line with the traceback naming
+      the code: a `BaseException` that is not an `Exception`; an exception raised while
+      reading the text or the chain; and a result outside the contract. The same codes
+      go into `Activated` and `ConfigUpdated` for a step, the session thread survives,
+      and the activation is disposed of from a `finally`. Not chosen: a `RemoteError`
+      in `__cause__` or `__context__` crossing with its code and reason, which lets
+      plugin code forge the refusals of the host or of the proxy; every exception as
+      `UNKNOWN`, SDK refusals included; and `SystemExit` and `KeyboardInterrupt` ending
+      the process, which lets plugin code end `serve()` mid-session.
+    - **The UTF-8 readings** (the additions of 2026-12-02 and 2026-12-03; G4-D18). "Not
+      valid UTF-8" is a `str` that holds a lone surrogate, the one way a `str` cannot
+      encode; `serve()` refuses it locally, naming the field, in every field it sends,
+      the names, the version and the fields of a definition's messages, while in a
+      status text each lone surrogate becomes U+FFFD and bytes from the wire decode
+      strictly. Not chosen: `errors='replace'` everywhere, which writes `?` where a
+      refusal names the field.
+    - **Where `serve()` finds `plugin.yaml`, and what `Identify` holds** (decision 11;
+      G4-D19). It is found in the parent directory of the top-level package of the
+      `__main__` module that `python -m <package>` runs, and refused at start when it is
+      absent, unreadable, or `__main__` has no package; `id` and `version` are read
+      from the closed shape that `aiops-sdk manifest` writes; `Identify.definitions`
+      holds one `name@major.minor` per definition the plugin registers with or listens
+      on, at the generated module's version, and no callback-only definition;
+      `features` is `[]`; and a version over 64 bytes, more than 64 definitions, or one
+      over 128 bytes is refused at start. Not chosen: the working directory, which
+      differs between step 4 and the image; and an argument of `serve()`, which adds an
+      API that can drift from the manifest.
+    - **`kernel.pem` read once at start** (ADR-061 decisions 70 and 72; G4-D20). Both
+      SDKs read the key and the certificate once at start, and `sdk/remotehost` already
+      does (`host.go:127`); `plugin renew-kernel` restarts the units, and a case on
+      each SDK shows a dialler that holds the older kernel pair refused after the files
+      change and the process restarts, a Go guard in `sdk/remotehost` that passes on its
+      base and a cross case for `serve()`. Not chosen: reading them at each connection
+      through grpcio's experimental dynamic credentials; and the `serve()` half alone,
+      which leaves the other half of the assumption that `renew-kernel` was built on.
+    - **`serve(calls=32)`, and the exit** (decision 31; G4-D35). The parameter is
+      `calls`, and `serve()` returns only at shutdown: the first SIGTERM or SIGINT stops
+      it accepting, waits at most 5 s, logs the calls still running, flushes, and leaves
+      through `os._exit(0)`. Not chosen: `max_calls=32` with `sys.exit(0)`, which waits
+      for the non-daemon pool threads and can hang past the bound.
+    - **The hand-off** (decision 31; G4-D36). A Python plugin has a hand-off for
+      `UpdateConfig` exactly when its config class holds a `Volatile` or a `Tenant`
+      field, the same source as the manifest's marks; otherwise `UpdateConfig` is
+      answered `ConfigUpdated` with `protocol`, as `sdk/remotehost` answers it. Not
+      chosen: accepting it always, which reports a hand-off that the plugin does not
+      make; and parsing `configSchema` out of `plugin.yaml`, which gives `serve()` a
+      YAML reader that parity does not need.
+    - **The diagnostics** (decision 2; G4-D34). `Hello.diagnostics` carries `sdk`
+      `aiops-sdk`, the distribution name, which every log reader can look up, `sdkVersion`
+      from `importlib.metadata`, and `release` empty. Not chosen: `aiops_sdk`, the import
+      name, which is not what the version belongs to.
+    - **The template's dependency files** (decision 34; ADR-061 decision 51; G4-D26).
+      Four files: `requirements.txt` names `aiops-sdk==<v>`, `requirements-test.txt`
+      names `aiops-sdk[testing]==<v>`, `constraints.txt` holds the hashed lines of the
+      run-time pins and `constraints-test.txt` the hashed lines of the test pins, the
+      two hashed files together equal to the package lines of `python/constraints.txt`,
+      and the image installs `constraints.txt` with `--require-hashes` and then
+      `requirements.txt` with `--no-deps`. Not chosen: one byte copy of
+      `python/constraints.txt` with the run-time subset selected by name, which pip
+      cannot do, as the reading of 2026-12-06 showed with pip 25.0.1 of the base image;
+      and one file that holds every hash, which `aiops-sdk` lacks before L14.
+    - **The refused `Register` during `Activate`** (decision 31; G4-D47). `serve()`
+      waits for the `Result` of each `Register` before `Activated`, and on a refusal
+      (gate-check-3, gate-check-9, or the 257th with its bound) it answers `Activated`
+      with `UNKNOWN` and the refusal's text, the rule for the error of a Go `Apply`,
+      then disposes of the activation, and the session stays until the kernel ends it.
+      Not chosen: ignoring the refusal and answering `Activated` OK, which reports an
+      activation that holds a registration the kernel refused.
+    - **The tie of a call to its connection's `Hello`** (decision 37; G4-D48). `serve()`
+      records the peer string of each connection whose `Hello` it accepted, and refuses
+      a `Session` or a definition call from any other with `protocol`; it compares
+      `x509_pem_cert` with `kernel.pem` in every generated handler, not in `Hello`
+      alone, as decision 55 requires; and reading 10's ceiling is recorded: two
+      connections on one Unix socket cannot be told apart. Not chosen: the comparison
+      in `Hello` alone with no refusal by connection, which cannot pass the case that
+      decision 37 has for both SDKs.
+    - **"No call" for a Python contribution** (ADR-034's S2b point 17; G4-D50).
+      `config_updated(config)` is the hand-off of the committed config to each live
+      contribution, the counterpart of the Go hand-off: it is no `Apply` and no
+      lifecycle call, it builds no new instance and sends no second `Activate`, and a
+      call in flight keeps the config it began with. Not chosen: no call at all, with
+      `config_updated` gone, which leaves ADR-041's decisions 31 and 59 naming a method
+      that does not exist.
+    - **Unary calls only** (decision 31; G4-D53). `_calls.py` takes the unit for unary
+      calls alone, L-STREAM leaves S4, and the stream path lands with the first
+      definition that streams. Not chosen: keeping the stream code with a test-only
+      streamed method in a new test proto, which keeps code that nothing runs.
+    - **The generated-module contract** (ADR-048 decisions 31 and 37; decision 13 of
+      this ADR; G4-D7 to G4-D10). The generator writes, under parity, one module per
+      definition and major in `aiops_sdk/defs/`, `aiops_sdk/defs/zz_glue.py` with
+      `Hello`, `Session` and `MAJORS`, and the protocol's messages in
+      `aiops_sdk/_wire/`; each definition module holds the base classes, `METHODS` and
+      the service glue, whose per-method functions call the one hand-written helper of
+      `_calls.py`; the base classes' names follow `tools/internal/pynames`, which holds
+      the keywords taken from `Lib/keyword.py` at `v3.12.16` and the fixed names
+      `DEFINITION`, `METHODS` and `handler`; and `MAJORS` is what `serve()` sends and
+      what `aiops-sdk manifest` writes into `requires.remoteProtocol`, read by the
+      generator from `Majors` by parsing, never by importing `sdk/remote`, which U2
+      refuses in `tools/`. Not chosen: no generated service glue, with every handler
+      built from data tables by hand; rewriting protoc's import lines or shipping
+      top-level packages that mirror the proto paths; a hard-coded keyword list in the
+      package or one copy in each tool; and `adaptergen` importing `sdk/remote` to call
+      `Majors()`, which needs a U2 admission for `tools/` that ADR-054 decision 57
+      refuses.
+
+    Made with this addition: the status of this ADR, and notes of this date at ADR-034's
+    S2b point 17 and at its "How the work is run", at ADR-044 decision 37, at ADR-048
+    decisions 31 and 37, at ADR-054 decisions 9, 31, 38, 41, 42, 50 and 54, at ADR-061
+    decisions 30, 47, 50, 51 and 59, and at ADR-063 decisions 30, 31, 36, 37, 51 and 52.
+    Left, each with the commit of group 4 that it names: the code of each answer, after
+    its failing case (ADR-063 decision 29); the entries of the register and the licence
+    record's section 12, with the commits that first use each upstream; the cases of
+    `test/remotewire` and `test/recomposition` that group 4 owes (G4-D22); and the record
+    of these decisions in the working record `docs/design/s2b-report.md` §4.
 
 36. **Not fixed by this ADR.**
 

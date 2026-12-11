@@ -1234,6 +1234,43 @@ Reading the sources against each other and against the code at `bbfd839` shows:
 | A method of a base class | The proto name of the call in lower case, with an underscore before each capital that is not the first character and that either follows a lower-case letter or a digit or stands before a lower-case letter: `Describe` gives `describe`, `RunOnce` gives `run_once` and `HTTPGet` gives `http_get` | `07:1223`, `:1226` |
 | The object of a key or of a hook | The name of the key or the hook by the same mapping, in upper case, with each run of characters other than letters and digits as one underscore | Decisions 33 and 34 |
 
+    Note of 2026-12-11, the Python SDK of group 4, decided under the owner's
+    delegation of 2026-12-05 (G4-D7 to G4-D10 and G4-D44). The output paths, the
+    glue and the name rule that this decision leaves to group 4 are fixed in the
+    addition of 2026-12-11 under ADR-041 decision 35. The protocol's messages
+    go, unchanged from protoc's output, to `python/aiops_sdk/_wire/` and each
+    definition's to its mapped path under `python/`, with `call_pb2.py` kept
+    out; the generator writes `aiops_sdk/defs/zz_glue.py` with `Hello`,
+    `Session` and `MAJORS`, and one module per definition and major, which holds
+    the base classes, `METHODS` and the service glue whose per-method functions
+    call the one hand-written helper of `_calls.py`. The name rule lives in one
+    package, `tools/internal/pynames`, which the generator and the definition
+    lint share: it embeds `keyword.kwlist` of CPython 3.12.16 as `keywords.txt`,
+    taken from `Lib/keyword.py` at tag `v3.12.16` and proven against the pinned
+    interpreter by `make python`, and counts the reserved method names and the
+    fixed names `DEFINITION`, `METHODS` and `handler` among a module's names for
+    the duplicate check. Not chosen: generic handlers built by hand from data
+    tables with glue only for `Hello` and `Session`; rewriting protoc's import
+    lines or shipping top-level packages that mirror the proto paths; a
+    hard-coded keyword list, a file at the repository root, or one copy in each
+    tool; and leaving the fixed names out of the duplicate check, which leaves
+    "two names of one module are equal" untrue of the whole module.
+
+    The fixture, which this decision has drive the listener and the callback
+    through step 4, is decided too (G4-D44). Under `--against test/dist`, step 4
+    of `internal/remotesuite` dispatches each hook that the judged `serves`
+    marks remote, after `Activated`, once per stage that the manifest's `hooks`
+    list, under a 2 s deadline on the `kerneltest` root, so the proxy's listener
+    makes the listener call; a listener that errs or does not answer fails step
+    4; and the test definition's listener on `probe/seen` calls `Echo` through
+    `ctx.probe` inside that call, served by the probe fake, and raises unless
+    the echo matches, so step 4 passes only when the listener and the callback
+    both arrived. A release's serves mark no hook remote at S2b, so a release
+    text holds no dispatch. Not chosen: a dated reading that the fixture proves
+    only registration and check 9, with the cross tests making the calls; and a
+    suite for the probe definition, which gives a callback definition a suite
+    that no contrib registry has.
+
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the
     definition declares (decision 8). How the decorator names that key where a definition
@@ -1380,6 +1417,22 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     - In Python the counterpart is one declaration inside `aiops-sdk`: `serve()` sends it
       in `Hello.majors`, and `aiops-sdk manifest` writes it as `requires.remoteProtocol`
       (`07:1210-1211`). No code outside the package reads it.
+
+    Note of 2026-12-11, the Python SDK of group 4 (G4-D9). The Python
+    counterpart of the one declaration of majors is `MAJORS` in the generated
+    `aiops_sdk/defs/zz_glue.py`, which `serve()` sends as `Hello.majors` and
+    `aiops-sdk manifest` writes as `requires.remoteProtocol`, under parity with
+    this decision's rule. The adapter generator writes it from the declaration
+    by parsing the files of the root package of `sdk/remote`, through the reader
+    that group 2 added to `internal/plugingen`, which the generator already
+    imports; it never imports the module, which U2 refuses in `tools/`
+    (`internal/vet/imports.go:244-250`) and which ADR-054 decision 57 keeps
+    refused, and `go.mod` requires no module of it. A case on a copy of
+    `sdk/remote` whose `Majors` returns 7 gives `(7,)`, so parity still fails
+    when the declaration changes. Not chosen: `adaptergen` importing
+    `sdk/remote` and calling `Majors()`, which needs a U2 admission for `tools/`
+    by a dated note at ADR-054 decision 57; and a hand-written constant held
+    equal by a cross test.
 
 #### A manifest that lists `inproc` and `remote`
 

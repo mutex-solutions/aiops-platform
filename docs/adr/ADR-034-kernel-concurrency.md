@@ -2685,6 +2685,17 @@ that this section recommends, and point 14 the other.
     sense is not said anywhere. ADR-041 says it, with what a contribution reads while an
     update arrives, in the scope of the Python SDK: "the concurrency model of `serve()`"
     (ADR-063 decision 34).
+
+    Note of 2026-12-11, the Python SDK of group 4, decided under the owner's
+    delegation of 2026-12-05 (G4-D50). ADR-041 states the reading, in the
+    addition of 2026-12-11 under its decision 35: `config_updated(config)` is
+    the hand-off of the committed config to each live contribution, the
+    counterpart of the Go hand-off that G13 fixed, and it is no `Apply` and no
+    lifecycle call. It builds no new instance and sends no second `Activate`,
+    and a call in flight keeps the config it began with (ADR-041 decision 32).
+    Not chosen: no call at all, with `config_updated` gone, which leaves
+    ADR-041's decisions 31 and 59 naming a method that does not exist.
+
 18. **The case that ADR-063 decision 41 names is not expected to need a kernel change,
     and none is proposed.** It is no part of point 10. It is recorded here because the
     addition it would need is an addition to this ADR.
@@ -2887,6 +2898,20 @@ the matrix (ADR-063 decision 64).
   later call returns the new note. Group 2 proves the reload and proxy half: reload
   reports the row `committed`, and the kernel process runs no second `Apply` of the
   proxy and sends no second `Activate`. The other allocations of this bullet stand.
+
+  Note of 2026-12-11, the Python SDK of group 4, decided under the same
+  delegation (G4-D22). Case 2 and the Python half of case 9 are proven as one
+  lane of group 4 gives them: Go cases `TestPython*` of `test/remotewire`, with
+  `serve()` in a subprocess, the scripted kernel of group 2 in the Unix form of
+  `kernelside.Over` and its TLS form of `kernelside.Dial` on pairs from the pair
+  function, the count cases at N=4, and the proxy-level cases through
+  `plugins/remote`'s exported seam, L-BURST-RECONNECT included; and
+  `TestPythonStamperVolatile` of `test/recomposition` through the harness. They
+  skip under `-short` and without `AIOPS_PYTHON`, and `make python` runs them
+  race-built and refuses a SKIP. Not chosen: a scripted kernel written in
+  Python, which would make the kernel side's reader the test's own code; and
+  omitting case 2.
+
 - The cases run with the other cases of ADR-063 decision 28, in the jobs that ADR-063
   decision 37 gives them.
 

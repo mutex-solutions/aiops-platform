@@ -1717,6 +1717,23 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
 
     The cases that drive the binary against a process are those of ADR-063 decisions
     27 and 28, on the `aiopsctl` of the test release.
+
+    Note of 2026-12-11, group 4, decided under the owner's delegation of
+    2026-12-05 (G4-D3). The sentence "`make check` runs no interpreter" of
+    ADR-054 decision 38 is read as its U2 clause alone: the clause reads a
+    committed data file, and says nothing of a target. ADR-063 decision 31 has
+    `make plugin-check` run the remote examples "in Go and in Python", this
+    decision's Q18 consequence says the Python examples need the interpreter "on
+    the machine that runs the target", and `make check` already needs the
+    network and linux/amd64 for the adapter generator. So `make plugin-check`
+    gains `python-env` and runs `examples/stamper-remote` through it, failing
+    and never skipping when `aiops-sdk` or the interpreter is absent, and
+    standing rule 2 holds the Python example as it holds the Go one. The reading
+    is for the owner's review at the release. Not chosen: a switch that runs the
+    Python example in CI only, which weakens ADR-063 decision 31 in `make
+    check`; and the Python example in the Python job alone with `plugin check`
+    skipping it, which weakens it in the test job.
+
 38. **The same binary against a container: `plugin verify`.** `plugin verify` of remote
     code re-runs the suite against a pulled image (ADR-063 decisions 17 and 28). It
     runs `TestSuites` of this binary, with this dial, through the same part of the
