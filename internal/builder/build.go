@@ -477,9 +477,13 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 	var out []tablePlugin
 	for _, dir := range sortedKeys(dirs) {
 		var manifest []byte
-		accessor, factory := "", false
+		accessor, factory, python := "", false, false
 		for _, f := range dirs[dir] { // a plugin.yaml and the Go files, the rest unread
 			name := filepath.Base(f.Name)
+			if name == "plugin.toml" { // the hand-written half of a Python plugin, which no Go package of the release builds (ADR-048 decision 26)
+				python = true
+				continue
+			}
 			if name != "plugin.yaml" && (!strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go")) {
 				continue
 			}
@@ -494,7 +498,7 @@ func tablePackages(file, path, version string) ([]tablePlugin, error) {
 				}
 			}
 		}
-		if manifest == nil || strings.Contains("/"+dir+"/", "/testdata/") {
+		if manifest == nil || python || strings.Contains("/"+dir+"/", "/testdata/") {
 			continue
 		}
 		pkg := strings.TrimSuffix(path+"/"+dir, "/.")
