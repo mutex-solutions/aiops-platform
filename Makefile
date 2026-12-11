@@ -522,6 +522,7 @@ python: python-env
 	@# named host (ADR-041 decision 33; G4-D14). The step fails on a skip, since the job
 	@# runs every case.
 	@out=$$(AIOPSCTL=$(AIOPSCTL) AIOPS_SDK=$(AIOPSSDK) AIOPS_HOME=$(PYHOME) PYTHONPATH=$(CURDIR)/python/tests \
+		PATH=$(PYLOCAL)/venv/bin:$$PATH \
 		$(PY) -I -B -m pytest -p no:cacheprovider -p pytester -q python/tests 2>&1); s=$$?; echo "$$out"; \
 	[ $$s -eq 0 ] || exit $$s; \
 	if echo "$$out" | grep -qE '[0-9]+ skipped'; then \

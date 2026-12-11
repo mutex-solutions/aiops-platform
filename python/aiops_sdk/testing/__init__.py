@@ -56,7 +56,7 @@ class Host:
             if step["Outcome"] == "pass":
                 continue
             said = False
-            for d in step["Diagnostics"]:
+            for d in step["Diagnostics"] or []:
                 if d.get("Warning"):
                     continue
                 said = True
