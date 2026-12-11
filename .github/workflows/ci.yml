@@ -405,6 +405,24 @@ jobs:
       # s1-suites target of the Makefile).
       - run: make s1-suites
 
+  python:
+    name: "Python SDK on CPython 3.12: tests, fixture, manifest parity, line count"
+    # ADR-063 decisions 18, 36 and 37; ADR-041 decisions 30 and 34: the pinned interpreter
+    # in a job of its own, fetched by URL and SHA-256 into a cache outside the tree
+    # (G4-D2); the line cap of the hand-written Python counted here as in make check
+    # (G4-D1); and, from the commits that add them, the dependency set of aiops-sdk with
+    # pip check, the distribution of aiops-sdk, the fixture and the manifest parity of a
+    # Python plugin. It runs once, on the one supported interpreter, pushes and publishes
+    # nothing and holds no key.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: make python
+
   builder:
     name: Builder, licence report and dist build on the local path
     # ADR-060 decisions 22 and 36; ADR-044: the corpus of the licence classifier against

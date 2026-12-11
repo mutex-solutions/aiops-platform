@@ -10,7 +10,7 @@ func str(s string) Value    { return Value{Kind: KindString, Str: s} }
 func mapv(f ...Field) Value { return Value{Kind: KindMap, Map: f} }
 
 // TestDigestKnownAnswer pins the encoding to a value computed by an
-// independent implementation (a short Python script written from the
+// independent implementation (a short script of another language written from the
 // description at EncodeDigest), so the description is enough to reimplement.
 func TestDigestKnownAnswer(t *testing.T) {
 	cfg := mapv(

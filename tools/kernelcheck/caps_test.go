@@ -20,17 +20,28 @@ import (
 // continue-on-error, unless it is false, or an if, which may skip it.
 func commands(t testing.TB, file string) []string {
 	t.Helper()
+	start := "check:"
+	if strings.HasSuffix(file, ".yml") {
+		start = "  test:"
+	}
+	return commandsOf(t, file, start)
+}
+
+// commandsOf returns the commands that the target start of a Makefile, or the job start of
+// a workflow file, runs, with the same reading as commands.
+func commandsOf(t testing.TB, file, start string) []string {
+	t.Helper()
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(b), "\n")
-	start, in := "check:", func(l string) bool { return strings.HasPrefix(l, "\t") }
+	in := func(l string) bool { return strings.HasPrefix(l, "\t") }
 	if strings.HasSuffix(file, ".yml") {
 		// A job ends at the next key at the indent of a job.
-		start, in = "  test:", func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
+		in = func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
 	}
-	i := slices.Index(lines, start)
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, start) })
 	if i < 0 {
 		t.Fatalf("%s holds no %q", file, start)
 	}
@@ -212,6 +223,12 @@ func TestLineCapsInStep(t *testing.T) {
 	want := slices.Sorted(slices.Values(caps))
 	if !slices.Equal(mk, want) {
 		t.Errorf("the line caps are\n%q, want\n%q", mk, want)
+	}
+	// make python runs the same line of the hand-written Python as the check target, and
+	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
+	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
+	if pad := []string{"python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {
 		for _, dir := range filepath.SplitList(strings.Fields(c)[0]) {

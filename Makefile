@@ -404,6 +404,70 @@ plugin-check:
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 2 ]
 
+# The pinned interpreter (ADR-041 decisions 30 and 46; ADR-063 decisions 27, 34 and 37;
+# G4-D2): CPython 3.12.16 of python-build-standalone release 20261201, the one supported
+# interpreter, fetched by URL and by the SHA-256 that the release's SHA256SUMS lists, and
+# unpacked in a cache outside the tree. The archive is never copied into the repository,
+# never baked into an image, and no program runs where it was fetched: every one runs from
+# the unpacked cache.
+PY_VERSION := 3.12.16
+PY_RELEASE := 20261201
+PY_ARCHIVE := cpython-$(PY_VERSION)+$(PY_RELEASE)-x86_64-unknown-linux-gnu-install_only.tar.gz
+PY_URL     := https://github.com/astral-sh/python-build-standalone/releases/download/$(PY_RELEASE)/cpython-$(PY_VERSION)%2B$(PY_RELEASE)-x86_64-unknown-linux-gnu-install_only.tar.gz
+PY_SHA256  := ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55
+# What every checkout shares, keyed by its hash (G4-D45): the unpacked interpreter and,
+# from the commit that adds the dependency set, the wheelhouse and the kept grpcio sdist.
+PYDIR      ?= $(HOME)/.cache/aiops-platform/python-$(PY_VERSION)-$(PY_RELEASE)
+# What belongs to one checkout (G4-D45), in the ignored /.python at the repository root,
+# outside python/ so that no line count, U1 or U2 walk reads it: the venv with this
+# checkout's aiops-sdk, its wheel, dist/, the environment file and the stamp.
+PYLOCAL    := $(CURDIR)/.python
+PY         := $(PYLOCAL)/venv/bin/python
+PYDIST     ?= $(PYLOCAL)/dist
+PYENV      := $(PYLOCAL)/env
+PYSTAMP    := $(PYLOCAL)/stamp
+PYFETCHED  := $(PYDIR)/fetched-$(PY_VERSION)-$(PY_RELEASE)
+
+$(PYFETCHED):
+	mkdir -p $(PYDIR)
+	curl -fsSLo $(PYDIR)/$(PY_ARCHIVE) '$(PY_URL)'
+	printf '%s  %s\n' $(PY_SHA256) $(PYDIR)/$(PY_ARCHIVE) | sha256sum -c -
+	tar -xzf $(PYDIR)/$(PY_ARCHIVE) -C $(PYDIR)
+	touch $@
+
+# `make python-env` prepares the interpreter of one checkout (ADR-063 decision 37; G4-D2
+# and G4-D45). The archive is fetched once into $(PYDIR), which every checkout shares,
+# checked against its SHA-256 and unpacked there; this checkout then makes its own venv
+# from it under /.python, and writes $(PYLOCAL)/env, which the targets that run Python
+# source. The network is used here alone (G4-D39). The stamp keys the venv to the
+# archive's hash, the pin file and the tree of python/, so a rerun skips every step that
+# is current.
+.PHONY: python-env
+python-env: export PYTHONDONTWRITEBYTECODE := 1
+python-env: $(PYFETCHED)
+	@mkdir -p $(PYLOCAL)
+	@stamp=$$({ sha256sum $(PYDIR)/$(PY_ARCHIVE); cat python/constraints.txt 2>/dev/null; \
+		find python -type f -print | LC_ALL=C sort | xargs -r sha256sum; } | sha256sum | cut -d' ' -f1); \
+	if [ -f $(PYSTAMP) ] && [ "$$(cat $(PYSTAMP))" = "$$stamp" ]; then \
+		echo 'python-env: the environment of this checkout is current'; exit 0; fi; \
+	echo "python-env: the environment of this checkout is absent or stale; making it"; \
+	rm -rf $(PYLOCAL)/venv; \
+	$(PYDIR)/python/bin/python3 -I -m venv $(PYLOCAL)/venv || exit 1; \
+	printf 'PATH=%s/venv/bin:$$PATH\nAIOPS_PYTHON=%s\nAIOPS_SDK=%s/venv/bin/aiops-sdk\nPYTHONDONTWRITEBYTECODE=1\n' \
+		$(PYLOCAL) $(PY) $(PYLOCAL) > $(PYENV); \
+	printf '%s\n' "$$stamp" > $(PYSTAMP)
+
+# `make python` is the Python job (ADR-063 decisions 36 and 37): the standard library that
+# the pinned interpreter reports against tools/python-stdlib.txt, which U2 reads, and the
+# line count of the hand-written Python, over the same arguments that the check target
+# holds it to (G4-D1). It fails on any step that skips, and it uses the network in
+# python-env alone (G4-D39).
+.PHONY: python
+python: python-env
+	$(PY) -I -c 'import sys; print("\n".join(sorted(sys.stdlib_module_names)))' > $(PYLOCAL)/stdlib.txt
+	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
+	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+
 .PHONY: check
 check:
 	test -z "$$(gofmt -l . | tee /dev/stderr)"

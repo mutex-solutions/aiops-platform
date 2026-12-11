@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The entries of these cases are those of X4's build commit: the interpreter that the
@@ -109,32 +107,30 @@ func TestInterpreterWithoutARole(t *testing.T) {
 // a condition that cites L7 (ADR-054 decision 42, widened by G4-D31; ADR-063 decision 52).
 // A link entry other than those two carries it nowhere.
 func TestTheIdRecordedByName(t *testing.T) {
-	expectfail.Run(t, "the check of the id recorded by name is not written", func(t testing.TB) {
-		typing := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]", "licence: Python-2.0.1 AND 0BSD\n    verdict: ok-with-conditions\n    modes: [link]\n    conditions:\n      - {condition: recorded by name for this package alone, row: L7}", 1)
-		typing = strings.Replace(typing, "  - id: lib\n", "  - id: typing-extensions\n", 1)
-		other := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]", "licence: Python-2.0.1 AND 0BSD\n    verdict: ok-with-conditions\n    modes: [link]\n    conditions:\n      - {condition: recorded by name for this package alone, row: L7}", 1)
-		r, err := parse([]byte(other))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bad := check(r, baseInputs()); !slices.ContainsFunc(bad, func(b string) bool {
-			return strings.Contains(b, "lib: Python-2.0.1 is a licence that the owner recorded by name")
-		}) {
-			t.Errorf("a link entry other than typing-extensions and cpython-stdlib carries Python-2.0.1: %q", bad)
-		}
-		r, err = parse([]byte(typing))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bad := check(r, baseInputs()); slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, "Python-2.0.1") }) {
-			t.Errorf("Python-2.0.1 on typing-extensions, which the owner recorded by name: %q", bad)
-		}
-		r, err = parse([]byte(pythonRegisterText(t, interpreterEntry, stdlibEntry)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bad := check(r, baseInputs()); slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, "Python-2.0.1") }) {
-			t.Errorf("Python-2.0.1 on the entry of the standard library: %q", bad)
-		}
-	})
+	typing := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]", "licence: Python-2.0.1 AND 0BSD\n    verdict: ok-with-conditions\n    modes: [link]\n    conditions:\n      - {condition: recorded by name for this package alone, row: L7}", 1)
+	typing = strings.Replace(typing, "  - id: lib\n", "  - id: typing-extensions\n", 1)
+	other := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]", "licence: Python-2.0.1 AND 0BSD\n    verdict: ok-with-conditions\n    modes: [link]\n    conditions:\n      - {condition: recorded by name for this package alone, row: L7}", 1)
+	r, err := parse([]byte(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := check(r, baseInputs()); !slices.ContainsFunc(bad, func(b string) bool {
+		return strings.Contains(b, "lib: Python-2.0.1 is a licence that the owner recorded by name")
+	}) {
+		t.Errorf("a link entry other than typing-extensions and cpython-stdlib carries Python-2.0.1: %q", bad)
+	}
+	r, err = parse([]byte(typing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := check(r, baseInputs()); slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, "Python-2.0.1") }) {
+		t.Errorf("Python-2.0.1 on typing-extensions, which the owner recorded by name: %q", bad)
+	}
+	r, err = parse([]byte(pythonRegisterText(t, interpreterEntry, stdlibEntry)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := check(r, baseInputs()); slices.ContainsFunc(bad, func(b string) bool { return strings.Contains(b, "Python-2.0.1") }) {
+		t.Errorf("Python-2.0.1 on the entry of the standard library: %q", bad)
+	}
 }

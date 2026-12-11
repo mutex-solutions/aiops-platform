@@ -959,7 +959,68 @@ entries:
 # with its trailing slash, or a documentation place of decision 22 written
 # `00 §2.1 row <n>` where the item's tokens name its contract; any other place is prose
 # that no check reads before its first case lands.
+
+  # The pinned interpreter (ADR-041 decisions 30 and 46; ADR-063 decisions 27, 34 and 37;
+  # G4-D2). It is the program of the Python job and the interpreter that an author
+  # installs through setup-python, fetched by URL and by the SHA-256 that its release's
+  # SHA256SUMS lists into a cache outside the tree, and run from the cache: never copied
+  # into the repository, baked into no image, and nothing of it ships (L5). Its reading is
+  # licence record section 12: the archive carries CPython's one licence file and the text
+  # of none of the eleven libraries that its build links or of the Tcl/Tk it bundles, each
+  # of which 12.4 reads at its pin.
+  - id: cpython
+    names: [python, cpython]
+    form: process
+    behind: none
+    pin: 3.12.16
+    licence: Python-2.0.1 AND 0BSD
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by URL and SHA-256 into a cache outside the tree and unpacked there, run from that cache, never copied into the repository and baked into no image of the project (G4-D2, G4-D45; 08 §5.3)", row: L5}
+    evidence:
+      - {source: "cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz, 68,214,832 bytes, SHA-256 ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55, equal to the line of the release's SHA256SUMS, itself SHA-256 a051a3a0f56c2c3af4f2cc27c5a169a27ed08262b7b1fda8d1c4fae9386df544; the archive's LICENSE.txt, 13,936 bytes at SHA-256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf, equal byte for byte to LICENSE at tag v3.12.16 of python/cpython; the release's build list pythonbuild/downloads.json at the tag (licence record 12.1 to 12.5)", read: "2026-12-11", version: 3.12.16}
+    mark: needs-approval
+    contains:
+      - {package: OpenSSL, version: "3.5.10", licence: Apache-2.0}
+      - {package: libffi, version: "3.8.2", licence: MIT}
+      - {package: SQLite, version: "3.54.1", licence: LicenseRef-public-domain}
+      - {package: expat, version: "2.11.0", licence: MIT}
+      - {package: libmpdec, version: "4.0.0", licence: BSD-2-Clause}
+      - {package: zlib, version: "1.4", licence: Zlib}
+      - {package: bzip2, version: "1.0.8", licence: LicenseRef-bzip2}
+      - {package: xz, version: "5.8.4", licence: 0BSD AND LicenseRef-public-domain}
+      - {package: libedit, version: "20260512-3.1", licence: BSD-3-Clause}
+      - {package: ncurses, version: "6.5", licence: LicenseRef-X11}
+      - {package: libuuid, version: "1.0.3", licence: BSD-3-Clause}
+      - {package: Tcl and Tk, version: "9.0.4", licence: LicenseRef-Tcl-Tk}
+      - {package: pip, version: "26.3", licence: MIT AND MPL-2.0 AND Python-2.0.1}
+    default: false
+
+  # The standard library that aiops-sdk imports, of mode link (ADR-054 decision 54;
+  # G4-D31): recorded by name in L7 and in 7.1 under the owner's delegation of 2026-12-05,
+  # and listed for the owner's review at the release. Its one licence file holds the five
+  # texts of licence record 12.3.
+  - id: cpython-stdlib
+    names: [cpython-stdlib]
+    form: library
+    behind: none
+    pin: 3.12.16
+    licence: Python-2.0.1 AND 0BSD
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "Recorded by name for the standard library of CPython 3.12 alone, and listed for the owner's review at the release (G4-D31, under the delegation of 2026-12-05)", row: L7}
+    evidence:
+      - {source: "LICENSE at tag v3.12.16 of python/cpython, 13,936 bytes at SHA-256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf, equal byte for byte to python/lib/python3.12/LICENSE.txt of the archive of the entry cpython; tools/python-stdlib.txt, read from Python/stdlib_module_names.h at the same tag, 3,545 bytes at SHA-256 450581463358b2ffaeca45b261c2e59a41cd6546b487445ed5ff9e0a2b4163a6 (licence record 12.3)", read: "2026-12-11", version: 3.12.16}
+    mark: needs-approval
+    default: false
+
 exceptions:
+  - item: The Python language, which names the language of a plugin, of a template or of aiops-sdk
+    tokens: [python, cpython]
+    places: [python/, sdk/def/operations/]
+    source: 00-decisions.md:268; ADR-054 decision 45
   - item: The PostgreSQL dialect behind sql, sql.Bound, platformSql and sqlDriver
     tokens: [postgres, postgresql, pgx]
     places: [those definitions and their suites, the sql fake and sdk/testkit/sqlfake, an import of pgx v5 in sdk/def/sql, the participants of sqlDriver, the suffix of a row on the allow-list that wraps it, 00 §2.1 row 9]

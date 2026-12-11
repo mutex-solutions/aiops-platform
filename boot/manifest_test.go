@@ -473,7 +473,7 @@ func TestReadManifestRemoteFields(t *testing.T) {
 		return strings.TrimSpace(strings.Repeat("./"+strings.Repeat("a", size-2)+" ", n))
 	}
 	t.Run("entrypoint", func(t *testing.T) {
-		for _, e := range []string{"./echo-remote", `"python -m acme_echo"`, `"/bin/echo -m=x a:b_c.d"`, `"9lives"`, `"` + words(16, 128) + `"`} {
+		for _, e := range []string{"./echo-remote", `"runner -m acme_echo"`, `"/bin/echo -m=x a:b_c.d"`, `"9lives"`, `"` + words(16, 128) + `"`} {
 			for _, mode := range modes {
 				m, err := ReadManifest("plugin.yaml", []byte(withEntrypoint(remote, e)), mode)
 				if err != nil || m.Summary().Entrypoint != strings.Trim(e, `"`) {

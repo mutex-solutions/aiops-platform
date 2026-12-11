@@ -169,6 +169,29 @@ var (
 	licenceID   = regexp.MustCompile(`[A-Za-z0-9.+-]+`)
 )
 
+// byName is a licence that the owner's delegation recorded by name, with the entry it
+// stands on and, for an item of its contains, the package that item names; an empty item
+// is the entry's own licence (G4-D28 to G4-D31; ADR-054 decision 42, its note of
+// 2026-12-11). Each stands for its named component alone and is listed for the owner's
+// review at the release.
+type byName struct{ licence, entry, item string }
+
+// pythonByName are those records of the first Python dependency: the licence that the
+// owner recorded for typing-extensions, which stands on that package and on the standard
+// library of CPython 3.12 alone (ADR-054 decisions 30 and 55; ADR-063 decisions 52 and
+// 54), and from the commit that brings the dependency set, the five records that
+// ADR-054 decision 42's note of 2026-12-11 widens the clauses to.
+var pythonByName = []byName{
+	{licence: "Python-2.0.1", entry: "typing-extensions"},
+	{licence: "Python-2.0.1", entry: "cpython-stdlib"},
+}
+
+// recorded reports whether the owner recorded the licence l by name for the entry id and,
+// for an item of contains, the package p.
+func recorded(l, id, p string) bool {
+	return slices.ContainsFunc(pythonByName, func(r byName) bool { return r.licence == l && r.entry == id && r.item == p })
+}
+
 // inputs are what U7 reads besides the register.
 type inputs struct {
 	graph        map[string]string   // module path to version, over the package graphs of every module, tests included
@@ -290,9 +313,19 @@ func check(r register, in inputs) []string {
 					if !slices.ContainsFunc(e.Conditions, func(c condition) bool { return c.Row == "L7" || c.Row == "L8" }) {
 						fail(id, "%s needs a condition that cites L7 or L8", l)
 					}
+				case recorded(l, id, ""):
+					if !slices.ContainsFunc(e.Conditions, func(c condition) bool { return c.Row == "L7" }) {
+						fail(id, "%s needs a condition that cites L7; the owner recorded it by name", l)
+					}
 				default:
 					fail(id, "linked licence %s is outside L7", l)
 				}
+			}
+			// The licence that the owner recorded for typing-extensions, Python-2.0.1,
+			// stands on that entry and on the entry of the standard library alone
+			// (ADR-054 decision 42, widened by G4-D31).
+			if slices.Contains(ids, "Python-2.0.1") && !recorded("Python-2.0.1", id, "") {
+				fail(id, "Python-2.0.1 is a licence that the owner recorded by name for typing-extensions and for the standard library of CPython 3.12 alone (ADR-054 decision 42)")
 			}
 		}
 		if e.Verdict == "replace-or-rebuild" {
