@@ -65,8 +65,16 @@
 # start it after that stop, which a restart is: a provider that leaves the instance
 # running on its old key passed both (fifth review round of group 3; ADR-061 decisions
 # 45 and 73).
+# 0.6 adds CheckReport.Manifest, the manifest as boot's strict reader read it at step 1,
+# which the library fills from launch 0.6's ManifestSummary.Manifest; the per-language
+# default of NewRequest.Runtime (inproc for go, remote for python); and the refusals of
+# python in process and of a Python form of a registry not marked contrib, with the case
+# "a language with no template" moved to rust (ADR-048 decision 41; ADR-061 decisions 30
+# and 50, their notes of 2026-12-11; G4-D15, G4-D43, G4-D49). compatibleFrom stays 0.1.
+# The cases of the minor join Run, each with the suite revision raised (ADR-060 decision
+# 10), in the commit whose code makes the row pass it (ADR-063 decision 29).
 key: operations
-version: "0.5"
+version: "0.6"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"

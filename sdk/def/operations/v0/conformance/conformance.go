@@ -68,8 +68,12 @@ type Setup struct {
 	Artifact operations.Inspected
 
 	// Template is what the toolbox's Template answers for the Go template of echoers,
-	// by path; it has no other template. use sets the suite's.
+	// by path. use sets the suite's.
 	Template map[string][]byte
+	// PyTemplate is what the toolbox's Template answers for the Python template of
+	// echoers, by path; nil until the template lands with T4 (G4-D51). use sets the
+	// suite's.
+	PyTemplate map[string][]byte
 	// Plugin is what the toolbox finds in the plugin of plugin check or plugin pack:
 	// ReadManifest answers its summary, PackSummary unless a case sets one, Suite
 	// fails the obligations of echoers in Failed, and the plugin's own tests skip the
@@ -153,9 +157,15 @@ type Plugin struct {
 // Template is the Go template of echoers of the suite.
 var Template = map[string][]byte{"plugin.go": []byte("package echo\n"), "internal/echo/echo.go": []byte("package echo\n")}
 
+// PyTemplate is the Python template of echoers of the suite, which the template and the
+// example of T4 write (ADR-061 decision 51; G4-D51); nil until then, so the case of it
+// stays marked until that lane.
+var PyTemplate map[string][]byte
+
 // Echo is the plugin of the suite: acme/echo, in process, contributing to echoers.
 var Echo = launch.ManifestSummary{ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"inproc"},
-	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}}}
+	Registers: []string{"echoers"}, Definitions: map[string][]string{"echoers": {"0.2"}},
+	Manifest: []byte(`{"configSchema":{},"durable":[],"hooks":[],"id":"acme/echo","license":"Apache-2.0","manifestVersion":"1.0","provides":[],"publisher":{"id":"acme"},"registers":[{"key":"echoers","major":0}],"requires":{"definitions":{"echoers":["0.2"]},"pluginApi":"0.4"},"runtimes":["inproc"],"scope":["process"],"stability":"experimental","title":"Acme echoer","uses":[],"version":"0.1.0"}`)}
 
 // EchoRemote is the remote plugin of the suite, acme/echo-remote, which contributes to
 // echoers as remote code (suite revision 8); RemoteRow is its row once installed, and
@@ -505,7 +515,7 @@ func Run(t *testing.T, mount Mount) {
 			}
 			for why, r := range map[string]operations.NewRequest{
 				"a registry with no template": {Registry: "tools", ID: "acme/x", Lang: "go", Dir: filepath.Join(u.s.Dir, "x")},
-				"a language with no template": {Registry: "echoers", ID: "acme/y", Lang: "python", Dir: filepath.Join(u.s.Dir, "y")},
+				"a language with no template": {Registry: "echoers", ID: "acme/y", Lang: "rust", Dir: filepath.Join(u.s.Dir, "y")},
 			} {
 				r.Caller = u.caller()
 				if w, err := u.ops.New(t.Context(), r); !errors.Is(err, operations.ErrRefused) || len(w.Paths) != 0 {
@@ -1300,7 +1310,7 @@ func use(t *testing.T, mount Mount, s Setup) *user {
 	}
 	rendered := maps.Clone(Rendered)
 	maps.Copy(rendered, s.Rendered)
-	s.Shipped, s.Rendered, s.Images, s.Artifact, s.Template, s.Built = Shipped, rendered, Images, Artifact, Template, Built
+	s.Shipped, s.Rendered, s.Images, s.Artifact, s.Template, s.PyTemplate, s.Built = Shipped, rendered, Images, Artifact, Template, PyTemplate, Built
 	if s.Plugin.Summary.ID == "" {
 		s.Plugin.Summary = PackSummary
 	}
@@ -1540,4 +1550,74 @@ func norm(ss []operations.Signer) []operations.Signer {
 		}
 	}
 	return out
+}
+
+// The cases of operations 0.6, whose names RunPending uses until each joins Run (ADR-063
+// decision 29). A mark names the case by the same name.
+const (
+	caseNewRefusals    = "operations.O43 plugin new refuses Python in process, a Python form of a registry not marked contrib, and a language with no template, and writes nothing"
+	caseNewPython      = "operations.O44 plugin new writes the Python template of echoers, with and without --runtime remote"
+	caseReportManifest = "operations.O45 plugin check carries the manifest as read in its report"
+)
+
+// newRefusals is plugin new's refusals of 0.6 (ADR-061 decision 50; G4-D49): Python in
+// process, a Python form of a registry not marked contrib and a language with no
+// template, each with nothing written.
+func newRefusals(t *testing.T, mount Mount) {
+	u := use(t, mount, Setup{})
+	for why, c := range map[string]struct {
+		r    operations.NewRequest
+		text string
+	}{
+		"Python in process":           {operations.NewRequest{Registry: "echoers", ID: "acme/py", Lang: "python", Runtime: "inproc"}, "in process"},
+		"a Python form of commands":   {operations.NewRequest{Registry: "commands", ID: "acme/cmd", Lang: "python", Runtime: "remote"}, "not marked contrib"},
+		"a language with no template": {operations.NewRequest{Registry: "echoers", ID: "acme/rs", Lang: "rust"}, "go and python"},
+	} {
+		c.r.Caller, c.r.Dir = u.caller(), filepath.Join(u.s.Dir, "new-"+c.r.Lang+"-"+runtimeName(c.r.Runtime))
+		w, err := u.ops.New(t.Context(), c.r)
+		if !errors.Is(err, operations.ErrRefused) || len(w.Paths) != 0 || !strings.Contains(err.Error(), c.text) {
+			t.Errorf("%s: New = %v, %v; want ErrRefused with %q and nothing written", why, w.Paths, err, c.text)
+		}
+		if _, err := os.Stat(c.r.Dir); err == nil {
+			t.Errorf("%s wrote %s", why, c.r.Dir)
+		}
+	}
+}
+
+// newPythonTemplate is plugin new of a Python plugin of echoers, with the runtime that
+// the language defaults to and with remote: the template of the suite written into the
+// directory. The template lands with T4.
+func newPythonTemplate(t *testing.T, mount Mount) {
+	u := use(t, mount, Setup{})
+	for _, runtime := range []string{"", "remote"} {
+		dir := filepath.Join(u.s.Dir, "echo-python-"+runtimeName(runtime))
+		r := operations.NewRequest{Caller: u.caller(), Registry: "echoers", ID: "acme/echo-python", Lang: "python", Runtime: runtime, Dir: dir}
+		w, err := u.ops.New(t.Context(), r)
+		var want []string
+		for p := range PyTemplate {
+			want = append(want, filepath.Join(dir, filepath.FromSlash(p)))
+		}
+		slices.Sort(want)
+		if err != nil || !slices.Equal(w.Paths, want) {
+			t.Fatalf("plugin new of Python at runtime %q = %v, %v; want the template's paths %v", runtime, w.Paths, err, want)
+		}
+	}
+}
+
+// manifestInReport is step 1's manifest carried in the report (ADR-048 decision 41;
+// G4-D43), in the form of the summary that the toolbox's ReadManifest answers.
+func manifestInReport(t *testing.T, mount Mount) {
+	u := use(t, mount, Setup{Plugin: Plugin{Summary: Echo, Skipped: []string{"TestTwoTenants"}}})
+	r := u.check()
+	if got := string(r.Manifest); got != string(Echo.Manifest) {
+		t.Errorf("the report's manifest as read = %s; want %s", got, Echo.Manifest)
+	}
+}
+
+// runtimeName is r, or "default" for an empty runtime, for the directory of a case.
+func runtimeName(r string) string {
+	if r == "" {
+		return "default"
+	}
+	return r
 }

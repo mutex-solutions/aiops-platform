@@ -1,9 +1,9 @@
-usage: aiopsctl plugin new <registry> <id> [--lang go] [--runtime inproc|remote] [--contrib] [--against <dist.yaml>] [--plugin <id>]...
+usage: aiopsctl plugin new <registry> <id> [--lang go|python] [--runtime inproc|remote] [--contrib] [--against <dist.yaml>] [--plugin <id>]...
 
 Write a new plugin from the template of a registry, or a connector pack of a release.
 
 Flags:
-  --lang go                the language of the plugin
+  --lang go|python         the language of the plugin
   --runtime inproc|remote  run the plugin in the server's process, or as remote code in a process of its own
   --contrib                write the plugin under the owner contrib
   --against <dist.yaml>    the published signed manifest of the release to check against
