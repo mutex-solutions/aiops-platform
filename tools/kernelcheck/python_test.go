@@ -1,0 +1,216 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+)
+
+// pyRegister is the register that the cases over the Python imports read: the entry of
+// the Python package protobuf, under the prefix google.protobuf, which lists python
+// among its importers (ADR-054 decisions 29 and 38).
+const pyRegister = `
+entries:
+  - id: protobuf
+    packages: [protobuf]
+    imports:
+      python: [google.protobuf]
+    importers:
+      - {dir: python, decision: an accepted decision}
+`
+
+// pyRoot writes a repository that holds the Python file under test and, when stdlib is
+// given, the list of standard library names at tools/python-stdlib.txt. A nil list
+// writes no file, as a tree that holds none.
+func pyRoot(t testing.TB, file, src string, stdlib ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	write(t, root, file, src)
+	if stdlib != nil {
+		write(t, root, "tools/python-stdlib.txt", "# the names of CPython 3.12.16\n"+strings.Join(stdlib, "\n")+"\n")
+	}
+	write(t, root, "register.yaml", pyRegister)
+	return root
+}
+
+// pyImports runs the imports command on the tree under test.
+func pyImports(t testing.TB, root string) (string, error) {
+	t.Helper()
+	return capture(t, func() error { return run([]string{"imports", root, filepath.Join(root, "register.yaml")}) })
+}
+
+// capture runs f with the standard output read back, and returns what it wrote.
+func capture(t testing.TB, f func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	runErr := f()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), runErr
+}
+
+// U2 reads the import and the from statements of every Python file under python/ from
+// the commit that creates it, a generated file included (ADR-054 decisions 13, 29 and
+// 38): an import names a module of tools/python-stdlib.txt, a module of python/ itself or
+// a prefix of imports.python of an entry that lists the directory among its importers,
+// and nothing else.
+func TestPythonImports(t *testing.T) {
+	expectfail.Run(t, "imports reads no Python file yet", func(t testing.TB) {
+		t.Helper()
+		root := pyRoot(t, "python/x.py", "import yaml\n", "os", "sys")
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python/x.py:1: imports yaml") {
+			t.Errorf("import yaml under python/: %v", err)
+		}
+	})
+	expectfail.Run(t, "a from statement is read as its module joined with each name", func(t testing.TB) {
+		t.Helper()
+		root := pyRoot(t, "python/aiops_sdk/serve.py", "from google import protobuf\n", "os")
+		if _, err := pyImports(t, root); err != nil {
+			t.Errorf("from google import protobuf, which the entry places: %v", err)
+		}
+		write(t, root, "register.yaml", strings.Replace(pyRegister, "dir: python", "dir: boot", 1))
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "imports google.protobuf") {
+			t.Errorf("a prefix of an entry that lists no such importer: %v", err)
+		}
+		root = pyRoot(t, "python/aiops_sdk/serve.py", "from google import api\n", "os")
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "imports google.api") {
+			t.Errorf("google.api beside a prefix google.protobuf: %v", err)
+		}
+	})
+	expectfail.Run(t, "the reader skips strings and comments and joins continued statements", func(t testing.TB) {
+		t.Helper()
+		root := t.TempDir()
+		write(t, root, "tools/python-stdlib.txt", "os\n")
+		write(t, root, "register.yaml", pyRegister)
+		write(t, root, "python/aiops_sdk/__init__.py", "")
+		write(t, root, "python/aiops_sdk/_defs.py", "")
+		write(t, root, "python/x.py", strings.Join([]string{
+			"from . import _missing",
+			"from . import aiops_sdk",
+			"from aiops_sdk import (",
+			"    _defs,",
+			")",
+			"from aiops_sdk.\\",
+			"    _defs import X",
+			`note = "import yaml"`,
+			`label = f"from yaml import {note!r}"`,
+			"# import yaml",
+			"",
+		}, "\n"))
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python/x.py:1: imports ._missing") ||
+			strings.Count(err.Error(), "python/x.py:") != 1 {
+			t.Errorf("a relative import of a module that python/ lacks: %v", err)
+		}
+	})
+	expectfail.Run(t, "a standard library name passes only from the list file", func(t testing.TB) {
+		t.Helper()
+		root := pyRoot(t, "python/x.py", "import os\nimport json\n", "os")
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python/x.py:2: imports json") ||
+			strings.Contains(err.Error(), "imports os") {
+			t.Errorf("os is in the list and json is not: %v", err)
+		}
+		root = pyRoot(t, "python/x.py", "import os\n", nil...)
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python-stdlib.txt") {
+			t.Errorf("no list file: %v", err)
+		}
+	})
+	expectfail.Run(t, "the header of a generated file exempts no import", func(t testing.TB) {
+		t.Helper()
+		root := pyRoot(t, "python/aiops_sdk/defs/x_pb2.py",
+			"# Generated by the protocol buffer compiler.  DO NOT EDIT!\n# source: sdk/remote/x/x.proto\n\nimport yaml\n", "os")
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python/aiops_sdk/defs/x_pb2.py:4: imports yaml") {
+			t.Errorf("a generated file is read as a written one: %v", err)
+		}
+	})
+}
+
+// The Python line count of ADR-063 decisions 36 and 53: every .py under python/ counts,
+// a named directory is skipped, a file whose leading comment lines carry the header of
+// the compiler or of the adapter generator and whose name a generated= pattern matches is
+// listed apart, one with a header and no pattern is counted, and the count above the cap
+// fails.
+func TestPythonLines(t *testing.T) {
+	expectfail.Run(t, "lines reads no Python file yet", func(t testing.TB) {
+		t.Helper()
+		root := t.TempDir()
+		write(t, root, "python/aiops_sdk/a.py", "x = 1\ny = 2\n")
+		write(t, root, "python/aiops_sdk/sub/b.py", "x = 1\ny = 2\nz = 3\n")
+		write(t, root, "python/aiops_sdk/other.py", "# Generated by the protocol buffer compiler.  DO NOT EDIT!\nx = 1\ny = 2\n")
+		write(t, root, "python/aiops_sdk/defs/zz_glue.py", "# Code generated by adaptergen from x.proto. DO NOT EDIT!\n"+strings.Repeat("x = 1\n", 30))
+		write(t, root, "python/tests/test_a.py", strings.Repeat("z = 3\n", 30))
+		lines := func(cap string) (string, error) {
+			return capture(t, func() error {
+				return run([]string{"lines", filepath.Join(root, "python"), cap, "provisional",
+					"lang=python", "generated=*_pb2.py", "generated=zz_*.py", "tests"})
+			})
+		}
+		out, err := lines("7")
+		if err == nil || !strings.Contains(err.Error(), "total 8 lines exceeds cap 7") {
+			t.Errorf("a count of 8 under the cap 7: %v", err)
+		}
+		if !strings.Contains(out, "zz_glue.py (generated)") {
+			t.Errorf("the generated file is not listed apart:\n%s", out)
+		}
+		if !strings.Contains(out, "other.py (says it is generated") {
+			t.Errorf("a file with a header and no pattern is not counted:\n%s", out)
+		}
+		if strings.Contains(out, "test_a.py") {
+			t.Errorf("the named directory tests is counted:\n%s", out)
+		}
+		if _, err := lines("8"); err != nil {
+			t.Errorf("a count of 8 under the cap 8: %v", err)
+		}
+	})
+}
+
+// expectfail reads the mark of a Python test (ADR-063 decision 29; G4-D21): each decorator
+// @pytest.mark.xfail(strict=True, reason="expectfail: ...") under python/ is listed with
+// its reason, and an xfail without strict=True is refused, so no failing test sits behind
+// a mark that the report neither lists nor counts.
+func TestPythonMarks(t *testing.T) {
+	expectfail.Run(t, "expectfail reads no Python mark yet", func(t testing.TB) {
+		t.Helper()
+		root := t.TempDir()
+		write(t, root, "python/tests/test_build.py", strings.Join([]string{
+			"import pytest",
+			"",
+			`@pytest.mark.xfail(strict=True, reason="expectfail: the backend is not written")`,
+			"def test_build():",
+			"    assert False",
+			"",
+		}, "\n"))
+		marks, err := expectFailMarks(root)
+		want := []string{`python/tests/test_build.py:3: expectfail: the backend is not written`}
+		if err != nil || !slices.Equal(marks, want) {
+			t.Errorf("marks %q, err %v; want %q", marks, err, want)
+		}
+		out, err := capture(t, func() error { return run([]string{"expectfail", root}) })
+		if err != nil || !strings.Contains(out, "expectfail: the backend is not written") {
+			t.Errorf("the report of a Python mark: %v\n%s", err, out)
+		}
+	})
+	expectfail.Run(t, "an xfail without strict=True is no mark yet", func(t testing.TB) {
+		t.Helper()
+		root := t.TempDir()
+		write(t, root, "python/tests/test_build.py", "import pytest\n\n@pytest.mark.xfail(reason=\"expectfail: later\")\ndef test_build():\n    assert False\n")
+		if _, err := expectFailMarks(root); err == nil || !strings.Contains(err.Error(), "python/tests/test_build.py:3") {
+			t.Errorf("an xfail without strict=True: %v", err)
+		}
+	})
+}
