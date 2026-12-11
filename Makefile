@@ -500,7 +500,7 @@ python: python-env
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
 	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
 	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
-	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
 	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
@@ -637,7 +637,7 @@ check:
 	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
 	@# python/ except tests/ and the generated files, _build/ included, counted from the
 	@# commit that creates the directory (G4-D1).
-	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 2900 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(KC) lines tools/adaptergen 2100 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional

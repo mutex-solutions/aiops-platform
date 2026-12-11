@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 import grpc
 from google.protobuf.message import DecodeError
 
-from . import _calls, _decl, _defs, _listen, _schema, _text, errors
+from . import _calls, _decl, _defs, _listen, _schema, _session, _text, errors
 from ._wire import handshake_pb2, remote_v0_pb2, zz_glue
 
 #: The name of the distribution, which `Hello.diagnostics` carries as `sdk` (G4-D34).
@@ -65,7 +65,7 @@ class Host:
         self.log = errors.log
         self.connections: dict[str, Conn] = {}
         self.lock = threading.Lock()
-        self.activations: dict[str, object] = {}
+        self.activations: dict[str, _session.Activation] = {}
         self.definitions = sorted({str(c.definition) for c in declarations.contributions} | {str(l.definition) for l in declarations.listeners})
         self.modules = modules(self.definitions)
         self.volatile = _schema.volatile(declarations.config)
@@ -140,10 +140,14 @@ class Host:
         answer = handshake_pb2.Hello(majors=list(MAJORS), kind=handshake_pb2.PLUGIN, diagnostics=diagnostics())
         return answer.SerializeToString()
 
-
     def session(self, requests, grpc_ctx):
-        """session is refused until the commit that serves it: the glue of the protocol needs a behavior."""
-        _calls.abort(grpc_ctx, errors.protocol("a session before the session of this SDK is served"))
+        """session serves the one session of a connection (decisions 4 and 5)."""
+        conn = self.connections.get(grpc_ctx.peer())
+        if conn is None or not conn.hello or not conn.major or conn.session:
+            _calls.abort(grpc_ctx, errors.protocol("a session that does not follow one Hello with a common major on its connection"))
+        conn.session = True
+        return _session.Session(self, grpc_ctx, requests).run()
+
 
 def modules(definitions: list) -> list:
     """modules is the generated module of each definition that serve() serves, found in the process."""

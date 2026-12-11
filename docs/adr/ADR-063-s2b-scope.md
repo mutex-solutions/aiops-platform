@@ -1350,6 +1350,19 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     the exit settles by the rule above; and holding the generator at 1,600 with the
     Python writer compressed, which the note above refuses too.
 
+    Note of 2026-12-12, group 4, the Python SDK's `serve()`, decided under the owner's
+    delegation of 2026-12-05 (G4-D1, G4-D22). The hand-written Python of `aiops-sdk`
+    measures 2,825 lines at the commit that adds `_session.py`, over the provisional cap
+    of 2,500 that the note of 2026-12-11 above fixes: M4's declarations and writer hold
+    1,219 of them (`_decl.py` 355, `_schema.py` 316, `_manifest.py` 480 and `_cli.py` 68),
+    and S4's `serve()` holds 1,307 (`serve.py` 256, `errors.py` 174, `_session.py` 453,
+    `_calls.py` 156, `_listen.py` 131, `context.py` 77 and `_text.py` 60), the rest being
+    the in-tree backend and the package files of P4 and G4. The provisional cap rises to
+    2,900, the least whole hundred above the count, in the Makefile, `ci.yml` and the caps
+    list of `tools/kernelcheck` together, and the same line of the Python job. Not chosen:
+    a cap of 2,800, which the count passes; and a second count for `serve()` alone, which
+    the round rule of this decision does not admit.
+
 ### CI jobs
 
 37. Added to `.github/workflows/ci.yml` and mirrored in the Makefile, as at S2a (ADR-060

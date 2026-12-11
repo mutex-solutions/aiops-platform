@@ -24,21 +24,13 @@ from pathlib import Path
 
 import pytest
 
-#: The mark of the cases of commit 6 and of commit 7, each removed by the commit that passes it.
-EXPECTFAIL6 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() runs the session")
-EXPECTFAIL7 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() serves the calls")
-
 try:  # the commit before serve() exists: every case is marked expected to fail
-    from aiops_sdk import _decl, _listen, _schema, errors
+    from aiops_sdk import _decl, _listen, _schema, _session, errors
     from aiops_sdk import serve as _serve_function
 
     serve = sys.modules["aiops_sdk.serve"]
 except ImportError:
-    _decl = _listen = _schema = errors = serve = None
-try:
-    from aiops_sdk import _session
-except ImportError:
-    _session = None
+    _decl = _listen = _schema = _session = errors = serve = None
 try:
     from aiops_sdk import context as callctx
 except ImportError:
@@ -299,7 +291,6 @@ def test_the_hello_bounds_are_measured_on_the_raw_bytes():
 # The session.
 
 
-@EXPECTFAIL6
 def test_open_answers_identify():
     host = Host(declarations(contributions=contributions(Echoer)))
     host.definitions = ["echoers@0.2"]
@@ -311,7 +302,6 @@ def test_open_answers_identify():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_a_second_open_is_refused_protocol():
     stage = Stage(Host(declarations()))
     open_session(stage)
@@ -321,7 +311,6 @@ def test_a_second_open_is_refused_protocol():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_an_activate_before_open_is_refused_protocol():
     stage = Stage(Host(declarations()))
     activate(stage)
@@ -330,7 +319,6 @@ def test_an_activate_before_open_is_refused_protocol():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_each_register_is_awaited_before_activated():
     host = Host(declarations(contributions=contributions(Echoer, Second), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -350,7 +338,6 @@ def test_each_register_is_awaited_before_activated():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_two_listeners_register_at_their_two_stages():
     listeners = (
         _decl.Listener(func=lambda ctx, msg: None, definition=probe_v0.DEFINITION, hook=probe_v0.PROBE_SEEN, stage="early", config=None, needs=(), wants=()),
@@ -374,7 +361,6 @@ def test_two_listeners_register_at_their_two_stages():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_a_refused_register_gives_activated_unknown_with_its_text_and_disposes():
     host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -390,7 +376,6 @@ def test_a_refused_register_gives_activated_unknown_with_its_text_and_disposes()
     stage.close()
 
 
-@EXPECTFAIL6
 def test_a_deactivate_of_an_unknown_activation_is_refused_protocol():
     stage = Stage(Host(declarations()))
     open_session(stage)
@@ -400,7 +385,6 @@ def test_a_deactivate_of_an_unknown_activation_is_refused_protocol():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_activate_register_activated_deactivate():
     host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -414,7 +398,6 @@ def test_activate_register_activated_deactivate():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_an_update_config_without_a_hand_off_is_refused_protocol():
     host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -435,7 +418,6 @@ class Config:
     note: str = "a"
 
 
-@EXPECTFAIL6
 def test_an_update_calls_config_updated_with_the_whole_config(monkeypatch):
     seen = []
 
@@ -457,7 +439,6 @@ def test_an_update_calls_config_updated_with_the_whole_config(monkeypatch):
     stage.close()
 
 
-@EXPECTFAIL6
 def test_an_update_of_an_activation_the_session_does_not_hold_is_refused_protocol():
     host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)), volatile=True)
     stage = Stage(host)
@@ -472,7 +453,6 @@ def test_an_update_of_an_activation_the_session_does_not_hold_is_refused_protoco
     stage.close()
 
 
-@EXPECTFAIL6
 def test_an_error_of_config_updated_ends_with_its_status(monkeypatch):
     class Fails(Echoer):
         def config_updated(self, config):
@@ -491,7 +471,6 @@ def test_an_error_of_config_updated_ends_with_its_status(monkeypatch):
     stage.close()
 
 
-@EXPECTFAIL6
 def test_effect_ids_increase_under_concurrent_registration():
     host = Host(declarations(contributions=contributions(Echoer, Second), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -522,7 +501,6 @@ def test_effect_ids_increase_under_concurrent_registration():
     stage.close()
 
 
-@EXPECTFAIL6
 def test_one_pong_and_one_unknown_result_are_pending():
     host = Host(declarations())
     stage = Stage(host)
@@ -602,7 +580,6 @@ def test_the_attribute_of_a_callback_key_is_its_object_in_lower_case():
     assert callctx.attribute(probe_v0.PROBE_SEEN) == "probe_seen"
 
 
-@EXPECTFAIL7
 def test_a_callback_with_no_deadline_is_refused_locally():
     session, activation = bare_session()
     with pytest.raises(errors.NoDeadline):
@@ -610,7 +587,6 @@ def test_a_callback_with_no_deadline_is_refused_locally():
     assert session.out.empty()
 
 
-@EXPECTFAIL7
 def test_a_callback_whose_deadline_has_passed_is_refused_locally():
     session, activation = bare_session()
     with pytest.raises(errors.DeadlineExceeded):
@@ -618,7 +594,6 @@ def test_a_callback_whose_deadline_has_passed_is_refused_locally():
     assert session.out.empty()
 
 
-@EXPECTFAIL7
 def test_a_callback_cancelled_at_the_send_lock_is_refused_locally():
     session, activation = bare_session()
     session.sending.acquire()
@@ -630,7 +605,6 @@ def test_a_callback_cancelled_at_the_send_lock_is_refused_locally():
     assert session.out.empty()
 
 
-@EXPECTFAIL7
 def test_a_callback_over_the_bound_is_refused_locally():
     session, activation = bare_session()
     with pytest.raises(errors.RemoteError) as caught:
@@ -639,7 +613,6 @@ def test_a_callback_over_the_bound_is_refused_locally():
     assert session.out.empty()
 
 
-@EXPECTFAIL7
 def test_a_callback_rounds_its_timeout_up_and_returns_the_payload():
     session, activation = bare_session()
     deadline = time.monotonic() + 1.2
