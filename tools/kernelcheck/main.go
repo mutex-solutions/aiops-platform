@@ -427,14 +427,25 @@ func checkTestCtor(root string) error {
 // its connection from its caller and the exported function that does: Over of the kernel
 // side and Over of the proxy plugin (its note of 2026-12-05; the owner answers of
 // 2026-12-05 on group 2, answer G2-Q4, under ADR-041 decision 35).
-var seams = []struct{ dir, name string }{{"sdk/remote/kernelside", "Over"}, {"plugins/remote", "Over"}}
+// seams are the functions of ADR-044 decision 32 that only their own package and the
+// directories that also lists may reference. The cross tests of serve() in test/remotewire
+// drive the kernel side through kernelside.Over (the addition of 2026-12-11 under
+// ADR-044 decision 37; G4-D22).
+var seams = []struct {
+	dir, name string
+	also      []string
+}{
+	{"sdk/remote/kernelside", "Over", []string{"internal/remotesuite", "test/remotewire"}},
+	{"plugins/remote", "Over", []string{"internal/remotesuite"}},
+}
 
 // checkSeams fails when a .go file, tests included, references a seam outside the
 // directory of the seam's package and internal/remotesuite (ADR-044 decisions 32 and 37).
 func checkSeams(root string) error {
 	var bad []string
 	for _, s := range seams {
-		b, err := refs(root, s.dir, s.name, func(dir string) bool { return dir == s.dir || dir == "internal/remotesuite" })
+		home := append([]string{s.dir}, s.also...)
+		b, err := refs(root, s.dir, s.name, func(dir string) bool { return slices.Contains(home, dir) })
 		if err != nil {
 			return err
 		}

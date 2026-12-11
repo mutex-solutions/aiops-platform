@@ -1718,6 +1718,16 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
     The cases that drive the binary against a process are those of ADR-063 decisions
     27 and 28, on the `aiopsctl` of the test release.
 
+    Note of 2026-12-11, group 4, the cross tests of serve() (G4-D22). The fence of
+    this decision gains one directory for the kernel side's seam alone: the Go cross
+    tests of `serve()` in `test/remotewire` drive the kernel side through
+    `kernelside.Over` in the Unix form and through `kernelside.Dial` in the TLS form,
+    as the plan of group 4 decides, so `checkSeams` admits `test/remotewire` for `Over`
+    of `sdk/remote/kernelside` and for no other seam, and `TestSeam` holds the
+    admission. Not chosen: a scripted kernel written in Python, which would make the
+    kernel side's reader the test's own code; and a second seam in the proxy's package,
+    which the tests of a Python instance do not reference.
+
     Note of 2026-12-11, group 4, decided under the owner's delegation of
     2026-12-05 (G4-D3). The sentence "`make check` runs no interpreter" of
     ADR-054 decision 38 is read as its U2 clause alone: the clause reads a
