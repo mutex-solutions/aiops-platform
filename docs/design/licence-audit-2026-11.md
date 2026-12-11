@@ -520,8 +520,8 @@ legal advice.
    carried by nothing.
 4. **pip.** The archive's ensurepip carries `pip-26.3-py3-none-any.whl`, newer
    than the `pip-25.0.1` wheel that `Lib/ensurepip/_bundled` holds at tag
-   `v3.12.16`. Its `METADATA` declares `License-Expression: MIT`, and seventeen
-   packages are vendored under `pip/_vendor` from CacheControl 0.14.4 to urllib3
+   `v3.12.16`. Its `METADATA` declares `License-Expression: MIT`, and eighteen
+   packages are vendored under `pip/_vendor`, from CacheControl 0.14.4 to urllib3
    2.8.0, each with its licence file under `pip-26.3.dist-info/licenses/`. Two
    are outside the plain permissive set: `certifi` under MPL-2.0 and `distlib`
    under the PSF licence of its own file; MPL-2.0 is on 7.1 with its recorded
@@ -595,9 +595,9 @@ it at the tag or the commit that the build list names
 (`raw.githubusercontent.com/<owner>/<project>/<tag or commit>/<path>`), and, for
 the four projects whose release is a source archive and not a repository tag,
 inside the archive of that release as the build list names it, unpacked outside
-the repository. The archive's build list names five development libraries that
-its interpreter links statically and, beside them, ncurses, libedit, libuuid and
-Tcl/Tk; the strings and the symbol table of `python/bin/python3.12` name the
+the repository. The archive's build list names the development libraries that its
+interpreter links statically, OpenSSL, libffi, SQLite, expat, mpdecimal, zlib,
+bzip2 and xz, and, beside them, ncurses, libedit, libuuid and Tcl/Tk; the strings and the symbol table of `python/bin/python3.12` name the
 version of each that prints one, and `pkgconf`, `autoconf`, `m4`, `patchelf` and
 the compiler of the release appear in the list as tools of the build, not as
 libraries of the archive (they are in no file of it).
