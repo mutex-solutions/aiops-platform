@@ -25,5 +25,5 @@ durable: []
 requires:
   pluginApi: "0.4"
   definitions:
-    launch: ["0.5"]
+    launch: ["0.6"]
     toy: ["0.1"]
