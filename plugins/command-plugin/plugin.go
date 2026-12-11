@@ -301,8 +301,9 @@ func inspect(ctx context.Context, ops operations.Operations, inv commands.Invoca
 
 // escapeC1 escapes U+007F and U+0080 to U+009F in s, the range that a terminal reads as a
 // control sequence and that encoding/json writes raw, as the JSON string escape of their
-// code points, so that the report of plugin check --json prints no such character
-// (ADR-060 decision 46).
+// code points, so that the report of plugin check --json prints no such character (the
+// paragraph "What a peer supplies never reads as a command" of ADR-061, which names the
+// function that quotes a control character).
 func escapeC1(s string) string {
 	var b strings.Builder
 	for _, r := range s {
