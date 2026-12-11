@@ -46,7 +46,6 @@ def entries(path: Path) -> list[str]:
         return tf.getnames()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: X4 build")
 def test_the_backend_builds_a_wheel_and_an_sdist_without_tests(tmp_path):
     mod = backend()
     wheel = tmp_path / mod.build_wheel(str(tmp_path))
@@ -61,7 +60,6 @@ def test_the_backend_builds_a_wheel_and_an_sdist_without_tests(tmp_path):
         assert "aiops_sdk-0.0.0.dist-info/METADATA" in zf.namelist()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: X4 build")
 def test_the_installed_metadata():
     md = importlib.metadata.metadata("aiops-sdk")
     assert md["Name"] == "aiops-sdk"
@@ -81,7 +79,6 @@ def test_the_installed_metadata():
     assert [f for f in files if f.startswith("THIRD_PARTY_LICENSES/")]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: X4 build")
 def test_the_entry_points():
     eps = importlib.metadata.entry_points()
     scripts = {e.name: e.value for e in eps.select(group="console_scripts") if e.name == "aiops-sdk"}
@@ -90,7 +87,6 @@ def test_the_entry_points():
     assert plugin == {"aiops_sdk": "aiops_sdk.testing._plugin"}
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: X4 build")
 def test_record_hashes_and_two_equal_builds(tmp_path):
     mod = backend()
     first, second = tmp_path / "one", tmp_path / "two"
@@ -112,7 +108,6 @@ def test_record_hashes_and_two_equal_builds(tmp_path):
             assert digest == "sha256=" + want, member
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: X4 build")
 def test_the_release_rule():
     mod = backend()
     cases = json.loads((Path(__file__).parent / "data" / "versions.json").read_text())["cases"]

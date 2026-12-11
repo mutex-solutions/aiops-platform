@@ -468,6 +468,10 @@ python-env: $(PYFETCHED)
 	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIR)/sdist/$(GRPCIO_SDIST) | sha256sum -c - || exit 1; \
 	$(PY) -I -m pip install --require-hashes --no-index --only-binary=:all: --no-deps \
 		--find-links $(PYDIR)/wheelhouse -r python/constraints.txt || exit 1; \
+	rm -f $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl; \
+	$(PY) -I -m pip wheel --no-deps --no-index --no-build-isolation ./python \
+		-w $(PYLOCAL)/wheelhouse || exit 1; \
+	$(PY) -I -m pip install --no-deps --no-index $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl || exit 1; \
 	$(PY) -I -m pip check || exit 1; \
 	printf 'PATH=%s/venv/bin:$$PATH\nAIOPS_PYTHON=%s\nAIOPS_SDK=%s/venv/bin/aiops-sdk\nPYTHONDONTWRITEBYTECODE=1\n' \
 		$(PYLOCAL) $(PY) $(PYLOCAL) > $(PYENV); \
@@ -485,15 +489,24 @@ python: python-env
 	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
+	@# -p no:aiops_sdk keeps pytest from loading the plugin of aiops_sdk.testing, which the
+	@# wheel declares and whose module the lane that tests the fixture adds; the step fails
+	@# on a skip, since the job runs every case.
+	@out=$$(PYTHONPATH=$(CURDIR)/python/tests \
+		$(PY) -I -B -m pytest -p no:cacheprovider -p no:aiops_sdk -q python/tests 2>&1); s=$$?; echo "$$out"; \
+	[ $$s -eq 0 ] || exit $$s; \
+	if echo "$$out" | grep -qE '[0-9]+ skipped'; then \
+		echo 'python: a case of python/tests skipped, and the Python job runs every case'; exit 1; fi
 
-# `make python-dist` keeps the grpcio sdist of the pin in $(PYDIST)/mpl-sources/, beside
-# the APSL-2.0 text of 10.5 (b) and the notice of Lucent Technologies of 10.5 (c),
-# unmodified, as ADR-054 decision 50 has it (G4-D32). The wheel and the sdist of aiops-sdk
-# join it in the commit that adds the backend. It fetches nothing: the sdist comes from the
-# shared cache (G4-D39).
+# `make python-dist` writes the release output of aiops-sdk (ADR-041 decision 34; ADR-044
+# decision 6; G4-D32) into $(PYDIST), with AIOPS_RELEASE setting the version, and keeps the
+# grpcio sdist of the pin in mpl-sources/ beside the APSL-2.0 text of 10.5 (b) and the
+# notice of Lucent Technologies of 10.5 (c), unmodified, as ADR-054 decision 50 has it. It
+# fetches nothing: the sdist comes from the shared cache (G4-D39).
 .PHONY: python-dist
 python-dist: python-env
 	@mkdir -p $(PYDIST)/mpl-sources
+	$(PY) -I -B -c 'import sys; sys.path.insert(0, "python/_build"); import backend; print(backend.build_wheel("$(PYDIST)")); print(backend.build_sdist("$(PYDIST)"))'
 	cp $(PYDIR)/sdist/$(GRPCIO_SDIST) $(PYDIST)/mpl-sources/$(GRPCIO_SDIST)
 	cp python/THIRD_PARTY_LICENSES/cares-APSL-2.0.txt $(PYDIST)/mpl-sources/APSL-2.0.txt
 	cp python/THIRD_PARTY_LICENSES/re2-dtoa-notice $(PYDIST)/mpl-sources/dtoa.txt
