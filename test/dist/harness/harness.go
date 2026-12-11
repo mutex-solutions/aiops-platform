@@ -134,6 +134,87 @@ func Remote(tb testing.TB, home, profile, name string, bundle []byte, definition
 	return remote(tb, home, profile, bin, manifest, bundle, definitions)
 }
 
+// PythonRemote installs a Python plugin of the directory dir, whose plugin.yaml is
+// committed, and starts its instance as the pinned interpreter runs it: `python -B -m
+// <package>`, in the plugin's own directory, with PYTHONPATH=<repository>/python/tests,
+// the two variables of ADR-041 decision 23 and the pairs of the throwaway home. It is the
+// harness of the cross tests of serve() (G4-D22), as Remote is the one of a Go plugin.
+// Call it from Options.Install.
+func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle []byte) error {
+	tb.Helper()
+	interpreter := os.Getenv("AIOPS_PYTHON")
+	if interpreter == "" {
+		return fmt.Errorf("AIOPS_PYTHON is not set: the Python instance of %s needs the pinned interpreter", dir)
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	if err != nil {
+		return err
+	}
+	m := struct{ ID string }{}
+	if err := yamlID(manifest, &m.ID); err != nil {
+		return err
+	}
+	if err := trusted.RemoteRow(tb, home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
+		return err
+	}
+	if err := operations.Pair(context.Background(), home, m.ID); err != nil {
+		return err
+	}
+	repo := filepath.Dir(filepath.Dir(distDir()))
+	for try := 0; try < 3; try++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		addr := l.Addr().String()
+		l.Close()
+		if startPython(tb, interpreter, repo, dir, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
+			return withLine(filepath.Join(home, "sidecars.json"), m.ID, addr)
+		}
+	}
+	return fmt.Errorf("the instance of %s does not listen", m.ID)
+}
+
+// startPython starts the Python plugin of dir as `python -B -m <package>` on addr, with
+// its credential directory, and reports whether it listens within 20 s: a TLS dial at
+// addr meets the instance's certificate, which no other process holds.
+func startPython(tb testing.TB, interpreter, repo, dir, creds, addr string) bool {
+	tb.Helper()
+	cert, err := os.ReadFile(filepath.Join(creds, "cert.pem"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	out := &syncBuf{}
+	cmd := proc.Command(context.Background(), interpreter, "-B", "-m", filepath.Base(dir))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(repo, "python", "tests"), "PYTHONDONTWRITEBYTECODE=1",
+		"AIOPS_REMOTE_LISTEN="+addr, "AIOPS_REMOTE_CREDENTIALS="+creds)
+	cmd.Stdout, cmd.Stderr = out, out
+	child, err := proc.Start(cmd)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	listened := false
+	tb.Cleanup(func() {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-child.Done():
+			if err := child.Err(); listened && err != nil {
+				tb.Errorf("the Python instance at %s ended with %v", addr, err)
+			}
+		case <-time.After(10 * time.Second):
+			child.Kill()
+		}
+		if tb.Failed() {
+			tb.Logf("the output of the Python instance at %s:\n%s", addr, out)
+		}
+	})
+	if listened = child.Listening(addr, cert, 20*time.Second); !listened {
+		child.Kill()
+	}
+	return listened
+}
+
 // RemoteExample installs the remote example of the plugin directory dir, its plugin.yaml
 // and its bundle.yaml, into home for profile and starts its instance, as Remote does for
 // a remote test plugin: its main is the package cmd/<name> of dir, where <name> is the
