@@ -1031,6 +1031,23 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       Through which command of `aiopsctl` the job reads a manifest is asked of ADR-041
       (decision 41).
 
+    Note of 2026-12-11, the Python SDK of group 4 (G4-D38, read with this decision and
+    with decision 41), decided under the owner's delegation of 2026-12-05. The corpus's
+    step 1 reads each written file through the command that decision 41 names, `plugin
+    check --json`, and that command boots only on a home whose current distribution is
+    the manifest its binary embeds. G4-D38's commands cannot make one: an `aiopsctl`
+    built in the repository embeds no release manifest, so gate check 5 denies every row
+    of the `cli` profile, and the first `key`, `dist sign`, `trust add` or `dist use` of
+    a fresh home never starts. The home is written therefore by the case `TestPythonHome`
+    of `cmd/aiopsctl/check_test.go`, beside `builtAiopsctl`, through the
+    `test/trusted.Write` that makes the home of standing rule 2: it writes the home at
+    the directory that `AIOPS_TEST_HOME` names, and `make python` sets that directory to
+    `$(PYLOCAL)/home` and exports it as `AIOPS_HOME` for the Python job, which the corpus
+    reads and from which the fixture of the Python tests starts. Not chosen: (b) a Go
+    helper program of its own, which G4-D38 rejects; and (c) holding step 1 in Go and
+    leaving the Python side the writer alone, which loses the manifest as read from the
+    corpus that this decision asks for.
+
 #### `entrypoint`, and the id as a unit takes it
 
 28. **`entrypoint`** is the command that starts the plugin's process: what step 4 of
@@ -1270,6 +1287,19 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     only registration and check 9, with the cross tests making the calls; and a
     suite for the probe definition, which gives a callback definition a suite
     that no contrib registry has.
+
+    Note of 2026-12-11, the Python SDK of group 4 (G4-D44, read with this decision),
+    decided under the owner's delegation of 2026-12-05. The client of a definition is
+    test code and no part of the wheel (decision 29 of ADR-041), so the plugin of the
+    test tree builds the client of the callback and attaches it to the context of the
+    call it receives: the listener of `probe_user` sets `ctx.probe` to the `Probe(ctx)`
+    of `probe_client`, a module of the Python tests, and calls `ctx.probe.echo(msg)`
+    inside that call. The context and `serve()` gain no registration path, so the public
+    API of the SDK does not change and the fixture drives the listener and the callback
+    through the one attribute that the test plugin writes. Not chosen: an SDK-side
+    registration of a typed client per definition, which puts a client of every
+    definition in the wheel at S2b, against decision 29 of ADR-041, and which would add
+    the registration path that this reading keeps out of the public API.
 
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the

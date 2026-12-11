@@ -268,7 +268,6 @@ def refusals() -> dict:
     }
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_the_whole_file_lies_in_the_order_of_the_decisions(tmp_path):
     """The file is the hand-written half then the seven generated fields, in that order."""
     directory = plugin(tmp_path, text=EVERY_KEY_TOML, source=EVERY_KEY_MODULE)
@@ -286,7 +285,6 @@ def test_the_whole_file_lies_in_the_order_of_the_decisions(tmp_path):
     assert text.index("hooks:") < text.index("configSchema:") < text.index("durable:") < text.index("requires:")
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_every_key_of_decision_25_round_trips(tmp_path):
     """Each key, table and TOML form of decision 25 is written as plugin.toml holds it."""
     directory = plugin(tmp_path, text=EVERY_KEY_TOML, source=EVERY_KEY_MODULE)
@@ -311,7 +309,6 @@ def test_every_key_of_decision_25_round_trips(tmp_path):
     assert "instantiable" not in fields
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 @pytest.mark.parametrize("fault", sorted(refusals()), ids=sorted(refusals()))
 def test_a_key_a_table_or_a_form_outside_the_table_is_refused(tmp_path, fault):
     """A key, a table or a TOML form outside decision 25's table is refused."""
@@ -321,7 +318,6 @@ def test_a_key_a_table_or_a_form_outside_the_table_is_refused(tmp_path, fault):
     assert "plugin.toml" in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_every_refusal_is_one_line(tmp_path):
     """A plugin.toml that breaks three rules gives three lines and writes no file."""
     text = TOML.format(name="broken")
@@ -334,7 +330,6 @@ def test_every_refusal_is_one_line(tmp_path):
     assert len(refused.value.lines) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_the_bytes_of_decision_27(tmp_path):
     """The file is ASCII, LF, quoted, escaped and sorted, and two runs give the same bytes."""
     tricky = json.dumps(TRICKY)
@@ -351,7 +346,6 @@ def test_the_bytes_of_decision_27(tmp_path):
     assert all(line.count('"') % 2 == 0 for line in written.splitlines())
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_the_keys_that_are_data_stand_sorted_and_quoted(tmp_path):
     """configSchema's keys stand in the order of their code points, inside a quoted shape."""
     directory = plugin(tmp_path, text=EVERY_KEY_TOML, source=EVERY_KEY_MODULE, name="sorted")
@@ -364,7 +358,6 @@ def test_the_keys_that_are_data_stand_sorted_and_quoted(tmp_path):
     assert written.count('"default":') == 2
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_the_generated_fields_of_a_declaration(tmp_path):
     """uses, registers, hooks, configSchema, durable and requires come from the decorators."""
     directory = plugin(tmp_path, text=TOML.format(name="probe-user"), source=DECLARED_MODULE, name="probe-user")
@@ -382,7 +375,6 @@ def test_the_generated_fields_of_a_declaration(tmp_path):
     assert written.index('    "echoers":\n') < written.index('    "probe":\n')
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_a_stage_that_the_hook_does_not_carry_is_refused(tmp_path):
     """A listener at a stage that the hook does not declare is refused where the module imports."""
     source = DECLARED_MODULE.replace('@listens(probe_v0.PROBE_SEEN, "early", wants=(probe_v0.PROBE,))', '@listens(probe_v0.PROBE_SEEN, "middle")')
@@ -392,7 +384,6 @@ def test_a_stage_that_the_hook_does_not_carry_is_refused(tmp_path):
     assert "middle" in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     """testdata/config/*.json are the root examples, in the byte order of their names."""
     directory = plugin(tmp_path, text=TOML.format(name="examples"), name="examples")
@@ -404,7 +395,6 @@ def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     assert fields["configSchema"]["examples"] == [{"name": "earlier"}, {"name": "later"}]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_the_command_line_forms_of_the_decision(tmp_path):
     """aiops-sdk manifest [--out FILE] [DIR] exits 0, 1 and 2 as G4-D13 has it."""
     from aiops_sdk import _cli
@@ -432,7 +422,6 @@ def test_the_command_line_forms_of_the_decision(tmp_path):
     assert _cli.main(["new"]) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_dir_stands_first_on_the_path_so_a_package_beside_plugin_toml_imports(tmp_path):
     """The command imports the module of DIR, wherever the process runs from."""
     directory = tmp_path / "package-plugin"
@@ -463,7 +452,6 @@ def plugin_dirs() -> list[Path]:
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_each_committed_manifest_is_the_one_the_command_writes(tmp_path):
     """Each committed plugin.yaml is the file that the command writes now."""
     found = plugin_dirs()
@@ -482,7 +470,6 @@ def test_each_committed_manifest_is_the_one_the_command_writes(tmp_path):
         assert (directory / "plugin.yaml").read_text() == out.read_text(), f"{directory}: the manifest is stale"
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 def test_probe_user_declares_a_need_a_want_and_both_stages():
     """probe_user shows decisions 33 and 34: a need wins over a want, and both stages stand."""
     fields = dict(manifest().build(PLUGINS / "probe_user").fields)
@@ -587,7 +574,6 @@ def run_check(case: Path) -> dict:
     return report
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: M4 manifest")
 @pytest.mark.parametrize("case", sorted(path.name for path in CORPUS.iterdir() if path.is_dir()))
 def test_the_corpus_of_decision_27(tmp_path, case):
     """Each case is written by the command and read back as the input of the case states it."""

@@ -1,0 +1,15 @@
+# The remote test plugin of the Python SDK (ADR-063 decision 51; lane M4).
+manifestVersion = "1.0"
+id = "aiops-test/stamper-ok"
+version = "0.1.0"
+title = "The test stamper"
+description = "A contribution to stampers that answers with the body and its suffix."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m stamper_ok"
+
+[python]
+module = "stamper_ok"

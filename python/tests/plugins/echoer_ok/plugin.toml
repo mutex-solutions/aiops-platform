@@ -1,0 +1,15 @@
+# The remote test plugin of the Python SDK (ADR-063 decision 51; lane M4).
+manifestVersion = "1.0"
+id = "aiops-test/echoer-ok"
+version = "0.1.0"
+title = "The test echoer"
+description = "A contribution to echoers that answers with its prefix and the message."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m echoer_ok"
+
+[python]
+module = "echoer_ok"

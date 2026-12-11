@@ -1,0 +1,16 @@
+# The stub plugin of the Python job: a contribution of echoers whose calls raise, so that
+# step 5 of plugin check fails with one line per obligation (ADR-048 decision 26; lane M4).
+manifestVersion = "1.0"
+id = "aiops-test/stub"
+version = "0.1.0"
+title = "The stub echoer"
+description = "A contribution to echoers that implements none of its calls."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m stub"
+
+[python]
+module = "stub"

@@ -1,0 +1,45 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/probe-user"
+version: "0.1.0"
+title: "The test callback user"
+description: "Calls the test callback from a listener of the test hook at each stage."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m probe_user"
+uses:
+  - key: "probe"
+    major: 0
+    as: "need"
+provides: []
+registers:
+  - key: "echoers"
+    major: 0
+hooks:
+  - hook: "probe/seen"
+    stage: "early"
+  - hook: "probe/seen"
+    stage: "late"
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties":
+    "name":
+      "default": "probe-user"
+      "type": "string"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "echoers":
+      - "0.2"
+    "probe":
+      - "0.1"

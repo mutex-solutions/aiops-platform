@@ -1884,12 +1884,32 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   36. **G4-D36, the hand-off.** Taken: (a) `UpdateConfig` has a hand-off exactly when the config class holds a `Volatile` or `Tenant` field. Not taken: (b) always accept; (c) parse `configSchema`. At ADR-041's addition.
   37. **G4-D37, steps 4 and 5 of the template on a release binary.** Taken: (a) an `expectfail.Run` block inside `TestTestRelease`, with `TestTemplateJob` asserting steps 1 to 3. Not taken: (b) a new top-level test. At ADR-061 decision 51.
   38. **G4-D38, the throwaway home of the Python tests.** Taken: (a) `conftest.py` builds it with `aiopsctl`'s own commands. Not taken: (b) a Go helper program.
+     Note of 2026-12-11, on the home of the Python tests, with the corpus of
+     ADR-048 decision 27: the home that each written manifest is read through is
+     written by the Go case `TestPythonHome` in `cmd/aiopsctl/check_test.go`, beside
+     `builtAiopsctl`, through the `test/trusted.Write` that the case of standing rule 2
+     uses, at the directory that `AIOPS_TEST_HOME` names; `make python` sets it to
+     `$(PYLOCAL)/home` and exports it as `AIOPS_HOME`, and the fixture of the Python
+     tests starts from that home. Not taken: (b) a Go helper program of its own; and
+     (c) step 1 held in Go, with the Python side the writer alone. The reason stands in
+     the note at ADR-048 decision 27: an `aiopsctl` built in the repository embeds no
+     release manifest, so gate check 5 denies every row and the first `key`,
+     `dist sign`, `trust add` or `dist use` of a fresh home never runs.
   39. **G4-D39, the network of the Python job.** Taken: (a) only in `python-env`'s fetches, all by hash into the shared cache, with installs offline. Not taken: (b) `python-dist` fetching; (c) every step under `--network none`.
   40. **G4-D40, the names of the interpreter entries.** Taken: (a) `cpython` carries `python` and `cpython`, the item landing in the commit in which CI first runs the interpreter, and the base image entry never the bare word. Not taken: (b) the item with `python/` in P4. At the `cpython` entry.
   41. **G4-D41, the order of the lanes.** Taken: (a) four changes to the build plan's order, each removing a dependency that would fail a gate or break test first. Not taken: (b) the plan's order as written. At ADR-063 decision 30.
   42. **G4-D42, where `CheckReport.Manifest` comes from.** Taken: (a) launch 0.5 with `ManifestSummary.Manifest`, written by boot's toolbox from its strict reading. Not taken: (b) the library decoding `plugin.yaml`; (c) `internal/authoring` writing the JSON. At ADR-061 decision 47.
   43. **G4-D43, the JSON form of the manifest as read.** Taken: (a) the keys as `plugin.yaml` names them, absent optional fields left out, sets sorted, `configSchema` parsed. Not taken: (b) `encoding/json` of `boot.Manifest`. At ADR-041's addition.
   44. **G4-D44, how the fixture drives the listener and the callback.** Taken: (a) step 4 dispatches each remote hook once per stage under a 2 s deadline, and the test definition's listener calls `Echo` through `ctx.probe`. Not taken: (b) a dated reading that the fixture proves only registration; (c) a suite for the probe definition. At ADR-048 decision 31 and ADR-063 decision 51.
+     Note of 2026-12-11, on the client of the callback and the fixture, with ADR-048
+     decision 31 and ADR-041 decision 29: the client of a definition is test code, so
+     `python/tests/probe_client.py` holds it, and the plugin of the test tree attaches
+     it to the context of the call it receives — `probe_user` sets `ctx.probe` to
+     `Probe(ctx)` and the listener calls `ctx.probe.echo(msg)` inside that call — and
+     neither `serve()` nor the context gains a registration path, so the public API of
+     the SDK does not change. Not taken: an SDK-side registration of a typed client per
+     definition, which would put a client of every definition in the wheel at S2b and
+     add a registration path to the public API.
   45. **G4-D45, shared and per-checkout state.** Taken: (a) the archive, its tree, the wheelhouse and the sdist shared under the home's cache; the venv, the wheel, `AIOPSCTL`, `PYDIST` and the stamp per checkout in `/.python`. Not taken: (b) everything shared; (c) per-checkout state under `python/build/`.
   46. **G4-D46, how processes outside pytest find the modules.** Taken: (a) `aiops-sdk manifest` puts DIR first on `sys.path`, and `make python` exports `PYTHONPATH` with `conftest` setting it when absent. Not taken: (b) a generated copy of the test definition. At ADR-041's addition.
   47. **G4-D47, a refused `Register`.** Taken: (a) `serve()` waits for each `Result` and answers `Activated` with `UNKNOWN` and the refusal's text, then disposes of the activation. Not taken: (b) answering OK. At ADR-041's addition.

@@ -385,3 +385,30 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		}
 	}
 }
+
+// TestPythonHome writes the throwaway home that the Python job reads a manifest through
+// (G4-D38, its note of 2026-12-11 at ADR-048 decision 27): the directory AIOPS_TEST_HOME
+// names, which `make python` exports as AIOPS_HOME for the tests that run aiopsctl from
+// outside Go. It is the home of standing rule 2, which builtAiopsctl makes too: a key
+// made in the process signs the repository's distribution manifest, `trust add` makes it
+// a distribution root and `dist use` records it, so an aiopsctl built in the repository
+// boots on that home (ADR-020 decision 13; ADR-060 decision 28). With no variable the
+// case skips, so make check needs no interpreter and writes nothing.
+func TestPythonHome(t *testing.T) {
+	target := os.Getenv("AIOPS_TEST_HOME")
+	if target == "" {
+		t.Skip("AIOPS_TEST_HOME names the home that make python hands the Python job (G4-D38)")
+	}
+	repo := abs(t, filepath.Join("..", ".."))
+	signed, err := os.ReadFile(filepath.Join(repo, "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trusted.Write(t, target, signed)
+}

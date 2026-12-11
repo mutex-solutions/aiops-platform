@@ -426,6 +426,13 @@ PY         := $(PYLOCAL)/venv/bin/python
 PYDIST     ?= $(PYLOCAL)/dist
 PYENV      := $(PYLOCAL)/env
 PYSTAMP    := $(PYLOCAL)/stamp
+# The console script of the wheel, which aiopsctl starts as a program (G4-D13); the
+# aiopsctl of the repository, which reads a manifest through boot's reader (G4-D15); and
+# the throwaway home that the tests read one on (G4-D38, its note of 2026-12-11 at
+# ADR-048 decision 27).
+AIOPSSDK   := $(PYLOCAL)/venv/bin/aiops-sdk
+AIOPSCTL   := $(PYLOCAL)/bin/aiopsctl
+PYHOME     := $(PYLOCAL)/home
 PYFETCHED  := $(PYDIR)/fetched-$(PY_VERSION)-$(PY_RELEASE)
 # The kept sdist of the gRPC runtime (ADR-054 decision 50; G4-D32): fetched by its SHA-256
 # into the shared cache and copied unmodified into the release output, never compiled.
@@ -481,8 +488,12 @@ python-env: $(PYFETCHED)
 # the pinned interpreter reports against tools/python-stdlib.txt, which U2 reads, the
 # keywords that tools/internal/pynames/keywords.txt holds against keyword.kwlist of the
 # same interpreter (G4-D10), and the line count of the hand-written Python, over the same
-# arguments that the check target holds it to (G4-D1). It fails on any step that skips,
-# and it uses the network in python-env alone (G4-D39).
+# arguments that the check target holds it to (G4-D1); the manifest parity of every
+# plugin.toml directory that git ls-files names, which aiops-sdk manifest writes (ADR-048
+# decision 26; G4-D46); and the tests of python/tests, which read a manifest through
+# boot's reader on the throwaway home that the case AIOPS_TEST_HOME writes (G4-D38, its
+# note of 2026-12-11 at ADR-048 decision 27). It fails on any step that skips, and it
+# uses the network in python-env alone (G4-D39).
 .PHONY: python
 python: python-env
 	$(PY) -I -c 'import sys; print("\n".join(sorted(sys.stdlib_module_names)))' > $(PYLOCAL)/stdlib.txt
@@ -492,10 +503,24 @@ python: python-env
 	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
+	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
+	@# so the file of every plugin.toml directory that git ls-files names is the file that it
+	@# writes now, byte for byte.
+	@tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
+	for dir in $$(git ls-files -- '*plugin.toml' | sed 's|/plugin.toml$$||' | LC_ALL=C sort -u); do \
+		PYTHONPATH=$(CURDIR)/python/tests $(AIOPSSDK) manifest --out "$$tmp/plugin.yaml" "$$dir" || exit 1; \
+		cmp "$$dir/plugin.yaml" "$$tmp/plugin.yaml" || exit 1; \
+	done
+	@# G4-D38, its note of 2026-12-11 at ADR-048 decision 27: the throwaway home that the
+	@# tests read a manifest through, written by the case beside builtAiopsctl, and the
+	@# aiopsctl of the repository, both exported for the tests and for aiopsctl itself.
+	@mkdir -p $(PYLOCAL)/bin
+	go build -trimpath -tags=grpcnotrace -o $(AIOPSCTL) ./cmd/aiopsctl
+	AIOPS_TEST_HOME=$(PYHOME) go test -count=1 -run '^TestPythonHome$$' ./cmd/aiopsctl
 	@# -p no:aiops_sdk keeps pytest from loading the plugin of aiops_sdk.testing, which the
 	@# wheel declares and whose module the lane that tests the fixture adds; the step fails
 	@# on a skip, since the job runs every case.
-	@out=$$(PYTHONPATH=$(CURDIR)/python/tests \
+	@out=$$(AIOPSCTL=$(AIOPSCTL) AIOPS_SDK=$(AIOPSSDK) AIOPS_HOME=$(PYHOME) PYTHONPATH=$(CURDIR)/python/tests \
 		$(PY) -I -B -m pytest -p no:cacheprovider -p no:aiops_sdk -q python/tests 2>&1); s=$$?; echo "$$out"; \
 	[ $$s -eq 0 ] || exit $$s; \
 	if echo "$$out" | grep -qE '[0-9]+ skipped'; then \
