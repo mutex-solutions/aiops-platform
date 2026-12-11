@@ -1,0 +1,40 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/misbehave"
+version: "0.0.1"
+title: "Misbehaving echoer"
+description: "One echoer of the echoers registry whose call fails, answers slowly or answers outside its contract, by the mode of AIOPS_MISBEHAVE."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m misbehave"
+uses: []
+provides: []
+registers:
+  - key: "echoers"
+    major: 0
+hooks: []
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties":
+    "name":
+      "default": "echo"
+      "type": "string"
+    "note":
+      "default": "a"
+      "type": "string"
+      "x-aiops-volatile": true
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "echoers":
+      - "0.2"

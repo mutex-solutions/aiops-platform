@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +21,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	probe "github.com/mutex-solutions/aiops-platform/test/remotewire/probe/v0"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
@@ -68,11 +68,11 @@ func serveHandshake(tb testing.TB) {
 func TestPythonHandshake(t *testing.T) {
 	t.Run("identify and a call", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not answer the kernel side", serveHandshake)
+		serveHandshake(t)
 	})
 	t.Run("a second Hello", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not answer the kernel side", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			r.hello(kernelHello())
@@ -80,22 +80,22 @@ func TestPythonHandshake(t *testing.T) {
 			if status.Code(err) != codes.InvalidArgument || r.reason() != "protocol" {
 				tb.Fatalf("the second Hello: %v (%q), want INVALID_ARGUMENT protocol", err, r.reason())
 			}
-		})
+		}(t)
 	})
 	t.Run("a Hello of the wrong kind", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not answer the kernel side", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			_, err := r.helloTry(&handshake.Hello{Majors: []uint32{0}, Kind: handshake.Kind_PLUGIN})
 			if status.Code(err) != codes.InvalidArgument || r.reason() != "protocol" {
 				tb.Fatalf("a Hello of kind PLUGIN: %v (%q), want INVALID_ARGUMENT protocol", err, r.reason())
 			}
-		})
+		}(t)
 	})
 	t.Run("a Hello over a bound", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not answer the kernel side", func(tb testing.TB) {
+		func(tb testing.TB) {
 			i, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			marker := strings.Repeat("z", 4096)
@@ -106,11 +106,11 @@ func TestPythonHandshake(t *testing.T) {
 			if log := i.logs.String(); strings.Contains(log, marker[:64]) {
 				tb.Fatalf("the log of the plugin holds the content of the Hello:\n%s", log)
 			}
-		})
+		}(t)
 	})
 	t.Run("a session before Hello", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not answer the kernel side", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			r.session()
@@ -118,11 +118,11 @@ func TestPythonHandshake(t *testing.T) {
 			if status.Code(err) != codes.InvalidArgument || r.streamReason() != "protocol" {
 				tb.Fatalf("a session before Hello: %v (%q), want INVALID_ARGUMENT protocol", err, r.streamReason())
 			}
-		})
+		}(t)
 	})
 	t.Run("no common major", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not answer the kernel side", func(tb testing.TB) {
+		func(tb testing.TB) {
 			i, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			answer := r.hello(&handshake.Hello{Majors: []uint32{7}, Kind: handshake.Kind_KERNEL})
@@ -132,7 +132,7 @@ func TestPythonHandshake(t *testing.T) {
 			if log := i.logs.String(); !strings.Contains(log, "no common major") {
 				tb.Fatalf("the log does not name the two lists:\n%s", log)
 			}
-		})
+		}(t)
 	})
 }
 
@@ -140,7 +140,7 @@ func TestPythonHandshake(t *testing.T) {
 func TestPythonFrames(t *testing.T) {
 	t.Run("an unknown frame and a Ping", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not run the session's frames", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			openSession(r)
@@ -150,11 +150,11 @@ func TestPythonFrames(t *testing.T) {
 				tb.Fatalf("the answer to an unknown frame: %v, want UNIMPLEMENTED unknown answering %d", result, id)
 			}
 			ping(r)
-		})
+		}(t)
 	})
 	t.Run("a second Open is refused and the session stays", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not run the session's frames", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			openSession(r)
@@ -165,11 +165,11 @@ func TestPythonFrames(t *testing.T) {
 				tb.Fatalf("a second Open: %v, want INVALID_ARGUMENT protocol answering %d", result, id)
 			}
 			ping(r)
-		})
+		}(t)
 	})
 	t.Run("a Deactivate and an UpdateConfig of an activation not held", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not run the session's frames", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "stamper_volatile")
 			r := rawClient(tb, socket)
 			openSession(r)
@@ -187,11 +187,11 @@ func TestPythonFrames(t *testing.T) {
 				tb.Fatalf("an UpdateConfig of another activation: %v, want protocol", updated)
 			}
 			ping(r)
-		})
+		}(t)
 	})
 	t.Run("the reader reads on while the kernel does not read", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not run the session's frames", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			openSession(r)
@@ -230,7 +230,7 @@ func TestPythonFrames(t *testing.T) {
 					break
 				}
 			}
-		})
+		}(t)
 	})
 }
 
@@ -238,7 +238,7 @@ func TestPythonFrames(t *testing.T) {
 func TestPythonActivation(t *testing.T) {
 	t.Run("two contributions of one definition", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not activate", func(tb testing.TB) {
+		func(tb testing.TB) {
 			i, socket := unix(tb, "misbehave", "AIOPS_MISBEHAVE=ok", "AIOPS_MISBEHAVE_CLASSES=2")
 			conn := over(tb, socket)
 			var names []string
@@ -272,22 +272,23 @@ func TestPythonActivation(t *testing.T) {
 			if st := statusOf(err); st.Code != codes.FailedPrecondition || st.Reason != "inactive" {
 				tb.Fatalf("a call for an unregistered effect: %v, want FAILED_PRECONDITION inactive", err)
 			}
-		})
+		}(t)
 	})
 	t.Run("two listeners at two stages, and a callback", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not activate", func(tb testing.TB) {
+		func(tb testing.TB) {
 			i, socket := unix(tb, "probe_user")
 			conn := over(tb, socket)
-			var stages, effects []any
-			_ = effects
+			var stages []string
 			var registered []*remotev0.Register
+			callbacks := 0
 			p := peer(tb, i.dir, activation(3, 1), &registered)
 			p.Callback = func(ctx context.Context, cb *remotev0.Callback) ([]byte, error) {
 				var in probe.EchoRequest
 				if err := proto.Unmarshal(cb.GetPayload(), &in); err != nil {
 					return nil, err
 				}
+				callbacks++
 				return proto.Marshal(&probe.EchoReply{Result: in.GetMsg()})
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -306,20 +307,27 @@ func TestPythonActivation(t *testing.T) {
 			if len(stages) != 2 || stages[0] == stages[1] {
 				tb.Fatalf("the listeners' stages: %v, want two", stages)
 			}
+			// The listener of each stage calls Echo through the callback envelope and raises
+			// unless the answer is its word, so a call that returns without an error is the
+			// callback and the listener both having arrived; a listener that answers nothing
+			// answers the empty reply of its call (ADR-041 decision 14).
 			for _, effect := range []uint64{2, 3} {
 				var reply probe.EchoReply
 				if err := conn.Invoke(ctx, effect, probePath, &probe.EchoRequest{Msg: "seen"}, &reply); err != nil {
 					tb.Fatalf("the listener call of effect %d: %v", effect, err)
 				}
-				if reply.GetResult() != "seen" {
-					tb.Fatalf("the listener call of effect %d answered %q", effect, reply.GetResult())
+				if reply.GetResult() != "" {
+					tb.Fatalf("the listener call of effect %d answered %q, want the empty answer", effect, reply.GetResult())
 				}
 			}
-		})
+			if callbacks != 2 {
+				tb.Fatalf("%d callbacks arrived, want one from each stage", callbacks)
+			}
+		}(t)
 	})
 	t.Run("a Register the kernel refuses", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not activate", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "misbehave", "AIOPS_MISBEHAVE=ok", "AIOPS_MISBEHAVE_CLASSES=257")
 			r := rawClient(tb, socket)
 			openSession(r)
@@ -352,34 +360,40 @@ func TestPythonActivation(t *testing.T) {
 				tb.Fatalf("the Activated: %v, want UNKNOWN with the refusal's text answering %d", activated, id)
 			}
 			ping(r)
-		})
+		}(t)
 	})
 	t.Run("an Activate whose id another session holds", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not activate", func(tb testing.TB) {
-			i, socket := unix(tb, "stamper_volatile")
-			first, second := over(tb, socket), over(tb, socket)
+		func(tb testing.TB) {
+			// Two connections on one Unix socket cannot be told apart (the peer string is
+			// "unix:"), so the case runs in the TLS form, where each connection has its own
+			// peer (G4-D48; reading 10 of the addition of 2026-12-01 under decision 35).
+			id := "aiops-test/stamper-volatile"
+			home := pair(tb, id)
+			address := "127.0.0.1:" + freePort(tb)
+			start(tb, "stamper_volatile", address, "AIOPS_REMOTE_CREDENTIALS="+credentials(home, id))
+			first, second := dial(tb, address, home, id), dial(tb, address, home, id)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			p := peer(tb, i.dir, activation(5, 1), nil)
-			if err := first.Handshake(ctx, p); err != nil {
+			peered := peer(tb, filepath.Join(root(tb), "python", "tests", "plugins", "stamper_volatile"), activation(5, 1), nil)
+			if err := first.Handshake(ctx, peered); err != nil {
 				tb.Fatalf("the first handshake: %v", err)
 			}
-			if err := second.Handshake(ctx, p); err != nil {
+			if err := second.Handshake(ctx, peered); err != nil {
 				tb.Fatalf("the second handshake: %v", err)
 			}
-			if err := first.Activate(ctx, "g", []byte(`{"name": "echoer-ok"}`)); err != nil {
+			config := []byte(`{"name": "s", "note": "a", "suffix": "t"}`)
+			if err := first.Activate(ctx, "g", config); err != nil {
 				tb.Fatalf("the first activation: %v", err)
 			}
-			err := second.Activate(ctx, "g", []byte(`{"name": "echoer-ok"}`))
+			err := second.Activate(ctx, "g", config)
 			if st := statusOf(err); st.Code != codes.InvalidArgument || st.Reason != "protocol" {
 				tb.Fatalf("the second activation of one id: %v, want INVALID_ARGUMENT protocol", err)
 			}
-			var reply echoers.EchoReply
-			if err := first.Invoke(ctx, 1, echoPath, &echoers.EchoRequest{Msg: "x"}, &reply); err != nil {
-				tb.Fatalf("the first session after the refusal: %v", err)
+			if got := stamp(tb, first, ctx, "x"); got != "a t 1 x" {
+				tb.Fatalf("the first session after the refusal answered %q", got)
 			}
-		})
+		}(t)
 	})
 }
 
@@ -387,7 +401,7 @@ func TestPythonActivation(t *testing.T) {
 func TestPythonUpdates(t *testing.T) {
 	t.Run("the whole config, and one activation", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not take the committed config", func(tb testing.TB) {
+		func(tb testing.TB) {
 			i, socket := unix(tb, "stamper_volatile")
 			conn := over(tb, socket)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -407,11 +421,11 @@ func TestPythonUpdates(t *testing.T) {
 			if after := stamp(tb, conn, ctx, "x"); after != "b s 1 x" {
 				tb.Fatalf("the reply after the update: %q, want %q, one activation", after, "b s 1 x")
 			}
-		})
+		}(t)
 	})
 	t.Run("a call in flight keeps its config", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not take the committed config", func(tb testing.TB) {
+		func(tb testing.TB) {
 			i, socket := unix(tb, "stamper_volatile")
 			conn := over(tb, socket)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -438,11 +452,11 @@ func TestPythonUpdates(t *testing.T) {
 			if next := stamp(tb, conn, ctx, "x"); next != "b s 1 x" {
 				tb.Fatalf("the next call answered %q, want the committed config", next)
 			}
-		})
+		}(t)
 	})
 	t.Run("no hand-off is refused protocol", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not take the committed config", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			activateSession(r, "echoer-ok", `{"name": "echoer-ok"}`)
@@ -453,11 +467,11 @@ func TestPythonUpdates(t *testing.T) {
 			if updated.GetStatus().GetCode() != uint32(codes.InvalidArgument) || updated.GetStatus().GetReason() != "protocol" {
 				tb.Fatalf("an update with no hand-off: %v, want INVALID_ARGUMENT protocol", updated)
 			}
-		})
+		}(t)
 	})
 	t.Run("an error of config_updated ends the session", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not take the committed config", func(tb testing.TB) {
+		func(tb testing.TB) {
 			_, socket := unix(tb, "misbehave", "AIOPS_MISBEHAVE=volatile_fail")
 			r := rawClient(tb, socket)
 			activateSession(r, "echo", `{"name": "echo", "note": "a"}`)
@@ -468,14 +482,14 @@ func TestPythonUpdates(t *testing.T) {
 			if updated.GetStatus().GetCode() != uint32(codes.Unknown) || !strings.Contains(updated.GetStatus().GetMessage(), "no hand-off") {
 				tb.Fatalf("an error of config_updated: %v, want UNKNOWN with its text", updated)
 			}
-		})
+		}(t)
 	})
 }
 
 // TestPythonCount is the count of decision 31 at N=4.
 func TestPythonCount(t *testing.T) {
 	python(t)
-	expectfail.Run(t, "expectfail: serve() does not count the calls", func(tb testing.TB) {
+	func(tb testing.TB) {
 		i, socket := unix(tb, "misbehave", "AIOPS_MISBEHAVE=slow", "AIOPS_PYTHON_CALLS=4")
 		conn := over(tb, socket)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -506,7 +520,7 @@ func TestPythonCount(t *testing.T) {
 		if err := conn.Deactivate(ctx); err != nil {
 			tb.Fatalf("the deactivation after the refusal: %v", err)
 		}
-	})
+	}(t)
 }
 
 // TestPythonExceptions is the table of G4-D17, read on the kernel side.
@@ -528,7 +542,7 @@ func TestPythonExceptions(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			python(t)
-			expectfail.Run(t, "expectfail: serve() does not serve the calls", func(tb testing.TB) {
+			func(tb testing.TB) {
 				i, socket := unix(tb, "misbehave", "AIOPS_MISBEHAVE="+tc.mode)
 				conn := over(tb, socket)
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -559,7 +573,7 @@ func TestPythonExceptions(t *testing.T) {
 				if tc.message != "" && !strings.Contains(st.Message, tc.message) {
 					tb.Fatalf("the text: %q, want it to hold %q", st.Message, tc.message)
 				}
-			})
+			}(t)
 		})
 	}
 }
@@ -568,7 +582,7 @@ func TestPythonExceptions(t *testing.T) {
 func TestPythonTLS(t *testing.T) {
 	t.Run("mutual TLS and the log line", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not listen with TLS", func(tb testing.TB) {
+		func(tb testing.TB) {
 			id := "aiops-test/stamper-volatile"
 			home := pair(tb, id)
 			address := "127.0.0.1:" + freePort(tb)
@@ -588,11 +602,11 @@ func TestPythonTLS(t *testing.T) {
 			if log := i.logs.String(); !strings.Contains(log, "the kernel: name") || !strings.Contains(log, "fingerprint") {
 				tb.Fatalf("the log of the plugin does not name the kernel it verified:\n%s", log)
 			}
-		})
+		}(t)
 	})
 	t.Run("another pair is refused", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not listen with TLS", func(tb testing.TB) {
+		func(tb testing.TB) {
 			id := "aiops-test/stamper-volatile"
 			home, other := pair(tb, id), pair(tb, id)
 			address := "127.0.0.1:" + freePort(tb)
@@ -603,11 +617,11 @@ func TestPythonTLS(t *testing.T) {
 			if log := i.logs.String(); strings.Contains(log, "accepted a Hello") {
 				tb.Fatalf("the plugin accepted a Hello over another pair:\n%s", log)
 			}
-		})
+		}(t)
 	})
 	t.Run("an older kernel pair is refused after the renewal", func(t *testing.T) {
 		python(t)
-		expectfail.Run(t, "expectfail: serve() does not listen with TLS", func(tb testing.TB) {
+		func(tb testing.TB) {
 			id := "aiops-test/stamper-volatile"
 			old, renewed := pair(tb, id), pair(tb, id)
 			address := "127.0.0.1:" + freePort(tb)
@@ -631,7 +645,7 @@ func TestPythonTLS(t *testing.T) {
 			if err := conn.Handshake(ctx, peer(tb, second.dir, activation(14, 1), nil)); err != nil {
 				tb.Fatalf("the handshake after the renewal: %v", err)
 			}
-		})
+		}(t)
 	})
 }
 

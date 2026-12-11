@@ -525,6 +525,22 @@ python: python-env
 	[ $$s -eq 0 ] || exit $$s; \
 	if echo "$$out" | grep -qE '[0-9]+ skipped'; then \
 		echo 'python: a case of python/tests skipped, and the Python job runs every case'; exit 1; fi
+	@# ADR-063 decision 37 and the note of 2026-12-11 under it (G4-D22): the Go cross tests
+	@# of serve() run race-built on the pinned interpreter, and the job fails on a skip, on a
+	@# race report, or on a PASS count other than the one go test -list gives.
+	@r=$$(mktemp -d); trap 'rm -rf "$$r"' EXIT; \
+	for t in './test/remotewire:^TestPython' './test/recomposition:^TestPythonStamperVolatile$$'; do \
+		pkg=$${t%%:*}; run=$${t#*:}; \
+		want=$$(AIOPS_PYTHON=$(PY) go test -list "$$run" "$$pkg" | grep -c '^Test'); \
+		out=$$(AIOPS_PYTHON=$(PY) GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
+			go test -count=1 -v -run "$$run" "$$pkg" 2>&1); s=$$?; echo "$$out"; \
+		[ $$s -eq 0 ] || exit $$s; \
+		if echo "$$out" | grep -q -- '--- SKIP'; then \
+			echo "python: a cross test of $$pkg skipped, and the Python job runs every one"; exit 1; fi; \
+		if ls $$r/report.* >/dev/null 2>&1; then cat $$r/report.*; echo "python: a cross test of $$pkg reported a data race"; exit 1; fi; \
+		got=$$(echo "$$out" | grep -c '^--- PASS: Test'); \
+		[ $$got -eq $$want ] || { echo "python: $$got PASS lines of $$pkg, and go test -list names $$want"; exit 1; }; \
+	done
 
 # `make python-dist` writes the release output of aiops-sdk (ADR-041 decision 34; ADR-044
 # decision 6; G4-D32) into $(PYDIST), with AIOPS_RELEASE setting the version, and keeps the

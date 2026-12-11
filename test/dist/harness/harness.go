@@ -154,6 +154,9 @@ func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle 
 	if err := yamlID(manifest, &m.ID); err != nil {
 		return err
 	}
+	// A Python plugin.yaml quotes each string value (ADR-048 decision 27), so the id of
+	// the line carries its quotes into the pairs and the endpoint table.
+	m.ID = strings.Trim(m.ID, `"`)
 	if err := trusted.RemoteRow(tb, home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
 		return err
 	}
@@ -242,6 +245,9 @@ func remote(tb testing.TB, home, profile, bin string, manifest, bundle []byte, d
 	if err := yamlID(manifest, &m.ID); err != nil {
 		return err
 	}
+	// A Python plugin.yaml quotes each string value (ADR-048 decision 27), so the id of
+	// the line carries its quotes into the pairs and the endpoint table.
+	m.ID = strings.Trim(m.ID, `"`)
 	if err := trusted.RemoteRow(tb, home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
 		return err
 	}

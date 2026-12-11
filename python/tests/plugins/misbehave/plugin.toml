@@ -1,0 +1,18 @@
+# The plugin.toml of the cross tests' misbehaving echoer (G4-D22), written hand by hand as
+# the template of ADR-048 decision 25 writes it; aiops-sdk manifest writes plugin.yaml.
+manifestVersion = "1.0"
+id = "aiops-test/misbehave"
+version = "0.0.1"
+title = "Misbehaving echoer"
+description = "One echoer of the echoers registry whose call fails, answers slowly or answers outside its contract, by the mode of AIOPS_MISBEHAVE."
+license = "Apache-2.0"
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m misbehave"
+
+[publisher]
+id = "aiops-test"
+
+[python]
+module = "misbehave"

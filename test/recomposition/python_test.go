@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/examples/caller"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 )
 
@@ -27,7 +26,7 @@ func pythonPluginDir(t *testing.T) string {
 }
 
 // bootPythonStamper boots smoke with the Python stamper aiops-test/stamper-volatile
-// installed as a locked remote plugin, its row stamp:s1 with the config {name: s1, note: a,
+// installed as a locked remote plugin, its row stamper-volatile:s1 with the config {name: s1, note: a,
 // suffix: t}, and its instance started as the pinned interpreter's own process (G4-D22).
 func bootPythonStamper(t *testing.T) *world {
 	t.Helper()
@@ -36,7 +35,7 @@ func bootPythonStamper(t *testing.T) *world {
 		"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n" +
 		"    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
 		"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
-		"- {id: stamp:s1, enabled: true, config: {name: s1, note: a, suffix: t}}\n"
+		"- {id: stamper-volatile:s1, enabled: true, config: {name: s1, note: a, suffix: t}}\n"
 	if err := os.WriteFile(rows, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -90,22 +89,22 @@ func TestPythonStamperVolatile(t *testing.T) {
 	if os.Getenv("AIOPS_PYTHON") == "" {
 		t.Skip("AIOPS_PYTHON is not set: the cross tests need the pinned interpreter")
 	}
-	expectfail.Test(t, "expectfail: the Python stamper does not take the committed config", pythonStamperVolatile)
+	pythonStamperVolatile(t)
 }
 
 // pythonStamperVolatile is the body of the case, which the commit that makes it pass runs
 // in place (ADR-063 decision 29).
 func pythonStamperVolatile(t *testing.T) {
 	w := bootPythonStamper(t)
-	if s, ok := w.p.Until(budget, func(s harness.Snapshot) bool { return s.RowState("stamp:s1") == "ACTIVE" }); !ok {
+	if s, ok := w.p.Until(budget, func(s harness.Snapshot) bool { return s.RowState("stamper-volatile:s1") == "ACTIVE" }); !ok {
 		t.Fatalf("the Python row is not ACTIVE: %+v", s.State.Rows)
 	}
 	if got := w.stamp("x"); got != "a t 1 x" {
 		t.Fatalf("the reply before the generation: %q, want %q", got, "a t 1 x")
 	}
-	s := w.verdictOf(w.submitBody(liveBase+"- {id: stamp:s1, config: {name: s1, note: b, suffix: t}}\n", ""))
-	if op := s.State.Reload; op.Status != "passed" || !contains(op.Applied["committed"], "stamp:s1") {
-		t.Fatalf("the generation should pass and commit stamp:s1 in place: %+v", op)
+	s := w.verdictOf(w.submitBody(liveBase+"- {id: stamper-volatile:s1, config: {name: s1, note: b, suffix: t}}\n", ""))
+	if op := s.State.Reload; op.Status != "passed" || !contains(op.Applied["committed"], "stamper-volatile:s1") {
+		t.Fatalf("the generation should pass and commit stamper-volatile:s1 in place: %+v", op)
 	}
 	for i := 0; ; i++ {
 		got := w.stamp(fmt.Sprint("y", i))
