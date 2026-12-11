@@ -186,7 +186,8 @@ jobs:
         # at decision 36 gives the operations library's internal package 7,600 lines
         # (6,200 until then), and two rows: internal/container, the toolbox package that
         # runs the container runtime, 1,800 lines by the note of 2026-12-11, and
-        # plugins/operations/internal/unit, the renderer of the unit files, 700.
+        # plugins/operations/internal/unit, the renderer of the unit files, 700; the
+        # adapter generator has 2,100 lines by the group 4 note of the same day.
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
@@ -211,7 +212,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2000 provisional
-          go run ./tools/kernelcheck lines tools/adaptergen 1600 provisional
+          go run ./tools/kernelcheck lines tools/adaptergen 2100 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 800 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 800 provisional

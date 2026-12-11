@@ -157,7 +157,8 @@ func capsOf(cmds []string, call string) []string {
 // suite of launch 600, provisional (500, fixed, until then), and adds two rows: the
 // toolbox package that runs the container runtime, internal/container, and the renderer
 // of the unit files, plugins/operations/internal/unit. The note of 2026-12-10 gives
-// internal/container 1,700 lines (1,600 until then), and the note of 2026-12-11 1,800.
+// internal/container 1,700 lines (1,600 until then), the note of 2026-12-11 1,800, and
+// the group 4 note of that day the adapter generator 2,100.
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -186,7 +187,7 @@ var caps = []string{
 	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2000 provisional",
-	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1600 provisional",
+	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2100 provisional",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose

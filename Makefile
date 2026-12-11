@@ -489,7 +489,7 @@ check:
 	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
 	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
 	@# the renderer of the unit files, 700; internal/container has 1,800 by the note of
-	@# 2026-12-11.
+	@# 2026-12-11, and the adapter generator 2,100 by the group 4 note of that day.
 	$(KC) lines internal/remotesuite 800 provisional
 	$(KC) lines internal/container 1800 provisional
 	$(KC) lines plugins/operations/internal/unit 700 provisional
@@ -498,7 +498,7 @@ check:
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/kernelside 2000 provisional
-	$(KC) lines tools/adaptergen 1600 provisional
+	$(KC) lines tools/adaptergen 2100 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
 	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional

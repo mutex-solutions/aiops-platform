@@ -1321,6 +1321,24 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     backend uncounted; the count in the Python job alone, which counts nothing
     from P4 until X4; and holding `adaptergen` at 1,600 with a compressed
     generator.
+    Note of 2026-12-11, group 4, decided under the owner's delegation of 2026-12-05
+    (G4-D1). The caps of group 4 are measured at `b67510bb`, `main` with group 3 and the
+    three records that precede this lane, by the command that `make check` runs for each
+    of them.
+    The provisional cap of `tools/adaptergen` goes from 1,600 to 2,100 lines, the figure
+    that the note above fixes, which is one hundred above the 2,000 that the rounding
+    rule alone would give: it measures 1,500 at that commit, and the estimate of group 4
+    is the Python writer of about 400 lines on top of the about 60 that group 2 adds,
+    about 1,960 in all.
+    The three packages that the note above submits to the measurement rule keep their
+    caps, because the count plus the estimate does not pass them: `internal/authoring`
+    measures 1,286, and its 130 bring that to 1,416, under 1,500; `internal/remotesuite`
+    measures 396, and its 40 bring that to 436, under 800; and `boot` measures 10,601,
+    and its 60 bring that to 10,661, under 11,800.
+    The Makefile, `ci.yml` and the caps list of `tools/kernelcheck` change together. Not
+    chosen: a raise of one of those three that the measurement does not call for, which
+    the exit settles by the rule above; and holding the generator at 1,600 with the
+    Python writer compressed, which the note above refuses too.
 
 ### CI jobs
 
