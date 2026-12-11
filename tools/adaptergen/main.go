@@ -24,9 +24,12 @@
 // types and glue in the wire directory of the tests, test/remotewire/<name>/v<N>, and no
 // adapter: the client and the kernel side of a callback are test code at S2b (ADR-041
 // decision 13; ADR-054 decision 56; ADR-063 decision 51). Only the release archive for linux/amd64 was
-// read, so it refuses every other platform (ADR-063 decision 37, note of 2026-11-30). It
-// writes Go only; the Python output is group 4's (ADR-063 decision 30, note of
-// 2026-11-30).
+// read, so it refuses every other platform (ADR-063 decision 37, note of 2026-11-30).
+//
+// It writes the Python output too (ADR-048 decision 31; ADR-063 decision 30, its note of
+// 2026-11-30; G4-D7 to G4-D10): the compiler's Python message modules, kept unchanged at
+// their mapped paths under python/, the glue of the protocol, and one module per definition
+// and major, whose names follow tools/internal/pynames.
 package main
 
 import (
@@ -133,10 +136,14 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 		return nil, err
 	}
 	out, set := filepath.Join(tmp, "out"), filepath.Join(tmp, "set.pb")
+	py := filepath.Join(tmp, "py")
 	if err := os.Mkdir(out, 0o700); err != nil {
 		return nil, err
 	}
-	args, err := protocArgs(roots, files, plugin, out, set)
+	if err := os.Mkdir(py, 0o700); err != nil {
+		return nil, err
+	}
+	args, err := protocArgs(roots, files, plugin, out, py, set)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +172,29 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 	var fds descriptorpb.FileDescriptorSet
 	if err := proto.Unmarshal(b, &fds); err != nil {
 		return nil, err
+	}
+	// The Python of the same run: the compiler's message modules, which it wrote under py
+	// and the generator keeps at their mapped paths, and what the generator writes from the
+	// descriptor set (G4-D7).
+	compiled := map[string][]byte{}
+	err = filepath.WalkDir(py, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(py, p)
+		compiled[filepath.ToSlash(rel)] = b
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	python, err := pythonFiles(root, &fds, compiled)
+	if err != nil {
+		return nil, err
+	}
+	for p, b := range python {
+		gen[p] = b
 	}
 	glued, err := glue(&fds)
 	for p, b := range glued {
@@ -221,9 +251,12 @@ func protoFiles(root string) ([]string, error) {
 // the repository, where it may hold other working copies of the repository (skipped).
 var skip = map[string]bool{".git": true, "testdata": true}
 
-// skipped says whether a walk of the repository at root skips the directory p.
+// skipped says whether a walk of the repository at root skips the directory p: the
+// directories of skip, and at the root the .claude of a working copy and the .python of the
+// per-checkout venv and wheel directory of the Makefile, which holds a second copy of every
+// generated file and which no walk of make check reads (G4-D45).
 func skipped(root, p string) bool {
-	return p != root && (skip[filepath.Base(p)] || p == filepath.Join(root, ".claude"))
+	return p != root && (skip[filepath.Base(p)] || p == filepath.Join(root, ".claude") || p == filepath.Join(root, ".python"))
 }
 
 // protoRoots reads the roots of tools/proto-roots.txt, which the import boundary U2 reads
@@ -245,16 +278,16 @@ func protoRoots(root string) ([]string, error) {
 
 // protocArgs are the arguments of the compiler, run in the repository root: the roots
 // and the files as relative paths, so that a source comment of a generated file names a
-// repository path only; the descriptor set at set; and protoc-gen-go at plugin, writing
-// under out by import path with the module prefix left out, the import path and package
-// name of each file given by an M option, since no file carries go_package (ADR-063
-// decision 6).
-func protocArgs(roots, files []string, plugin, out, set string) ([]string, error) {
+// repository path only; the descriptor set at set; protoc-gen-go at plugin, writing under
+// out by import path with the module prefix left out, the import path and package name of
+// each file given by an M option, since no file carries go_package (ADR-063 decision 6);
+// and the compiler's own Python under py (ADR-048 decision 31; G4-D7).
+func protocArgs(roots, files []string, plugin, out, py, set string) ([]string, error) {
 	var args []string
 	for _, r := range roots {
 		args = append(args, "-I"+r)
 	}
-	args = append(args, "--plugin=protoc-gen-go="+plugin, "--go_out="+out, "--go_opt=module="+mp, "--descriptor_set_out="+set)
+	args = append(args, "--plugin=protoc-gen-go="+plugin, "--go_out="+out, "--go_opt=module="+mp, "--python_out="+py, "--descriptor_set_out="+set)
 	for _, f := range files {
 		imp, name, err := goPackage(f)
 		if err != nil {

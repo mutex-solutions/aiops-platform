@@ -52,13 +52,11 @@ MODULES = (
 )
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: G4 generates no Python yet")
 def test_the_module_list_is_every_generated_module():
     """The list names each generated module of the tree, and no other."""
     assert sorted(MODULES) == sorted(generated_modules())
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: G4 generates no Python yet")
 @pytest.mark.parametrize("module", MODULES)
 def test_generated_module_imports(module):
     """test_generated_module_imports imports one generated module under the pin."""

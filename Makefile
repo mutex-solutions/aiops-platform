@@ -478,14 +478,17 @@ python-env: $(PYFETCHED)
 	printf '%s\n' "$$stamp" > $(PYSTAMP)
 
 # `make python` is the Python job (ADR-063 decisions 36 and 37): the standard library that
-# the pinned interpreter reports against tools/python-stdlib.txt, which U2 reads, and the
-# line count of the hand-written Python, over the same arguments that the check target
-# holds it to (G4-D1). It fails on any step that skips, and it uses the network in
-# python-env alone (G4-D39).
+# the pinned interpreter reports against tools/python-stdlib.txt, which U2 reads, the
+# keywords that tools/internal/pynames/keywords.txt holds against keyword.kwlist of the
+# same interpreter (G4-D10), and the line count of the hand-written Python, over the same
+# arguments that the check target holds it to (G4-D1). It fails on any step that skips,
+# and it uses the network in python-env alone (G4-D39).
 .PHONY: python
 python: python-env
 	$(PY) -I -c 'import sys; print("\n".join(sorted(sys.stdlib_module_names)))' > $(PYLOCAL)/stdlib.txt
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
+	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
+	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
 	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist

@@ -580,6 +580,7 @@ entries:
       - {dir: sdk/remote, decision: "ADR-054 decision 33: the Go that protoc-gen-go writes from its output names it, for the handshake, the protocol and each contrib definition"}
       - {dir: test/remotewire, decision: "ADR-054 decisions 33 and 56; ADR-063 decision 30, its note of 2026-12-01: the Go that protoc-gen-go writes from its output names it, for the test definition probe"}
       - {dir: tools/adaptergen, decision: "ADR-063 decision 45; ADR-054 decision 33: the adapter generator fetches and runs it"}
+      - {dir: python, decision: "ADR-063 decision 30, its note of 2026-11-30; ADR-048 decision 31: the Python message modules and the glue of the protocol and of each definition, which its compilers write under python/"}
     contains:
       - {package: abseil-cpp, version: LTS 20250814, licence: Apache-2.0}
       - {package: upb, version: v36.2, licence: BSD-3-Clause}
