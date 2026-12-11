@@ -229,6 +229,55 @@ func TestImage(t *testing.T) {
 			t.Errorf("a plugin directory with a directory echoer-remote: %v, calls %+v; want a refusal that names it, before any build", err, f.calls)
 		}
 	})
+	// The image of a plugin whose entrypoint names no binary, the Python form of ADR-061
+	// decision 51: Image compiles nothing, the build context is the plugin directory
+	// without artifact/ and without any directory that holds an oci-layout, with wheels/
+	// kept, which the Containerfile installs from, and the build runs with the arguments
+	// of the Go form (ADR-047 decision 24, its note of 2026-12-11; G4-D24).
+	t.Run("a plugin whose entrypoint names no binary", func(t *testing.T) {
+		manifest := "manifestVersion: \"1.0\"\nid: acme/pyprobe\nversion: 0.1.0\ntitle: Pyprobe\nlicense: Apache-2.0\n" +
+			"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: [remote]\n" +
+			"entrypoint: python -m acme_pyprobe\nuses:\n  - {key: probe, major: 0, as: need}\nprovides: []\n" +
+			"registers: []\nhooks: []\nconfigSchema: {}\ndurable: []\nrequires: {remoteProtocol: [0], definitions: {}}\n"
+		dir, out := t.TempDir(), filepath.Join(t.TempDir(), "image")
+		for name, data := range map[string]string{
+			"plugin.yaml": manifest, "plugin.toml": "id = \"acme/pyprobe\"\n",
+			"Containerfile":            "FROM python@sha256:4a68d316\nCOPY . /plugin\nWORKDIR /plugin\n",
+			"acme_pyprobe/__init__.py": "", "notes/readme.md": "# notes\n",
+			"wheels/aiops_sdk-0.1.0-py3-none-any.whl":          "a wheel",
+			"wheels/protobuf-7.36.2-cp312-cp312-manylinux.whl": "a wheel",
+			"artifact/oci-layout":                              "{}", "artifact/index.json": "{}", "cache/oci-layout": "{}",
+		} {
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(data), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := &fake{server: dockerServer, gomod: os.DevNull}
+		l, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: dir, Out: out})
+		if err != nil || l != (launch.ImageLayout{Layout: out, Digest: f.digest, Platform: "linux/amd64"}) || f.digest == "" {
+			t.Fatalf("Image = %+v, %v; want the layout %s of %s for linux/amd64", l, err, out, f.digest)
+		}
+		// Nothing of the plugin's code is compiled: no program of the Go toolchain runs.
+		if slices.ContainsFunc(f.calls, func(c Cmd) bool { return c.Name == "go" }) {
+			t.Errorf("the image of a plugin with no binary ran %+v; want no compile", f.calls)
+		}
+		build := f.calls[len(f.calls)-1]
+		ctx := build.Args[len(build.Args)-1]
+		want := []string{"buildx", "build", "--platform", "linux/amd64", "--provenance=false", "-f", filepath.Join(ctx, "Containerfile"),
+			"--output", "type=oci,tar=false,dest=" + out, ctx}
+		if !slices.Equal(build.Args, want) || build.Name != "docker" {
+			t.Errorf("the build ran %s %q; want docker %q", build.Name, build.Args, want)
+		}
+		slices.Sort(f.context)
+		if want := []string{"Containerfile", "acme_pyprobe/__init__.py", "notes/readme.md", "plugin.toml", "plugin.yaml",
+			"wheels/aiops_sdk-0.1.0-py3-none-any.whl", "wheels/protobuf-7.36.2-cp312-cp312-manylinux.whl"}; !slices.Equal(f.context, want) {
+			t.Errorf("the build context held %q; want %q: the plugin directory without artifact/ and the layout, with wheels/ kept", f.context, want)
+		}
+		if _, err := os.Stat(ctx); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the build context %s is left: %v", ctx, err)
+		}
+	})
 	t.Run("an index", func(t *testing.T) {
 		f := &fake{server: dockerServer, gomod: os.DevNull, index: "application/vnd.oci.image.index.v1+json"}
 		_, err := Runtime{Exec: f.exec}.Image(t.Context(), launch.ImageRequest{Dir: plugin(t), Out: filepath.Join(t.TempDir(), "image")})
