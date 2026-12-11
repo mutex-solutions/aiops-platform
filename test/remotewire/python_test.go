@@ -12,7 +12,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"os"
@@ -25,6 +28,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	grpccreds "google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
@@ -218,6 +222,38 @@ type raw struct {
 func rawClient(t testing.TB, socket string) *raw {
 	t.Helper()
 	cc, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cc.Close() })
+	return &raw{t: t, cc: cc}
+}
+
+// rawTLS is a raw kernel client of one TLS connection: the kernel's pair, the pin of the
+// instance compared on the certificate it presents, as kernelside.Dial does (ADR-041
+// decision 21).
+func rawTLS(t testing.TB, address, home, id string) *raw {
+	t.Helper()
+	own, err := tls.LoadX509KeyPair(files(home, id).Cert, files(home, id).Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := os.ReadFile(files(home, id).Pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(pinned)
+	if block == nil {
+		t.Fatal("the pin holds no certificate")
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, Certificates: []tls.Certificate{own},
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) == 0 || !bytes.Equal(raw[0], block.Bytes) {
+				return fmt.Errorf("the instance is not the pinned one")
+			}
+			return nil
+		}}
+	cc, err := grpc.NewClient(address, grpc.WithTransportCredentials(grpccreds.NewTLS(cfg)))
 	if err != nil {
 		t.Fatal(err)
 	}

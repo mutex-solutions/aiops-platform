@@ -21,6 +21,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	probe "github.com/mutex-solutions/aiops-platform/test/remotewire/probe/v0"
 	"github.com/mutex-solutions/aiops-platform/test/remotewire/proxytest"
 )
@@ -70,18 +71,41 @@ func TestPythonHandshake(t *testing.T) {
 		python(t)
 		serveHandshake(t)
 	})
-	t.Run("a second Hello", func(t *testing.T) {
+	t.Run("a second Hello on one Unix socket is a new connection", func(t *testing.T) {
 		python(t)
-		func(tb testing.TB) {
+		expectfail.Run(t, "expectfail: serve() refuses a new connection on one Unix socket", func(tb testing.TB) {
 			_, socket := unix(tb, "echoer_ok")
 			r := rawClient(tb, socket)
 			r.hello(kernelHello())
-			_, err := r.helloTry(kernelHello())
-			if status.Code(err) != codes.InvalidArgument || r.reason() != "protocol" {
-				tb.Fatalf("the second Hello: %v (%q), want INVALID_ARGUMENT protocol", err, r.reason())
+			// Every connection on a Unix socket has the same peer string, so serve() cannot
+			// tell two of them apart (G4-D48, reading 10 of the addition of 2026-12-01 under
+			// decision 35): a second Hello is a new connection, and the kernel side's reconnect
+			// is a new Hello.
+			if answer := r.hello(kernelHello()); len(answer.GetMajors()) != 1 {
+				tb.Fatalf("the second Hello: %v, want the majors [0]", answer)
 			}
-		}(t)
+			r.session()
+			id := r.send(func(f *remotev0.KernelFrame) {
+				f.Message = &remotev0.KernelFrame_Open{Open: &remotev0.Open{Activation: ident(1, 1)}}
+			})
+			if f := r.recv(); f.GetIdentify() == nil || f.GetRe() != id {
+				tb.Fatalf("the answer to Open: %v, want an Identify answering %d", f, id)
+			}
+		})
 	})
+	t.Run("a second Hello on one TLS connection is refused", func(t *testing.T) {
+		python(t)
+		id := "aiops-test/echoer-ok"
+		home := pair(t, id)
+		address := "127.0.0.1:" + freePort(t)
+		start(t, "echoer_ok", address, "AIOPS_REMOTE_CREDENTIALS="+credentials(home, id))
+		r := rawTLS(t, address, home, id)
+		r.hello(kernelHello())
+		if _, err := r.helloTry(kernelHello()); status.Code(err) != codes.InvalidArgument || r.reason() != "protocol" {
+			t.Fatalf("the second Hello of one TLS connection: %v (%q), want INVALID_ARGUMENT protocol", err, r.reason())
+		}
+	})
+
 	t.Run("a Hello of the wrong kind", func(t *testing.T) {
 		python(t)
 		func(tb testing.TB) {
