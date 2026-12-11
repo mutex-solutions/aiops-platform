@@ -1118,6 +1118,49 @@ The kernel side counts 1,917 lines of its provisional cap of 2,000, `sidecars-st
 
 Status: **met**.
 
+### Group 4
+
+Group 4 of decision 30, the Python SDK, starts on `70a31b66`, the head of `main`
+with group 3 and phase A of the exit merged. It keeps the rule in the form of
+groups 1 to 3: each test commit carries its failing tests marked, each with its
+reason as a string literal, and the commit that makes them pass removes the
+marks. A case that needs the interpreter or the container runtime is added
+marked by the test commit of its lane and runs marked in the target `python` or
+`remote-runtime` from that commit, and the commit of its code removes the mark.
+The decisions of the plan of the group and of its review are taken under the
+owner's delegation of 2026-12-05, each recorded at the text that it amends and
+listed in §4 (bc).
+
+Lane R4, recorded 2026-12-11, holds records alone and carries no mark:
+
+- `6115655b`: the licence record's section 12, each item read at its primary
+  source and pin with no downloaded program run: the interpreter archive of
+  `python-build-standalone` release `20261201`, its standard library and the
+  eleven libraries it bundles, the pip that its `ensurepip` carries with the
+  vendors of that pip, the base image `python:3.12.16-slim-trixie` layer by
+  layer with each package's copyright file, and `actions/setup-python` at its
+  commit; with the notes of the conservative course of G4-D28 at 10.5 (a) to (c)
+  and (e) to (g), the note at 10.6 that strikes the items now read and records
+  the build backend as not needed, and the note at §4 (d) of this file.
+- `a20bc6fc`: the dated notes and the addition of ADR-041 under decision 35,
+  which fix the shapes of the Python SDK (G4-D4, G4-D7 to G4-D20, G4-D26, G4-D34
+  to G4-D36, G4-D43 and G4-D46 to G4-D50); the notes at ADR-034's S2b point 17
+  and at its "How the work is run"; at ADR-044 decision 37 (G4-D3); at ADR-048
+  decisions 31 and 37 (G4-D7 to G4-D10 and G4-D44); at ADR-054 decisions 9, 31,
+  38, 41, 42, 50 and 54 (G4-D2, G4-D3, G4-D5, G4-D25 and G4-D28 to G4-D32); at
+  ADR-061 decisions 30, 47, 50, 51 and 59 (G4-D13, G4-D15, G4-D24, G4-D37,
+  G4-D42, G4-D46 and G4-D49); and at ADR-063 decisions 30, 31, 36, 37, 51 and 52
+  (G4-D1 to G4-D3, G4-D21 to G4-D23, G4-D28 and G4-D44). No line of `00` to `08`
+  moves.
+- The commit that opens this record.
+
+The marks of lanes K4 to T4 go in the table below, one row per test commit, read
+from `kernelcheck expectfail` on each commit beside the five cells of S2b of the
+failure matrix:
+
+| Lane | Test commit | Marks | Form | Removed by |
+|---|---|---|---|---|
+
 ## 2. Work held back: the sidecars definition and its provider
 
 Note of 2026-12-11: **group 3 meets the merge gate of ADR-063 decision 30 on `bd3a75d`.** The thirteenth confirmation round — the sixth to run the six clusters on the line after the fifth round's repair, and the first since the rewrites to leave no finding of high or medium severity — returned every cluster, and its two findings of low severity are closed by the commit that adds this note. The rounds and their heads: 1 `a8a57da`, 2 `6db20ef`, 3 `d5468de`, 4 `e8c1eb1`, 5 `afbbba9`, 6 `7d2b59c`, 7 `af0c58b`, 8 `f4fa473`, 9 `a30b309`, 10 `a6b54de`, 11 `823c9c9`, 12 `823c9c9` (the static step `plugin vet` failed there, so no round), 13 `bd3a75d`; the medium findings of rounds 6 to 11 and the high of round 12 are in §4 (av) to (az) and (ba), each closed, and the lows that stay open are listed there as owed before the exit of S2b. CI on the head and the merge follow.
@@ -1801,6 +1844,69 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   The two points are closed. `internal/container` stands at 1,772 lines of its provisional cap of 1,800, `templates` at 143 of 300, `plugins/command-plugin` at 569 of 800 and `internal/vet` at 1,271 of its fixed 1,300.
 
 - (bb) **Rows of the test distribution in process that miss their deadlines on a starved CPU**, recorded 2026-12-07, a finding of low severity that the reproduction of the stop of test-state met (§5, phase A of the exit). With 20 or 24 race-built copies of `TestSmokeProfileInProcess`, `TestRenderComposesWhatTheProcessBooted` and `TestFaultRows` of `test/dist` pinned to two CPUs, 6 of 20 and 14 to 18 of 24 processes missed a deadline of 200 ms of a row other than test-state, with the fix of test-state or without it: mostly the load deadline of `restart-policy`, whose `Apply` reads the tree through `Committed`, two round trips for each row; in a few processes the load deadlines of `readiness` and of the loader; and once a leak at the drain of `readiness`. It did not happen in the runs that were not pinned, at a load average of 60 to 114, nor in the runs recorded before. Owed before the exit of S2b, after a case that fails on its base: a fix in `restart-policy` of the kind of `39dc3b7`, or in the limits of the test distribution.
+
+- (bc) **The decisions of group 4 under the owner's delegation of 2026-12-05**, recorded 2026-12-11. The plan of group 4 of decision 30 puts 54 decisions, G4-D1 to G4-D54, that no text decides, and each is taken under the delegation: where no text decides, the option that keeps every written requirement whole, recorded at the text that it amends, with the options not taken. Each governs code of group 4, built after its failing case, and the readings that precede it are the licence record's sections 12 and the notes at ADR-054, ADR-044 and ADR-063.
+  1. **G4-D1, the caps.** Taken: (a) hand-written Python at 2,500 provisional over every `.py` under `python/` except `tests/` and generated files, `_build/` included, by `kernelcheck lines python 2500 provisional lang=python`, in `make check` and the test job from P4 and in the Python job from X4; `tools/adaptergen` to 2,100. Not taken: (b) a `pylines` subcommand in `make check` alone; (c) the count in the Python job alone; (d) `adaptergen` held at 1,600. At ADR-063 decision 36.
+  2. **G4-D2, the interpreter and how CI fetches it.** Taken: (a) the `install_only` archive of CPython 3.12.16, release 20261201, by URL and SHA-256 `ed82eead…` confirmed against the release's `SHA256SUMS`, into a cache outside the tree. Not taken: (b) the `actions/python-versions` archive, which needs glibc 2.39; (c) `actions/setup-python` in this repository's jobs, which checks no checksum; (d) the Python steps in the base image; (e) the runner's own `python3`. At ADR-063 decision 37, the licence record's section 12 and the `cpython` entry.
+  3. **G4-D3, whether `make check` runs an interpreter.** Taken: (a) `make plugin-check` gains `python-env` and runs `examples/stamper-remote`, failing and never skipping when `aiops-sdk` or the interpreter is absent; ADR-054 decision 38's sentence is read as its U2 clause alone, for the owner at the release. Not taken: (b) a switch for CI only; (c) the Python example in the Python job alone. At ADR-044 decision 37, ADR-054 decision 38 and ADR-063 decision 31.
+  4. **G4-D4, the layout.** Taken: (a) flat, with the serving module at `aiops_sdk/serve.py`. Not taken: (b) a `src/` layout; (c) `_serve.py`. At ADR-041's addition of 2026-12-11.
+  5. **G4-D5, the build backend and the version.** Taken: (a) an in-tree PEP 517 backend on the standard library, `requires = []`, which maps `AIOPS_RELEASE` by ADR-041 decision 34 and shares one case file with the Go mapping of the templates. Not taken: (b) `flit_core`; (c) `setuptools`; (d) `hatchling`; (e) the version in the backend alone. At ADR-054 decision 41 and the licence record 10.6.
+  6. **G4-D6, the pin file and the installs.** Taken: (a) one `python/constraints.txt` in requirements form with a hash for each file read, `pip download --require-hashes --only-binary=:all:` into a shared wheelhouse, every install hash-checked and offline, then `pip check`. Not taken: (b) an install from the index then a copy; (c) two pin files; (d) a pytest test of the installed set. At ADR-054 decision 41.
+  7. **G4-D7, the generated Python and the glue.** Taken: (a) protoc's output unchanged under `python/`, the generator's `zz_glue.py` and one module per definition with the service glue on grpcio whose methods call `_calls.py`. Not taken: (b) hand-built generic handlers from tables; (c) rewriting protoc's imports. At ADR-048 decision 31.
+  8. **G4-D8, the method form.** Taken: (a) `ctx`, then one parameter per request field in field-number order, returning the one result or a tuple. Not taken: (b) the request message in and the reply message out. At ADR-048 decision 31.
+  9. **G4-D9, where `MAJORS` lives and how it is read.** Taken: (a) `adaptergen` writes it, reading `Majors` by parsing the files of the root package of `sdk/remote` through `internal/plugingen`'s reader. Not taken: (b) importing `sdk/remote` in `tools/`; (c) a hand-written constant held by a cross test. At ADR-048 decision 37.
+  10. **G4-D10, the name rule.** Taken: (a) one package `tools/internal/pynames`, with `keywords.txt` from `Lib/keyword.py` at `v3.12.16`, the SDK-reserved names and the fixed names `DEFINITION`, `METHODS` and `handler`. Not taken: (b) a hard-coded list; (c) a file at the root; (d) a copy in each tool. At ADR-048 decision 31.
+  11. **G4-D11, the registration name.** Taken: (a) the class called with no argument, `ctx.config` and `config_updated`, and `registration_name(self, config)` defaulting to the class name. Not taken: (b) a keyword `name=`; (c) the plugin id. At ADR-041's addition.
+  12. **G4-D12, the call context.** Taken: (a) `ctx.config`, `time_remaining()`, `cancelled()`, `activation`, `log`, and one attribute per declared callback key. Not taken: (b) a generic `ctx.call(key, …)`; (c) the names left to S3. At ADR-041's addition.
+  13. **G4-D13, the command line.** Taken: (a) `aiops-sdk manifest [--out FILE] [DIR]`, exits 0, 1 and 2. Not taken: (b) standard output; (c) `python -m aiops_sdk manifest`. At ADR-041's addition and ADR-061 decision 59.
+  14. **G4-D14, the fixture.** Taken: (a) a context manager `host(plugin, *, against=None)` with a `pytest11` fixture of the same name. Not taken: (b) a fixture only; (c) a context manager only; (d) an environment variable for `--against`. At ADR-041's addition.
+  15. **G4-D15, the manifest as read.** Taken: (a) `plugin check --json` gains `CheckReport.Manifest` through operations 0.6, from launch 0.5's `ManifestSummary.Manifest`, and the compile is step 3's outcome. Not taken: (b) hand-written expected files; (c) a new command. At ADR-061 decisions 30 and 47.
+  16. **G4-D16, the reader and the sender.** Taken: (a) the handler as sender from an outbound queue and a reader thread per session, with one pending `Pong` and one pending unknown `Result`. Not taken: (b) the reader on the handler's thread; (c) the asyncio server. At ADR-041's addition.
+  17. **G4-D17, the exception readings.** Taken: (a) each Go rule mapped to its Python form, a contribution's exception crossing `UNKNOWN` whatever it wraps, the SDK's own refusals keeping their codes, and the panic-like cases giving `INTERNAL`. Not taken: (b) a `RemoteError` in the chain crossing with its code; (c) every exception `UNKNOWN`; (d) `SystemExit` ending the process. At ADR-041's addition.
+  18. **G4-D18, "not valid UTF-8".** Taken: (a) a lone surrogate, refused locally naming the field, U+FFFD in a status text, strict decoding from the wire. Not taken: (b) `errors='replace'` everywhere. At ADR-041's addition.
+  19. **G4-D19, where `plugin.yaml` is found, and `Identify`.** Taken: (a) beside the top-level package of `__main__`, refused at start when absent, with the bounds of decision 19 checked there. Not taken: (b) the working directory; (c) an argument of `serve()`. At ADR-041's addition.
+  20. **G4-D20, `kernel.pem`.** Taken: (a) read once at start by both SDKs, with a case on each, and `renew-kernel` restarting the units. Not taken: (b) dynamic credentials; (c) the `serve()` half alone. At ADR-041's addition.
+  21. **G4-D21, the mark of a failing Python test.** Taken: (a) `@pytest.mark.xfail(strict=True, reason="expectfail: …")`, listed and counted by `kernelcheck expectfail` and run strictly. Not taken: (b) skip marks; (c) tests committed with their code. At ADR-063 decision 37.
+  22. **G4-D22, the cross cases.** Taken: (a) Go `TestPython*` in `test/remotewire` and `TestPythonStamperVolatile` in `test/recomposition`, race-built under `make python`, which refuses a SKIP. Not taken: (b) a scripted kernel in Python; (c) omitting ADR-034 case 2. At ADR-063 decision 37 and ADR-034's "How the work is run".
+  23. **G4-D23, the example.** Taken: (a) `examples/stamper-remote`, `example/stamper-remote`, `stampers` 0.2, in no table and out of `examples.Plugins()`. Not taken: (b) `examples/stamper-python`; (c) an `aiops/` owner. At ADR-063 decision 31.
+  24. **G4-D24, the image of a Python plugin.** Taken: (a) installs from `wheels/` with `--no-index`, and `Image` compiles nothing when the first word is not `./<name>`. Not taken: (b) an index URL; (c) a build argument or a second context. At ADR-061 decision 51.
+  25. **G4-D25, the base image.** Taken: (a) `python:3.12.16-slim-trixie` by the amd64 manifest `sha256:4a68d316…`, read layer by layer. Not taken: (b) the full trixie image; (c) slim-bookworm; (d) distroless. At the licence record's section 12 and the `python-base-image` entry.
+  26. **G4-D26, the template's dependency files.** Taken: (a) four files, the two hashed ones equal to `python/constraints.txt`, so pytest never enters the image. Not taken: (b) one byte copy with the run-time subset selected by name; (c) one file with every hash. At ADR-041's addition.
+  27. **G4-D27, the template's workflow.** Taken: (a) the shared check workflow gains a language branch with `actions/setup-python` v7.1.0 at `6d4fd22b…` and `python-version` 3.12.16. Not taken: (b) a workflow per language; (c) a container job or `curl`. At the `actions-setup-python` entry.
+  28. **G4-D28, the licence points of the first dependency.** Taken: (a) the conservative course, by the delegation: GCC's two texts and the runtime library by name; wheels only, with the `grpcio` sdist kept beside the `APSL-2.0` text; the Lucent notice; CPython 3.12 alone, so `exceptiongroup` never enters; the public-domain statements; the notice beside the c-ares tree. Not taken: (b) blocking the dependency; (c) an `aiops-sdk` without the gRPC runtime. At the licence record's 10.5 notes and section 12, and ADR-063 decision 52.
+  29. **G4-D29, the licence ids.** Taken: (a) SPDX ids where the text matches — `GPL-3.0-or-later WITH GCC-exception-3.1`, `APSL-2.0`, `dtoa` — and `LicenseRef-cares-ares-build-h` and `LicenseRef-public-domain`. Not taken: (b) `LicenseRef-` ids for all. At ADR-054 decision 42.
+  30. **G4-D30, the side of `packaging`'s either.** Taken: (a) BSD-2-Clause. Not taken: (b) Apache-2.0. At the elected key of the `packaging` entry, both licence files carried.
+  31. **G4-D31, the id of the standard library's entry.** Taken: (a) `cpython-stdlib`, with the expression that the reading finds, `Python-2.0.1 AND 0BSD`, recorded by name and listed for the owner. Not taken: (b) waiting for the owner. At ADR-054 decision 54.
+  32. **G4-D32, the artifact that carries the texts.** Taken: (a) the wheel's `dist-info/licenses`, with `mpl-sources/` keeping the `grpcio` sdist beside the `APSL-2.0` and `dtoa` texts, and the template carrying only the base image's texts and the `roots.pem` line. Not taken: (b) the template carrying every text; (c) a pointer to upstream. At ADR-054 decision 50.
+  33. **G4-D33, the one file of schema cases.** Taken: (a) `sdk/plugin/testdata/derivation.json`, read by the Go test and by `python/tests`. Not taken: (b) two files.
+  34. **G4-D34, the diagnostics.** Taken: (a) `sdk` `aiops-sdk`, `sdkVersion` from `importlib.metadata`, `release` empty. Not taken: (b) `aiops_sdk`. At ADR-041's addition.
+  35. **G4-D35, the parameter and the exit.** Taken: (a) `serve(calls=32)`, which returns only at shutdown, waits at most 5 s after the first signal and leaves through `os._exit(0)`. Not taken: (b) `max_calls=32` with `sys.exit(0)`. At ADR-041's addition.
+  36. **G4-D36, the hand-off.** Taken: (a) `UpdateConfig` has a hand-off exactly when the config class holds a `Volatile` or `Tenant` field. Not taken: (b) always accept; (c) parse `configSchema`. At ADR-041's addition.
+  37. **G4-D37, steps 4 and 5 of the template on a release binary.** Taken: (a) an `expectfail.Run` block inside `TestTestRelease`, with `TestTemplateJob` asserting steps 1 to 3. Not taken: (b) a new top-level test. At ADR-061 decision 51.
+  38. **G4-D38, the throwaway home of the Python tests.** Taken: (a) `conftest.py` builds it with `aiopsctl`'s own commands. Not taken: (b) a Go helper program.
+  39. **G4-D39, the network of the Python job.** Taken: (a) only in `python-env`'s fetches, all by hash into the shared cache, with installs offline. Not taken: (b) `python-dist` fetching; (c) every step under `--network none`.
+  40. **G4-D40, the names of the interpreter entries.** Taken: (a) `cpython` carries `python` and `cpython`, the item landing in the commit in which CI first runs the interpreter, and the base image entry never the bare word. Not taken: (b) the item with `python/` in P4. At the `cpython` entry.
+  41. **G4-D41, the order of the lanes.** Taken: (a) four changes to the build plan's order, each removing a dependency that would fail a gate or break test first. Not taken: (b) the plan's order as written. At ADR-063 decision 30.
+  42. **G4-D42, where `CheckReport.Manifest` comes from.** Taken: (a) launch 0.5 with `ManifestSummary.Manifest`, written by boot's toolbox from its strict reading. Not taken: (b) the library decoding `plugin.yaml`; (c) `internal/authoring` writing the JSON. At ADR-061 decision 47.
+  43. **G4-D43, the JSON form of the manifest as read.** Taken: (a) the keys as `plugin.yaml` names them, absent optional fields left out, sets sorted, `configSchema` parsed. Not taken: (b) `encoding/json` of `boot.Manifest`. At ADR-041's addition.
+  44. **G4-D44, how the fixture drives the listener and the callback.** Taken: (a) step 4 dispatches each remote hook once per stage under a 2 s deadline, and the test definition's listener calls `Echo` through `ctx.probe`. Not taken: (b) a dated reading that the fixture proves only registration; (c) a suite for the probe definition. At ADR-048 decision 31 and ADR-063 decision 51.
+  45. **G4-D45, shared and per-checkout state.** Taken: (a) the archive, its tree, the wheelhouse and the sdist shared under the home's cache; the venv, the wheel, `AIOPSCTL`, `PYDIST` and the stamp per checkout in `/.python`. Not taken: (b) everything shared; (c) per-checkout state under `python/build/`.
+  46. **G4-D46, how processes outside pytest find the modules.** Taken: (a) `aiops-sdk manifest` puts DIR first on `sys.path`, and `make python` exports `PYTHONPATH` with `conftest` setting it when absent. Not taken: (b) a generated copy of the test definition. At ADR-041's addition.
+  47. **G4-D47, a refused `Register`.** Taken: (a) `serve()` waits for each `Result` and answers `Activated` with `UNKNOWN` and the refusal's text, then disposes of the activation. Not taken: (b) answering OK. At ADR-041's addition.
+  48. **G4-D48, a call before `Hello`, and the certificate comparison.** Taken: (a) the peer string of each connection whose `Hello` was accepted, the comparison in every generated handler, and reading 10's ceiling on one Unix socket. Not taken: (b) the comparison in `Hello` alone. At ADR-041's addition.
+  49. **G4-D49, the per-language default of `--runtime`.** Taken: (a) the flag defaults to empty and the library sets `inproc` for Go and `remote` for Python. Not taken: (b) the default inside `command-plugin`; (c) a default of `inproc`. At ADR-061 decision 50.
+  50. **G4-D50, "No call".** Taken: (a) `config_updated(config)` is the hand-off, no `Apply` and no lifecycle call, and a call in flight keeps its config. Not taken: (b) no call, with `config_updated` gone. At ADR-041's addition and ADR-034's S2b point 17.
+  51. **G4-D51, build output out of the tree.** Taken: (a) `python -I -B` where pytest runs, and `hygiene.sh` refuses a tracked `.whl`, `.tar.gz` under `python/` and `examples/`, `.pyc`, `__pycache__/` and `wheels/` content, with one recorded run. Not taken: (b) `.gitignore` alone; (c) a Go test that runs the script.
+  52. **G4-D52, the example's own pin and licence files.** Taken: (a) a templates test compares them with the template's output and with `python/`'s. Not taken: (b) review.
+  53. **G4-D53, server-stream calls.** Taken: (a) none: unary only, L-STREAM leaves S4. Not taken: (b) keeping the stream code with a test-only method. At ADR-041's addition.
+  54. **G4-D54, the word `packaging` as a name.** Taken: (a) its entry carries the plain English word, listed for the owner, since U1 then refuses it in `sdk/`, `boot/`, `loader/`, ids and the doc places of `00`. Not taken: (b) no bare name, as decision 51 did for `compose`. At ADR-054 decision 9.
+
+  **For the owner at the release.** The delegation of 2026-12-05 runs until the first community release, and each point below is recorded under it and waits for the owner's word then:
+  1. **The licence texts that the first Python dependency meets**, each recorded for its named component alone, with the text carried or the file left out of every built file: 10.5 (a), the runtime library of GCC inside the two extensions, `GPL-3.0-or-later WITH GCC-exception-3.1`, with `COPYING3` and `COPYING.RUNTIME`; 10.5 (b), one header of c-ares under `APSL-2.0`, which no Linux wheel compiles, with the text beside the unmodified sdist; 10.5 (c), the notice of Lucent Technologies on two files of RE2, under `dtoa`; 10.5 (f), the statements of public domain, under `LicenseRef-public-domain`; and 10.5 (g), the notice on the header beside the c-ares tree, under `LicenseRef-cares-ares-build-h`, which every Linux build compiles with. Each was decided under the delegation by the conservative course of G4-D28, and each is recorded for the owner's review at the release, as the notes of the licence record 10.5 have it.
+  2. **The standard library of CPython 3.12.16**, the entry `cpython-stdlib`, whose expression the reading gives as `Python-2.0.1 AND 0BSD` (G4-D31), recorded by name in L7 and in 7.1.
+  3. **`typing-extensions` 4.16.0**, whose one licence file holds the same two texts, recorded by name for that package alone (ADR-054 decision 55).
+  4. **The reading of ADR-054 decision 38** (G4-D3): "`make check` runs no interpreter" is read as its U2 clause alone, and `make plugin-check` holds the interpreter and runs the Python example.
+  5. **The plain English word `packaging` as a name** of its entry (G4-D54), which U1 then refuses in `sdk/`, `boot/`, `loader/`, ids and the doc places of `00`.
 
 ## 5. Runs
 
