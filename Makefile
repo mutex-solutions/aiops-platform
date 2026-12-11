@@ -427,6 +427,12 @@ PYDIST     ?= $(PYLOCAL)/dist
 PYENV      := $(PYLOCAL)/env
 PYSTAMP    := $(PYLOCAL)/stamp
 PYFETCHED  := $(PYDIR)/fetched-$(PY_VERSION)-$(PY_RELEASE)
+# The kept sdist of the gRPC runtime (ADR-054 decision 50; G4-D32): fetched by its SHA-256
+# into the shared cache and copied unmodified into the release output, never compiled.
+GRPCIO_VERSION      := 1.85.4
+GRPCIO_SDIST        := grpcio-$(GRPCIO_VERSION).tar.gz
+GRPCIO_SDIST_URL    := https://files.pythonhosted.org/packages/90/c7/37a4a43210ef2ecbf570a84e66c61c8a197db3c4057dc23b20263875f9af/grpcio-$(GRPCIO_VERSION).tar.gz
+GRPCIO_SDIST_SHA256 := 45c4efd77dbfbb92cfebe493518c7e2a97ef3f4da2673508f81214b7493d7cca
 
 $(PYFETCHED):
 	mkdir -p $(PYDIR)
@@ -453,6 +459,16 @@ python-env: $(PYFETCHED)
 	echo "python-env: the environment of this checkout is absent or stale; making it"; \
 	rm -rf $(PYLOCAL)/venv; \
 	$(PYDIR)/python/bin/python3 -I -m venv $(PYLOCAL)/venv || exit 1; \
+	if [ -z "$$(ls $(PYDIR)/wheelhouse/*.whl 2>/dev/null)" ]; then \
+		$(PY) -I -m pip download --require-hashes --only-binary=:all: --no-deps \
+			-d $(PYDIR)/wheelhouse -r python/constraints.txt || exit 1; fi; \
+	mkdir -p $(PYDIR)/sdist; \
+	if [ ! -f $(PYDIR)/sdist/$(GRPCIO_SDIST) ]; then \
+		curl -fsSLo $(PYDIR)/sdist/$(GRPCIO_SDIST) '$(GRPCIO_SDIST_URL)' || exit 1; fi; \
+	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIR)/sdist/$(GRPCIO_SDIST) | sha256sum -c - || exit 1; \
+	$(PY) -I -m pip install --require-hashes --no-index --only-binary=:all: --no-deps \
+		--find-links $(PYDIR)/wheelhouse -r python/constraints.txt || exit 1; \
+	$(PY) -I -m pip check || exit 1; \
 	printf 'PATH=%s/venv/bin:$$PATH\nAIOPS_PYTHON=%s\nAIOPS_SDK=%s/venv/bin/aiops-sdk\nPYTHONDONTWRITEBYTECODE=1\n' \
 		$(PYLOCAL) $(PY) $(PYLOCAL) > $(PYENV); \
 	printf '%s\n' "$$stamp" > $(PYSTAMP)
@@ -467,6 +483,21 @@ python: python-env
 	$(PY) -I -c 'import sys; print("\n".join(sorted(sys.stdlib_module_names)))' > $(PYLOCAL)/stdlib.txt
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
 	$(KC) lines python 2500 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(PY) -I -m pip check
+	$(MAKE) --no-print-directory python-dist
+
+# `make python-dist` keeps the grpcio sdist of the pin in $(PYDIST)/mpl-sources/, beside
+# the APSL-2.0 text of 10.5 (b) and the notice of Lucent Technologies of 10.5 (c),
+# unmodified, as ADR-054 decision 50 has it (G4-D32). The wheel and the sdist of aiops-sdk
+# join it in the commit that adds the backend. It fetches nothing: the sdist comes from the
+# shared cache (G4-D39).
+.PHONY: python-dist
+python-dist: python-env
+	@mkdir -p $(PYDIST)/mpl-sources
+	cp $(PYDIR)/sdist/$(GRPCIO_SDIST) $(PYDIST)/mpl-sources/$(GRPCIO_SDIST)
+	cp python/THIRD_PARTY_LICENSES/cares-APSL-2.0.txt $(PYDIST)/mpl-sources/APSL-2.0.txt
+	cp python/THIRD_PARTY_LICENSES/re2-dtoa-notice $(PYDIST)/mpl-sources/dtoa.txt
+	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIST)/mpl-sources/$(GRPCIO_SDIST) | sha256sum -c -
 
 .PHONY: check
 check:

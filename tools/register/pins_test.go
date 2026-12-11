@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The register, the pin file and the licence record of these cases are those of the first
@@ -184,7 +182,7 @@ func edit(t testing.TB, src, old, new string) string {
 // install of python-env and pip check enforce the set at install, and no Python test
 // repeats them (G4-D6).
 func TestTheDependencySetClauses(t *testing.T) {
-	cases := expectfail.Set{
+	cases := map[string]string{
 		"a package with no entry":                             "fakepkg: no entry names the package",
 		"a package in two entries":                            "grpcio: two entries name the package",
 		"a package with no licence row":                       "grpcio: no row of the licence record names the package",
@@ -229,7 +227,7 @@ func TestTheDependencySetClauses(t *testing.T) {
 					tb.Errorf("want a finding with %q, got:\n%s", want, bad)
 				}
 			}
-			cases.Run(t, name, clause)
+			clause(t)
 		})
 	}
 }
