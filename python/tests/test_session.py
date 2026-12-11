@@ -24,10 +24,21 @@ from pathlib import Path
 
 import pytest
 
+#: The mark of the cases of commit 6 and of commit 7, each removed by the commit that passes it.
+EXPECTFAIL6 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() runs the session")
+EXPECTFAIL7 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() serves the calls")
+
 try:  # the commit before serve() exists: every case is marked expected to fail
-    from aiops_sdk import _decl, _listen, _schema, _session, errors, serve
+    from aiops_sdk import _decl, _listen, _schema, errors
+    from aiops_sdk import serve as _serve_function
+
+    serve = sys.modules["aiops_sdk.serve"]
 except ImportError:
-    _decl = _listen = _schema = _session = errors = serve = None
+    _decl = _listen = _schema = errors = serve = None
+try:
+    from aiops_sdk import _session
+except ImportError:
+    _session = None
 try:
     from aiops_sdk import context as callctx
 except ImportError:
@@ -36,11 +47,6 @@ from aiops_sdk._wire import remote_v0_pb2
 from aiops_sdk.defs import echoers_v0, stampers_v0
 
 from defs import probe_v0
-
-#: The marks of the cases of commit 5, of commit 6 and of commit 7, each removed by the commit that passes it.
-EXPECTFAIL5 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() listens and answers Hello")
-EXPECTFAIL6 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() runs the session")
-EXPECTFAIL7 = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() serves the calls")
 
 REPO = Path(__file__).resolve().parents[2]
 IDENT = remote_v0_pb2.ActivationId(replica=b"1" * 16, epoch=1)
@@ -193,7 +199,7 @@ class Stamper(stampers_v0.Stamper):
 
 
 def contributions(*classes):
-    return tuple(_decl.Contribution(cls, cls.key, definition_of(cls), None, (), ()) for cls in classes)
+    return tuple(_decl.Contribution(cls=cls, definition=definition_of(cls), key=cls.key, config=None, needs=(), wants=()) for cls in classes)
 
 
 def definition_of(cls):
@@ -220,7 +226,6 @@ def answer(stage, frame, status=None):
 # The start.
 
 
-@EXPECTFAIL5
 def test_the_manifest_beside_the_package_is_read_with_its_digest_id_and_version(tmp_path, monkeypatch):
     package = tmp_path / "pkg"
     package.mkdir()
@@ -247,7 +252,6 @@ def test_the_manifest_beside_the_package_is_read_with_its_digest_id_and_version(
     assert host.manifest == manifest and reads == [str(credentials)]
 
 
-@EXPECTFAIL5
 def test_a_manifest_that_is_absent_is_refused_at_start(tmp_path, monkeypatch):
     package = tmp_path / "pkg"
     package.mkdir()
@@ -259,14 +263,13 @@ def test_a_manifest_that_is_absent_is_refused_at_start(tmp_path, monkeypatch):
     assert "plugin.yaml" in str(caught.value)
 
 
-@EXPECTFAIL5
 def test_identify_names_the_definitions_registered_and_listened_on(tmp_path, monkeypatch):
     package = tmp_path / "pkg"
     package.mkdir()
     (tmp_path / "plugin.yaml").write_bytes(b'id: "aiops-test/serve"\nversion: 0.0.1\n')
     module = type(sys)("pkg")
     module.__file__ = str(package / "__init__.py")
-    listener = _decl.Listener(lambda ctx, msg: None, probe_v0.PROBE_SEEN, "early", probe_v0.DEFINITION, None, (), ())
+    listener = _decl.Listener(func=lambda ctx, msg: None, definition=probe_v0.DEFINITION, hook=probe_v0.PROBE_SEEN, stage="early", config=None, needs=(), wants=())
     monkeypatch.setattr(
         serve._decl,
         "declarations",
@@ -277,7 +280,6 @@ def test_identify_names_the_definitions_registered_and_listened_on(tmp_path, mon
     assert host.identify().definitions == ["echoers@0.2", "probe@0.1"]
 
 
-@EXPECTFAIL5
 def test_the_hello_bounds_are_measured_on_the_raw_bytes():
     hello = remote_v0_pb2
     from aiops_sdk._wire import handshake_pb2
@@ -351,8 +353,8 @@ def test_each_register_is_awaited_before_activated():
 @EXPECTFAIL6
 def test_two_listeners_register_at_their_two_stages():
     listeners = (
-        _decl.Listener(lambda ctx, msg: None, probe_v0.PROBE_SEEN, "early", probe_v0.DEFINITION, None, (), ()),
-        _decl.Listener(lambda ctx, msg: None, probe_v0.PROBE_SEEN, "late", probe_v0.DEFINITION, None, (), ()),
+        _decl.Listener(func=lambda ctx, msg: None, definition=probe_v0.DEFINITION, hook=probe_v0.PROBE_SEEN, stage="early", config=None, needs=(), wants=()),
+        _decl.Listener(func=lambda ctx, msg: None, definition=probe_v0.DEFINITION, hook=probe_v0.PROBE_SEEN, stage="late", config=None, needs=(), wants=()),
     )
     host = Host(declarations(listeners=listeners, definitions=(probe_v0.DEFINITION,)))
     stage = Stage(host)
@@ -547,7 +549,6 @@ def test_one_pong_and_one_unknown_result_are_pending():
     stage.close()
 
 
-@EXPECTFAIL5
 def test_the_count_is_the_pool_and_the_transport_limit_beside_it():
     calls = serve._calls.Calls(Host(declarations()), 4)
     assert isinstance(calls.slots, threading.BoundedSemaphore) and calls.limit == 4
@@ -557,7 +558,6 @@ def test_the_count_is_the_pool_and_the_transport_limit_beside_it():
     assert transport._state.interceptor_pipeline is None
 
 
-@EXPECTFAIL5
 def test_serve_exits_zero_within_five_seconds_on_sigterm(tmp_path):
     package = tmp_path / "smoke"
     package.mkdir()
@@ -597,7 +597,6 @@ def bare_session():
     return session, _session.Activation(session, NAME, None)
 
 
-@EXPECTFAIL7
 def test_the_attribute_of_a_callback_key_is_its_object_in_lower_case():
     assert callctx.attribute(probe_v0.PROBE) == "probe"
     assert callctx.attribute(probe_v0.PROBE_SEEN) == "probe_seen"

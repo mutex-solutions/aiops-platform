@@ -1,0 +1,252 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`serve()`: the entry of a Python remote plugin (ADR-041 decisions 2, 3, 11, 19, 21, 23,
+31, 34 and 35, and the addition of 2026-12-11 under decision 35; G4-D19, G4-D20, G4-D34,
+G4-D35, G4-D47 and G4-D48).
+
+`serve()` reads the two variables of decision 23, listens in the form they name, answers
+`Hello`, serves one session per connection and the calls of each definition the plugin's
+decorators name, and reads `kernel.pem` once at start. It is synchronous and runs calls on
+a pool of threads: it serves `calls` calls at once, and its pool and the transport's limit
+hold two threads more, for the sessions of a connection and of a reconnect. On the first
+SIGTERM or SIGINT it stops accepting, waits at most 5 s, logs the calls still running and
+leaves through `os._exit(0)` (decision 31; the addition of 2026-12-11).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import grpc
+from google.protobuf.message import DecodeError
+
+from . import _calls, _decl, _defs, _listen, _schema, _text, errors
+from ._wire import handshake_pb2, remote_v0_pb2, zz_glue
+
+#: The name of the distribution, which `Hello.diagnostics` carries as `sdk` (G4-D34).
+DISTRIBUTION = "aiops-sdk"
+
+#: The manifest that `aiops-sdk manifest` writes beside the plugin's package (G4-D19).
+MANIFEST = "plugin.yaml"
+
+#: The major of the remote protocol that this SDK speaks, from the generated glue (G4-D9).
+MAJORS = zz_glue.MAJORS
+
+
+class Conn:
+    """The state of one connection of the transport, which carries one Hello and one session (decisions 2 and 5)."""
+
+    __slots__ = ("hello", "major", "session")
+
+    def __init__(self):
+        self.hello = False
+        self.major = False
+        self.session = False
+
+
+class Host:
+    """The plugin process: its manifest, its declarations, its listener and its sessions."""
+
+    def __init__(self, module, manifest: bytes, declarations, listener: _listen.Listener, calls: int):
+        self.module = module
+        self.manifest = manifest
+        self.digest = "sha256:" + hashlib.sha256(manifest).hexdigest()
+        self.plugin_id = field(_text.decode(manifest), "id")
+        self.version = field(_text.decode(manifest), "version")
+        self.decls = declarations
+        self.listener = listener
+        self.log = errors.log
+        self.connections: dict[str, Conn] = {}
+        self.lock = threading.Lock()
+        self.activations: dict[str, object] = {}
+        self.definitions = sorted({str(c.definition) for c in declarations.contributions} | {str(l.definition) for l in declarations.listeners})
+        self.modules = modules(self.definitions)
+        self.volatile = _schema.volatile(declarations.config)
+        self.credentials = listener.credentials
+        self.calls = _calls.Calls(self, calls)
+
+    @classmethod
+    def start(cls, calls: int, environ=os.environ, module=None) -> "Host":
+        """start reads the manifest, the declarations and the credentials once, and refuses a start that decision 19 refuses."""
+        try:
+            module = module or _decl.plugin_module()
+        except Exception as exc:
+            raise _listen.StartupError(f"the plugin's package: {exc}") from None
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(module.__file__))), MANIFEST)
+        try:
+            with open(path, "rb") as f:
+                manifest = f.read()
+        except OSError as exc:
+            raise _listen.StartupError(f"the manifest beside the plugin's package: {exc}") from None
+        declarations = _decl.declarations(module)
+        host = cls(module, manifest, declarations, _listen.listen(environ), calls)
+        identify_bounds(host.version, host.definitions)
+        return host
+
+    def holds(self, ident: str) -> bool:
+        """holds reports whether another live session of the process holds the activation."""
+        return ident in self.activations
+
+    def identify(self):
+        """identify is the plugin's first message (decisions 6 and 11)."""
+        return remote_v0_pb2.Identify(
+            plugin=self.plugin_id, version=self.version, manifest_digest=self.digest, definitions=self.definitions, features=[]
+        )
+
+    def handlers(self) -> list:
+        """handlers is the handshake's generic handlers and one of each definition that serve() serves."""
+        return [*zz_glue.handlers(self.hello, self.session), *(module.handler(self.calls) for module in self.modules)]
+
+    # The handshake and the session.
+
+    def conn(self, grpc_ctx) -> Conn:
+        """conn is the state of the connection that grpc_ctx is on."""
+        with self.lock:
+            return self.connections.setdefault(grpc_ctx.peer(), Conn())
+
+    def hello(self, raw: bytes, grpc_ctx) -> bytes:
+        """hello answers the call of the handshake (decisions 2, 3 and 19)."""
+        conn = self.conn(grpc_ctx)
+        if conn.hello:
+            self.log.warning("refused a second Hello on its connection: peer %s", grpc_ctx.peer())
+            _calls.abort(grpc_ctx, errors.protocol("a second Hello on its connection"))
+        conn.hello = True
+        name, size = hello_bound(raw)
+        if name:
+            self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
+            _calls.abort(grpc_ctx, errors.bound(f"a Hello over the bound of {name}"))
+        try:
+            message = handshake_pb2.Hello.FromString(raw)
+        except DecodeError:
+            self.log.warning("refused a Hello that does not decode: peer %s", grpc_ctx.peer())
+            _calls.abort(grpc_ctx, errors.protocol("a Hello that does not decode"))
+        if message.kind != handshake_pb2.KERNEL:
+            self.log.warning("refused a Hello of another kind than KERNEL: peer %s, kind %d", grpc_ctx.peer(), message.kind)
+            _calls.abort(grpc_ctx, errors.protocol(f"a Hello of kind {message.kind}, not KERNEL"))
+        entries = " ".join(f"{json.dumps(k)}={json.dumps(message.diagnostics[k])}" for k in sorted(message.diagnostics))
+        self.log.info("accepted a Hello: peer %s, majors %s, diagnostics %s", grpc_ctx.peer(), list(message.majors), entries)
+        if self.credentials is not None:
+            self.log.info("the kernel: name %s, fingerprint %s", kernel_name(grpc_ctx), _calls.fingerprint(self.credentials.kernel_der))
+        conn.major = any(major in message.majors for major in MAJORS)
+        if not conn.major:
+            self.log.warning("no common major: kernel %s, plugin %s", list(message.majors), list(MAJORS))
+        answer = handshake_pb2.Hello(majors=list(MAJORS), kind=handshake_pb2.PLUGIN, diagnostics=diagnostics())
+        return answer.SerializeToString()
+
+
+    def session(self, requests, grpc_ctx):
+        """session is refused until the commit that serves it: the glue of the protocol needs a behavior."""
+        _calls.abort(grpc_ctx, errors.protocol("a session before the session of this SDK is served"))
+
+def modules(definitions: list) -> list:
+    """modules is the generated module of each definition that serve() serves, found in the process."""
+    found = {}
+    for module in list(sys.modules.values()):
+        definition = getattr(module, "DEFINITION", None)
+        if isinstance(definition, _defs.Definition) and hasattr(module, "handler") and hasattr(module, "METHODS"):
+            found.setdefault(str(definition), module)
+    missing = [d for d in definitions if d not in found]
+    if missing:
+        raise _listen.StartupError(f"no generated module of the definition {missing[0]} is imported")
+    return [found[d] for d in definitions]
+
+
+def diagnostics() -> dict:
+    """diagnostics are the entries of a plugin's Hello (decision 2; G4-D34)."""
+    try:
+        version = importlib.metadata.version(DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        version = ""
+    return {"sdk": DISTRIBUTION, "sdkVersion": version, "release": ""}
+
+
+def hello_bound(raw: bytes) -> tuple[str, int]:
+    """hello_bound is the bound of decision 19 that a Hello passes, and the size it passed, or ("", 0)."""
+    if len(raw) > errors.HELLO_BYTES:
+        return f"{errors.HELLO_BYTES} bytes", len(raw)
+    try:
+        message = handshake_pb2.Hello.FromString(raw)
+    except DecodeError:
+        return "", 0
+    if len(message.majors) > errors.HELLO_MAJORS:
+        return f"{errors.HELLO_MAJORS} majors", len(message.majors)
+    if len(message.diagnostics) > errors.HELLO_DIAGNOSTICS:
+        return f"{errors.HELLO_DIAGNOSTICS} diagnostics", len(message.diagnostics)
+    for key, value in message.diagnostics.items():
+        if len(key.encode("utf-8")) > errors.DIAGNOSTIC_KEY:
+            return f"a key of {errors.DIAGNOSTIC_KEY} bytes", len(key.encode("utf-8"))
+        if len(value.encode("utf-8")) > errors.DIAGNOSTIC_VALUE:
+            return f"a value of {errors.DIAGNOSTIC_VALUE} bytes", len(value.encode("utf-8"))
+    return "", 0
+
+
+def kernel_name(grpc_ctx) -> str:
+    """kernel_name is the common name of the certificate that a dialler presented."""
+    for value in (grpc_ctx.auth_context() or {}).get("x509_common_name", ()):
+        return value.decode("utf-8") if isinstance(value, bytes) else value
+    return ""
+
+
+def identify_bounds(version: str, definitions: list) -> None:
+    """identify_bounds refuses, at start, an Identify that would pass a bound of decision 19 (G4-D19)."""
+    if len(version.encode("utf-8")) > errors.IDENTIFY_VERSION:
+        raise _listen.StartupError(f"the version of {MANIFEST} is of {len(version.encode('utf-8'))} bytes, over the bound of {errors.IDENTIFY_VERSION}")
+    if len(definitions) > errors.IDENTIFY_DEFINITIONS:
+        raise _listen.StartupError(f"the plugin names {len(definitions)} definitions, over the bound of {errors.IDENTIFY_DEFINITIONS}")
+    for definition in definitions:
+        if len(definition.encode("utf-8")) > errors.IDENTIFY_NAME:
+            raise _listen.StartupError(f"the definition {definition} is over the bound of {errors.IDENTIFY_NAME} bytes")
+
+
+def server(host: "Host", calls: int):
+    """server is the transport of serve(): a pool of calls+2 threads, the same limit on calls at once, and no interceptor."""
+    return grpc.server(
+        ThreadPoolExecutor(max_workers=calls + 2),
+        maximum_concurrent_rpcs=calls + 2,
+        options=(("grpc.max_receive_message_length", errors.MESSAGE_BYTES), ("grpc.max_send_message_length", errors.MESSAGE_BYTES)),
+    )
+
+
+def field(text: str, name: str) -> str:
+    """field reads one top-level string of the closed shape that `aiops-sdk manifest` writes (G4-D19)."""
+    prefix = name + ": "
+    for line in text.split("\n"):
+        if line.startswith(prefix):
+            value = line[len(prefix) :]
+            return json.loads(value) if value.startswith('"') else value
+    raise _listen.StartupError(f"{MANIFEST} has no {name}")
+
+
+def serve(calls: int = 32) -> None:
+    """serve listens, authenticates, answers Hello and serves the plugin until it is terminated.
+
+    `calls` is the number of calls that serve() serves at once (ADR-041 decision 31; G4-D35).
+    """
+    if calls < 1:
+        raise ValueError(f"serve() needs at least one call, not {calls}")
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    host = Host.start(calls)
+    transport = server(host, calls)
+    transport.add_generic_rpc_handlers(tuple(host.handlers()))
+    host.listener.add(transport)
+    transport.start()
+
+    def stop(signum, frame):
+        host.log.info("stopping on signal %d: no call is accepted, and the calls in flight have 5 s", signum)
+        transport.stop(5)
+        host.log.warning("the calls still running at the end: %d", host.calls.in_flight)
+        logging.shutdown()
+        sys.stderr.flush()
+        os._exit(0)
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, stop)
+    host.log.info("serving %s at %s", host.plugin_id, host.listener.address)
+    threading.Event().wait()

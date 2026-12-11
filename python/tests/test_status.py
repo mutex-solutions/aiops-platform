@@ -22,22 +22,16 @@ except ImportError:
     _calls = _text = errors = None
 from aiops_sdk.defs import echoers_v0
 
-#: The mark of the status cases, until the status module lands (commit 5).
-EXPECTFAIL = pytest.mark.xfail(strict=True, reason="expectfail: S4 statuses and text")
 
-
-@EXPECTFAIL
 def test_an_exception_gives_unknown_with_its_text():
     assert errors.status_of(ValueError("boom")) == errors.Status(errors.UNKNOWN, "", "boom")
 
 
-@EXPECTFAIL
 def test_an_error_of_the_plugin_gives_unknown_whatever_its_code():
     exc = errors.RemoteError(errors.PERMISSION_DENIED, "not yours", "gate-check-9")
     assert errors.status_of(exc) == errors.Status(errors.UNKNOWN, "", "not yours")
 
 
-@EXPECTFAIL
 def test_a_remote_error_in_the_cause_crosses_as_the_outer_text():
     try:
         try:
@@ -48,7 +42,6 @@ def test_a_remote_error_in_the_cause_crosses_as_the_outer_text():
         assert errors.status_of(exc) == errors.Status(errors.UNKNOWN, "", "the plugin failed")
 
 
-@EXPECTFAIL
 def test_a_remote_error_in_the_context_crosses_as_the_outer_text():
     try:
         raise errors.RemoteError(errors.CANCELLED, "hidden")
@@ -60,19 +53,16 @@ def test_a_remote_error_in_the_context_crosses_as_the_outer_text():
         assert errors.status_of(exc) == errors.Status(errors.UNKNOWN, "", "after the context")
 
 
-@EXPECTFAIL
 def test_cancelled_keeps_its_code_only_when_the_context_has_ended():
     assert errors.status_of(errors.Cancelled(), ended=True).code == errors.CANCELLED
     assert errors.status_of(errors.Cancelled(), ended=False) == errors.Status(errors.UNKNOWN, "", "the call was cancelled")
 
 
-@EXPECTFAIL
 def test_deadline_exceeded_keeps_its_code_only_when_the_context_has_ended():
     assert errors.status_of(errors.DeadlineExceeded(), ended=True).code == errors.DEADLINE_EXCEEDED
     assert errors.status_of(errors.DeadlineExceeded(), ended=False).code == errors.UNKNOWN
 
 
-@EXPECTFAIL
 def test_a_base_exception_is_internal_with_no_reason(caplog):
     class Fatal(BaseException):
         pass
@@ -83,7 +73,6 @@ def test_a_base_exception_is_internal_with_no_reason(caplog):
     assert "outside its contract" in caplog.text and "Fatal" in caplog.text
 
 
-@EXPECTFAIL
 def test_a_text_that_raises_is_internal_with_no_reason(caplog):
     class Bad(Exception):
         def __str__(self):
@@ -95,7 +84,6 @@ def test_a_text_that_raises_is_internal_with_no_reason(caplog):
     assert "no text" in caplog.text
 
 
-@EXPECTFAIL
 def test_the_sdks_own_refusals_keep_code_and_reason():
     assert errors.status_of(errors.protocol("x")) == errors.Status(errors.INVALID_ARGUMENT, "protocol", "x")
     assert errors.status_of(errors.bound("y")) == errors.Status(errors.RESOURCE_EXHAUSTED, "bound", "y")
@@ -103,45 +91,38 @@ def test_the_sdks_own_refusals_keep_code_and_reason():
     assert errors.status_of(errors.exhausted(32)) == errors.Status(errors.RESOURCE_EXHAUSTED, "", errors.exhausted(32).message)
 
 
-@EXPECTFAIL
 def test_a_result_outside_the_contract_is_internal():
     _, status = errors.attempt("the call", lambda: _calls.pack(echoers_v0.METHODS[0], ("one", "two")))
     assert status == errors.Status(errors.INTERNAL, "", "the result of Echo is outside its contract: 2 values for one field")
 
 
-@EXPECTFAIL
 def test_a_result_that_the_message_refuses_is_internal():
     _, status = errors.attempt("the call", lambda: _calls.pack(echoers_v0.METHODS[0], 7))
     assert status.code == errors.INTERNAL and status.reason == ""
 
 
-@EXPECTFAIL
 def test_a_result_that_is_not_valid_utf8_names_its_field():
     _, status = errors.attempt("the call", lambda: _calls.pack(echoers_v0.METHODS[0], "a\ud800b"))
     assert status.code == errors.UNKNOWN and status.reason == ""
     assert "aiops.def.echoers.v0.EchoReply.result" in status.message and "not valid UTF-8" in status.message
 
 
-@EXPECTFAIL
 def test_a_good_result_is_packed():
     reply, status = errors.attempt("the call", lambda: _calls.pack(echoers_v0.METHODS[0], "hello"))
     assert status is None and reply.result == "hello"
 
 
-@EXPECTFAIL
 def test_a_status_text_gets_a_replacement_character():
     assert _text.status("a\ud800b") == "a\ufffdb"
     assert _text.status("plain") == "plain"
 
 
-@EXPECTFAIL
 def test_a_text_of_a_frame_is_refused_with_its_field():
     with pytest.raises(_text.Utf8Error) as caught:
         _text.check("aiops.remote.v0.Identify.version", "1\ud800")
     assert str(caught.value) == "the field aiops.remote.v0.Identify.version is not valid UTF-8"
 
 
-@EXPECTFAIL
 def test_every_text_field_of_a_message_is_checked():
     from aiops_sdk._wire import remote_v0_pb2
 

@@ -14,13 +14,15 @@ import os
 
 import pytest
 
+import sys
+
 try:  # the commit before serve() exists: every case is marked expected to fail
-    from aiops_sdk import _listen, serve
+    from aiops_sdk import _listen
+    from aiops_sdk import serve as _serve_function
+
+    serve = sys.modules["aiops_sdk.serve"]
 except ImportError:
     _listen = serve = None
-
-#: The mark of the cases of the listen forms, until `serve()` listens (commit 5).
-EXPECTFAIL = pytest.mark.xfail(strict=True, reason="expectfail: S4 serve() listens")
 
 
 def credentials(directory, *, kernel: bytes = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"):
@@ -32,14 +34,12 @@ def credentials(directory, *, kernel: bytes = b"-----BEGIN CERTIFICATE-----\nAAA
     return directory
 
 
-@EXPECTFAIL
 def test_no_listen_address_is_refused():
     with pytest.raises(_listen.StartupError) as caught:
         _listen.listen({})
     assert str(caught.value) == "no listen address: AIOPS_REMOTE_LISTEN is not set"
 
 
-@EXPECTFAIL
 def test_a_tcp_address_with_no_credential_directory_is_refused():
     with pytest.raises(_listen.StartupError) as caught:
         _listen.listen({_listen.LISTEN: "127.0.0.1:7443"})
@@ -48,7 +48,6 @@ def test_a_tcp_address_with_no_credential_directory_is_refused():
     )
 
 
-@EXPECTFAIL
 def test_a_unix_socket_with_a_credential_directory_is_refused(tmp_path):
     with pytest.raises(_listen.StartupError) as caught:
         _listen.listen({_listen.LISTEN: str(tmp_path / "s.sock"), _listen.CREDENTIALS: str(tmp_path)})
@@ -57,7 +56,6 @@ def test_a_unix_socket_with_a_credential_directory_is_refused(tmp_path):
     )
 
 
-@EXPECTFAIL
 def test_a_socket_directory_of_another_mode_is_refused(tmp_path):
     socket = tmp_path / "run"
     socket.mkdir(mode=0o755)
@@ -66,7 +64,6 @@ def test_a_socket_directory_of_another_mode_is_refused(tmp_path):
     assert str(caught.value) == f"the socket directory {socket} is of mode 0755, not 0700"
 
 
-@EXPECTFAIL
 def test_a_socket_directory_of_another_owner_is_refused(tmp_path, monkeypatch):
     socket = tmp_path / "run"
     socket.mkdir(mode=0o700)
@@ -86,7 +83,6 @@ def test_a_socket_directory_of_another_owner_is_refused(tmp_path, monkeypatch):
     assert str(caught.value) == f"the socket directory {socket} is not owned by the user of the process"
 
 
-@EXPECTFAIL
 def test_a_credential_directory_that_lacks_a_file_is_refused(tmp_path):
     directory = credentials(tmp_path / "creds")
     (directory / "cert.pem").unlink()
@@ -95,7 +91,6 @@ def test_a_credential_directory_that_lacks_a_file_is_refused(tmp_path):
     assert str(caught.value) == f"the credential directory {directory} lacks cert.pem"
 
 
-@EXPECTFAIL
 def test_a_kernel_file_that_holds_no_certificate_is_refused(tmp_path):
     directory = credentials(tmp_path / "creds", kernel=b"not a certificate\n")
     with pytest.raises(_listen.StartupError) as caught:
@@ -103,7 +98,6 @@ def test_a_kernel_file_that_holds_no_certificate_is_refused(tmp_path):
     assert str(caught.value).startswith(f"the credential directory {directory}: kernel.pem holds no certificate")
 
 
-@EXPECTFAIL
 def test_a_unix_value_is_read_as_a_tcp_address():
     with pytest.raises(_listen.StartupError) as caught:
         _listen.listen({_listen.LISTEN: "unix:/run/aiops.sock"})
@@ -112,7 +106,6 @@ def test_a_unix_value_is_read_as_a_tcp_address():
     )
 
 
-@EXPECTFAIL
 def test_the_unix_form_is_read(tmp_path):
     socket = tmp_path / "run"
     socket.mkdir(mode=0o700)
@@ -120,7 +113,6 @@ def test_the_unix_form_is_read(tmp_path):
     assert form == _listen.Listener(str(socket / "s.sock"), True, None)
 
 
-@EXPECTFAIL
 def test_the_tls_form_reads_the_three_files_once(tmp_path):
     directory = credentials(tmp_path / "creds")
     form = _listen.listen({_listen.LISTEN: "127.0.0.1:7443", _listen.CREDENTIALS: str(directory)})
@@ -130,27 +122,23 @@ def test_the_tls_form_reads_the_three_files_once(tmp_path):
     assert form.credentials.key == b"a key\n", "the three files are read once, at start"
 
 
-@EXPECTFAIL
 def test_a_version_over_its_bound_is_refused_at_start():
     with pytest.raises(_listen.StartupError) as caught:
         serve.identify_bounds("v" * 65, ["echoers@0.2"])
     assert str(caught.value) == "the version of plugin.yaml is of 65 bytes, over the bound of 64"
 
 
-@EXPECTFAIL
 def test_more_than_its_bound_of_definitions_is_refused_at_start():
     with pytest.raises(_listen.StartupError) as caught:
         serve.identify_bounds("1.0.0", [f"def{i}@0.1" for i in range(65)])
     assert str(caught.value) == "the plugin names 65 definitions, over the bound of 64"
 
 
-@EXPECTFAIL
 def test_a_definition_over_its_bound_is_refused_at_start():
     with pytest.raises(_listen.StartupError) as caught:
         serve.identify_bounds("1.0.0", ["d" * 129])
     assert str(caught.value) == f"the definition {'d' * 129} is over the bound of 128 bytes"
 
 
-@EXPECTFAIL
 def test_the_bounds_hold_at_their_values():
     serve.identify_bounds("v" * 64, [f"def{i}@0.1" for i in range(64)])

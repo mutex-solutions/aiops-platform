@@ -8,5 +8,6 @@ and major land with the tests that need them.
 
 from ._decl import contributes, listens
 from ._schema import Tenant, Volatile
+from .serve import serve
 
-__all__ = ["Tenant", "Volatile", "contributes", "listens"]
+__all__ = ["Tenant", "Volatile", "contributes", "listens", "serve"]
