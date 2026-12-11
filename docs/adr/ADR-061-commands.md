@@ -2476,6 +2476,19 @@ such runs can be made; none was made for this text.
     `internal/authoring` writing the JSON beside the report, which puts library
     output into a `Tools` part that has no such contract.
 
+    Note of 2026-12-11, group 4, lane D4 (G4-D42, G4-D43). The minor is 0.6, with
+    `compatibleFrom: "0.1"` and suite revision 6: group 3's `launch` 0.5 already
+    carried the parts of this decision (its note of 2026-12-07 above), so the
+    manifest as read is the minor after it, as `operations` 0.5 added
+    `NewRequest.Runtime` before it. `boot` writes the form with one function over
+    `boot.Manifest`, and `Manifest.Summary` fills the field from it: the keys as
+    `plugin.yaml` names them, an absent optional field left out — an empty string
+    and a false `instantiable` read as absent — every set as the reader left it,
+    sorted, and `configSchema` as parsed. The launch suite gains `launch.O15`, which
+    holds the toolbox's answer to that reading, field by field and byte for byte, and
+    the fake answers it from a `Box` of the suite. Not chosen: `encoding/json` of
+    `boot.Manifest`, which has no tags and would write Go field names.
+
 #### The systemd target, and the stop of a unit
 
 48. **On a site that runs the systemd unit, `aiopsctl` does what question Q14 decides.**

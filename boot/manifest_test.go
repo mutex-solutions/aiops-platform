@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // fullManifest uses every field of schema 1.0 (ADR-048 decisions 4 to 12), a ${ that
@@ -540,109 +538,115 @@ func TestReadManifestRemoteFields(t *testing.T) {
 // writer to every field of schema 1.0, to a manifest of code with every optional field
 // absent, and to a pack.
 func TestManifestSummaryJSON(t *testing.T) {
-	read := func(tb testing.TB, name, src string) Manifest {
-		tb.Helper()
+	read := func(name, src string) Manifest {
+		t.Helper()
 		m, err := ReadManifest(name, []byte(src), ManifestStrict)
 		if err != nil {
-			tb.Fatalf("%s: %v", name, err)
+			t.Fatalf("%s: %v", name, err)
 		}
 		return m
 	}
-	expectfail.Run(t, "the summary of a read manifest holds no manifest: boot writes no JSON form yet", func(t testing.TB) {
-		var got map[string]any
-		if err := json.Unmarshal(fullValue().Summary().Manifest, &got); err != nil {
-			t.Fatalf("the manifest as read is no JSON object: %v (%s)", err, fullValue().Summary().Manifest)
-		}
-		want := map[string]any{
-			"manifestVersion": "1.0",
-			"id":              "aiops/notifier-webhook",
-			"version":         "1.2.3-rc.1+build.5",
-			"title":           "Webhook notifier",
-			"description":     "Sends a notification to the ${tenant} webhook.",
-			"license":         "Apache-2.0 OR (MIT WITH Classpath-exception-2.0 AND BSD-3-Clause+)",
-			"publisher":       map[string]any{"id": "aiops", "name": "The project", "url": "https://example.org"},
-			"source":          "https://example.org/src",
-			"support":         map[string]any{"url": "https://example.org/issues", "email": "help@example.org"},
-			"stability":       "preview",
-			"scope":           []any{"process", "tenant"},
-			"runtimes":        []any{"inproc", "remote"},
-			"entrypoint":      "./notifier-webhook --mode=a",
-			"capabilities": map[string]any{
-				"network": []any{"config:/endpoint/u~1rl", "example.org", "hooks.example.org:8443"},
-				"secrets": []any{"webhook-url"}},
-			"integrates": []any{
-				map[string]any{"system": "zeta", "versions": ">=1.0 <2", "tested": []any{"1.0.0", "1.2.0"}, "credential": "read-only", "license": "AGPL-3.0-only"},
-				map[string]any{"system": "alpha", "versions": "any", "tested": []any{"3"}, "credential": "broader"}},
-			"uses": []any{
-				map[string]any{"key": "dialer", "major": 0.0, "as": "need"},
-				map[string]any{"key": "notifiers", "major": 0.0, "as": "need"},
-				map[string]any{"key": "notifiers", "major": 1.0, "as": "want"}},
-			"provides":  []any{map[string]any{"key": "own.ready", "major": 0.0}, map[string]any{"key": "own.state", "major": 0.0}},
-			"registers": []any{map[string]any{"key": "notifiers", "major": 1.0}},
-			"hooks": []any{
-				map[string]any{"hook": "internal/status", "stage": "default"},
-				map[string]any{"hook": "reload/operation", "stage": "default"},
-				map[string]any{"hook": "reload/operation", "stage": "late"}},
-			"configSchema": map[string]any{
-				"$schema": jsonSchemaDialect, "type": "object",
-				"properties": map[string]any{
-					"endpoint": map[string]any{"type": "object", "properties": map[string]any{
-						"u/rl": map[string]any{"type": "string", "default": "${x}"},
-						"${k}": map[string]any{"type": "string"}}},
-					"n": map[string]any{"type": "integer", "minimum": 0.0, "maximum": 2.5}}},
-			"durable": []any{},
-			"requires": map[string]any{"pluginApi": "0.2", "remoteProtocol": []any{1.0, 2.0},
-				"definitions": map[string]any{"notifiers": []any{"0.1", "1.0"}, "reload": []any{"0.1"}}},
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("the manifest as read of every field:\ngot  %v\nwant %v", got, want)
-		}
+	var got map[string]any
+	if err := json.Unmarshal(fullValue().Summary().Manifest, &got); err != nil {
+		t.Fatalf("the manifest as read is no JSON object: %v (%s)", err, fullValue().Summary().Manifest)
+	}
+	want := map[string]any{
+		"manifestVersion": "1.0",
+		"id":              "aiops/notifier-webhook",
+		"version":         "1.2.3-rc.1+build.5",
+		"title":           "Webhook notifier",
+		"description":     "Sends a notification to the ${tenant} webhook.",
+		"license":         "Apache-2.0 OR (MIT WITH Classpath-exception-2.0 AND BSD-3-Clause+)",
+		"publisher":       map[string]any{"id": "aiops", "name": "The project", "url": "https://example.org"},
+		"source":          "https://example.org/src",
+		"support":         map[string]any{"url": "https://example.org/issues", "email": "help@example.org"},
+		"stability":       "preview",
+		"scope":           []any{"process", "tenant"},
+		"runtimes":        []any{"inproc", "remote"},
+		"entrypoint":      "./notifier-webhook --mode=a",
+		"capabilities": map[string]any{
+			"network": []any{"config:/endpoint/u~1rl", "example.org", "hooks.example.org:8443"},
+			"secrets": []any{"webhook-url"}},
+		"integrates": []any{
+			map[string]any{"system": "zeta", "versions": ">=1.0 <2", "tested": []any{"1.0.0", "1.2.0"}, "credential": "read-only", "license": "AGPL-3.0-only"},
+			map[string]any{"system": "alpha", "versions": "any", "tested": []any{"3"}, "credential": "broader"}},
+		"uses": []any{
+			map[string]any{"key": "dialer", "major": 0.0, "as": "need"},
+			map[string]any{"key": "notifiers", "major": 0.0, "as": "need"},
+			map[string]any{"key": "notifiers", "major": 1.0, "as": "want"}},
+		"provides":  []any{map[string]any{"key": "own.ready", "major": 0.0}, map[string]any{"key": "own.state", "major": 0.0}},
+		"registers": []any{map[string]any{"key": "notifiers", "major": 1.0}},
+		"hooks": []any{
+			map[string]any{"hook": "internal/status", "stage": "default"},
+			map[string]any{"hook": "reload/operation", "stage": "default"},
+			map[string]any{"hook": "reload/operation", "stage": "late"}},
+		"configSchema": map[string]any{
+			"$schema": jsonSchemaDialect, "type": "object",
+			"properties": map[string]any{
+				"endpoint": map[string]any{"type": "object", "properties": map[string]any{
+					"u/rl": map[string]any{"type": "string", "default": "${x}"},
+					"${k}": map[string]any{"type": "string"}}},
+				"n": map[string]any{"type": "integer", "minimum": 0.0, "maximum": 2.5}}},
+		"durable": []any{},
+		"requires": map[string]any{"pluginApi": "0.2", "remoteProtocol": []any{1.0, 2.0},
+			"definitions": map[string]any{"notifiers": []any{"0.1", "1.0"}, "reload": []any{"0.1"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the manifest as read of every field:\ngot  %v\nwant %v", got, want)
+	}
 
-		var minimal map[string]any
-		if err := json.Unmarshal(read(t, "minimal", minimalManifest).Summary().Manifest, &minimal); err != nil {
-			t.Fatalf("the minimal manifest as read is no JSON object: %v", err)
-		}
-		wantMinimal := map[string]any{
-			"manifestVersion": "1.0", "id": "test/minimal", "version": "0.1.0", "title": "Minimal",
-			"license": "Apache-2.0", "publisher": map[string]any{"id": "test"}, "stability": "experimental",
-			"scope": []any{"process"}, "runtimes": []any{"inproc"},
-			"uses": []any{}, "provides": []any{}, "registers": []any{}, "hooks": []any{},
-			"configSchema": map[string]any{}, "durable": []any{},
-			"requires": map[string]any{"pluginApi": "0.2", "definitions": map[string]any{}},
-		}
-		if !reflect.DeepEqual(minimal, wantMinimal) {
-			t.Errorf("the manifest as read with every optional field absent:\ngot  %v\nwant %v", minimal, wantMinimal)
-		}
+	var minimal map[string]any
+	if err := json.Unmarshal(read("minimal", minimalManifest).Summary().Manifest, &minimal); err != nil {
+		t.Fatalf("the minimal manifest as read is no JSON object: %v", err)
+	}
+	wantMinimal := map[string]any{
+		"manifestVersion": "1.0", "id": "test/minimal", "version": "0.1.0", "title": "Minimal",
+		"license": "Apache-2.0", "publisher": map[string]any{"id": "test"}, "stability": "experimental",
+		"scope": []any{"process"}, "runtimes": []any{"inproc"},
+		"uses": []any{}, "provides": []any{}, "registers": []any{}, "hooks": []any{},
+		"configSchema": map[string]any{}, "durable": []any{},
+		"requires": map[string]any{"pluginApi": "0.2", "definitions": map[string]any{}},
+	}
+	if !reflect.DeepEqual(minimal, wantMinimal) {
+		t.Errorf("the manifest as read with every optional field absent:\ngot  %v\nwant %v", minimal, wantMinimal)
+	}
 
-		// An empty optional string reads as absent, so it is left out of the form.
-		empty := read(t, "empty", strings.ReplaceAll(minimalManifest, "title: Minimal", "title: Minimal\ndescription: \"\"\nsource: \"\"")).Summary()
-		var got2 map[string]any
-		if err := json.Unmarshal(empty.Manifest, &got2); err != nil {
-			t.Fatalf("the manifest with empty optional strings is no JSON object: %v", err)
-		}
-		if _, ok := got2["description"]; ok {
-			t.Errorf("an empty description is written: %s", empty.Manifest)
-		}
-		if _, ok := got2["source"]; ok {
-			t.Errorf("an empty source is written: %s", empty.Manifest)
-		}
+	// An empty optional string reads as absent, so it is left out of the form.
+	empty := read("empty", strings.ReplaceAll(minimalManifest, "title: Minimal", "title: Minimal\ndescription: \"\"\nsource: \"\"")).Summary()
+	var got2 map[string]any
+	if err := json.Unmarshal(empty.Manifest, &got2); err != nil {
+		t.Fatalf("the manifest with empty optional strings is no JSON object: %v", err)
+	}
+	if _, ok := got2["description"]; ok {
+		t.Errorf("an empty description is written: %s", empty.Manifest)
+	}
+	if _, ok := got2["source"]; ok {
+		t.Errorf("an empty source is written: %s", empty.Manifest)
+	}
 
-		pack := read(t, "pack", packManifest)
-		var got3 map[string]any
-		if err := json.Unmarshal(pack.Summary().Manifest, &got3); err != nil {
-			t.Fatalf("the pack as read is no JSON object: %v", err)
-		}
-		wantPack := map[string]any{
-			"manifestVersion": "1.0", "id": "acme/connector-examplesys", "version": "0.1.0",
-			"title":     "Acme connector for Examplesys",
-			"license":   "LicenseRef-acme-1 OR DocumentRef-spdx-tool-1.2:LicenseRef-MIT-Style-2",
-			"publisher": map[string]any{"id": "acme"}, "stability": "experimental", "scope": []any{"process"},
-			"runtimes":     []any{},
-			"capabilities": map[string]any{"network": []any{"config:/endpoint"}},
-			"requires":     map[string]any{"definitions": map[string]any{"tools": []any{"0.1"}}},
-		}
-		if !reflect.DeepEqual(got3, wantPack) {
-			t.Errorf("a pack as read:\ngot  %v\nwant %v", got3, wantPack)
-		}
-	})
+	pack := read("pack", packManifest)
+	var got3 map[string]any
+	if err := json.Unmarshal(pack.Summary().Manifest, &got3); err != nil {
+		t.Fatalf("the pack as read is no JSON object: %v", err)
+	}
+	wantPack := map[string]any{
+		"manifestVersion": "1.0", "id": "acme/connector-examplesys", "version": "0.1.0",
+		"title":     "Acme connector for Examplesys",
+		"license":   "LicenseRef-acme-1 OR DocumentRef-spdx-tool-1.2:LicenseRef-MIT-Style-2",
+		"publisher": map[string]any{"id": "acme"}, "stability": "experimental", "scope": []any{"process"},
+		"runtimes":     []any{},
+		"capabilities": map[string]any{"network": []any{"config:/endpoint"}},
+		"requires":     map[string]any{"definitions": map[string]any{"tools": []any{"0.1"}}},
+	}
+	if !reflect.DeepEqual(got3, wantPack) {
+		t.Errorf("a pack as read:\ngot  %v\nwant %v", got3, wantPack)
+	}
+
+	// instantiable: true is optional and is written only where it reads true.
+	inst := read("instantiable", manifestText("aiops/instantiable", "instantiable: true", "registers: [{key: echoers, major: 0}]",
+		`requires: {pluginApi: "0.1", definitions: {echoers: ["0.2"]}}`))
+	var got4 map[string]any
+	if err := json.Unmarshal(inst.Summary().Manifest, &got4); err != nil || got4["instantiable"] != true {
+		t.Errorf("an instantiable manifest as read = %s; want instantiable true", inst.Summary().Manifest)
+	}
 }

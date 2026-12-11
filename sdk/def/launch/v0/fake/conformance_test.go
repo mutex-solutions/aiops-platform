@@ -32,6 +32,7 @@ func TestConformance(t *testing.T) {
 			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey} {
 			l.Keys[k.Name()] = k
 		}
+		l.Box = fake.Box{Summary: conformance.ManifestRead}
 		c := launch.Composition{Rows: []launch.Row{{ID: "a", Plugin: s.Consumer.ID, Enabled: true}}, Digest: launch.Digest{1}}
 		l.ComposeFn = func(context.Context) (launch.Composition, error) { return c, nil }
 		root := kerneltest.New(t)

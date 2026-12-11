@@ -5,6 +5,7 @@ package boot
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -442,7 +443,8 @@ func (t *toolbox) ReadManifest(ctx context.Context, q launch.ManifestRequest) (l
 	return m.Summary(), ds, nil
 }
 
-// Summary returns the seven fields of m that the toolbox's ReadManifest hands out.
+// Summary returns the seven fields of m that the toolbox's ReadManifest hands out, and
+// the whole manifest as read in the JSON form of manifestJSON.
 func (m Manifest) Summary() launch.ManifestSummary {
 	keys := func(ks []ManifestKey) []string {
 		var out []string
@@ -452,7 +454,130 @@ func (m Manifest) Summary() launch.ManifestSummary {
 		return out
 	}
 	return launch.ManifestSummary{ID: m.ID, Version: m.Version, Runtimes: m.Runtimes, Provides: keys(m.Provides),
-		Registers: keys(m.Registers), Definitions: m.Requires.Definitions, Entrypoint: m.Entrypoint}
+		Registers: keys(m.Registers), Definitions: m.Requires.Definitions, Entrypoint: m.Entrypoint,
+		Manifest: manifestJSON(m)}
+}
+
+// manifestJSON returns m in the JSON form of the manifest as read (G4-D43; ADR-048
+// decisions 27, 35 and 41): the keys as plugin.yaml names them, an absent optional field
+// left out — an empty string reads as absent, and so does a false instantiable — every
+// set as the reader left it, sorted, and configSchema as parsed. boot.Manifest carries
+// no json tags, so its fields are named here, once.
+func manifestJSON(m Manifest) json.RawMessage {
+	j := map[string]any{}
+	str := func(k, v string) {
+		if v != "" {
+			j[k] = v
+		}
+	}
+	str("manifestVersion", m.ManifestVersion)
+	str("id", m.ID)
+	str("version", m.Version)
+	str("title", m.Title)
+	str("description", m.Description)
+	str("license", m.License)
+	publisher := map[string]any{"id": m.Publisher.ID}
+	if m.Publisher.Name != "" {
+		publisher["name"] = m.Publisher.Name
+	}
+	if m.Publisher.URL != "" {
+		publisher["url"] = m.Publisher.URL
+	}
+	j["publisher"] = publisher
+	str("source", m.Source)
+	if m.Support != nil {
+		support := map[string]any{}
+		if m.Support.URL != "" {
+			support["url"] = m.Support.URL
+		}
+		if m.Support.Email != "" {
+			support["email"] = m.Support.Email
+		}
+		j["support"] = support
+	}
+	str("stability", m.Stability)
+	if m.Scope != nil {
+		j["scope"] = m.Scope
+	}
+	if m.Runtimes != nil {
+		j["runtimes"] = m.Runtimes
+	}
+	str("entrypoint", m.Entrypoint)
+	if m.Capabilities != nil {
+		capabilities := map[string]any{}
+		if m.Capabilities.Network != nil {
+			capabilities["network"] = m.Capabilities.Network
+		}
+		if m.Capabilities.Secrets != nil {
+			capabilities["secrets"] = m.Capabilities.Secrets
+		}
+		j["capabilities"] = capabilities
+	}
+	if m.Integrates != nil {
+		integrates := make([]any, 0, len(m.Integrates))
+		for _, e := range m.Integrates {
+			entry := map[string]any{"system": e.System, "versions": e.Versions, "credential": e.Credential}
+			if e.Tested != nil {
+				entry["tested"] = e.Tested
+			}
+			if e.License != "" {
+				entry["license"] = e.License
+			}
+			integrates = append(integrates, entry)
+		}
+		j["integrates"] = integrates
+	}
+	if m.Instantiable {
+		j["instantiable"] = true
+	}
+	if m.Uses != nil {
+		uses := make([]any, 0, len(m.Uses))
+		for _, u := range m.Uses {
+			uses = append(uses, map[string]any{"key": u.Key, "major": u.Major, "as": u.As})
+		}
+		j["uses"] = uses
+	}
+	keys := func(ks []ManifestKey) []any {
+		out := make([]any, 0, len(ks))
+		for _, k := range ks {
+			out = append(out, map[string]any{"key": k.Key, "major": k.Major})
+		}
+		return out
+	}
+	if m.Provides != nil {
+		j["provides"] = keys(m.Provides)
+	}
+	if m.Registers != nil {
+		j["registers"] = keys(m.Registers)
+	}
+	if m.Hooks != nil {
+		hooks := make([]any, 0, len(m.Hooks))
+		for _, h := range m.Hooks {
+			hooks = append(hooks, map[string]any{"hook": h.Hook, "stage": h.Stage})
+		}
+		j["hooks"] = hooks
+	}
+	if m.ConfigSchema != nil {
+		j["configSchema"] = m.ConfigSchema
+	}
+	if m.Durable != nil {
+		j["durable"] = m.Durable
+	}
+	requires := map[string]any{}
+	if m.Requires.PluginAPI != "" {
+		requires["pluginApi"] = m.Requires.PluginAPI
+	}
+	if m.Requires.RemoteProtocol != nil {
+		requires["remoteProtocol"] = m.Requires.RemoteProtocol
+	}
+	if m.Requires.Definitions != nil {
+		requires["definitions"] = m.Requires.Definitions
+	}
+	j["requires"] = requires
+	// Every value is one the reader parsed or one of the plain values above, so Marshal
+	// cannot fail.
+	b, _ := json.Marshal(j)
+	return b
 }
 
 // Shipped returns the files that the binary embeds, by path.
