@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -133,7 +132,7 @@ func pythonPlugin(t testing.TB) string {
 // that document with the committed plugin.yaml, both read by the one reader, on every
 // field; with --write the command writes the directory's plugin.yaml.
 func TestGenerateOfAPythonPlugin(t *testing.T) {
-	expectfail.Run(t, "expectfail: step 2 of a Python plugin runs aiops-sdk manifest, which the authoring library does not yet", func(t testing.TB) {
+	do := func(t testing.TB) {
 		dir := pythonPlugin(t)
 		calls := filepath.Join(t.TempDir(), "calls")
 		doc := filepath.Join(t.TempDir(), "plugin.yaml")
@@ -178,7 +177,8 @@ func TestGenerateOfAPythonPlugin(t *testing.T) {
 		}) {
 			t.Errorf("plugin check --write wrote a generated test into %v, and the two belong to a Go plugin", after)
 		}
-	})
+	}
+	do(t)
 }
 
 // Step 2 compares the document that aiops-sdk manifest writes with the committed
@@ -186,7 +186,7 @@ func TestGenerateOfAPythonPlugin(t *testing.T) {
 // it fails on a difference and on a missing plugin.yaml (ADR-048 decisions 15, 26 and 41;
 // G4-D13).
 func TestTheParityOfThePythonManifest(t *testing.T) {
-	expectfail.Run(t, "expectfail: step 2 compares the document of aiops-sdk manifest with plugin.yaml on every field, which the authoring library does not yet", func(t testing.TB) {
+	do := func(t testing.TB) {
 		for _, c := range []struct {
 			name    string
 			files   map[string]string
@@ -220,14 +220,15 @@ func TestTheParityOfThePythonManifest(t *testing.T) {
 				t.Errorf("Generate of the case %q = %+v, %v; want one diagnostic of check %s holding %q", c.name, ds, err, c.check, c.want)
 			}
 		}
-	})
+	}
+	do(t)
 }
 
 // A program that is not found or does not exit 0 makes step 2 fail, with one diagnostic
 // of check 2 in the words of ADR-061 decision 51, and it is no not-run: a Python author
 // needs aiops-sdk (07:51).
 func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
-	expectfail.Run(t, "expectfail: step 2 names the program of aiops-sdk manifest, which the authoring library does not yet", func(t testing.TB) {
+	do := func(t testing.TB) {
 		dir := pythonPlugin(t)
 		missing := filepath.Join(t.TempDir(), "aiops-sdk")
 		t.Setenv("AIOPS_SDK", missing)
@@ -245,7 +246,8 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 			ds[0].Check != "2" || !strings.HasPrefix(ds[0].Text, "aiops-sdk manifest: ") || !strings.HasSuffix(ds[0].Text, want) {
 			t.Errorf("Generate with a program that exits 1 = %+v, %v; want one diagnostic of check 2 ending in %q", ds, err, want)
 		}
-	})
+	}
+	do(t)
 }
 
 // Step 3 of a Python plugin: the directory holds plugin.toml, so no Go rule runs on it,
@@ -253,7 +255,7 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 // launcher reads a row config; a schema that does not compile is one finding on
 // plugin.yaml (ADR-048 decisions 26 and 35; ADR-061 decision 51; G4-D15).
 func TestVetOfAPythonPlugin(t *testing.T) {
-	expectfail.Run(t, "expectfail: step 3 of a Python plugin runs no Go rule and compiles the schema, which the authoring library does not yet", func(t testing.TB) {
+	do := func(t testing.TB) {
 		const schema = `configSchema: {$schema: "https://json-schema.org/draft/2020-12/schema", `
 		bad := strings.Replace(pyManifest, "configSchema: {}", schema+`type: nonsense}`, 1)
 		for _, c := range []struct {
@@ -280,7 +282,8 @@ func TestVetOfAPythonPlugin(t *testing.T) {
 				t.Errorf("Vet of the case %q = %+v, %v; want one finding of step 3 on %s holding %q, and no Go rule", c.name, ds, err, c.file, c.text)
 			}
 		}
-	})
+	}
+	do(t)
 }
 
 // Step 4 of a Python plugin starts its entrypoint as written, `python -m <package>`, in
@@ -290,7 +293,7 @@ func TestVetOfAPythonPlugin(t *testing.T) {
 // holds: the stand-in named python answers the protocol, and the Go test of the fixture
 // fails if it runs.
 func TestSuiteOfAPythonPlugin(t *testing.T) {
-	expectfail.Run(t, "expectfail: step 4 of a Python plugin runs no Go test and no compile, which the authoring library does not yet", func(t testing.TB) {
+	do := func(t testing.TB) {
 		bin := filepath.Join(shortDir(t), "python")
 		build := exec.Command("go", "build", "-trimpath", "-o", bin, "./test/remotewire/cmd/pystand")
 		build.Dir = repoFile(t, "")
@@ -319,5 +322,6 @@ func TestSuiteOfAPythonPlugin(t *testing.T) {
 				t.Errorf("the entrypoint was started as %q, want it to hold %q: the words of the entrypoint, the plugin directory and the environment of the caller", b, want)
 			}
 		}
-	})
+	}
+	do(t)
 }

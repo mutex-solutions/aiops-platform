@@ -109,7 +109,10 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 		test = "^TestSuites$/^(" + strings.Join(slices.Sorted(maps.Keys(q.Definitions)), "|") + ")$"
 	}
 	rep, err := runBinary(ctx, run, bin, test)
-	if err != nil || len(q.Definitions) > 0 || !hasGo(q.Dir) {
+	// A directory that holds plugin.toml is the directory of a Python plugin: step 4
+	// compiles none of its code and runs no Go test of it, whatever files it holds
+	// (ADR-061 decision 51).
+	if err != nil || len(q.Definitions) > 0 || isPython(q.Dir) || !hasGo(q.Dir) {
 		return rep, err
 	}
 	own, err := own(ctx, q.Dir)
