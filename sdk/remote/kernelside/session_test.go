@@ -212,12 +212,12 @@ func TestSession(t *testing.T) {
 			}
 		}},
 		// An Identify that does not come within the handshake bound fails the handshake
-		// (decision 16).
+		// (decision 16), and the connection closes once the plugin has read the Bye.
 		{"an Identify that does not come", func(t testing.TB) {
 			c := over(t, &plugin{session: func(s session) error { return drain(s, nil) }}, Timings{Handshake: 300 * time.Millisecond})
 			start := time.Now()
 			err := c.Handshake(context.Background(), row(nil))
-			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took < 250*time.Millisecond || took > 2*time.Second || !closed(c) {
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took < 250*time.Millisecond || took > 2*time.Second || !ended(c, time.Second) {
 				t.Errorf("an Identify that does not come: %v after %v; want the bound of 300ms passed, closed", err, took)
 			}
 		}},
@@ -289,6 +289,108 @@ func TestSession(t *testing.T) {
 					err := c.Activate(heldUntil{timeout(t, 5*time.Second), c.Done()}, "g1", []byte(`{}`))
 					if want := st.GetMessage(); want == "" && err != nil || want != "" && (!isStatus(err, codes.FailedPrecondition, "") || !strings.HasSuffix(err.Error(), ": "+want)) {
 						t.Fatalf("round %d: an Activated with %q, then the end of the stream: %v, want the Activated read", i+1, want, err)
+					}
+				}
+			}
+		}},
+		// The reader hands an Identify on before it ends the session for an end of the
+		// stream that follows it, so an Identify that the kernel side refuses, and that the
+		// plugin follows at once with the end of the stream, is read as that refusal and not
+		// as a lost session: one over a bound, one unlike the kept manifest and one that the
+		// verdict denies (decisions 6, 7, 18 and 19). A stats handler of the kernel's
+		// connection holds the step that sends Open, once Open is written, until the session
+		// has ended, so the handshake reaches its wait only then, and each of sixteen rounds
+		// would read the end at random were the Identify not read first.
+		{"a refused Identify, then the end of the stream", func(t testing.TB) {
+			for _, tc := range []struct {
+				what   string
+				id     func(*remotev0.Identify)
+				denied bool
+				code   codes.Code
+				reason string
+			}{
+				{"an Identify over a bound", func(id *remotev0.Identify) { id.Version = strings.Repeat("1", 65) }, false, codes.ResourceExhausted, remote.ReasonBound},
+				{"an Identify unlike the kept manifest", func(id *remotev0.Identify) { id.Plugin = "acme/other" }, false, codes.InvalidArgument, remote.ReasonProtocol},
+				{"an Identify that the verdict denies", func(*remotev0.Identify) {}, true, codes.FailedPrecondition, remote.ReasonGateCheck3},
+			} {
+				for i := range 16 {
+					id := identify()
+					tc.id(id)
+					var c *Conn
+					c = over(t, &plugin{session: script(id, func(session, *remotev0.Open) error { return nil })}, Timings{},
+						grpc.WithStatsHandler(heldAfterOpen{func() <-chan struct{} { return c.claimed }}))
+					p := row(nil)
+					if tc.denied {
+						p.Verdict = func(context.Context, Identity) error { return errors.New("denied") }
+					}
+					if err := c.Handshake(timeout(t, 5*time.Second), p); !isStatus(err, tc.code, tc.reason) || errors.Is(err, ErrLost) {
+						t.Fatalf("%s, round %d, then the end of the stream: %v, want %v with %s", tc.what, i+1, err, tc.code, tc.reason)
+					}
+				}
+			}
+		}},
+		// A step whose bound has passed ends the session with its Bye, which the plugin gets
+		// within Timings.Pong of that bound: no Identify within the handshake bound, no
+		// Activated within the load deadline and no Deactivated within the bound of
+		// Deactivate (decisions 10, 16 and 17; reading 1 of the addition of 2026-12-01 under
+		// decision 35). The plugin reads the frames of the kernel only once the step has
+		// returned, so a Bye cut at the bound never reaches it in any of sixteen rounds.
+		{"the Bye of a step whose bound has passed", func(t testing.TB) {
+			shake := func(c *Conn) error { return c.Handshake(timeout(t, 5*time.Second), row(nil)) }
+			for _, step := range []struct {
+				what string
+				tm   Timings
+				// until reads the frames of the kernel up to the request that gets no answer.
+				until func(s session) error
+				run   func(c *Conn) error
+				bye   codes.Code
+			}{
+				{"no Identify within the handshake bound", Timings{Handshake: 100 * time.Millisecond},
+					func(s session) error { _, err := s.Recv(); return err },
+					func(c *Conn) error { return c.Handshake(context.Background(), row(nil)) }, codes.DeadlineExceeded},
+				{"no Activated within the load deadline", Timings{},
+					script(identify(), func(s session, _ *remotev0.Open) error { _, err := s.Recv(); return err }),
+					func(c *Conn) error {
+						if err := shake(c); err != nil {
+							return err
+						}
+						return c.Activate(timeout(t, 100*time.Millisecond), "g1", []byte(`{}`))
+					}, codes.DeadlineExceeded},
+				{"no Deactivated within its bound", Timings{Deactivate: 100 * time.Millisecond},
+					script(identify(), func(s session, _ *remotev0.Open) error {
+						if _, err := activate(s, ok0); err != nil {
+							return err
+						}
+						_, err := s.Recv()
+						return err
+					}),
+					func(c *Conn) error {
+						if err := shake(c); err != nil {
+							return err
+						}
+						if err := c.Activate(timeout(t, 5*time.Second), "g1", []byte(`{}`)); err != nil {
+							return err
+						}
+						return c.Deactivate(timeout(t, 5*time.Second))
+					}, codes.OK},
+			} {
+				for i := range 16 {
+					var reached atomic.Bool // the plugin read the request
+					returned, frames := make(chan struct{}), make(chan *remotev0.KernelFrame, 8)
+					c := over(t, &plugin{session: func(s session) error {
+						if err := step.until(s); err != nil {
+							close(frames)
+							return err
+						}
+						reached.Store(true)
+						<-returned
+						return drain(s, frames)
+					}}, step.tm)
+					err := step.run(c)
+					close(returned)
+					got := all(frames)
+					if reached.Load() && (!errors.Is(err, context.DeadlineExceeded) || len(got) != 1 || got[0].GetBye() == nil || got[0].GetBye().GetStatus().GetCode() != uint32(step.bye)) {
+						t.Fatalf("%s, round %d: %v, then the frames %v; want the bound passed and its Bye with %v", step.what, i+1, err, got, step.bye)
 					}
 				}
 			}
@@ -848,8 +950,9 @@ func TestSession(t *testing.T) {
 			}
 		}},
 		// Deactivate waits for Deactivated no longer than the smaller of Timings.Deactivate
-		// and half the dispose deadline, and closes whether or not the answer came; Bye is
-		// the last frame of the kernel (decisions 8, 16 and 17).
+		// and half the dispose deadline, and closes whether or not the answer came, once the
+		// plugin has read the Bye where no answer came; Bye is the last frame of the kernel
+		// (decisions 8, 16 and 17).
 		{"Deactivate", func(t testing.TB) {
 			for _, tc := range []struct {
 				what           string
@@ -885,7 +988,7 @@ func TestSession(t *testing.T) {
 				start := time.Now()
 				err := c.Deactivate(timeout(t, tc.dispose))
 				took := time.Since(start)
-				if (err == nil) != tc.answers || (!tc.answers && !errors.Is(err, context.DeadlineExceeded)) || took < tc.least || took > tc.longest || !closed(c) || !errors.Is(c.Err(), ErrClosed) {
+				if (err == nil) != tc.answers || (!tc.answers && !errors.Is(err, context.DeadlineExceeded)) || took < tc.least || took > tc.longest || !ended(c, time.Second) || !errors.Is(c.Err(), ErrClosed) {
 					t.Errorf("%s: %v after %v, the session %v; want the end within [%v, %v] and closed", tc.what, err, took, c.Err(), tc.least, tc.longest)
 				}
 				// A plugin that ignores Deactivate gets Bye if it is still read at the bound.

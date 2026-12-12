@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
@@ -215,6 +216,22 @@ type heldUntil struct {
 func (h heldUntil) Done() <-chan struct{} {
 	<-h.ended
 	return h.Context.Done()
+}
+
+// heldAfterOpen is a stats handler of the kernel's connection that holds the goroutine
+// that sends Open, once Open is written, until ended is closed: the handshake reaches its
+// wait for Identify only then, as a step that load holds after its send.
+type heldAfterOpen struct{ ended func() <-chan struct{} }
+
+func (h heldAfterOpen) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context   { return ctx }
+func (h heldAfterOpen) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context { return ctx }
+func (h heldAfterOpen) HandleConn(context.Context, stats.ConnStats)                       {}
+func (h heldAfterOpen) HandleRPC(_ context.Context, s stats.RPCStats) {
+	if p, ok := s.(*stats.OutPayload); ok {
+		if f, ok := p.Payload.(*remotev0.KernelFrame); ok && f.GetOpen() != nil {
+			<-h.ended()
+		}
+	}
 }
 
 // isStatus says whether err is a status of the kernel side with code and reason.

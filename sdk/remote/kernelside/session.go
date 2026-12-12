@@ -504,7 +504,8 @@ func (c *Conn) UpdateConfig(ctx context.Context, config []byte) error {
 // than the smaller of Timings.Deactivate and half of what is left of the deadline of ctx,
 // the dispose deadline, a bound that runs from its call and that its wait for the lock of
 // the stream's sends and the send of Deactivate use part of, sends Bye and closes the
-// connection whether or not the answer came (decisions 16 and 17). No answer, or a
+// connection whether or not the answer came (decisions 16 and 17), within Timings.Pong of
+// that bound where no answer came by it (stop). No answer, or a
 // Deactivate not sent by that bound, is an error that matches context.DeadlineExceeded. A
 // refusal, a bound or a broken rule that ended the session, before it or while it waits,
 // is returned in its place (decision 18): a send of Deactivate that finds the stream

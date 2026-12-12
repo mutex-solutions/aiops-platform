@@ -548,7 +548,8 @@ func TestEnds(t *testing.T) {
 		// Deactivate and UpdateConfig still end the session by theirs (reading 9; decisions
 		// 16 and 17). Once the stream's context has ended, at the cut of the end, the answers
 		// that wait for the lock behind it are not handed to the stream, which cannot send
-		// them, so the end closes its side by its deadline however many wait.
+		// them, so the end closes its side by its deadline, or within Timings.Pong of it
+		// after the Bye of a bound that has passed, however many wait.
 		{"a step behind a callback answer that the plugin does not read", func(t testing.TB) {
 			for _, step := range []struct {
 				what string
@@ -595,7 +596,7 @@ func TestEnds(t *testing.T) {
 				}
 				start := time.Now()
 				err := step.run(c)
-				if took := time.Since(start); !errors.Is(err, step.want) || took > 1500*time.Millisecond || !closed(c) || late.Load() != 0 {
+				if took := time.Since(start); !errors.Is(err, step.want) || took > 1500*time.Millisecond || !ended(c, c.t.Pong+time.Second) || late.Load() != 0 {
 					t.Errorf("%s, behind a callback answer that the plugin does not read: %v after %v, %d frames handed to the stream once its context had ended; want %v within it, none handed, and the connection closed", step.what, err, took, late.Load(), step.want)
 				}
 			}
@@ -641,7 +642,7 @@ func TestEnds(t *testing.T) {
 			start := time.Now()
 			time.AfterFunc(600*time.Millisecond, func() { close(resume) })
 			err := c.Deactivate(timeout(t, 2*time.Second))
-			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1300*time.Millisecond || !closed(c) {
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1300*time.Millisecond || !ended(c, time.Second) {
 				t.Errorf("a Deactivate under a dispose deadline of 2s whose send waits 600ms: %v after %v; want the bound of 1s passed and reported within it, and the connection closed", err, took)
 			}
 		}},
@@ -652,7 +653,8 @@ func TestEnds(t *testing.T) {
 		// session, and the end for a missing Pong, still return by their own deadlines with
 		// the connection closed: UpdateConfig by its bound and Timings.UpdateConfig more,
 		// Deactivate within the dispose deadline, and Close at once (decisions 16 and 17;
-		// reading 2 of the addition of 2026-12-01 under decision 35).
+		// reading 2 of the addition of 2026-12-01 under decision 35), but for the Bye of a
+		// bound that has passed, which closes it within Timings.Pong of that bound.
 		{"a step on a connection that stalls at the socket level", func(t testing.TB) {
 			for _, step := range []struct {
 				what   string
@@ -664,7 +666,7 @@ func TestEnds(t *testing.T) {
 				{"an UpdateConfig with a bound of 300ms", Timings{UpdateConfig: 300 * time.Millisecond}, func(c *Conn) error {
 					return c.UpdateConfig(timeout(t, 5*time.Second), []byte(`{}`))
 				}, ErrLost, 1500 * time.Millisecond},
-				{"a Deactivate under a dispose deadline of 1s", Timings{}, func(c *Conn) error { return c.Deactivate(timeout(t, time.Second)) }, context.DeadlineExceeded, time.Second},
+				{"a Deactivate under a dispose deadline of 1s", Timings{Pong: time.Second}, func(c *Conn) error { return c.Deactivate(timeout(t, time.Second)) }, context.DeadlineExceeded, time.Second},
 				{"Close", Timings{}, func(c *Conn) error { c.Close(); return c.Err() }, ErrClosed, 500 * time.Millisecond},
 				{"the end for a Pong that does not come within 300ms", Timings{Ping: 100 * time.Millisecond, Pong: 300 * time.Millisecond}, func(c *Conn) error {
 					ended(c, 10*time.Second)
@@ -695,7 +697,7 @@ func TestEnds(t *testing.T) {
 				close(stall)
 				start := time.Now()
 				err := step.run(c)
-				if took := time.Since(start); !errors.Is(err, step.want) || took > step.within || !closed(c) {
+				if took := time.Since(start); !errors.Is(err, step.want) || took > step.within || !ended(c, c.t.Pong+time.Second) {
 					t.Errorf("%s, on a connection that stalls at the socket level: %v after %v, the connection closed: %v; want %v within %v and closed", step.what, err, took, closed(c), step.want, step.within)
 				}
 			}
@@ -761,7 +763,7 @@ func TestEnds(t *testing.T) {
 			p.Verdict = func(context.Context, Identity) error { time.Sleep(1500 * time.Millisecond); return nil }
 			start := time.Now()
 			err := c.Handshake(timeout(t, 5*time.Second), p)
-			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > time.Second || !closed(c) {
+			if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > time.Second || !ended(c, time.Second) {
 				t.Errorf("a verdict that ignores the bound of 300ms: %v after %v, the connection closed: %v; want the bound passed and closed", err, took, closed(c))
 			}
 		}},
@@ -1748,7 +1750,7 @@ func TestGoexitInTheHandshake(t *testing.T) {
 			case !tc.goexit && (!e.returned || !errors.Is(e.err, context.DeadlineExceeded)):
 				t.Errorf("Handshake: returned %v with %v, want the handshake bound", e.returned, e.err)
 			}
-			if !closed(c) || c.Err() == nil {
+			if !ended(c, time.Second) || c.Err() == nil {
 				t.Errorf("the connection closed: %v; the session: %v", closed(c), c.Err())
 			}
 			logged := func() bool {

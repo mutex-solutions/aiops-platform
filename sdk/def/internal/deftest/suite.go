@@ -23,12 +23,14 @@ import (
 const RecordVar = "AIOPS_SUITE_RECORD"
 
 // Ran records, when RecordVar names a directory, that the suite of definition ran the
-// halves on t: once t ends with no skip, and no case that the suite runs through the
-// Record it returns skipped, a file of that directory holds a JSON list of the working
-// directory of the test binary, which go test sets to the directory of the package
-// under test, the definition and the halves. A suite that failed ran too, so step 5
-// names the half that failed; its failed test fails go test, and nothing attests it.
-// A suite with a case that skipped did not run all of it, and nothing records it.
+// halves on t and passed: once t ends with no failure and no skip, and no case that the
+// suite runs through the Record it returns skipped, a file of that directory holds a
+// JSON list of the working directory of the test binary, which go test sets to the
+// directory of the package under test, the definition and the halves. A suite that
+// failed is not recorded, so nothing attests it, even where its failed test fails no go
+// test, as in the second process of expectfail.Test; step 5 names each case that
+// failed. A suite with a case that skipped did not run all of it, and nothing records
+// it.
 func Ran(t *testing.T, definition string, halves ...string) *Record {
 	r := &Record{}
 	dir := os.Getenv(RecordVar)
@@ -37,7 +39,7 @@ func Ran(t *testing.T, definition string, halves ...string) *Record {
 	}
 	t.Cleanup(func() {
 		wd, err := os.Getwd()
-		if t.Skipped() || r.void.Load() || err != nil {
+		if t.Failed() || t.Skipped() || r.void.Load() || err != nil {
 			return
 		}
 		f, err := os.CreateTemp(dir, "ran-*.json")

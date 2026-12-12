@@ -297,16 +297,17 @@ func importNames(f *ast.File, suffix string, std ...string) map[string]bool {
 }
 
 // linksInto reports whether target, the target of a //go:linkname directive, names a
-// symbol of the package whose path is pkg or ends in "/"+pkg: the package path is what
-// stands before the first dot after the last slash.
+// symbol of the package whose path is pkg or ends in "/"+pkg, or of a package below it,
+// which reaches the code of that package with no call of its API: the package path is
+// what stands before the first dot after the last slash.
 func linksInto(target, pkg string) bool {
 	slash := strings.LastIndex(target, "/")
 	dot := strings.Index(target[slash+1:], ".")
 	if dot < 0 {
 		return false
 	}
-	p := target[:slash+1+dot]
-	return p == pkg || strings.HasSuffix(p, "/"+pkg)
+	p := target[:slash+1+dot] + "/"
+	return strings.HasPrefix(p, pkg+"/") || strings.Contains(p, "/"+pkg+"/")
 }
 
 // repoImports returns, for each name under which f imports a package of the repository,
@@ -411,7 +412,8 @@ func checkSeams(root string) error {
 // admit. The package name is taken from the file's own import, and when the import names
 // none from the package clause of the package's non-test files in root/pkg, as Go binds
 // it, so an alias or a renamed clause does not hide a use. A //go:linkname directive that
-// names any symbol of the package reaches past its API with no import, and is listed too.
+// names any symbol of the package, or of a package below it, reaches past its API with no
+// import, and is listed too.
 // ponytail: a local variable shadowing the import name is still flagged.
 func refs(root, pkg, name string, home func(dir string) bool) ([]string, error) {
 	root = filepath.Clean(root)

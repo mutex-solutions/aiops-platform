@@ -17,16 +17,21 @@
 // attempt value of that line, or the wait of the report has passed. After a report the
 // row asks for the check again through sidecarsRecheck and offers the endpoint again
 // after 5 s, the wait doubling to 60 s for each report that follows an offer by less
-// than 60 s; a line with another attempt value is ready at once. A name that a check
+// than 60 s; a report of the attempt that a report holds, before the offer of that hold,
+// as the second consumer of an instance makes it, keeps that hold, its time and its
+// wait. A line with another attempt value is ready at once. A name that a check
 // refused for want of a line, or for a fault of the file, is held in the same way and
 // checked again 5 s later, the wait doubling to 60 s while the line stays missing or the
 // fault lasts, so a repaired file is answered within a minute; a report that held the
 // name holds on across it, with its time and its wait. A lookup that finds no line, or
 // a line that is not ready, returns ErrNotReady and asks for the check, and no lookup
-// drops a hold. The waits run on the clock it injects, from one tracked goroutine, which
-// also says through sidecarsRecheck which instances a report holds until they are
-// offered again, each with the time of its report, so that the launcher names them in
-// the status of their rows (launch 0.4; ADR-041 decision 18, "The report").
+// drops a hold of a check. A lookup that drops a report, as a check does, asks for the
+// check and offers again 5 s later, as a report does, so a consumer that the report
+// left PENDING is admitted within one wait even where that request fails. The waits run
+// on the clock it injects, from one tracked goroutine, which also says through
+// sidecarsRecheck which instances a report holds until they are offered again, each
+// with the time of its report, so that the launcher names them in the status of their
+// rows (launch 0.4; ADR-041 decision 18, "The report").
 package sidecarsstatic
 
 import (
@@ -114,7 +119,8 @@ type row struct {
 
 	mu    sync.Mutex
 	holds map[string]*hold
-	fault string // the fault of the file logged last; "" after a read with none
+	again time.Time // the offer that a lookup which dropped a report timed; zero with none
+	fault string    // the fault of the file logged last; "" after a read with none
 }
 
 // hold is a name that the row holds as not ready: one with a report against attempt at
@@ -160,8 +166,8 @@ func (r *row) admits(names []string) bool {
 // was made offerReset ago with no report since; and, at a check, it holds a name with no
 // line, or one that a fault (t nil) refuses, keeping the report that held it, and
 // doubles its wait once it was offered, so the check after the line is written, or the
-// file repaired, comes within one wait. A lookup reads the holds and leaves them to the
-// check that their offers ask for. r.mu is held.
+// file repaired, comes within one wait. A lookup leaves a hold of a check, and the
+// report that it keeps, to the check that their offers ask for. r.mu is held.
 func (r *row) ready(t map[string]line, name string, now time.Time, check bool) bool {
 	h := r.holds[name]
 	l, ok := t[name]
@@ -219,7 +225,9 @@ func (r *row) poke() {
 }
 
 // report holds name against attempt when the table holds a line of name with that
-// attempt value.
+// attempt value. A report of the attempt of a report that holds name and was not offered
+// keeps that hold, its time and its wait, so the wait doubles once for the reports that
+// follow one offer and the report is logged once.
 func (r *row) report(name, attempt string) {
 	t, _ := r.read()
 	if l, ok := t[name]; !ok || l.attempt != attempt {
@@ -233,7 +241,10 @@ func (r *row) report(name, attempt string) {
 	if h != nil && h.missing {
 		h = h.report
 	}
-	if h != nil && h.attempt == attempt && !h.offered.IsZero() && now.Sub(h.offered) < offerReset {
+	if h != nil && h.attempt == attempt && h.offered.IsZero() {
+		return
+	}
+	if h != nil && h.attempt == attempt && now.Sub(h.offered) < offerReset {
 		wait = min(2*h.wait, lastOffer)
 	}
 	if wait == firstOffer {
@@ -306,11 +317,11 @@ func (r *row) reported() map[string]time.Time {
 }
 
 // next returns the earliest time at which a hold that was not offered is due, a report
-// that a hold of a check keeps among them.
+// that a hold of a check keeps among them, or the offer of a lookup.
 func (r *row) next() (time.Time, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var at time.Time
+	at := r.again
 	for _, h := range r.holds {
 		for _, h := range []*hold{h, h.report} {
 			if h != nil && h.offered.IsZero() && (at.IsZero() || h.until.Before(at)) {
@@ -322,11 +333,14 @@ func (r *row) next() (time.Time, bool) {
 }
 
 // offer marks each hold that is due at now offered, a report that a hold of a check keeps
-// among them, and reports whether one was.
+// among them, ends the offer of a lookup that is due, and reports whether one was.
 func (r *row) offer(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	due := false
+	due := !r.again.IsZero() && !now.Before(r.again)
+	if due {
+		r.again = time.Time{}
+	}
 	for _, h := range r.holds {
 		for _, h := range []*hold{h, h.report} {
 			if h != nil && h.offered.IsZero() && !now.Before(h.until) {
@@ -482,34 +496,42 @@ type view struct {
 }
 
 func (v view) Endpoint(name string) (def.Endpoint, error) {
-	e, ready, err := v.lookup(name)
-	if err == nil && !ready {
+	e, ready, ask, err := v.lookup(name)
+	if ask {
 		v.r.recheck()
+	}
+	if err == nil && !ready {
 		err = fmt.Errorf("%s: %q: %w", ID, name, def.ErrNotReady)
 	}
 	return e, err
 }
 
-// lookup reads the table again and returns the line of a declared name, and whether it
-// is ready.
-func (v view) lookup(name string) (def.Endpoint, bool, error) {
+// lookup reads the table again and returns the line of a declared name, whether it is
+// ready, and whether to ask for the check: when it is not, or when it dropped a report,
+// whose offer it then times.
+func (v view) lookup(name string) (e def.Endpoint, ready, ask bool, err error) {
 	leave, ok := v.r.act.Enter()
 	if !ok {
-		return def.Endpoint{}, false, kernel.ErrInactive
+		return def.Endpoint{}, false, false, kernel.ErrInactive
 	}
 	defer leave()
 	if !slices.Contains(v.names, name) {
-		return def.Endpoint{}, false, fmt.Errorf("%s: the consumer did not declare the instance %q in its need", ID, name)
+		return def.Endpoint{}, false, false, fmt.Errorf("%s: the consumer did not declare the instance %q in its need", ID, name)
 	}
 	t, _ := v.r.read()
 	now := v.r.clk.Now()
 	v.r.mu.Lock()
 	defer v.r.mu.Unlock()
+	_, held := v.r.holds[name]
 	if !v.r.ready(t, name, now, false) {
-		return def.Endpoint{}, false, nil
+		return def.Endpoint{}, false, true, nil
+	}
+	if _, ok := v.r.holds[name]; held && !ok {
+		v.r.again = now.Add(firstOffer)
+		ask = true
 	}
 	l := t[name]
-	return def.Endpoint{Address: l.address, Attempt: l.attempt}, true, nil
+	return def.Endpoint{Address: l.address, Attempt: l.attempt}, true, ask, nil
 }
 
 // Report holds a declared name against attempt where the table holds that line, and asks
