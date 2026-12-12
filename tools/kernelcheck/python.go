@@ -603,16 +603,17 @@ func pythonMarks(rel string, src []byte) ([]string, []error) {
 			continue
 		}
 		start := i
-		for depth := strings.Count(l, "(") - strings.Count(l, ")"); depth > 0 && i+1 < len(lines); {
+		depth := strings.Count(l, "(") - strings.Count(l, ")")
+		for i+1 < len(code) && (depth > 0 || strings.HasSuffix(strings.TrimSpace(code[i]), `\`)) {
 			i++
 			depth += strings.Count(code[i], "(") - strings.Count(code[i], ")")
 		}
 		pos := fmt.Sprintf("%s:%d", rel, start+1)
-		if !pyStrict.MatchString(strings.Join(code[start:i+1], " ")) {
+		if !pyStrict.MatchString(pyJoin(code[start : i+1])) {
 			errs = append(errs, fmt.Errorf("%s: a Python mark without strict=True, which the report reads", pos))
 			continue
 		}
-		why, ok := pyMarkReason(strings.Join(lines[start:i+1], " "))
+		why, ok := pyMarkReason(pyJoin(lines[start : i+1]))
 		if !ok {
 			errs = append(errs, fmt.Errorf("%s: a Python mark with no reason string literal, which the report reads", pos))
 			continue
@@ -624,6 +625,12 @@ func pythonMarks(rel string, src []byte) ([]string, []error) {
 		marks = append(marks, pos+": "+why)
 	}
 	return marks, errs
+}
+
+// pyJoin removes explicit line continuations without losing physical line numbers.
+func pyJoin(lines []string) string {
+	text := strings.ReplaceAll(strings.Join(lines, "\n"), "\r\n", "\n")
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\\\n", ""), "\n", " ")
 }
 
 // pyMarkReason returns the reason of the mark whose text is s.

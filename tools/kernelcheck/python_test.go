@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -264,7 +262,7 @@ func TestPythonMarkWithAnExplicitContinuation(t *testing.T) {
 			t.Errorf("marks %q, err %v; want %q", got, err, want)
 		}
 	}
-	expectfail.Run(t, "the mark reader stops before the continued argument list", do)
+	do(t)
 }
 
 func TestPythonMarksIgnoreParenthesesInReasons(t *testing.T) {
