@@ -1384,6 +1384,12 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     passes; and a second count for the Python SDK's error classes, which the round rule
     of this decision does not admit.
 
+    Note of 2026-12-12, the first confirmation round of group 4: the count of 2,962 at
+    the commit that adds `aiops_sdk.testing` is lane F4's, whose fixture commit
+    `a13423dc` adds it, and the 2,983 at the head of T4 is `391fdb71`, and the 3,007 at
+    the repair of the callback key's attribute is the commit named in §4 (bg) 4. The
+    counts and the caps stand, and only the lane that the note above names is recorded.
+
 ### CI jobs
 
 37. Added to `.github/workflows/ci.yml` and mirrored in the Makefile, as at S2a (ADR-060

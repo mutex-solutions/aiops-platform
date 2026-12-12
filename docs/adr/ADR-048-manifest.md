@@ -1308,6 +1308,23 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     glue, under `python/aiops_sdk/defs/` (`tools/adaptergen/python.go`). No decision
     moves, and the paths of the note above are read with this one.
 
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The name of the call context's attribute of a
+    callback key is one rule, the rule of `tools/internal/pynames`: the generated key
+    object carries it, `Key(name="appExit", major=0, attribute="app_exit")`, and the
+    Python SDK's `context.attribute` returns it. The context refuses a callbacks dict
+    that names one of its own members, and the definition lint and the generator read
+    the key objects and the attribute refusal of every definition whose module declares
+    keys, whatever its mark, since a contribution's key is a key that a plugin may need
+    or want as well. Before, the Python side named a key by a second rule, which spelled
+    `appExit` `appexit` where the Go rule wrote `app_exit`, so `getattr(ctx,
+    "app_exit")` raised and two keys could collapse, and the refusal ran only for a
+    definition marked callback, so a contrib definition's key could be `config`, `log`,
+    `activation`, `cancelled` or `time_remaining` and the context overwrote its own
+    member with the envelope. Not chosen: a second implementation of the rule in
+    Python, which agrees by hand only; and a `Key` without the attribute, which leaves
+    the name to the call site.
+
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the
     definition declares (decision 8). How the decorator names that key where a definition

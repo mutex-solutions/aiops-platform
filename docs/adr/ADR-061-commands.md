@@ -2875,6 +2875,22 @@ such runs can be made; none was made for this text.
     not built twice (G4-D37).
 
     Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The case of steps 4 and 5 of a generated Python
+    plugin on a release binary, which the note of 2026-12-11 above places inside
+    `TestTestRelease` in an `expectfail.Run` block, is not carried: `56cad7af` removed
+    it, because the test release's version, `v0.2.0-s2a.test`, is no release of the SDK
+    that the template's dependency files pin, which the release rule of ADR-041
+    decision 34 refuses, and no other case runs those steps on a release binary. They
+    run on the `aiopsctl` that the template job builds from this repository, whose SDK
+    version is `0.0.0`, and `TestTemplateJob` asserts steps 1 to 3 alone; the claim of
+    the note of 2026-12-11 and §4 (bc) 37 of the S2b report are read so, and no earlier
+    dated line moves. Not chosen: keeping the case with the test release's `aiopsctl`,
+    which refuses the pinned version before it writes the template; skipping steps 4 and
+    5 in the template job, which asserts the state alone; and running the template job's
+    `aiopsctl` against the suites of the test release, which names no release of this
+    template.
+
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
     owner's delegation of 2026-12-05. The check workflow of the Python template installs
     the test pins of `constraints-test.txt` under their hashes and the testing extra of
     `aiops-sdk` with its dependencies resolved from `wheels/`, and it runs `pytest tests`
