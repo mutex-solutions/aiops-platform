@@ -307,3 +307,36 @@ def test_the_markers_are_exported_and_stand_in_a_config_class():
     assert declared.config is Config
     assert package.Volatile[str] is not None
     assert package.Tenant[str] is not None
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: two keys that name one context attribute are merged into one callback slot")
+def test_two_keys_that_name_one_context_attribute_are_refused(monkeypatch):
+    """Two keys that one attribute names are refused, and one key named twice is one use."""
+    _decl = decl()
+    from aiops_sdk import _defs
+
+    definition = _defs.Definition(name="toys", major=0, minor=1, mark="callback")
+    hook = _defs.Hook(name="toy/spine", stages=("early",))
+    key = _defs.Key(name="toySpine", major=0, attribute="toy_spine")
+    other = _defs.Key(name="toy.spine", major=0, attribute="toy_spine")
+    generated = types.ModuleType("toys_v0")
+    generated.DEFINITION = definition
+    generated.TOY_SPINE = key
+    generated.TOY_DOT_SPINE = other
+    generated.TOY_SEEN = hook
+    monkeypatch.setitem(sys.modules, "toys_v0", generated)
+
+    @_decl.listens(hook, "early", needs=[key], wants=[other])
+    def seen(ctx):
+        return None
+
+    with pytest.raises(_decl.DeclarationError) as refused:
+        _decl.declarations(module_of(seen))
+    assert "toy_spine" in str(refused.value)
+
+    @_decl.listens(hook, "early", needs=[key], wants=[key])
+    def again(ctx):
+        return None
+
+    (use,) = _decl.declarations(module_of(again)).uses
+    assert use.key == key
