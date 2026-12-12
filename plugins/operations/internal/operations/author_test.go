@@ -15,6 +15,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -491,4 +492,72 @@ func TestCheckStep7RefusesAVersionNoRegistryTagHolds(t *testing.T) {
 			t.Errorf("Check of the version %q = %q %+v, %v; want step 7 failed with pack's words", version, steps(r), r.Steps, err)
 		}
 	}
+}
+
+// writeBox is the toolbox of a Python plugin: Generate writes the directory's plugin.yaml
+// and answers the diagnostics it holds, as the authoring part does, and Vet stops the check
+// after step 2 so that the case reads the generation alone.
+type writeBox struct {
+	checkBox
+	diags []launch.Diagnostic
+}
+
+func (b *writeBox) Generate(_ context.Context, q launch.GenerateRequest) ([]launch.Diagnostic, error) {
+	if q.Write {
+		if err := os.WriteFile(filepath.Join(q.Dir, "plugin.yaml"), []byte("id: acme/echo\n"), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	return b.diags, nil
+}
+
+func (b *writeBox) Vet(context.Context, string) ([]launch.Diagnostic, error) {
+	return []launch.Diagnostic{{Check: "3", Text: "the case stops the check after step 2"}}, nil
+}
+
+// A Python plugin holds plugin.toml and no plugin.yaml until aiops-sdk manifest writes it:
+// plugin check --write asks the toolbox to generate the directory before step 1 reads it,
+// step 2 generates again and reports the diagnostics, and a stale plugin.yaml is written
+// again (ADR-061 decision 51; the first confirmation round of group 4).
+func TestCheckWriteGeneratesAPythonPlugin(t *testing.T) {
+	expectfail.Run(t, "plugin check --write writes no plugin.yaml of a Python plugin and reports step 2 pass", func(tb testing.TB) {
+		sum := packSummary()
+		sum.Runtimes = []string{"remote"}
+		box := &writeBox{checkBox: checkBox{&packBox{sum: sum}}}
+		l := Library{Box: box}
+		dir := tb.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "plugin.toml"), []byte("manifestVersion = \"1.0\"\nid = \"acme/echo\"\n"), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		check := func() def.CheckReport {
+			tb.Helper()
+			r, err := l.Check(tb.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Write: true})
+			if err != nil {
+				tb.Fatalf("Check: %v", err)
+			}
+			return r
+		}
+		r := check()
+		if got := steps(r); len(got) < 2 || got[0] != def.StepPass || got[1] != def.StepPass {
+			tb.Fatalf("a fresh Python plugin under --write: %v; want steps 1 and 2 to pass", got)
+		}
+		if body, err := os.ReadFile(filepath.Join(dir, "plugin.yaml")); err != nil || string(body) != "id: acme/echo\n" {
+			tb.Fatalf("--write wrote %q, %v; want the manifest that Generate writes", body, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("id: stale\n"), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		r = check()
+		if got := steps(r); got[1] != def.StepPass {
+			tb.Fatalf("a stale plugin.yaml under --write: %v; want step 2 to pass", got)
+		}
+		if body, err := os.ReadFile(filepath.Join(dir, "plugin.yaml")); err != nil || string(body) != "id: acme/echo\n" {
+			tb.Errorf("a stale plugin.yaml after --write: %q, %v; want the manifest that Generate writes", body, err)
+		}
+		box.diags = []launch.Diagnostic{{Check: "2", File: "plugin.yaml", Text: "the generated half differs"}}
+		r = check()
+		if got := steps(r); got[1] != def.StepFail || len(r.Steps[1].Diagnostics) != 1 || r.Steps[1].Diagnostics[0].Text != "the generated half differs" {
+			tb.Errorf("--write with a diagnostic of Generate: %v, %+v; want step 2 to fail with it", got, r.Steps[1])
+		}
+	})
 }
