@@ -1312,9 +1312,10 @@ compiler release, Compose and the container runtime, each read before its entry 
     `cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz` of
     `python-build-standalone` release `20261201`, 68,214,832 bytes at SHA-256
     `ed82eead…`, equal to the release's `SHA256SUMS`, read whole and never run
-    (licence record section 12). Its `licence` is the expression over CPython's
-    `LICENSE.txt` and the texts of the eleven libraries it links and of Tcl/Tk,
-    and its `contains` names those libraries and pip with the vendors of pip.
+    (licence record section 12). The `cpython` entry's `licence` is
+    `Python-2.0.1 AND 0BSD`, the expression over CPython's `LICENSE.txt` alone.
+    Its `contains` records the licences of the eleven statically linked libraries,
+    Tcl/Tk and pip separately. Section 12.5 lists the packages vendored by pip.
     Its modes are `tool` and `user-installs`, and it carries no role (decision
     48). The reading of the base image of decision 32 is made in the same
     section, layer by layer over the 87 packages of `python:3.12.16-slim-trixie`

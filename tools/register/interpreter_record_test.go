@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func documentSection(t testing.TB, path, start, end string) string {
@@ -34,5 +32,5 @@ func TestInterpreterLicenceRecord(t *testing.T) {
 			t.Errorf("ADR-054 decision 31 does not give the licence of cpython %s: %s", entry.Pin, entry.Licence)
 		}
 	}
-	expectfail.Run(t, "the interpreter note includes bundled licences in the licence of CPython itself", do)
+	do(t)
 }
