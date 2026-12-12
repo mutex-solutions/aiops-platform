@@ -84,7 +84,11 @@ class Calls:
 
     def _serve(self, method, request, grpc_ctx, activation, target):
         end = deadline(grpc_ctx)
-        ended = lambda: grpc_ctx.time_remaining() is not None and (grpc_ctx.time_remaining() <= 0 or not grpc_ctx.is_active())
+
+        def ended():
+            left = grpc_ctx.time_remaining()
+            return not grpc_ctx.is_active() or (left is not None and left <= 0)
+
         callbacks = {
             callctx.attribute(use.key): callctx.CallbackEnvelope(activation, str(use.definition), end, ended)
             for use in self.host.decls.uses
@@ -92,7 +96,7 @@ class Calls:
         call = callctx.Context(activation.config, activation.name, self.host.log, end, ended, callbacks)
         args = [getattr(request, f) for f in method.fields]
         what = f"{method.name} of the registration {target.label}"
-        value, status = errors.attempt(what, lambda: target.call(call, method, args), ended())
+        value, status = errors.attempt(what, lambda: target.call(call, method, args), ended)
         if status is not None:
             abort(grpc_ctx, status)
         if target.kind == "listener" and value is None:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import traceback
+from collections.abc import Callable
 from typing import NamedTuple
 
 #: The log of the SDK writes to the standard error stream (ADR-041 decision 31).
@@ -172,14 +173,13 @@ def _plugin_status(exc: BaseException, ended: bool, what: str) -> Status:
     return Status(INTERNAL, "", f"{what} raised outside its contract")
 
 
-def attempt(what: str, fn, ended: bool = False):
+def attempt(what: str, fn, ended: Callable[[], bool] | None = None):
     """attempt runs fn, the code of the plugin, and returns its value and the status it crosses as.
 
-    The exception is read here, on the goroutine that ran the code, so that no method of
-    it runs outside this function (the owner answers of 2026-12-05, answer 1, under
-    ADR-041 decision 35).
+    Read the exception and the call's current state on the thread that ran the code.
+    Cancellation and deadlines can arrive while fn runs (ADR-041 decision 35).
     """
     try:
         return fn(), None
     except BaseException as exc:
-        return None, _plugin_status(exc, ended, what)
+        return None, _plugin_status(exc, ended is not None and ended(), what)

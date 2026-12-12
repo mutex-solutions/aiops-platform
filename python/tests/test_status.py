@@ -82,7 +82,6 @@ def test_deadline_exceeded_keeps_its_code_only_when_the_context_has_ended():
     assert errors.status_of(errors.DeadlineExceeded(), ended=False).code == errors.UNKNOWN
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: call context is sampled before the contribution can be cancelled")
 @pytest.mark.parametrize("error, expected", [
     (errors.Cancelled, grpc.StatusCode.CANCELLED),
     (errors.DeadlineExceeded, grpc.StatusCode.DEADLINE_EXCEEDED),
