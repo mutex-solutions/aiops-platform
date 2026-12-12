@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -145,6 +147,32 @@ func TestPythonImports(t *testing.T) {
 			t.Errorf("the header of a generated file exempts an import: %v", err)
 		}
 	})
+}
+
+// A star or opening parenthesis delimits import without a separating space.
+func TestPythonImportsNextToPunctuation(t *testing.T) {
+	do := func(t testing.TB) {
+		root := pyRoot(t, "python/x.py", strings.Join([]string{
+			"from yaml import*",
+			"from google import(api as wrong)",
+			"from google import(protobuf as allowed)",
+			"from os import*",
+			"from .import(missing)",
+			"from google import(",
+			"    api, protobuf,",
+			")",
+		}, "\n"), "os")
+		_, err := pyImports(t, root)
+		if err == nil || strings.Count(err.Error(), "python/x.py:") != 4 {
+			t.Fatalf("want four refusals for compact from statements, got %v", err)
+		}
+		for _, want := range []string{"1: imports yaml.*", "2: imports google.api", "5: imports .missing", "6: imports google.api"} {
+			if !strings.Contains(err.Error(), "python/x.py:"+want) {
+				t.Errorf("missing %q in %v", want, err)
+			}
+		}
+	}
+	expectfail.Run(t, "U2 misses from imports delimited by punctuation", do)
 }
 
 // The Python line count of ADR-063 decisions 36 and 53: every .py under python/ counts,
