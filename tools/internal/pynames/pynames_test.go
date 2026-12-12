@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -147,4 +148,19 @@ func TestTwoCallsMayNameOneField(t *testing.T) {
 	if err != nil {
 		t.Errorf("two calls that take the fields msg and note: %v; want no refusal", err)
 	}
+}
+
+// A callback key's context attribute is public: one that begins with an underscore takes
+// a member that the context keeps for itself, as _deadline and _cancelled do, or a dunder
+// of the object, as __class__ does, and every call of the plugin fails (ADR-041 decision
+// 32; G4-D12).
+func TestAKeyMayNotNameAPrivateAttribute(t *testing.T) {
+	expectfail.Run(t, "a key that begins with an underscore names a private attribute of the call context, and the rule lets it through", func(t testing.TB) {
+		for _, key := range []string{"_deadline", "_cancelled", "__class__"} {
+			err := pynames.Check(pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{key}})
+			if err == nil || !strings.Contains(err.Error(), "public attribute") {
+				t.Errorf("the key %s: %v; want the refusal of a private attribute", key, err)
+			}
+		}
+	})
 }

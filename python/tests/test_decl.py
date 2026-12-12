@@ -15,6 +15,7 @@ another definition, is refused where the module is imported.
 from __future__ import annotations
 
 import dataclasses
+import sys
 import types
 
 import pytest
@@ -242,6 +243,54 @@ def test_listens_refuses_a_stage_that_the_hook_does_not_carry():
     assert listener.hook == probe_module.PROBE_SEEN
     assert listener.stage == "late"
     assert listener.definition == probe_module.DEFINITION
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: the SDK accepts a key that names a private context attribute")
+def test_a_key_may_not_declare_a_private_context_attribute(monkeypatch):
+    """The SDK refuses a key that names a private or dunder attribute of the context (G4-D12)."""
+    _decl = decl()
+    from aiops_sdk import _defs
+
+    definition = _defs.Definition(name="toys", major=0, minor=1, mark="callback")
+    hook = _defs.Hook(name="toy/spine", stages=("early",))
+    public = _defs.Key(name="toy", major=0, attribute="toy")
+    private = _defs.Key(name="_deadline", major=0, attribute="_deadline")
+    later_major = _defs.Key(name="_deadline", major=1, attribute="_deadline")
+    dunder = _defs.Key(name="toySpine", major=0, attribute="__class__")
+    generated = types.ModuleType("toys_v0")
+    generated.DEFINITION = definition
+    generated.TOY = public
+    generated.DEADLINE = private
+    generated.DEADLINE_V1 = later_major
+    generated.TOY_DUNDER = dunder
+    generated.TOY_SEEN = hook
+    monkeypatch.setitem(sys.modules, "toys_v0", generated)
+
+    @_decl.listens(hook, "early", needs=[public])
+    def seen_public(ctx):
+        return None
+
+    assert _decl.declarations(module_of(seen_public)).uses[0].key == public
+
+    with pytest.raises(_decl.DeclarationError) as refused:
+
+        @_decl.listens(hook, "early", needs=[private])
+        def seen_private(ctx):
+            return None
+
+    assert "_deadline" in str(refused.value)
+
+    with pytest.raises(_decl.DeclarationError):
+
+        @_decl.listens(hook, "early", needs=[later_major])
+        def seen_later_major(ctx):
+            return None
+
+    with pytest.raises(_decl.DeclarationError):
+
+        @_decl.listens(hook, "early", wants=[dunder])
+        def seen_dunder(ctx):
+            return None
 
 
 def test_the_markers_are_exported_and_stand_in_a_config_class():
