@@ -32,6 +32,25 @@ def test_an_error_of_the_plugin_gives_unknown_whatever_its_code():
     assert errors.status_of(exc) == errors.Status(errors.UNKNOWN, "", "not yours")
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: a public RemoteError can claim an SDK refusal")
+def test_a_public_remote_error_cannot_claim_an_sdk_refusal():
+    exc = errors.RemoteError(errors.RESOURCE_EXHAUSTED, "plugin error", "bound", sdk=True)
+    assert errors.status_of(exc) == errors.Status(errors.UNKNOWN, "", "plugin error")
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: plugin exceptions retain the code and reason of an SDK refusal")
+@pytest.mark.parametrize("error", [
+    errors.RemoteError(errors.PERMISSION_DENIED, "plugin error", "gate-check-9", sdk=True),
+    errors.bound("plugin error"),
+])
+def test_an_exception_escaping_plugin_code_is_not_an_sdk_refusal(error):
+    def contribution():
+        raise error
+
+    _, status = errors.attempt("the contribution", contribution)
+    assert status == errors.Status(errors.UNKNOWN, "", "plugin error")
+
+
 def test_a_remote_error_in_the_cause_crosses_as_the_outer_text():
     try:
         try:
