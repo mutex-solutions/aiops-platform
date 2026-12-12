@@ -2156,7 +2156,67 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   examples and the remote Go example explicitly. The Python manifest is still
   read from disk and checked for parity (G4-D23).
 
+- (bn) **Fifth confirmation round of group 4**, 2026-12-13, on `d84f5c2e`.
+  The six clusters returned no high or medium finding. This is the review
+  part of the group gate, not the CI result. Four low items remain for phase B
+  before the step exit (ADR-063 decision 30, note of 2026-12-04):
+  1. The type guard in `contributes` in `python/aiops_sdk/_decl.py` repeats
+     its `isinstance` condition. The second check has no effect.
+  2. The comment above `caps` in `tools/kernelcheck/caps_test.go` names the
+     original Python allowance of 2,500 lines but not the later raises. The
+     enforced limit in all three places is 3,100.
+  3. The templates put the decorated class in the package's `__init__.py`
+     and the call to `serve()` in `__main__.py`. The table of ADR-061 decision
+     51 puts both in the latter. Reconcile the template, the module imported
+     for the manifest and the declarations served at run time, retaining
+     ADR-048 decision 26's requirement that an import never starts the server.
+  4. On a connector pack with a malformed manifest, `plugin check --write`
+     attaches a `go list` diagnostic to step 1 even when the pack has no Go
+     sources. A pack needs its row parity check, not Go module resolution.
+
 ## 5. Runs
+
+Group 4. The fifth confirmation round on `d84f5c2e` returned all six clusters
+with no high or medium finding (§4 (bn)). The group started on the tree of
+exit phase A, identical to the tree landed by its squash on `main`. The
+second, third and fourth rounds' repair commits carried 22, 5 and 2 source
+marks respectively, including the startup signal case. Each pair was checked
+on archived sources: the test commit lists the marks of §1, and its following
+fix removes them. The five S2b failure-matrix cells are separate and remain
+for group 5.
+
+The P4 hygiene check (`4a2d0806`) passed on a clean scratch repository.
+After a scratch commit added a wheel, a bytecode file under `__pycache__`,
+a file in an example's `wheels` directory and a source archive under
+`examples`, the same script exited 1 and named all four files. None of those
+files is in the branch.
+
+At the repeated I3 gate on linux/amd64 with Go 1.26.8 and CPython 3.12.16,
+`make python` passed in 108 s: 177 pytest cases, seven top-level cross tests
+in `test/remotewire` and `TestPythonStamperVolatile` in `test/recomposition`,
+with no skip or race report. The hand-written Python measured 3,092 of 3,100
+lines. `make templates` passed in 44 s, including the Python forms of both
+registries. `make builder` passed in 896 s with seven passes: the five
+builder cases, `TestDistBuildSignAndUse` and `TestTestRelease`.
+`make plugin-check` passed in 605 s: both top-level cases ran and the
+21 plugin checks included the remote Go echoer and Python stamper. There
+were no skips. `make s1-suites` passed in 78 s, covering the failure matrix,
+recomposition, loader smoke and the running-process command cases.
+`make s2a-exit EXIT_BUILDERS='image local'` passed in 1,982 s. The two
+`TestS2aExit` runs took 963.10 s on the builder image and 1,010.23 s on the
+local toolchain. Both completed without skips or race reports.
+`make remote-runtime` passed all six cases in 742 s on Docker 29.10.2 with
+buildx 0.39.1 and Compose 5.8.1. `make systemd-units` passed all nine cases
+in 829 s on the pinned Fedora 45 image under KVM, with Docker 29.10.0 and
+Podman 6.1.3. Both targets checked for skips and race reports. The hygiene
+script passed. `kernelcheck expectfail` listed only failure-matrix cells
+11.1 to 11.4 and 20.3.
+The separate `make check` of the reviewed head passed in 1,742 s on an
+exported copy, with the temporary directory outside the tree. The check
+covered 11 definitions, 37 plugin manifests, two distribution manifests
+and 51 register entries. It ended with the same five expected failures.
+These are results for the reviewed tree, not a claim about the subsequent
+per-commit checks or CI on the rebased branch.
 
 `make check` was run on each of the 42 commits of the line, from `fbb1e73` to the commit that adds this file, each on an exported copy in a scratch repository of its own, outside the repository, at most three at once; the hand-over of the batch gives the exit code and the duration of each run. `make builder` and `make s2a-exit EXIT_BUILDERS=local` were run, one at a time, on the trees of the two test commits of a raise and of the two commits that raise the revision, `0632a0a`, `794b934`, `9a277ba` and `d0cece7`, before the second check of the line: the line written again after it changes the tree of `fbb1e73` and this file, and every other commit keeps its tree. On the commit that adds this file `make check` was also run in the working copy, with `make s1-suites`, `make templates`, `scripts/ci/hygiene.sh`, `go run ./tools/plugingen .`, `go run ./tools/register .` and `gitleaks detect --redact --source .` (v8.18.4). The results are in the hand-over of the batch; this file is not the record of a job.
 
