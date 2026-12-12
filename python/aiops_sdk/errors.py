@@ -78,9 +78,8 @@ class Status(NamedTuple):
 class RemoteError(Exception):
     """A refusal, or a code that a plugin raises.
 
-    The SDK builds its own refusals with ``sdk=True``, and their code and reason cross the
-    boundary; a ``RemoteError`` of the plugin's code crosses as UNKNOWN with its text, as
-    any other exception does (G4-D17).
+    The legacy ``sdk`` keyword is accepted for compatibility, not as evidence of
+    origin. An exception escaping plugin code crosses as UNKNOWN (G4-D17).
     """
 
     def __init__(self, code: int, message: str = "", reason: str = "", *, sdk: bool = False):
@@ -88,10 +87,13 @@ class RemoteError(Exception):
         self.code = code
         self.message = message
         self.reason = reason
-        self.sdk = sdk
 
     def __str__(self) -> str:
         return self.message
+
+
+class _Refusal(RemoteError):
+    """A local SDK decision, distinct from an exception caught at the plugin boundary."""
 
 
 class Cancelled(RemoteError):
@@ -122,22 +124,22 @@ class AttributeClash(ValueError):
 
 def protocol(message: str) -> RemoteError:
     """protocol is the refusal of a message that breaks an order or a form of ADR-041."""
-    return RemoteError(INVALID_ARGUMENT, message, PROTOCOL, sdk=True)
+    return _Refusal(INVALID_ARGUMENT, message, PROTOCOL)
 
 
 def bound(message: str) -> RemoteError:
     """bound is the refusal of a message over a bound of decision 19."""
-    return RemoteError(RESOURCE_EXHAUSTED, message, BOUND, sdk=True)
+    return _Refusal(RESOURCE_EXHAUSTED, message, BOUND)
 
 
 def inactive(reason: str = INACTIVE, message: str = "the activation is not ACTIVE on the wire, or holds no such registration") -> RemoteError:
     """inactive is the refusal of a call, or of a registration, of an activation that is not ACTIVE."""
-    return RemoteError(FAILED_PRECONDITION, message, reason, sdk=True)
+    return _Refusal(FAILED_PRECONDITION, message, reason)
 
 
 def exhausted(calls: int) -> RemoteError:
     """exhausted is the refusal of the call that would be number calls+1, with no reason."""
-    return RemoteError(RESOURCE_EXHAUSTED, f"the call would be number {calls + 1}, and serve() serves {calls} at once", sdk=True)
+    return _Refusal(RESOURCE_EXHAUSTED, f"the call would be number {calls + 1}, and serve() serves {calls} at once")
 
 
 def status_of(exc: BaseException, ended: bool = False, what: str = "the code of the plugin") -> Status:
@@ -148,14 +150,19 @@ def status_of(exc: BaseException, ended: bool = False, what: str = "the code of 
     when the call's own context has ended; a ``BaseException`` that is not an ``Exception``,
     and an exception raised while the text is read, are read as a panic.
     """
+    if isinstance(exc, _Refusal):
+        return Status(exc.code, exc.reason, exc.message)
+    return _plugin_status(exc, ended, what)
+
+
+def _plugin_status(exc: BaseException, ended: bool, what: str) -> Status:
+    """A plugin can raise even the error returned by an SDK helper."""
     try:
         if isinstance(exc, Panicked):
             log.error("%s\n%s", exc, "".join(traceback.format_exception(exc)))
             return Status(INTERNAL, "", str(exc))
-        if isinstance(exc, (Cancelled, DeadlineExceeded)):
-            return Status(exc.code, "", str(exc)) if ended else Status(UNKNOWN, "", str(exc))
-        if isinstance(exc, RemoteError) and exc.sdk:
-            return Status(exc.code, exc.reason, exc.message)
+        if ended and isinstance(exc, (Cancelled, DeadlineExceeded)):
+            return Status(CANCELLED if isinstance(exc, Cancelled) else DEADLINE_EXCEEDED, "", str(exc))
         if isinstance(exc, Exception):
             return Status(UNKNOWN, "", str(exc))
         log.error("%s raised outside its contract\n%s", what, "".join(traceback.format_exception(exc)))
@@ -175,4 +182,4 @@ def attempt(what: str, fn, ended: bool = False):
     try:
         return fn(), None
     except BaseException as exc:
-        return None, status_of(exc, ended, what)
+        return None, _plugin_status(exc, ended, what)

@@ -59,7 +59,7 @@ class Calls:
             der = certificate(grpc_ctx)
             if der != host.credentials.kernel_der:
                 host.log.warning("refused a call of a dialler that is not the kernel: %s", fingerprint(der))
-                abort(grpc_ctx, errors.RemoteError(errors.UNAUTHENTICATED, "the dialler's certificate is not the kernel's", sdk=True))
+                abort(grpc_ctx, errors.Status(errors.UNAUTHENTICATED, "", "the dialler's certificate is not the kernel's"))
         metadata = dict(grpc_ctx.invocation_metadata() or ())
         activation = host.activations.get(metadata.get(errors.METADATA_ACTIVATION))
         if activation is None or not activation.active:
@@ -153,4 +153,3 @@ def certificate(grpc_ctx) -> bytes | None:
 def fingerprint(der: bytes | None) -> str:
     """fingerprint is how a log names a certificate: the SHA-256 of its DER encoding."""
     return "" if der is None else hashlib.sha256(der).hexdigest()
-
