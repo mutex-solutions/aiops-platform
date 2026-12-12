@@ -167,15 +167,16 @@ func Check(d Definition) error {
 // Module collects the names that one generated module declares, and applies the rule to
 // each of them as it is added.
 type Module struct {
-	name string
-	seen map[string]string // the Python name, and the declaration that gave it
-	errs []error
+	name  string
+	seen  map[string]string // the Python name, and the declaration that gave it
+	attrs map[string]string // the call context's attribute name, and the key that gave it
+	errs  []error
 }
 
 // New returns the module named name, with the fixed names that every generated module of
 // a definition declares already held: DEFINITION, METHODS and handler (G4-D10).
 func New(name string) *Module {
-	m := &Module{name: name, seen: map[string]string{}}
+	m := &Module{name: name, seen: map[string]string{}, attrs: map[string]string{}}
 	for _, f := range fixed {
 		m.seen[f] = "the module's own " + f
 	}
@@ -216,16 +217,26 @@ func (m *Module) Field(kind, name string) error {
 }
 
 // Attribute records the attribute that the call context gives the callback key of kind
-// name, through Attribute, and returns the refusal of the rule, or nil.
+// name, through Attribute, and returns the refusal of the rule, or nil. The attribute is
+// a name of the call context, not a name of the module: it has its own slot, so a key
+// named echo or handler does not collide with the method echo or the module's handler,
+// while two keys that map to one attribute still do.
 func (m *Module) Attribute(kind, key string) error {
 	name := Attribute(key)
-	if strings.HasPrefix(name, "_") {
+	switch {
+	case name == "":
+		return m.refuse(fmt.Errorf("%s: no name", kind))
+	case strings.HasPrefix(name, "_"):
 		return m.refuse(fmt.Errorf("%s: %s begins with an underscore, and the call context gives a callback key a public attribute (G4-D12)", kind, name))
-	}
-	if slices.Contains(attributes, name) {
+	case slices.Contains(attributes, name):
 		return m.refuse(fmt.Errorf("%s: %s is an attribute of the call context (G4-D12)", kind, name))
+	case Keyword(name):
+		return m.refuse(fmt.Errorf("%s: %s is a keyword of Python 3.12.16 (ADR-048 decision 31)", kind, name))
+	case m.attrs[name] != "":
+		return m.refuse(fmt.Errorf("%s: %s is the attribute of %s too, and two keys may not name one attribute (G4-D12)", kind, name, m.attrs[name]))
 	}
-	return m.add(kind, name)
+	m.attrs[name] = kind
+	return nil
 }
 
 // add records a name of the module, refusing a keyword of Python and a name that the
