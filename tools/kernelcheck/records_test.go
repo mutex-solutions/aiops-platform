@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The archive checkouts that run make check have no Git history. Hold the published
@@ -37,5 +35,5 @@ func TestPythonFixtureLineRecord(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "the fixture record omits the second Hello change", do)
+	do(t)
 }

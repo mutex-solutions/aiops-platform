@@ -1365,10 +1365,10 @@ so it covers checks 3 and 9 and the resolution of remote rows.
 
     Note of 2026-12-12, group 4, the fixture of `aiops-sdk`'s tests, decided under the
     owner's delegation of 2026-12-05 (G4-D1, G4-D14). The hand-written Python of
-    `aiops-sdk` measures 2,962 lines at the commit that adds `aiops_sdk.testing`, over
-    the provisional cap of 2,900 that the note above fixes: the fixture holds 137 of them
-    (`testing/__init__.py` 115 and `testing/_plugin.py` 22), the rest being what the
-    notes above count. The provisional cap rises to 3,000, the least whole hundred above
+    `aiops-sdk` measures 2,983 lines at the commit that adds `aiops_sdk.testing`, over
+    the provisional cap of 2,900. The second Hello change (`b8591bb6`) added 21 lines
+    to the 2,825 above. The fixture added 137 (`testing/__init__.py` 115 and
+    `testing/_plugin.py` 22). The provisional cap rises to 3,000, the least whole hundred above
     the count, in the Makefile, `ci.yml` and the caps list of `tools/kernelcheck`
     together, and the same line of the Python job. Not chosen: a cap of 2,900, which the
     count passes.
@@ -1395,11 +1395,10 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     passes; and a second count for the Python SDK's error classes, which the round rule
     of this decision does not admit.
 
-    Note of 2026-12-12, the first confirmation round of group 4: the count of 2,962 at
-    the commit that adds `aiops_sdk.testing` is lane F4's, whose fixture commit
-    `a13423dc` adds it, and the 2,983 at the head of T4 is `391fdb71`, and the 3,007 at
-    the repair of the callback key's attribute is the commit named in §4 (bg) 4. The
-    counts and the caps stand, and only the lane that the note above names is recorded.
+    Note of 2026-12-12, the first confirmation round of group 4: the count of 2,983 at
+    F4's fixture commit `a13423dc` also holds at the start of T4 (`391fdb71`) and at
+    its head (`774289e1`). Recounted on the archived trees on 2026-12-13: the callback
+    key repair (`cbba1ffd`) measures 3,007. The caps stand.
 
 ### CI jobs
 
