@@ -1225,6 +1225,16 @@ test commit's marks. The five pending matrix cells are not in this table.
 | 11 | `d874da6c` | 2 | Python `xfail` | `3bc4b1aa` |
 | Startup signal | `4fd03732` | 1 | Python `xfail` | `bed65be6` |
 
+The third round on `cc84946c` (§4 (bl)) adds five source marks, one per pair:
+
+| Finding | Test commit | Marks | Form | Removed by |
+|---|---|---:|---|---|
+| Context at exception time | `0d88b4ee` | 1 | Python `xfail` | `89890507` |
+| Continued decorator | `c8fff962` | 1 | `Run` | `5388d05e` |
+| Manifest rollback | `f86e3dbe` | 1 | `Run` | `0fc12aeb` |
+| Attribute scope | `666205a0` | 1 | `Run` | `2c18e6be` |
+| Request field options and oneofs | `d36f659c` | 1 | `Run` | `e63d3d35` |
+
 - Two test commits carry no mark, as the plan has them, and are no row of the
   table: `b6b9d075` (M4) holds `sdk/plugin` to the cases that `testdata/derivation.json`
   shares with `python/tests`, and passes on its base; `da8dae81` (S4) holds a
@@ -2105,6 +2115,28 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
     before the handler was installed. Two of ten subprocess runs exited on
     SIGTERM. A case that signals at bind reproduced it deterministically. After
     the fix, fifteen repetitions of both exit cases passed.
+
+- (bl) **Third confirmation round of group 4**, 2026-12-13, on `cc84946c`.
+  All six clusters returned. One high and two medium findings stopped the
+  round. The five pairs in §1 include both low findings.
+  - **High: rollback of a failed write.** With the temporary directory on
+    another filesystem, the rename back failed and the original `plugin.yaml`
+    disappeared. Even on one filesystem the copy changed its permissions.
+    Step 2 now keeps the original beside the file and restores it by rename
+    (ADR-061 decision 51). The original cross-filesystem reproduction passed
+    after the change, as did the same-file and mode checks for failed, missing
+    and invalid output.
+  - **Medium: cancellation during dispatch.** The exception guard sampled
+    the transport before dispatch. It now checks when the contribution raises,
+    including cancellation on a call without a deadline (G4-D17).
+  - **Medium: context names.** `ctx.handler` is not the module's `handler`.
+    The lint and generator keep the two scopes separate while still refusing
+    two keys that name one attribute (G4-D12).
+  - **Low:** the mark report follows a continued decorator; the definition
+    lint reads request fields with options and those inside a `oneof`.
+    The suggestion to accept `self` or `ctx` in callback requests was not
+    adopted: ADR-048 decision 31 reserves them for request fields without
+    an exception by mark.
 
 ## 5. Runs
 

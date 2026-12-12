@@ -1333,6 +1333,14 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     the same attribute. Checking only within one generated module would miss keys
     from different modules; keeping the last callback would silently lose the first.
 
+    Note of 2026-12-13, the third confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. Context attributes have their own scope:
+    `ctx.handler` and a module's `handler` can coexist. A shared duplicate set
+    would conflate names looked up on different objects. The request-field
+    restrictions above apply to all marks, including fields with options or in
+    a `oneof`; making them depend on the mark would give the same request two
+    naming rules.
+
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the
     definition declares (decision 8). How the decorator names that key where a definition
