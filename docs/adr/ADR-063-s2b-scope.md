@@ -1552,6 +1552,14 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     install; and truncating the stamp in place, which leaves a stamp that says nothing
     of the venv.
 
+    Note of 2026-12-13, the second confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. Before trusting a stamp or skipping the download,
+    `python-env` asks pip to resolve the hashed pins from the shared wheelhouse alone,
+    offline, with `--dry-run --ignore-installed`. A missing or damaged wheel triggers
+    the same hash-checked download as a cold cache. Installed packages and other wheel
+    sources cannot satisfy the check. Not chosen: counting files, which accepts an
+    unrelated wheel in place of a pin, or downloading on every run (G4-D39).
+
 ## Consequences
 
 - The S2b exit is decidable: eleven steps in three environments, the cases of decision

@@ -432,9 +432,8 @@ PY_SHA256  := ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55
 # What every checkout shares, keyed by its hash (G4-D45): the unpacked interpreter and,
 # from the commit that adds the dependency set, the wheelhouse and the kept grpcio sdist.
 PYDIR      ?= $(HOME)/.cache/aiops-platform/python-$(PY_VERSION)-$(PY_RELEASE)
-# The wheelhouse of the pins, keyed by the SHA-256 of python/constraints.txt, so that a pin
-# bump fetches the wheels of the new pins and no stale wheel passes the emptiness gate (the
-# first confirmation round of group 4).
+# A pin change selects a new wheelhouse. A matching directory alone does not prove that
+# the download completed or that each wheel still matches its hash.
 WHEELHOUSE := $(PYDIR)/wheelhouse-$(shell sha256sum python/constraints.txt | cut -c1-16)
 # What belongs to one checkout (G4-D45), in the ignored /.python at the repository root,
 # outside python/ so that no line count, U1 or U2 walk reads it: the venv with this
@@ -472,30 +471,35 @@ $(PYFETCHED):
 # from it under /.python, and writes $(PYLOCAL)/env, which the targets that run Python
 # source. The network is used here alone (G4-D39). The stamp keys the venv to the
 # archive's hash, the pin file and the tree of python/, and what the targets copy from the
-# cache, the checkout's aiops-sdk and the wheelhouse of the pins, so a rerun skips every
-# step that is current and a venv or a wheelhouse that holds nothing is made again. The
-# stamp is removed before the venv it names, so a failed run leaves none behind.
+# cache. Check the shared wheels independently of the installed packages and the caller's
+# pip configuration, including on a stamp hit. The stamp is removed before the venv it
+# names, so a failed rebuild leaves none behind.
 .PHONY: python-env
 python-env: export PYTHONDONTWRITEBYTECODE := 1
 python-env: $(PYFETCHED)
 	@mkdir -p $(PYLOCAL)
 	@stamp=$$({ sha256sum $(PYDIR)/$(PY_ARCHIVE); cat python/constraints.txt 2>/dev/null; \
 		find python -type f -print | LC_ALL=C sort | xargs -r sha256sum; } | sha256sum | cut -d' ' -f1); \
+	wheels_ready() { \
+		[ -d $(WHEELHOUSE) ] && PIP_CONFIG_FILE=/dev/null $(PY) -I -m pip --isolated install \
+			--dry-run --ignore-installed --require-hashes --no-index --only-binary=:all: --no-deps \
+			--find-links $(WHEELHOUSE) -r python/constraints.txt >/dev/null 2>&1; \
+	}; \
 	if [ -f $(PYSTAMP) ] && [ "$$(cat $(PYSTAMP))" = "$$stamp" ] && [ -x $(AIOPSSDK) ] && \
-		[ -n "$$(ls $(WHEELHOUSE)/*.whl 2>/dev/null)" ]; then \
+		wheels_ready; then \
 		echo 'python-env: the environment of this checkout is current'; exit 0; fi; \
 	echo "python-env: the environment of this checkout is absent or stale; making it"; \
 	rm -f $(PYSTAMP); \
 	rm -rf $(PYLOCAL)/venv; \
 	$(PYDIR)/python/bin/python3 -I -m venv $(PYLOCAL)/venv || exit 1; \
-	if [ -z "$$(ls $(WHEELHOUSE)/*.whl 2>/dev/null)" ]; then \
+	if ! wheels_ready; then \
 		$(PY) -I -m pip download --require-hashes --only-binary=:all: --no-deps \
 			-d $(WHEELHOUSE) -r python/constraints.txt || exit 1; fi; \
 	mkdir -p $(PYDIR)/sdist; \
 	if [ ! -f $(PYDIR)/sdist/$(GRPCIO_SDIST) ]; then \
 		curl -fsSLo $(PYDIR)/sdist/$(GRPCIO_SDIST) '$(GRPCIO_SDIST_URL)' || exit 1; fi; \
 	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIR)/sdist/$(GRPCIO_SDIST) | sha256sum -c - || exit 1; \
-	$(PY) -I -m pip install --require-hashes --no-index --only-binary=:all: --no-deps \
+	PIP_CONFIG_FILE=/dev/null $(PY) -I -m pip --isolated install --require-hashes --no-index --only-binary=:all: --no-deps \
 		--find-links $(WHEELHOUSE) -r python/constraints.txt || exit 1; \
 	rm -f $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl; \
 	$(PY) -I -m pip wheel --no-deps --no-index --no-build-isolation ./python \

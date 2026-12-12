@@ -124,7 +124,6 @@ def test_the_release_rule():
             assert _version_with(mod, release) == case["version"], release
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: python-env reuses a nonempty but incomplete wheelhouse")
 @pytest.mark.parametrize("damage", ["missing", "corrupt"])
 def test_python_env_repairs_an_incomplete_wheelhouse(tmp_path, damage):
     """A matching stamp does not prove that the shared cache still holds every wheel."""
