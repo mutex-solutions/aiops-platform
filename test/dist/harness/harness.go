@@ -135,11 +135,12 @@ func Remote(tb testing.TB, home, profile, name string, bundle []byte, definition
 }
 
 // PythonRemote installs a Python plugin of the directory dir, whose plugin.yaml is
-// committed, and starts its instance as the pinned interpreter runs it: `python -B -m
-// <package>`, in the plugin's own directory, with PYTHONPATH=<repository>/python/tests,
-// the two variables of ADR-041 decision 23 and the pairs of the throwaway home. It is the
-// harness of the cross tests of serve() (G4-D22), as Remote is the one of a Go plugin.
-// Call it from Options.Install.
+// committed, and starts its instance as the pinned interpreter runs it: the module of the
+// manifest's entrypoint `python -m <package>`, in the plugin's own directory, with
+// PYTHONPATH=<repository>/python/tests, the two variables of ADR-041 decision 23 and the
+// pairs of the throwaway home. It is the harness of the cross tests of serve() and of the
+// remote Python example's row (G4-D22, G4-D23), as Remote is the one of a Go plugin. Call
+// it from Options.Install.
 func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle []byte) error {
 	tb.Helper()
 	interpreter := os.Getenv("AIOPS_PYTHON")
@@ -150,10 +151,17 @@ func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle 
 	if err != nil {
 		return err
 	}
-	m := struct{ ID string }{}
+	m := struct{ ID, Entrypoint string }{}
 	if err := yamlID(manifest, &m.ID); err != nil {
 		return err
 	}
+	// The entrypoint is `python -m <package>`, whose module the instance runs in the
+	// plugin's directory, whatever the directory is called (ADR-061 decision 51).
+	words := strings.Fields(m.Entrypoint)
+	if len(words) != 3 || words[1] != "-m" {
+		return fmt.Errorf("the entrypoint %q of %s is not `python -m <package>`", m.Entrypoint, dir)
+	}
+	module := words[2]
 	// A Python plugin.yaml quotes each string value (ADR-048 decision 27), so the id of
 	// the line carries its quotes into the pairs and the endpoint table.
 	m.ID = strings.Trim(m.ID, `"`)
@@ -171,24 +179,24 @@ func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle 
 		}
 		addr := l.Addr().String()
 		l.Close()
-		if startPython(tb, interpreter, repo, dir, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
+		if startPython(tb, interpreter, repo, dir, module, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
 			return withLine(filepath.Join(home, "sidecars.json"), m.ID, addr)
 		}
 	}
 	return fmt.Errorf("the instance of %s does not listen", m.ID)
 }
 
-// startPython starts the Python plugin of dir as `python -B -m <package>` on addr, with
+// startPython starts the Python plugin of dir as `python -B -m <module>` on addr, with
 // its credential directory, and reports whether it listens within 20 s: a TLS dial at
 // addr meets the instance's certificate, which no other process holds.
-func startPython(tb testing.TB, interpreter, repo, dir, creds, addr string) bool {
+func startPython(tb testing.TB, interpreter, repo, dir, module, creds, addr string) bool {
 	tb.Helper()
 	cert, err := os.ReadFile(filepath.Join(creds, "cert.pem"))
 	if err != nil {
 		tb.Fatal(err)
 	}
 	out := &syncBuf{}
-	cmd := proc.Command(context.Background(), interpreter, "-B", "-m", filepath.Base(dir))
+	cmd := proc.Command(context.Background(), interpreter, "-B", "-m", module)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(repo, "python", "tests"), "PYTHONDONTWRITEBYTECODE=1",
 		"AIOPS_REMOTE_LISTEN="+addr, "AIOPS_REMOTE_CREDENTIALS="+creds)

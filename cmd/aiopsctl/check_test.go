@@ -106,7 +106,11 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 // 7 packs its image on the container runtime of the host, so that the attestation names
 // the runtime remote; on a host with none, step 7 is not run, which passes and is
 // printed unless the switch of ADR-061 decision 62, runtimeSwitch, is "required"
-// (ADR-063 decision 31; G3-D15).
+// (ADR-063 decision 31; G3-D15). The remote Python stamper, examples/stamper-remote, is
+// held the same way (G4-D23): its step 2 writes plugin.yaml through aiops-sdk manifest,
+// step 4 starts `python -m example_stamper_remote` on the pinned interpreter, and step 7
+// packs its image from the base image by digest and the wheels that the Makefile filled
+// (G4-D24, G4-D25).
 func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -140,7 +144,7 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 			t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
 		}
 	}
-	if dir == "examples/echoer-remote" {
+	if dir == "examples/echoer-remote" || dir == "examples/stamper-remote" {
 		remoteOne(t, dir, outcomes, rep)
 	}
 	if len(rep.NotRun) > 0 {
@@ -154,8 +158,10 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	if err != nil {
 		t.Fatalf("%s: the attestation it would sign: %v", dir, err)
 	}
-	if dir == "examples/echoer-remote" && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions["echoers"].Suite == nil) {
-		t.Errorf("%s: the attestation names the runtimes %v and echoers %+v; want the runtime remote and the suite of echoers", dir, st.Runtimes, st.Definitions["echoers"])
+	for example, registry := range map[string]string{"examples/echoer-remote": "echoers", "examples/stamper-remote": "stampers"} {
+		if dir == example && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions[registry].Suite == nil) {
+			t.Errorf("%s: the attestation names the runtimes %v and %s %+v; want the runtime remote and the suite of %s", dir, st.Runtimes, registry, st.Definitions[registry], registry)
+		}
 	}
 	if dir != "examples/echoer" {
 		return

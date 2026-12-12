@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -296,6 +297,40 @@ func TestPyVersion(t *testing.T) {
 				strings.TrimSpace(string(files["requirements.txt"])), err, c.Version)
 		}
 	}
+}
+
+// The example examples/stamper-remote holds the dependency and licence files that the
+// template writes for its id, and its NOTICE is python/'s (G4-D52; ADR-041 decision 34): a
+// pin moves only with the reading of its register entry, so the image and the notices of
+// the example move with the template's, and a bump that misses one fails this case.
+func TestPythonExampleMatchesTheTemplate(t *testing.T) {
+	expectfail.Run(t, "examples/stamper-remote is not written yet", func(t testing.TB) {
+		files, err := Tools{SDK: "v0.0.0"}.Template(context.Background(), launch.TemplateRequest{
+			Registry: "stampers", ID: "example/stamper-remote", Lang: "python", Runtime: "remote"})
+		if err != nil {
+			t.Fatalf("the template of the example: %v", err)
+		}
+		dir := filepath.Join("..", "..", "examples", "stamper-remote")
+		for _, name := range []string{"constraints.txt", "constraints-test.txt", "requirements.txt", "requirements-test.txt",
+			"NOTICE", "Containerfile", "THIRD_PARTY_LICENSES/cpython-LICENSE.txt", "THIRD_PARTY_LICENSES/debian-13-packages.txt",
+			"THIRD_PARTY_LICENSES/expat-COPYING", "THIRD_PARTY_LICENSES/mpdecimal-COPYRIGHT.txt", "THIRD_PARTY_LICENSES/pip-LICENSE.txt"} {
+			onDisk, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+			if err != nil {
+				t.Errorf("the example holds no %s: %v", name, err)
+				continue
+			}
+			if !bytes.Equal(onDisk, files[name]) {
+				t.Errorf("the example's %s differs from the template's:\n%s\n--- the template:\n%s", name, onDisk, files[name])
+			}
+		}
+		notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if onDisk, err := os.ReadFile(filepath.Join(dir, "NOTICE")); err != nil || !bytes.Equal(onDisk, notice) {
+			t.Errorf("the example's NOTICE is not python/'s: %v", err)
+		}
+	})
 }
 
 // splitPins splits the package lines of a pin file into the run-time ones and the test
