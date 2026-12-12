@@ -13,6 +13,10 @@ import base64
 import hashlib
 import importlib.metadata
 import json
+import os
+import shutil
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -120,10 +124,38 @@ def test_the_release_rule():
             assert _version_with(mod, release) == case["version"], release
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: python-env reuses a nonempty but incomplete wheelhouse")
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_python_env_repairs_an_incomplete_wheelhouse(tmp_path, damage):
+    """A matching stamp does not prove that the shared cache still holds every wheel."""
+    cache = Path(sys.base_prefix).parent
+    pins = hashlib.sha256((ROOT / "constraints.txt").read_bytes()).hexdigest()[:16]
+    source = cache / f"wheelhouse-{pins}"
+    wheels = shutil.copytree(source, tmp_path / "wheels")
+    local = tmp_path / "local"
+
+    def prepare():
+        # Only the download may use this local source. No index or user pip cache is needed.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")}
+        env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(source), PIP_NO_CACHE_DIR="1", PIP_CONFIG_FILE=os.devnull)
+        subprocess.run(
+            ["make", "-s", "python-env", f"PYDIR={cache}", f"WHEELHOUSE={wheels}", f"PYLOCAL={local}"],
+            cwd=ROOT.parent, env=env, check=True,
+        )
+
+    prepare()
+    wheel = next(wheels.glob("typing_extensions-*.whl"))
+    if damage == "missing":
+        wheel.unlink()
+    else:
+        wheel.write_bytes(b"incomplete download")
+        (local / "stamp").unlink()
+    prepare()
+    assert wheel.is_file() and wheel.read_bytes() == (source / wheel.name).read_bytes()
+
+
 def _version_with(mod, release: str) -> str:
     """_version_with runs the backend's version rule with AIOPS_RELEASE set to release."""
-    import os
-
     old = os.environ.get("AIOPS_RELEASE")
     os.environ["AIOPS_RELEASE"] = release
     try:
