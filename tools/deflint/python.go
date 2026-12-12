@@ -151,14 +151,23 @@ func protoType(t string) string {
 }
 
 // protoFields returns the fields of the body of a message: for each statement at the
-// body's own depth that ends "<name> = <number>", the name and the number.
+// body's own depth that ends "<name> = <number>", the name and the number, with the
+// options after the number left out, and the fields of a oneof at that depth, which are
+// fields of the message. A nested message or enum keeps its own fields out (G4-D8).
 func protoFields(body []string) []protoField {
+	body = withoutOptions(body)
 	var out []protoField
 	depth, start := 0, 0
 	for i := 0; i <= len(body); i++ {
 		if i < len(body) {
 			switch body[i] {
 			case "{":
+				if depth == 0 && i >= 2 && body[i-2] == "oneof" {
+					inner, close := protoBody(body, i)
+					out = append(out, protoFields(inner)...)
+					start, i = close+1, close
+					continue
+				}
 				depth++
 			case "}":
 				depth--
@@ -174,6 +183,29 @@ func protoFields(body []string) []protoField {
 				out = append(out, protoField{name: stmt[n-3], number: number})
 			}
 		}
+	}
+	return out
+}
+
+// withoutOptions returns the tokens with each field option left out: the run from "[" to
+// its matching "]", which holds no token of a field's name or number.
+func withoutOptions(toks []string) []string {
+	out := make([]string, 0, len(toks))
+	for i := 0; i < len(toks); i++ {
+		if toks[i] != "[" {
+			out = append(out, toks[i])
+			continue
+		}
+		depth := 1
+		for i++; i < len(toks) && depth > 0; i++ {
+			switch toks[i] {
+			case "[":
+				depth++
+			case "]":
+				depth--
+			}
+		}
+		i--
 	}
 	return out
 }
