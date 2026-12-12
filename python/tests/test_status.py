@@ -13,7 +13,9 @@ in the log; and a `str` result with a lone surrogate is UNKNOWN, naming the fiel
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
+import grpc
 import pytest
 
 try:  # the commit before serve() exists: every case is marked expected to fail
@@ -78,6 +80,60 @@ def test_cancelled_keeps_its_code_only_when_the_context_has_ended():
 def test_deadline_exceeded_keeps_its_code_only_when_the_context_has_ended():
     assert errors.status_of(errors.DeadlineExceeded(), ended=True).code == errors.DEADLINE_EXCEEDED
     assert errors.status_of(errors.DeadlineExceeded(), ended=False).code == errors.UNKNOWN
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: call context is sampled before the contribution can be cancelled")
+@pytest.mark.parametrize("error, expected", [
+    (errors.Cancelled, grpc.StatusCode.CANCELLED),
+    (errors.DeadlineExceeded, grpc.StatusCode.DEADLINE_EXCEEDED),
+])
+def test_the_context_can_end_while_the_contribution_is_running(error, expected):
+    """The handler must read the transport's state when the exception escapes (G4-D17)."""
+    from aiops_sdk import _session
+
+    class Aborted(Exception):
+        pass
+
+    class Transport:
+        active = True
+        remaining = None if error is errors.Cancelled else 1.0
+
+        def peer(self):
+            return "peer"
+
+        def invocation_metadata(self):
+            return [(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "1")]
+
+        def is_active(self):
+            return self.active
+
+        def time_remaining(self):
+            return self.remaining
+
+        def abort(self, code, message):
+            raise Aborted(code, message)
+
+    transport = Transport()
+
+    class Echoer(echoers_v0.Echoer):
+        def echo(self, ctx, msg):
+            assert not ctx.cancelled()
+            if error is errors.Cancelled:
+                transport.active = False
+            else:
+                transport.remaining = 0.0
+            raise error(msg)
+
+    target = _session.Target("contribution", "echoers@0.2", Echoer(), "test")
+    activation = SimpleNamespace(name="row", active=True, config=None, targets={1: target})
+    host = SimpleNamespace(
+        connections={"peer": SimpleNamespace(hello=True, major=True)}, credentials=None,
+        activations={"row": activation}, decls=SimpleNamespace(uses=()), log=errors.log,
+    )
+    handler = _calls.Calls(host, 1).unary(echoers_v0.METHODS[0])
+    with pytest.raises(Aborted) as caught:
+        handler(echoers_v0.EchoRequest(msg="ended"), transport)
+    assert caught.value.args == (expected, "ended")
 
 
 def test_a_base_exception_is_internal_with_no_reason(caplog):
