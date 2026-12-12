@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -67,5 +66,5 @@ func TestRuntimeJobBudgets(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "builder and remote-runtime still budget for an interpreter they do not fetch", do)
+	do(t)
 }

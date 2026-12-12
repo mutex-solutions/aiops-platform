@@ -189,8 +189,7 @@ jobs:
         # plugins/operations/internal/unit, the renderer of the unit files, 700; the
         # adapter generator has 2,100 lines by the group 4 note of the same day. The
         # hand-written Python of the SDK is counted from the commit that creates python/,
-        # every .py under it except tests/ and the generated files, at 2,500 provisional
-        # (G4-D1).
+        # every .py under it except tests/ and the generated files (G4-D1).
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
@@ -436,11 +435,9 @@ jobs:
     # dist sign and dist use of what it wrote; and the test release built in two phases
     # with a throwaway release key, with the aiopsctl of that distribution (ADR-060
     # decision 38; see the builder target of the Makefile). Nothing is pushed or published.
-    # From T4 it runs the Python template's own case on that aiopsctl and its test with
-    # pytest, on the pinned interpreter of CPython 3.12.16 that make python-env fetches by
-    # URL and SHA-256 (G4-D37), so the timeout rises by five minutes.
+    # The Python template runs in the templates job, not on this test release.
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -551,13 +548,10 @@ jobs:
     # runs the cases TestRemote* on it, race-built, and fails on a skip, a race report or
     # a count of passes other than go test -list gives (see both targets of the
     # Makefile). The registry is the cases' own, on the loopback interface; nothing is
-    # pushed or published outside the job. From T4 the cases verify and smoke the artifact
-    # of the remote Python example, whose image the pinned container runtime builds from
-    # the base image by digest and from the wheels that the target fills, on the pinned
-    # interpreter of CPython 3.12.16 (G4-D23 to G4-D25), so the timeout rises by five
-    # minutes.
+    # pushed or published outside the job. The test job builds the remote Python
+    # example's image in plugin check; this job does not run that example.
     runs-on: ubuntu-24.04
-    timeout-minutes: 125
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
