@@ -585,7 +585,6 @@ def test_the_count_is_the_pool_and_the_transport_limit_beside_it():
     assert transport._state.interceptor_pipeline is None
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: the socket is bound before serve installs its termination handler")
 def test_serve_handles_sigterm_as_soon_as_the_socket_is_visible(tmp_path):
     # Signal at the bind boundary, rather than racing the parent against server startup.
     (tmp_path / "smoke").mkdir()
@@ -631,12 +630,12 @@ def test_serve_exits_zero_within_five_seconds_on_sigterm(tmp_path):
         assert socket.exists(), child.communicate(timeout=5)
         started = time.time()
         child.send_signal(signal.SIGTERM)
-        code = child.wait(timeout=5)
-        assert code == 0 and time.time() - started < 5
+        output, _ = child.communicate(timeout=5)
+        assert child.returncode == 0 and time.time() - started < 5, output
     finally:
         if child.poll() is None:
             child.kill()
-            child.wait()
+            child.communicate()
 
 
 def test_serve_waits_for_the_transport_to_stop_before_it_exits(monkeypatch):

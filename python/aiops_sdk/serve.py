@@ -257,10 +257,18 @@ def serve(calls: int = 32) -> None:
     host = Host.start(calls)
     transport = server(host, calls)
     transport.add_generic_rpc_handlers(tuple(host.handlers()))
-    host.listener.add(transport)
-    transport.start()
+    started = False
+    pending = None
 
     def stop(signum, frame):
+        nonlocal pending
+        if pending is not None:
+            return
+        pending = signum
+        if started:
+            shutdown(signum)
+
+    def shutdown(signum):
         host.log.info("stopping on signal %d: no call is accepted, and the calls in flight have 5 s", signum)
         transport.stop(5).wait(5)
         host.log.warning("the calls still running at the end: %d", host.calls.in_flight)
@@ -268,7 +276,18 @@ def serve(calls: int = 32) -> None:
         sys.stderr.flush()
         os._exit(0)
 
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signum, stop)
+    # Binding publishes the socket. Remember a signal during bind/start without
+    # calling into a transport that has not finished starting or still holds its lock.
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        host.listener.add(transport)
+        transport.start()
+    except BaseException:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        raise
+    started = True
+    if pending is not None:
+        shutdown(pending)
     host.log.info("serving %s at %s", host.plugin_id, host.listener.address)
     threading.Event().wait()
