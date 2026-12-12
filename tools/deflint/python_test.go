@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -59,4 +61,23 @@ func TestPythonNames(t *testing.T) {
 			t.Errorf("%s: %q; want a problem of %s", tc.name, problems, d.rel)
 		}
 	}
+}
+
+// A request field with options, and a field inside a oneof, are parameters of the call
+// like any other: the lint reads them under the same rule as the generator, which reads
+// the compiler's descriptor set (ADR-048 decision 31; G4-D8, G4-D10).
+func TestPythonNamesWithOptionsAndOneof(t *testing.T) {
+	expectfail.Run(t, "the lint skips a request field with options and a field of a oneof", func(t testing.TB) {
+		d := pythonFixture(t, "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n"+
+			"service Echo {\n  rpc Echo(EchoRequest) returns (EchoReply);\n}\n\n"+
+			"message EchoRequest {\n  string ctx = 1 [deprecated = true];\n"+
+			"  oneof kind {\n    string self = 2;\n  }\n}\n\n"+
+			"message EchoReply {\n  string result = 1;\n}\n")
+		problems := pythonProblems(filepath.Join(d.dir, "..", "..", "..", ".."))
+		for _, want := range []string{"ctx is the call context", "self is the receiver"} {
+			if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, want) }) {
+				t.Errorf("the fields of the request: %q; want a problem that says %q", problems, want)
+			}
+		}
+	})
 }
