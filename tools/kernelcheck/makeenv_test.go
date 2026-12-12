@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	expectfail "github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // fakePython is the interpreter and the pip of a python-env run: it logs every call, makes
@@ -35,6 +33,13 @@ if [ -n "$FAIL_SUB" ]; then
 	esac
 fi
 case "$*" in
+*" -m pip download "*)
+	prev=
+	for a in "$@"; do
+		if [ "$prev" = "-d" ]; then mkdir -p "$a"; : > "$a/grpcio-1.0.whl"; fi
+		prev="$a"
+	done
+	;;
 *"pip install "*) touch "$(dirname "$0")/aiops-sdk" ;;
 esac
 exit 0
@@ -116,7 +121,7 @@ func pinsHash(tb testing.TB, root string) string {
 // a file whose hash the pins refuse. The case leaves the wheels of no pin in the old
 // wheelhouse and wants the download into the wheelhouse of the pins.
 func TestPythonEnvKeysTheWheelhouseOnThePins(t *testing.T) {
-	expectfail.Run(t, "the shared wheelhouse is keyed by the interpreter, so stale wheels of another pin set pass the gate", func(tb testing.TB) {
+	do := func(tb testing.TB) {
 		e := newEnv(tb)
 		stale := filepath.Join(e.dir, "wheelhouse")
 		if err := os.MkdirAll(stale, 0o755); err != nil {
@@ -136,14 +141,15 @@ func TestPythonEnvKeysTheWheelhouseOnThePins(t *testing.T) {
 		if !strings.Contains(string(calls), "-m pip download") || !strings.Contains(string(calls), want) {
 			tb.Errorf("the interpreter's calls with stale wheels: %q; want a pip download into %s", calls, want)
 		}
-	})
+	}
+	do(t)
 }
 
 // A failed python-env leaves no stamp behind: the stamp is removed before the venv and
 // written last, and the current test names the checkout's aiops-sdk, so a venv that holds
 // none is made again and no run reports it current.
 func TestPythonEnvKeepsNoStampOfAFailedRun(t *testing.T) {
-	expectfail.Run(t, "a failed python-env leaves the old stamp beside an emptied venv, so the next run reports it current", func(tb testing.TB) {
+	do := func(tb testing.TB) {
 		e := newEnv(tb)
 		stamp, sdk := filepath.Join(e.local, "stamp"), filepath.Join(e.local, "venv", "bin", "aiops-sdk")
 		if out, err := e.run(""); err != nil {
@@ -180,5 +186,6 @@ func TestPythonEnvKeepsNoStampOfAFailedRun(t *testing.T) {
 		if out, err := e.run(""); err != nil || !strings.Contains(out, "absent or stale") || strings.Contains(out, "is current") {
 			tb.Errorf("a matching stamp beside a venv with no aiops-sdk: %v; want it to make the environment again\n%s", err, out)
 		}
-	})
+	}
+	do(t)
 }

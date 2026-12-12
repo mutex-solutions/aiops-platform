@@ -1518,6 +1518,23 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     which checks no checksum; the runner's own `python3`; skip marks; and a
     scripted kernel written in Python.
 
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The shared wheelhouse and the stamp of
+    `python-env` are keyed to what makes an environment: the wheelhouse is
+    `wheelhouse-<the first sixteen hex digits of the SHA-256 of
+    python/constraints.txt>`, so a pin bump fetches the wheels of the new pins and no
+    stale wheel passes the emptiness gate, and the stamp is removed before the venv that
+    it names, written last through a temporary file moved into place, and its current
+    test also names the checkout's `aiops-sdk`, so a failed run leaves no stamp and a
+    venv that holds no program is made again. Before, the wheelhouse was keyed by the
+    interpreter alone, so a second pin set or a second checkout found the wheels of
+    other pins and its install failed, and a failed run left the old stamp beside the
+    emptied venv, so the next run reported the environment current and every later
+    target failed. Not chosen: running `pip download` on every run, which uses the
+    network beyond the first fetch of a pin set (G4-D39) and leaves the old wheels to
+    install; and truncating the stamp in place, which leaves a stamp that says nothing
+    of the venv.
+
 ## Consequences
 
 - The S2b exit is decidable: eleven steps in three environments, the cases of decision

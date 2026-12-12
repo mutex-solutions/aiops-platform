@@ -63,13 +63,12 @@ templates: python-env
 # test/release/dist.yaml built in two phases with a throwaway release key (ADR-060
 # decision 38). Both modules come from the module proxy into the module cache, so `make
 # check` (-short) skips these cases; here they fail, and do not skip, when they do not
-# run. The assertions on the binary that drives a remote process, which the test release
-# embeds, are inside TestTestRelease and start no test, so the count stays 7 (G3-D33).
+# run. The count of PASS lines is 7: the five cases of the builder and the two of the test
+# release (G3-D33).
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder
-builder: python-env
-	set -a; . $(PYENV); set +a; \
+builder:
 	go mod download $(TOOLCHAIN) $(SPDXDATA); \
 	go run ./tools/spdxcorpus .; \
 	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles)$$' ./internal/builder 2>&1 && \
@@ -212,16 +211,11 @@ container-runtime:
 # of top-level passes other than the number of cases that go test -list lists over the
 # same packages, so no count is written by hand. The toolchain module that
 # TestRemoteVerifyAndSmoke builds the test release with is downloaded first, as the
-# builder target does. From T4 the cases include verify and smoke of the remote Python
-# example's artifact, whose image is built from the base image by digest and from the
-# wheels that this target fills, so it needs python-env and runs under its environment
-# (ADR-063 decision 31; G4-D23 to G4-D25).
+# builder target does. The remote Python example's own cases are the template job's and
+# plugin check's, and no case of this target names it (the first confirmation round of
+# group 4).
 .PHONY: remote-runtime
-remote-runtime: python-env
-	set -a; . $(PYENV); set +a; \
-	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
-	cp $(PYDIR)/wheelhouse/grpcio-*.whl $(PYDIR)/wheelhouse/protobuf-*.whl $(PYDIR)/wheelhouse/typing_extensions-*.whl \
-		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
+remote-runtime:
 	go mod download $(TOOLCHAIN); \
 	r=$$(mktemp -d); s=0; \
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
@@ -418,7 +412,7 @@ peer-check:
 plugin-check: python-env
 	set -a; . $(PYENV); set +a; \
 	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
-	cp $(PYDIR)/wheelhouse/grpcio-*.whl $(PYDIR)/wheelhouse/protobuf-*.whl $(PYDIR)/wheelhouse/typing_extensions-*.whl \
+	cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
 		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
@@ -438,6 +432,10 @@ PY_SHA256  := ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55
 # What every checkout shares, keyed by its hash (G4-D45): the unpacked interpreter and,
 # from the commit that adds the dependency set, the wheelhouse and the kept grpcio sdist.
 PYDIR      ?= $(HOME)/.cache/aiops-platform/python-$(PY_VERSION)-$(PY_RELEASE)
+# The wheelhouse of the pins, keyed by the SHA-256 of python/constraints.txt, so that a pin
+# bump fetches the wheels of the new pins and no stale wheel passes the emptiness gate (the
+# first confirmation round of group 4).
+WHEELHOUSE := $(PYDIR)/wheelhouse-$(shell sha256sum python/constraints.txt | cut -c1-16)
 # What belongs to one checkout (G4-D45), in the ignored /.python at the repository root,
 # outside python/ so that no line count, U1 or U2 walk reads it: the venv with this
 # checkout's aiops-sdk, its wheel, dist/, the environment file and the stamp.
@@ -473,28 +471,32 @@ $(PYFETCHED):
 # checked against its SHA-256 and unpacked there; this checkout then makes its own venv
 # from it under /.python, and writes $(PYLOCAL)/env, which the targets that run Python
 # source. The network is used here alone (G4-D39). The stamp keys the venv to the
-# archive's hash, the pin file and the tree of python/, so a rerun skips every step that
-# is current.
+# archive's hash, the pin file and the tree of python/, and what the targets copy from the
+# cache, the checkout's aiops-sdk and the wheelhouse of the pins, so a rerun skips every
+# step that is current and a venv or a wheelhouse that holds nothing is made again. The
+# stamp is removed before the venv it names, so a failed run leaves none behind.
 .PHONY: python-env
 python-env: export PYTHONDONTWRITEBYTECODE := 1
 python-env: $(PYFETCHED)
 	@mkdir -p $(PYLOCAL)
 	@stamp=$$({ sha256sum $(PYDIR)/$(PY_ARCHIVE); cat python/constraints.txt 2>/dev/null; \
 		find python -type f -print | LC_ALL=C sort | xargs -r sha256sum; } | sha256sum | cut -d' ' -f1); \
-	if [ -f $(PYSTAMP) ] && [ "$$(cat $(PYSTAMP))" = "$$stamp" ]; then \
+	if [ -f $(PYSTAMP) ] && [ "$$(cat $(PYSTAMP))" = "$$stamp" ] && [ -x $(AIOPSSDK) ] && \
+		[ -n "$$(ls $(WHEELHOUSE)/*.whl 2>/dev/null)" ]; then \
 		echo 'python-env: the environment of this checkout is current'; exit 0; fi; \
 	echo "python-env: the environment of this checkout is absent or stale; making it"; \
+	rm -f $(PYSTAMP); \
 	rm -rf $(PYLOCAL)/venv; \
 	$(PYDIR)/python/bin/python3 -I -m venv $(PYLOCAL)/venv || exit 1; \
-	if [ -z "$$(ls $(PYDIR)/wheelhouse/*.whl 2>/dev/null)" ]; then \
+	if [ -z "$$(ls $(WHEELHOUSE)/*.whl 2>/dev/null)" ]; then \
 		$(PY) -I -m pip download --require-hashes --only-binary=:all: --no-deps \
-			-d $(PYDIR)/wheelhouse -r python/constraints.txt || exit 1; fi; \
+			-d $(WHEELHOUSE) -r python/constraints.txt || exit 1; fi; \
 	mkdir -p $(PYDIR)/sdist; \
 	if [ ! -f $(PYDIR)/sdist/$(GRPCIO_SDIST) ]; then \
 		curl -fsSLo $(PYDIR)/sdist/$(GRPCIO_SDIST) '$(GRPCIO_SDIST_URL)' || exit 1; fi; \
 	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIR)/sdist/$(GRPCIO_SDIST) | sha256sum -c - || exit 1; \
 	$(PY) -I -m pip install --require-hashes --no-index --only-binary=:all: --no-deps \
-		--find-links $(PYDIR)/wheelhouse -r python/constraints.txt || exit 1; \
+		--find-links $(WHEELHOUSE) -r python/constraints.txt || exit 1; \
 	rm -f $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl; \
 	$(PY) -I -m pip wheel --no-deps --no-index --no-build-isolation ./python \
 		-w $(PYLOCAL)/wheelhouse || exit 1; \
@@ -502,7 +504,7 @@ python-env: $(PYFETCHED)
 	$(PY) -I -m pip check || exit 1; \
 	printf 'PATH=%s/venv/bin:$$PATH\nAIOPS_PYTHON=%s\nAIOPS_SDK=%s/venv/bin/aiops-sdk\nPYTHONDONTWRITEBYTECODE=1\n' \
 		$(PYLOCAL) $(PY) $(PYLOCAL) > $(PYENV); \
-	printf '%s\n' "$$stamp" > $(PYSTAMP)
+	printf '%s\n' "$$stamp" > $(PYSTAMP).tmp && mv -f $(PYSTAMP).tmp $(PYSTAMP) || exit 1
 
 # `make python` is the Python job (ADR-063 decisions 36 and 37): the standard library that
 # the pinned interpreter reports against tools/python-stdlib.txt, which U2 reads, the
