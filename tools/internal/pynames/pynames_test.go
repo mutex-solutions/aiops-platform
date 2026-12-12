@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -160,4 +161,27 @@ func TestAKeyMayNotNameAPrivateAttribute(t *testing.T) {
 			t.Errorf("the key %s: %v; want the refusal of a private attribute", key, err)
 		}
 	}
+}
+
+// The context attribute of a callback key is one name of the call context, not a name of
+// the generated module: a key named echo beside the method echo, and a key named handler
+// beside the module's own handler, each keep their own slot and are no refusal. Two keys
+// that map to one attribute still are (ADR-048 decision 31; G4-D8, G4-D10, G4-D12).
+func TestAKeyAttributeIsNoNameOfTheModule(t *testing.T) {
+	expectfail.Run(t, "a key's context attribute is recorded in the module's name set", func(t testing.TB) {
+		err := pynames.Check(pynames.Definition{
+			Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+			Calls: []pynames.Call{{Name: "Echo", Fields: []string{"msg"}}},
+			Keys:  []string{"echo", "handler"},
+		})
+		if err != nil {
+			t.Errorf("the keys echo and handler beside the method echo: %v; want no refusal", err)
+		}
+		m := pynames.New("echoers_v0")
+		_ = m.Attribute("the key toySpine", "toySpine")
+		_ = m.Attribute("the key toy.spine", "toy.spine")
+		if err := m.Err(); err == nil || !strings.Contains(err.Error(), "toy_spine") {
+			t.Errorf("two keys that map to toy_spine: %v; want the refusal of one attribute", err)
+		}
+	})
 }
