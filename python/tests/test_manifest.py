@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -572,6 +573,30 @@ def run_check(case: Path) -> dict:
     report = json.loads(result.stdout)
     assert report["Steps"][0]["Outcome"] == "pass", (report["Steps"][0], result.stderr)
     return report
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: importing a plugin caches bytecode in the author's directory")
+@pytest.mark.parametrize("command", ["check", "manifest --out", "manifest"])
+def test_importing_a_plugin_writes_no_bytecode(command, tmp_path, monkeypatch):
+    """An author need not set a bytecode policy for a read-only check (ADR-061 decision 51)."""
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    # The check runner needs the copy inside the root module, as for the corpus below.
+    with tempfile.TemporaryDirectory(dir=TESTS) as work:
+        case = shutil.copytree(
+            PLUGINS / "echoer_ok", Path(work) / "echoer_ok", ignore=shutil.ignore_patterns("__pycache__")
+        )
+        before = {p.relative_to(case): p.read_bytes() for p in case.rglob("*") if p.is_file()}
+        if command == "check":
+            report = run_check(case)
+            assert [step["Outcome"] for step in report["Steps"][:5]] == ["pass"] * 5
+        else:
+            output = tmp_path / "plugin.yaml" if command == "manifest --out" else case / "plugin.yaml"
+            args = ["--out", output] if command == "manifest --out" else []
+            subprocess.run([console(), "manifest", *args, case], check=True)
+            assert output.read_bytes() == before[Path("plugin.yaml")]
+        assert not list(case.rglob("__pycache__"))
+        assert {p.relative_to(case): p.read_bytes() for p in case.rglob("*") if p.is_file()} == before
 
 
 @pytest.mark.parametrize("case", sorted(path.name for path in CORPUS.iterdir() if path.is_dir()))
