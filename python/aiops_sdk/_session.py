@@ -70,14 +70,23 @@ class Activation:
         is sent (decision 10, its note of 2026-12-02).
         """
         session = self.session
-        if not session.sending.acquire(timeout=max(0.0, end - time.monotonic())):
-            raise errors.Cancelled() if ended() else errors.DeadlineExceeded()
+        # The transport reports an ended context for both causes. A cancellation
+        # observed while time remains wins; expiry is not a cancellation.
+        left = end - time.monotonic()
+        if left <= 0:
+            raise errors.DeadlineExceeded()
+        if ended():
+            raise errors.Cancelled()
+        if not session.sending.acquire(timeout=left):
+            raise errors.DeadlineExceeded()
         try:
             if session.done.is_set():
                 raise errors.Cancelled("the session ended while the callback waited for the lock of its sends")
             left = end - time.monotonic()
             if left <= 0:
-                raise errors.Cancelled() if ended() else errors.DeadlineExceeded()
+                raise errors.DeadlineExceeded()
+            if ended():
+                raise errors.Cancelled()
             frame = remote_v0_pb2.PluginFrame(
                 callback=remote_v0_pb2.Callback(
                     activation=wire_id(self.name), definition=definition, method=method, payload=payload, timeout_ms=math.ceil(left * 1000)
