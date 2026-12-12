@@ -26,6 +26,9 @@ CREDENTIALS = "AIOPS_REMOTE_CREDENTIALS"
 #: The files of the instance's directory (decision 23).
 NAMES = ("key.pem", "cert.pem", "kernel.pem")
 
+#: The schemes that name the Unix form of a listen value.
+SCHEMES = ("unix:", "uds:")
+
 
 class StartupError(Exception):
     """A refusal of the start of `serve()`: the text names what is wrong."""
@@ -59,6 +62,13 @@ def listen(environ=os.environ) -> Listener:
     address, directory = environ.get(LISTEN, ""), environ.get(CREDENTIALS, "")
     if address == "":
         raise StartupError(f"no listen address: {LISTEN} is not set")
+    for scheme in SCHEMES:
+        if address.startswith(scheme):
+            if directory != "":
+                raise StartupError(f"a Unix socket with a credential directory: {LISTEN} names the socket {address} and {CREDENTIALS} is set")
+            path = address[len(scheme):]
+            own_dir(os.path.dirname(path))
+            return Listener(path, True, None)
     if os.path.isabs(address) and directory != "":
         raise StartupError(f"a Unix socket with a credential directory: {LISTEN} names the socket {address} and {CREDENTIALS} is set")
     if os.path.isabs(address):

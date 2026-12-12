@@ -1136,6 +1136,20 @@ list against the code and the texts at `bbfd839` shows these facts:
     grpc-go at that version. The rest of that note stands. The comments of the Makefile,
     of `ci.yml`, of the package documentation and of the tests of the module say the
     same.
+
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The form of a listen value is decided by the
+    address: a value that opens with `unix:` or `uds:` names a Unix socket, whose
+    directory `own_dir` checks for mode 0700 and the user of the process, and a value of
+    either scheme with `AIOPS_REMOTE_CREDENTIALS` set is refused in the words that the
+    absolute form already gave. Before, only a value that `os.path.isabs` held took the
+    Unix form and reached `own_dir`; a scheme value with credentials passed to the TCP
+    form, grpcio bound the socket that the scheme named under a TLS listener, and
+    neither the mode nor the owner of its directory was read. Not chosen: refusing every
+    scheme value in the TCP form, with the words it gives, which refuses a value whose
+    path lies in a directory of 0700 that `own_dir` admits; and reading the remainder of
+    the scheme as a TCP address, which binds the socket that the value names as a port
+    name.
 24. **The instance's directory is readable through the site user's group.** `aiopsctl`
     writes `remote/instances/<plugin id>/` with mode 0750 and its three files with mode
     0640, under the site user and that user's group. The unit runs the instance with a
