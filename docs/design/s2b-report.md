@@ -2156,7 +2156,8 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   examples and the remote Go example explicitly. The Python manifest is still
   read from disk and checked for parity (G4-D23).
 
-- (bn) **Fifth confirmation round of group 4**, 2026-12-13, on `d84f5c2e`.
+- (bn) **Fifth confirmation round of group 4**, 2026-12-13, on `9b976c23`
+  before the rebase (`d84f5c2e` on this line).
   The six clusters returned no high or medium finding. This is the review
   part of the group gate, not the CI result. Four low items remain for phase B
   before the step exit (ADR-063 decision 30, note of 2026-12-04):
@@ -2174,10 +2175,25 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
      attaches a `go list` diagnostic to step 1 even when the pack has no Go
      sources. A pack needs its row parity check, not Go module resolution.
 
+- (bo) **Confirmation after the group 4 rebase**, 2026-12-13, on `7d1981be`.
+  All six clusters returned. No high or medium finding remained. The product
+  files, templates, Makefile and CI workflow matched the pre-rebase review
+  head byte for byte. The differences were the record of the runs and the
+  commit references in the report, two ADRs and the fixture measurement test.
+  Two further low items are due in phase B, in addition to (bn):
+  1. `pynames.Object` keeps two underscores in `run__once`, producing
+     `RUN__ONCE` rather than `RUN_ONCE`. The object rule of ADR-048 decision
+     31 calls for one separator per run. The current generated keys and hooks
+     do not exercise this case. The method rule for `Run_Once` is separate.
+  2. The Python template and the stamper example refer to `WHEELS` and
+     `SDK_WHEEL` in their instructions. The Makefile defines neither: the
+     pins are in `WHEELHOUSE` and the SDK wheel in `$(PYLOCAL)/wheelhouse`.
+
 ## 5. Runs
 
-Group 4. The fifth confirmation round on `d84f5c2e` returned all six clusters
-with no high or medium finding (§4 (bn)). The group started on the tree of
+Group 4. The fifth confirmation round and the repeated I3 runs below used
+`9b976c23` before the rebase, corresponding to `d84f5c2e` on this line. The
+six clusters returned no high or medium finding (§4 (bn)). The group started on the tree of
 exit phase A, identical to the tree landed by its squash on `main`. The
 second, third and fourth rounds' repair commits carried 22, 5 and 2 source
 marks respectively, including the startup signal case. Each pair was checked
