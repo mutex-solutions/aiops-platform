@@ -203,7 +203,7 @@ func pythonGlue(root string, set *descriptorpb.FileDescriptorSet) ([]byte, error
 	names := pynames.New("zz_glue")
 	for _, s := range services {
 		for _, c := range s.calls {
-			_ = names.Field("the behavior of the call "+s.name+"."+c.name, c.behavior)
+			_ = names.Add("the behavior of the call "+s.name+"."+c.name, c.behavior)
 		}
 	}
 	if err := names.Err(); err != nil {

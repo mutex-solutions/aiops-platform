@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -138,16 +137,14 @@ func TestRefusals(t *testing.T) {
 // parameter of one method of a base class, not a name of the module, so the methods
 // echo and describe may both take msg (ADR-048 decision 31; G4-D8).
 func TestTwoCallsMayNameOneField(t *testing.T) {
-	expectfail.Run(t, "the duplicate check reads a request field as a name of the module, so two calls that take one field name are refused", func(t testing.TB) {
-		err := pynames.Check(pynames.Definition{
-			Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
-			Calls: []pynames.Call{
-				{Name: "Echo", Fields: []string{"msg", "note"}},
-				{Name: "Say", Fields: []string{"msg", "note"}},
-			},
-		})
-		if err != nil {
-			t.Errorf("two calls that take the fields msg and note: %v; want no refusal", err)
-		}
+	err := pynames.Check(pynames.Definition{
+		Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+		Calls: []pynames.Call{
+			{Name: "Echo", Fields: []string{"msg", "note"}},
+			{Name: "Say", Fields: []string{"msg", "note"}},
+		},
 	})
+	if err != nil {
+		t.Errorf("two calls that take the fields msg and note: %v; want no refusal", err)
+	}
 }

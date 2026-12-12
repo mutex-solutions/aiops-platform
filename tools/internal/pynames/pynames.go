@@ -197,17 +197,22 @@ func (m *Module) Call(kind, proto string) error {
 	return m.add(kind, name)
 }
 
-// Field records the name of a field of a request, which the method of a base class or a
-// listener takes as the parameter after the context, and returns the refusal of the rule,
-// or nil.
+// Field checks the name of a field of a request, which the method of a base class or a
+// listener takes as the parameter after the context: a keyword, self and ctx are refused.
+// A field is a parameter of one method, not a name of the module, so two calls may take
+// one field name, and the field is recorded in no set of the module's names (G4-D8).
 func (m *Module) Field(kind, name string) error {
-	switch name {
-	case "self":
+	switch {
+	case name == "":
+		return m.refuse(fmt.Errorf("%s: no name", kind))
+	case name == "self":
 		return m.refuse(fmt.Errorf("%s: self is the receiver of the method", kind))
-	case "ctx":
+	case name == "ctx":
 		return m.refuse(fmt.Errorf("%s: ctx is the call context of the method", kind))
+	case Keyword(name):
+		return m.refuse(fmt.Errorf("%s: %s is a keyword of Python 3.12.16 (ADR-048 decision 31)", kind, name))
 	}
-	return m.add(kind, name)
+	return nil
 }
 
 // Attribute records the attribute that the call context gives the callback key of kind
