@@ -303,11 +303,48 @@ func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diag
 		return lines("2", fmt.Errorf("aiops-sdk manifest: %v: install aiops-sdk, or set AIOPS_SDK to its command", err))
 	}
 	if q.Write {
+		path := filepath.Join(q.Dir, "plugin.yaml")
+		committed := ""
+		if have, err := os.ReadFile(path); err == nil {
+			held, err := os.CreateTemp("", "aiopsctl-manifest-committed-")
+			if err != nil {
+				return fail(err)
+			}
+			committed = held.Name()
+			if _, err := held.Write(have); err != nil {
+				_ = held.Close()
+				_ = os.Remove(committed)
+				return fail(err)
+			}
+			if err := held.Close(); err != nil {
+				_ = os.Remove(committed)
+				return fail(err)
+			}
+			if err := os.Remove(path); err != nil {
+				_ = os.Remove(committed)
+				return fail(err)
+			}
+		}
+		restore := func() {
+			if committed != "" {
+				_ = os.Rename(committed, path)
+			}
+		}
 		if err := sdkManifest(ctx, q.Dir, q.Dir); err != nil {
+			restore()
 			return fail(err)
 		}
-		if _, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml")); err != nil {
-			return fail(fmt.Errorf("it wrote no document at %s: %v", filepath.Join(q.Dir, "plugin.yaml"), err))
+		want, err := os.ReadFile(path)
+		if err != nil {
+			restore()
+			return fail(fmt.Errorf("it wrote no document at %s: %v", path, err))
+		}
+		if _, err := boot.ReadManifest("plugin.yaml", want, boot.ManifestStrict); err != nil {
+			restore()
+			return lines("2", err)
+		}
+		if committed != "" {
+			_ = os.Remove(committed)
 		}
 		return nil
 	}

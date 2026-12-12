@@ -200,7 +200,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/operations/internal/operations 7600 provisional
           go run ./tools/kernelcheck lines internal/vet 1300
           go run ./tools/kernelcheck lines internal/packsuite 800 provisional
-          go run ./tools/kernelcheck lines internal/authoring 1500 provisional
+          go run ./tools/kernelcheck lines internal/authoring 1600 provisional
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
           go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
           go run ./tools/kernelcheck lines templates 300 provisional

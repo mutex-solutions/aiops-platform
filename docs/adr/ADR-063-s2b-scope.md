@@ -1373,6 +1373,17 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     together, and the same line of the Python job. Not chosen: a cap of 2,900, which the
     count passes.
 
+    Note of 2026-12-13, the second confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05 (G4-D2, G4-D13). `internal/authoring` measures 1,512
+    lines at the commit that proves the document of `plugin check --write` and narrows the
+    entrypoint's environment, over the provisional cap of 1,500 fixed at the S2a exit:
+    the committed `plugin.yaml` is held aside and restored, the written document is read
+    by boot's strict reader, and the entrypoint's environment is one function. The cap
+    rises to 1,600, the least whole hundred above the count, in the Makefile, `ci.yml` and
+    the caps list of `tools/kernelcheck` together. Not chosen: a cap of 1,500, which the
+    count passes; and the read-back kept to the file's existence, which proves no
+    document.
+
     Note of 2026-12-12, the first confirmation round of group 4, decided under the
     owner's delegation of 2026-12-05 (G4-D1, G4-D14). The hand-written Python of
     `aiops-sdk` measures 3,007 lines at the commit that repairs the attribute of a

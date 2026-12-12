@@ -639,7 +639,7 @@ check:
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300
 	$(KC) lines internal/packsuite 800 provisional
-	$(KC) lines internal/authoring 1500 provisional
+	$(KC) lines internal/authoring 1600 provisional
 	$(KC) lines plugins/reload-socket 400 internal
 	$(KC) lines plugins/reload-socket/internal/socket 200
 	$(KC) lines templates 300 provisional

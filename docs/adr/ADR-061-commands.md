@@ -2903,6 +2903,21 @@ such runs can be made; none was made for this text.
     reads not the plugin's own test.
 
     Note of 2026-12-13, the second confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. `plugin check --write` proves the document it
+    writes: it moves a committed `plugin.yaml` aside before it runs the program, and a
+    program that exits 0 and writes no document fails step 2 in the words of this
+    decision, with the committed document restored; the document that it wrote is read
+    by boot's strict reader, whose diagnostics are step 2's. Before, the read-back asked
+    only whether a file was there, and a stale `plugin.yaml` answered it. The entrypoint
+    of a Python plugin also runs with `PYTHONDONTWRITEBYTECODE=1`, beside the two
+    variables of decision 23, so step 4 writes no `__pycache__` into the author's
+    directory, as this decision's third leaf has it; the narrowing of the environment is
+    taken under the delegation and listed for the owner at the release (S2b report §4
+    (bk)). Not chosen: a read-back by the size of the file or by a marker file, which
+    proves no document; and the caller's `PYTHONDONTWRITEBYTECODE` left in place, which
+    a caller that sets it to 0 would answer.
+
+    Note of 2026-12-13, the second confirmation round of group 4, decided under the
     owner's delegation of 2026-12-05. The step that runs the plugin's own test stands
     inside the branch of the Python form: a Go plugin and a connector have no test of the
     template to run, and the first round's step, placed after the branch, ran `pytest

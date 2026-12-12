@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -248,33 +247,29 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 		if err != nil || len(ds) != 1 || ds[0].Check != "2" || !strings.Contains(ds[0].Text, "wrote no document at") {
 			t.Errorf("Generate --write of a program that writes nothing: %+v, %v; want one diagnostic of check 2", ds, err)
 		}
-		expectfail.Run(t, "a stale plugin.yaml stands for the document that the program writes", func(tb testing.TB) {
-			stale := tb.TempDir()
-			writeTree(tb, stale, map[string]string{
-				"plugin.toml": "manifestVersion = \"1.0\"\nid = \"acme/pyprobe\"\n",
-				"plugin.yaml": "# the manifest of an older run\n",
-			})
-			ds, err := (Tools{}).Generate(tb.Context(), launch.GenerateRequest{Dir: stale, Write: true})
-			if err != nil || len(ds) != 1 || ds[0].Check != "2" || !strings.Contains(ds[0].Text, "wrote no document at") {
-				tb.Errorf("Generate --write over a stale plugin.yaml with a program that writes nothing: %+v, %v; want one diagnostic of check 2", ds, err)
-			}
+		stale := t.TempDir()
+		writeTree(t, stale, map[string]string{
+			"plugin.toml": "manifestVersion = \"1.0\"\nid = \"acme/pyprobe\"\n",
+			"plugin.yaml": "# the manifest of an older run\n",
 		})
+		ds, err = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: stale, Write: true})
+		if err != nil || len(ds) != 1 || ds[0].Check != "2" || !strings.Contains(ds[0].Text, "wrote no document at") {
+			t.Errorf("Generate --write over a stale plugin.yaml with a program that writes nothing: %+v, %v; want one diagnostic of check 2", ds, err)
+		}
 		invalid := filepath.Join(t.TempDir(), "plugin.yaml")
 		if err := os.WriteFile(invalid, []byte("# not a manifest\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("AIOPS_TEST_SDK_WRITES", invalid)
-		expectfail.Run(t, "a document that boot's strict reader refuses passes step 2", func(tb testing.TB) {
-			dir := tb.TempDir()
-			writeTree(tb, dir, map[string]string{
-				"plugin.toml": "manifestVersion = \"1.0\"\nid = \"acme/pyprobe\"\n",
-				"plugin.yaml": "# the manifest of an older run\n",
-			})
-			ds, err := (Tools{}).Generate(tb.Context(), launch.GenerateRequest{Dir: dir, Write: true})
-			if err != nil || len(ds) == 0 || ds[0].Check != "2" {
-				tb.Errorf("Generate --write of a document that the strict reader refuses: %+v, %v; want diagnostics of check 2", ds, err)
-			}
+		refused := t.TempDir()
+		writeTree(t, refused, map[string]string{
+			"plugin.toml": "manifestVersion = \"1.0\"\nid = \"acme/pyprobe\"\n",
+			"plugin.yaml": "# the manifest of an older run\n",
 		})
+		ds, err = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: refused, Write: true})
+		if err != nil || len(ds) == 0 || ds[0].Check != "2" {
+			t.Errorf("Generate --write of a document that the strict reader refuses: %+v, %v; want diagnostics of check 2", ds, err)
+		}
 		t.Setenv("AIOPS_TEST_SDK_WRITES", "")
 		t.Setenv("AIOPS_TEST_SDK_SAID", "no plugin.toml")
 		t.Setenv("AIOPS_TEST_SDK_CODE", "1")
@@ -371,7 +366,7 @@ func TestTheEntrypointWritesNoBytecode(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "env")
 	t.Setenv("AIOPS_TEST_ENV_OUT", out)
 	t.Setenv("PYTHONDONTWRITEBYTECODE", "")
-	expectfail.Run(t, "the entrypoint writes bytecode into the author's directory", func(tb testing.TB) {
+	do := func(tb testing.TB) {
 		dir := tb.TempDir()
 		const src = `package main
 
@@ -415,5 +410,6 @@ func main() {
 		if err != nil || string(b) != "1" {
 			tb.Errorf("the entrypoint's PYTHONDONTWRITEBYTECODE = %q, %v; want 1", b, err)
 		}
-	})
+	}
+	do(t)
 }

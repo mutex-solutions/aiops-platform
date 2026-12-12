@@ -188,7 +188,7 @@ var caps = []string{
 	"internal/builder 4400 provisional", "plugins/operations/internal/operations 7600 provisional",
 	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1600 provisional",
 	"sdk/def/operations/v0/conformance 1900 provisional", "plugins/command-plugin 800 provisional",
-	"internal/authoring 1500 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
+	"internal/authoring 1600 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
 	"sdk/def/echoers/v0/fake 300 provisional", "sdk/def/echoers/v0/conformance 700 provisional",
 	"sdk/def/stampers/v0/fake 300 provisional", "sdk/def/stampers/v0/conformance 700 provisional",
 	"sdk/testkit/expectfail 150 provisional", "sdk/def/launch/v0/conformance 600 provisional",
