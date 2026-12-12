@@ -401,7 +401,6 @@ def test_a_register_over_the_bound_is_refused_locally_and_the_session_stays():
     stage.close()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a registration_name that is not a str kills the thread of the changes")
 def test_a_registration_name_that_is_not_a_str_is_a_panic_and_the_session_stays(caplog):
     # A result outside the contract (G4-D17): a registration_name that returns no str is
     # read as a panic, INTERNAL with no reason and the traceback in the log; the thread of

@@ -257,14 +257,18 @@ class Session:
             instance, status = errors.attempt(f"the constructor of {decl.cls.__name__}", decl.cls)
             if status is not None:
                 return status
-            name, status = errors.attempt(f"the registration_name of {decl.cls.__name__}", lambda: instance.registration_name(activation.config))
+            what = f"the registration_name of {decl.cls.__name__}"
+
+            def name_of():
+                name = instance.registration_name(activation.config)
+                if not isinstance(name, str):
+                    raise errors.Panicked(f"{what} returned {type(name).__name__}, not a str")
+                return _text.check("aiops.remote.v0.Register.Contribution.name", str.__str__(name))
+
+            name, status = errors.attempt(what, name_of)
             if status is not None:
                 return status
-            try:
-                _text.check("aiops.remote.v0.Register.Contribution.name", name)
-            except _text.Utf8Error as exc:
-                return errors.status_of(exc, what=f"the registration_name of {decl.cls.__name__}")
-            status = self._register(activation, Target("contribution", str(decl.definition), instance, str(name)))
+            status = self._register(activation, Target("contribution", str(decl.definition), instance, name))
             if not status.ok():
                 return status
             activation.instances.append((decl, instance))
