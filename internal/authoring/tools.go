@@ -303,50 +303,7 @@ func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diag
 		return lines("2", fmt.Errorf("aiops-sdk manifest: %v: install aiops-sdk, or set AIOPS_SDK to its command", err))
 	}
 	if q.Write {
-		path := filepath.Join(q.Dir, "plugin.yaml")
-		committed := ""
-		if have, err := os.ReadFile(path); err == nil {
-			held, err := os.CreateTemp("", "aiopsctl-manifest-committed-")
-			if err != nil {
-				return fail(err)
-			}
-			committed = held.Name()
-			if _, err := held.Write(have); err != nil {
-				_ = held.Close()
-				_ = os.Remove(committed)
-				return fail(err)
-			}
-			if err := held.Close(); err != nil {
-				_ = os.Remove(committed)
-				return fail(err)
-			}
-			if err := os.Remove(path); err != nil {
-				_ = os.Remove(committed)
-				return fail(err)
-			}
-		}
-		restore := func() {
-			if committed != "" {
-				_ = os.Rename(committed, path)
-			}
-		}
-		if err := sdkManifest(ctx, q.Dir, q.Dir); err != nil {
-			restore()
-			return fail(err)
-		}
-		want, err := os.ReadFile(path)
-		if err != nil {
-			restore()
-			return fail(fmt.Errorf("it wrote no document at %s: %v", path, err))
-		}
-		if _, err := boot.ReadManifest("plugin.yaml", want, boot.ManifestStrict); err != nil {
-			restore()
-			return lines("2", err)
-		}
-		if committed != "" {
-			_ = os.Remove(committed)
-		}
-		return nil
+		return writePythonManifest(ctx, q.Dir, fail)
 	}
 	tmp, err := os.MkdirTemp("", "aiopsctl-manifest-")
 	if err != nil {
@@ -366,6 +323,64 @@ func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diag
 		return lines("2", fmt.Errorf("plugin.yaml: %v", err))
 	}
 	return lines("2", manifestParity(have, want))
+}
+
+// writePythonManifest keeps the original file on the same filesystem until the
+// new document passes the strict reader. A concurrent or interrupted write must
+// never overwrite the saved copy. Leave it in place if restoration itself fails.
+func writePythonManifest(ctx context.Context, dir string, fail func(error) []launch.Diagnostic) (ds []launch.Diagnostic) {
+	path := filepath.Join(dir, "plugin.yaml")
+	hold := filepath.Join(dir, ".aiopsctl-manifest")
+	saved := filepath.Join(hold, "plugin.yaml")
+	if err := os.Mkdir(hold, 0o700); err != nil {
+		return fail(fmt.Errorf("cannot reserve %s for this write; check for an unfinished write: %w", hold, err))
+	}
+	defer func() {
+		if err := os.Remove(hold); err != nil {
+			ds = append(ds, lines("2", err)...)
+		}
+	}()
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fail(fmt.Errorf("%s is not a regular file", path))
+		}
+		if err := os.Rename(path, saved); err != nil {
+			return fail(err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fail(err)
+	}
+	accepted := false
+	defer func() {
+		var err error
+		switch {
+		case info == nil && !accepted:
+			err = os.Remove(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+		case info != nil && !accepted:
+			err = os.Rename(saved, path)
+		case info != nil:
+			err = os.Remove(saved)
+		}
+		if err != nil {
+			ds = append(ds, lines("2", err)...)
+		}
+	}()
+	if err := sdkManifest(ctx, dir, dir); err != nil {
+		return fail(err)
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		return fail(fmt.Errorf("it wrote no document at %s: %v", path, err))
+	}
+	if _, err := boot.ReadManifest("plugin.yaml", want, boot.ManifestStrict); err != nil {
+		return lines("2", err)
+	}
+	accepted = true
+	return nil
 }
 
 // sdkManifest runs aiops-sdk manifest in dir with args, and names the program in the

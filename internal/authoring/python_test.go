@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -317,7 +316,7 @@ func TestFailedPythonWritePreservesTheAuthorsManifest(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "a failed write restores a copy from another directory instead of the original manifest", do)
+	do(t)
 }
 
 // Step 3 of a Python plugin: the directory holds plugin.toml, so no Go rule runs on it,

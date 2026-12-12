@@ -2917,6 +2917,17 @@ such runs can be made; none was made for this text.
     Not chosen: a read-back by the size of the file or by a marker file, which proves
     no document; or relying on the caller to disable bytecode writes.
 
+    Note of 2026-12-13, the third confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The pending write reserves a private directory
+    `.aiopsctl-manifest` beside the author's `plugin.yaml`. The original moves there
+    by rename, not by copying to the system temporary directory: a rename back from
+    a different filesystem can fail and a copy can change permissions. A failed
+    command, missing output or invalid document restores the original; a fresh
+    plugin keeps no failed output. On interruption or failed restoration a later
+    write refuses to overwrite the reserved directory. After confirming that no
+    writer is running, recover the saved `plugin.yaml` there before clearing it.
+    The read-only form still creates nothing in the plugin directory.
+
     Note of 2026-12-13, the second confirmation round of group 4, decided under the
     owner's delegation of 2026-12-05. The step that runs the plugin's own test stands
     inside the branch of the Python form: a Go plugin and a connector have no test of the
