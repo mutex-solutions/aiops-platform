@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import logging
 import os
 import queue
 import signal
@@ -561,6 +562,106 @@ def test_serve_exits_zero_within_five_seconds_on_sigterm(tmp_path):
         if child.poll() is None:
             child.kill()
             child.wait()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: serve() exits at once on SIGTERM and waits for no transport to stop")
+def test_serve_waits_for_the_transport_to_stop_before_it_exits(monkeypatch):
+    order = []
+
+    class Event:
+        def wait(self, timeout=None):
+            order.append(("wait", timeout))
+            installed[signal.SIGTERM](signal.SIGTERM, None)
+            return True
+
+    class Transport:
+        def add_generic_rpc_handlers(self, handlers):
+            order.append(("handlers", len(tuple(handlers))))
+
+        def start(self):
+            order.append(("start", None))
+
+        def stop(self, grace):
+            order.append(("stop", grace))
+            return Event()
+
+    transport = Transport()
+
+    class Log:
+        def info(self, *args):
+            pass
+
+        def warning(self, *args):
+            pass
+
+    class Calls:
+        in_flight = 1
+
+    class Listener:
+        address = "unix:/run/s.sock"
+
+        def add(self, server):
+            pass
+
+    class FakeHost:
+        log = Log()
+        calls = Calls()
+        plugin_id = "acme/echo"
+        listener = Listener()
+
+        def handlers(self):
+            return ()
+
+        @classmethod
+        def start(cls, calls):
+            return cls()
+
+    installed = {}
+
+    def capture(signum, handler):
+        installed[signum] = handler
+
+    class Stopped(Exception):
+        pass
+
+    class Signals:
+        SIGTERM, SIGINT = signal.SIGTERM, signal.SIGINT
+
+        @staticmethod
+        def signal(signum, handler):
+            capture(signum, handler)
+
+    class Threading:
+        @staticmethod
+        def Event():
+            return Event()
+
+    class Logging:
+        INFO = logging.INFO
+
+        @staticmethod
+        def basicConfig(**kwargs):
+            pass
+
+        @staticmethod
+        def shutdown():
+            pass
+
+    class OS:
+        @staticmethod
+        def _exit(code):
+            order.append(("exit", code))
+            raise Stopped
+
+    monkeypatch.setattr(serve, "Host", FakeHost)
+    monkeypatch.setattr(serve, "server", lambda host, calls: transport)
+    monkeypatch.setattr(serve, "signal", Signals)
+    monkeypatch.setattr(serve, "threading", Threading)
+    monkeypatch.setattr(serve, "logging", Logging)
+    monkeypatch.setattr(serve, "os", OS)
+    with pytest.raises(Stopped):
+        serve.serve()
+    assert order == [("handlers", 0), ("start", None), ("wait", None), ("stop", 5), ("wait", 5), ("exit", 0)]
 
 
 # The callbacks, which commit 7 serves.
