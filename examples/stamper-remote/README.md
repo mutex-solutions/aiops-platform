@@ -11,7 +11,7 @@ template, and its stubs are filled.
 ## Writing it
 
 1. Run `aiops-sdk manifest ./`, which writes the whole of `plugin.yaml` from `plugin.toml`
-   and the decorators of `example_stamper_remote.__main__`. Fill in the methods there: one per call
+   and the decorators of the package `example_stamper_remote`. Fill in the methods there: one per call
    of the registry, with the call's context and then one argument per request field.
 2. Fill `wheels/`: the wheels that `constraints.txt`, `requirements.txt` and
    `requirements-test.txt` install, which for this repository are the shared wheelhouse of

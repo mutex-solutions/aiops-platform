@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -252,17 +251,15 @@ func TestPythonTemplateWorkflow(t *testing.T) {
 	if strings.Contains(file, "setup-go") {
 		t.Errorf("the workflow of a Python plugin sets a Go toolchain up:\n%s", file)
 	}
-	expectfail.Run(t, "the workflow installs the testing extra with no dependencies and runs no test", func(tb testing.TB) {
-		for _, w := range []string{
-			"--require-hashes -r constraints.txt -r constraints-test.txt",
-			"pip install --no-index --find-links wheels -r requirements-test.txt",
-			"- name: tests\n        run: pytest tests\n        env:\n          AIOPSCTL: aiopsctl",
-		} {
-			if !strings.Contains(file, w) {
-				tb.Errorf("the workflow lacks %q:\n%s", w, file)
-			}
+	for _, w := range []string{
+		"--require-hashes -r constraints.txt -r constraints-test.txt",
+		"pip install --no-index --find-links wheels -r requirements-test.txt",
+		"- name: tests\n        run: pytest tests\n        env:\n          AIOPSCTL: aiopsctl",
+	} {
+		if !strings.Contains(file, w) {
+			t.Errorf("the workflow lacks %q:\n%s", w, file)
 		}
-	})
+	}
 }
 
 // bundle.yaml inserts one disabled row of the plugin, in the roles that a row of a remote

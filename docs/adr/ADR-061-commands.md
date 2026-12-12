@@ -2874,6 +2874,18 @@ such runs can be made; none was made for this text.
     1 to 3, so `make builder` keeps its PASS count of 7 and the test release is
     not built twice (G4-D37).
 
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The check workflow of the Python template installs
+    the test pins of `constraints-test.txt` under their hashes and the testing extra of
+    `aiops-sdk` with its dependencies resolved from `wheels/`, and it runs `pytest tests`
+    with `AIOPSCTL` naming the aiopsctl that the step before puts on the path. Before,
+    the dependencies step installed the testing extra with `--no-deps`, read no
+    `constraints-test.txt` and ran no test, so the template's own test never ran on the
+    workflow's runner and the test pins had no consumer. Not chosen: dropping
+    `constraints-test.txt` and the shipped test's claim that it runs on the runner; and
+    leaving the test to `plugin check`, which runs the suite through the fixture and
+    reads not the plugin's own test.
+
 #### The refusals of `plugin enable`
 
 52. **Each refusal exits 1 and leaves the home as it was** (decision 10; ADR-059

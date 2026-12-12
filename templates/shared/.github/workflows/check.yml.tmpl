@@ -25,8 +25,9 @@ jobs:
           python-version: "3.12.16"
       - name: dependencies
         run: |
-          pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt
-          pip install --no-index --find-links wheels --no-deps -r requirements.txt -r requirements-test.txt
+          pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r constraints.txt -r constraints-test.txt
+          pip install --no-index --find-links wheels --no-deps -r requirements.txt
+          pip install --no-index --find-links wheels -r requirements-test.txt
 {{- else if ne .Registry "connector"}}
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -43,3 +44,7 @@ jobs:
           }
       - name: plugin check
         run: aiopsctl plugin check ./
+      - name: tests
+        run: pytest tests
+        env:
+          AIOPSCTL: aiopsctl
