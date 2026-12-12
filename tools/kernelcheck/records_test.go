@@ -6,8 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+	"go.yaml.in/yaml/v3"
 )
 
 // The archive checkouts that run make check have no Git history. Hold the published
@@ -36,4 +40,32 @@ func TestPythonFixtureLineRecord(t *testing.T) {
 		}
 	}
 	do(t)
+}
+
+// Only jobs that prepare the pinned interpreter need the extra five minutes for it.
+func TestRuntimeJobBudgets(t *testing.T) {
+	do := func(t testing.TB) {
+		file := "../../.github/workflows/ci.yml"
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ci struct {
+			Jobs map[string]struct {
+				Timeout int `yaml:"timeout-minutes"`
+			}
+		}
+		if err := yaml.Unmarshal(b, &ci); err != nil {
+			t.Fatal(err)
+		}
+		for job, minutes := range map[string]int{"builder": 60, "remote-runtime": 120} {
+			if !slices.Contains(commandsOf(t, file, "  "+job+":"), "make "+job) {
+				t.Errorf("job %s does not run its target", job)
+			}
+			if got := ci.Jobs[job].Timeout; got != minutes {
+				t.Errorf("%s timeout = %d, want %d minutes without python-env", job, got, minutes)
+			}
+		}
+	}
+	expectfail.Run(t, "builder and remote-runtime still budget for an interpreter they do not fetch", do)
 }
