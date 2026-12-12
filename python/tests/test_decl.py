@@ -245,7 +245,6 @@ def test_listens_refuses_a_stage_that_the_hook_does_not_carry():
     assert listener.definition == probe_module.DEFINITION
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: the SDK accepts a key that names a private context attribute")
 def test_a_key_may_not_declare_a_private_context_attribute(monkeypatch):
     """The SDK refuses a key that names a private or dunder attribute of the context (G4-D12)."""
     _decl = decl()

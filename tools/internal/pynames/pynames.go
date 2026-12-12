@@ -219,6 +219,9 @@ func (m *Module) Field(kind, name string) error {
 // name, through Attribute, and returns the refusal of the rule, or nil.
 func (m *Module) Attribute(kind, key string) error {
 	name := Attribute(key)
+	if strings.HasPrefix(name, "_") {
+		return m.refuse(fmt.Errorf("%s: %s begins with an underscore, and the call context gives a callback key a public attribute (G4-D12)", kind, name))
+	}
 	if slices.Contains(attributes, name) {
 		return m.refuse(fmt.Errorf("%s: %s is an attribute of the call context (G4-D12)", kind, name))
 	}

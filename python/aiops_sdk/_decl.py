@@ -59,6 +59,10 @@ class ConfigClash(DeclarationError):
     """
 
 
+class PrivateAttribute(DeclarationError):
+    """PrivateAttribute is a key whose context attribute is not public (ADR-041 decision 32; G4-D12)."""
+
+
 class Use(typing.NamedTuple):
     """Use is one callback that a declaration calls: its key, and how it is declared."""
 
@@ -303,14 +307,24 @@ def _definition_of_base(base: type) -> Definition:
 
 
 def _keys(name: str, value: typing.Iterable[Key]) -> tuple[Key, ...]:
-    """_keys reads one list of key objects, each of a generated module."""
+    """_keys reads one list of key objects, each of a generated module, with a public attribute."""
     out = []
     for key in value:
         if not isinstance(key, Key):
             raise NotGenerated(f"{name} holds {key!r}, and a declaration names a key by the object of its module")
         definition_of(key)
+        _check_attribute(key)
         out.append(key)
     return tuple(out)
+
+
+def _check_attribute(key: Key) -> None:
+    """_check_attribute refuses a key whose context attribute is private or a dunder (G4-D12)."""
+    if not isinstance(key.attribute, str) or key.attribute.startswith("_"):
+        raise PrivateAttribute(
+            f"the key {key.name}@{key.major} names the context attribute {key.attribute!r}, "
+            "and the call context gives a callback key a public attribute (G4-D12)"
+        )
 
 
 def _check_config(config: type | None) -> None:
