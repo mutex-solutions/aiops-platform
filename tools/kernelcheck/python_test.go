@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -241,4 +243,31 @@ func TestPythonMarks(t *testing.T) {
 			t.Errorf("an xfail without strict=True: %v", err)
 		}
 	})
+}
+
+func TestPythonMarksIgnoreParenthesesInReasons(t *testing.T) {
+	do := func(t testing.TB) {
+		root := t.TempDir()
+		write(t, root, "python/tests/test_marks.py", strings.Join([]string{
+			`@pytest.mark.xfail(strict=True, reason="expectfail: missing (")`,
+			`def test_first(): assert False`,
+			`@pytest.mark.xfail(`,
+			`    reason='expectfail: unexpected )',  # )`,
+			`    strict=True,`,
+			`)`,
+			`def test_second(): assert False`,
+			`@pytest.mark.xfail(strict=True, reason="expectfail: last")`,
+			`def test_last(): assert False`,
+		}, "\n"))
+		got, err := expectFailMarks(root)
+		want := []string{
+			"python/tests/test_marks.py:1: expectfail: missing (",
+			"python/tests/test_marks.py:3: expectfail: unexpected )",
+			"python/tests/test_marks.py:8: expectfail: last",
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("marks %q, err %v; want %q", got, err, want)
+		}
+	}
+	expectfail.Run(t, "parentheses in an xfail reason consume the following mark", do)
 }
