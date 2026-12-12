@@ -215,10 +215,15 @@ def _import(plugin_dir: Path, name: str) -> object:
     (G4-D46).
     """
     sys.path.insert(0, str(plugin_dir))
+    # Both forms of manifest import the author's code. Only plugin.yaml may be written.
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     try:
         return importlib.import_module(name)
     except Exception as e:  # the module is the plugin's, and any failure is its import
         raise ManifestError(f"plugin.toml: python.module: {name} does not import: {e}") from e
+    finally:
+        sys.dont_write_bytecode = previous
 
 
 def _examples(plugin_dir: Path) -> list | None:

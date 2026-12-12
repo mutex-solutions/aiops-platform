@@ -375,6 +375,7 @@ func sdkManifest(ctx context.Context, dir string, args ...string) error {
 	prog := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
 	cmd := exec.CommandContext(ctx, prog, append([]string{"manifest"}, args...)...)
 	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "PYTHONDONTWRITEBYTECODE=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if said := bytes.TrimSpace(out); len(said) > 0 {

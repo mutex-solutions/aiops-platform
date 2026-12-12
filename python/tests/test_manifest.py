@@ -575,7 +575,6 @@ def run_check(case: Path) -> dict:
     return report
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: importing a plugin caches bytecode in the author's directory")
 @pytest.mark.parametrize("command", ["check", "manifest --out", "manifest"])
 def test_importing_a_plugin_writes_no_bytecode(command, tmp_path, monkeypatch):
     """An author need not set a bytecode policy for a read-only check (ADR-061 decision 51)."""
