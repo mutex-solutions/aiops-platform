@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -255,58 +254,12 @@ func TestTestRelease(t *testing.T) {
 		}
 	}
 
-	// The case of the Python template of the template job (ADR-061 decision 51; G4-D24 and
-	// G4-D37): on the aiopsctl of the test release, plugin new --lang python writes the
-	// plugin and aiops-sdk manifest writes its manifest; plugin check passes steps 1 to 4
-	// through the entrypoint `python -m <pkg>`, and fails step 5 with one line per
-	// obligation that the stubs fail, the lines that the remote Go form fails. The
-	// template's own test, run with pytest, fails through host() on the same stubs, since
-	// the fixture runs the check of the plugin.
-	py := cmp.Or(os.Getenv("AIOPS_PYTHON"), "python")
-	sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
-	pyenv := append(slices.Clone(env), "AIOPSCTL="+bin)
-	runWith := func(dir, name string, args ...string) (int, string) {
-		cmd := exec.Command(name, args...)
-		cmd.Dir, cmd.Env = dir, append([]string{"AIOPS_HOME=" + t.TempDir()}, pyenv...)
-		b, err := cmd.CombinedOutput()
-		if err != nil && cmd.ProcessState == nil {
-			t.Fatal(err)
-		}
-		return cmd.ProcessState.ExitCode(), string(b)
-	}
-	for reg, obligations := range map[string][]string{"echoers": echoers.Obligations, "stampers": stampers.Obligations} {
-		if code, out := run(work, bin, "plugin", "new", reg, "acme/job-"+reg+"-python", "--lang", "python"); code != 0 {
-			t.Fatalf("plugin new %s --lang python of the test release: exit %d\n%s", reg, code, out)
-		}
-		dir := filepath.Join(work, "job-"+reg+"-python")
-		if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
-			t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
-		}
-		if code, out := runWith(dir, sdk, "manifest", dir); code != 0 {
-			t.Fatalf("aiops-sdk manifest of the Python template of %s: exit %d\n%s", reg, code, out)
-		}
-		code, out := run(dir, bin, "plugin", "check")
-		var failed []string
-		for _, l := range strings.Split(out, "\n") {
-			if id, ok := strings.CutSuffix(strings.TrimSpace(l), ": the obligation failed"); ok {
-				failed = append(failed, id)
-			}
-		}
-		for _, w := range []string{"step 1 manifest: pass\n", "step 2 parity: pass\n", "step 3 static: pass\n", "step 4 alone: pass\n", "step 5 conformance: fail\n"} {
-			if !strings.Contains(out, w) {
-				t.Errorf("plugin check of the Python template of %s prints no %q\n%s", reg, w, out)
-			}
-		}
-		want := slices.DeleteFunc(slices.Clone(obligations), func(id string) bool { return id == reg+"/cancel" || id == reg+"/release" })
-		slices.Sort(want)
-		if code != 1 || !slices.Equal(slices.Sorted(slices.Values(failed)), want) {
-			t.Errorf("plugin check of the Python template of %s: exit %d, the failed obligations %v; want each of %v once\n%s", reg, code, failed, want, out)
-		}
-		pycode, pyout := runWith(dir, py, "-I", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-q", "tests")
-		if pycode == 0 || !slices.ContainsFunc(obligations, func(id string) bool { return strings.Contains(pyout, id) }) {
-			t.Errorf("the template's own test of %s with pytest: exit %d; want the failure of host() on the stubs, naming an obligation\n%s", reg, pycode, pyout)
-		}
-	}
+	// The Python template of the test release is not a case here: the release's version,
+	// testVersion, is no release of the SDK that the dependency files pin, which ADR-041
+	// decision 34 refuses (vX.Y.Z, vX.Y.Z-alpha.N, vX.Y.Z-beta.N or vX.Y.Z-rc.N), so plugin
+	// new --lang python refuses it before the template is written. The template's Python
+	// form is a case of the template job, on the aiopsctl of this repository, whose SDK
+	// version is 0.0.0 (G4-D5, G4-D24).
 }
 
 // tagged returns, by layerNames, the files of the one layer of the image that the OCI
