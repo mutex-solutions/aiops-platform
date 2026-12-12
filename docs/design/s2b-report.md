@@ -1235,6 +1235,13 @@ The third round on `cc84946c` (§4 (bl)) adds five source marks, one per pair:
 | Attribute scope | `666205a0` | 1 | `Run` | `2c18e6be` |
 | Request field options and oneofs | `d36f659c` | 1 | `Run` | `e63d3d35` |
 
+The fourth round on `43580396` (§4 (bm)) adds two source marks:
+
+| Finding | Test commit | Marks | Form | Removed by |
+|---|---|---:|---|---|
+| Expired callback | `6553b421` | 1 | Python `xfail` | `e46c99bd` |
+| Remote example embed | `aecae0eb` | 1 | `Run` | `facd3d9f` |
+
 - Two test commits carry no mark, as the plan has them, and are no row of the
   table: `b6b9d075` (M4) holds `sdk/plugin` to the cases that `testdata/derivation.json`
   shares with `python/tests`, and passes on its base; `da8dae81` (S4) holds a
@@ -2137,6 +2144,17 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
     The suggestion to accept `self` or `ctx` in callback requests was not
     adopted: ADR-048 decision 31 reserves them for request fields without
     an exception by mark.
+
+- (bm) **Fourth confirmation round of group 4**, 2026-12-13, on `43580396`.
+  All six clusters returned. One medium finding stopped the round: a callback
+  whose deadline had expired could return `CANCELLED` instead of
+  `DEADLINE_EXCEEDED` because the call context reports either cause as ended.
+  The sender now checks the deadline separately and refuses cancellation
+  while time remains, including under the send lock (ADR-041 decision 10).
+  One low finding was also repaired: `examples.Manifests` included the remote
+  Python example through a wildcard. The Go embed now lists the four in-process
+  examples and the remote Go example explicitly. The Python manifest is still
+  read from disk and checked for parity (G4-D23).
 
 ## 5. Runs
 
