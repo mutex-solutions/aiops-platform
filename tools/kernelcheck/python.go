@@ -593,24 +593,26 @@ var (
 func pythonMarks(rel string, src []byte) ([]string, []error) {
 	var marks []string
 	var errs []error
+	// Match and balance decorators in code only. Use the corresponding source lines
+	// for the reason, whose text can itself contain parentheses or strict=True.
 	lines := strings.Split(string(src), "\n")
+	code := strings.Split(pyCode(src), "\n")
 	for i := 0; i < len(lines); i++ {
-		l := strings.TrimSpace(lines[i])
+		l := strings.TrimSpace(code[i])
 		if !strings.HasPrefix(l, pyMark) {
 			continue
 		}
-		at, text := i+1, l
+		start := i
 		for depth := strings.Count(l, "(") - strings.Count(l, ")"); depth > 0 && i+1 < len(lines); {
 			i++
-			text += " " + strings.TrimSpace(lines[i])
-			depth += strings.Count(lines[i], "(") - strings.Count(lines[i], ")")
+			depth += strings.Count(code[i], "(") - strings.Count(code[i], ")")
 		}
-		pos := fmt.Sprintf("%s:%d", rel, at)
-		if !pyStrict.MatchString(text) {
+		pos := fmt.Sprintf("%s:%d", rel, start+1)
+		if !pyStrict.MatchString(strings.Join(code[start:i+1], " ")) {
 			errs = append(errs, fmt.Errorf("%s: a Python mark without strict=True, which the report reads", pos))
 			continue
 		}
-		why, ok := pyMarkReason(text)
+		why, ok := pyMarkReason(strings.Join(lines[start:i+1], " "))
 		if !ok {
 			errs = append(errs, fmt.Errorf("%s: a Python mark with no reason string literal, which the report reads", pos))
 			continue
