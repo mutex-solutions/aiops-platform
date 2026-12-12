@@ -1516,6 +1516,19 @@ compiler release, Compose and the container runtime, each read before its entry 
     12.3), since a reading runs no downloaded program, and the Python job fails
     when the file differs from what the pinned interpreter reports.
 
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. A logical statement is cut at each colon that
+    stands outside brackets, after its comments and strings are blanked, and the suite
+    after a colon is read as the statements it holds, so an import of `try:`, `if`,
+    `class`, `with` or another compound one-liner, and of one nested in another, is read
+    as a statement of its own; a leading byte order mark is dropped before the first
+    line is read. Before, the clause read only a logical statement that began with
+    `import ` or `from `, so each of those forms passed and a BOM-prefixed import hid
+    the first line. Not chosen: a reader of the Python grammar, which adds an
+    interpreter or a parser of the language to a check of `tools/`; and one regular
+    expression per form, which reads a `:` inside a bracket, a dictionary or a slice as
+    the start of a suite.
+
 39. **U2 over the imports of `.proto` files.** U2 reads the `import` statements of every
     `.proto` file of the repository outside a `testdata` directory.
     - A `.proto` file under `sdk/def/` imports nothing (ADR-063 decision 44; `08:1256`).

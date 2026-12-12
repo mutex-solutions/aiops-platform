@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	expectfail "github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -116,20 +114,18 @@ func TestPythonImports(t *testing.T) {
 		}
 	})
 	t.Run("an import in the suite of a compound statement is read", func(t *testing.T) {
-		expectfail.Run(t, "a suite's import is not read, and a BOM before the first line hides it", func(tb testing.TB) {
-			root := pyRoot(tb, "python/x.py", strings.Join([]string{
-				"\ufeffimport yaml",
-				"try: import yaml",
-				"except ImportError: pass",
-				"if x: import yaml",
-				"class A: import yaml",
-				`with open("f") as f: import yaml`,
-			}, "\n"), "os")
-			_, err := pyImports(tb, root)
-			if err == nil || strings.Count(err.Error(), "python/x.py:") != 5 || strings.Contains(err.Error(), "python/x.py:3:") {
-				tb.Errorf("an import in a suite, and one behind a BOM, under python/: %v", err)
-			}
-		})
+		root := pyRoot(t, "python/x.py", strings.Join([]string{
+			"\ufeffimport yaml",
+			"try: import yaml",
+			"except ImportError: pass",
+			"if x: import yaml",
+			"class A: import yaml",
+			`with open("f") as f: import yaml`,
+		}, "\n"), "os")
+		_, err := pyImports(t, root)
+		if err == nil || strings.Count(err.Error(), "python/x.py:") != 5 || strings.Contains(err.Error(), "python/x.py:3:") {
+			t.Errorf("an import in a suite, and one behind a BOM, under python/: %v", err)
+		}
 	})
 	t.Run("a standard library name passes only from the list file", func(t *testing.T) {
 		root := pyRoot(t, "python/x.py", "import os\nimport json\n", "os")

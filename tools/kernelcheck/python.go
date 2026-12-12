@@ -465,8 +465,10 @@ func pyStringEnd(b []byte, q int, f bool) int {
 
 // pyStatements returns the import and from statements of the cleaned source of a Python
 // file, with the line each begins on. A statement continued by a backslash or by an open
-// parenthesis, bracket or brace is read whole.
+// parenthesis, bracket or brace is read whole, and a leading byte order mark is dropped
+// so that it hides no statement of the first line.
 func pyStatements(code string) []pyStmt {
+	code = strings.TrimPrefix(code, "\ufeff")
 	var out []pyStmt
 	lines := strings.Split(code, "\n")
 	start, depth := 0, 0
@@ -504,9 +506,13 @@ func pyStatements(code string) []pyStmt {
 }
 
 // pyParse reads one statement of a Python file, with no continuation, as the imports it
-// names.
+// names. A compound statement is cut at each colon that stands outside brackets, so the
+// suite of a one-liner, or of one nested in another, is read as the statements it holds.
 func pyParse(line int, text string) []pyStmt {
 	text = strings.Join(strings.Fields(text), " ")
+	if i := pyColon(text); i >= 0 {
+		return append(pyParse(line, text[:i]), pyParse(line, text[i+1:])...)
+	}
 	var out []pyStmt
 	switch {
 	case strings.HasPrefix(text, "import "):
@@ -524,6 +530,30 @@ func pyParse(line int, text string) []pyStmt {
 		out = append(out, pyStmt{line: line, mod: strings.ReplaceAll(rest[:i], " ", ""), names: pyNames(rest[i+len(" import "):])})
 	}
 	return out
+}
+
+// pyColon returns the index of the first colon of a statement that stands outside
+// parentheses, brackets and braces, or -1. The comments and the strings are blanked before
+// the rule reads the statement, so only the colon of a compound statement is met at the top
+// level; a dictionary, a slice and an annotation keep theirs inside brackets or after a
+// name that no suite follows.
+func pyColon(text string) int {
+	depth := 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // pyModuleOf returns the module of one part of an import statement, without its alias.
