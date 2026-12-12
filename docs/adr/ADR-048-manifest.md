@@ -1325,6 +1325,14 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     Python, which agrees by hand only; and a `Key` without the attribute, which leaves
     the name to the call site.
 
+    Note of 2026-12-13, group 4, decided under the owner's delegation of 2026-12-05.
+    A request field is a method parameter, not a module declaration. The keyword,
+    `self` and `ctx` checks still apply, but separate methods may reuse a parameter
+    name. A key's context attribute must be public (no leading underscore). Once
+    the plugin's needs and wants are combined, two distinct keys may not map to
+    the same attribute. Checking only within one generated module would miss keys
+    from different modules; keeping the last callback would silently lose the first.
+
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the
     definition declares (decision 8). How the decorator names that key where a definition

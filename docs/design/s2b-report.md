@@ -1200,6 +1200,31 @@ S2b of the failure matrix. The record's correction of finding 7 adds no case:
 | rep1 | `897da683` | 2 | 2 Python `xfail` | `91e34274` |
 | rep1 | `186c8fa3` | 1 | `Run` | `c25a663e` |
 
+The second confirmation round on `5420f402` and one startup race reproduced
+while checking the repairs (§4 (bk)) add 17 test commits and 22 marks. Counts
+are source marks, not parameter expansions. Each following fix removes its
+test commit's marks. The five pending matrix cells are not in this table.
+
+| Finding | Test commit | Marks | Form | Removed by |
+|---|---|---:|---|---|
+| 7, 8 | `53425b01` | 2 | `Run` | `9b1cd9e9` |
+| 1, entrypoint of 2 | `537153c0` | 3 | `Run` | `d6fbc5b5` |
+| 2, manifest import | `d4b91259` | 1 | Python `xfail` | `51e9dece` |
+| 3 | `01a0445e` | 1 | Python `xfail` | `dfe6e13b` |
+| Low: compact imports | `b90e7281` | 1 | `Run` | `19a8f40b` |
+| Low: decorator boundaries | `d703d966` | 1 | `Run` | `7ddd70f1` |
+| Low: fixture measurement | `d46ef564` | 1 | `Run` | `7673f745` |
+| Low: job budgets | `0e5a7dcf` | 1 | `Run` | `0ce06b53` |
+| Low: interpreter licence | `1c7043aa` | 1 | `Run` | `4a053a9f` |
+| Low: static libraries | `13e638a0` | 1 | `Run` | `c9abee27` |
+| 4 | `ca73d5d2` | 1 | `Run` | `18d57455` |
+| 5 | `d1e5a9c3` | 2 | `Run`, Python `xfail` | `089bde9f` |
+| 6 | `ec309ceb` | 1 | Python `xfail` | `7fc62934` |
+| 9 | `51c932ef` | 1 | Python `xfail` | `7d1728fa` |
+| 10 | `bf10d3a3` | 1 | Python `xfail` | `b4dac926` |
+| 11 | `d874da6c` | 2 | Python `xfail` | `3bc4b1aa` |
+| Startup signal | `4fd03732` | 1 | Python `xfail` | `bed65be6` |
+
 - Two test commits carry no mark, as the plan has them, and are no row of the
   table: `b6b9d075` (M4) holds `sdk/plugin` to the cases that `testdata/derivation.json`
   shares with `python/tests`, and passes on its base; `da8dae81` (S4) holds a
@@ -2050,6 +2075,36 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   - **finding 7, the case of the template's steps 4 and 5 on a release binary**, a record's correction with no case: the dated note at ADR-061 decision 51, the note under §4 (bc) 37, the corrected §4 (bg) 2 and the limit in §3 say that `56cad7af` removed the case and that no other case carries those steps on a release binary. The correction adds no guard, since the claim is text and a case over the record would read its prose; the ADR note names the options not taken.
   - **The plain lows**, closed in the same batch: the figures of §4 (bg) 4 and of the note at ADR-063 decision 36 name lane F4 and the commits `a13423dc` and `391fdb71`; the READMEs of the Python template and of `examples/stamper-remote` name the package of the decorators, not its `__main__`; `make remote-runtime` no longer claims verify and smoke of the Python example, and no case of that target names it; and `make builder` names no Python case and needs no `python-env`, both in the commit of the fix that touches the Makefile.
   - Every failing case is marked before its fix, with a literal reason, and each mark is removed by the commit that makes it pass; the Go marks are `Run` or a case of a `Set`, and the Python marks are `@pytest.mark.xfail(strict=True, reason="expectfail: …")`, run strictly. No case of the round passes on its base, so the round adds no unmarked guard and needs no mutant; the record's correction of finding 7 is text, and its claim is read at ADR-061 decision 51.
+
+- (bk) **Second confirmation round of group 4**, 2026-12-13, on `5420f402`.
+  The six clusters returned eleven medium and six low findings. The pairs in §1
+  cover the following repairs. These are not the results of the next round.
+  - **1 and 2.** A successful process exit cannot substitute for a new, readable
+    manifest. Step 2 also imports the author's module. Both the manifest process
+    and the entrypoint now disable bytecode writes. For the owner at the release:
+    this narrows the inherited environment (ADR-061 decision 51). The standalone
+    writer restores the calling interpreter's bytecode policy after the import.
+  - **3.** Even on a stamp hit the offline check resolves all pinned wheels with
+    their hashes, ignoring the installed set. The cases remove one wheel or
+    damage it in a private copy; a local source supplies the replacement.
+  - **4 to 6.** Two methods can take a field of the same name. A callback key
+    cannot claim a private attribute, and two different keys cannot claim the
+    same attribute across a plugin's declarations. One repeated key still has
+    one use and a need still wins over a want.
+  - **7 and 8.** Only the Python form of the shared workflow runs pytest. The
+    remote stamper example carries that workflow and is compared with it.
+  - **9 to 11.** An oversized local `Register` is refused with `bound` before any
+    frame is queued. A non-string registration name gives `INTERNAL` and does
+    not end the session thread. An exception escaping plugin code cannot select
+    a refusal's wire status by setting `sdk=True` or raising a helper's result.
+  - **Six lows.** U2 reads imports next to punctuation. Parentheses in reason
+    strings and comments do not join two decorators. The line-count record,
+    CI budgets, interpreter licence and count of static libraries now agree
+    with the archived trees, Makefile and register.
+  - **Startup signal.** A signal just after bind used to terminate the process
+    before the handler was installed. Two of ten subprocess runs exited on
+    SIGTERM. A case that signals at bind reproduced it deterministically. After
+    the fix, fifteen repetitions of both exit cases passed.
 
 ## 5. Runs
 

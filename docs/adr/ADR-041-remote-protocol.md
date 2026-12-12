@@ -3151,6 +3151,17 @@ list against the code and the texts at `bbfd839` shows these facts:
     decision, no pin and no other line moves, and the code at the head of group 4 names
     both.
 
+    Note of 2026-12-13, group 4, decided under the owner's delegation of 2026-12-05.
+    The sender measures the entire encoded `Register` with its prospective frame id.
+    A local refusal consumes no frame id and gives `Activated` `RESOURCE_EXHAUSTED`
+    with `bound` (decision 19). Only a refusal in the peer's `Result` follows G4-D47.
+    A non-string `registration_name` is a result outside the contract (G4-D17),
+    not a value to coerce to text. Plugin exceptions are classified where the SDK
+    catches them, not by a flag supplied to `RemoteError`. The first termination
+    signal is handled from bind onward, deferring transport shutdown until start
+    completes. Waiting to install handlers until after start would expose a live
+    socket before the process can honor G4-D35.
+
     Made with this addition: the status of this ADR, and notes of this date at ADR-034's
     S2b point 17 and at its "How the work is run", at ADR-044 decision 37, at ADR-048
     decisions 31 and 37, at ADR-054 decisions 9, 31, 38, 41, 42, 50 and 54, at ADR-061
