@@ -63,6 +63,10 @@ class PrivateAttribute(DeclarationError):
     """PrivateAttribute is a key whose context attribute is not public (ADR-041 decision 32; G4-D12)."""
 
 
+class AttributeClash(DeclarationError):
+    """AttributeClash is two keys that name one attribute of the call context (G4-D12)."""
+
+
 class Use(typing.NamedTuple):
     """Use is one callback that a declaration calls: its key, and how it is declared."""
 
@@ -354,7 +358,21 @@ def _uses(pending: list[tuple[object, _Pending]]) -> tuple[Use, ...]:
     for _, found in pending:
         for key in found.needs:
             kinds[key] = "need"
-    return tuple(Use(key, kind, definition_of(key)) for key, kind in sorted(kinds.items(), key=lambda kv: (kv[0].name, kv[0].major)))
+    uses = tuple(Use(key, kind, definition_of(key)) for key, kind in sorted(kinds.items(), key=lambda kv: (kv[0].name, kv[0].major)))
+    _one_attribute(uses)
+    return uses
+
+
+def _one_attribute(uses: tuple[Use, ...]) -> None:
+    """_one_attribute refuses two keys that name one attribute of the call context (G4-D12)."""
+    named: dict[str, Key] = {}
+    for use in uses:
+        other = named.setdefault(use.key.attribute, use.key)
+        if other != use.key:
+            raise AttributeClash(
+                f"the keys {other.name} and {use.key.name} both name the call-context attribute "
+                f"{use.key.attribute}, and a call carries one callback of an attribute (G4-D12)"
+            )
 
 
 def _definitions(pending: list[tuple[object, _Pending]]) -> tuple[Definition, ...]:

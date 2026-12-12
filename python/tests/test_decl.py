@@ -309,7 +309,6 @@ def test_the_markers_are_exported_and_stand_in_a_config_class():
     assert package.Tenant[str] is not None
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: two keys that name one context attribute are merged into one callback slot")
 def test_two_keys_that_name_one_context_attribute_are_refused(monkeypatch):
     """Two keys that one attribute names are refused, and one key named twice is one use."""
     _decl = decl()
