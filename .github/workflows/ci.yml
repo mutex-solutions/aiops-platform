@@ -45,7 +45,7 @@ jobs:
   test:
     name: Build, vet, race tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -367,7 +367,11 @@ jobs:
         # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
         # skip, when they do not run (see the plugin-check target of the Makefile). The
         # switch of ADR-061 decision 62 makes a step that plugin check reports not run
-        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime.
+        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime. From
+        # T4 the plugins include the remote Python stamper, examples/stamper-remote, which
+        # the pinned interpreter of CPython 3.12.16 runs and whose image is built from the
+        # base image by digest, so the step needs python-env, and the timeout rises by five
+        # minutes (G4-D3, G4-D23 to G4-D25).
         env:
           AIOPS_PLUGIN_CHECK_RUNTIME: required
         run: make plugin-check
@@ -547,9 +551,13 @@ jobs:
     # runs the cases TestRemote* on it, race-built, and fails on a skip, a race report or
     # a count of passes other than go test -list gives (see both targets of the
     # Makefile). The registry is the cases' own, on the loopback interface; nothing is
-    # pushed or published outside the job.
+    # pushed or published outside the job. From T4 the cases verify and smoke the artifact
+    # of the remote Python example, whose image the pinned container runtime builds from
+    # the base image by digest and from the wheels that the target fills, on the pinned
+    # interpreter of CPython 3.12.16 (G4-D23 to G4-D25), so the timeout rises by five
+    # minutes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

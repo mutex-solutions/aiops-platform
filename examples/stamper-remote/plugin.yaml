@@ -1,0 +1,41 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "example/stamper-remote"
+version: "0.1.0"
+title: "Remote example stamper"
+description: "A toy stamper that stamps over the remote protocol, in a process of its own."
+license: "Apache-2.0"
+publisher:
+  id: "example"
+source: "https://example.com/example/stamper-remote"
+support:
+  url: "https://example.com/example/stamper-remote/issues"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m example_stamper_remote"
+uses: []
+provides: []
+registers:
+  - key: "stampers"
+    major: 0
+hooks: []
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "examples":
+    - "name": "example"
+  "properties":
+    "name":
+      "default": "stamper-remote"
+      "type": "string"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "stampers":
+      - "0.2"

@@ -16,7 +16,7 @@ scope = ["process"]
 runtimes = ["remote"]
 entrypoint = "python -m {{.PyPackage}}"
 
-# The module whose declarations aiops-sdk reads: the package's __main__, which the
-# entrypoint runs (ADR-048 decision 26).
+# The module whose declarations aiops-sdk reads: the package, whose __main__ the
+# entrypoint runs (ADR-048 decision 26; G4-D19).
 [python]
-module = "{{.PyPackage}}.__main__"
+module = "{{.PyPackage}}"

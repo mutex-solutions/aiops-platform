@@ -325,7 +325,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
-		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote"}
+		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote",
+		"examples/stamper-remote": "stamper-remote:stamper-remote"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
@@ -334,7 +335,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		}
 	}
 	enable := filepath.Join(t.TempDir(), "enable.yml")
-	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"), 0o644); err != nil {
+	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"+
+		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
@@ -346,8 +348,18 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "echoer-remote"), defs); err != nil {
 			return err
 		}
+		// The remote Python example's row is its own, started as the pinned interpreter
+		// runs the module of its entrypoint (G4-D23).
+		pybundle, err := os.ReadFile(filepath.Join(repo, "examples", "stamper-remote", "bundle.yaml"))
+		if err != nil {
+			return err
+		}
+		pydirs := `{"stampers": {"version": "0.2", "suite": 5}}`
+		if err := harness.PythonRemote(t, home, "t3", filepath.Join(repo, "examples", "stamper-remote"), pydirs, pybundle); err != nil {
+			return err
+		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote]\n",
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote, example/stamper-remote]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +

@@ -16,7 +16,6 @@ import (
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -57,24 +56,22 @@ func TestTheRemoteExampleIsInNoTable(t *testing.T) {
 // (G4-D23; ADR-061 decision 51). The embed of the manifests holds its plugin.yaml beside
 // the others, since the pattern reads every directory of examples/.
 func TestTheRemotePythonExampleIsInNoTable(t *testing.T) {
-	expectfail.Run(t, "examples/stamper-remote is not written yet", func(t testing.TB) {
-		const id = "example/stamper-remote"
-		if slices.ContainsFunc(examples.Plugins(), func(p kernel.Plugin) bool { return p.ID == id }) {
-			t.Errorf("Plugins holds %s, which no Go package of the repository joins", id)
-		}
-		dir := filepath.Join("stamper-remote")
-		if _, err := os.Stat(filepath.Join(dir, "plugin.toml")); err != nil {
-			t.Errorf("%s is not a Python plugin directory: %v", dir, err)
-		}
-		m, err := fs.ReadFile(examples.Manifests, "stamper-remote/plugin.yaml")
-		if err != nil || !bytes.Contains(m, []byte("\nid: \"example/stamper-remote\"\n")) ||
-			!bytes.Contains(m, []byte("\nentrypoint: \"python -m example_stamper_remote\"\n")) ||
-			!bytes.Contains(m, []byte("\nruntimes:\n  - \"remote\"\n")) {
-			t.Errorf("the embedded manifest of the remote Python example: %v\n%s", err, m)
-		}
-		onDisk, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
-		if err != nil || !bytes.Equal(onDisk, m) {
-			t.Errorf("the plugin.yaml of the example is not the embedded one: %v", err)
-		}
-	})
+	const id = "example/stamper-remote"
+	if slices.ContainsFunc(examples.Plugins(), func(p kernel.Plugin) bool { return p.ID == id }) {
+		t.Errorf("Plugins holds %s, which no Go package of the repository joins", id)
+	}
+	dir := filepath.Join("stamper-remote")
+	if _, err := os.Stat(filepath.Join(dir, "plugin.toml")); err != nil {
+		t.Errorf("%s is not a Python plugin directory: %v", dir, err)
+	}
+	m, err := fs.ReadFile(examples.Manifests, "stamper-remote/plugin.yaml")
+	if err != nil || !bytes.Contains(m, []byte("\nid: \"example/stamper-remote\"\n")) ||
+		!bytes.Contains(m, []byte("\nentrypoint: \"python -m example_stamper_remote\"\n")) ||
+		!bytes.Contains(m, []byte("\nruntimes:\n  - \"remote\"\n")) {
+		t.Errorf("the embedded manifest of the remote Python example: %v\n%s", err, m)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	if err != nil || !bytes.Equal(onDisk, m) {
+		t.Errorf("the plugin.yaml of the example is not the embedded one: %v", err)
+	}
 }

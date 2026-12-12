@@ -151,15 +151,20 @@ func PythonRemote(tb testing.TB, home, profile, dir, definitions string, bundle 
 	if err != nil {
 		return err
 	}
-	m := struct{ ID, Entrypoint string }{}
+	m := struct{ ID string }{}
 	if err := yamlID(manifest, &m.ID); err != nil {
 		return err
 	}
 	// The entrypoint is `python -m <package>`, whose module the instance runs in the
-	// plugin's directory, whatever the directory is called (ADR-061 decision 51).
-	words := strings.Fields(m.Entrypoint)
+	// plugin's directory, whatever the directory is called (ADR-061 decision 51). A Python
+	// plugin.yaml quotes each string value (ADR-048 decision 27), so its line is trimmed.
+	entry, err := yamlField(manifest, "entrypoint")
+	if err != nil {
+		return err
+	}
+	words := strings.Fields(strings.Trim(entry, `"`))
 	if len(words) != 3 || words[1] != "-m" {
-		return fmt.Errorf("the entrypoint %q of %s is not `python -m <package>`", m.Entrypoint, dir)
+		return fmt.Errorf("the entrypoint %q of %s is not `python -m <package>`", entry, dir)
 	}
 	module := words[2]
 	// A Python plugin.yaml quotes each string value (ADR-048 decision 27), so the id of
@@ -304,13 +309,20 @@ func withLine(p, id, addr string) error {
 
 // yamlID reads the top-level line id of a plugin.yaml.
 func yamlID(manifest []byte, id *string) error {
+	v, err := yamlField(manifest, "id")
+	*id = v
+	return err
+}
+
+// yamlField returns the value of the top-level key key of the manifest, as its line holds
+// it.
+func yamlField(manifest []byte, key string) (string, error) {
 	for _, line := range bytes.Split(manifest, []byte("\n")) {
-		if v, ok := bytes.CutPrefix(line, []byte("id: ")); ok {
-			*id = string(bytes.TrimSpace(v))
-			return nil
+		if v, ok := bytes.CutPrefix(line, []byte(key+": ")); ok {
+			return string(bytes.TrimSpace(v)), nil
 		}
 	}
-	return fmt.Errorf("the plugin.yaml has no id:\n%s", manifest)
+	return "", fmt.Errorf("the plugin.yaml has no %s:\n%s", key, manifest)
 }
 
 // startRemote starts the main bin with the instance's directory creds on addr, and

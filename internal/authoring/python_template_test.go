@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -97,7 +96,7 @@ func TestPythonTemplateManifest(t *testing.T) {
 			`manifestVersion = "1.0"`, `id = "acme/stamper-utc"`, `version = "0.1.0"`, `title = "Stamper Utc"`,
 			`license = "Apache-2.0"`, `publisher = {id = "acme"}`, `stability = "experimental"`,
 			`scope = ["process"]`, `runtimes = ["remote"]`, `entrypoint = "python -m acme_stamper_utc"`,
-			"[python]\nmodule = \"acme_stamper_utc.__main__\"\n",
+			"[python]\nmodule = \"acme_stamper_utc\"\n",
 		} {
 			if !strings.Contains(manifest, w) {
 				t.Errorf("%s: plugin.toml lacks %q:\n%s", reg, w, manifest)
@@ -113,13 +112,13 @@ func TestPythonTemplateManifest(t *testing.T) {
 func TestPythonTemplatePackage(t *testing.T) {
 	for _, reg := range pyRegistries(t) {
 		files := pythonTemplate(t, reg)
-		module := string(files["acme_stamper_utc/__main__.py"])
+		module := string(files["acme_stamper_utc/__init__.py"])
 		for _, w := range []string{
 			"from dataclasses import dataclass", "from aiops_sdk import contributes",
 			"from aiops_sdk.defs import " + reg + "_v0", "@dataclass", "class Config:",
 			`name: str = "stamper-utc"`, "@contributes(" + reg + "_v0.DEFINITION, config=Config)",
 			"def registration_name(self, config):", "return config.name",
-			`raise NotImplementedError("not implemented")`, `if __name__ == "__main__":`, "serve()",
+			`raise NotImplementedError("not implemented")`,
 		} {
 			if !strings.Contains(module, w) {
 				t.Errorf("%s: the package lacks %q:\n%s", reg, w, module)
@@ -136,6 +135,10 @@ func TestPythonTemplatePackage(t *testing.T) {
 					t.Errorf("%s: the package has no stub for the call %s:\n%s", reg, method, module)
 				}
 			}
+		}
+		if main := string(files["acme_stamper_utc/__main__.py"]); !strings.Contains(main, `if __name__ == "__main__":`) || !strings.Contains(main, "serve()") ||
+			strings.Contains(main, "@contributes(") {
+			t.Errorf("%s: __main__ does not run serve() alone:\n%s", reg, main)
 		}
 		test := string(files["tests/test_acme_stamper_utc.py"])
 		if !strings.Contains(test, "from aiops_sdk.testing import host") || !strings.Contains(test, `with host(plugin=".") as h:`) ||
@@ -304,33 +307,31 @@ func TestPyVersion(t *testing.T) {
 // pin moves only with the reading of its register entry, so the image and the notices of
 // the example move with the template's, and a bump that misses one fails this case.
 func TestPythonExampleMatchesTheTemplate(t *testing.T) {
-	expectfail.Run(t, "examples/stamper-remote is not written yet", func(t testing.TB) {
-		files, err := Tools{SDK: "v0.0.0"}.Template(context.Background(), launch.TemplateRequest{
-			Registry: "stampers", ID: "example/stamper-remote", Lang: "python", Runtime: "remote"})
+	files, err := Tools{SDK: "v0.0.0"}.Template(context.Background(), launch.TemplateRequest{
+		Registry: "stampers", ID: "example/stamper-remote", Lang: "python", Runtime: "remote"})
+	if err != nil {
+		t.Fatalf("the template of the example: %v", err)
+	}
+	dir := filepath.Join("..", "..", "examples", "stamper-remote")
+	for _, name := range []string{"constraints.txt", "constraints-test.txt", "requirements.txt", "requirements-test.txt",
+		"NOTICE", "Containerfile", "THIRD_PARTY_LICENSES/cpython-LICENSE.txt", "THIRD_PARTY_LICENSES/debian-13-packages.txt",
+		"THIRD_PARTY_LICENSES/expat-COPYING", "THIRD_PARTY_LICENSES/mpdecimal-COPYRIGHT.txt", "THIRD_PARTY_LICENSES/pip-LICENSE.txt"} {
+		onDisk, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
-			t.Fatalf("the template of the example: %v", err)
+			t.Errorf("the example holds no %s: %v", name, err)
+			continue
 		}
-		dir := filepath.Join("..", "..", "examples", "stamper-remote")
-		for _, name := range []string{"constraints.txt", "constraints-test.txt", "requirements.txt", "requirements-test.txt",
-			"NOTICE", "Containerfile", "THIRD_PARTY_LICENSES/cpython-LICENSE.txt", "THIRD_PARTY_LICENSES/debian-13-packages.txt",
-			"THIRD_PARTY_LICENSES/expat-COPYING", "THIRD_PARTY_LICENSES/mpdecimal-COPYRIGHT.txt", "THIRD_PARTY_LICENSES/pip-LICENSE.txt"} {
-			onDisk, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
-			if err != nil {
-				t.Errorf("the example holds no %s: %v", name, err)
-				continue
-			}
-			if !bytes.Equal(onDisk, files[name]) {
-				t.Errorf("the example's %s differs from the template's:\n%s\n--- the template:\n%s", name, onDisk, files[name])
-			}
+		if !bytes.Equal(onDisk, files[name]) {
+			t.Errorf("the example's %s differs from the template's:\n%s\n--- the template:\n%s", name, onDisk, files[name])
 		}
-		notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if onDisk, err := os.ReadFile(filepath.Join(dir, "NOTICE")); err != nil || !bytes.Equal(onDisk, notice) {
-			t.Errorf("the example's NOTICE is not python/'s: %v", err)
-		}
-	})
+	}
+	notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onDisk, err := os.ReadFile(filepath.Join(dir, "NOTICE")); err != nil || !bytes.Equal(onDisk, notice) {
+		t.Errorf("the example's NOTICE is not python/'s: %v", err)
+	}
 }
 
 // splitPins splits the package lines of a pin file into the run-time ones and the test

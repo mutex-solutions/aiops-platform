@@ -212,10 +212,17 @@ container-runtime:
 # of top-level passes other than the number of cases that go test -list lists over the
 # same packages, so no count is written by hand. The toolchain module that
 # TestRemoteVerifyAndSmoke builds the test release with is downloaded first, as the
-# builder target does.
+# builder target does. From T4 the cases include verify and smoke of the remote Python
+# example's artifact, whose image is built from the base image by digest and from the
+# wheels that this target fills, so it needs python-env and runs under its environment
+# (ADR-063 decision 31; G4-D23 to G4-D25).
 .PHONY: remote-runtime
-remote-runtime:
-	go mod download $(TOOLCHAIN)
+remote-runtime: python-env
+	set -a; . $(PYENV); set +a; \
+	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
+	cp $(PYDIR)/wheelhouse/grpcio-*.whl $(PYDIR)/wheelhouse/protobuf-*.whl $(PYDIR)/wheelhouse/typing_extensions-*.whl \
+		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
+	go mod download $(TOOLCHAIN); \
 	r=$$(mktemp -d); s=0; \
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	docker version --format 'docker: client {{.Client.Version}}, engine {{.Server.Version}}' && docker buildx version && \
@@ -401,9 +408,18 @@ peer-check:
 # none, step 7 of plugin check of remote code is not run, which the case prints and
 # passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
 # decision 62 that the test job of CI sets, with the pinned runtime, so that a step
-# that did not run fails it.
+# that did not run fails it. From T4 the plugins it checks include the remote Python
+# stamper, examples/stamper-remote, which step 4 starts on the pinned interpreter and
+# whose step 7 packs its image from the base image by digest and the wheels that this
+# target fills before the case runs (ADR-063 decisions 19 and 31; ADR-044 decision 37,
+# Q18: the Python examples need the interpreter on the machine that runs the target). The
+# target therefore needs python-env and runs under its environment (G4-D3, G4-D24, G4-D25).
 .PHONY: plugin-check
-plugin-check:
+plugin-check: python-env
+	set -a; . $(PYENV); set +a; \
+	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
+	cp $(PYDIR)/wheelhouse/grpcio-*.whl $(PYDIR)/wheelhouse/protobuf-*.whl $(PYDIR)/wheelhouse/typing_extensions-*.whl \
+		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 2 ]
