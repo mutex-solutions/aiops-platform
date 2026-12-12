@@ -20,7 +20,6 @@ import (
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/conformance"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -146,7 +145,7 @@ func TestTemplateJob(t *testing.T) {
 		es, err := fs.ReadDir(templates.FS, ".")
 		var all []string
 		for _, e := range es {
-			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" && e.Name() != "remote" {
+			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" && e.Name() != "remote" && e.Name() != "python" {
 				all = append(all, e.Name())
 			}
 		}
@@ -256,7 +255,7 @@ func TestTemplateJob(t *testing.T) {
 			remoteJob(j, repo, sum, reg)
 		})
 		t.Run(reg+"-python", func(t *testing.T) {
-			j.t = t
+			ran["python-"+reg], j.t = true, t
 			pythonJob(j, reg)
 		})
 	}
@@ -269,37 +268,27 @@ func TestTemplateJob(t *testing.T) {
 // which this aiopsctl does not carry. The step of the entrypoint is never reached, so no
 // interpreter runs here.
 func pythonJob(j templateJob, reg string) {
-	expectfail.Run(j.t, "the Python template of the registries is not written yet", func(t testing.TB) {
-		j.t = t
-		work := t.TempDir()
-		id := "acme/job-" + reg + "-python"
-		if r := j.run(work, j.bin, "plugin", "new", reg, id, "--lang", "python"); r.code != 0 {
-			t.Fatalf("plugin new %s --lang python: exit %d\n%s", reg, r.code, r.errOut)
-		}
-		dir := filepath.Join(work, "job-"+reg+"-python")
-		if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
-			t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
-		}
-		sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
-		if r := j.run(dir, sdk, "manifest", dir); r.code != 0 {
-			t.Fatalf("aiops-sdk manifest: exit %d\n%s%s", r.code, r.out, r.errOut)
-		}
-		r, rep, texts := j.check(dir)
-		var outcomes []string
-		for _, s := range rep.Steps {
-			outcomes = append(outcomes, s.Outcome)
-		}
-		if want := []string{"pass", "pass", "pass", "fail", "fail", "skipped", "skipped", "skipped"}; r.code != 1 || !slices.Equal(outcomes, want) {
-			t.Errorf("plugin check: exit %d, steps %v; want %v\n%s\n%s", r.code, outcomes, want, r.out, r.errOut)
-		}
-		for _, n := range []int{4, 5} {
-			if !slices.ContainsFunc(texts[n], func(s string) bool {
-				return strings.Contains(s, "embeds no binary") && strings.Contains(s, builder.RemoteBinary)
-			}) {
-				t.Errorf("step %d: %q; want the binary that this aiopsctl lacks, %s\n%s", n, texts[n], builder.RemoteBinary, r.errOut)
-			}
-		}
-	})
+	t := j.t
+	work := t.TempDir()
+	id := "acme/job-" + reg + "-python"
+	if r := j.run(work, j.bin, "plugin", "new", reg, id, "--lang", "python"); r.code != 0 {
+		t.Fatalf("plugin new %s --lang python: exit %d\n%s", reg, r.code, r.errOut)
+	}
+	dir := filepath.Join(work, "job-"+reg+"-python")
+	if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
+		t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
+	}
+	sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
+	if r := j.run(dir, sdk, "manifest", dir); r.code != 0 {
+		t.Fatalf("aiops-sdk manifest: exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	// The check stops at step 4, which names the binary that this aiopsctl lacks: a step
+	// before it that failed, step 2's parity or step 3's static rules among them, would
+	// end the check with that step instead, so steps 1 to 3 passed.
+	r := j.run(dir, j.bin, "plugin", "check", "--against", j.against)
+	if want := "this aiopsctl embeds no binary suites/" + builder.RemoteBinary + ".test"; r.code != 1 || !strings.Contains(r.errOut, want) {
+		t.Errorf("plugin check of the Python template of %s: exit %d; want step 4 naming the binary that this aiopsctl lacks, %q\n%s", reg, r.code, want, r.errOut)
+	}
 }
 
 // remoteJob is the case of the remote Go form of reg in the template job: plugin new

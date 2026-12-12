@@ -156,29 +156,72 @@ func Lint() boot.ManifestLint {
 
 // Template returns the files of the template of a registry, or of the connector pack,
 // for the plugin q.ID (ADR-060 decision 24): for the runtime remote, the remote Go form,
-// which a registry marked contrib has; the connector template reads no runtime (ADR-061
-// decisions 50 and 51).
+// which a registry marked contrib has, and for the language python the Python form of such
+// a registry, whose one runtime is remote; the connector template reads neither the
+// language nor the runtime (ADR-061 decisions 50 and 51; G4-D24).
 func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if q.Registry != templates.Connector && q.Lang != "go" {
-		return nil, fmt.Errorf("no template in %q: the Python template arrives with the Python SDK at S2b", q.Lang)
 	}
 	d, err := templates.NewData(q.ID, t.SDK, q.Contrib)
 	if err != nil {
 		return nil, err
 	}
-	if q.Registry != templates.Connector {
-		switch q.Runtime {
-		case "", "inproc":
-		case "remote":
-			d.Remote = true
-		default:
-			return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
+	switch q.Lang {
+	case "python":
+		if q.Registry == templates.Connector {
+			return nil, fmt.Errorf("no Python template of a connector pack, which has no code: the Python forms are those of %s", strings.Join(templates.PythonRegistries, " and "))
 		}
+		if !slices.Contains(templates.PythonRegistries, q.Registry) {
+			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s",
+				q.Registry, strings.Join(templates.PythonRegistries, " and "))
+		}
+		if q.Runtime != "" && q.Runtime != "remote" {
+			return nil, fmt.Errorf("%q is not a runtime of the Python form: python runs as remote code alone", q.Runtime)
+		}
+		version, err := PyVersion(t.SDK)
+		if err != nil {
+			return nil, err
+		}
+		d.Lang, d.PyVersion = "python", version
+	case "", "go":
+		if q.Registry != templates.Connector {
+			switch q.Runtime {
+			case "", "inproc":
+			case "remote":
+				d.Remote = true
+			default:
+				return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("no template in %q: plugin new writes go and python", q.Lang)
 	}
 	return templates.Render(q.Registry, d)
+}
+
+// pyRelease is the form of the release that a Python dependency file pins, the one regexp
+// that the build backend of python/_build/backend.py holds (ADR-041 decision 34).
+var pyRelease = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(alpha|beta|rc)\.([0-9]+))?$`)
+
+// pySuffix is what each pre-release of pyRelease becomes in a Python version.
+var pySuffix = map[string]string{"alpha": "a", "beta": "b", "rc": "rc"}
+
+// PyVersion maps the version of the SDK modules that a template requires to the version
+// that a Python plugin pins (ADR-041 decision 34; G4-D5): the leading v is dropped, and
+// -alpha.N, -beta.N and -rc.N become aN, bN and rcN, so v0.0.0 gives 0.0.0 and
+// v1.2.3-rc.1 gives 1.2.3rc1. Any other form is refused, and the build fails. The cases
+// are python/tests/data/versions.json, which the backend's test reads too.
+func PyVersion(sdk string) (string, error) {
+	m := pyRelease.FindStringSubmatch(sdk)
+	if m == nil {
+		return "", fmt.Errorf("%q is no release of the SDK: the form is vX.Y.Z, vX.Y.Z-alpha.N, vX.Y.Z-beta.N or vX.Y.Z-rc.N (ADR-041 decision 34)", sdk)
+	}
+	version := m[1] + "." + m[2] + "." + m[3]
+	if m[4] != "" {
+		version += pySuffix[m[4]] + m[5]
+	}
+	return version, nil
 }
 
 // lines returns each line of err as a diagnostic of check, none for nil.

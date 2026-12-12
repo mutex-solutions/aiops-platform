@@ -431,10 +431,12 @@ jobs:
     # NOTICE texts and the MPL-2.0 lines among them; dist build on the local path, then
     # dist sign and dist use of what it wrote; and the test release built in two phases
     # with a throwaway release key, with the aiopsctl of that distribution (ADR-060
-    # decision 38; see the builder target of the Makefile). Nothing is pushed or
-    # published.
+    # decision 38; see the builder target of the Makefile). Nothing is pushed or published.
+    # From T4 it runs the Python template's own case on that aiopsctl and its test with
+    # pytest, on the pinned interpreter of CPython 3.12.16 that make python-env fetches by
+    # URL and SHA-256 (G4-D37), so the timeout rises by five minutes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -523,9 +525,12 @@ jobs:
     # tests under -race, and fails conformance with exactly one line per obligation, so
     # a template cannot fall behind its definition. The connector template's pack names
     # the suite binary that this aiopsctl does not carry; the builder job runs its case
-    # on the aiopsctl of the test release (ADR-060 decision 24, note of 2026-11-26).
+    # on the aiopsctl of the test release (ADR-060 decision 24, note of 2026-11-26). From T4
+    # the Python template of each contrib registry is a case too: it runs aiops-sdk manifest
+    # on the pinned interpreter of CPython 3.12.16, which make python-env fetches by URL and
+    # SHA-256 once (G4-D2, G4-D24 to G4-D27), so the timeout rises by five minutes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

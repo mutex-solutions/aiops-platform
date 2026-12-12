@@ -157,10 +157,23 @@ type Plugin struct {
 // Template is the Go template of echoers of the suite.
 var Template = map[string][]byte{"plugin.go": []byte("package echo\n"), "internal/echo/echo.go": []byte("package echo\n")}
 
-// PyTemplate is the Python template of echoers of the suite, which the template and the
-// example of T4 write (ADR-061 decision 51; G4-D51); nil until then, so the case of it
-// stays marked until that lane.
-var PyTemplate map[string][]byte
+// PyTemplate is the Python template of echoers of the suite, whose files are those of the
+// template and the example of T4 (ADR-061 decision 51; G4-D26 and G4-D51), as a stand-in
+// of the toolbox's: plugin.toml, the package's declarations, its test, the dependency files
+// and the build file of the image, by path.
+var PyTemplate = map[string][]byte{
+	"plugin.toml":                        []byte("manifestVersion = \"1.0\"\nid = \"acme/echo\"\n"),
+	"echo/__main__.py":                   []byte("from aiops_sdk import serve\n"),
+	"tests/test_echo.py":                 []byte("from aiops_sdk.testing import host\n"),
+	"requirements.txt":                   []byte("aiops-sdk==0.0.0\n"),
+	"requirements-test.txt":              []byte("aiops-sdk[testing]==0.0.0\n"),
+	"constraints.txt":                    []byte("# the run-time pins of the plugin\n"),
+	"constraints-test.txt":               []byte("# the pins of its test runner\n"),
+	"Containerfile":                      []byte("FROM scratch\n"),
+	"NOTICE":                             []byte("aiops-sdk\n"),
+	"THIRD_PARTY_LICENSES/expat-COPYING": []byte("MIT\n"),
+	"bundle.yaml":                        []byte("- insert: [{id: echo, plugin: acme/echo, enabled: false}]\n"),
+}
 
 // Echo is the plugin of the suite: acme/echo, in process, contributing to echoers.
 var Echo = launch.ManifestSummary{ID: "acme/echo", Version: "0.1.0", Runtimes: []string{"inproc"},

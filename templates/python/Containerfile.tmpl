@@ -1,0 +1,12 @@
+# The image of {{.ID}} (ADR-063 decision 19; ADR-054 decisions 32 and 50; G4-D24 and
+# G4-D25): the base image of the Python plugin image, named by the digest of its
+# linux/amd64 manifest, and the plugin installed from the wheels of wheels/, which aiopsctl
+# packs as part of the build context. Nothing is fetched at build time, every third-party
+# file is checked against the hashes of constraints.txt, and pip check reads the installed
+# set. Fill wheels/ before the pack (README.md).
+FROM docker.io/library/python@sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217
+COPY . /plugin
+WORKDIR /plugin
+RUN pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt
+RUN pip install --no-index --find-links wheels --no-deps -r requirements.txt
+RUN pip check

@@ -46,10 +46,9 @@ import (
 func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
 
 // pendingFails marks the cases of operations 0.6 that the row does not pass yet, each
-// with why (ADR-063 decision 29).
-var pendingFails = expectfail.Set{
-	"operations.O44 plugin new writes the Python template of echoers, with and without --runtime remote": "the Python template of echoers lands with the template and the example (T4)",
-}
+// with why (ADR-063 decision 29). It is empty: the Python template of echoers landed with
+// the template and the example of T4, and the case of it joins Run.
+var pendingFails = expectfail.Set{}
 
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, which the
 // statement of the row attests, until each passes and joins Run.

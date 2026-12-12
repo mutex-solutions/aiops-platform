@@ -1,0 +1,5 @@
+# The row of {{.ID}}: one, disabled. It is remote code, so `aiopsctl plugin start {{.ID}}`
+# runs its unit once the plugin is installed, and
+# `aiopsctl plugin enable {{.Name}}:{{.Name}}` enables the row.
+- insert:
+    - {id: {{.Name}}, plugin: {{.ID}}, roles: [api, worker], enabled: false}

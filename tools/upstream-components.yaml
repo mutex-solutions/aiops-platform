@@ -881,6 +881,23 @@ entries:
     mark: needs-approval
     default: false
 
+  # The step that sets the interpreter up in the check workflow of the Python template,
+  # where the Go template pins setup-go (G4-D27; ADR-054 decision 32's neighbour; licence
+  # record 12.7). The exit takes the interpreter from the archive of the entry cpython by
+  # SHA-256 instead, since this action checks no checksum of what it installs.
+  - id: actions-setup-python
+    names: [setup-python]
+    form: process
+    behind: none
+    pin: 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+    licence: MIT
+    verdict: ok
+    modes: [tool]
+    evidence:
+      - {source: "https://raw.githubusercontent.com/actions/setup-python/6d4fd22b/LICENSE, 1,096 bytes, SHA-256 7d070f6b64d9bcc530fe99cc21eaaa4b3c364e0b2d367d7735671fa202a03b32, at the commit that refs/tags/v7.1.0 names (licence record 12.7)", read: "2026-12-11", version: v7.1.0}
+    mark: needs-approval
+    default: false
+
   - id: actions-upload-artifact
     names: [upload-artifact]
     form: process
@@ -1178,6 +1195,51 @@ entries:
       - {package: libuuid, version: "1.0.3", licence: BSD-3-Clause}
       - {package: Tcl and Tk, version: "9.0.4", licence: LicenseRef-Tcl-Tk}
       - {package: pip, version: "26.3", licence: MIT AND MPL-2.0 AND Python-2.0.1}
+    default: false
+
+  # The base image of the Python plugin image (ADR-054 decision 32; ADR-063 decision 19;
+  # G4-D24 and G4-D25): python:3.12.16-slim-trixie, read on 2026-12-11 layer by layer
+  # (licence record 12.6), named by the digest of its linux/amd64 manifest in the
+  # Containerfile that the template writes. It is the interpreter, its pip and the Debian 13
+  # libraries of the runs of ADR-041, ADR-047 and ADR-061, with glibc 2.41 and the
+  # manylinux2014 bindings that the wheels of the dependency set need. Its mode is tool, as
+  # decision 32 has it: the exit and an author's build fetch it by digest, and nothing of it
+  # is mirrored or baked into an image that the project publishes. Each item of contains is
+  # the text that the template's THIRD_PARTY_LICENSES carries for it, under the file it
+  # names.
+  - id: python-base-image
+    role: remote-plugin
+    names: [python-base-image]
+    form: process
+    behind: none
+    images:
+      - {ref: "sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
+    pin: 3.12.16-slim-trixie
+    licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Named by the digest of its linux/amd64 manifest, never mirrored and baked into no image that the project publishes; the image that a plugin builds on it is the author's (L5, L13)", row: L5}
+      - {condition: "The template's THIRD_PARTY_LICENSES/ carries the copyright file of every package of its layers and the two texts that no package of it holds, expat's and libmpdec's, each with the digest of the layer it was read from; the texts are those of licence record 12.6 (G4-D32)", row: L7}
+    evidence:
+      - {source: "registry-1.docker.io/v2/library/python/manifests/3.12.16-slim-trixie, the manifest sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217 of the media type application/vnd.oci.image.manifest.v1+json, its config sha256:d497f3e5689c500c07dd6c13dee73cd21ed4da604e09ecd99059843c09ab8cd6, and its four layers (sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861, sha256:30cf67d7101c07c55eef20970bc403fbde5f8600c2c4c38b4881a2da4fffb0b6, sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712, sha256:286d8c291daa64125703b22c3d009462bcae0b630eaa16ad5b934502c4917233) unpacked; the dpkg database of the three content layers, 87 packages of Debian 13 (trixie, /etc/debian_version 13.8), and the 84 copyright files under /usr/share/doc of each; /usr/local/lib/python3.12/LICENSE.txt and pip 25.0.1 (licence record 12.6)", read: "2026-12-11", version: 3.12.16-slim-trixie}
+    mark: needs-approval
+    contains:
+      - package: the 87 packages of Debian 13 (trixie), by their dpkg database and the copyright file of each
+        version: as the image's dpkg database names them
+        licence: LicenseRef-debian-13-package-database
+      - package: expat 2.9.0, whose code pyexpat of the image holds
+        version: "2.9.0"
+        licence: MIT
+      - package: libmpdec 4.0.0, whose code _decimal of the image holds
+        version: "4.0.0"
+        licence: BSD-2-Clause
+      - package: CPython 3.12.16
+        version: 3.12.16
+        licence: Python-2.0.1 AND 0BSD
+      - package: pip 25.0.1
+        version: 25.0.1
+        licence: MIT
     default: false
 
   # The standard library that aiops-sdk imports, of mode link (ADR-054 decision 54;

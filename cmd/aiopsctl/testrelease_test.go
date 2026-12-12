@@ -30,7 +30,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
 )
 
@@ -263,53 +262,51 @@ func TestTestRelease(t *testing.T) {
 	// obligation that the stubs fail, the lines that the remote Go form fails. The
 	// template's own test, run with pytest, fails through host() on the same stubs, since
 	// the fixture runs the check of the plugin.
-	expectfail.Run(t, "the Python template of the registries is not written yet", func(t testing.TB) {
-		py := cmp.Or(os.Getenv("AIOPS_PYTHON"), "python")
-		sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
-		pyenv := append(slices.Clone(env), "AIOPSCTL="+bin)
-		runWith := func(dir, name string, args ...string) (int, string) {
-			cmd := exec.Command(name, args...)
-			cmd.Dir, cmd.Env = dir, append([]string{"AIOPS_HOME=" + t.TempDir()}, pyenv...)
-			b, err := cmd.CombinedOutput()
-			if err != nil && cmd.ProcessState == nil {
-				t.Fatal(err)
-			}
-			return cmd.ProcessState.ExitCode(), string(b)
+	py := cmp.Or(os.Getenv("AIOPS_PYTHON"), "python")
+	sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
+	pyenv := append(slices.Clone(env), "AIOPSCTL="+bin)
+	runWith := func(dir, name string, args ...string) (int, string) {
+		cmd := exec.Command(name, args...)
+		cmd.Dir, cmd.Env = dir, append([]string{"AIOPS_HOME=" + t.TempDir()}, pyenv...)
+		b, err := cmd.CombinedOutput()
+		if err != nil && cmd.ProcessState == nil {
+			t.Fatal(err)
 		}
-		for reg, obligations := range map[string][]string{"echoers": echoers.Obligations, "stampers": stampers.Obligations} {
-			if code, out := run(work, bin, "plugin", "new", reg, "acme/job-"+reg+"-python", "--lang", "python"); code != 0 {
-				t.Fatalf("plugin new %s --lang python of the test release: exit %d\n%s", reg, code, out)
-			}
-			dir := filepath.Join(work, "job-"+reg+"-python")
-			if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
-				t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
-			}
-			if code, out := runWith(dir, sdk, "manifest", dir); code != 0 {
-				t.Fatalf("aiops-sdk manifest of the Python template of %s: exit %d\n%s", reg, code, out)
-			}
-			code, out := run(dir, bin, "plugin", "check")
-			var failed []string
-			for _, l := range strings.Split(out, "\n") {
-				if id, ok := strings.CutSuffix(strings.TrimSpace(l), ": the obligation failed"); ok {
-					failed = append(failed, id)
-				}
-			}
-			for _, w := range []string{"step 1 manifest: pass\n", "step 2 parity: pass\n", "step 3 static: pass\n", "step 4 alone: pass\n", "step 5 conformance: fail\n"} {
-				if !strings.Contains(out, w) {
-					t.Errorf("plugin check of the Python template of %s prints no %q\n%s", reg, w, out)
-				}
-			}
-			want := slices.DeleteFunc(slices.Clone(obligations), func(id string) bool { return id == reg+"/cancel" || id == reg+"/release" })
-			slices.Sort(want)
-			if code != 1 || !slices.Equal(slices.Sorted(slices.Values(failed)), want) {
-				t.Errorf("plugin check of the Python template of %s: exit %d, the failed obligations %v; want each of %v once\n%s", reg, code, failed, want, out)
-			}
-			pycode, pyout := runWith(dir, py, "-I", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-q", "tests")
-			if pycode == 0 || !slices.ContainsFunc(obligations, func(id string) bool { return strings.Contains(pyout, id) }) {
-				t.Errorf("the template's own test of %s with pytest: exit %d; want the failure of host() on the stubs, naming an obligation\n%s", reg, pycode, pyout)
+		return cmd.ProcessState.ExitCode(), string(b)
+	}
+	for reg, obligations := range map[string][]string{"echoers": echoers.Obligations, "stampers": stampers.Obligations} {
+		if code, out := run(work, bin, "plugin", "new", reg, "acme/job-"+reg+"-python", "--lang", "python"); code != 0 {
+			t.Fatalf("plugin new %s --lang python of the test release: exit %d\n%s", reg, code, out)
+		}
+		dir := filepath.Join(work, "job-"+reg+"-python")
+		if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
+			t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
+		}
+		if code, out := runWith(dir, sdk, "manifest", dir); code != 0 {
+			t.Fatalf("aiops-sdk manifest of the Python template of %s: exit %d\n%s", reg, code, out)
+		}
+		code, out := run(dir, bin, "plugin", "check")
+		var failed []string
+		for _, l := range strings.Split(out, "\n") {
+			if id, ok := strings.CutSuffix(strings.TrimSpace(l), ": the obligation failed"); ok {
+				failed = append(failed, id)
 			}
 		}
-	})
+		for _, w := range []string{"step 1 manifest: pass\n", "step 2 parity: pass\n", "step 3 static: pass\n", "step 4 alone: pass\n", "step 5 conformance: fail\n"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("plugin check of the Python template of %s prints no %q\n%s", reg, w, out)
+			}
+		}
+		want := slices.DeleteFunc(slices.Clone(obligations), func(id string) bool { return id == reg+"/cancel" || id == reg+"/release" })
+		slices.Sort(want)
+		if code != 1 || !slices.Equal(slices.Sorted(slices.Values(failed)), want) {
+			t.Errorf("plugin check of the Python template of %s: exit %d, the failed obligations %v; want each of %v once\n%s", reg, code, failed, want, out)
+		}
+		pycode, pyout := runWith(dir, py, "-I", "-B", "-m", "pytest", "-p", "no:cacheprovider", "-q", "tests")
+		if pycode == 0 || !slices.ContainsFunc(obligations, func(id string) bool { return strings.Contains(pyout, id) }) {
+			t.Errorf("the template's own test of %s with pytest: exit %d; want the failure of host() on the stubs, naming an obligation\n%s", reg, pycode, pyout)
+		}
+	}
 }
 
 // tagged returns, by layerNames, the files of the one layer of the image that the OCI

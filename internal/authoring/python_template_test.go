@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -73,41 +72,37 @@ var pyCommon = []string{
 // package and its test under the name of the plugin. No plugin.yaml is among them:
 // aiops-sdk manifest writes the whole of it (ADR-048 decision 26).
 func TestPythonTemplateFiles(t *testing.T) {
-	expectfail.Run(t, "the Python template of the registries is not written yet", func(t testing.TB) {
-		for _, reg := range pyRegistries(t) {
-			files := pythonTemplate(t, reg)
-			want := slices.Sorted(slices.Values(slices.Concat(pyCommon,
-				[]string{"fixtures/" + reg + "/README.md", "acme_stamper_utc/__init__.py", "acme_stamper_utc/__main__.py", "tests/test_acme_stamper_utc.py"})))
-			if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
-				t.Errorf("%s writes %v, want %v", reg, got, want)
-			}
+	for _, reg := range pyRegistries(t) {
+		files := pythonTemplate(t, reg)
+		want := slices.Sorted(slices.Values(slices.Concat(pyCommon,
+			[]string{"fixtures/" + reg + "/README.md", "acme_stamper_utc/__init__.py", "acme_stamper_utc/__main__.py", "tests/test_acme_stamper_utc.py"})))
+		if got := slices.Sorted(maps.Keys(files)); !slices.Equal(got, want) {
+			t.Errorf("%s writes %v, want %v", reg, got, want)
 		}
-	})
+	}
 }
 
 // plugin.toml holds the keys of ADR-048 decision 25 that a Python plugin writes, the
 // entrypoint `python -m <pkg>`, the runtime remote alone and the [python] table's module,
 // which is the package's __main__ (ADR-061 decision 51).
 func TestPythonTemplateManifest(t *testing.T) {
-	expectfail.Run(t, "the Python template writes no plugin.toml yet", func(t testing.TB) {
-		for _, reg := range pyRegistries(t) {
-			files := pythonTemplate(t, reg)
-			if _, ok := files["plugin.yaml"]; ok {
-				t.Errorf("%s writes a plugin.yaml; aiops-sdk manifest writes the whole of it", reg)
-			}
-			manifest := string(files["plugin.toml"])
-			for _, w := range []string{
-				`manifestVersion = "1.0"`, `id = "acme/stamper-utc"`, `version = "0.1.0"`, `title = "Stamper Utc"`,
-				`license = "Apache-2.0"`, `publisher = {id = "acme"}`, `stability = "experimental"`,
-				`scope = ["process"]`, `runtimes = ["remote"]`, `entrypoint = "python -m acme_stamper_utc"`,
-				"[python]\nmodule = \"acme_stamper_utc.__main__\"\n",
-			} {
-				if !strings.Contains(manifest, w) {
-					t.Errorf("%s: plugin.toml lacks %q:\n%s", reg, w, manifest)
-				}
+	for _, reg := range pyRegistries(t) {
+		files := pythonTemplate(t, reg)
+		if _, ok := files["plugin.yaml"]; ok {
+			t.Errorf("%s writes a plugin.yaml; aiops-sdk manifest writes the whole of it", reg)
+		}
+		manifest := string(files["plugin.toml"])
+		for _, w := range []string{
+			`manifestVersion = "1.0"`, `id = "acme/stamper-utc"`, `version = "0.1.0"`, `title = "Stamper Utc"`,
+			`license = "Apache-2.0"`, `publisher = {id = "acme"}`, `stability = "experimental"`,
+			`scope = ["process"]`, `runtimes = ["remote"]`, `entrypoint = "python -m acme_stamper_utc"`,
+			"[python]\nmodule = \"acme_stamper_utc.__main__\"\n",
+		} {
+			if !strings.Contains(manifest, w) {
+				t.Errorf("%s: plugin.toml lacks %q:\n%s", reg, w, manifest)
 			}
 		}
-	})
+	}
 }
 
 // The package of the template declares one contribution of the registry with the config
@@ -115,40 +110,38 @@ func TestPythonTemplateManifest(t *testing.T) {
 // method per call of the registry raising NotImplementedError('not implemented'), and
 // serve() under __main__ (ADR-041 decision 29; ADR-048 decisions 31 and 47; G4-D11).
 func TestPythonTemplatePackage(t *testing.T) {
-	expectfail.Run(t, "the Python template writes no package yet", func(t testing.TB) {
-		for _, reg := range pyRegistries(t) {
-			files := pythonTemplate(t, reg)
-			module := string(files["acme_stamper_utc/__main__.py"])
-			for _, w := range []string{
-				"from dataclasses import dataclass", "from aiops_sdk import contributes",
-				"from aiops_sdk.defs import " + reg + "_v0", "@dataclass", "class Config:",
-				`name: str = "stamper-utc"`, "@contributes(" + reg + "_v0.DEFINITION, config=Config)",
-				"def registration_name(self, config):", "return config.name",
-				`raise NotImplementedError("not implemented")`, `if __name__ == "__main__":`, "serve()",
-			} {
-				if !strings.Contains(module, w) {
-					t.Errorf("%s: the package lacks %q:\n%s", reg, w, module)
-				}
-			}
-			src, err := os.ReadFile(filepath.Join("..", "..", "sdk", "def", reg, "v0", reg+".proto"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, line := range strings.Split(string(src), "\n") {
-				if rpc, ok := strings.CutPrefix(line, "  rpc "); ok {
-					method := strings.ToLower(strings.TrimRight(strings.Fields(rpc)[0], "("))
-					if !strings.Contains(module, "\n    def "+method+"(self, ctx, ") {
-						t.Errorf("%s: the package has no stub for the call %s:\n%s", reg, method, module)
-					}
-				}
-			}
-			test := string(files["tests/test_acme_stamper_utc.py"])
-			if !strings.Contains(test, "from aiops_sdk.testing import host") || !strings.Contains(test, `with host(plugin=".") as h:`) ||
-				!strings.Contains(test, "h.run_conformance()") {
-				t.Errorf("%s: the test does not run the suite through host():\n%s", reg, test)
+	for _, reg := range pyRegistries(t) {
+		files := pythonTemplate(t, reg)
+		module := string(files["acme_stamper_utc/__main__.py"])
+		for _, w := range []string{
+			"from dataclasses import dataclass", "from aiops_sdk import contributes",
+			"from aiops_sdk.defs import " + reg + "_v0", "@dataclass", "class Config:",
+			`name: str = "stamper-utc"`, "@contributes(" + reg + "_v0.DEFINITION, config=Config)",
+			"def registration_name(self, config):", "return config.name",
+			`raise NotImplementedError("not implemented")`, `if __name__ == "__main__":`, "serve()",
+		} {
+			if !strings.Contains(module, w) {
+				t.Errorf("%s: the package lacks %q:\n%s", reg, w, module)
 			}
 		}
-	})
+		src, err := os.ReadFile(filepath.Join("..", "..", "sdk", "def", reg, "v0", reg+".proto"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(src), "\n") {
+			if rpc, ok := strings.CutPrefix(line, "  rpc "); ok {
+				method := strings.ToLower(rpc[:strings.Index(rpc, "(")])
+				if !strings.Contains(module, "\n    def "+method+"(self, ctx, ") {
+					t.Errorf("%s: the package has no stub for the call %s:\n%s", reg, method, module)
+				}
+			}
+		}
+		test := string(files["tests/test_acme_stamper_utc.py"])
+		if !strings.Contains(test, "from aiops_sdk.testing import host") || !strings.Contains(test, `with host(plugin=".") as h:`) ||
+			!strings.Contains(test, "h.run_conformance()") {
+			t.Errorf("%s: the test does not run the suite through host():\n%s", reg, test)
+		}
+	}
 }
 
 // The dependency files (G4-D26): requirements.txt names aiops-sdk at the version of the
@@ -156,112 +149,116 @@ func TestPythonTemplatePackage(t *testing.T) {
 // lines of python/constraints.txt, the run-time ones in constraints.txt and the test ones
 // in constraints-test.txt.
 func TestPythonTemplateDependencies(t *testing.T) {
-	expectfail.Run(t, "the Python template writes no dependency file yet", func(t testing.TB) {
-		pin, err := os.ReadFile(filepath.Join("..", "..", "python", "constraints.txt"))
-		if err != nil {
-			t.Fatal(err)
+	pin, err := os.ReadFile(filepath.Join("..", "..", "python", "constraints.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, testPins := splitPins(t, string(pin))
+	for _, reg := range pyRegistries(t) {
+		files := pythonTemplate(t, reg)
+		if got := pinLines(string(files["constraints.txt"])); !slices.Equal(got, runtime) {
+			t.Errorf("%s: constraints.txt = %q, want the run-time pins %q", reg, got, runtime)
 		}
-		runtime, testPins := splitPins(t, string(pin))
-		for _, reg := range pyRegistries(t) {
-			files := pythonTemplate(t, reg)
-			if got := pinLines(string(files["constraints.txt"])); !slices.Equal(got, runtime) {
-				t.Errorf("%s: constraints.txt = %q, want the run-time pins %q", reg, got, runtime)
-			}
-			if got := pinLines(string(files["constraints-test.txt"])); !slices.Equal(got, testPins) {
-				t.Errorf("%s: constraints-test.txt = %q, want the test pins %q", reg, got, testPins)
-			}
-			if got, want := strings.TrimSpace(string(files["requirements.txt"])), "aiops-sdk==0.3.0"; got != want {
-				t.Errorf("%s: requirements.txt = %q, want %q", reg, got, want)
-			}
-			if got, want := strings.TrimSpace(string(files["requirements-test.txt"])), "aiops-sdk[testing]==0.3.0"; got != want {
-				t.Errorf("%s: requirements-test.txt = %q, want %q", reg, got, want)
-			}
-			if strings.Contains(string(files["constraints.txt"]), "pytest") {
-				t.Errorf("%s: the image's constraints name the test runner", reg)
-			}
+		if got := pinLines(string(files["constraints-test.txt"])); !slices.Equal(got, testPins) {
+			t.Errorf("%s: constraints-test.txt = %q, want the test pins %q", reg, got, testPins)
 		}
-	})
+		if got, want := strings.TrimSpace(string(files["requirements.txt"])), "aiops-sdk==0.3.0"; got != want {
+			t.Errorf("%s: requirements.txt = %q, want %q", reg, got, want)
+		}
+		if got, want := strings.TrimSpace(string(files["requirements-test.txt"])), "aiops-sdk[testing]==0.3.0"; got != want {
+			t.Errorf("%s: requirements-test.txt = %q, want %q", reg, got, want)
+		}
+		if strings.Contains(string(files["constraints.txt"]), "pytest") {
+			t.Errorf("%s: the image's constraints name the test runner", reg)
+		}
+	}
 }
 
 // The Containerfile is the base image by its linux/amd64 manifest digest, which the
 // register entry names, and installs from wheels/ offline and under hashes: the run-time
 // pins, then aiops-sdk with --no-deps, then pip check (G4-D24 and G4-D25).
 func TestPythonTemplateContainerfile(t *testing.T) {
-	expectfail.Run(t, "the Python template writes no Containerfile yet", func(t testing.TB) {
-		e := baseImage(t)
-		file := string(pythonTemplate(t, "stampers")["Containerfile"])
-		for _, w := range []string{"FROM docker.io/library/python@" + e.Images[0].Ref, "COPY . /plugin", "WORKDIR /plugin",
-			"RUN pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt",
-			"RUN pip install --no-index --find-links wheels --no-deps -r requirements.txt", "RUN pip check"} {
-			if !strings.Contains(file, w) {
-				t.Errorf("the Containerfile lacks %q:\n%s", w, file)
-			}
+	e := baseImage(t)
+	file := string(pythonTemplate(t, "stampers")["Containerfile"])
+	for _, w := range []string{"FROM docker.io/library/python@" + e.Images[0].Ref, "COPY . /plugin", "WORKDIR /plugin",
+		"RUN pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt",
+		"RUN pip install --no-index --find-links wheels --no-deps -r requirements.txt", "RUN pip check"} {
+		if !strings.Contains(file, w) {
+			t.Errorf("the Containerfile lacks %q:\n%s", w, file)
 		}
-		if !strings.HasPrefix(e.Images[0].Ref, "sha256:") || e.Images[0].Key != "the base image of the Containerfile of the template" {
-			t.Errorf("the entry python-base-image names %+v, want the manifest digest under the name of the build file", e.Images)
-		}
-	})
+	}
+	if !strings.HasPrefix(e.Images[0].Ref, "sha256:") || e.Images[0].Key != "the base image of the Containerfile of the template" {
+		t.Errorf("the entry python-base-image names %+v, want the manifest digest under the name of the build file", e.Images)
+	}
 }
 
 // The notices: NOTICE is python/'s, byte for byte, and THIRD_PARTY_LICENSES holds one text
 // per item of the base image entry's contains, its first line naming the item, the image
 // and the layer digest that it was read from (G4-D32; licence record 12.6).
 func TestPythonTemplateNotices(t *testing.T) {
-	expectfail.Run(t, "the Python template carries no text of the base image yet", func(t testing.TB) {
-		notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
-		if err != nil {
-			t.Fatal(err)
+	notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := baseImage(t)
+	files := pythonTemplate(t, "echoers")
+	if !bytes.Equal(files["NOTICE"], notice) {
+		t.Errorf("NOTICE is not python/NOTICE")
+	}
+	texts := map[string]string{}
+	for name, text := range files {
+		if strings.HasPrefix(name, "THIRD_PARTY_LICENSES/") {
+			texts[name] = string(text)
 		}
-		e := baseImage(t)
-		files := pythonTemplate(t, "echoers")
-		if !bytes.Equal(files["NOTICE"], notice) {
-			t.Errorf("NOTICE is not python/NOTICE")
-		}
-		for _, c := range e.Contains {
-			text, ok := files["THIRD_PARTY_LICENSES/"+c.File]
-			if !ok {
-				t.Errorf("THIRD_PARTY_LICENSES holds no %s for the item %q of the base image's contains", c.File, c.Package)
+	}
+	if len(texts) != len(e.Contains) {
+		t.Errorf("THIRD_PARTY_LICENSES holds %d texts, and the base image's contains names %d items", len(texts), len(e.Contains))
+	}
+	for _, c := range e.Contains {
+		found := false
+		for name, text := range texts {
+			first := strings.SplitN(text, "\n", 2)[0]
+			if !strings.Contains(first, c.Package) {
 				continue
 			}
-			first := strings.SplitN(string(text), "\n", 2)[0]
-			for _, w := range []string{c.Package, e.Images[0].Ref, "sha256:", "licence record 12.6"} {
+			found = true
+			for _, w := range []string{e.Images[0].Ref, "sha256:", "licence record 12.6"} {
 				if !strings.Contains(first, w) {
-					t.Errorf("THIRD_PARTY_LICENSES/%s begins %q, which names no %q", c.File, first, w)
+					t.Errorf("%s begins %q, which names no %q", name, first, w)
 				}
 			}
 		}
-	})
+		if !found {
+			t.Errorf("THIRD_PARTY_LICENSES holds no text for the item %q of the base image's contains", c.Package)
+		}
+	}
 }
 
 // The shared workflow sets the interpreter up where the Go template pins the toolchain:
 // actions/setup-python at its commit, with python-version 3.12.16, and no setup-go
 // (G4-D27).
 func TestPythonTemplateWorkflow(t *testing.T) {
-	expectfail.Run(t, "the shared workflow has no branch for the interpreter yet", func(t testing.TB) {
-		file := string(pythonTemplate(t, "stampers")[".github/workflows/check.yml"])
-		for _, w := range []string{"actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", `python-version: "3.12.16"`, "aiopsctl plugin check ./"} {
-			if !strings.Contains(file, w) {
-				t.Errorf("the workflow lacks %q:\n%s", w, file)
-			}
+	file := string(pythonTemplate(t, "stampers")[".github/workflows/check.yml"])
+	for _, w := range []string{"actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", `python-version: "3.12.16"`, "aiopsctl plugin check ./"} {
+		if !strings.Contains(file, w) {
+			t.Errorf("the workflow lacks %q:\n%s", w, file)
 		}
-		if strings.Contains(file, "setup-go") {
-			t.Errorf("the workflow of a Python plugin sets a Go toolchain up:\n%s", file)
-		}
-	})
+	}
+	if strings.Contains(file, "setup-go") {
+		t.Errorf("the workflow of a Python plugin sets a Go toolchain up:\n%s", file)
+	}
 }
 
 // bundle.yaml inserts one disabled row of the plugin, in the roles that a row of a remote
 // plugin states.
 func TestPythonTemplateRow(t *testing.T) {
-	expectfail.Run(t, "the Python template writes no bundle yet", func(t testing.TB) {
-		for _, reg := range pyRegistries(t) {
-			row := string(pythonTemplate(t, reg)["bundle.yaml"])
-			if !strings.Contains(row, "plugin: acme/stamper-utc") || !strings.Contains(row, "roles: [api, worker]") ||
-				!strings.Contains(row, "enabled: false") || strings.Count(row, "plugin:") != 1 {
-				t.Errorf("%s: bundle.yaml is not one disabled row of the plugin:\n%s", reg, row)
-			}
+	for _, reg := range pyRegistries(t) {
+		row := string(pythonTemplate(t, reg)["bundle.yaml"])
+		if !strings.Contains(row, "plugin: acme/stamper-utc") || !strings.Contains(row, "roles: [api, worker]") ||
+			!strings.Contains(row, "enabled: false") || strings.Count(row, "plugin:") != 1 {
+			t.Errorf("%s: bundle.yaml is not one disabled row of the plugin:\n%s", reg, row)
 		}
-	})
+	}
 }
 
 // The version that a Python plugin requires of aiops-sdk is the mapping of the Go SDK
@@ -269,38 +266,36 @@ func TestPythonTemplateRow(t *testing.T) {
 // which the build backend's test reads too, and v0.0.0, the version of this repository,
 // is 0.0.0. A form that the rule refuses fails the template, naming the release.
 func TestPyVersion(t *testing.T) {
-	expectfail.Run(t, "the Python template writes no version yet", func(t testing.TB) {
-		src, err := os.ReadFile(filepath.Join("..", "..", "python", "tests", "data", "versions.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var cases struct {
-			Cases []struct {
-				Release string `json:"release"`
-				Version string `json:"version"`
-				Refused bool   `json:"refused"`
-			} `json:"cases"`
-		}
-		if err := json.Unmarshal(src, &cases); err != nil {
-			t.Fatal(err)
-		}
-		cases.Cases = append(cases.Cases, struct {
+	src, err := os.ReadFile(filepath.Join("..", "..", "python", "tests", "data", "versions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Cases []struct {
 			Release string `json:"release"`
 			Version string `json:"version"`
 			Refused bool   `json:"refused"`
-		}{Release: "v0.0.0", Version: "0.0.0"})
-		for _, c := range cases.Cases {
-			files, err := Tools{SDK: c.Release}.Template(context.Background(), launch.TemplateRequest{
-				Registry: "echoers", ID: "acme/echo-loud", Lang: "python", Runtime: "remote"})
-			switch {
-			case c.Refused && (err == nil || !strings.Contains(err.Error(), c.Release)):
-				t.Errorf("the template at the release %s = %d files, %v; want a refusal that names the release", c.Release, len(files), err)
-			case !c.Refused && (err != nil || strings.TrimSpace(string(files["requirements.txt"])) != "aiops-sdk=="+c.Version):
-				t.Errorf("the template at the release %s = %q, %v; want requirements.txt aiops-sdk==%s", c.Release,
-					strings.TrimSpace(string(files["requirements.txt"])), err, c.Version)
-			}
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(src, &cases); err != nil {
+		t.Fatal(err)
+	}
+	cases.Cases = append(cases.Cases, struct {
+		Release string `json:"release"`
+		Version string `json:"version"`
+		Refused bool   `json:"refused"`
+	}{Release: "v0.0.0", Version: "0.0.0"})
+	for _, c := range cases.Cases {
+		files, err := Tools{SDK: c.Release}.Template(context.Background(), launch.TemplateRequest{
+			Registry: "echoers", ID: "acme/echo-loud", Lang: "python", Runtime: "remote"})
+		switch {
+		case c.Refused && (err == nil || !strings.Contains(err.Error(), c.Release)):
+			t.Errorf("the template at the release %s = %d files, %v; want a refusal that names the release", c.Release, len(files), err)
+		case !c.Refused && (err != nil || strings.TrimSpace(string(files["requirements.txt"])) != "aiops-sdk=="+c.Version):
+			t.Errorf("the template at the release %s = %q, %v; want requirements.txt aiops-sdk==%s", c.Release,
+				strings.TrimSpace(string(files["requirements.txt"])), err, c.Version)
 		}
-	})
+	}
 }
 
 // splitPins splits the package lines of a pin file into the run-time ones and the test
@@ -347,7 +342,7 @@ func pinLines(s string) []string {
 // it names, its version, its licence and the file of THIRD_PARTY_LICENSES that carries its
 // text.
 type item struct {
-	Package, Version, Licence, File string
+	Package, Version, Licence string
 }
 
 // baseEntry is the register entry of the base image that the template's Containerfile
@@ -378,28 +373,31 @@ func baseImage(t testing.TB) baseEntry {
 	}
 	var e baseEntry
 	lines := strings.Split(string(src), "\n")
-	for i := 0; i < len(lines); i++ {
+	begin := slices.IndexFunc(lines, func(l string) bool { return l == "  - id: python-base-image" })
+	if begin < 0 {
+		t.Fatalf("the upstream register holds no entry python-base-image")
+	}
+	e.ID = "python-base-image"
+	end := len(lines)
+	if next := slices.IndexFunc(lines[begin+1:], func(l string) bool { return strings.HasPrefix(l, "  - id: ") }); next >= 0 {
+		end = begin + 1 + next
+	}
+	for i := begin + 1; i < end; i++ {
 		switch {
-		case strings.HasPrefix(lines[i], "  - id: "):
-			e = baseEntry{ID: strings.TrimPrefix(lines[i], "  - id: ")}
-		case e.ID != "python-base-image":
-			continue
-		case strings.HasPrefix(lines[i], "    images:") && i+1 < len(lines):
+		case strings.HasPrefix(lines[i], "    images:") && i+1 < end:
 			e.Images = append(e.Images, struct{ Ref, Key string }{
 				Ref: field(lines[i+1], `{ref: "`, `"`), Key: field(lines[i+1], ", key: ", "}")})
 			i++
 		case strings.HasPrefix(lines[i], "    contains:"):
-			for j := i + 1; j < len(lines) && strings.HasPrefix(lines[j], "      - package: "); j++ {
+			for j := i + 1; j < end && strings.HasPrefix(lines[j], "      - package: "); j++ {
 				it := item{Package: strings.TrimPrefix(lines[j], "      - package: ")}
-				for j+1 < len(lines) && strings.HasPrefix(lines[j+1], "        ") {
+				for j+1 < end && strings.HasPrefix(lines[j+1], "        ") {
 					kv := strings.TrimSpace(lines[j+1])
 					switch {
 					case strings.HasPrefix(kv, "version: "):
 						it.Version = strings.TrimPrefix(kv, "version: ")
 					case strings.HasPrefix(kv, "licence: "):
 						it.Licence = strings.TrimPrefix(kv, "licence: ")
-					case strings.HasPrefix(kv, "file: "):
-						it.File = strings.TrimPrefix(kv, "file: ")
 					}
 					j++
 				}

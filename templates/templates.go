@@ -13,6 +13,12 @@
 // whose rows plugin new takes from the release it runs against. The remote Go form of a
 // registry of RemoteRegistries is its Go template with the files of remote/, its main
 // at cmd/<name>/ and its build file (ADR-061 decisions 50 and 51).
+//
+// The Python template of a registry whose definition is marked contrib writes the plugin
+// in the Python SDK's form (ADR-061 decision 51; ADR-063 decisions 19 and 60): shared and
+// python/ for every registry, and python-<registry> for the declarations, fixtures and
+// manifest of its own, rendered with Data.Lang python and the path segment pkg mapped to
+// the plugin's Python package (G4-D24 to G4-D27).
 package templates
 
 import (
@@ -31,7 +37,7 @@ import (
 // one directory per registry, remote/ for every remote Go form, in which the directory
 // _name_ is written as the plugin's name, and connector/.
 //
-//go:embed all:shared all:go all:echoers all:stampers all:commands all:connector all:remote
+//go:embed all:shared all:go all:echoers all:stampers all:commands all:connector all:remote all:python all:python-echoers all:python-stampers
 var FS embed.FS
 
 // Registries are the registries that have a Go template, sorted.
@@ -41,6 +47,11 @@ var Registries = []string{"commands", "echoers", "stampers"}
 // is marked contrib (ADR-061 decision 50; ADR-063 decisions 14 and 48), sorted.
 var RemoteRegistries = []string{"echoers", "stampers"}
 
+// PythonRegistries are those that have a Python template, the registries whose definition
+// is marked contrib, which are the ones whose contributions run as remote code (ADR-061
+// decision 51; ADR-063 decision 19), sorted.
+var PythonRegistries = []string{"echoers", "stampers"}
+
 // Connector names the template of a connector pack.
 const Connector = "connector"
 
@@ -48,9 +59,12 @@ const Connector = "connector"
 type Data struct {
 	ID, Owner, Name string // the plugin id and its two segments
 	Package         string // the Go package name
+	PyPackage       string // the Python package name: owner_name, each hyphen as '_'
 	Module          string // the module path
 	SDK             string // the version of the SDK modules that go.mod requires
+	PyVersion       string // the version that the Python dependency files pin
 	Registry        string // the registry, or Connector
+	Lang            string // "go" or "python"; a connector pack reads no language
 	Contrib         bool   // whether the plugin lives under contrib/ of this repository
 	Remote          bool   // the remote Go form (ADR-061 decisions 50 and 51)
 }
@@ -72,7 +86,8 @@ func NewData(id, sdk string, contrib bool) (Data, error) {
 	if owner == "aiops" || owner == "contrib" {
 		return Data{}, fmt.Errorf("the owner %s is reserved to the release pipeline; --contrib writes a plugin under contrib/", owner)
 	}
-	d := Data{ID: id, Owner: owner, Name: name, Package: strings.ReplaceAll(name, "-", ""), SDK: sdk,
+	d := Data{ID: id, Owner: owner, Name: name, Package: strings.ReplaceAll(name, "-", ""),
+		PyPackage: strings.ReplaceAll(owner+"_"+name, "-", "_"), SDK: sdk,
 		Module: "example.com/" + id, Contrib: contrib}
 	if contrib {
 		d.ID, d.Owner, d.Module = "contrib/"+name, "contrib", repo+"/contrib/"+name
@@ -81,27 +96,44 @@ func NewData(id, sdk string, contrib bool) (Data, error) {
 }
 
 // Render returns the files of the template of registry, a registry of Registries or
-// Connector, rendered with d, by slash path. A Go template refuses a plugin whose package
-// name is a keyword of Go, in which no Go form compiles (ADR-061 decision 51).
+// Connector, rendered with d, by slash path. An empty Lang renders the Go form, and so
+// does "go"; "python" renders the Python form of a registry of PythonRegistries, in which
+// the path segment pkg is written as the plugin's Python package (ADR-061 decision 51;
+// G4-D24 to G4-D27). A Go template refuses a plugin whose package name is a keyword of Go,
+// in which no Go form compiles (ADR-061 decision 51).
 func Render(registry string, d Data) (map[string][]byte, error) {
-	dirs := []string{"shared", Connector}
-	if registry != Connector {
-		if !slices.Contains(Registries, registry) {
-			return nil, fmt.Errorf("no template for the registry %q: the templates are %s and %s", registry, strings.Join(Registries, ", "), Connector)
+	var dirs []string
+	switch d.Lang {
+	case "", "go":
+		dirs = []string{"shared", Connector}
+		if registry != Connector {
+			if !slices.Contains(Registries, registry) {
+				return nil, fmt.Errorf("no template for the registry %q: the templates are %s and %s", registry, strings.Join(Registries, ", "), Connector)
+			}
+			if token.IsKeyword(d.Package) {
+				return nil, fmt.Errorf("the Go package of %s is %s, a keyword of Go, so its Go form does not compile: name the plugin otherwise", d.ID, d.Package)
+			}
+			if d.Package == "main" {
+				return nil, fmt.Errorf("the Go package of %s is main, which no import may name, so its Go form does not compile: name the plugin otherwise", d.ID)
+			}
+			dirs = []string{"shared", "go", registry}
 		}
-		if token.IsKeyword(d.Package) {
-			return nil, fmt.Errorf("the Go package of %s is %s, a keyword of Go, so its Go form does not compile: name the plugin otherwise", d.ID, d.Package)
+		if d.Remote {
+			if !slices.Contains(RemoteRegistries, registry) {
+				return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, strings.Join(RemoteRegistries, " and "))
+			}
+			dirs = append(dirs, "remote")
 		}
-		if d.Package == "main" {
-			return nil, fmt.Errorf("the Go package of %s is main, which no import may name, so its Go form does not compile: name the plugin otherwise", d.ID)
+	case "python":
+		if registry == Connector {
+			return nil, fmt.Errorf("no Python template of a connector pack, which has no code: the Python forms are those of %s", strings.Join(PythonRegistries, " and "))
 		}
-		dirs = []string{"shared", "go", registry}
-	}
-	if d.Remote {
-		if !slices.Contains(RemoteRegistries, registry) {
-			return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, strings.Join(RemoteRegistries, " and "))
+		if !slices.Contains(PythonRegistries, registry) {
+			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s", registry, strings.Join(PythonRegistries, " and "))
 		}
-		dirs = append(dirs, "remote")
+		dirs = []string{"shared", "python", "python-" + registry}
+	default:
+		return nil, fmt.Errorf("no template in %q: the languages are go and python", d.Lang)
 	}
 	d.Registry = registry
 	out := map[string][]byte{}
@@ -122,7 +154,13 @@ func Render(registry string, d Data) (map[string][]byte, error) {
 			if err := t.Execute(&b, d); err != nil {
 				return err
 			}
-			out[strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl"), "_name_", d.Name)] = b.Bytes()
+			path := strings.TrimSuffix(strings.TrimPrefix(p, dir+"/"), ".tmpl")
+			path = strings.ReplaceAll(path, "_name_", d.Name)
+			if d.Lang == "python" {
+				// The path segment pkg, and the pkg of a file's name, is the package.
+				path = strings.ReplaceAll(path, "pkg", d.PyPackage)
+			}
+			out[path] = b.Bytes()
 			return nil
 		})
 		if err != nil {

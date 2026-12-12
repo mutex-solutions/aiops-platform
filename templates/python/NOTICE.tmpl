@@ -1,0 +1,32 @@
+aiops-sdk
+Copyright 2026 The aiops-platform Authors
+
+The Python SDK is licensed under the Apache License, Version 2.0 (see LICENSE and ../LICENSE).
+The licence text of each package of its dependency set, and of each project those packages
+bundle in a native extension, is in THIRD_PARTY_LICENSES/ under the name of the file it was
+read from. This file holds the notices that Apache-2.0 section 4(d) and MPL-2.0 section
+3.2 ask of the distribution itself.
+
+gRPC runtime: grpcio 1.85.4
+The distribution requires grpcio 1.85.4, whose wheel ships the file
+grpc/_cython/_credentials/roots.pem. That file is ./etc/roots.pem of the gRPC project,
+unmodified, under the Mozilla Public License 2.0 (MPL-2.0); its exact source is
+https://github.com/grpc/grpc/blob/v1.85.4/etc/roots.pem, and the source of the modules of
+the wheel is the release tag v1.85.4 of https://github.com/grpc/grpc (MPL-2.0 section 3.2;
+docs/architecture/08-profiles-roadmap-adrs.md section 5.1, L8).
+
+The NOTICE text of the gRPC project at that tag, https://github.com/grpc/grpc/blob/v1.85.4/NOTICE.txt:
+
+Copyright 2014 gRPC authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.

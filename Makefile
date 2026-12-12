@@ -41,12 +41,15 @@ s1-suites:
 # template writes a pack of the test distribution's instantiable echoer, whose plugin
 # check names the suite binary that this aiopsctl does not carry; the builder job runs
 # the case on the aiopsctl of the test release (ADR-060 decision 24, note of
-# 2026-11-26). It builds Go in modules of its own, which reach the modules of this
-# repository through the module cache, so `make check` (-short) skips it. It fails, and
-# does not skip, when the case does not run.
+# 2026-11-26). The Python template of each contrib registry is a case too, which runs the
+# template through aiops-sdk manifest on the pinned interpreter, so this target needs
+# python-env and runs under its environment (G4-D2, G4-D45). It builds Go in modules of
+# its own, which reach the modules of this repository through the module cache, so `make
+# check` (-short) skips it. It fails, and does not skip, when the case does not run.
 .PHONY: templates
-templates:
-	go mod download
+templates: python-env
+	set -a; . $(PYENV); set +a; \
+	go mod download; \
 	out=$$(go test -count=1 -v -run '^TestTemplateJob$$' ./internal/authoring 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestTemplateJob'
 
@@ -65,9 +68,10 @@ templates:
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder
-builder:
-	go mod download $(TOOLCHAIN) $(SPDXDATA)
-	go run ./tools/spdxcorpus .
+builder: python-env
+	set -a; . $(PYENV); set +a; \
+	go mod download $(TOOLCHAIN) $(SPDXDATA); \
+	go run ./tools/spdxcorpus .; \
 	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles)$$' ./internal/builder 2>&1 && \
 		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
