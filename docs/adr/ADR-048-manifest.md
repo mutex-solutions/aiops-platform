@@ -1301,6 +1301,13 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     definition in the wheel at S2b, against decision 29 of ADR-041, and which would add
     the registration path that this reading keeps out of the public API.
 
+    Note of 2026-12-12, group 4, lane W4. The glue of the protocol is at
+    `python/aiops_sdk/_wire/zz_glue.py`, not at `aiops_sdk/defs/zz_glue.py` as the note
+    above has it: the adapter generator writes the protocol's messages and its glue
+    under `_wire/`, and each definition's module, with its base classes and its service
+    glue, under `python/aiops_sdk/defs/` (`tools/adaptergen/python.go`). No decision
+    moves, and the paths of the note above are read with this one.
+
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the
     definition declares (decision 8). How the decorator names that key where a definition
@@ -1463,6 +1470,12 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     `sdk/remote` and calling `Majors()`, which needs a U2 admission for `tools/`
     by a dated note at ADR-054 decision 57; and a hand-written constant held
     equal by a cross test.
+
+    Note of 2026-12-12, group 4, lane W4. `MAJORS` stands in the generated
+    `python/aiops_sdk/_wire/zz_glue.py`, not in `aiops_sdk/defs/zz_glue.py`: the glue
+    of the protocol shares the wire directory with the protocol's messages, and each
+    definition's module keeps `defs/` (`tools/adaptergen/python.go`). No decision moves,
+    and the path of the note above is read with this one.
 
 #### A manifest that lists `inproc` and `remote`
 

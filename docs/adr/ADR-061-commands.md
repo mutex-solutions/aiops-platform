@@ -1082,6 +1082,13 @@
     report's manifest, whose skip would void the same statement; and a minor number
     of 0.5, which group 3 took.
 
+    Note of 2026-12-12, group 4, lane W4. `launch` is 0.6 and not 0.5: group 3's
+    `launch` 0.5 already carried the parts of decision 47, so lane D4's second half
+    raised the minor once more, as the note of 2026-12-11 at decision 47 records. The
+    manifest as read reaches this report from `ManifestSummary.Manifest` of `launch`
+    0.6, and `operations` is 0.6 with it. No decision moves, and the earlier text is
+    read with this note.
+
 ### Tests
 
 31. Beside the suites of decisions 5 and 18, and under the standing rules of ADR-060
@@ -2507,6 +2514,12 @@ such runs can be made; none was made for this text.
     holds the toolbox's answer to that reading, field by field and byte for byte, and
     the fake answers it from a `Box` of the suite. Not chosen: `encoding/json` of
     `boot.Manifest`, which has no tags and would write Go field names.
+
+    Note of 2026-12-12, group 4, lane W4. The first note of 2026-12-11 above that
+    raises the minor, G4-D42's, reads `launch` 0.5; the minor that landed is 0.6, as
+    the note of 2026-12-11 that follows it, lane D4, records, because group 3's 0.5 already
+    carried the parts of this decision. No decision moves, and the earlier text is read
+    with this note.
 
 #### The systemd target, and the stop of a unit
 

@@ -3116,6 +3116,18 @@ list against the code and the texts at `bbfd839` shows these facts:
     41), in the form of G4-D43. boot's case and the suite's `operations.O45` hold the
     chain, and the compile of `configSchema` stays step 3's outcome.
 
+    Note of 2026-12-12, group 4, lane W4, on two statements of the addition of
+    2026-12-11 above, each read with the notes of this date at ADR-048 decisions 31 and
+    37 and at ADR-061 decisions 30 and 47. The glue of the protocol is `python/aiops_sdk/_wire/zz_glue.py`, as the adapter
+    generator writes it (`tools/adaptergen/python.go`), and not
+    `aiops_sdk/defs/zz_glue.py`: the protocol's messages and its glue share `_wire/`,
+    and the module of each definition and major stays under `python/aiops_sdk/defs/`.
+    The manifest as read is `launch` 0.6 and not 0.5, because group 3's `launch` 0.5
+    already carried the parts of that decision, so lane D4 raised the minor once more
+    with `operations` 0.6, as the note of 2026-12-11 at ADR-061 decision 47 records. No
+    decision, no pin and no other line moves, and the code at the head of group 4 names
+    both.
+
     Made with this addition: the status of this ADR, and notes of this date at ADR-034's
     S2b point 17 and at its "How the work is run", at ADR-044 decision 37, at ADR-048
     decisions 31 and 37, at ADR-054 decisions 9, 31, 38, 41, 42, 50 and 54, at ADR-061
