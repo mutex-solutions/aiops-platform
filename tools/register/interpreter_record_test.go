@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func documentSection(t testing.TB, path, start, end string) string {
@@ -72,5 +70,5 @@ func TestInterpreterStaticLibraries(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "the archive records disagree on the static library count and Tcl/Tk", do)
+	do(t)
 }

@@ -521,12 +521,13 @@ legal advice.
    Its expression is `Python-2.0.1 AND 0BSD`, each side on the allow-list of
    7.1, which is what G4-D31 expected and what the entry `cpython-stdlib`
    records.
-3. **The eleven libraries** hold no text outside 7.1 apart from the statements
+3. **The eleven statically linked libraries** hold no text outside 7.1 apart from the statements
    of public domain of 10.5 (f): Apache-2.0 (OpenSSL 3.5.10), MIT (libffi 3.8.2,
    expat 2.11.0), BSD-2-Clause (libmpdec 4.0.0), Zlib (zlib 1.4), the bzip2 text
    (bzip2 1.0.8), 0BSD with the public domain of the command-line tools (xz
    5.8.4), BSD-3-Clause (libedit of 2026-05-12, libuuid 1.0.3), the X11 text
-   (ncurses 6.5) and the Tcl/Tk text (9.0.4). None of it ships: the archive is a
+   (ncurses 6.5). The two shared objects of Tcl/Tk 9.0.4 carry the Tcl/Tk terms
+   and are not part of that count. None of it ships: the archive is a
    tool and a program an author installs, and the texts are read here and
    carried by nothing.
 4. **pip.** The archive's ensurepip carries `pip-26.3-py3-none-any.whl`, newer
@@ -577,7 +578,7 @@ legal advice.
 
 | Component and pin | Role and mode | Source read | Licence as read | Verdict | Conditions | Unverified |
 |---|---|---|---|---|---|---|
-| `python-build-standalone` release `20261201` (tag of the same name, published 2026-12-01), archive `cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz`, 68,214,832 bytes | The one supported interpreter, CPython 3.12 on Linux x86-64 with glibc (ADR-041 decisions 30 and 46); tool and user-installs, never shipped (G4-D2) | The archive as `github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz` and the release's `SHA256SUMS` from the same directory (SHA-256 `a051a3a0f56c2c3af4f2cc27c5a169a27ed08262b7b1fda8d1c4fae9386df544`, 990 lines), whose line for the archive is the SHA-256 above and equals the hash of the file as fetched; the archive itself, listed and unpacked outside the repository: 4,571 files, `python/bin/python3.12` (ELF 64-bit LSB executable, x86-64, dynamically linked against `libc.so.6`, 68,215,040 bytes), `python/lib/libpython3.12.so.1.0` (6,634,800 bytes), `python/lib/python3.12/` with the standard library, `LICENSE.txt`, and `lib-dynload/` holding `_crypt`, `_dbm` and `_tkinter`; `python/lib/libtcl9.0.so`, `python/lib/libtcl9tk9.0.so` and the Tcl/Tk runtime directories `tcl9.0`, `tk9.0`, `itcl4.3.8` and `thread3.0.6`; the release's build list `pythonbuild/downloads.json` at the tag, which names the version of each library; the strings and symbols of `python/bin/python3.12` | The archive carries one licence file, CPython's `LICENSE.txt` (12.3), and no text of the eleven libraries it links or of the Tcl/Tk it bundles (12.4). The interpreter's own strings name the versions that the build list does: "OpenSSL 3.5.10 1 Dec 2026", `expat_2.11.0`, `3.54.1` of SQLite, "ncurses 6.5.20240427", `4.0.0` of libmpdecimal, `3.8.2` of libffi, and `1.0.8`, `5.8.4`, `9.0.4` | ok | Fetched by URL and SHA-256 into a cache outside the tree and unpacked there (G4-D2, G4-D45); run by the Python job, `make python`, `make check` through `make plugin-check`, `make templates`, `make builder` and `make remote-runtime`, and by no other process; copied into no artifact, mirrored nowhere and baked into no image (L5); never patched. The entries `cpython` and `cpython-stdlib` enter with X4's build commit | The wheels and archives for the other platforms of the release, the compiler that built the archive, and the Red Hat packages behind it; the behaviour of an interpreter that is run, since no program was run by this reading |
+| `python-build-standalone` release `20261201` (tag of the same name, published 2026-12-01), archive `cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz`, 68,214,832 bytes | The one supported interpreter, CPython 3.12 on Linux x86-64 with glibc (ADR-041 decisions 30 and 46); tool and user-installs, never shipped (G4-D2) | The archive as `github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz` and the release's `SHA256SUMS` from the same directory (SHA-256 `a051a3a0f56c2c3af4f2cc27c5a169a27ed08262b7b1fda8d1c4fae9386df544`, 990 lines), whose line for the archive is the SHA-256 above and equals the hash of the file as fetched; the archive itself, listed and unpacked outside the repository: 4,571 files, `python/bin/python3.12` (ELF 64-bit LSB executable, x86-64, dynamically linked against `libc.so.6`, 68,215,040 bytes), `python/lib/libpython3.12.so.1.0` (6,634,800 bytes), `python/lib/python3.12/` with the standard library, `LICENSE.txt`, and `lib-dynload/` holding `_crypt`, `_dbm` and `_tkinter`; `python/lib/libtcl9.0.so`, `python/lib/libtcl9tk9.0.so` and the Tcl/Tk runtime directories `tcl9.0`, `tk9.0`, `itcl4.3.8` and `thread3.0.6`; the release's build list `pythonbuild/downloads.json` at the tag, which names the version of each library; the strings and symbols of `python/bin/python3.12` | The archive carries one licence file, CPython's `LICENSE.txt` (12.3), and no text of the eleven libraries it links or of the Tcl/Tk it bundles (12.4). The interpreter's own strings name the versions that the build list does: "OpenSSL 3.5.10 1 Dec 2026", `expat_2.11.0`, `3.54.1` of SQLite, "ncurses 6.5.20240427", `4.0.0` of libmpdecimal, `3.8.2` of libffi, and `1.0.8`, `5.8.4`, `9.0.4` | ok | Fetched by URL and SHA-256 into a cache outside the tree and unpacked there (G4-D2, G4-D45); run by the Python job, `make python`, `make check` through `make plugin-check`, and `make templates`; copied into no artifact, mirrored nowhere and baked into no image (L5); never patched. The entries `cpython` and `cpython-stdlib` enter with X4's build commit | The wheels and archives for the other platforms of the release, the compiler that built the archive, and the Red Hat packages behind it; the behaviour of an interpreter that is run, since no program was run by this reading |
 | `actions/setup-python` (12.7), as the form an author's runner installs the interpreter in | The interpreter on an author's machine and in the template's workflow | Its `action.yml` and `LICENSE` at the commit | MIT | ok | Nothing of it ships; the interpreter it installs is the `user-installs` mode of `cpython` | What its `versions-manifest` holds at that commit, and the archive of each Python version it may install |
 
 ### 12.3 The standard library, and the two data files of group 4
@@ -606,9 +607,10 @@ it at the tag or the commit that the build list names
 (`raw.githubusercontent.com/<owner>/<project>/<tag or commit>/<path>`), and, for
 the four projects whose release is a source archive and not a repository tag,
 inside the archive of that release as the build list names it, unpacked outside
-the repository. The archive's build list names the development libraries that its
-interpreter links statically, OpenSSL, libffi, SQLite, expat, mpdecimal, zlib,
-bzip2 and xz, and, beside them, ncurses, libedit, libuuid and Tcl/Tk; the strings and the symbol table of `python/bin/python3.12` name the
+the repository. The eleven statically linked libraries are OpenSSL, libffi,
+SQLite, expat, mpdecimal, zlib, bzip2, xz, libedit, ncurses and libuuid.
+Tcl/Tk is separate: the archive holds two shared objects for it. The strings
+and the symbol table of `python/bin/python3.12` name the
 version of each that prints one, and `pkgconf`, `autoconf`, `m4`, `patchelf` and
 the compiler of the release appear in the list as tools of the build, not as
 libraries of the archive (they are in no file of it).
