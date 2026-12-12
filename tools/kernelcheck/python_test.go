@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -241,6 +243,28 @@ func TestPythonMarks(t *testing.T) {
 			t.Errorf("an xfail without strict=True: %v", err)
 		}
 	})
+}
+
+func TestPythonMarkWithAnExplicitContinuation(t *testing.T) {
+	do := func(t testing.TB) {
+		root := t.TempDir()
+		write(t, root, "python/tests/test_marks.py", strings.Join([]string{
+			`@pytest.mark.xfail \`,
+			`    (strict=True, reason="expectfail: continued")`,
+			`def test_first(): assert False`,
+			`@pytest.mark.xfail(strict=True, reason="expectfail: next")`,
+			`def test_next(): assert False`,
+		}, "\n"))
+		got, err := expectFailMarks(root)
+		want := []string{
+			"python/tests/test_marks.py:1: expectfail: continued",
+			"python/tests/test_marks.py:4: expectfail: next",
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("marks %q, err %v; want %q", got, err, want)
+		}
+	}
+	expectfail.Run(t, "the mark reader stops before the continued argument list", do)
 }
 
 func TestPythonMarksIgnoreParenthesesInReasons(t *testing.T) {
