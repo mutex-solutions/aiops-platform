@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -280,6 +281,43 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 		}
 	}
 	do(t)
+}
+
+// A failed write must put the original document back, not a temporary copy with
+// a different mode. A backup in the system temporary directory cannot be renamed
+// back into the plugin when the two directories are on different filesystems.
+func TestFailedPythonWritePreservesTheAuthorsManifest(t *testing.T) {
+	do := func(t testing.TB) {
+		dir := pythonPlugin(t)
+		path := filepath.Join(dir, "plugin.yaml")
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		original, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
+		t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
+		invalid := filepath.Join(t.TempDir(), "bad.yaml")
+		if err := os.WriteFile(invalid, []byte("# incomplete\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := tree(t, dir)
+		for _, tc := range []struct{ code, output string }{{"1", invalid}, {"0", ""}, {"0", invalid}} {
+			t.Setenv("AIOPS_TEST_SDK_WRITES", tc.output)
+			t.Setenv("AIOPS_TEST_SDK_CODE", tc.code)
+			ds, err := (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir, Write: true})
+			if err != nil || len(ds) == 0 || ds[0].Check != "2" {
+				t.Fatalf("failed write: %+v, %v; want a step 2 diagnostic", ds, err)
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(original, after) || after.Mode() != original.Mode() || !slices.Equal(tree(t, dir), before) {
+				t.Errorf("failed write (exit %s): original manifest, mode or content changed: %v", tc.code, err)
+			}
+		}
+	}
+	expectfail.Run(t, "a failed write restores a copy from another directory instead of the original manifest", do)
 }
 
 // Step 3 of a Python plugin: the directory holds plugin.toml, so no Go rule runs on it,
