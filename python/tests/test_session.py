@@ -377,6 +377,31 @@ def test_a_refused_register_gives_activated_unknown_with_its_text_and_disposes()
     stage.close()
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: serve() sends a Register whose frame is over the bound of 4 MiB, and the transport ends the session")
+def test_a_register_over_the_bound_is_refused_locally_and_the_session_stays():
+    # The bound of decision 19 holds the frame itself: a name under 4 MiB whose frame is
+    # over the bound is refused by the SDK before it is sent, with the bound of the table
+    # of decision 10. The kernel answers no Register, so the reading of a refused Register
+    # (G4-D47) does not apply, and the session stays.
+    class Huge(echoers_v0.Echoer):
+        def registration_name(self, config):
+            return "n" * (errors.MESSAGE_BYTES - 16)
+
+    host = Host(declarations(contributions=contributions(Huge), definitions=(echoers_v0.DEFINITION,)))
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage)
+    frame = stage.next()
+    assert frame.WhichOneof("message") == "activated"
+    assert frame.activated.status.code == errors.RESOURCE_EXHAUSTED
+    assert frame.activated.status.reason == "bound"
+    assert "over the bound of 4194304" in frame.activated.status.message
+    assert host.activations == {}
+    stage.push(id=7, ping=remote_v0_pb2.Ping())
+    assert stage.next().WhichOneof("message") == "pong"
+    stage.close()
+
+
 def test_a_deactivate_of_an_unknown_activation_is_refused_protocol():
     stage = Stage(Host(declarations()))
     open_session(stage)
