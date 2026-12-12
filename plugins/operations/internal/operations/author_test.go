@@ -3,6 +3,7 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -198,6 +199,30 @@ func TestNewReadsTheRuntime(t *testing.T) {
 		t.Errorf("a refused plugin new wrote %s", dir)
 	}
 
+}
+
+// plugin new writes the Python template of each registry whose definition is marked
+// contrib, echoers and stampers, with and without --runtime remote, whose default for the
+// language is the runtime that the template is asked for (ADR-061 decision 50; G4-D49).
+// A registry that has no Python form is another language's, and the toolbox refuses it.
+func TestNewWritesThePythonTemplateOfEachContributedRegistry(t *testing.T) {
+	for _, reg := range []string{"echoers", "stampers"} {
+		for _, runtime := range []string{"", "remote"} {
+			b := &templateBox{files: map[string][]byte{"plugin.toml": []byte("id = \"acme/" + reg + "\"\n")}}
+			dir := filepath.Join(t.TempDir(), reg+"-"+cmp.Or(runtime, "default"))
+			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: reg, ID: "acme/" + reg, Lang: "python", Runtime: runtime, Dir: dir})
+			if err != nil || len(b.asked) != 1 || b.asked[0].Lang != "python" || b.asked[0].Runtime != "remote" || len(w.Paths) != 2 {
+				t.Errorf("New of the Python form of %s at the runtime %q = %v, %v; want the template asked for python in the runtime remote, and its two files",
+					reg, runtime, w.Paths, err)
+				continue
+			}
+			for _, p := range w.Paths {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("New of the Python form of %s wrote no %s: %v", reg, p, err)
+				}
+			}
+		}
+	}
 }
 
 // connector writes the pack of TestNewConnector and returns its directory.

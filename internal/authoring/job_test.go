@@ -4,6 +4,7 @@ package authoring
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io/fs"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	commands "github.com/mutex-solutions/aiops-platform/sdk/def/commands/v0/conformance"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0/conformance"
 	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -253,7 +255,51 @@ func TestTemplateJob(t *testing.T) {
 			j.t = t
 			remoteJob(j, repo, sum, reg)
 		})
+		t.Run(reg+"-python", func(t *testing.T) {
+			j.t = t
+			pythonJob(j, reg)
+		})
 	}
+}
+
+// pythonJob is the case of the Python template of reg in the template job (ADR-061
+// decision 51; G4-D24): plugin new --lang python writes the plugin and no plugin.yaml,
+// which aiops-sdk manifest writes from plugin.toml and the decorators; plugin check
+// passes steps 1 to 3, and steps 4 and 5 name the binary that drives a remote process,
+// which this aiopsctl does not carry. The step of the entrypoint is never reached, so no
+// interpreter runs here.
+func pythonJob(j templateJob, reg string) {
+	expectfail.Run(j.t, "the Python template of the registries is not written yet", func(t testing.TB) {
+		j.t = t
+		work := t.TempDir()
+		id := "acme/job-" + reg + "-python"
+		if r := j.run(work, j.bin, "plugin", "new", reg, id, "--lang", "python"); r.code != 0 {
+			t.Fatalf("plugin new %s --lang python: exit %d\n%s", reg, r.code, r.errOut)
+		}
+		dir := filepath.Join(work, "job-"+reg+"-python")
+		if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
+			t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
+		}
+		sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
+		if r := j.run(dir, sdk, "manifest", dir); r.code != 0 {
+			t.Fatalf("aiops-sdk manifest: exit %d\n%s%s", r.code, r.out, r.errOut)
+		}
+		r, rep, texts := j.check(dir)
+		var outcomes []string
+		for _, s := range rep.Steps {
+			outcomes = append(outcomes, s.Outcome)
+		}
+		if want := []string{"pass", "pass", "pass", "fail", "fail", "skipped", "skipped", "skipped"}; r.code != 1 || !slices.Equal(outcomes, want) {
+			t.Errorf("plugin check: exit %d, steps %v; want %v\n%s\n%s", r.code, outcomes, want, r.out, r.errOut)
+		}
+		for _, n := range []int{4, 5} {
+			if !slices.ContainsFunc(texts[n], func(s string) bool {
+				return strings.Contains(s, "embeds no binary") && strings.Contains(s, builder.RemoteBinary)
+			}) {
+				t.Errorf("step %d: %q; want the binary that this aiopsctl lacks, %s\n%s", n, texts[n], builder.RemoteBinary, r.errOut)
+			}
+		}
+	})
 }
 
 // remoteJob is the case of the remote Go form of reg in the template job: plugin new
