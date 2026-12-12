@@ -24,8 +24,9 @@ jobs:
           python-version: "3.12.16"
       - name: dependencies
         run: |
-          pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt
-          pip install --no-index --find-links wheels --no-deps -r requirements.txt -r requirements-test.txt
+          pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r constraints.txt -r constraints-test.txt
+          pip install --no-index --find-links wheels --no-deps -r requirements.txt
+          pip install --no-index --find-links wheels -r requirements-test.txt
       # Install the aiopsctl of the release the plugin is built against here, downloaded
       # by its version and digest and verified. No release publishes one to download
       # yet, so the step stops the job, naming that install, when none is on PATH.
@@ -37,3 +38,7 @@ jobs:
           }
       - name: plugin check
         run: aiopsctl plugin check ./
+      - name: tests
+        run: pytest tests
+        env:
+          AIOPSCTL: aiopsctl

@@ -44,7 +44,9 @@ jobs:
           }
       - name: plugin check
         run: aiopsctl plugin check ./
+{{- if eq .Lang "python"}}
       - name: tests
         run: pytest tests
         env:
           AIOPSCTL: aiopsctl
+{{- end}}

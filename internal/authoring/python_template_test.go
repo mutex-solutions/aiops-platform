@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -469,18 +468,16 @@ func TestPythonTemplateRunsItsTestAndTheExampleMatches(t *testing.T) {
 	if !strings.Contains(w, "- name: tests\n        run: pytest tests\n        env:\n          AIOPSCTL: aiopsctl") {
 		t.Errorf("the Python workflow runs no pytest step:\n%s", w)
 	}
-	expectfail.Run(t, "the example ships the workflow of before the repair, which runs no test", func(tb testing.TB) {
-		files, err := (Tools{SDK: "v0.0.0"}).Template(tb.Context(), launch.TemplateRequest{
-			Registry: "stampers", ID: "example/stamper-remote", Lang: "python", Runtime: "remote"})
-		if err != nil {
-			tb.Fatalf("the template of the example: %v", err)
-		}
-		onDisk, err := os.ReadFile(filepath.Join("..", "..", "examples", "stamper-remote", ".github", "workflows", "check.yml"))
-		if err != nil {
-			tb.Fatal(err)
-		}
-		if !bytes.Equal(onDisk, files[".github/workflows/check.yml"]) {
-			tb.Errorf("the example's workflow differs from the template's:\n%s\n--- the template:\n%s", onDisk, files[".github/workflows/check.yml"])
-		}
-	})
+	example, err := (Tools{SDK: "v0.0.0"}).Template(t.Context(), launch.TemplateRequest{
+		Registry: "stampers", ID: "example/stamper-remote", Lang: "python", Runtime: "remote"})
+	if err != nil {
+		t.Fatalf("the template of the example: %v", err)
+	}
+	onDisk, err := os.ReadFile(filepath.Join("..", "..", "examples", "stamper-remote", ".github", "workflows", "check.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(onDisk, example[".github/workflows/check.yml"]) {
+		t.Errorf("the example's workflow differs from the template's:\n%s\n--- the template:\n%s", onDisk, example[".github/workflows/check.yml"])
+	}
 }

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -345,19 +344,17 @@ func TestNoTemplateFileIsGo(t *testing.T) {
 // neither runs pytest, and only the Python form's does (ADR-061 decision 51, the first
 // confirmation round's repair; ADR-060 decision 24).
 func TestTheWorkflowRunsNoTestOutsideThePythonForm(t *testing.T) {
-	expectfail.Run(t, "the pytest step stands outside the Python branch, so a Go or connector workflow runs it", func(tb testing.TB) {
-		for _, reg := range append(slices.Clone(templates.Registries), templates.Connector) {
-			d, err := templates.NewData("acme/echo-loud", "v0.3.0", false)
-			if err != nil {
-				tb.Fatal(err)
-			}
-			files, err := templates.Render(reg, d)
-			if err != nil {
-				tb.Fatalf("%s: %v", reg, err)
-			}
-			if w := string(files[".github/workflows/check.yml"]); strings.Contains(w, "pytest") {
-				tb.Errorf("the %s workflow runs pytest:\n%s", reg, w)
-			}
+	for _, reg := range append(slices.Clone(templates.Registries), templates.Connector) {
+		d, err := templates.NewData("acme/echo-loud", "v0.3.0", false)
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		files, err := templates.Render(reg, d)
+		if err != nil {
+			t.Fatalf("%s: %v", reg, err)
+		}
+		if w := string(files[".github/workflows/check.yml"]); strings.Contains(w, "pytest") {
+			t.Errorf("the %s workflow runs pytest:\n%s", reg, w)
+		}
+	}
 }

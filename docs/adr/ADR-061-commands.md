@@ -2902,6 +2902,16 @@ such runs can be made; none was made for this text.
     leaving the test to `plugin check`, which runs the suite through the fixture and
     reads not the plugin's own test.
 
+    Note of 2026-12-13, the second confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The step that runs the plugin's own test stands
+    inside the branch of the Python form: a Go plugin and a connector have no test of the
+    template to run, and the first round's step, placed after the branch, ran `pytest
+    tests` in every form and exited 127 on the runner. The example's workflow is rendered
+    from the template again, and a case holds each Go and connector workflow to no pytest
+    step and the example's file to the template's. Not chosen: one workflow per language,
+    which the branch exists to avoid (G4-D27); and a step conditional on the runner's
+    matrix, which the template decides when it writes the file.
+
     Note of 2026-12-12, the first confirmation round of group 4, decided under the
     owner's delegation of 2026-12-05. `plugin check --write` asks the toolbox to
     generate every directory before step 1 reads it, and step 2 generates again and
