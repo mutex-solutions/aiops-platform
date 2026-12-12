@@ -780,6 +780,23 @@ def test_a_callback_whose_deadline_has_passed_is_refused_locally():
     assert session.out.empty()
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: an expired callback is reported as cancelled")
+@pytest.mark.parametrize("busy", [False, True])
+def test_an_expired_callback_is_not_a_cancellation(busy):
+    session, activation = bare_session()
+    # The context reports ended for both cancellation and deadline expiry.
+    end = time.monotonic() - 1.0
+    if busy:
+        session.sending.acquire()
+    try:
+        with pytest.raises(errors.DeadlineExceeded):
+            envelope(activation, end, ended=lambda: time.monotonic() >= end).call("Echo", b"x")
+    finally:
+        if busy:
+            session.sending.release()
+    assert session.out.empty()
+
+
 def test_a_callback_cancelled_at_the_send_lock_is_refused_locally():
     session, activation = bare_session()
     session.sending.acquire()
