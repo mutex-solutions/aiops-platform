@@ -377,7 +377,6 @@ def test_a_refused_register_gives_activated_unknown_with_its_text_and_disposes()
     stage.close()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: serve() sends a Register whose frame is over the bound of 4 MiB, and the transport ends the session")
 def test_a_register_over_the_bound_is_refused_locally_and_the_session_stays():
     # The bound of decision 19 holds the frame itself: a name under 4 MiB whose frame is
     # over the bound is refused by the SDK before it is sent, with the bound of the table

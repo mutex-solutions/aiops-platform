@@ -265,20 +265,16 @@ class Session:
             except _text.Utf8Error as exc:
                 return errors.status_of(exc, what=f"the registration_name of {decl.cls.__name__}")
             status = self._register(activation, Target("contribution", str(decl.definition), instance, str(name)))
-            if status is None:
-                return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
             if not status.ok():
-                return errors.Status(errors.UNKNOWN, "", status.message)
+                return status
             activation.instances.append((decl, instance))
         for decl in decls.listeners:
             status = self._register(activation, Target("listener", str(decl.definition), decl.func, decl.stage), decl.hook.name, decl.stage)
-            if status is None:
-                return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
             if not status.ok():
-                return errors.Status(errors.UNKNOWN, "", status.message)
+                return status
         return errors.Status()
 
-    def _register(self, activation: Activation, target: Target, hook: str = "", stage: str = "") -> errors.Status | None:
+    def _register(self, activation: Activation, target: Target, hook: str = "", stage: str = "") -> errors.Status:
         """_register sends a Register and waits for its Result, which G4-D47 requires before Activated."""
         register = remote_v0_pb2.Register(activation=wire_id(activation.name), definition=target.definition)
         if hook:
@@ -291,15 +287,22 @@ class Session:
             return errors.status_of(exc)
         with activation.lock:
             if not activation.active:
-                return errors.inactive(errors.INACTIVE_EFFECT)
+                return errors.status_of(errors.inactive(errors.INACTIVE_EFFECT))
             activation.next_effect += 1
             effect = activation.next_effect
             activation.targets[effect] = target
         register.effect_id = effect
-        answer = self.ask(remote_v0_pb2.PluginFrame(register=register))
-        if answer is None:
-            return None
-        status = read(answer.result.status)
+        try:
+            answer = self.ask(remote_v0_pb2.PluginFrame(register=register))
+        except errors.RemoteError as refusal:
+            # No frame left the SDK. Only a refusal in a peer's Result becomes UNKNOWN.
+            status = errors.status_of(refusal)
+        else:
+            if answer is None:
+                return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
+            status = read(answer.result.status)
+            if not status.ok():
+                status = errors.Status(errors.UNKNOWN, "", status.message)
         if not status.ok():
             with activation.lock:
                 activation.targets.pop(effect, None)
@@ -350,11 +353,14 @@ class Session:
 
     def put(self, frame) -> queue.Queue:
         """put gives frame the next id and queues it; its caller holds the lock of the sends."""
-        self.next_id += 1
-        frame.id = self.next_id
+        frame.id = self.next_id + 1
+        encoded = frame.SerializeToString()
+        if len(encoded) > errors.MESSAGE_BYTES:
+            raise errors.bound(f"a frame of {len(encoded)} bytes over the bound of {errors.MESSAGE_BYTES}")
+        self.next_id = frame.id
         waiter: queue.Queue = queue.Queue(maxsize=1)
         self.pending[frame.id] = waiter
-        self.out.put(frame.SerializeToString())
+        self.out.put(encoded)
         return waiter
 
     def wait(self, frame_id: int, waiter: queue.Queue):
