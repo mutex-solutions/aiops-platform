@@ -585,6 +585,33 @@ def test_the_count_is_the_pool_and_the_transport_limit_beside_it():
     assert transport._state.interceptor_pipeline is None
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: the socket is bound before serve installs its termination handler")
+def test_serve_handles_sigterm_as_soon_as_the_socket_is_visible(tmp_path):
+    # Signal at the bind boundary, rather than racing the parent against server startup.
+    (tmp_path / "smoke").mkdir()
+    (tmp_path / "smoke" / "__init__.py").touch()
+    (tmp_path / "smoke" / "__main__.py").write_text('''
+import os
+import signal
+from aiops_sdk import _listen, serve
+
+bind = _listen.Listener.add
+def bind_and_signal(listener, server):
+    bind(listener, server)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+_listen.Listener.add = bind_and_signal
+serve()
+''')
+    (tmp_path / "plugin.yaml").write_text('id: "aiops-test/smoke"\nversion: 0.0.1\n')
+    run = tmp_path / "run"
+    run.mkdir(mode=0o700)
+    env = dict(os.environ, AIOPS_REMOTE_LISTEN=str(run / "s.sock"))
+    env.pop("AIOPS_REMOTE_CREDENTIALS", None)
+    result = subprocess.run([sys.executable, "-B", "-m", "smoke"], cwd=tmp_path, env=env, capture_output=True, timeout=5)
+    assert result.returncode == 0, result.stderr
+
+
 def test_serve_exits_zero_within_five_seconds_on_sigterm(tmp_path):
     package = tmp_path / "smoke"
     package.mkdir()
