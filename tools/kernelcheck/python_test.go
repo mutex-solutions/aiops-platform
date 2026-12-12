@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -172,7 +170,7 @@ func TestPythonImportsNextToPunctuation(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "U2 misses from imports delimited by punctuation", do)
+	do(t)
 }
 
 // The Python line count of ADR-063 decisions 36 and 53: every .py under python/ counts,

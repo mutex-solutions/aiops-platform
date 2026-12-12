@@ -505,6 +505,10 @@ func pyStatements(code string) []pyStmt {
 	return out
 }
 
+// pyFrom matches import as a token: a relative dot may precede it, and either a star
+// or an opening parenthesis may follow it, without space on that side.
+var pyFrom = regexp.MustCompile(`^from([ .].*?[ .]|\.)import([ (*].*)$`)
+
 // pyParse reads one statement of a Python file, with no continuation, as the imports it
 // names. A compound statement is cut at each colon that stands outside brackets, so the
 // suite of a one-liner, or of one nested in another, is read as the statements it holds.
@@ -521,13 +525,10 @@ func pyParse(line int, text string) []pyStmt {
 				out = append(out, pyStmt{line: line, mod: mod})
 			}
 		}
-	case strings.HasPrefix(text, "from "):
-		rest := text[len("from "):]
-		i := strings.Index(rest, " import ")
-		if i < 0 {
-			return nil
+	case strings.HasPrefix(text, "from"):
+		if parts := pyFrom.FindStringSubmatch(text); parts != nil {
+			out = append(out, pyStmt{line: line, mod: strings.ReplaceAll(parts[1], " ", ""), names: pyNames(parts[2])})
 		}
-		out = append(out, pyStmt{line: line, mod: strings.ReplaceAll(rest[:i], " ", ""), names: pyNames(rest[i+len(" import "):])})
 	}
 	return out
 }
