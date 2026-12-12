@@ -16,7 +16,6 @@ import (
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -71,9 +70,7 @@ func TestTheRemotePythonExampleIsInNoTable(t *testing.T) {
 		!bytes.Contains(m, []byte("\nruntimes:\n  - \"remote\"\n")) {
 		t.Errorf("the manifest of the remote Python example: %v\n%s", err, m)
 	}
-	expectfail.Run(t, "the wildcard embeds the Python example in the Go manifest set", func(t testing.TB) {
-		if _, err := fs.Stat(examples.Manifests, "stamper-remote/plugin.yaml"); !os.IsNotExist(err) {
-			t.Errorf("the Go test release must not embed the Python plugin manifest: %v", err)
-		}
-	})
+	if _, err := fs.Stat(examples.Manifests, "stamper-remote/plugin.yaml"); !os.IsNotExist(err) {
+		t.Errorf("the Go test release must not embed the Python plugin manifest: %v", err)
+	}
 }

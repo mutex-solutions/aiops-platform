@@ -339,8 +339,9 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
     `sdk/def/operations/`, the fake and the suite of that definition included,
     and never an id. The example of standing rule 2 is
     `examples/stamper-remote`, id `example/stamper-remote`, in no module table
-    and out of `examples.Plugins()` and `Manifests`, as group 3's
-    `examples/echoer-remote` is; the base image entry never carries the bare
+    and out of `examples.Plugins()` and `Manifests`. Group 3's remote Go
+    example is also in no table, but its manifest is embedded for the Go tests
+    (G3-D15). The base image entry never carries the bare
     word `python`; and the package `packaging` carries the plain English word as
     one of its `names`, under decision 35, listed for the owner at the release
     because U1 then refuses it in `sdk/`, `boot/`, `loader/`, ids and the doc
