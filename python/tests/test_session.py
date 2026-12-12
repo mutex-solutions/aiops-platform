@@ -401,6 +401,31 @@ def test_a_register_over_the_bound_is_refused_locally_and_the_session_stays():
     stage.close()
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: a registration_name that is not a str kills the thread of the changes")
+def test_a_registration_name_that_is_not_a_str_is_a_panic_and_the_session_stays(caplog):
+    # A result outside the contract (G4-D17): a registration_name that returns no str is
+    # read as a panic, INTERNAL with no reason and the traceback in the log; the thread of
+    # the changes survives it, and the activation is disposed of.
+    class Numbered(echoers_v0.Echoer):
+        def registration_name(self, config):
+            return 123
+
+    host = Host(declarations(contributions=contributions(Numbered), definitions=(echoers_v0.DEFINITION,)))
+    stage = Stage(host)
+    open_session(stage)
+    with caplog.at_level(logging.ERROR, logger="aiops_sdk"):
+        activate(stage)
+        frame = stage.next()
+    assert frame.WhichOneof("message") == "activated"
+    assert frame.activated.status.code == errors.INTERNAL and frame.activated.status.reason == ""
+    assert "the registration_name of Numbered" in frame.activated.status.message
+    assert "not a str" in caplog.text
+    assert host.activations == {}
+    stage.push(id=7, ping=remote_v0_pb2.Ping())
+    assert stage.next().WhichOneof("message") == "pong"
+    stage.close()
+
+
 def test_a_deactivate_of_an_unknown_activation_is_refused_protocol():
     stage = Stage(Host(declarations()))
     open_session(stage)
