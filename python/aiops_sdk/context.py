@@ -13,15 +13,17 @@ committed config, and one in flight keeps the config it began with (G4-D50).
 from __future__ import annotations
 
 import math
-import re
 import time
 
 from . import _text, errors
 
+#: The names that the call context holds, which a callbacks dict may not take (G4-D12).
+MEMBERS = frozenset({"config", "activation", "log", "time_remaining", "cancelled"})
+
 
 def attribute(key) -> str:
-    """attribute is the name of the call-context attribute of a callback key: its object in lower case."""
-    return re.sub(r"[^A-Za-z0-9]+", "_", key.name).lower()
+    """attribute is the name of the call-context attribute of a callback key, which the key carries."""
+    return key.attribute
 
 
 class Context:
@@ -34,6 +36,8 @@ class Context:
         self._deadline = deadline
         self._cancelled = cancelled
         for name, envelope in callbacks.items():
+            if name in MEMBERS:
+                raise errors.AttributeClash(f"the callback attribute {name} is a member of the call context")
             setattr(self, name, envelope)
 
     def time_remaining(self) -> float | None:

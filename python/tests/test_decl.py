@@ -144,7 +144,7 @@ def test_contributes_refuses_a_name_that_is_no_object_of_a_module():
     with pytest.raises(_decl.DeclarationError):
         _decl.contributes("echoers")
     with pytest.raises(_decl.DeclarationError):
-        _decl.contributes(generated.DEFINITION, needs=[Key(name="probe", major=0)])(Echoer)
+        _decl.contributes(generated.DEFINITION, needs=[Key(name="probe", major=0, attribute="probe")])(Echoer)
 
 
 def test_needs_and_wants_stand_on_both_decorators():

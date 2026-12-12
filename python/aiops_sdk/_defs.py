@@ -26,10 +26,16 @@ class Definition(NamedTuple):
 
 
 class Key(NamedTuple):
-    """A registry key of a definition, or a key that a plugin calls through the context."""
+    """A registry key of a definition, or a key that a plugin calls through the context.
+
+    ``attribute`` is the name of the call-context attribute of the key, which the one rule
+    of ``tools/internal/pynames`` computes when it writes the module, so that the Python
+    side reads the name the Go side refused (G4-D12).
+    """
 
     name: str
     major: int
+    attribute: str
 
 
 class Hook(NamedTuple):

@@ -116,6 +116,10 @@ class NoDeadline(Exception):
     """A callback of a call whose context has no deadline (ADR-041 decision 16)."""
 
 
+class AttributeClash(ValueError):
+    """A callbacks dict names a member of the call context (ADR-041 decisions 16 and 32; G4-D12)."""
+
+
 def protocol(message: str) -> RemoteError:
     """protocol is the refusal of a message that breaks an order or a form of ADR-041."""
     return RemoteError(INVALID_ARGUMENT, message, PROTOCOL, sdk=True)

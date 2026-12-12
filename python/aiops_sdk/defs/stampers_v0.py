@@ -16,7 +16,7 @@ from ._stampers_v0_pb2 import StampReply, StampRequest
 DEFINITION = Definition(name="stampers", major=0, minor=2, mark="contrib")
 
 #: The registry key that a contribution of this definition provides.
-STAMPERS = Key(name="stampers", major=0)
+STAMPERS = Key(name="stampers", major=0, attribute="stampers")
 
 
 class Stamper(Contribution):

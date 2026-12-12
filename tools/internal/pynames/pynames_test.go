@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	expectfail "github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -113,16 +112,14 @@ func TestRefusals(t *testing.T) {
 	}
 	// Every definition whose module declares keys gives each key a context attribute, so
 	// the refusal above stands whatever its mark (G4-D12; the first confirmation round).
-	expectfail.Run(t, "a contrib definition's key may take an attribute of the call context", func(tb testing.TB) {
-		err := pynames.Check(pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"config"}})
-		if err == nil || !strings.Contains(err.Error(), "config is an attribute of the call context") {
-			tb.Errorf("a contrib definition whose key is config: %v; want the refusal of G4-D12", err)
-		}
-		ok := pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"echoers"}}
-		if err := pynames.Check(ok); err != nil {
-			tb.Errorf("a contrib definition whose key is echoers: %v; want no refusal", err)
-		}
-	})
+	err := pynames.Check(pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"config"}})
+	if err == nil || !strings.Contains(err.Error(), "config is an attribute of the call context") {
+		t.Errorf("a contrib definition whose key is config: %v; want the refusal of G4-D12", err)
+	}
+	good := pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"echoers"}}
+	if err := pynames.Check(good); err != nil {
+		t.Errorf("a contrib definition whose key is echoers: %v; want no refusal", err)
+	}
 	// A module whose names the rule gives is no refusal.
 	ok := pynames.New("echoers_v0")
 	_ = ok.Add("the message EchoRequest", "EchoRequest")

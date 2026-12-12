@@ -1373,6 +1373,17 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     together, and the same line of the Python job. Not chosen: a cap of 2,900, which the
     count passes.
 
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05 (G4-D1, G4-D14). The hand-written Python of
+    `aiops-sdk` measures 3,007 lines at the commit that repairs the attribute of a
+    callback key, over the provisional cap of 3,000 that the notes above fix: the key
+    object carries its attribute, the context refuses a member of its own, and the error
+    is one class. The provisional cap rises to 3,100, the least whole hundred above the
+    count, in the Makefile, `ci.yml` and the caps list of `tools/kernelcheck` together,
+    and the same line of the Python job. Not chosen: a cap of 3,000, which the count
+    passes; and a second count for the Python SDK's error classes, which the round rule
+    of this decision does not admit.
+
 ### CI jobs
 
 37. Added to `.github/workflows/ci.yml` and mirrored in the Makefile, as at S2a (ADR-060

@@ -408,7 +408,7 @@ func pyModule(d plugingen.Definition, f *descriptorpb.FileDescriptorProto, s *de
 			p("#: The keys that a plugin calls through the call context.")
 		}
 		for _, k := range keys {
-			p("%s = Key(name=%q, major=%d)", pynames.Object(k), k, d.Major)
+			p("%s = Key(name=%q, major=%d, attribute=%q)", pynames.Object(k), k, d.Major, pynames.Attribute(k))
 		}
 		p("")
 	}

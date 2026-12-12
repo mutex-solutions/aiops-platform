@@ -16,7 +16,7 @@ from ._echoers_v0_pb2 import EchoReply, EchoRequest
 DEFINITION = Definition(name="echoers", major=0, minor=2, mark="contrib")
 
 #: The registry key that a contribution of this definition provides.
-ECHOERS = Key(name="echoers", major=0)
+ECHOERS = Key(name="echoers", major=0, attribute="echoers")
 
 
 class Echoer(Contribution):

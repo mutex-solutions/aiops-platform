@@ -135,8 +135,9 @@ type Definition struct {
 // Check returns the refusals that the rule makes of the names of the module that d
 // declares, joined: a keyword of Python, two names of one module that are equal, a name
 // that the module's fixed names already hold, a method named registration_name or
-// config_updated, a request field named self or ctx, and a callback key whose context
-// attribute the call context holds (ADR-048 decision 31; G4-D8, G4-D10 to G4-D12).
+// config_updated, a request field named self or ctx, and a key whose context attribute
+// the call context holds, for every definition whose module declares keys (ADR-048
+// decision 31; G4-D8, G4-D10 to G4-D12).
 func Check(d Definition) error {
 	m := New(d.Module)
 	for _, msg := range d.Messages {
@@ -148,10 +149,9 @@ func Check(d Definition) error {
 			_ = m.Call("the method "+c.Name, c.Name)
 		}
 	}
-	if d.Mark == "contrib" || d.Mark == "callback" {
-		for _, k := range d.Keys {
-			_ = m.Add("the key "+Object(k), Object(k))
-		}
+	for _, k := range d.Keys {
+		_ = m.Add("the key "+Object(k), Object(k))
+		_ = m.Attribute("the key "+k, k)
 	}
 	for _, h := range d.Hooks {
 		_ = m.Add("the hook "+Object(h), Object(h))
@@ -159,11 +159,6 @@ func Check(d Definition) error {
 	for _, c := range d.Calls {
 		for _, f := range c.Fields {
 			_ = m.Field("the field "+f+" of the call "+c.Name, f)
-		}
-	}
-	if d.Mark == "callback" {
-		for _, k := range d.Keys {
-			_ = m.Attribute("the key "+k, k)
 		}
 	}
 	return m.Err()

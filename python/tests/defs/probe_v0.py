@@ -17,7 +17,7 @@ from ._probe_v0_pb2 import EchoReply, EchoRequest
 DEFINITION = Definition(name="probe", major=0, minor=1, mark="callback")
 
 #: The keys that a plugin calls through the call context.
-PROBE = Key(name="probe", major=0)
+PROBE = Key(name="probe", major=0, attribute="probe")
 
 #: The hooks that a plugin listens on, with the stages of each in chain order.
 PROBE_SEEN = Hook(name="probe/seen", stages=("early", "late"))
