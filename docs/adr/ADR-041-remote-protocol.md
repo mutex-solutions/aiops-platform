@@ -1477,6 +1477,15 @@ list against the code and the texts at `bbfd839` shows these facts:
       finish for at most 5 s and exits 0. With no common major it logs both lists
       (ADR-063 decision 28). It logs to the standard error stream; the telemetry
       callback arrives at S3 (ADR-063 decision 26).
+      - Note of 2026-12-12, the first confirmation round of group 4, decided under the
+        owner's delegation of 2026-12-05. "Lets calls in flight finish for at most 5 s"
+        is the wait of the transport's own event: `transport.stop(5)` starts the stop
+        and returns the event that grpcio sets once the server has stopped, so
+        `serve()` waits on that event for 5 s before it logs the calls still running
+        and leaves through `os._exit(0)`. Before, the process left about 7 ms after
+        SIGTERM and cut a call in flight. Not chosen: a second timer over the pool,
+        whose bound the transport's own event already gives; and `os._exit(0)` at once,
+        which is no 5 s.
     - It ignores unknown fields, messages, calls and feature names and applies the
       bounds of decision 19 (`07:1126`; ADR-063 decision 28).
 32. **The call context.** The first argument of every contribution method and of every

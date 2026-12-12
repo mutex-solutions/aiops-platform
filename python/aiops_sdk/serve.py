@@ -262,7 +262,7 @@ def serve(calls: int = 32) -> None:
 
     def stop(signum, frame):
         host.log.info("stopping on signal %d: no call is accepted, and the calls in flight have 5 s", signum)
-        transport.stop(5)
+        transport.stop(5).wait(5)
         host.log.warning("the calls still running at the end: %d", host.calls.in_flight)
         logging.shutdown()
         sys.stderr.flush()

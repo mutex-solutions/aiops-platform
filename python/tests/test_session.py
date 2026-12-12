@@ -564,14 +564,18 @@ def test_serve_exits_zero_within_five_seconds_on_sigterm(tmp_path):
             child.wait()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: serve() exits at once on SIGTERM and waits for no transport to stop")
 def test_serve_waits_for_the_transport_to_stop_before_it_exits(monkeypatch):
     order = []
 
+    fired = False
+
     class Event:
         def wait(self, timeout=None):
+            nonlocal fired
             order.append(("wait", timeout))
-            installed[signal.SIGTERM](signal.SIGTERM, None)
+            if not fired:
+                fired = True
+                installed[signal.SIGTERM](signal.SIGTERM, None)
             return True
 
     class Transport:
