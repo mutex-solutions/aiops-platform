@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 try:  # the commit before serve() exists: every case is marked expected to fail
-    from aiops_sdk import _decl, _listen, _schema, _session, errors
+    from aiops_sdk import _decl, _defs, _listen, _schema, _session, errors
     from aiops_sdk import serve as _serve_function
 
     serve = sys.modules["aiops_sdk.serve"]
@@ -680,9 +680,18 @@ def bare_session():
     return session, _session.Activation(session, NAME, None)
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: the context names a multi-word callback key by a rule of its own, which spells appExit appexit")
 def test_the_attribute_of_a_callback_key_is_its_object_in_lower_case():
     assert callctx.attribute(probe_v0.PROBE) == "probe"
     assert callctx.attribute(probe_v0.PROBE_SEEN) == "probe_seen"
+    assert callctx.attribute(_defs.Key(name="appExit", major=0, attribute="app_exit")) == "app_exit"
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: the context lets a callback envelope overwrite a member of its own")
+def test_the_context_refuses_a_callback_attribute_that_names_a_member_of_its_own():
+    with pytest.raises(errors.AttributeClash) as caught:
+        callctx.Context(None, "activation", None, None, lambda: False, {"config": object()})
+    assert str(caught.value) == "the callback attribute config is a member of the call context"
 
 
 def test_a_callback_with_no_deadline_is_refused_locally():
