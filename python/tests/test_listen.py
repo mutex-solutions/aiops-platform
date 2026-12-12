@@ -98,11 +98,27 @@ def test_a_kernel_file_that_holds_no_certificate_is_refused(tmp_path):
     assert str(caught.value).startswith(f"the credential directory {directory}: kernel.pem holds no certificate")
 
 
-def test_a_unix_value_is_read_as_a_tcp_address():
+@pytest.mark.xfail(strict=True, reason="expectfail: a unix: or uds: address is read as a TCP address, so its directory's mode and owner are never checked")
+@pytest.mark.parametrize("scheme", ["unix", "uds"])
+def test_a_unix_value_is_read_as_the_unix_form_and_its_directory_checked(tmp_path, scheme):
+    run = tmp_path / "run"
+    run.mkdir(mode=0o755)
+    address = f"{scheme}:{run}/s.sock"
     with pytest.raises(_listen.StartupError) as caught:
-        _listen.listen({_listen.LISTEN: "unix:/run/aiops.sock"})
+        _listen.listen({_listen.LISTEN: address})
+    assert str(caught.value) == f"the socket directory {run} is of mode 0755, not 0700"
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a unix: address with a credential directory is read as a TCP address, so grpcio binds a socket in an unchecked directory")
+def test_a_unix_value_with_a_credential_directory_is_refused(tmp_path):
+    directory = credentials(tmp_path / "creds")
+    run = tmp_path / "run"
+    run.mkdir(mode=0o777)
+    address = f"unix:{run}/s.sock"
+    with pytest.raises(_listen.StartupError) as caught:
+        _listen.listen({_listen.LISTEN: address, _listen.CREDENTIALS: str(directory)})
     assert str(caught.value) == (
-        "a TCP address with no credential directory: AIOPS_REMOTE_LISTEN names unix:/run/aiops.sock and AIOPS_REMOTE_CREDENTIALS is not set"
+        f"a Unix socket with a credential directory: AIOPS_REMOTE_LISTEN names the socket {address} and AIOPS_REMOTE_CREDENTIALS is set"
     )
 
 
