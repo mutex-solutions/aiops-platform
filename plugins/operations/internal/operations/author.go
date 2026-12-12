@@ -225,14 +225,17 @@ func (l Library) Check(ctx context.Context, r def.CheckRequest) (def.CheckReport
 		}
 	}
 	c := &checkRun{l: l, ctx: ctx, r: r}
-	// With --write the generated half of Go code is written before step 1 reads it, since
-	// a fresh plugin has none (ADR-048 decision 15).
-	gos, err := filepath.Glob(filepath.Join(r.Dir, "*.go"))
-	if r.Write && len(gos) > 0 {
-		if c.gen, err = l.Box.Generate(ctx, launch.GenerateRequest{Dir: r.Dir, Write: true}); err != nil {
+	// With --write the generated half is written before step 1 reads it, since a fresh
+	// plugin has none, and a Python plugin's manifest is that half (ADR-048 decision 15;
+	// ADR-061 decision 51).
+	if r.Write {
+		gen, err := l.Box.Generate(ctx, launch.GenerateRequest{Dir: r.Dir, Write: true})
+		if err != nil {
 			return def.CheckReport{}, err
 		}
+		c.gen = gen
 	}
+	var err error
 	steps := [8]func() (string, []launch.Diagnostic, error){c.manifest, c.parity, c.static, c.alone, c.conformance,
 		c.effects, c.packAndVerify, c.scenario}
 	var rep def.CheckReport
@@ -325,7 +328,8 @@ func (c *checkRun) parity() (string, []launch.Diagnostic, error) {
 		return c.packParity()
 	}
 	if c.r.Write {
-		return outcome(c.gen), c.gen, nil
+		ds, err := c.l.Box.Generate(c.ctx, launch.GenerateRequest{Dir: c.r.Dir, Write: true})
+		return outcome(ds), ds, err
 	}
 	ds, err := c.l.Box.Generate(c.ctx, launch.GenerateRequest{Dir: c.r.Dir})
 	return outcome(ds), ds, err

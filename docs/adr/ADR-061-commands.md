@@ -2886,6 +2886,19 @@ such runs can be made; none was made for this text.
     leaving the test to `plugin check`, which runs the suite through the fixture and
     reads not the plugin's own test.
 
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. `plugin check --write` asks the toolbox to
+    generate every directory before step 1 reads it, and step 2 generates again and
+    answers the diagnostics of that generation; before, the generation ran only for a
+    directory that held a `*.go` file, so a Python plugin's `plugin.yaml` was never
+    written, step 2 reported the diagnostics of no generation as a pass, and a stale
+    `plugin.yaml` stayed. The Python form also reads back the document it asked
+    `aiops-sdk manifest` to write, so a program that exits 0 and writes nothing fails
+    step 2 in the words of this decision. Not chosen: leaving the toolbox's dispatch on
+    `plugin.toml` to `plugin check`, which reads no key of the file and parses no
+    Python, and so would need a second dispatch of its own; and returning the cached
+    diagnostics of step 1's generation at step 2, which reports no generation that step
+    2 did not make.
 #### The refusals of `plugin enable`
 
 52. **Each refusal exits 1 and leaves the home as it was** (decision 10; ADR-059

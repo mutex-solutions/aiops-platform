@@ -28,6 +28,12 @@ type box struct {
 	reqs []launch.RenderRequest
 }
 
+// Generate answers nothing: a pack's generated half is its requires, which step 2 reads
+// from its bundle and writes there (ADR-047 decision 12; ADR-061 decision 51).
+func (*box) Generate(context.Context, launch.GenerateRequest) ([]launch.Diagnostic, error) {
+	return nil, nil
+}
+
 func (b *box) Render(ctx context.Context, q launch.RenderRequest) (launch.Rendered, error) {
 	b.mu.Lock()
 	b.reqs = append(b.reqs, q)

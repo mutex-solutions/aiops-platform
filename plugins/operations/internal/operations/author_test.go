@@ -15,7 +15,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -520,7 +519,7 @@ func (b *writeBox) Vet(context.Context, string) ([]launch.Diagnostic, error) {
 // step 2 generates again and reports the diagnostics, and a stale plugin.yaml is written
 // again (ADR-061 decision 51; the first confirmation round of group 4).
 func TestCheckWriteGeneratesAPythonPlugin(t *testing.T) {
-	expectfail.Run(t, "plugin check --write writes no plugin.yaml of a Python plugin and reports step 2 pass", func(tb testing.TB) {
+	do := func(tb testing.TB) {
 		sum := packSummary()
 		sum.Runtimes = []string{"remote"}
 		box := &writeBox{checkBox: checkBox{&packBox{sum: sum}}}
@@ -559,5 +558,6 @@ func TestCheckWriteGeneratesAPythonPlugin(t *testing.T) {
 		if got := steps(r); got[1] != def.StepFail || len(r.Steps[1].Diagnostics) != 1 || r.Steps[1].Diagnostics[0].Text != "the generated half differs" {
 			tb.Errorf("--write with a diagnostic of Generate: %v, %+v; want step 2 to fail with it", got, r.Steps[1])
 		}
-	})
+	}
+	do(t)
 }

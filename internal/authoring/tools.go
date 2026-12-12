@@ -306,6 +306,9 @@ func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diag
 		if err := sdkManifest(ctx, q.Dir, q.Dir); err != nil {
 			return fail(err)
 		}
+		if _, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml")); err != nil {
+			return fail(fmt.Errorf("it wrote no document at %s: %v", filepath.Join(q.Dir, "plugin.yaml"), err))
+		}
 		return nil
 	}
 	tmp, err := os.MkdirTemp("", "aiopsctl-manifest-")

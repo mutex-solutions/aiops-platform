@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -241,14 +240,12 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 		t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
 		t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
 		t.Setenv("AIOPS_TEST_SDK_WRITES", "")
-		expectfail.Run(t, "a program that exits 0 and writes no plugin.yaml passes step 2", func(tb testing.TB) {
-			dir := t.TempDir()
-			writeTree(t, dir, map[string]string{"plugin.toml": "manifestVersion = \"1.0\"\nid = \"acme/pyprobe\"\n"})
-			ds, err := (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir, Write: true})
-			if err != nil || len(ds) != 1 || ds[0].Check != "2" || !strings.Contains(ds[0].Text, "wrote no document at") {
-				tb.Errorf("Generate --write of a program that writes nothing: %+v, %v; want one diagnostic of check 2", ds, err)
-			}
-		})
+		fresh := t.TempDir()
+		writeTree(t, fresh, map[string]string{"plugin.toml": "manifestVersion = \"1.0\"\nid = \"acme/pyprobe\"\n"})
+		ds, err = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: fresh, Write: true})
+		if err != nil || len(ds) != 1 || ds[0].Check != "2" || !strings.Contains(ds[0].Text, "wrote no document at") {
+			t.Errorf("Generate --write of a program that writes nothing: %+v, %v; want one diagnostic of check 2", ds, err)
+		}
 		t.Setenv("AIOPS_TEST_SDK_SAID", "no plugin.toml")
 		t.Setenv("AIOPS_TEST_SDK_CODE", "1")
 		ds, err = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir})
