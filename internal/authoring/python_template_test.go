@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -455,4 +456,31 @@ func baseImage(t testing.TB) baseEntry {
 		t.Fatalf("the upstream register holds no entry python-base-image with one image and its contains: %+v", e)
 	}
 	return e
+}
+
+// The Python template's workflow runs the plugin's own test, and the example's workflow is
+// the template's, rendered for the example (ADR-061 decision 51; ADR-063 decision 19; the
+// first confirmation round's repair). The round's first repair put the pytest step after
+// the branch that the Python form opens, so every Go and connector workflow ran it, and
+// the example's workflow was not written again.
+func TestPythonTemplateRunsItsTestAndTheExampleMatches(t *testing.T) {
+	files := pythonTemplate(t, "stampers")
+	w := string(files[".github/workflows/check.yml"])
+	if !strings.Contains(w, "- name: tests\n        run: pytest tests\n        env:\n          AIOPSCTL: aiopsctl") {
+		t.Errorf("the Python workflow runs no pytest step:\n%s", w)
+	}
+	expectfail.Run(t, "the example ships the workflow of before the repair, which runs no test", func(tb testing.TB) {
+		files, err := (Tools{SDK: "v0.0.0"}).Template(tb.Context(), launch.TemplateRequest{
+			Registry: "stampers", ID: "example/stamper-remote", Lang: "python", Runtime: "remote"})
+		if err != nil {
+			tb.Fatalf("the template of the example: %v", err)
+		}
+		onDisk, err := os.ReadFile(filepath.Join("..", "..", "examples", "stamper-remote", ".github", "workflows", "check.yml"))
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if !bytes.Equal(onDisk, files[".github/workflows/check.yml"]) {
+			tb.Errorf("the example's workflow differs from the template's:\n%s\n--- the template:\n%s", onDisk, files[".github/workflows/check.yml"])
+		}
+	})
 }
