@@ -1242,6 +1242,17 @@ The fourth round on `43580396` (§4 (bm)) adds two source marks:
 | Expired callback | `6553b421` | 1 | Python `xfail` | `e46c99bd` |
 | Remote example embed | `aecae0eb` | 1 | `Run` | `facd3d9f` |
 
+After the rebase, the licence checks of §4 (bp) added five test commits.
+Each introduced one mark beside the five pending failure-matrix cells.
+
+| Finding | Test commit | Marks | Form | Removed by |
+|---|---|---:|---|---|
+| Location of pip's licence in the image | `df3efea4` | 1 | `Run` | `a44ea8ae` |
+| The image's two uses | `4d16571f` | 1 | `Run` | `dcfb0560` |
+| Vendor notices of the image's pip | `2d4fa114` | 1 | `Run` | `4c265f9a` |
+| Vendor licences of the interpreter archive's pip | `de987781` | 1 | `Run` | `bac43331` |
+| The notice checks in the template job | `f9af071e` | 1 | `Run` | `c0e7e0a7` |
+
 - Two test commits carry no mark, as the plan has them, and are no row of the
   table: `b6b9d075` (M4) holds `sdk/plugin` to the cases that `testdata/derivation.json`
   shares with `python/tests`, and passes on its base; `da8dae81` (S4) holds a
@@ -1266,6 +1277,11 @@ The fourth round on `43580396` (§4 (bm)) adds two source marks:
   the cases with the mark. `3c563767` removes them with the mark of `204fec35`.
 
 ## 2. Work held back: the sidecars definition and its provider
+
+Note of 2026-12-13: **group 4 passed the review part of the merge gate on
+`c0e7e0a7`.** All six clusters returned with no high or medium finding. The
+ten low items of §4 (bn), (bo) and (bq) are due before the S2b exit. The
+repeated I3 gate passed (§5); CI on the branch and the merge still follow.
 
 Note of 2026-12-11: **group 3 meets the merge gate of ADR-063 decision 30 on `bd3a75d`.** The thirteenth confirmation round — the sixth to run the six clusters on the line after the fifth round's repair, and the first since the rewrites to leave no finding of high or medium severity — returned every cluster, and its two findings of low severity are closed by the commit that adds this note. The rounds and their heads: 1 `a8a57da`, 2 `6db20ef`, 3 `d5468de`, 4 `e8c1eb1`, 5 `afbbba9`, 6 `7d2b59c`, 7 `af0c58b`, 8 `f4fa473`, 9 `a30b309`, 10 `a6b54de`, 11 `823c9c9`, 12 `823c9c9` (the static step `plugin vet` failed there, so no round), 13 `bd3a75d`; the medium findings of rounds 6 to 11 and the high of round 12 are in §4 (av) to (az) and (ba), each closed, and the lows that stay open are listed there as owed before the exit of S2b. CI on the head and the merge follow.
 
@@ -2189,6 +2205,44 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
      `SDK_WHEEL` in their instructions. The Makefile defines neither: the
      pins are in `WHEELHOUSE` and the SDK wheel in `$(PYLOCAL)/wheelhouse`.
 
+- (bp) **The licence record and the notices of group 4**, checked 2026-12-13.
+  The comparison with the pinned image and archives after `a7922de7` found
+  five discrepancies. Each failed a case on its base, then passed with its
+  mark removed (§1).
+  1. The template and the remote stamper named a `licenses/` subdirectory
+     that pip 25.0.1 does not have. The third layer puts `LICENSE.txt`
+     directly under `pip-25.0.1.dist-info`. The licence text itself matched.
+  2. The base image entry and the master table gave only `tool` for the exit.
+     They now give `pull` as well, for the author's build (ADR-054 decision 49).
+  3. The image carried the vendor files of pip 25.0.1 but not their separate
+     licence files. All 280 vendor files in the wheel matched the installed
+     copy and the source release. The template and the example now include
+     the 21 texts of the 18 vendors from that release. The reading and its
+     sources are in licence record 12.6.1, for the owner's review at release.
+  4. The archive's pip 26.3 is a different wheel. Its item in `cpython` now
+     records all seven licences of 12.5. The interpreter's own licence and
+     the dependency pins of `aiops-sdk` did not change.
+  5. The root module tests checked the template notices but `make templates`
+     selected only `TestTemplateJob`. The target now requires five top-level
+     passes: the original CLI case and four notice and example checks.
+
+- (bq) **Confirmation on `c0e7e0a7`**, 2026-12-13. All six clusters returned
+  with no high or medium finding. In addition to (bn) and (bo), four low
+  items are due in phase B. The files of this head were checked against the
+  original archives. The gaps concern what a later change can pass and the
+  wording of the record, not missing texts on this head.
+  1. The template case requires the eight licence ids of pip in the base
+     image, but still passes with an extra id in the pip item or the
+     aggregate image expression. Compare both sets in full.
+  2. Removing the two author lists after the vendor block from both the
+     template and the example leaves their parity and that block's digest
+     intact. Check the additional notices against their sources too.
+  3. The case for the interpreter archive checks the register but not the
+     vendor table in licence record 12.5. Changing the version of `idna` in
+     that table alone does not fail it.
+  4. The same table gives `src/pip/_vendor/` paths without identifying the
+     common `pip-26.3.dist-info/licenses/` prefix inside the wheel.
+
 ## 5. Runs
 
 Group 4. The fifth confirmation round and the repeated I3 runs below used
@@ -2233,6 +2287,24 @@ covered 11 definitions, 37 plugin manifests, two distribution manifests
 and 51 register entries. It ended with the same five expected failures.
 These are results for the reviewed tree, not a claim about the subsequent
 per-commit checks or CI on the rebased branch.
+
+The first `make check` of the pre-rebase report `2d4100a4` failed at the
+200 ms dispose deadline in `TestUnloadsWithinItsDeadlinesWhateverAReadCosts`.
+The change from `9b976c23` was confined to the report. Five repetitions of the
+case under `-race -short` passed, and a second `make check` of the same commit
+passed in 1,429 s. No test, limit or code changed. The cause of the single
+timeout has not been established; it does not settle §4 (bb).
+
+After the five repairs of §4 (bp), `make check` on `c0e7e0a7` passed in
+1,463 s. The repeated I3 run on that commit passed `make python` in 118 s
+(177 Python tests and eight Go cross tests), `make templates` in 46 s
+(all eight CLI subtests and the four notice and example checks), `make builder`
+in 905 s (seven passes), `make plugin-check` in 597 s (21 plugins and the boot
+case) and `make s1-suites` in 85 s (four packages). The S2a exit passed in
+1,949 s with `EXIT_BUILDERS='image local'`: 966.42 s on the builder image and
+973.69 s on the local toolchain. `make remote-runtime` passed six cases in
+721 s, and `make systemd-units` passed nine in 690 s. No skip or race report
+was found. Hygiene passed and the five matrix cells were the only marks.
 
 `make check` was run on each of the 42 commits of the line, from `fbb1e73` to the commit that adds this file, each on an exported copy in a scratch repository of its own, outside the repository, at most three at once; the hand-over of the batch gives the exit code and the duration of each run. `make builder` and `make s2a-exit EXIT_BUILDERS=local` were run, one at a time, on the trees of the two test commits of a raise and of the two commits that raise the revision, `0632a0a`, `794b934`, `9a277ba` and `d0cece7`, before the second check of the line: the line written again after it changes the tree of `fbb1e73` and this file, and every other commit keeps its tree. On the commit that adds this file `make check` was also run in the working copy, with `make s1-suites`, `make templates`, `scripts/ci/hygiene.sh`, `go run ./tools/plugingen .`, `go run ./tools/register .` and `gitleaks detect --redact --source .` (v8.18.4). The results are in the hand-over of the batch; this file is not the record of a job.
 
