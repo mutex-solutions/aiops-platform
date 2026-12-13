@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The archive checkouts that run make check have no Git history. Hold the published
@@ -67,4 +69,28 @@ func TestRuntimeJobBudgets(t *testing.T) {
 		}
 	}
 	do(t)
+}
+
+// ADR-054 decision 49 requires the template job itself to check the licence
+// texts. Running the notice tests in the root module's short suite is not enough.
+func TestTemplatesJobRunsTheNoticeTests(t *testing.T) {
+	do := func(t testing.TB) {
+		if !slices.Contains(commandsOf(t, "../../.github/workflows/ci.yml", "  templates:"), "make templates") {
+			t.Error("the templates job does not run make templates")
+		}
+		var selectors []*regexp.Regexp
+		run := regexp.MustCompile(`\bgo test .*?-run '([^']+)' ./internal/authoring\b`)
+		for _, cmd := range commandsOf(t, "../../Makefile", "templates:") {
+			if m := run.FindStringSubmatch(cmd); m != nil {
+				selectors = append(selectors, regexp.MustCompile(m[1]))
+			}
+		}
+		for _, name := range []string{"TestTemplateJob", "TestPythonTemplateNotices", "TestPythonPipNoticeNamesItsMember",
+			"TestPythonPipNoticeCarriesTheVendorTexts", "TestPythonExampleMatchesTheTemplate"} {
+			if !slices.ContainsFunc(selectors, func(re *regexp.Regexp) bool { return re.MatchString(name) }) {
+				t.Errorf("make templates does not select %s", name)
+			}
+		}
+	}
+	expectfail.Run(t, "make templates selects the CLI case but not the notice checks", do)
 }
