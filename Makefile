@@ -49,9 +49,10 @@ s1-suites:
 .PHONY: templates
 templates: python-env
 	set -a; . $(PYENV); set +a; \
-	go mod download; \
-	out=$$(go test -count=1 -v -run '^TestTemplateJob$$' ./internal/authoring 2>&1); s=$$?; \
-	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestTemplateJob'
+	go mod download || exit 1; \
+	out=$$(go test -count=1 -v -run '^(TestTemplateJob|TestPythonTemplateNotices|TestPythonPipNoticeNamesItsMember|TestPythonPipNoticeCarriesTheVendorTexts|TestPythonExampleMatchesTheTemplate)$$' ./internal/authoring 2>&1); s=$$?; \
+	printf '%s\n' "$$out"; [ $$s -eq 0 ] && ! printf '%s\n' "$$out" | grep -q -- '--- SKIP' && \
+		[ $$(printf '%s\n' "$$out" | grep -c -- '^--- PASS: Test') -eq 5 ]
 
 # `make builder` is the builder job (ADR-060 decisions 22 and 36; ADR-044): the corpus of
 # the licence classifier is what tools/spdxcorpus writes from the pinned SPDX data; the
