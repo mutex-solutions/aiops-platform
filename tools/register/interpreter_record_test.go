@@ -6,8 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func documentSection(t testing.TB, path, start, end string) string {
@@ -71,4 +74,32 @@ func TestInterpreterStaticLibraries(t *testing.T) {
 		}
 	}
 	do(t)
+}
+
+// ADR-054 decision 49 gives the base image of the Python plugin image the mode pull
+// beside tool, and the licence record reads it as a pull (licence:22, 12.6; 08:1340).
+// The entry and the use-mode cell of its row in the master table say both, and no
+// later cell of the row counts: the row carries the licence in a cell of its own.
+func TestBaseImageUseModes(t *testing.T) {
+	do := func(t testing.TB) {
+		e := entryOf(t, repositoryRegister(t), "python-base-image")
+		for _, mode := range []string{"tool", "pull"} {
+			if !slices.Contains(e.Modes, mode) {
+				t.Errorf("the entry python-base-image has the modes %q; want %q too (ADR-054 decisions 32 and 49)", e.Modes, mode)
+			}
+		}
+		const audit = "design/licence-audit-2026-11.md"
+		row := documentSection(t, audit, "| Base image of the Python plugin image (`python-base-image`)", "\n")
+		cells := strings.Split(row, "|")
+		if len(cells) < 4 {
+			t.Fatalf("the row of python-base-image reads %q; want a use-mode cell", row)
+		}
+		modes := strings.TrimSpace(cells[2]) // the third cell of the row, its use-mode cell
+		for _, mode := range []string{"tool", "pull"} {
+			if !regexp.MustCompile(`\b` + mode + `\b`).MatchString(modes) {
+				t.Errorf("the use-mode cell of the row reads %q; want %q in it (ADR-054 decisions 32 and 49; licence record 12.6)", modes, mode)
+			}
+		}
+	}
+	expectfail.Run(t, "the python base image lacks pull in the register and the use-mode cell of the licence record", do)
 }
