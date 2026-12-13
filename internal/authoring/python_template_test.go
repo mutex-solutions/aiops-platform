@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -236,6 +237,20 @@ func TestPythonTemplateNotices(t *testing.T) {
 			t.Errorf("THIRD_PARTY_LICENSES holds no text for the item %q of the base image's contains", c.Package)
 		}
 	}
+}
+
+// The third layer of the pinned image puts pip's licence directly under dist-info
+// (licence record 12.6). The example's copy is checked by TestPythonExampleMatchesTheTemplate.
+func TestPythonPipNoticeNamesItsMember(t *testing.T) {
+	do := func(t testing.TB) {
+		const member = "usr/local/lib/python3.12/site-packages/pip-25.0.1.dist-info/LICENSE.txt"
+		notice := pythonTemplate(t, "stampers")["THIRD_PARTY_LICENSES/pip-LICENSE.txt"]
+		header, _, _ := strings.Cut(string(notice), "\n")
+		if !strings.Contains(header, member) {
+			t.Errorf("pip notice names %q, want the layer member %s", header, member)
+		}
+	}
+	expectfail.Run(t, "the pip notice names a licenses subdirectory absent from the pinned image", do)
 }
 
 // The shared workflow sets the interpreter up where the Go template pins the toolchain:
