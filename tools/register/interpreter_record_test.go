@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 func documentSection(t testing.TB, path, start, end string) string {
@@ -72,6 +74,29 @@ func TestInterpreterStaticLibraries(t *testing.T) {
 		}
 	}
 	do(t)
+}
+
+// The standalone archive's pip 26.3 has a different vendor set from the image's
+// pip 25.0.1. Section 12.5 records the licences of all 18 packages in this wheel.
+func TestInterpreterPipVendorLicences(t *testing.T) {
+	do := func(t testing.TB) {
+		e := entryOf(t, repositoryRegister(t), "cpython")
+		i := slices.IndexFunc(e.Contains, func(c contained) bool { return c.Package == "pip" })
+		if i < 0 {
+			t.Fatalf("the contains of %s names no pip", e.ID)
+		}
+		item := e.Contains[i]
+		if item.Version != "26.3" {
+			t.Fatalf("the entry reads pip %s; want the 26.3 wheel of the archive (licence record 12.5)", item.Version)
+		}
+		ids := strings.Split(item.Licence, " AND ")
+		slices.Sort(ids)
+		want := []string{"Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "MPL-2.0", "Python-2.0.1"}
+		if !slices.Equal(ids, want) {
+			t.Errorf("the entry reads the licence of pip %s as %q; want the seven ids of its vendors %q", item.Version, item.Licence, want)
+		}
+	}
+	expectfail.Run(t, "the archive's pip entry omits four licences from its vendor list", do)
 }
 
 // The exit uses the image as a tool and the template names it for the author to
