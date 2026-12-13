@@ -1202,11 +1202,10 @@ entries:
   # (licence record 12.6), named by the digest of its linux/amd64 manifest in the
   # Containerfile that the template writes. It is the interpreter, its pip and the Debian 13
   # libraries of the runs of ADR-041, ADR-047 and ADR-061, with glibc 2.41 and the
-  # manylinux2014 bindings that the wheels of the dependency set need. Its mode is tool, as
-  # decision 32 has it: the exit and an author's build fetch it by digest, and nothing of it
-  # is mirrored or baked into an image that the project publishes. Each item of contains is
-  # the text that the template's THIRD_PARTY_LICENSES carries for it, under the file it
-  # names.
+  # manylinux2014 bindings that the wheels of the dependency set need. The exit uses it
+  # as a tool (decision 32); the template names it for the author's machine to pull by
+  # digest (decision 49). The project publishes no image built on it. Each item of
+  # contains has its text in the template's THIRD_PARTY_LICENSES.
   - id: python-base-image
     role: remote-plugin
     names: [python-base-image]
@@ -1217,7 +1216,7 @@ entries:
     pin: 3.12.16-slim-trixie
     licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD
     verdict: ok-with-conditions
-    modes: [tool]
+    modes: [tool, pull]
     conditions:
       - {condition: "Named by the digest of its linux/amd64 manifest, never mirrored and baked into no image that the project publishes; the image that a plugin builds on it is the author's (L5, L13)", row: L5}
       - {condition: "The template's THIRD_PARTY_LICENSES/ carries the copyright file of every package of its layers and the two texts that no package of it holds, expat's and libmpdec's, each with the digest of the layer it was read from; the texts are those of licence record 12.6 (G4-D32)", row: L7}
