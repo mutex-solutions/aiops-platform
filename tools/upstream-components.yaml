@@ -1180,6 +1180,7 @@ entries:
       - {condition: "Fetched by URL and SHA-256 into a cache outside the tree and unpacked there, run from that cache, never copied into the repository and baked into no image of the project (G4-D2, G4-D45; 08 §5.3)", row: L5}
     evidence:
       - {source: "cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz, 68,214,832 bytes, SHA-256 ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55, equal to the line of the release's SHA256SUMS, itself SHA-256 a051a3a0f56c2c3af4f2cc27c5a169a27ed08262b7b1fda8d1c4fae9386df544; the archive's LICENSE.txt, 13,936 bytes at SHA-256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf, equal byte for byte to LICENSE at tag v3.12.16 of python/cpython; the release's build list pythonbuild/downloads.json at the tag (licence record 12.1 to 12.5)", read: "2026-12-11", version: 3.12.16}
+      - {source: "pip-26.3-py3-none-any.whl of the archive, SHA-256 f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13, with the 20 licence files of the 18 packages of its _vendor/vendor.txt (licence record 12.5)", read: "2026-12-13", version: 26.3}
     mark: needs-approval
     contains:
       - {package: OpenSSL, version: "3.5.10", licence: Apache-2.0}
@@ -1194,7 +1195,7 @@ entries:
       - {package: ncurses, version: "6.5", licence: LicenseRef-X11}
       - {package: libuuid, version: "1.0.3", licence: BSD-3-Clause}
       - {package: Tcl and Tk, version: "9.0.4", licence: LicenseRef-Tcl-Tk}
-      - {package: pip, version: "26.3", licence: MIT AND MPL-2.0 AND Python-2.0.1}
+      - {package: pip, version: "26.3", licence: MIT AND MPL-2.0 AND Python-2.0.1 AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC}
     default: false
 
   # The base image of the Python plugin image (ADR-054 decision 32; ADR-063 decision 19;
