@@ -2098,6 +2098,18 @@ decisions below continue the numbering of this ADR.
     differ. licence:22 and `08:1340` gain the words "or a template's build file", which
     widens both.
 
+    Note of 2026-12-13, decided under the owner's delegation of 2026-12-05.
+    The pip item of the image includes the packages that pip bundles. Its wheel
+    omits their licence files. All 280 files under `pip/_vendor/` in the wheel
+    match the installed copy and the source release. Only the source release
+    includes the 21 vendor licence and notice files. The template carries them
+    with pip's own text (licence record 12.6.1). The image entry records their
+    combined expression and the reading lists the individual pins and texts.
+    Not chosen: recording only the MIT
+    licence of pip itself, taking the texts of the interpreter archive's newer
+    pip, or adding the vendors to the dependencies of `aiops-sdk`, which does
+    not import them. This reading is for the owner's review at the release.
+
 50. **L8 binds as written for the MPL-2.0 file of the gRPC runtime, on the artifact that
     requires the file** (Q15 (a)). The package `aiops-sdk` carries one `NOTICE` line for
     `roots.pem`, with the source URL and the exact version of `grpcio`. The Python

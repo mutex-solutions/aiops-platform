@@ -1214,13 +1214,14 @@ entries:
     images:
       - {ref: "sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
     pin: 3.12.16-slim-trixie
-    licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD
+    licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD AND Apache-2.0 AND BSD-3-Clause AND ISC AND MPL-2.0
     verdict: ok-with-conditions
     modes: [tool, pull]
     conditions:
       - {condition: "Named by the digest of its linux/amd64 manifest, never mirrored and baked into no image that the project publishes; the image that a plugin builds on it is the author's (L5, L13)", row: L5}
-      - {condition: "The template's THIRD_PARTY_LICENSES/ carries the copyright file of every package of its layers and the two texts that no package of it holds, expat's and libmpdec's, each with the digest of the layer it was read from; the texts are those of licence record 12.6 (G4-D32)", row: L7}
+      - {condition: "The template's THIRD_PARTY_LICENSES/ carries the package notices of the pinned layers, the expat and libmpdec texts, and the notices of pip's vendors from the matching pip source release. The headers name the image and layer digests and the pip notice also gives the source archive hash (licence record 12.6 and 12.6.1; G4-D32)", row: L7}
     evidence:
+      - {source: "https://pypi.org/project/pip/25.0.1/#files: pip-25.0.1-py3-none-any.whl (SHA-256 c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f) in the third layer and pip-25.0.1.tar.gz (SHA-256 88f96547ea48b940a3a385494e181e29fb8637898f88d88737c5049780f196ea). The 280 files under pip/_vendor in the wheel match the installed files and the source release. The latter supplies the licence notices of all 18 vendors in pip-LICENSE.txt; packaging is taken under BSD-2-Clause, with both texts kept (licence record 12.6.1)", read: "2026-12-13", version: 25.0.1}
       - {source: "registry-1.docker.io/v2/library/python/manifests/3.12.16-slim-trixie, the manifest sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217 of the media type application/vnd.oci.image.manifest.v1+json, its config sha256:d497f3e5689c500c07dd6c13dee73cd21ed4da604e09ecd99059843c09ab8cd6, and its four layers (sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861, sha256:30cf67d7101c07c55eef20970bc403fbde5f8600c2c4c38b4881a2da4fffb0b6, sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712, sha256:286d8c291daa64125703b22c3d009462bcae0b630eaa16ad5b934502c4917233) unpacked; the dpkg database of the three content layers, 87 packages of Debian 13 (trixie, /etc/debian_version 13.8), and the 84 copyright files under /usr/share/doc of each; /usr/local/lib/python3.12/LICENSE.txt and pip 25.0.1 (licence record 12.6)", read: "2026-12-11", version: 3.12.16-slim-trixie}
     mark: needs-approval
     contains:
@@ -1238,7 +1239,7 @@ entries:
         licence: Python-2.0.1 AND 0BSD
       - package: pip 25.0.1
         version: 25.0.1
-        licence: MIT
+        licence: MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MPL-2.0 AND Python-2.0.1 AND 0BSD
     default: false
 
   # The standard library that aiops-sdk imports, of mode link (ADR-054 decision 54;

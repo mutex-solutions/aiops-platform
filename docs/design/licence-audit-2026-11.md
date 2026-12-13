@@ -65,7 +65,7 @@ Verdicts: `ok`, `ok-with-conditions`, `optional-plugin-only` (never in the core,
 | Test registry of the S2a exit | The registry program of `github.com/distribution/distribution/v3` v3.1.2 in the Docker Official Image `registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c`, run by the `s2a-exit` job (ADR-047 decision 4; ADR-060 decisions 30 and 34) | tool | Read 2026-11-25 at that pin: the module's `LICENSE` is the Apache License 2.0 with its appendix left as the template, so it carries no copyright line of its own, and the module has no `NOTICE`; the layers of the `linux/amd64` image are Alpine 3.24.4 packages, read in `/lib/apk/db/installed`: GPL-2.0-only for busybox, apk-tools, alpine-baselayout, scanelf and ssl_client, MIT for musl and alpine-keys, MIT AND BSD-2-Clause AND GPL-2.0-or-later for musl-utils, MPL-2.0 AND MIT for ca-certificates, Apache-2.0 for OpenSSL 3 and Zlib for zlib | ok-with-conditions | Pulled by digest in CI only and run as a separate process inside the job; never shipped, mirrored or baked into an image of ours, since its layers hold GPL-2.0 packages (L5). Register entry `distribution-registry`, mode `tool`; on the owner's word of 2026-11-26 (ADR-054 decision 8) it keeps the one name `docker-distribution`, and `distribution` and `registry` are not added, since the repository's own files use those words | Low |
 | Secret scanner | gitleaks v8.18.4, installed by the hygiene job | tool | MIT, read on 2026-11-23 in `github.com/zricethezav/gitleaks/v8@v8.18.4/LICENSE` | ok | Fetched by version in CI, never shipped | Low |
 | SPDX License List data | The short identifiers of the licenses and exceptions of SPDX License List 3.29.0, copied into `internal/authoring/spdx.txt` and embedded in `aiopsctl` for the lookup of step 1 of `plugin check` (ADR-060 decision 23; ADR-048 decision 19) | copy, embedded in `aiopsctl` | CC0-1.0, read on 2026-11-24: the published data, `github.com/spdx/license-list-data@v3.29.0+incompatible`, states no licence of its own and points to its source repository, `github.com/spdx/license-list-XML@v3.29.0+incompatible`, which holds no licence file and whose release notes for 3.3 put the `.json`, schema and `.js` files of the list under CC0-1.0. Since 2026-11-25 the texts, template texts and standard headers of `json/details/*.json` and `json/exceptions/*.json` of the same data are also the corpus of the builder's licence classifier, `internal/builder/spdx-corpus.tar.gz` (ADR-044 decision 26) | ok-with-conditions | Data only (L7): the identifiers, and the licence texts of the list carried to recognise them, which the scan matches and no binary runs; nothing linked as code. `spdx.txt` names the version and the SHA-256 of the files it was read from, the builder pins the h1 sum of the module that `tools/spdxcorpus` writes the corpus from, and a version bump reads them and their terms again (L17) | Low; whether the identifiers alone carry terms at all is left to counsel |
-| Base image of the Python plugin image (`python-base-image`) | `python:3.12.16-slim-trixie`, the linux/amd64 manifest `sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217`, named by digest in the `Containerfile` of the Python template (ADR-054 decision 32; ADR-063 decision 19; G4-D25) | tool for the exit; pull by digest for the author's build (ADR-054 decision 49) | `LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD`, over the 84 copyright files of the 87 packages of Debian 13 (trixie) and the two libraries that no package of the image holds, expat 2.9.0 and libmpdec 4.0.0, with CPython 3.12.16 and pip 25.0.1, read on 2026-12-11 layer by layer (12.6) | ok-with-conditions | Named by digest, never mirrored and baked into no image that the project publishes (L5, L13); the template's `THIRD_PARTY_LICENSES/` carries each text with the digest of the layer it was read from (G4-D32; L7). Register entry `python-base-image`, written in T4's template commit | Low |
+| Base image of the Python plugin image (`python-base-image`) | `python:3.12.16-slim-trixie`, the linux/amd64 manifest `sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217`, named by digest in the `Containerfile` of the Python template (ADR-054 decision 32; ADR-063 decision 19; G4-D25) | tool for the exit; pull by digest for the author's build (ADR-054 decision 49) | `LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD AND Apache-2.0 AND BSD-3-Clause AND ISC AND MPL-2.0`, over the 84 copyright files of the 87 packages of Debian 13 (trixie) and the two libraries that no package of the image holds, expat 2.9.0 and libmpdec 4.0.0, with CPython 3.12.16 and pip 25.0.1, read on 2026-12-11 layer by layer (12.6), with its vendors checked on 2026-12-13 (12.6.1) | ok-with-conditions | Named by digest, never mirrored and baked into no image that the project publishes (L5, L13); the template's `THIRD_PARTY_LICENSES/` names each layer by digest and gives the source archive hash for pip's vendor notices (12.6.1; G4-D32; L7). Register entry `python-base-image`, written in T4's template commit | Low |
 | CI actions | `actions/checkout`, `actions/setup-go`, `actions/setup-python` and `actions/upload-artifact`, each pinned by commit in `.github/workflows/` | tool | MIT, Copyright (c) 2018 GitHub, Inc. and contributors, read on 2026-11-23 in the `LICENSE` of each at its pinned commit, and on 2026-12-11 in that of `actions/setup-python` at `6d4fd22b` (12.7) | ok | Run by CI only, never shipped | Low |
 | Test kit libraries | testcontainers-go, the embedded PostgreSQL wrapper and goleak, imported by `sdk/testkit`, which the `aiopsctl` check runner links; goleak v1.3.0 by `sdk/testkit/cycle` since S2a (ADR-060 decision 12) | link, in `aiopsctl` | MIT, all three; the packaging of the PostgreSQL binaries is Apache-2.0. goleak read on 2026-11-23 in `go.uber.org/goleak@v1.3.0/LICENSE`, MIT, Copyright (c) 2018 Uber Technologies, Inc.; its `go.mod` requires testify and four other modules for its own tests only, which no package of ours builds | ok | They are in the licence scan and in `THIRD_PARTY_LICENSES/` of `aiopsctl`, with the module graph of testcontainers-go (Docker client and containerd packages, gopsutil; transitive licences UNVERIFIED). The PostgreSQL binaries stay a download the user's machine makes at run time; a bundle that held them would need its own notice check (UNVERIFIED) | Low |
 | k3s; wazero; Extism | Not named by the plan | tool; not adopted | Apache-2.0 (bundled parts UNVERIFIED); Apache-2.0; BSD-3-Clause | ok-with-conditions (k3s); ok | k3s is lab only and never redistributed | Low |
@@ -752,9 +752,77 @@ The packages and their texts:
    nothing of it is mirrored, copied into an artifact we publish, or written
    into an image of ours (L5, L13). The texts that the template carries are
    those of the packages of the table, of the two libraries of item 3, and of
-   CPython and pip of item 4, each with one line that names its digest (G4-D32);
+    CPython and pip of item 4, each with one line that names its digest (G4-D32).
+    The pip notice also carries the vendor texts from the source release of 12.6.1;
    the names the reading gives are `python-base-image`'s, and the word `python`
    enters no id (ADR-054 decision 45).
+
+#### 12.6.1 The pip of the image and its vendors, checked 2026-12-13
+
+The third layer of 12.6 holds `pip-25.0.1-py3-none-any.whl` (1,841,526 bytes,
+SHA-256 `c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f`).
+It matches the blob of the CPython tag in 12.5 and the wheel listed by
+[PyPI](https://pypi.org/project/pip/25.0.1/#files). Of 438 `RECORD` rows,
+437 give hashes and sizes, all verified; the last file is `RECORD` itself.
+The wheel names `LICENSE.txt` and `AUTHORS.txt` in `METADATA`. Its own licence
+is MIT. Neither the wheel's file list nor the installed files in the layer
+include the separate licence files of the 18 packages in `pip/_vendor/vendor.txt`.
+
+We compared the files to the source distribution from the same release,
+`pip-25.0.1.tar.gz` (1,950,850 bytes, SHA-256
+`88f96547ea48b940a3a385494e181e29fb8637898f88d88737c5049780f196ea`). All 280
+files under `pip/_vendor/` in the wheel matched the installed files and their
+counterparts under `src/pip/_vendor/` in the source distribution byte for byte.
+The latter also holds `README.rst` and the 21 texts below. Their paths are
+relative to that directory. The interpreter archive's pip 26.3 in 12.5 is not
+the source for these notices: the pins differ, as do the texts of `idna` and
+`urllib3`.
+
+| Vendor | Version | Licence file in the sdist | Licence as read | SHA-256 | Bytes |
+|---|---|---|---|---|---|
+| CacheControl | 0.14.1 | `cachecontrol/LICENSE.txt` | Apache-2.0 | `86eeee87be2a43f3ff1f56496f451f69243926f025fedbb033666c304c4c161b` | 558 |
+| certifi | 2024.8.30 | `certifi/LICENSE` | MPL-2.0 | `e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7` | 989 |
+| distlib | 0.3.9 | `distlib/LICENSE.txt` | Python-2.0.1 | `808e10c8a6ab8deb149ff9b3fb19f447a808094606d712a9ca57fead3552599d` | 14531 |
+| distro | 1.9.0 | `distro/LICENSE` | Apache-2.0 | `cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14` | 11325 |
+| idna | 3.10 | `idna/LICENSE.md` | BSD-3-Clause | `a59f0b0ef3635874109a4461ca44ff7a70d50696e814767bfaf721d4c9b0db0f` | 1541 |
+| msgpack | 1.1.0 | `msgpack/COPYING` | Apache-2.0 | `492dedba85da5872f78e6091bcd1fea474d660d35acb4dee964b8aab3f007427` | 614 |
+| packaging | 24.2 | `packaging/LICENSE` | Apache-2.0 OR BSD-2-Clause | `cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48` | 197 |
+| packaging | 24.2 | `packaging/LICENSE.APACHE` | Apache-2.0 | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` | 10174 |
+| packaging | 24.2 | `packaging/LICENSE.BSD` | BSD-2-Clause | `b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5` | 1344 |
+| platformdirs | 4.3.6 | `platformdirs/LICENSE` | MIT | `29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6` | 1089 |
+| pygments | 2.18.0 | `pygments/LICENSE` | BSD-2-Clause | `a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17` | 1331 |
+| pyproject-hooks | 1.2.0 | `pyproject_hooks/LICENSE` | MIT | `1b22b049b5267d6dfc23a67bf4a84d8ec04b9fdfb1a51d360e42b4342c8b4154` | 1081 |
+| requests | 2.32.3 | `requests/LICENSE` | Apache-2.0 | `09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b` | 10142 |
+| resolvelib | 1.0.1 | `resolvelib/LICENSE` | ISC | `f388fd38cad13112c1dc0f669bbe80e7f84541edbafb72f3030d2ca7642c3c9d` | 751 |
+| rich | 13.9.4 | `rich/LICENSE` | MIT | `deed7c17a4318158190a3ea239cc879a5a50271cebb98ae7025f48fbe58dca15` | 1056 |
+| setuptools (as `pkg_resources`) | 70.3.0 | `pkg_resources/LICENSE` | MIT | `86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741` | 1023 |
+| tomli | 2.2.1 | `tomli/LICENSE` | MIT | `b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe` | 1072 |
+| tomli | 2.2.1 | `tomli/LICENSE-HEADER` | MIT (header only) | `97ce9330905a172dde870ee0361d89beb95ba3bd0f4545796aa91a8c01a43531` | 121 |
+| truststore | 0.10.0 | `truststore/LICENSE` | MIT | `33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca` | 1086 |
+| typing_extensions | 4.12.2 | `typing_extensions.LICENSE` | Python-2.0.1 AND 0BSD | `3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf` | 13936 |
+| urllib3 | 1.26.20 | `urllib3/LICENSE.txt` | MIT | `c37bf186e27cf9dbe9619e55edfe3cea7b30091ceb3da63c7dacbe0e6d77907b` | 1115 |
+
+`CacheControl` and `msgpack` supply short notices; `distro` supplies the full
+Apache licence. The `certifi` notice refers to MPL-2.0 for the certificate
+bundle; the template also carries the full MPL-2.0 text in the Debian notices.
+The `distlib` text ends with CWI, while the file of `typing_extensions` also
+contains the Zero-Clause BSD text. For `packaging` we elect BSD-2-Clause and
+carry both files, as in G4-D30.
+
+The template and the stamper example keep these texts with pip's own in
+`THIRD_PARTY_LICENSES/pip-LICENSE.txt`. They include pip's `AUTHORS.txt` and,
+for the reference in the Pygments licence, `AUTHORS` from
+[pygments-2.18.0.tar.gz](https://pypi.org/project/Pygments/2.18.0/#files)
+(SHA-256 `786ff802f32e91311bff3889f6e9a86e81505fe99f2735bb6d60ae0c5004f199`).
+Its `LICENSE` matches the Pygments text above. The `urllib3` licence refers to
+`CONTRIBUTORS.txt`; neither its 1.26.20 source distribution nor the tree at
+that tag contains that file. We retain the licence as published.
+
+Keeping the texts together was decided under the owner's delegation of 2026-12-05
+(ADR-054 decision 49). We did not rely on pip's MIT text alone or put the
+image's notices in the `aiops-sdk` wheel. The image remains a tool for the
+exit and a pull for the author. The project publishes no copy of the image.
+The reading is for the owner's review at the release.
 
 ### 12.7 The action
 

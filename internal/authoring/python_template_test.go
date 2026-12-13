@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -256,30 +255,28 @@ func TestPythonPipNoticeNamesItsMember(t *testing.T) {
 // 21 texts from the matching source release with their version and path headings
 // (licence record 12.6.1). A missing or truncated text must fail the template job.
 func TestPythonPipNoticeCarriesTheVendorTexts(t *testing.T) {
-	do := func(t testing.TB) {
-		const want = "81055ce48b1510d4afdf4bdf637a6d82903e45171a3204b798e4895448d5c378"
-		notice := pythonTemplate(t, "stampers")["THIRD_PARTY_LICENSES/pip-LICENSE.txt"]
-		start := bytes.Index(notice, []byte("## CacheControl 0.14.1: cachecontrol/LICENSE.txt\n"))
-		end := bytes.Index(notice, []byte("## Additional notices\n"))
-		if start < 0 || end <= start {
-			t.Error("pip notice lacks the vendor texts of pip 25.0.1")
-		} else if sum := sha256.Sum256(notice[start:end]); hex.EncodeToString(sum[:]) != want {
-			t.Errorf("pip vendor texts: SHA-256 %x, want %s", sum, want)
-		}
-		for _, c := range baseImage(t).Contains {
-			if c.Package != "pip 25.0.1" {
-				continue
-			}
-			for _, id := range []string{"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Python-2.0.1", "0BSD"} {
-				if !slices.Contains(strings.Fields(c.Licence), id) {
-					t.Errorf("%s: licence %q lacks %s", c.Package, c.Licence, id)
-				}
-			}
-			return
-		}
-		t.Error("the base image entry lists no pip 25.0.1")
+	const want = "81055ce48b1510d4afdf4bdf637a6d82903e45171a3204b798e4895448d5c378"
+	notice := pythonTemplate(t, "stampers")["THIRD_PARTY_LICENSES/pip-LICENSE.txt"]
+	start := bytes.Index(notice, []byte("## CacheControl 0.14.1: cachecontrol/LICENSE.txt\n"))
+	end := bytes.Index(notice, []byte("## Additional notices\n"))
+	if start < 0 || end <= start {
+		t.Error("pip notice lacks the vendor texts of pip 25.0.1")
+	} else if sum := sha256.Sum256(notice[start:end]); hex.EncodeToString(sum[:]) != want {
+		t.Errorf("pip vendor texts: SHA-256 %x, want %s", sum, want)
 	}
-	expectfail.Run(t, "the base image notice and register name only pip's own MIT licence, not its vendors", do)
+	for _, c := range baseImage(t).Contains {
+		if c.Package != "pip 25.0.1" {
+			continue
+		}
+		terms := strings.Fields(c.Licence)
+		for _, id := range []string{"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Python-2.0.1", "0BSD"} {
+			if !slices.Contains(terms, id) {
+				t.Errorf("%s: licence %q lacks %s", c.Package, c.Licence, id)
+			}
+		}
+		return
+	}
+	t.Error("the base image entry lists no pip 25.0.1")
 }
 
 // The shared workflow sets the interpreter up where the Go template pins the toolchain:
