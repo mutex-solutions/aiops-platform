@@ -4,6 +4,7 @@ package launch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -235,12 +236,17 @@ type ManifestRequest struct {
 // ManifestSummary holds fields of boot's own reading of a manifest, so that the reader
 // stays boot's (ADR-048 decision 15). Definitions is requires.definitions, and
 // Entrypoint the hand-written entrypoint of remote code, "" for none (added at 0.5;
-// ADR-048 decisions 28 and 43).
+// ADR-048 decisions 28 and 43). Manifest is the whole manifest as boot's strict reader
+// read it, in the JSON form of G4-D43, so that a consumer that may not import boot
+// receives the fields as read (added at 0.6; ADR-048 decision 41): the keys as
+// plugin.yaml names them, an absent optional field left out — an empty string reads as
+// absent — the sets sorted and configSchema as parsed.
 type ManifestSummary struct {
 	ID, Version                   string
 	Runtimes, Provides, Registers []string
 	Definitions                   map[string][]string
 	Entrypoint                    string
+	Manifest                      json.RawMessage
 }
 
 // Release is a signed distribution manifest: its digest, its bytes, and its

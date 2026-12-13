@@ -34,6 +34,9 @@ func TestSeam(t *testing.T) {
 		{"another package named kernelside", "plugins/remote/proxy.go", "package remote\nimport kernelside \"example.com/other\"\nvar _ = kernelside.Over\n", false},
 		{"its own package", "sdk/remote/kernelside/x_test.go", "package kernelside_test\n" + imp + use, false},
 		{"the check runner", "internal/remotesuite/run.go", "package remotesuite\n" + imp + use, false},
+		// The cross tests of serve() drive the kernel side through the seam, as G4-D22
+		// decides (the addition of 2026-12-11 under ADR-044 decision 37).
+		{"the cross tests of serve()", "test/remotewire/python_test.go", "package remotewire\n" + imp + use, false},
 		{"testdata", "plugins/remote/testdata/p.go", "package p\n" + imp + use, false},
 		// The go command builds and tests a package under node_modules as any other.
 		{"node_modules", "sdk/remote/def/node_modules/x/x_test.go", "package x_test\n" + imp + use, true},

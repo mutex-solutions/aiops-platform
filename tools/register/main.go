@@ -30,6 +30,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,6 +123,16 @@ type entry struct {
 	SBOM       string         `yaml:"sbom"`
 	Source     string         `yaml:"source"`
 	Importers  []importer     `yaml:"importers"`
+	Packages   []string       `yaml:"packages"`
+	Imports    imports        `yaml:"imports"`
+}
+
+// imports are the prefixes that U2 matches in the two languages whose imports are not Go
+// module paths: the dotted modules that the packages of an upstream provide, and the path
+// prefixes of its .proto files (ADR-054 decision 29).
+type imports struct {
+	Python []string `yaml:"python"`
+	Proto  []string `yaml:"proto"`
 }
 
 type image struct{ Ref, Key string }
@@ -169,6 +180,96 @@ var (
 	licenceID   = regexp.MustCompile(`[A-Za-z0-9.+-]+`)
 )
 
+// byName is a licence that the owner's delegation recorded by name, with the entry it
+// stands on and, for an item of its contains, the package that item names; an empty item
+// is the entry's own licence (G4-D28 to G4-D31; ADR-054 decision 42, its note of
+// 2026-12-11). Each stands for its named component alone and is listed for the owner's
+// review at the release.
+type byName struct{ licence, entry, item string }
+
+// pythonByName are those records of the first Python dependency: the licence that the
+// owner recorded for typing-extensions, which stands on that package and on the standard
+// library of CPython 3.12 alone (ADR-054 decisions 30 and 55; ADR-063 decisions 52 and
+// 54), and from the commit that brings the dependency set, the five records that
+// ADR-054 decision 42's note of 2026-12-11 widens the clauses to.
+var pythonByName = []byName{
+	{licence: "Python-2.0.1", entry: "typing-extensions"},
+	{licence: "Python-2.0.1", entry: "cpython-stdlib"},
+	// The records of G4-D28, each for the component that the reading found it in (licence
+	// record 10.4 and the notes of 2026-12-11 at 10.5 (a), (b), (c), (f) and (g)).
+	{licence: "GPL-3.0-or-later WITH GCC-exception-3.1", entry: "grpcio", item: "libgcc"},
+	{licence: "GPL-3.0-or-later WITH GCC-exception-3.1", entry: "protobuf-python", item: "libgcc"},
+	{licence: "APSL-2.0", entry: "grpcio", item: "cares-dnsinfo.h"},
+	{licence: "dtoa", entry: "grpcio", item: "re2-rune-utf"},
+	{licence: "LicenseRef-public-domain", entry: "grpcio", item: "public-domain-statements"},
+	{licence: "LicenseRef-cares-ares-build-h", entry: "grpcio", item: "cares-ares_build.h"},
+}
+
+// recorded reports whether the owner recorded the licence l by name for the entry id and,
+// for an item of contains, the package p.
+func recorded(l, id, p string) bool {
+	return slices.ContainsFunc(pythonByName, func(r byName) bool { return r.licence == l && r.entry == id && r.item == p })
+}
+
+// pinFile is a pin file of python/, in the requirements form of ADR-054 decision 41: each
+// package with the version that the file selects and the SHA-256 of each file it names.
+type pinFile struct {
+	Name     string
+	Packages []pin
+}
+
+// pin is one package of a pin file.
+type pin struct {
+	Name    string
+	Version string
+	Hashes  []string
+}
+
+// readPins reads python/constraints.txt, the one pin file of the dependency set of
+// aiops-sdk (ADR-054 decision 41; G4-D6). A tree that holds none has an empty set.
+func readPins(root string) ([]pinFile, error) {
+	file := filepath.Join(root, "python", "constraints.txt")
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pf, err := parsePins("python/constraints.txt", b)
+	if err != nil {
+		return nil, err
+	}
+	return []pinFile{pf}, nil
+}
+
+// parsePins reads the requirements form: one requirement to a line, a package name, ==
+// and the version it selects, then the hash of each file that the line names, continued
+// over the lines that end with a backslash.
+func parsePins(name string, data []byte) (pinFile, error) {
+	pf := pinFile{Name: name}
+	text := strings.ReplaceAll(string(data), "\\\n", " ")
+	for i, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		fields := strings.Fields(l)
+		n, v, ok := strings.Cut(fields[0], "==")
+		if !ok || v == "" {
+			return pf, fmt.Errorf("%s:%d: %q is no pin of the form name==version", name, i+1, fields[0])
+		}
+		p := pin{Name: strings.ToLower(strings.TrimSpace(n)), Version: strings.TrimSpace(v)}
+		for _, f := range fields[1:] {
+			if h, ok := strings.CutPrefix(f, "--hash=sha256:"); ok {
+				p.Hashes = append(p.Hashes, h)
+			}
+		}
+		pf.Packages = append(pf.Packages, p)
+	}
+	return pf, nil
+}
+
 // inputs are what U7 reads besides the register.
 type inputs struct {
 	graph        map[string]string   // module path to version, over the package graphs of every module, tests included
@@ -179,6 +280,7 @@ type inputs struct {
 	record       map[string]string   // a component id of the licence record to its "Licence as verified"
 	bakes        []baked             // what each image definition under dist/ bakes in
 	elsewhere    []string            // each module that a build takes from elsewhere than its pin or its own directory, as a finding
+	pins         []pinFile           // each pin file of python/, with the packages it holds
 }
 
 // baked is one item that an image definition bakes in: the register entry and the
@@ -290,10 +392,24 @@ func check(r register, in inputs) []string {
 					if !slices.ContainsFunc(e.Conditions, func(c condition) bool { return c.Row == "L7" || c.Row == "L8" }) {
 						fail(id, "%s needs a condition that cites L7 or L8", l)
 					}
+				case recorded(l, id, ""):
+					if !slices.ContainsFunc(e.Conditions, func(c condition) bool { return c.Row == "L7" }) {
+						fail(id, "%s needs a condition that cites L7; the owner recorded it by name", l)
+					}
 				default:
 					fail(id, "linked licence %s is outside L7", l)
 				}
 			}
+			// The licence that the owner recorded for typing-extensions, Python-2.0.1,
+			// stands on that entry and on the entry of the standard library alone
+			// (ADR-054 decision 42, widened by G4-D31).
+			if slices.Contains(ids, "Python-2.0.1") && !recorded("Python-2.0.1", id, "") {
+				fail(id, "Python-2.0.1 is a licence that the owner recorded by name for typing-extensions and for the standard library of CPython 3.12 alone (ADR-054 decision 42)")
+			}
+		}
+		// A Python package of an entry names what U2 matches for it (ADR-054 decision 29).
+		if len(e.Packages) > 0 && len(e.Imports.Python) == 0 {
+			fail(id, "packages need imports.python (ADR-054 decision 29)")
 		}
 		if e.Verdict == "replace-or-rebuild" {
 			for path, text := range in.dist {
@@ -358,8 +474,89 @@ func check(r register, in inputs) []string {
 			fail(id, "AGPL component of 00 §3.2 missing from the AGPL boundary list of 00:167")
 		}
 	}
+	bad = append(bad, checkPins(r, in)...)
 	slices.Sort(bad)
 	return slices.Compact(bad)
+}
+
+// excluded are the packages that a pin file may not hold: the exit supports CPython 3.12
+// alone, so pytest's requirement below Python 3.11 and its requirement on Windows are
+// never resolved (G4-D28 (e); ADR-054 decision 42, its note of 2026-12-11).
+var excluded = []string{"exceptiongroup", "tomli", "colorama"}
+
+// checkPins applies the clauses of ADR-054 decisions 29, 30, 41 and 42 to the dependency
+// set of aiops-sdk: every package of a pin file has one entry, that entry has a row of the
+// licence record and the mode link, the file selects the entry's pin and names only the
+// files that its evidence names, and every item of its contains carries a licence of L7 or
+// a record of its own by name (G4-D6).
+func checkPins(r register, in inputs) []string {
+	var bad []string
+	for _, pf := range in.pins {
+		for _, p := range pf.Packages {
+			if slices.Contains(excluded, p.Name) {
+				bad = append(bad, fmt.Sprintf("%s: the exit supports CPython 3.12 alone, so this package is in no pin file (G4-D28 (e); ADR-054 decision 42)", p.Name))
+				continue
+			}
+			var owners []entry
+			for _, e := range r.Entries {
+				for _, name := range e.Packages {
+					if strings.ToLower(name) == p.Name {
+						owners = append(owners, e)
+						break
+					}
+				}
+			}
+			switch {
+			case len(owners) == 0:
+				bad = append(bad, fmt.Sprintf("%s: no entry names the package, which a pin file holds (ADR-054 decision 29)", p.Name))
+				continue
+			case len(owners) > 1:
+				bad = append(bad, fmt.Sprintf("%s: two entries name the package, and a package has one (ADR-054 decision 29)", p.Name))
+				continue
+			}
+			e := owners[0]
+			if _, ok := in.record[p.Name]; !ok {
+				bad = append(bad, fmt.Sprintf("%s: no row of the licence record names the package (ADR-054 decision 42)", p.Name))
+			}
+			if p.Version != e.Pin {
+				bad = append(bad, fmt.Sprintf("%s: the pin file selects %s, the entry pins %s (ADR-054 decision 42)", p.Name, p.Version, e.Pin))
+			}
+			if !slices.Contains(e.Modes, "link") {
+				bad = append(bad, fmt.Sprintf("%s: the entry of a package of the dependency set does not carry the mode link (ADR-054 decision 42)", p.Name))
+			}
+			if len(p.Hashes) == 0 {
+				bad = append(bad, fmt.Sprintf("%s: the pin file names no SHA-256 of the file it selects (ADR-054 decision 42)", p.Name))
+			}
+			for _, h := range p.Hashes {
+				if !slices.ContainsFunc(e.Evidence, func(ev evidence) bool { return strings.Contains(ev.Source, h) }) {
+					bad = append(bad, fmt.Sprintf("%s: the pin file carries a SHA-256 that the evidence of the entry does not name (ADR-054 decision 42)", p.Name))
+				}
+			}
+			for _, c := range e.Contains {
+				item := c.Package
+				if item == "" {
+					item = c.Module
+				}
+				if item == "" {
+					item = c.Chart
+				}
+				if c.Licence == "" {
+					bad = append(bad, fmt.Sprintf("%s: the item %s of its contains carries no licence (ADR-054 decision 42)", p.Name, item))
+					continue
+				}
+				if recorded(c.Licence, e.ID, c.Package) {
+					continue
+				}
+				for _, l := range licenceIDs(c.Licence) {
+					if l == "AND" || l == "OR" || l == "WITH" || slices.Contains(allowed, l) || slices.Contains(conditional, l) || recorded(l, e.ID, c.Package) {
+						continue
+					}
+					bad = append(bad, fmt.Sprintf("%s: the item %s of its contains carries %s, which is outside L7 and recorded by name for no component (ADR-054 decision 42)", p.Name, item, l))
+				}
+			}
+		}
+	}
+	return bad
 }
 
 // licenceIDs splits an SPDX expression into its ids and operators.
@@ -443,6 +640,10 @@ func gather(root string) (inputs, error) {
 		return in, err
 	}
 	in.sec32, in.agplBoundary, in.record = sec32(string(dec)), boundaryList(string(dec)), recordLicences(string(rec))
+	in.pins, err = readPins(root)
+	if err != nil {
+		return in, err
+	}
 	if len(in.sec32) == 0 || len(in.agplBoundary) == 0 {
 		return in, errors.New("00-decisions.md: no §3.2 table or no AGPL boundary list found")
 	}

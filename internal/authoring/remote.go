@@ -109,7 +109,10 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 		test = "^TestSuites$/^(" + strings.Join(slices.Sorted(maps.Keys(q.Definitions)), "|") + ")$"
 	}
 	rep, err := runBinary(ctx, run, bin, test)
-	if err != nil || len(q.Definitions) > 0 || !hasGo(q.Dir) {
+	// A directory that holds plugin.toml is the directory of a Python plugin: step 4
+	// compiles none of its code and runs no Go test of it, whatever files it holds
+	// (ADR-061 decision 51).
+	if err != nil || len(q.Definitions) > 0 || isPython(q.Dir) || !hasGo(q.Dir) {
 		return rep, err
 	}
 	own, err := own(ctx, q.Dir)
@@ -219,12 +222,7 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &out
 	cmd.SysProcAttr, cmd.WaitDelay = &syscall.SysProcAttr{Setpgid: true}, waitDelay
-	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "AIOPS_REMOTE_LISTEN=") && !strings.HasPrefix(e, "AIOPS_REMOTE_CREDENTIALS=") {
-			cmd.Env = append(cmd.Env, e)
-		}
-	}
-	cmd.Env = append(cmd.Env, "AIOPS_REMOTE_LISTEN="+sock)
+	cmd.Env = entrypointEnv(os.Environ(), sock)
 	if err := cmd.Start(); err != nil {
 		return nil, fault(fmt.Sprintf("the entrypoint %s: %v", strings.Join(args, " "), err))
 	}
@@ -260,6 +258,24 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 			return nil, fault(fmt.Sprintf("the entrypoint %s did not listen on %s within %s: %s", strings.Join(args, " "), sock, listenBound, bytes.TrimSpace(out.Bytes())))
 		}
 	}
+}
+
+// entrypointEnv is the environment of the entrypoint: the caller's, less the two variables
+// of decision 23 and less any PYTHONDONTWRITEBYTECODE, with AIOPS_REMOTE_LISTEN at sock and
+// PYTHONDONTWRITEBYTECODE=1, so the interpreter of a Python plugin writes no bytecode into
+// the author's plugin directory (ADR-061 decision 51, its second leaf; the second
+// confirmation round of group 4).
+func entrypointEnv(environ []string, sock string) []string {
+	out := make([]string, 0, len(environ)+2)
+	for _, e := range environ {
+		switch {
+		case strings.HasPrefix(e, "AIOPS_REMOTE_LISTEN="), strings.HasPrefix(e, "AIOPS_REMOTE_CREDENTIALS="),
+			strings.HasPrefix(e, "PYTHONDONTWRITEBYTECODE="):
+		default:
+			out = append(out, e)
+		}
+	}
+	return append(out, "AIOPS_REMOTE_LISTEN="+sock, "PYTHONDONTWRITEBYTECODE=1")
 }
 
 // runBinary runs the binary bin once on the run directory run, its tests selected by

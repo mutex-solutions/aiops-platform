@@ -1,0 +1,147 @@
+{
+  "about": "The type map of ADR-048 decision 35, one case to a config class and the configSchema expected of it. sdk/plugin's Go test and the tests of aiops-sdk both read this file, so the two derivations cannot drift on a type that both have (G4-D33). Each case is a config class with one field, named value, whose schema stands under properties; the dataclass case holds a class of one string field named note.",
+  "version": 1,
+  "cases": [
+    {
+      "name": "bool",
+      "about": "A bool field: the Go bool and the SDK bool.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "dataclass",
+      "about": "A dataclass field: a nested class of one string field, the Go struct and the SDK dataclass.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "additionalProperties": false,
+            "properties": {
+              "note": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "float",
+      "about": "A float field: the Go float64 and the SDK float.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "int",
+      "about": "An integer field: the Go int or int64 and the SDK int.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "list",
+      "about": "A list of strings: the Go []string and the SDK list[str], with items the schema of the element.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "map",
+      "about": "A mapping from strings to strings: the Go map[string]string and the SDK dict[str, str], with additionalProperties the schema of the value.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "str",
+      "about": "A string field: the Go string and the SDK str.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "tenant",
+      "about": "A tenant-writable field: the Go tag aiops:\"tenant\" on a plugin.Volatile, the SDK Tenant[str], marked both tenant and volatile.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "x-aiops-tenant": true,
+            "x-aiops-volatile": true
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "volatile",
+      "about": "A volatile field: the Go plugin.Volatile[string], the SDK Volatile[str], marked volatile.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string",
+            "x-aiops-volatile": true
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}

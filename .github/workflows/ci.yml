@@ -45,7 +45,7 @@ jobs:
   test:
     name: Build, vet, race tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -186,7 +186,10 @@ jobs:
         # at decision 36 gives the operations library's internal package 7,600 lines
         # (6,200 until then), and two rows: internal/container, the toolbox package that
         # runs the container runtime, 1,800 lines by the note of 2026-12-11, and
-        # plugins/operations/internal/unit, the renderer of the unit files, 700.
+        # plugins/operations/internal/unit, the renderer of the unit files, 700; the
+        # adapter generator has 2,100 lines by the group 4 note of the same day. The
+        # hand-written Python of the SDK is counted from the commit that creates python/,
+        # every .py under it except tests/ and the generated files (G4-D1).
         run: |
           go run ./tools/kernelcheck lines sdk/plugin 1800 provisional
           go run ./tools/kernelcheck lines internal/plugingen 1400 provisional
@@ -196,7 +199,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/operations/internal/operations 7600 provisional
           go run ./tools/kernelcheck lines internal/vet 1300
           go run ./tools/kernelcheck lines internal/packsuite 800 provisional
-          go run ./tools/kernelcheck lines internal/authoring 1500 provisional
+          go run ./tools/kernelcheck lines internal/authoring 1600 provisional
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
           go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
           go run ./tools/kernelcheck lines templates 300 provisional
@@ -211,7 +214,8 @@ jobs:
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2000 provisional
-          go run ./tools/kernelcheck lines tools/adaptergen 1600 provisional
+          go run ./tools/kernelcheck lines python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+          go run ./tools/kernelcheck lines tools/adaptergen 2100 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 800 provisional fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 800 provisional
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 800 provisional
@@ -226,7 +230,9 @@ jobs:
         # docs/architecture/07-c4-plugin-sdk.md:27-48; the import boundary U2 of ADR-054
         # decision 13 reads the modules, plugins and importers of the upstream register.
         # It reads the imports of every .proto file outside testdata too, resolved
-        # against the roots of tools/proto-roots.txt (ADR-054 decisions 39 and 44).
+        # against the roots of tools/proto-roots.txt (ADR-054 decisions 39 and 44), and
+        # from the commit that creates python/ the imports of every Python file there,
+        # against tools/python-stdlib.txt and imports.python (ADR-054 decision 38).
         # The closure of cmd/aiops holds no fake or sdk/testkit package, no part of the
         # toolbox that aiopsctl alone links (ADR-061 decision 21) and no package of
         # golang.org/x/mod but semver and sumdb/note, which sigstore-go links, since the
@@ -264,12 +270,12 @@ jobs:
         # ADR-054 decision 12, ADR-060 decisions 36 and 51: every module of the package
         # graphs has an entry of tools/upstream-components.yaml at its pin, and no entry
         # breaks the schema or a clause of decision 12. Reads the module cache only.
-        # ADR-054 decisions 14, 15 and 22: no name of an entry in sdk/, boot/, loader/,
-        # the ids of the plugins and the documentation places of 00-decisions.md outside
-        # the places the register gives it. From S2b the entries grpc-go and protobuf-go
-        # hold the wire of the remote protocol, whose tokens the item of ADR-054 decision
-        # 26 places (decisions 27 and 35), and the entry protoc the compiler release that
-        # the adapter generator runs (decision 33).
+        # ADR-054 decisions 14, 15, 22, 37 and 44: no name of an entry in sdk/, boot/,
+        # loader/, python/, the ids of the plugins and the documentation places of
+        # 00-decisions.md outside the places the register gives it. From S2b the entries
+        # grpc-go and protobuf-go hold the wire of the remote protocol, whose tokens the
+        # item of ADR-054 decision 26 places (decisions 27 and 35), and the entry protoc
+        # the compiler release that the adapter generator runs (decision 33).
         run: go run ./tools/register .
       - name: Boot and loader statement coverage profiles
         run: |
@@ -337,10 +343,11 @@ jobs:
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, with their provisional caps of S2b (ADR-063
         # decision 36); the suite has 1,900 lines by the note of 2026-12-07 at decision
-        # 36 (1,600 until then).
+        # 36 (1,600 until then), and the fake has 1,600 by the note of 2026-12-11
+        # (1,500 until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 provisional fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1500 provisional
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1600 provisional
           go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 1900 provisional
       - name: Pinned container runtime
         # ADR-061 decision 62: the step below runs plugin check on remote code, whose step
@@ -359,7 +366,11 @@ jobs:
         # aiopsctl. The race tests skip both cases (-short); the step fails, and does not
         # skip, when they do not run (see the plugin-check target of the Makefile). The
         # switch of ADR-061 decision 62 makes a step that plugin check reports not run
-        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime.
+        # fail the case, so step 7 of the remote Go echoer runs on the pinned runtime. From
+        # T4 the plugins include the remote Python stamper, examples/stamper-remote, which
+        # the pinned interpreter of CPython 3.12.16 runs and whose image is built from the
+        # base image by digest, so the step needs python-env, and the timeout rises by five
+        # minutes (G4-D3, G4-D23 to G4-D25).
         env:
           AIOPS_PLUGIN_CHECK_RUNTIME: required
         run: make plugin-check
@@ -397,6 +408,24 @@ jobs:
       # s1-suites target of the Makefile).
       - run: make s1-suites
 
+  python:
+    name: "Python SDK on CPython 3.12: tests, fixture, manifest parity, line count"
+    # ADR-063 decisions 18, 36 and 37; ADR-041 decisions 30 and 34: the pinned interpreter
+    # in a job of its own, fetched by URL and SHA-256 into a cache outside the tree
+    # (G4-D2); the line cap of the hand-written Python counted here as in make check
+    # (G4-D1); and, from the commits that add them, the dependency set of aiops-sdk with
+    # pip check, the distribution of aiops-sdk, the fixture and the manifest parity of a
+    # Python plugin. It runs once, on the one supported interpreter, pushes and publishes
+    # nothing and holds no key.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: make python
+
   builder:
     name: Builder, licence report and dist build on the local path
     # ADR-060 decisions 22 and 36; ADR-044: the corpus of the licence classifier against
@@ -405,8 +434,8 @@ jobs:
     # NOTICE texts and the MPL-2.0 lines among them; dist build on the local path, then
     # dist sign and dist use of what it wrote; and the test release built in two phases
     # with a throwaway release key, with the aiopsctl of that distribution (ADR-060
-    # decision 38; see the builder target of the Makefile). Nothing is pushed or
-    # published.
+    # decision 38; see the builder target of the Makefile). Nothing is pushed or published.
+    # The Python template runs in the templates job, not on this test release.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -497,9 +526,12 @@ jobs:
     # tests under -race, and fails conformance with exactly one line per obligation, so
     # a template cannot fall behind its definition. The connector template's pack names
     # the suite binary that this aiopsctl does not carry; the builder job runs its case
-    # on the aiopsctl of the test release (ADR-060 decision 24, note of 2026-11-26).
+    # on the aiopsctl of the test release (ADR-060 decision 24, note of 2026-11-26). From T4
+    # the Python template of each contrib registry is a case too: it runs aiops-sdk manifest
+    # on the pinned interpreter of CPython 3.12.16, which make python-env fetches by URL and
+    # SHA-256 once (G4-D2, G4-D24 to G4-D27), so the timeout rises by five minutes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -516,7 +548,8 @@ jobs:
     # runs the cases TestRemote* on it, race-built, and fails on a skip, a race report or
     # a count of passes other than go test -list gives (see both targets of the
     # Makefile). The registry is the cases' own, on the loopback interface; nothing is
-    # pushed or published outside the job.
+    # pushed or published outside the job. The test job builds the remote Python
+    # example's image in plugin check; this job does not run that example.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

@@ -20,17 +20,28 @@ import (
 // continue-on-error, unless it is false, or an if, which may skip it.
 func commands(t testing.TB, file string) []string {
 	t.Helper()
+	start := "check:"
+	if strings.HasSuffix(file, ".yml") {
+		start = "  test:"
+	}
+	return commandsOf(t, file, start)
+}
+
+// commandsOf returns the commands that the target start of a Makefile, or the job start of
+// a workflow file, runs, with the same reading as commands.
+func commandsOf(t testing.TB, file, start string) []string {
+	t.Helper()
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(b), "\n")
-	start, in := "check:", func(l string) bool { return strings.HasPrefix(l, "\t") }
+	in := func(l string) bool { return strings.HasPrefix(l, "\t") }
 	if strings.HasSuffix(file, ".yml") {
 		// A job ends at the next key at the indent of a job.
-		start, in = "  test:", func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
+		in = func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
 	}
-	i := slices.Index(lines, start)
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, start) })
 	if i < 0 {
 		t.Fatalf("%s holds no %q", file, start)
 	}
@@ -157,7 +168,11 @@ func capsOf(cmds []string, call string) []string {
 // suite of launch 600, provisional (500, fixed, until then), and adds two rows: the
 // toolbox package that runs the container runtime, internal/container, and the renderer
 // of the unit files, plugins/operations/internal/unit. The note of 2026-12-10 gives
-// internal/container 1,700 lines (1,600 until then), and the note of 2026-12-11 1,800.
+// internal/container 1,700 lines (1,600 until then), the note of 2026-12-11 1,800, and
+// the group 4 note of that day the adapter generator 2,100. The same note gives the
+// hand-written Python of the SDK its count, every .py under python/ except tests/ and the
+// generated files, at 2,500 provisional (G4-D1). The note of 2026-12-11 of lane D4 gives
+// the fake of the operations definition 1,600 lines (1,500 until then).
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -171,9 +186,9 @@ var caps = []string{
 	// ADR-063 decision 36, provisional during S2b.
 	"boot 11800 provisional", "sdk/plugin 1800 provisional", "internal/plugingen 1400 provisional",
 	"internal/builder 4400 provisional", "plugins/operations/internal/operations 7600 provisional",
-	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1500 provisional",
+	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1600 provisional",
 	"sdk/def/operations/v0/conformance 1900 provisional", "plugins/command-plugin 800 provisional",
-	"internal/authoring 1500 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
+	"internal/authoring 1600 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
 	"sdk/def/echoers/v0/fake 300 provisional", "sdk/def/echoers/v0/conformance 700 provisional",
 	"sdk/def/stampers/v0/fake 300 provisional", "sdk/def/stampers/v0/conformance 700 provisional",
 	"sdk/testkit/expectfail 150 provisional", "sdk/def/launch/v0/conformance 600 provisional",
@@ -186,7 +201,8 @@ var caps = []string{
 	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2000 provisional",
-	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 1600 provisional",
+	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2100 provisional",
+	"python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
@@ -207,6 +223,12 @@ func TestLineCapsInStep(t *testing.T) {
 	want := slices.Sorted(slices.Values(caps))
 	if !slices.Equal(mk, want) {
 		t.Errorf("the line caps are\n%q, want\n%q", mk, want)
+	}
+	// make python runs the same line of the hand-written Python as the check target, and
+	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
+	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
+	if pad := []string{"python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {
 		for _, dir := range filepath.SplitList(strings.Fields(c)[0]) {

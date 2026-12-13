@@ -207,7 +207,10 @@ func servesOnlySDK(root string, manifest []byte) error {
 	return nil
 }
 
-// pluginDirs returns each directory under roots that holds a plugin.yaml.
+// pluginDirs returns each directory under roots that holds a plugin.yaml. A directory
+// that holds a plugin.toml is a plugin of another language: its plugin.yaml is written by
+// aiops-sdk manifest from plugin.toml and the decorators, not from a Go value, so the
+// directory and what it holds are skipped (ADR-048 decision 26; G4-D46).
 func pluginDirs(roots []string) ([]string, error) {
 	var dirs []string
 	for _, root := range roots {
@@ -216,6 +219,8 @@ func pluginDirs(roots []string) ([]string, error) {
 			case err != nil:
 				return err
 			case d.IsDir() && p != root && (d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".")):
+				return filepath.SkipDir
+			case !d.IsDir() && d.Name() == "plugin.toml":
 				return filepath.SkipDir
 			case !d.IsDir() && d.Name() == "plugin.yaml":
 				dirs = append(dirs, filepath.Dir(p))

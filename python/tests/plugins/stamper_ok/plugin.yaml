@@ -1,0 +1,39 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/stamper-ok"
+version: "0.1.0"
+title: "The test stamper"
+description: "A contribution to stampers that answers with the body and its suffix."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m stamper_ok"
+uses: []
+provides: []
+registers:
+  - key: "stampers"
+    major: 0
+hooks: []
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties":
+    "name":
+      "default": "stamper-ok"
+      "type": "string"
+    "suffix":
+      "default": ""
+      "type": "string"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "stampers":
+      - "0.2"

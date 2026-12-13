@@ -3,6 +3,7 @@
 package boot
 
 import (
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -30,6 +31,8 @@ func TestLaunchConformance(t *testing.T) {
 		}
 		f.reg.Keys[s.Sidecars.Name()] = s.Sidecars
 		f.files["profiles/"+s.Profile+"/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
+		f.files[strings.TrimPrefix(conformance.ManifestDir, "/")+"/plugin.yaml"] = &fstest.MapFile{Data: []byte(conformance.ManifestText)}
+		f.opt.Files = f.files
 		f.opt.Profile, f.opt.Role, f.opt.Args, f.opt.Flags = s.Profile, s.Role, s.Args, s.Flags
 		env := map[string]string{}
 		f.opt.Environ = nil

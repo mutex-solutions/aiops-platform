@@ -342,7 +342,7 @@ func TestAdapter(t *testing.T) {
 	// sdk/remote/def/<name>/v<N>, named <name>, and the proto stays beside the definition.
 	t.Run("the Go of a definition is in sdk/remote/def", func(t *testing.T) {
 		const proto = "sdk/def/greeters/v0/greeters.proto"
-		args, err := protocArgs([]string{"."}, []string{proto}, "p", "o", "s")
+		args, err := protocArgs([]string{"."}, []string{proto}, "p", "o", "y", "s")
 		if err != nil || !slices.Contains(args, "--go_opt=M"+proto+"="+mp+"/sdk/remote/def/greeters/v0;greeters") {
 			t.Errorf("protocArgs: %v, %q", err, args)
 		}

@@ -1,0 +1,5 @@
+# The row of example/stamper-remote: one, disabled. It is remote code, so `aiopsctl plugin start example/stamper-remote`
+# runs its unit once the plugin is installed, and
+# `aiopsctl plugin enable stamper-remote:stamper-remote` enables the row.
+- insert:
+    - {id: stamper-remote, plugin: example/stamper-remote, roles: [api, worker], enabled: false}

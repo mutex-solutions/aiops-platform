@@ -35,7 +35,7 @@ func main() {
 }
 
 func run(args []string) error {
-	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [generated=<pattern>]... [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | seam <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
+	usage := fmt.Errorf("usage: kernelcheck modfile <dir> [allowed-module]... | vocab <dir> <wordlist> | lines <dir>[:<dir>] <cap> [provisional] [lang=go|python] [generated=<pattern>]... [subpackage-dir]... | coverage <profile> <import-path> | testctor <repo-root> | seam <repo-root> | expectfail <repo-root> | imports <repo-root> <register> | pluginvet <dir>...")
 	if len(args) == 0 {
 		return usage
 	}
@@ -76,8 +76,19 @@ func run(args []string) error {
 		if provisional {
 			subs = subs[1:]
 		}
+		// lang=python counts the Python files of a directory and skips the directories
+		// that the caller names; lang=go, the default, holds one Go package to its cap.
+		lang := "go"
+		subs = slices.DeleteFunc(slices.Clone(subs), func(a string) bool {
+			l, ok := strings.CutPrefix(a, "lang=")
+			if ok {
+				lang = l
+			}
+			return ok
+		})
 		// generated=<pattern> names, by its base name, a file that a parity check writes
-		// again; every other argument is a subpackage directory.
+		// again; every other argument is a subpackage directory of Go, or a directory
+		// that the count of Python skips.
 		var generated []string
 		subs = slices.DeleteFunc(slices.Clone(subs), func(a string) bool {
 			pat, ok := strings.CutPrefix(a, "generated=")
@@ -86,7 +97,14 @@ func run(args []string) error {
 			}
 			return ok
 		})
-		return checkLines(args[1], c, provisional, generated, subs...)
+		switch lang {
+		case "go":
+			return checkLines(args[1], c, provisional, generated, subs...)
+		case "python":
+			return checkPythonLines(args[1], c, provisional, generated, subs...)
+		default:
+			return fmt.Errorf("invalid lang %q", lang)
+		}
 	case "testctor":
 		return checkTestCtor(args[1])
 	case "seam":
@@ -97,8 +115,10 @@ func run(args []string) error {
 			return err
 		}
 		// U2 over Go files with the analyzer that aiopsctl shares, then over the imports of
-		// .proto files, which is code of tools/ alone (ADR-054 decision 38).
-		return errors.Join(vet.Imports(args[1], reg, vet.GoListDeps), checkProtoImports(args[1], args[2]))
+		// .proto files and of the Python under python/, which is code of tools/ alone
+		// (ADR-054 decisions 38 and 39).
+		return errors.Join(vet.Imports(args[1], reg, vet.GoListDeps), checkProtoImports(args[1], args[2]),
+			checkPythonImports(args[1], args[2]))
 	default:
 		return checkCoverage(args[1], args[2])
 	}
@@ -114,7 +134,9 @@ func run(args []string) error {
 // that holds a Set literal, in any file of its directory or, through the name of its
 // package, a dot import or an alias, of any directory. It fails on any import of the
 // mark under testdata, where nothing is a test of the repository and a package runs
-// when a test builds it.
+// when a test builds it. Under python/ it lists and counts each pytest mark
+// @pytest.mark.xfail(strict=True, reason="expectfail: ..."), and refuses an xfail
+// without strict=True (ADR-063 decision 29; G4-D21).
 //
 // ponytail: it reads no types, so a Set that reaches a map under another name, as an
 // argument or through a conversion to map[string]string, can still gain a case unseen.
@@ -134,6 +156,23 @@ func expectFailMarks(root string) ([]string, error) {
 			if skipped(root, p) && d.Name() != "testdata" {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if strings.HasSuffix(p, ".py") {
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			if !strings.HasPrefix(filepath.ToSlash(rel), "python/") {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			ms, es := pythonMarks(filepath.ToSlash(rel), b)
+			marks = append(marks, ms...)
+			errs = append(errs, es...)
 			return nil
 		}
 		if !strings.HasSuffix(p, ".go") {
@@ -388,14 +427,25 @@ func checkTestCtor(root string) error {
 // its connection from its caller and the exported function that does: Over of the kernel
 // side and Over of the proxy plugin (its note of 2026-12-05; the owner answers of
 // 2026-12-05 on group 2, answer G2-Q4, under ADR-041 decision 35).
-var seams = []struct{ dir, name string }{{"sdk/remote/kernelside", "Over"}, {"plugins/remote", "Over"}}
+// seams are the functions of ADR-044 decision 32 that only their own package and the
+// directories that also lists may reference. The cross tests of serve() in test/remotewire
+// drive the kernel side through kernelside.Over (the addition of 2026-12-11 under
+// ADR-044 decision 37; G4-D22).
+var seams = []struct {
+	dir, name string
+	also      []string
+}{
+	{"sdk/remote/kernelside", "Over", []string{"internal/remotesuite", "test/remotewire"}},
+	{"plugins/remote", "Over", []string{"internal/remotesuite"}},
+}
 
 // checkSeams fails when a .go file, tests included, references a seam outside the
 // directory of the seam's package and internal/remotesuite (ADR-044 decisions 32 and 37).
 func checkSeams(root string) error {
 	var bad []string
 	for _, s := range seams {
-		b, err := refs(root, s.dir, s.name, func(dir string) bool { return dir == s.dir || dir == "internal/remotesuite" })
+		home := append([]string{s.dir}, s.also...)
+		b, err := refs(root, s.dir, s.name, func(dir string) bool { return slices.Contains(home, dir) })
 		if err != nil {
 			return err
 		}

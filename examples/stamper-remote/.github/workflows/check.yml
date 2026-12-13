@@ -1,0 +1,44 @@
+# One job that runs the check of the platform on this plugin (07-c4-plugin-sdk.md:1559).
+# It needs on PATH the aiopsctl of the release the plugin is built against: the check
+# runs step 7 against the release that aiopsctl was built from.
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The interpreter of the only version that the SDK supports, where the Go template
+      # sets its toolchain up (G4-D27; ADR-041 decisions 30 and 46). The release's
+      # aiops-sdk and its dependency set come from wheels/, which the author fills.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12.16"
+      - name: dependencies
+        run: |
+          pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r constraints.txt -r constraints-test.txt
+          pip install --no-index --find-links wheels --no-deps -r requirements.txt
+          pip install --no-index --find-links wheels -r requirements-test.txt
+      # Install the aiopsctl of the release the plugin is built against here, downloaded
+      # by its version and digest and verified. No release publishes one to download
+      # yet, so the step stops the job, naming that install, when none is on PATH.
+      - name: aiopsctl
+        run: |
+          command -v aiopsctl >/dev/null || {
+            echo "::error::aiopsctl is not on PATH: install the aiopsctl of the release this plugin is built against, by version and digest, in the step before plugin check"
+            exit 1
+          }
+      - name: plugin check
+        run: aiopsctl plugin check ./
+      - name: tests
+        run: pytest tests
+        env:
+          AIOPSCTL: aiopsctl

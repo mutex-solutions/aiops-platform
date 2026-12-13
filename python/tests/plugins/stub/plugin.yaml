@@ -1,0 +1,36 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/stub"
+version: "0.1.0"
+title: "The stub echoer"
+description: "A contribution to echoers that implements none of its calls."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m stub"
+uses: []
+provides: []
+registers:
+  - key: "echoers"
+    major: 0
+hooks: []
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "properties":
+    "name":
+      "default": "stub"
+      "type": "string"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "echoers":
+      - "0.2"

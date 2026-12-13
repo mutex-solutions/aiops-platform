@@ -15,18 +15,23 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
-// New is plugin new on the template of the config, the Go template of echoers: it
-// answers the paths it would write, and refuses a directory it wrote before. It writes
-// no file.
+// New is plugin new on the templates of the config, the Go and the Python template of
+// echoers: it answers the paths it would write, with the runtime that the language
+// defaults to when the request names none (inproc for go, remote for python; ADR-061
+// decision 50; G4-D49), and refuses a directory it wrote before. It writes no file.
 func (s served) New(_ context.Context, r operations.NewRequest) (operations.Written, error) {
 	return do(s, "New", func() (operations.Written, error) {
 		switch {
 		case !filepath.IsAbs(r.Dir):
 			return operations.Written{}, usage("the plugin directory %q is not an absolute path", r.Dir)
-		case r.Lang != "go":
-			return operations.Written{}, refused("no template in %q: the Python template arrives at S2b", r.Lang)
+		case r.Lang != "go" && r.Lang != "python":
+			return operations.Written{}, refused("no template in %q: plugin new writes go and python", r.Lang)
 		case r.Runtime != "" && r.Runtime != "inproc" && r.Runtime != "remote":
 			return operations.Written{}, refused("%q is not a runtime: inproc or remote", r.Runtime)
+		case r.Lang == "python" && r.Runtime == "inproc":
+			return operations.Written{}, refused("python in process is no form of plugin new: python runs as remote code, its one runtime")
+		case r.Registry != "echoers" && r.Lang == "python":
+			return operations.Written{}, refused("no Python template for the registry %q, which is not marked contrib: the Python forms are those of echoers", r.Registry)
 		case r.Registry != "echoers":
 			return operations.Written{}, refused("no template for the registry %q", r.Registry)
 		}
@@ -35,9 +40,15 @@ func (s served) New(_ context.Context, r operations.NewRequest) (operations.Writ
 		if s.f.news[r.Dir] {
 			return operations.Written{}, refused("%s holds files: plugin new writes into an empty or new directory", r.Dir)
 		}
+		files := s.f.cfg.Template
+		if r.Lang == "python" {
+			if files = s.f.cfg.PyTemplate; files == nil {
+				return operations.Written{}, refused("no Python template of echoers, which this fake does not carry")
+			}
+		}
 		s.f.news[r.Dir] = true
 		var out operations.Written
-		for _, p := range slices.Sorted(maps.Keys(s.f.cfg.Template)) {
+		for _, p := range slices.Sorted(maps.Keys(files)) {
 			out.Paths = append(out.Paths, filepath.Join(r.Dir, filepath.FromSlash(p)))
 		}
 		slices.Sort(out.Paths)
@@ -77,6 +88,10 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 			}
 			rep.Steps = append(rep.Steps, st)
 		}
+		// The manifest as the toolbox's ReadManifest read it at step 1, in the form of
+		// G4-D43, which the config of the fake answers (ADR-048 decision 41; ADR-061
+		// decision 30).
+		rep.Manifest = c.Summary.Manifest
 		if !rep.Passed() || len(rep.NotRun) > 0 {
 			return rep, nil
 		}

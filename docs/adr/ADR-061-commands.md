@@ -1048,6 +1048,47 @@
     `plugin start` and the S2b forms of `plugin new` and `plugin smoke` (decisions 45, 50
     and 55). The help goldens change with the code that builds each.
 
+    Note of 2026-12-11, group 4, decided under the owner's delegation of
+    2026-12-05 (G4-D15). The command that a test wraps to receive a manifest's
+    fields as `boot`'s strict reader read them is `plugin check --json`, whose
+    report gains the manifest as read at step 1 in `CheckReport.Manifest` of
+    `operations` 0.6, the minor after group 3's 0.5, filled by the library from
+    `ManifestSummary.Manifest` of launch 0.5 (the note of this date at decision
+    47), and the compile of `configSchema` is step 3's outcome. The minor also
+    changes the suite case "a language with no template" to `rust` and carries
+    the Python refusals and the runtime default of `New`, at suite revision 9.
+    The manifest's JSON form names the keys as `plugin.yaml` names them, leaves
+    an absent optional field out, sorts the sets and holds `configSchema` as
+    parsed. Not chosen: hand-written expected `plugin.yaml` files compared at
+    step 2, which give a test no fields as read; and a new command, or a Go test
+    of `boot` outside `aiopsctl`.
+
+    Note of 2026-12-11, group 4, lane D4 (G4-D15, G4-D49). The minor is 0.6, with
+    `compatibleFrom: "0.1"`, and suite revision 20: group 3's `operations` 0.5 stands
+    at 19, and the two cases of this lane join `Run` with the revision it raises
+    (ADR-060 decision 10) in the commit whose code makes the row pass them, while the
+    case of the Python template joins with T4. `plugin check --json` carries the
+    manifest as read at step 1 in `CheckReport.Manifest`, which the library fills from
+    `ManifestSummary.Manifest` of `launch` 0.6 (the note of this date at decision 47),
+    in the form of G4-D43. `New` takes an empty `--runtime` as the language's —
+    `inproc` for `go` and `remote` for `python` — and refuses, before the first write,
+    `python` with `inproc`, a Python form of a registry not marked `contrib`, and a
+    language outside the two, each with the value and the forms that exist. The suite
+    case "a language with no template" moves to `rust`, the Python template case of
+    echoers waits for T4, and the help golden of `plugin new` names `go|python`. The
+    cases of the minor are `operations.O43` to `O45`, beside `Run` until each passes,
+    since a case of `Run` that the row fails takes the suite out of its statement
+    (ADR-060 decision 50). Not chosen: extending `operations.O14` in `Run` with the
+    report's manifest, whose skip would void the same statement; and a minor number
+    of 0.5, which group 3 took.
+
+    Note of 2026-12-12, group 4, lane W4. `launch` is 0.6 and not 0.5: group 3's
+    `launch` 0.5 already carried the parts of decision 47, so lane D4's second half
+    raised the minor once more, as the note of 2026-12-11 at decision 47 records. The
+    manifest as read reaches this report from `ManifestSummary.Manifest` of `launch`
+    0.6, and `operations` is 0.6 with it. No decision moves, and the earlier text is
+    read with this note.
+
 ### Tests
 
 31. Beside the suites of decisions 5 and 18, and under the standing rules of ADR-060
@@ -2450,6 +2491,36 @@ such runs can be made; none was made for this text.
       refuses the mapping that keeps the user (decision 80). Not chosen: a fifth action,
       against this decision.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D42).
+    `launch` goes to 0.5 after group 3's 0.4: `ManifestSummary` gains
+    `Manifest`, a `json.RawMessage` written by boot's toolbox from its strict
+    reading of `plugin.yaml`, so that the operations library reaches `boot`'s
+    reader only through this part's `ReadManifest` and never imports `boot`; the
+    launch fake answers it from its config, the suite revision rises, and every
+    manifest that names `launch` is written again by plugingen. Not chosen: the
+    library decoding `plugin.yaml` itself, which makes a second reader; and
+    `internal/authoring` writing the JSON beside the report, which puts library
+    output into a `Tools` part that has no such contract.
+
+    Note of 2026-12-11, group 4, lane D4 (G4-D42, G4-D43). The minor is 0.6, with
+    `compatibleFrom: "0.1"` and suite revision 6: group 3's `launch` 0.5 already
+    carried the parts of this decision (its note of 2026-12-07 above), so the
+    manifest as read is the minor after it, as `operations` 0.5 added
+    `NewRequest.Runtime` before it. `boot` writes the form with one function over
+    `boot.Manifest`, and `Manifest.Summary` fills the field from it: the keys as
+    `plugin.yaml` names them, an absent optional field left out — an empty string
+    and a false `instantiable` read as absent — every set as the reader left it,
+    sorted, and `configSchema` as parsed. The launch suite gains `launch.O15`, which
+    holds the toolbox's answer to that reading, field by field and byte for byte, and
+    the fake answers it from a `Box` of the suite. Not chosen: `encoding/json` of
+    `boot.Manifest`, which has no tags and would write Go field names.
+
+    Note of 2026-12-12, group 4, lane W4. The first note of 2026-12-11 above that
+    raises the minor, G4-D42's, reads `launch` 0.5; the minor that landed is 0.6, as
+    the note of 2026-12-11 that follows it, lane D4, records, because group 3's 0.5 already
+    carried the parts of this decision. No decision moves, and the earlier text is read
+    with this note.
+
 #### The systemd target, and the stop of a unit
 
 48. **On a site that runs the systemd unit, `aiopsctl` does what question Q14 decides.**
@@ -2617,6 +2688,26 @@ such runs can be made; none was made for this text.
       compiled into `aiopsctl` (`07:1556`), and writing the Python template runs no
       Python.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D49).
+    `--runtime` defaults to empty in `command-plugin` and the library sets
+    `inproc` for `go` and `remote` for `python`, so one rule serves every caller
+    and the fake, and exit step P1, "plugin new stampers <id> --lang python", is
+    not refused; an O13 case covers each language without the flag, and the help
+    golden of `plugin new` names the empty default. Not chosen: a per-language
+    default inside `command-plugin`; and keeping a flag default of `inproc`,
+    under which step P1 is refused.
+
+    Note of 2026-12-11, group 4, lane D4 (G4-D49), on the same delegation. The rule
+    lands in the library and `command-plugin` prints it: `--runtime` defaults to empty,
+    `New` answers `inproc` for `go` and `remote` for `python`, and the help golden of
+    `plugin new` names `--lang go|python`. The cases are `operations.O43`, the three
+    refusals, and `operations.O44`, the Python template of echoers, which waits for T4;
+    they stand beside `Run` until each passes, rather than inside `operations.O13`,
+    whose body keeps its case "a language with no template" on `rust`, because a case
+    of `Run` that the row fails takes the suite out of its statement (ADR-060 decision
+    50). Not chosen: the cases inside `O13`, as this note first had them, which void
+    the statement.
+
 51. **What each remote template writes, and what builds it.** Both write a plugin of
     one registry that declares `scope: [process]` (ADR-063 decision 54, reading 1) and a
     bundle of exactly one row, disabled (`08:393`; ADR-063 decision 67).
@@ -2767,6 +2858,99 @@ such runs can be made; none was made for this text.
       of another form read as the main, which admits a program that step 4 and the image
       never run.
 
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D24,
+    G4-D37). The image of a Python plugin installs from `wheels/` in the plugin
+    directory: the hashed run-time pins from `constraints.txt`, then
+    `aiops-sdk==<v>` with `--no-deps`, then `pip check`, all with `--no-index`;
+    the author fills `wheels/`, and `make` fills the example's from the
+    wheelhouses. `internal/container`'s `Image` compiles nothing when the first
+    word of `entrypoint` is not `./<name>`, and its context is the plugin
+    directory without `artifact/` and without any directory that holds
+    `oci-layout`. Not chosen: a package index URL in the `Containerfile`, though
+    no index exists before L14; and a build argument or a second context, which
+    `plugin pack` does not pass. The template's steps 4 and 5 assert their state
+    on a release binary inside `TestTestRelease`, in an `expectfail.Run` block,
+    as G3-D33 did for the remote Go form, while `TestTemplateJob` asserts steps
+    1 to 3, so `make builder` keeps its PASS count of 7 and the test release is
+    not built twice (G4-D37).
+
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The case of steps 4 and 5 of a generated Python
+    plugin on a release binary, which the note of 2026-12-11 above places inside
+    `TestTestRelease` in an `expectfail.Run` block, is not carried: `56cad7af` removed
+    it, because the test release's version, `v0.2.0-s2a.test`, is no release of the SDK
+    that the template's dependency files pin, which the release rule of ADR-041
+    decision 34 refuses, and no other case runs those steps on a release binary. They
+    run on the `aiopsctl` that the template job builds from this repository, whose SDK
+    version is `0.0.0`, and `TestTemplateJob` asserts steps 1 to 3 alone; the claim of
+    the note of 2026-12-11 and §4 (bc) 37 of the S2b report are read so, and no earlier
+    dated line moves. Not chosen: keeping the case with the test release's `aiopsctl`,
+    which refuses the pinned version before it writes the template; skipping steps 4 and
+    5 in the template job, which asserts the state alone; and running the template job's
+    `aiopsctl` against the suites of the test release, which names no release of this
+    template.
+
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The check workflow of the Python template installs
+    the test pins of `constraints-test.txt` under their hashes and the testing extra of
+    `aiops-sdk` with its dependencies resolved from `wheels/`, and it runs `pytest tests`
+    with `AIOPSCTL` naming the aiopsctl that the step before puts on the path. Before,
+    the dependencies step installed the testing extra with `--no-deps`, read no
+    `constraints-test.txt` and ran no test, so the template's own test never ran on the
+    workflow's runner and the test pins had no consumer. Not chosen: dropping
+    `constraints-test.txt` and the shipped test's claim that it runs on the runner; and
+    leaving the test to `plugin check`, which runs the suite through the fixture and
+    reads not the plugin's own test.
+
+    Note of 2026-12-13, the second confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. `plugin check --write` proves the document it
+    writes: it moves a committed `plugin.yaml` aside before it runs the program, and a
+    program that exits 0 and writes no document fails step 2 in the words of this
+    decision, with the committed document restored; the document that it wrote is read
+    by boot's strict reader, whose diagnostics are step 2's. Before, the read-back asked
+    only whether a file was there, and a stale `plugin.yaml` answered it. Both the
+    manifest command at step 2 and the entrypoint at step 4 run with
+    `PYTHONDONTWRITEBYTECODE=1` so neither writes `__pycache__` into the author's
+    directory. The standalone `aiops-sdk manifest` also turns off bytecode writes
+    while importing the plugin, with or without `--out` (G4-D13). This narrowing of
+    the environment is listed for the owner at the release (S2b report §4 (bk)).
+    Not chosen: a read-back by the size of the file or by a marker file, which proves
+    no document; or relying on the caller to disable bytecode writes.
+
+    Note of 2026-12-13, the third confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The pending write reserves a private directory
+    `.aiopsctl-manifest` beside the author's `plugin.yaml`. The original moves there
+    by rename, not by copying to the system temporary directory: a rename back from
+    a different filesystem can fail and a copy can change permissions. A failed
+    command, missing output or invalid document restores the original; a fresh
+    plugin keeps no failed output. On interruption or failed restoration a later
+    write refuses to overwrite the reserved directory. After confirming that no
+    writer is running, recover the saved `plugin.yaml` there before clearing it.
+    The read-only form still creates nothing in the plugin directory.
+
+    Note of 2026-12-13, the second confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The step that runs the plugin's own test stands
+    inside the branch of the Python form: a Go plugin and a connector have no test of the
+    template to run, and the first round's step, placed after the branch, ran `pytest
+    tests` in every form and exited 127 on the runner. The example's workflow is rendered
+    from the template again, and a case holds each Go and connector workflow to no pytest
+    step and the example's file to the template's. Not chosen: one workflow per language,
+    which the branch exists to avoid (G4-D27); and a step conditional on the runner's
+    matrix, which the template decides when it writes the file.
+
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. `plugin check --write` asks the toolbox to
+    generate every directory before step 1 reads it, and step 2 generates again and
+    answers the diagnostics of that generation; before, the generation ran only for a
+    directory that held a `*.go` file, so a Python plugin's `plugin.yaml` was never
+    written, step 2 reported the diagnostics of no generation as a pass, and a stale
+    `plugin.yaml` stayed. The Python form also reads back the document it asked
+    `aiops-sdk manifest` to write, so a program that exits 0 and writes nothing fails
+    step 2 in the words of this decision. Not chosen: leaving the toolbox's dispatch on
+    `plugin.toml` to `plugin check`, which reads no key of the file and parses no
+    Python, and so would need a second dispatch of its own; and returning the cached
+    diagnostics of step 1's generation at step 2, which reports no generation that step
+    2 did not make.
 #### The refusals of `plugin enable`
 
 52. **Each refusal exits 1 and leaves the home as it was** (decision 10; ADR-059
@@ -3345,6 +3529,17 @@ such runs can be made; none was made for this text.
       artifact: ADR-020 decisions 42 and 45, and decision 54, its note of this date;
     - when `sidecars-static` reads the endpoint table: ADR-047 decisions 54 and 62.
     Not chosen: the rows left as written, against decision 69.
+
+    Note of 2026-12-11, group 4, decided under the same delegation (G4-D13,
+    G4-D46). The open row "The command line of `aiops-sdk manifest`" of decision
+    59 is closed by ADR-041's addition of this date: `aiops-sdk manifest [--out
+    FILE] [DIR]`, which writes `DIR/plugin.yaml` or FILE and leaves DIR as it
+    was, exits 0, 1 with one line per refusal, and 2 on a usage error, and which
+    puts DIR first on `sys.path` before importing the module that `plugin.toml`
+    names. It answers the two calls that decision 51 has `plugin check` make and
+    no other. Not chosen: a form that prints the document on standard output;
+    and `python -m aiops_sdk manifest`, which makes `aiopsctl` start an
+    interpreter.
 
 ### Consequences of the S2b part
 

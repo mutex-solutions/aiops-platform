@@ -13,7 +13,8 @@ import (
 )
 
 // Template answers the files of the template of a registry for a plugin id, and refuses
-// a registry with no template and a language other than Go (ADR-060 decision 24).
+// a registry with no template, a language outside go and python, and python of a registry
+// that has no Python form (ADR-060 decision 24; ADR-061 decision 51).
 func TestTemplate(t *testing.T) {
 	tl := Tools{SDK: "v0.3.0"}
 	files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "echoers", ID: "acme/echo", Lang: "go"})
@@ -24,7 +25,11 @@ func TestTemplate(t *testing.T) {
 	if err != nil || !strings.Contains(string(files["plugin.yaml"]), "runtimes: []") {
 		t.Errorf("the connector template: %v", err)
 	}
-	for _, q := range []launch.TemplateRequest{{Registry: "tools", ID: "acme/x", Lang: "go"}, {Registry: "echoers", ID: "acme/x", Lang: "python"}, {Registry: "echoers", ID: "x", Lang: "go"}} {
+	if files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "echoers", ID: "acme/echo", Lang: "python"}); err != nil || !strings.Contains(string(files["plugin.toml"]), `entrypoint = "python -m acme_echo"`) {
+		t.Errorf("Template of the Python form of echoers = %d files, %v", len(files), err)
+	}
+	for _, q := range []launch.TemplateRequest{{Registry: "tools", ID: "acme/x", Lang: "go"}, {Registry: "echoers", ID: "acme/x", Lang: "rust"},
+		{Registry: "commands", ID: "acme/x", Lang: "python"}, {Registry: "echoers", ID: "x", Lang: "go"}} {
 		if _, err := tl.Template(t.Context(), q); err == nil {
 			t.Errorf("Template(%+v) = nil error", q)
 		}

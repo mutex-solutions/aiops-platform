@@ -1,0 +1,19 @@
+# The hand-written half of the fixture acme/pyprobe, the form of decision 25 of the S2b
+# part of ADR-048: the keys of the manifest that are not generated, the entrypoint of the
+# remote process and the one table that only aiops-sdk manifest reads. plugin.yaml beside
+# it is what aiops-sdk manifest writes from it, which step 2 compares with a second run.
+manifestVersion = "1.0"
+id = "acme/pyprobe"
+version = "0.1.0"
+title = "Pyprobe"
+license = "Apache-2.0"
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m acme_pyprobe"
+
+[publisher]
+id = "acme"
+
+[python]
+module = "acme_pyprobe"

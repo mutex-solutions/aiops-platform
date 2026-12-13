@@ -33,6 +33,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
@@ -43,6 +44,20 @@ import (
 // toolbox answering as the Setup says, and a registry inside the test that holds the
 // images of the Setup.
 func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
+
+// pendingFails marks the cases of operations 0.6 that the row does not pass yet, each
+// with why (ADR-063 decision 29). It is empty: the Python template of echoers landed with
+// the template and the example of T4, and the case of it joins Run.
+var pendingFails = expectfail.Set{}
+
+// TestPendingConformance runs the cases of operations 0.6 apart from Run, which the
+// statement of the row attests, until each passes and joins Run.
+func TestPendingConformance(t *testing.T) {
+	conformance.RunPending(t, func(t *testing.T, s conformance.Setup) conformance.Subject {
+		pendingFails.Case(t)
+		return MountOperations(t, s)
+	})
+}
 
 // MountOperations mounts the operations row on a root of its own for the suite of operations, as step 5 of plugin
 // check does.
@@ -238,10 +253,22 @@ func idOf(manifest []byte, id string) string {
 }
 
 func (b box) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
-	if q.Registry != "echoers" || q.Lang != "go" {
+	if q.Registry != "echoers" {
+		if q.Lang == "python" {
+			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of echoers", q.Registry)
+		}
 		return nil, fmt.Errorf("no template for %s in %s", q.Registry, q.Lang)
 	}
-	return b.s.Template, ctx.Err()
+	switch q.Lang {
+	case "python":
+		if b.s.PyTemplate == nil {
+			return nil, fmt.Errorf("no Python template of echoers: this case carries none")
+		}
+		return b.s.PyTemplate, ctx.Err()
+	case "go":
+		return b.s.Template, ctx.Err()
+	}
+	return nil, fmt.Errorf("no template for %s in %s", q.Registry, q.Lang)
 }
 
 func (box) Generate(ctx context.Context, _ launch.GenerateRequest) ([]launch.Diagnostic, error) {

@@ -86,4 +86,16 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 	if _, err := tablePackages(bare, rootModule, "v0.4.0"); err == nil || !strings.Contains(err.Error(), rootModule+"/remote declares aiops/remote and no func Proxy") {
 		t.Errorf("a release's aiops/remote with no factory: %v", err)
 	}
+	// A package that holds the hand-written half of a Python plugin is no Go plugin of the
+	// release, and the module table holds none of it (ADR-048 decision 26; G4-D24).
+	python := module.Version{Path: rootModule, Version: "v0.5.0"}
+	files := map[string]string{"go.mod": "module " + rootModule + "\n\ngo 1.26.0\n",
+		"py/plugin.yaml": "id: aiops-test/py\n", "py/plugin.toml": "id = \"aiops-test/py\"\n"}
+	if err := serveModule(python, moduleDir(t, files), source); err != nil {
+		t.Fatal(err)
+	}
+	esc, _ := module.EscapePath(python.Path)
+	if ps, err := tablePackages(filepath.Join(source, esc, "@v", python.Version+".zip"), rootModule, python.Version); err != nil || len(ps) != 0 {
+		t.Errorf("a Python plugin directory in the table = %v, %v; want no package and no error", ps, err)
+	}
 }

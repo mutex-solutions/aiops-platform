@@ -212,11 +212,12 @@ func TestARemoteRowListensOnTheHooksOfItsCode(t *testing.T) {
 
 // A remote row needs each registry that its manifest registers, whether uses repeats it
 // or not, as the value of plugin.FromManifest needs it (ADR-048 decision 46), and the
-// static graph reads the needs of that value (ADR-063 decision 10). A Python manifest
-// lists the registry in registers alone. The row has the edge to the provider of the
-// registry and is among its dependants, so a restart of the provider restarts it; a want
-// of the registry in uses is no want; and a required row whose registry has no provider
-// is refused. A Go manifest repeats the registry in uses as a need.
+// static graph reads the needs of that value (ADR-063 decision 10). The manifest of a
+// remote plugin lists the registry in registers alone. The row has the edge to the
+// provider of the registry and is among its dependants, so a restart of the provider
+// restarts it; a want of the registry in uses is no want; and a required row whose
+// registry has no provider is refused. A Go manifest repeats the registry in uses as a
+// need.
 func TestARemoteRowNeedsEachRegistryThatItRegisters(t *testing.T) {
 	for name, set := range map[string][]string{
 		"registers alone":           {"registers: [{key: toy.reg, major: 0}]"},

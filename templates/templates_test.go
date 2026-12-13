@@ -339,3 +339,22 @@ func TestNoTemplateFileIsGo(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A Go plugin and a connector have no test of the template to run: the check workflow of
+// neither runs pytest, and only the Python form's does (ADR-061 decision 51, the first
+// confirmation round's repair; ADR-060 decision 24).
+func TestTheWorkflowRunsNoTestOutsideThePythonForm(t *testing.T) {
+	for _, reg := range append(slices.Clone(templates.Registries), templates.Connector) {
+		d, err := templates.NewData("acme/echo-loud", "v0.3.0", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := templates.Render(reg, d)
+		if err != nil {
+			t.Fatalf("%s: %v", reg, err)
+		}
+		if w := string(files[".github/workflows/check.yml"]); strings.Contains(w, "pytest") {
+			t.Errorf("the %s workflow runs pytest:\n%s", reg, w)
+		}
+	}
+}

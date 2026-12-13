@@ -1,0 +1,23 @@
+# The corpus case of ADR-048 decision 27: each string that a YAML reader would type as a
+# boolean, a null, a number or a date, in the description of the manifest, in a tested
+# entry of the integration and in a default of the configSchema.
+manifestVersion = "1.0"
+id = "aiops-test/words-jira"
+version = "0.1.0"
+title = "Words that a reader types for jira"
+description = "yes no on off true null ~ 1.0 0755 0x1F 1e3 2001-12-14 ${env:X}"
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m plugin"
+
+[[integrates]]
+system = "jira"
+versions = "9"
+tested = ["${env:X}", "0755", "0x1F", "1.0", "1e3", "2001-12-14", "no", "null", "off", "on", "true", "yes", "~"]
+credential = "read-only"
+
+[python]
+module = "plugin"

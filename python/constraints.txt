@@ -1,0 +1,29 @@
+# The dependency set of aiops-sdk (ADR-054 decisions 30, 41 and 42; G4-D6): every package
+# that an install of it resolves on CPython 3.12.16, Linux x86-64 with glibc, with its
+# testing part, and the SHA-256 of the one file of each that the reading of 2026-11-27 and
+# 2026-12-11 read (licence record 10.3 and 12). Every install is made from these lines
+# alone: `pip download --require-hashes --only-binary=:all:` fills the shared wheelhouse,
+# and every install after it runs `--no-index --require-hashes --only-binary=:all:
+# --no-deps` and then `pip check`, which is the check of the installed set.
+#
+# The version of each line is the pin of its register entry, and the hash is the one that
+# entry names in its evidence. exceptiongroup, tomli and colorama enter no line: the exit
+# supports CPython 3.12 alone, so pytest's requirements below Python 3.11 and on Windows
+# are never resolved (G4-D28 (e); ADR-054 decision 42), and the register check fails when
+# one of them appears here.
+grpcio==1.85.4 \
+    --hash=sha256:f279c333de857630e12ce2751672cb0825d1df2f6f2ec209d0d40f86a26e4ac3
+protobuf==7.36.2 \
+    --hash=sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+pytest==9.2.0 \
+    --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588
+iniconfig==2.3.1 \
+    --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+pluggy==1.7.0 \
+    --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec
+pygments==2.21.0 \
+    --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9

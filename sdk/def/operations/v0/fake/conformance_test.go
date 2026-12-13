@@ -14,11 +14,26 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 // The fake passes the suite that the operations row passes (ADR-061 decision 18).
 func TestConformance(t *testing.T) { conformance.Run(t, mount) }
+
+// pendingFails marks the cases of operations 0.6 that the fake does not pass yet, each
+// with why (ADR-063 decision 29). It is empty: the Python template of echoers landed with
+// the template and the example of T4, and the case of it joins Run.
+var pendingFails = expectfail.Set{}
+
+// TestPendingConformance runs the cases of operations 0.6 apart from Run, until each
+// passes and joins Run.
+func TestPendingConformance(t *testing.T) {
+	conformance.RunPending(t, func(t *testing.T, s conformance.Setup) conformance.Subject {
+		pendingFails.Case(t)
+		return mount(t, s)
+	})
+}
 
 // mount mounts the fake on a root of its own with the config that s gives it.
 func mount(t *testing.T, s conformance.Setup) conformance.Subject {
@@ -33,7 +48,7 @@ func mount(t *testing.T, s conformance.Setup) conformance.Subject {
 	}
 	f, p := fake.NewWith(fake.Config{LockWait: s.LockWait, Held: s.Held, Interrupted: s.Interrupted, Shipped: s.Shipped, Rendered: s.Rendered,
 		Images: images, Artifact: s.Artifact,
-		Template: s.Template, Summary: s.Plugin.Summary, Failed: s.Plugin.Failed, Skipped: s.Plugin.Skipped,
+		Template: s.Template, PyTemplate: s.PyTemplate, Summary: s.Plugin.Summary, Failed: s.Plugin.Failed, Skipped: s.Plugin.Skipped,
 		Verdict: s.Verdict, Result: s.Result, Socket: s.Socket, Built: s.Built, Running: s.Result != nil || s.Socket != "", Remote: remote})
 	root := kerneltest.New(t)
 	fb := root.Plugin(p, nil)

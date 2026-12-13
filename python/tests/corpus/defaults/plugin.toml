@@ -1,0 +1,14 @@
+# The corpus case of ADR-048 decision 27: a default of each scalar type of the map.
+manifestVersion = "1.0"
+id = "aiops-test/scalar-defaults"
+version = "0.1.0"
+title = "A default of each scalar type"
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m plugin"
+
+[python]
+module = "plugin"

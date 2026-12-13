@@ -5,10 +5,12 @@ package boot
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -497,6 +499,30 @@ func TestToolboxReadManifest(t *testing.T) {
 	if err != nil || len(ds) != 0 || s.ID != want.ID || s.Version != want.Version || !slices.Equal(s.Runtimes, want.Runtimes) ||
 		!slices.Equal(s.Provides, want.Provides) || !slices.Equal(s.Registers, want.Registers) || !slices.Equal(s.Definitions["echoers"], want.Definitions["echoers"]) {
 		t.Errorf("ReadManifest = %+v, %+v, %v", s, ds, err)
+	}
+	// The whole manifest as boot's strict reader read it, in the form of G4-D43
+	// (ADR-048 decision 41; G4-D43), so that a consumer that may not import boot receives
+	// the fields as read.
+	var j map[string]any
+	if err := json.Unmarshal(s.Manifest, &j); err != nil {
+		t.Fatalf("Manifest = %s: %v", s.Manifest, err)
+	}
+	req, _ := j["requires"].(map[string]any)
+	defs, _ := req["definitions"].(map[string]any)
+	wantJSON := map[string]any{
+		"manifestVersion": "1.0", "id": "acme/echo", "version": "0.1.0", "title": "t",
+		"license": "Apache-2.0", "publisher": map[string]any{"id": "acme"}, "stability": "ga",
+		"scope": []any{"process"}, "runtimes": []any{"inproc"},
+		"uses": []any{}, "provides": []any{map[string]any{"key": "store", "major": 0.0}},
+		"registers": []any{map[string]any{"key": "echoers", "major": 0.0}}, "hooks": []any{},
+		"configSchema": map[string]any{}, "durable": []any{},
+		"requires": map[string]any{"pluginApi": "0.1", "definitions": map[string]any{"echoers": []any{"0.2"}}},
+	}
+	if !reflect.DeepEqual(j, wantJSON) {
+		t.Errorf("the manifest as read of plug/plugin.yaml:\ngot  %v\nwant %v", j, wantJSON)
+	}
+	if defs["echoers"] == nil {
+		t.Errorf("the manifest as read names no echoers definition: %s", s.Manifest)
 	}
 	if _, ds, err := tb.ReadManifest(ctx, launch.ManifestRequest{Dir: "/x/bad"}); err != nil || len(ds) != 1 || ds[0].Check != "1" || ds[0].File != "/x/bad/plugin.yaml" || ds[0].Line == 0 {
 		t.Errorf("a malformed manifest = %+v, %v", ds, err)

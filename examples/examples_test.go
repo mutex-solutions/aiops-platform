@@ -5,6 +5,8 @@ package examples_test
 import (
 	"bytes"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -45,5 +47,30 @@ func TestTheRemoteExampleIsInNoTable(t *testing.T) {
 	}
 	if slices.ContainsFunc(examples.Plugins(), func(p kernel.Plugin) bool { return p.ID == echoerremote.ID }) {
 		t.Errorf("Plugins holds %s", echoerremote.ID)
+	}
+}
+
+// The remote Python example is a plugin directory that holds plugin.toml, whose manifest
+// aiops-sdk manifest writes, and no Go value: Plugins holds none of it, so the test
+// distribution's module table holds none either, as none of the remote Go example's
+// (G4-D23; ADR-061 decision 51). Its manifest is read from the plugin directory, not
+// embedded in the Go test release (ADR-063 decision 31).
+func TestTheRemotePythonExampleIsInNoTable(t *testing.T) {
+	const id = "example/stamper-remote"
+	if slices.ContainsFunc(examples.Plugins(), func(p kernel.Plugin) bool { return p.ID == id }) {
+		t.Errorf("Plugins holds %s, which no Go package of the repository joins", id)
+	}
+	dir := filepath.Join("stamper-remote")
+	if _, err := os.Stat(filepath.Join(dir, "plugin.toml")); err != nil {
+		t.Errorf("%s is not a Python plugin directory: %v", dir, err)
+	}
+	m, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	if err != nil || !bytes.Contains(m, []byte("\nid: \"example/stamper-remote\"\n")) ||
+		!bytes.Contains(m, []byte("\nentrypoint: \"python -m example_stamper_remote\"\n")) ||
+		!bytes.Contains(m, []byte("\nruntimes:\n  - \"remote\"\n")) {
+		t.Errorf("the manifest of the remote Python example: %v\n%s", err, m)
+	}
+	if _, err := fs.Stat(examples.Manifests, "stamper-remote/plugin.yaml"); !os.IsNotExist(err) {
+		t.Errorf("the Go test release must not embed the Python plugin manifest: %v", err)
 	}
 }

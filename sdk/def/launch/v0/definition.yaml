@@ -26,8 +26,15 @@
 # 0.5 also carries SuiteRequest.Preflight, with which the runner form of Suite makes
 # its checks and runs nothing, so that plugin verify starts no unit for a run that
 # cannot happen (ADR-061 decision 81, its note of 2026-12-10; review round 2 of group 3).
+# 0.6 adds ManifestSummary.Manifest, boot's strict reading of plugin.yaml as JSON, so
+# that the operations library reaches boot's reader only through ReadManifest and a
+# plugin receives the fields as read (ADR-048 decisions 15 and 41; ADR-061 decision 47,
+# its note of 2026-12-11; G4-D42, G4-D43). The form names the keys as plugin.yaml names
+# them, leaves an absent optional field out, an empty string read as absent, sorts the
+# sets and holds configSchema as parsed. compatibleFrom stays 0.1. Suite revision 6:
+# the case of the field.
 key: launch
-version: "0.5"
+version: "0.6"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}
@@ -40,4 +47,4 @@ class:
   sidecarsRecheck: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 5
+suite: 6

@@ -1,0 +1,43 @@
+# aiops-sdk manifest wrote this file from plugin.toml: do not edit it by hand.
+manifestVersion: "1.0"
+id: "aiops-test/echoer-ok"
+version: "0.1.0"
+title: "The test echoer"
+description: "A contribution to echoers that answers with its prefix and the message."
+license: "Apache-2.0"
+publisher:
+  id: "aiops-test"
+stability: "experimental"
+scope:
+  - "process"
+runtimes:
+  - "remote"
+entrypoint: "python -m echoer_ok"
+uses: []
+provides: []
+registers:
+  - key: "echoers"
+    major: 0
+hooks: []
+configSchema:
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  "additionalProperties": false
+  "examples":
+    - "name": "echoer-ok"
+    - "name": "echoer-ok-prefixed"
+      "prefix": "re: "
+  "properties":
+    "name":
+      "default": "echoer-ok"
+      "type": "string"
+    "prefix":
+      "default": ""
+      "type": "string"
+  "type": "object"
+durable: []
+requires:
+  remoteProtocol:
+    - 0
+  definitions:
+    "echoers":
+      - "0.2"

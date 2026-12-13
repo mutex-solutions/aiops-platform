@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -87,6 +88,36 @@ func setup(consumer kernel.Plugin) Setup {
 
 var keys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
 	launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
+
+// ManifestDir is the directory where the suite keeps plugin.yaml, ManifestText;
+// ManifestJSON is the form of its reading that the toolbox's ReadManifest answers
+// (G4-D43): the keys as plugin.yaml names them, an absent optional field left out, the
+// sets as read and configSchema as parsed; and ManifestRead is the summary of those
+// fields.
+const (
+	ManifestDir  = "/conformance/manifest"
+	ManifestText = `manifestVersion: "1.0"
+id: acme/conformance
+version: 0.1.0
+title: Conformance
+license: Apache-2.0
+publisher: {id: acme}
+stability: experimental
+scope: [process]
+runtimes: [inproc]
+uses: []
+provides: []
+registers: []
+hooks: []
+configSchema: {}
+durable: []
+requires: {pluginApi: "0.1", definitions: {echoers: ["0.2"]}}
+`
+	ManifestJSON = `{"configSchema":{},"durable":[],"hooks":[],"id":"acme/conformance","license":"Apache-2.0","manifestVersion":"1.0","provides":[],"publisher":{"id":"acme"},"registers":[],"requires":{"definitions":{"echoers":["0.2"]},"pluginApi":"0.1"},"runtimes":["inproc"],"scope":["process"],"stability":"experimental","title":"Conformance","uses":[],"version":"0.1.0"}`
+)
+
+var ManifestRead = launch.ManifestSummary{ID: "acme/conformance", Version: "0.1.0", Runtimes: []string{"inproc"},
+	Definitions: map[string][]string{"echoers": {"0.2"}}, Manifest: []byte(ManifestJSON)}
 
 // Run runs the suite, each case on a launcher of its own.
 func Run(t *testing.T, mount Mount) {
@@ -308,6 +339,16 @@ func Run(t *testing.T, mount Mount) {
 				if !errors.Is(err, launch.ErrNotCarried) {
 					t.Errorf("%s = %v, want ErrNotCarried", name, err)
 				}
+			}
+		})
+
+		rec.Run(t, "launch.O15 the toolbox's ReadManifest hands out the manifest as read", func(t *testing.T) {
+			sum, ds, err := toolbox(t, use(t, mount).pc).ReadManifest(t.Context(), launch.ManifestRequest{Dir: ManifestDir})
+			if err != nil || len(ds) != 0 || sum.ID != ManifestRead.ID || sum.Version != ManifestRead.Version ||
+				!slices.Equal(sum.Runtimes, ManifestRead.Runtimes) || !slices.Equal(sum.Provides, ManifestRead.Provides) ||
+				!slices.Equal(sum.Registers, ManifestRead.Registers) || !maps.EqualFunc(sum.Definitions, ManifestRead.Definitions, slices.Equal) ||
+				sum.Entrypoint != ManifestRead.Entrypoint || string(sum.Manifest) != string(ManifestJSON) {
+				t.Errorf("ReadManifest = %+v, %+v, %v; want the manifest as read, %s", sum, ds, err, ManifestJSON)
 			}
 		})
 

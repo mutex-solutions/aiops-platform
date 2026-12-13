@@ -41,14 +41,18 @@ s1-suites:
 # template writes a pack of the test distribution's instantiable echoer, whose plugin
 # check names the suite binary that this aiopsctl does not carry; the builder job runs
 # the case on the aiopsctl of the test release (ADR-060 decision 24, note of
-# 2026-11-26). It builds Go in modules of its own, which reach the modules of this
-# repository through the module cache, so `make check` (-short) skips it. It fails, and
-# does not skip, when the case does not run.
+# 2026-11-26). The Python template of each contrib registry is a case too, which runs the
+# template through aiops-sdk manifest on the pinned interpreter, so this target needs
+# python-env and runs under its environment (G4-D2, G4-D45). It builds Go in modules of
+# its own, which reach the modules of this repository through the module cache, so `make
+# check` (-short) skips it. It fails, and does not skip, when the case does not run.
 .PHONY: templates
-templates:
-	go mod download
-	out=$$(go test -count=1 -v -run '^TestTemplateJob$$' ./internal/authoring 2>&1); s=$$?; \
-	echo "$$out"; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestTemplateJob'
+templates: python-env
+	set -a; . $(PYENV); set +a; \
+	go mod download || exit 1; \
+	out=$$(go test -count=1 -v -run '^(TestTemplateJob|TestPythonTemplateNotices|TestPythonPipNoticeNamesItsMember|TestPythonPipNoticeCarriesTheVendorTexts|TestPythonExampleMatchesTheTemplate)$$' ./internal/authoring 2>&1); s=$$?; \
+	printf '%s\n' "$$out"; [ $$s -eq 0 ] && ! printf '%s\n' "$$out" | grep -q -- '--- SKIP' && \
+		[ $$(printf '%s\n' "$$out" | grep -c -- '^--- PASS: Test') -eq 5 ]
 
 # `make builder` is the builder job (ADR-060 decisions 22 and 36; ADR-044): the corpus of
 # the licence classifier is what tools/spdxcorpus writes from the pinned SPDX data; the
@@ -60,14 +64,14 @@ templates:
 # test/release/dist.yaml built in two phases with a throwaway release key (ADR-060
 # decision 38). Both modules come from the module proxy into the module cache, so `make
 # check` (-short) skips these cases; here they fail, and do not skip, when they do not
-# run. The assertions on the binary that drives a remote process, which the test release
-# embeds, are inside TestTestRelease and start no test, so the count stays 7 (G3-D33).
+# run. The count of PASS lines is 7: the five cases of the builder and the two of the test
+# release (G3-D33).
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
 .PHONY: builder
 builder:
-	go mod download $(TOOLCHAIN) $(SPDXDATA)
-	go run ./tools/spdxcorpus .
+	go mod download $(TOOLCHAIN) $(SPDXDATA); \
+	go run ./tools/spdxcorpus .; \
 	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles)$$' ./internal/builder 2>&1 && \
 		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
@@ -208,10 +212,12 @@ container-runtime:
 # of top-level passes other than the number of cases that go test -list lists over the
 # same packages, so no count is written by hand. The toolchain module that
 # TestRemoteVerifyAndSmoke builds the test release with is downloaded first, as the
-# builder target does.
+# builder target does. The remote Python example's own cases are the template job's and
+# plugin check's, and no case of this target names it (the first confirmation round of
+# group 4).
 .PHONY: remote-runtime
 remote-runtime:
-	go mod download $(TOOLCHAIN)
+	go mod download $(TOOLCHAIN); \
 	r=$$(mktemp -d); s=0; \
 	if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	docker version --format 'docker: client {{.Client.Version}}, engine {{.Server.Version}}' && docker buildx version && \
@@ -397,12 +403,187 @@ peer-check:
 # none, step 7 of plugin check of remote code is not run, which the case prints and
 # passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
 # decision 62 that the test job of CI sets, with the pinned runtime, so that a step
-# that did not run fails it.
+# that did not run fails it. From T4 the plugins it checks include the remote Python
+# stamper, examples/stamper-remote, which step 4 starts on the pinned interpreter and
+# whose step 7 packs its image from the base image by digest and the wheels that this
+# target fills before the case runs (ADR-063 decisions 19 and 31; ADR-044 decision 37,
+# Q18: the Python examples need the interpreter on the machine that runs the target). The
+# target therefore needs python-env and runs under its environment (G4-D3, G4-D24, G4-D25).
 .PHONY: plugin-check
-plugin-check:
+plugin-check: python-env
+	set -a; . $(PYENV); set +a; \
+	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
+	cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
+		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
 	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
 		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 2 ]
+
+# The pinned interpreter (ADR-041 decisions 30 and 46; ADR-063 decisions 27, 34 and 37;
+# G4-D2): CPython 3.12.16 of python-build-standalone release 20261201, the one supported
+# interpreter, fetched by URL and by the SHA-256 that the release's SHA256SUMS lists, and
+# unpacked in a cache outside the tree. The archive is never copied into the repository,
+# never baked into an image, and no program runs where it was fetched: every one runs from
+# the unpacked cache.
+PY_VERSION := 3.12.16
+PY_RELEASE := 20261201
+PY_ARCHIVE := cpython-$(PY_VERSION)+$(PY_RELEASE)-x86_64-unknown-linux-gnu-install_only.tar.gz
+PY_URL     := https://github.com/astral-sh/python-build-standalone/releases/download/$(PY_RELEASE)/cpython-$(PY_VERSION)%2B$(PY_RELEASE)-x86_64-unknown-linux-gnu-install_only.tar.gz
+PY_SHA256  := ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55
+# What every checkout shares, keyed by its hash (G4-D45): the unpacked interpreter and,
+# from the commit that adds the dependency set, the wheelhouse and the kept grpcio sdist.
+PYDIR      ?= $(HOME)/.cache/aiops-platform/python-$(PY_VERSION)-$(PY_RELEASE)
+# A pin change selects a new wheelhouse. A matching directory alone does not prove that
+# the download completed or that each wheel still matches its hash.
+WHEELHOUSE := $(PYDIR)/wheelhouse-$(shell sha256sum python/constraints.txt | cut -c1-16)
+# What belongs to one checkout (G4-D45), in the ignored /.python at the repository root,
+# outside python/ so that no line count, U1 or U2 walk reads it: the venv with this
+# checkout's aiops-sdk, its wheel, dist/, the environment file and the stamp.
+PYLOCAL    := $(CURDIR)/.python
+PY         := $(PYLOCAL)/venv/bin/python
+PYDIST     ?= $(PYLOCAL)/dist
+PYENV      := $(PYLOCAL)/env
+PYSTAMP    := $(PYLOCAL)/stamp
+# The console script of the wheel, which aiopsctl starts as a program (G4-D13); the
+# aiopsctl of the repository, which reads a manifest through boot's reader (G4-D15); and
+# the throwaway home that the tests read one on (G4-D38, its note of 2026-12-11 at
+# ADR-048 decision 27).
+AIOPSSDK   := $(PYLOCAL)/venv/bin/aiops-sdk
+AIOPSCTL   := $(PYLOCAL)/bin/aiopsctl
+PYHOME     := $(PYLOCAL)/home
+PYFETCHED  := $(PYDIR)/fetched-$(PY_VERSION)-$(PY_RELEASE)
+# The kept sdist of the gRPC runtime (ADR-054 decision 50; G4-D32): fetched by its SHA-256
+# into the shared cache and copied unmodified into the release output, never compiled.
+GRPCIO_VERSION      := 1.85.4
+GRPCIO_SDIST        := grpcio-$(GRPCIO_VERSION).tar.gz
+GRPCIO_SDIST_URL    := https://files.pythonhosted.org/packages/90/c7/37a4a43210ef2ecbf570a84e66c61c8a197db3c4057dc23b20263875f9af/grpcio-$(GRPCIO_VERSION).tar.gz
+GRPCIO_SDIST_SHA256 := 45c4efd77dbfbb92cfebe493518c7e2a97ef3f4da2673508f81214b7493d7cca
+
+$(PYFETCHED):
+	mkdir -p $(PYDIR)
+	curl -fsSLo $(PYDIR)/$(PY_ARCHIVE) '$(PY_URL)'
+	printf '%s  %s\n' $(PY_SHA256) $(PYDIR)/$(PY_ARCHIVE) | sha256sum -c -
+	tar -xzf $(PYDIR)/$(PY_ARCHIVE) -C $(PYDIR)
+	touch $@
+
+# `make python-env` prepares the interpreter of one checkout (ADR-063 decision 37; G4-D2
+# and G4-D45). The archive is fetched once into $(PYDIR), which every checkout shares,
+# checked against its SHA-256 and unpacked there; this checkout then makes its own venv
+# from it under /.python, and writes $(PYLOCAL)/env, which the targets that run Python
+# source. The network is used here alone (G4-D39). The stamp keys the venv to the
+# archive's hash, the pin file and the tree of python/, and what the targets copy from the
+# cache. Check the shared wheels independently of the installed packages and the caller's
+# pip configuration, including on a stamp hit. The stamp is removed before the venv it
+# names, so a failed rebuild leaves none behind.
+.PHONY: python-env
+python-env: export PYTHONDONTWRITEBYTECODE := 1
+python-env: $(PYFETCHED)
+	@mkdir -p $(PYLOCAL)
+	@stamp=$$({ sha256sum $(PYDIR)/$(PY_ARCHIVE); cat python/constraints.txt 2>/dev/null; \
+		find python -type f -print | LC_ALL=C sort | xargs -r sha256sum; } | sha256sum | cut -d' ' -f1); \
+	wheels_ready() { \
+		[ -d $(WHEELHOUSE) ] && PIP_CONFIG_FILE=/dev/null $(PY) -I -m pip --isolated install \
+			--dry-run --ignore-installed --require-hashes --no-index --only-binary=:all: --no-deps \
+			--find-links $(WHEELHOUSE) -r python/constraints.txt >/dev/null 2>&1; \
+	}; \
+	if [ -f $(PYSTAMP) ] && [ "$$(cat $(PYSTAMP))" = "$$stamp" ] && [ -x $(AIOPSSDK) ] && \
+		wheels_ready; then \
+		echo 'python-env: the environment of this checkout is current'; exit 0; fi; \
+	echo "python-env: the environment of this checkout is absent or stale; making it"; \
+	rm -f $(PYSTAMP); \
+	rm -rf $(PYLOCAL)/venv; \
+	$(PYDIR)/python/bin/python3 -I -m venv $(PYLOCAL)/venv || exit 1; \
+	if ! wheels_ready; then \
+		$(PY) -I -m pip download --require-hashes --only-binary=:all: --no-deps \
+			-d $(WHEELHOUSE) -r python/constraints.txt || exit 1; fi; \
+	mkdir -p $(PYDIR)/sdist; \
+	if [ ! -f $(PYDIR)/sdist/$(GRPCIO_SDIST) ]; then \
+		curl -fsSLo $(PYDIR)/sdist/$(GRPCIO_SDIST) '$(GRPCIO_SDIST_URL)' || exit 1; fi; \
+	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIR)/sdist/$(GRPCIO_SDIST) | sha256sum -c - || exit 1; \
+	PIP_CONFIG_FILE=/dev/null $(PY) -I -m pip --isolated install --require-hashes --no-index --only-binary=:all: --no-deps \
+		--find-links $(WHEELHOUSE) -r python/constraints.txt || exit 1; \
+	rm -f $(PYLOCAL)/wheelhouse/aiops_sdk-*.whl; \
+	$(PY) -I -m pip wheel --no-deps --no-index --no-build-isolation ./python \
+		-w $(PYLOCAL)/wheelhouse || exit 1; \
+	$(PY) -I -m pip install --no-deps --no-index --find-links $(PYLOCAL)/wheelhouse aiops-sdk || exit 1; \
+	$(PY) -I -m pip check || exit 1; \
+	printf 'PATH=%s/venv/bin:$$PATH\nAIOPS_PYTHON=%s\nAIOPS_SDK=%s/venv/bin/aiops-sdk\nPYTHONDONTWRITEBYTECODE=1\n' \
+		$(PYLOCAL) $(PY) $(PYLOCAL) > $(PYENV); \
+	printf '%s\n' "$$stamp" > $(PYSTAMP).tmp && mv -f $(PYSTAMP).tmp $(PYSTAMP) || exit 1
+
+# `make python` is the Python job (ADR-063 decisions 36 and 37): the standard library that
+# the pinned interpreter reports against tools/python-stdlib.txt, which U2 reads, the
+# keywords that tools/internal/pynames/keywords.txt holds against keyword.kwlist of the
+# same interpreter (G4-D10), and the line count of the hand-written Python, over the same
+# arguments that the check target holds it to (G4-D1); the manifest parity of every
+# plugin.toml directory that git ls-files names, which aiops-sdk manifest writes (ADR-048
+# decision 26; G4-D46); and the tests of python/tests, which read a manifest through
+# boot's reader on the throwaway home that the case AIOPS_TEST_HOME writes (G4-D38, its
+# note of 2026-12-11 at ADR-048 decision 27). It fails on any step that skips, and it
+# uses the network in python-env alone (G4-D39).
+.PHONY: python
+python: python-env
+	$(PY) -I -c 'import sys; print("\n".join(sorted(sys.stdlib_module_names)))' > $(PYLOCAL)/stdlib.txt
+	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
+	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
+	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
+	$(KC) lines python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(PY) -I -m pip check
+	$(MAKE) --no-print-directory python-dist
+	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
+	@# so the file of every plugin.toml directory that git ls-files names is the file that it
+	@# writes now, byte for byte.
+	@tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
+	for dir in $$(git ls-files -- '*plugin.toml' | sed 's|/plugin.toml$$||' | LC_ALL=C sort -u); do \
+		PYTHONPATH=$(CURDIR)/python/tests $(AIOPSSDK) manifest --out "$$tmp/plugin.yaml" "$$dir" || exit 1; \
+		cmp "$$dir/plugin.yaml" "$$tmp/plugin.yaml" || exit 1; \
+	done
+	@# G4-D38, its note of 2026-12-11 at ADR-048 decision 27: the throwaway home that the
+	@# tests read a manifest through, written by the case beside builtAiopsctl, and the
+	@# aiopsctl of the repository, both exported for the tests and for aiopsctl itself.
+	@mkdir -p $(PYLOCAL)/bin
+	go build -trimpath -tags=grpcnotrace -o $(AIOPSCTL) ./cmd/aiopsctl
+	AIOPS_TEST_HOME=$(PYHOME) go test -count=1 -run '^TestPythonHome$$' ./cmd/aiopsctl
+	@# -p pytester gives the case of the fixture the pytester plugin, and the pytest11
+	@# entry point of the wheel loads aiops_sdk.testing._plugin, which registers the fixture
+	@# named host (ADR-041 decision 33; G4-D14). The step fails on a skip, since the job
+	@# runs every case.
+	@out=$$(AIOPSCTL=$(AIOPSCTL) AIOPS_SDK=$(AIOPSSDK) AIOPS_HOME=$(PYHOME) PYTHONPATH=$(CURDIR)/python/tests \
+		PATH=$(PYLOCAL)/venv/bin:$$PATH \
+		$(PY) -I -B -m pytest -p no:cacheprovider -p pytester -q python/tests 2>&1); s=$$?; echo "$$out"; \
+	[ $$s -eq 0 ] || exit $$s; \
+	if echo "$$out" | grep -qE '[0-9]+ skipped'; then \
+		echo 'python: a case of python/tests skipped, and the Python job runs every case'; exit 1; fi
+	@# ADR-063 decision 37 and the note of 2026-12-11 under it (G4-D22): the Go cross tests
+	@# of serve() run race-built on the pinned interpreter, and the job fails on a skip, on a
+	@# race report, or on a PASS count other than the one go test -list gives.
+	@r=$$(mktemp -d); trap 'rm -rf "$$r"' EXIT; \
+	for t in './test/remotewire:^TestPython' './test/recomposition:^TestPythonStamperVolatile$$'; do \
+		pkg=$${t%%:*}; run=$${t#*:}; \
+		want=$$(AIOPS_PYTHON=$(PY) go test -list "$$run" "$$pkg" | grep -c '^Test'); \
+		out=$$(AIOPS_PYTHON=$(PY) GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
+			go test -count=1 -v -run "$$run" "$$pkg" 2>&1); s=$$?; echo "$$out"; \
+		[ $$s -eq 0 ] || exit $$s; \
+		if echo "$$out" | grep -q -- '--- SKIP'; then \
+			echo "python: a cross test of $$pkg skipped, and the Python job runs every one"; exit 1; fi; \
+		if ls $$r/report.* >/dev/null 2>&1; then cat $$r/report.*; echo "python: a cross test of $$pkg reported a data race"; exit 1; fi; \
+		got=$$(echo "$$out" | grep -c '^--- PASS: Test'); \
+		[ $$got -eq $$want ] || { echo "python: $$got PASS lines of $$pkg, and go test -list names $$want"; exit 1; }; \
+	done
+
+# `make python-dist` writes the release output of aiops-sdk (ADR-041 decision 34; ADR-044
+# decision 6; G4-D32) into $(PYDIST), with AIOPS_RELEASE setting the version, and keeps the
+# grpcio sdist of the pin in mpl-sources/ beside the APSL-2.0 text of 10.5 (b) and the
+# notice of Lucent Technologies of 10.5 (c), unmodified, as ADR-054 decision 50 has it. It
+# fetches nothing: the sdist comes from the shared cache (G4-D39).
+.PHONY: python-dist
+python-dist: python-env
+	@mkdir -p $(PYDIST)/mpl-sources
+	$(PY) -I -B -c 'import sys; sys.path.insert(0, "python/_build"); import backend; print(backend.build_wheel("$(PYDIST)")); print(backend.build_sdist("$(PYDIST)"))'
+	cp $(PYDIR)/sdist/$(GRPCIO_SDIST) $(PYDIST)/mpl-sources/$(GRPCIO_SDIST)
+	cp python/THIRD_PARTY_LICENSES/cares-APSL-2.0.txt $(PYDIST)/mpl-sources/APSL-2.0.txt
+	cp python/THIRD_PARTY_LICENSES/re2-dtoa-notice $(PYDIST)/mpl-sources/dtoa.txt
+	printf '%s  %s\n' $(GRPCIO_SDIST_SHA256) $(PYDIST)/mpl-sources/$(GRPCIO_SDIST) | sha256sum -c -
 
 .PHONY: check
 check:
@@ -463,7 +644,7 @@ check:
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300
 	$(KC) lines internal/packsuite 800 provisional
-	$(KC) lines internal/authoring 1500 provisional
+	$(KC) lines internal/authoring 1600 provisional
 	$(KC) lines plugins/reload-socket 400 internal
 	$(KC) lines plugins/reload-socket/internal/socket 200
 	$(KC) lines templates 300 provisional
@@ -489,7 +670,7 @@ check:
 	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
 	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
 	@# the renderer of the unit files, 700; internal/container has 1,800 by the note of
-	@# 2026-12-11.
+	@# 2026-12-11, and the adapter generator 2,100 by the group 4 note of that day.
 	$(KC) lines internal/remotesuite 800 provisional
 	$(KC) lines internal/container 1800 provisional
 	$(KC) lines plugins/operations/internal/unit 700 provisional
@@ -498,7 +679,11 @@ check:
 	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
 	$(KC) lines sdk/remote/kernelside 2000 provisional
-	$(KC) lines tools/adaptergen 1600 provisional
+	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
+	@# python/ except tests/ and the generated files, _build/ included, counted from the
+	@# commit that creates the directory (G4-D1).
+	$(KC) lines python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines tools/adaptergen 2100 provisional
 	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
 	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional
@@ -516,7 +701,9 @@ check:
 	$(KC) coverage sdk/kernel/cover.out $(MOD)/sdk/kernel
 	@# ADR-054 decision 13: the import boundary U2 reads the upstream register, and from
 	@# the first .proto file after the handshake file the imports of every .proto file,
-	@# resolved against the roots of tools/proto-roots.txt (decisions 39 and 44). ADR-060
+	@# resolved against the roots of tools/proto-roots.txt (decisions 39 and 44); from
+	@# the commit that creates python/ the imports of every Python file there, against
+	@# tools/python-stdlib.txt and imports.python (decision 38). ADR-060
 	@# decision 28: no package under test/ or examples/ in cmd/aiops or cmd/aiopsctl. ADR-061
 	@# decision 21: no part of the toolbox (plugingen, the analyzer, the templates, the
 	@# suites) in cmd/aiops. ADR-044, Consequences: no package of golang.org/x/mod in
@@ -535,8 +722,9 @@ check:
 	@# so it needs the network and linux/amd64, and fails on a generated file under
 	@# sdk/remote that differs from what it writes, is missing or is a stray.
 	go run ./tools/adaptergen .
-	@# ADR-054 decisions 12, 14, 15 and 22, ADR-060 decision 51: the register check U7,
-	@# the name lint U1 and suite neutrality U3.
+	@# ADR-054 decisions 12, 14, 15, 22, 37 and 44, ADR-060 decision 51: the register
+	@# check U7, the name lint U1 and suite neutrality U3, over python/ from the commit
+	@# that creates it.
 	go run ./tools/register .
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader
@@ -583,9 +771,10 @@ check:
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
 	@# at their provisional caps of S2b; the suite has 1,900 lines by the note of
-	@# 2026-12-07 at decision 36 (1,600 until then).
+	@# 2026-12-07 at decision 36 (1,600 until then), and the fake has 1,600 by the note of
+	@# 2026-12-11 (1,500 until then).
 	$(KC) lines sdk/def/operations/v0 1100 provisional fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 1500 provisional
+	$(KC) lines sdk/def/operations/v0/fake 1600 provisional
 	$(KC) lines sdk/def/operations/v0/conformance 1900 provisional
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check

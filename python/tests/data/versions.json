@@ -1,0 +1,20 @@
+{
+  "comment": "The cases of the release rule of ADR-041 decision 34, read by the build backend (python/tests/test_build.py) and by the Go mapping of the templates (internal/authoring, G4-D5): the leading v of a release is dropped, and -alpha.N, -beta.N and -rc.N become aN, bN and rcN. Every other form is refused, and the build fails.",
+  "cases": [
+    {"release": "v1.2.3", "version": "1.2.3"},
+    {"release": "v1.2.3-alpha.1", "version": "1.2.3a1"},
+    {"release": "v1.2.3-alpha.12", "version": "1.2.3a12"},
+    {"release": "v1.2.3-beta.2", "version": "1.2.3b2"},
+    {"release": "v1.2.3-rc.1", "version": "1.2.3rc1"},
+    {"release": "v0.0.1", "version": "0.0.1"},
+    {"release": "v10.20.30", "version": "10.20.30"},
+    {"release": "v1.2", "refused": true},
+    {"release": "1.2.3", "refused": true},
+    {"release": "v1.2.3-pre.1", "refused": true},
+    {"release": "v1.2.3-rc", "refused": true},
+    {"release": "v1.2.3-rc.1.2", "refused": true},
+    {"release": "v1.2.3-", "refused": true},
+    {"release": "v1.2.3.4", "refused": true},
+    {"release": "release-1.2.3", "refused": true}
+  ]
+}

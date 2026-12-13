@@ -1,0 +1,16 @@
+# The test plugin that declares the test callback as a need and as a want and listens on
+# the test hook at both of its stages (ADR-048 decision 31; ADR-063 decision 51; lane M4).
+manifestVersion = "1.0"
+id = "aiops-test/probe-user"
+version = "0.1.0"
+title = "The test callback user"
+description = "Calls the test callback from a listener of the test hook at each stage."
+license = "Apache-2.0"
+publisher = {id = "aiops-test"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m probe_user"
+
+[python]
+module = "probe_user"

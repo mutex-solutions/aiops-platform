@@ -1,0 +1,36 @@
+[build-system]
+# The in-tree backend of ADR-063 decision 35 and G4-D5: the standard library alone, so that
+# no third-party item enters, and neither pip nor the release installs a builder.
+requires = []
+build-backend = "backend"
+backend-path = ["_build"]
+
+[project]
+name = "aiops-sdk"
+dynamic = ["version"]
+description = "The Python SDK of the aiops-platform plugin system"
+readme = "README.md"
+requires-python = "==3.12.*"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES/*"]
+dependencies = [
+    "grpcio==1.85.4",
+    "protobuf==7.36.2",
+    "typing-extensions==4.16.0",
+]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: Apache Software License",
+]
+
+[project.optional-dependencies]
+testing = ["pytest==9.2.0"]
+
+[project.scripts]
+aiops-sdk = "aiops_sdk._cli:main"
+
+[project.entry-points.pytest11]
+aiops_sdk = "aiops_sdk.testing._plugin"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

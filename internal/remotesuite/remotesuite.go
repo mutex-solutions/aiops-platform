@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -78,14 +79,21 @@ type Contrib struct {
 	Run      func(t *testing.T, mount func(t *testing.T) (*kernel.Fiber, *kernel.Root))
 }
 
+// Dispatch runs the chain of one hook of a callback definition, on the fake that Fake
+// returned, with the message of a dispatch, as a gate does, and answers what a listener
+// answered (ADR-063 decision 51; G4-D44).
+type Dispatch func(ctx context.Context, msg string) (any, error)
+
 // Callback is a definition that the served data mark callback: what the proxy may serve of
-// it (plugins/remote.Callback) and its fake, which answers the callbacks of step 4.
+// it (plugins/remote.Callback) and its fake, which answers the callbacks of step 4; Fake
+// returns the dispatch of each hook marked remote too, by the hook's name, which step 4
+// runs once per stage that the run's plugin.yaml lists (ADR-063 decision 51; G4-D44).
 type Callback struct {
 	Definition string
 	Need, Want kernel.Dep
 	Hooks      []kernel.HookUse
 	Of         func(c *kernel.Context) any
-	Fake       func() kernel.Plugin
+	Fake       func() (kernel.Plugin, map[string]Dispatch)
 }
 
 // Binary is what the test file hands in: the root of sdk/testkit; the fakes of the
@@ -157,8 +165,9 @@ func (r run) dial(ctx context.Context, _ string, _ kernelside.Files) (*kernelsid
 }
 
 // mount mounts on a root of its own the fakes of the fixed needs, those of the callbacks
-// and more, and then the proxy value of the run's plugin.yaml, whose fiber it returns.
-func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root, *kernel.Fiber) {
+// and more, and then the proxy value of the run's plugin.yaml, whose fiber it returns with
+// the dispatch of each hook of a callback definition.
+func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root, *kernel.Fiber, map[string]Dispatch) {
 	t.Helper()
 	root := b.Root(t)
 	ps := []kernel.Plugin{b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
@@ -169,8 +178,13 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 		return named{h, fmt.Sprintf("sha256:%x", sha256.Sum256(kept))}, nil
 	})}
 	var served []aiopsremote.Callback
+	dispatches := map[string]Dispatch{}
 	for _, c := range b.Callbacks {
-		ps = append(ps, c.Fake())
+		fake, d := c.Fake()
+		ps = append(ps, fake)
+		for hook, fn := range d {
+			dispatches[hook] = fn
+		}
 		served = append(served, aiopsremote.Callback{Definition: c.Definition, Need: c.Need, Want: c.Want, Hooks: c.Hooks, Of: c.Of})
 	}
 	for _, p := range append(ps, more...) {
@@ -185,7 +199,7 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 		fail(t, "the proxy value of %s: %v", r.man.ID, err)
 		t.FailNow()
 	}
-	return root, root.Plugin(v, nil)
+	return root, root.Plugin(v, nil), dispatches
 }
 
 // named is the handshake entry of a run, whose denial of a first message with another
@@ -228,9 +242,42 @@ func whyIn(ctx context.Context, root *kernel.Root, f *kernel.Fiber) string {
 	return ""
 }
 
+// dispatchBound bounds each dispatch of a hook at step 4, fixed with the code (ADR-063
+// decision 51; G4-D44).
+var dispatchBound = 2 * time.Second
+
+// dispatchHooks runs each hook of the run's plugin.yaml once per stage through the
+// dispatch of its definition, under dispatchBound, and returns one line for each that
+// fails: a hook that no served definition dispatches, one that answers nothing, one that
+// errs, and one that passes its bound (ADR-063 decision 51; G4-D44). The chain of the
+// fake holds the listener that the proxy registered, so the call of the dispatch makes the
+// listener's call, and the callback that the listener makes inside it.
+func (Binary) dispatchHooks(t testing.TB, hooks []boot.ManifestHook, ds map[string]Dispatch) []string {
+	t.Helper()
+	var out []string
+	for _, h := range hooks {
+		d, ok := ds[h.Hook]
+		if !ok {
+			out = append(out, fmt.Sprintf("the hook %s at the stage %s: no served definition dispatches it", h.Hook, h.Stage))
+			continue
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), dispatchBound)
+		answer, err := d(ctx, h.Hook+"@"+h.Stage)
+		cancel()
+		switch {
+		case err != nil:
+			out = append(out, fmt.Sprintf("the hook %s at the stage %s: %v", h.Hook, h.Stage, err))
+		case answer == nil:
+			out = append(out, fmt.Sprintf("the hook %s at the stage %s: no listener answered the dispatch", h.Hook, h.Stage))
+		}
+	}
+	return out
+}
+
 // Activation is step 4 (ADR-063 decision 17): the handshake, one activation with the fakes
-// behind the callbacks, a registration with each registry that the manifest lists, and
-// the deactivation, after which no registration is left.
+// behind the callbacks, a registration with each registry that the manifest lists, the
+// dispatch of each hook that the manifest lists once per stage, and the deactivation,
+// after which no registration is left.
 func (b Binary) Activation(t *testing.T) {
 	r := open(t)
 	var regs []kernel.Plugin
@@ -239,7 +286,7 @@ func (b Binary) Activation(t *testing.T) {
 		p, inv := c.Registry()
 		regs, inventories[c.Name] = append(regs, p), inv
 	}
-	root, f := b.mount(t, r, regs...)
+	root, f, ds := b.mount(t, r, regs...)
 	if err := f.Await(t.Context()); err != nil || state(t, f) != kernel.Active {
 		fail(t, "the proxy of %s is %s after its activation, want ACTIVE: %s", r.man.ID, state(t, f), why(t, root, f))
 		return
@@ -248,6 +295,9 @@ func (b Binary) Activation(t *testing.T) {
 		if inv := inventories[k.Key]; inv == nil || len(inv()) == 0 {
 			fail(t, "%s lists a registration with %s, and the registry holds none after the activation", r.man.ID, k.Key)
 		}
+	}
+	for _, line := range b.dispatchHooks(t, r.man.Hooks, ds) {
+		fail(t, "%s", line)
 	}
 	if err := f.Dispose(t.Context()); err == nil {
 		err = f.Await(t.Context())
@@ -272,7 +322,7 @@ func (b Binary) Suites(t *testing.T) {
 	for _, c := range b.Contribs {
 		t.Run(c.Name, func(t *testing.T) {
 			c.Run(t, func(t *testing.T) (*kernel.Fiber, *kernel.Root) {
-				root, f := b.mount(t, r)
+				root, f, _ := b.mount(t, r)
 				t.Cleanup(func() { // after the context of t ends, before the root goes
 					ctx := context.Background()
 					if st, _ := f.State(ctx); t.Failed() && st == kernel.Failed {

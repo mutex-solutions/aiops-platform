@@ -1,0 +1,19 @@
+# The plugin.toml of the cross tests' volatile stamper (ADR-034 S2b case 2; G4-D22),
+# written hand by hand as the template of ADR-048 decision 25 writes it; aiops-sdk
+# manifest writes plugin.yaml.
+manifestVersion = "1.0"
+id = "aiops-test/stamper-volatile"
+version = "0.0.1"
+title = "Volatile stamper"
+description = "One stamper of the stampers registry whose note is volatile and whose reply counts the activations of the process."
+license = "Apache-2.0"
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m stamper_volatile"
+
+[publisher]
+id = "aiops-test"
+
+[python]
+module = "stamper_volatile"

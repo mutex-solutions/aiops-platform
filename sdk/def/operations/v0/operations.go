@@ -362,6 +362,11 @@ type CheckReport struct {
 	Steps       []Step
 	Attestation []byte
 	NotRun      []int
+	// Manifest is the manifest as boot's strict reader read it at step 1, in the JSON
+	// form of G4-D43, which the library fills from launch's ManifestSummary.Manifest;
+	// nil when step 1 did not read the manifest (added at 0.6; ADR-048 decision 41;
+	// ADR-061 decision 30, its note of 2026-12-11).
+	Manifest json.RawMessage
 }
 
 // AttestationType is the predicate type of the conformance attestation (ADR-020

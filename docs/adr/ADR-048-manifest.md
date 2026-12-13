@@ -1031,6 +1031,23 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       Through which command of `aiopsctl` the job reads a manifest is asked of ADR-041
       (decision 41).
 
+    Note of 2026-12-11, the Python SDK of group 4 (G4-D38, read with this decision and
+    with decision 41), decided under the owner's delegation of 2026-12-05. The corpus's
+    step 1 reads each written file through the command that decision 41 names, `plugin
+    check --json`, and that command boots only on a home whose current distribution is
+    the manifest its binary embeds. G4-D38's commands cannot make one: an `aiopsctl`
+    built in the repository embeds no release manifest, so gate check 5 denies every row
+    of the `cli` profile, and the first `key`, `dist sign`, `trust add` or `dist use` of
+    a fresh home never starts. The home is written therefore by the case `TestPythonHome`
+    of `cmd/aiopsctl/check_test.go`, beside `builtAiopsctl`, through the
+    `test/trusted.Write` that makes the home of standing rule 2: it writes the home at
+    the directory that `AIOPS_TEST_HOME` names, and `make python` sets that directory to
+    `$(PYLOCAL)/home` and exports it as `AIOPS_HOME` for the Python job, which the corpus
+    reads and from which the fixture of the Python tests starts. Not chosen: (b) a Go
+    helper program of its own, which G4-D38 rejects; and (c) holding step 1 in Go and
+    leaving the Python side the writer alone, which loses the manifest as read from the
+    corpus that this decision asks for.
+
 #### `entrypoint`, and the id as a unit takes it
 
 28. **`entrypoint`** is the command that starts the plugin's process: what step 4 of
@@ -1234,6 +1251,96 @@ Reading the sources against each other and against the code at `bbfd839` shows:
 | A method of a base class | The proto name of the call in lower case, with an underscore before each capital that is not the first character and that either follows a lower-case letter or a digit or stands before a lower-case letter: `Describe` gives `describe`, `RunOnce` gives `run_once` and `HTTPGet` gives `http_get` | `07:1223`, `:1226` |
 | The object of a key or of a hook | The name of the key or the hook by the same mapping, in upper case, with each run of characters other than letters and digits as one underscore | Decisions 33 and 34 |
 
+    Note of 2026-12-11, the Python SDK of group 4, decided under the owner's
+    delegation of 2026-12-05 (G4-D7 to G4-D10 and G4-D44). The output paths, the
+    glue and the name rule that this decision leaves to group 4 are fixed in the
+    addition of 2026-12-11 under ADR-041 decision 35. The protocol's messages
+    go, unchanged from protoc's output, to `python/aiops_sdk/_wire/` and each
+    definition's to its mapped path under `python/`, with `call_pb2.py` kept
+    out; the generator writes `aiops_sdk/defs/zz_glue.py` with `Hello`,
+    `Session` and `MAJORS`, and one module per definition and major, which holds
+    the base classes, `METHODS` and the service glue whose per-method functions
+    call the one hand-written helper of `_calls.py`. The name rule lives in one
+    package, `tools/internal/pynames`, which the generator and the definition
+    lint share: it embeds `keyword.kwlist` of CPython 3.12.16 as `keywords.txt`,
+    taken from `Lib/keyword.py` at tag `v3.12.16` and proven against the pinned
+    interpreter by `make python`, and counts the reserved method names and the
+    fixed names `DEFINITION`, `METHODS` and `handler` among a module's names for
+    the duplicate check. Not chosen: generic handlers built by hand from data
+    tables with glue only for `Hello` and `Session`; rewriting protoc's import
+    lines or shipping top-level packages that mirror the proto paths; a
+    hard-coded keyword list, a file at the repository root, or one copy in each
+    tool; and leaving the fixed names out of the duplicate check, which leaves
+    "two names of one module are equal" untrue of the whole module.
+
+    The fixture, which this decision has drive the listener and the callback
+    through step 4, is decided too (G4-D44). Under `--against test/dist`, step 4
+    of `internal/remotesuite` dispatches each hook that the judged `serves`
+    marks remote, after `Activated`, once per stage that the manifest's `hooks`
+    list, under a 2 s deadline on the `kerneltest` root, so the proxy's listener
+    makes the listener call; a listener that errs or does not answer fails step
+    4; and the test definition's listener on `probe/seen` calls `Echo` through
+    `ctx.probe` inside that call, served by the probe fake, and raises unless
+    the echo matches, so step 4 passes only when the listener and the callback
+    both arrived. A release's serves mark no hook remote at S2b, so a release
+    text holds no dispatch. Not chosen: a dated reading that the fixture proves
+    only registration and check 9, with the cross tests making the calls; and a
+    suite for the probe definition, which gives a callback definition a suite
+    that no contrib registry has.
+
+    Note of 2026-12-11, the Python SDK of group 4 (G4-D44, read with this decision),
+    decided under the owner's delegation of 2026-12-05. The client of a definition is
+    test code and no part of the wheel (decision 29 of ADR-041), so the plugin of the
+    test tree builds the client of the callback and attaches it to the context of the
+    call it receives: the listener of `probe_user` sets `ctx.probe` to the `Probe(ctx)`
+    of `probe_client`, a module of the Python tests, and calls `ctx.probe.echo(msg)`
+    inside that call. The context and `serve()` gain no registration path, so the public
+    API of the SDK does not change and the fixture drives the listener and the callback
+    through the one attribute that the test plugin writes. Not chosen: an SDK-side
+    registration of a typed client per definition, which puts a client of every
+    definition in the wheel at S2b, against decision 29 of ADR-041, and which would add
+    the registration path that this reading keeps out of the public API.
+
+    Note of 2026-12-12, group 4, lane W4. The glue of the protocol is at
+    `python/aiops_sdk/_wire/zz_glue.py`, not at `aiops_sdk/defs/zz_glue.py` as the note
+    above has it: the adapter generator writes the protocol's messages and its glue
+    under `_wire/`, and each definition's module, with its base classes and its service
+    glue, under `python/aiops_sdk/defs/` (`tools/adaptergen/python.go`). No decision
+    moves, and the paths of the note above are read with this one.
+
+    Note of 2026-12-12, the first confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. The name of the call context's attribute of a
+    callback key is one rule, the rule of `tools/internal/pynames`: the generated key
+    object carries it, `Key(name="appExit", major=0, attribute="app_exit")`, and the
+    Python SDK's `context.attribute` returns it. The context refuses a callbacks dict
+    that names one of its own members, and the definition lint and the generator read
+    the key objects and the attribute refusal of every definition whose module declares
+    keys, whatever its mark, since a contribution's key is a key that a plugin may need
+    or want as well. Before, the Python side named a key by a second rule, which spelled
+    `appExit` `appexit` where the Go rule wrote `app_exit`, so `getattr(ctx,
+    "app_exit")` raised and two keys could collapse, and the refusal ran only for a
+    definition marked callback, so a contrib definition's key could be `config`, `log`,
+    `activation`, `cancelled` or `time_remaining` and the context overwrote its own
+    member with the envelope. Not chosen: a second implementation of the rule in
+    Python, which agrees by hand only; and a `Key` without the attribute, which leaves
+    the name to the call site.
+
+    Note of 2026-12-13, group 4, decided under the owner's delegation of 2026-12-05.
+    A request field is a method parameter, not a module declaration. The keyword,
+    `self` and `ctx` checks still apply, but separate methods may reuse a parameter
+    name. A key's context attribute must be public (no leading underscore). Once
+    the plugin's needs and wants are combined, two distinct keys may not map to
+    the same attribute. Checking only within one generated module would miss keys
+    from different modules; keeping the last callback would silently lose the first.
+
+    Note of 2026-12-13, the third confirmation round of group 4, decided under the
+    owner's delegation of 2026-12-05. Context attributes have their own scope:
+    `ctx.handler` and a module's `handler` can coexist. A shared duplicate set
+    would conflate names looked up on different objects. The request-field
+    restrictions above apply to all marks, including fields with options or in
+    a `oneof`; making them depend on the mark would give the same request two
+    naming rules.
+
 32. **`registers`** comes from `@contributes` (`07:1208`): one entry `{key, major}` per
     registry that a decorated class contributes to, written as the registry key that the
     definition declares (decision 8). How the decorator names that key where a definition
@@ -1380,6 +1487,28 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     - In Python the counterpart is one declaration inside `aiops-sdk`: `serve()` sends it
       in `Hello.majors`, and `aiops-sdk manifest` writes it as `requires.remoteProtocol`
       (`07:1210-1211`). No code outside the package reads it.
+
+    Note of 2026-12-11, the Python SDK of group 4 (G4-D9). The Python
+    counterpart of the one declaration of majors is `MAJORS` in the generated
+    `aiops_sdk/defs/zz_glue.py`, which `serve()` sends as `Hello.majors` and
+    `aiops-sdk manifest` writes as `requires.remoteProtocol`, under parity with
+    this decision's rule. The adapter generator writes it from the declaration
+    by parsing the files of the root package of `sdk/remote`, through the reader
+    that group 2 added to `internal/plugingen`, which the generator already
+    imports; it never imports the module, which U2 refuses in `tools/`
+    (`internal/vet/imports.go:244-250`) and which ADR-054 decision 57 keeps
+    refused, and `go.mod` requires no module of it. A case on a copy of
+    `sdk/remote` whose `Majors` returns 7 gives `(7,)`, so parity still fails
+    when the declaration changes. Not chosen: `adaptergen` importing
+    `sdk/remote` and calling `Majors()`, which needs a U2 admission for `tools/`
+    by a dated note at ADR-054 decision 57; and a hand-written constant held
+    equal by a cross test.
+
+    Note of 2026-12-12, group 4, lane W4. `MAJORS` stands in the generated
+    `python/aiops_sdk/_wire/zz_glue.py`, not in `aiops_sdk/defs/zz_glue.py`: the glue
+    of the protocol shares the wire directory with the protocol's messages, and each
+    definition's module keeps `defs/` (`tools/adaptergen/python.go`). No decision moves,
+    and the path of the note above is read with this one.
 
 #### A manifest that lists `inproc` and `remote`
 

@@ -54,6 +54,22 @@ func TestRemoteSuiteTest(t *testing.T) {
 				t.Errorf("the test file provides the handshake entry:\n%s", src)
 			}
 		}},
+		{"the text passes the dispatch of each hook marked remote", func(t testing.TB) {
+			src, err := RemoteSuiteTest(read(t, "test/dist/distribution.yaml"))
+			for _, want := range []string{
+				"Fake: func() (kernel.Plugin, map[string]remotesuite.Dispatch) {",
+				`"probe/seen": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d2.Seen, msg) }`,
+				`"probe/signed": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d2.Signed, msg) }`,
+			} {
+				if err != nil || !strings.Contains(string(src), want) {
+					t.Errorf("the test file of test/dist holds no %q (%v):\n%s", want, err, src)
+				}
+			}
+			// The serves of the release mark no hook remote, so its text holds no dispatch.
+			if src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml")); err != nil || strings.Contains(string(src), "remotesuite.Dispatch") {
+				t.Errorf("the test file of the release holds a dispatch (%v), and its serves mark no hook remote:\n%s", err, src)
+			}
+		}},
 		{"the release serves no callback", func(t testing.TB) {
 			src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml"))
 			if err != nil || !strings.Contains(string(src), `{Name: "echoers"`) || strings.Contains(string(src), "Definition:") {

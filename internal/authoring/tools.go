@@ -156,29 +156,72 @@ func Lint() boot.ManifestLint {
 
 // Template returns the files of the template of a registry, or of the connector pack,
 // for the plugin q.ID (ADR-060 decision 24): for the runtime remote, the remote Go form,
-// which a registry marked contrib has; the connector template reads no runtime (ADR-061
-// decisions 50 and 51).
+// which a registry marked contrib has, and for the language python the Python form of such
+// a registry, whose one runtime is remote; the connector template reads neither the
+// language nor the runtime (ADR-061 decisions 50 and 51; G4-D24).
 func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if q.Registry != templates.Connector && q.Lang != "go" {
-		return nil, fmt.Errorf("no template in %q: the Python template arrives with the Python SDK at S2b", q.Lang)
 	}
 	d, err := templates.NewData(q.ID, t.SDK, q.Contrib)
 	if err != nil {
 		return nil, err
 	}
-	if q.Registry != templates.Connector {
-		switch q.Runtime {
-		case "", "inproc":
-		case "remote":
-			d.Remote = true
-		default:
-			return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
+	switch q.Lang {
+	case "python":
+		if q.Registry == templates.Connector {
+			return nil, fmt.Errorf("no Python template of a connector pack, which has no code: the Python forms are those of %s", strings.Join(templates.PythonRegistries, " and "))
 		}
+		if !slices.Contains(templates.PythonRegistries, q.Registry) {
+			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s",
+				q.Registry, strings.Join(templates.PythonRegistries, " and "))
+		}
+		if q.Runtime != "" && q.Runtime != "remote" {
+			return nil, fmt.Errorf("%q is not a runtime of the Python form: python runs as remote code alone", q.Runtime)
+		}
+		version, err := PyVersion(t.SDK)
+		if err != nil {
+			return nil, err
+		}
+		d.Lang, d.PyVersion = "python", version
+	case "", "go":
+		if q.Registry != templates.Connector {
+			switch q.Runtime {
+			case "", "inproc":
+			case "remote":
+				d.Remote = true
+			default:
+				return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("no template in %q: plugin new writes go and python", q.Lang)
 	}
 	return templates.Render(q.Registry, d)
+}
+
+// pyRelease is the form of the release that a Python dependency file pins, the one regexp
+// that the build backend of python/_build/backend.py holds (ADR-041 decision 34).
+var pyRelease = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(alpha|beta|rc)\.([0-9]+))?$`)
+
+// pySuffix is what each pre-release of pyRelease becomes in a Python version.
+var pySuffix = map[string]string{"alpha": "a", "beta": "b", "rc": "rc"}
+
+// PyVersion maps the version of the SDK modules that a template requires to the version
+// that a Python plugin pins (ADR-041 decision 34; G4-D5): the leading v is dropped, and
+// -alpha.N, -beta.N and -rc.N become aN, bN and rcN, so v0.0.0 gives 0.0.0 and
+// v1.2.3-rc.1 gives 1.2.3rc1. Any other form is refused, and the build fails. The cases
+// are python/tests/data/versions.json, which the backend's test reads too.
+func PyVersion(sdk string) (string, error) {
+	m := pyRelease.FindStringSubmatch(sdk)
+	if m == nil {
+		return "", fmt.Errorf("%q is no release of the SDK: the form is vX.Y.Z, vX.Y.Z-alpha.N, vX.Y.Z-beta.N or vX.Y.Z-rc.N (ADR-041 decision 34)", sdk)
+	}
+	version := m[1] + "." + m[2] + "." + m[3]
+	if m[4] != "" {
+		version += pySuffix[m[4]] + m[5]
+	}
+	return version, nil
 }
 
 // lines returns each line of err as a diagnostic of check, none for nil.
@@ -196,6 +239,10 @@ func lines(check string, err error) []launch.Diagnostic {
 
 // Generate is plugingen on the plugin in q.Dir: with q.Write it writes the generated
 // half of plugin.yaml and the generated tests; otherwise it is step 2, the parity check.
+// A directory that holds plugin.toml is the directory of a Python plugin, and Generate is
+// the command of the Python SDK, aiops-sdk manifest, there: it writes the whole
+// plugin.yaml from plugin.toml in both forms, and step 2 compares the document it writes
+// with the committed one on every field (pythonManifest; ADR-061 decision 51; G4-D13).
 // A fresh plugin has a go.mod and no go.sum, and plugingen builds the plugin's package,
 // so with q.Write the modules of the plugin's packages are first resolved into go.mod
 // and go.sum through the author's GOPROXY, as -mod=mod resolves them; go mod tidy then
@@ -205,6 +252,9 @@ func lines(check string, err error) []launch.Diagnostic {
 func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.Diagnostic, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if isPython(q.Dir) {
+		return pythonManifest(ctx, q), nil
 	}
 	if q.Write {
 		cmd := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-deps", "./...")
@@ -233,6 +283,169 @@ func hasGo(dir string) bool {
 	return found
 }
 
+// isPython reports whether dir is the directory of a Python plugin: one that holds
+// plugin.toml, whose keys aiopsctl reads not and whose Python it parses not (ADR-048
+// decision 26; ADR-063 decision 17).
+func isPython(dir string) bool { return fileExists(filepath.Join(dir, "plugin.toml")) }
+
+// pythonManifest is Generate on a Python plugin, step 2 of plugin check and what
+// plugin check --write writes (ADR-061 decision 51; G4-D13): the command aiops-sdk
+// manifest, which the variable AIOPS_SDK names or else the program aiops-sdk on the
+// search path, in its two forms. Without --write the command writes the document to a path
+// of a temporary directory and the step compares it with the committed plugin.yaml, both
+// read by boot's strict reader, on every field of the manifest as read; with --write the
+// command writes the directory's plugin.yaml, which is all that plugin check --write
+// writes on a Python plugin, since the two generated tests belong to a Go plugin. A
+// program that is not found or does not exit 0 fails the step, with one diagnostic in the
+// words of decision 51, and it is no not-run.
+func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diagnostic {
+	fail := func(err error) []launch.Diagnostic {
+		return lines("2", fmt.Errorf("aiops-sdk manifest: %v: install aiops-sdk, or set AIOPS_SDK to its command", err))
+	}
+	if q.Write {
+		return writePythonManifest(ctx, q.Dir, fail)
+	}
+	tmp, err := os.MkdirTemp("", "aiopsctl-manifest-")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(tmp)
+	out := filepath.Join(tmp, "plugin.yaml")
+	if err := sdkManifest(ctx, q.Dir, "--out", out, q.Dir); err != nil {
+		return fail(err)
+	}
+	want, err := os.ReadFile(out)
+	if err != nil {
+		return fail(fmt.Errorf("it wrote no document at %s: %v", out, err))
+	}
+	have, err := os.ReadFile(filepath.Join(q.Dir, "plugin.yaml"))
+	if err != nil {
+		return lines("2", fmt.Errorf("plugin.yaml: %v", err))
+	}
+	return lines("2", manifestParity(have, want))
+}
+
+// writePythonManifest keeps the original file on the same filesystem until the
+// new document passes the strict reader. A concurrent or interrupted write must
+// never overwrite the saved copy. Leave it in place if restoration itself fails.
+func writePythonManifest(ctx context.Context, dir string, fail func(error) []launch.Diagnostic) (ds []launch.Diagnostic) {
+	path := filepath.Join(dir, "plugin.yaml")
+	hold := filepath.Join(dir, ".aiopsctl-manifest")
+	saved := filepath.Join(hold, "plugin.yaml")
+	if err := os.Mkdir(hold, 0o700); err != nil {
+		return fail(fmt.Errorf("cannot reserve %s for this write; check for an unfinished write: %w", hold, err))
+	}
+	defer func() {
+		if err := os.Remove(hold); err != nil {
+			ds = append(ds, lines("2", err)...)
+		}
+	}()
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fail(fmt.Errorf("%s is not a regular file", path))
+		}
+		if err := os.Rename(path, saved); err != nil {
+			return fail(err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fail(err)
+	}
+	accepted := false
+	defer func() {
+		var err error
+		switch {
+		case info == nil && !accepted:
+			err = os.Remove(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+		case info != nil && !accepted:
+			err = os.Rename(saved, path)
+		case info != nil:
+			err = os.Remove(saved)
+		}
+		if err != nil {
+			ds = append(ds, lines("2", err)...)
+		}
+	}()
+	if err := sdkManifest(ctx, dir, dir); err != nil {
+		return fail(err)
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		return fail(fmt.Errorf("it wrote no document at %s: %v", path, err))
+	}
+	if _, err := boot.ReadManifest("plugin.yaml", want, boot.ManifestStrict); err != nil {
+		return lines("2", err)
+	}
+	accepted = true
+	return nil
+}
+
+// sdkManifest runs aiops-sdk manifest in dir with args, and names the program in the
+// error of a program that is not found or does not exit 0, with what it wrote on its
+// standard error stream (ADR-061 decision 51).
+func sdkManifest(ctx context.Context, dir string, args ...string) error {
+	prog := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
+	cmd := exec.CommandContext(ctx, prog, append([]string{"manifest"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if said := bytes.TrimSpace(out); len(said) > 0 {
+			return fmt.Errorf("%s: %v: %s", prog, err, said)
+		}
+		return fmt.Errorf("%s: %w", prog, err)
+	}
+	return nil
+}
+
+// manifestParity reads have and want, two plugin.yaml documents, with boot's strict
+// reader, the reading of plugin check (ADR-048 decision 15), and compares them on every
+// field of the manifest as read, naming each field that differs by the key that
+// plugin.yaml is written with (decision 26; G4-D43): the command writes both halves of a
+// Python plugin, so no hand edits the file.
+func manifestParity(have, want []byte) error {
+	a, err := boot.ReadManifest("plugin.yaml", have, boot.ManifestStrict)
+	if err != nil {
+		return err
+	}
+	b, err := boot.ReadManifest("the document that aiops-sdk manifest writes", want, boot.ManifestStrict)
+	if err != nil {
+		return err
+	}
+	return fieldsParity(a.Summary().Manifest, b.Summary().Manifest)
+}
+
+// fieldsParity returns one error for each key of the JSON form of the manifest as read
+// whose value differs between the two documents, an absent key naming itself absent.
+func fieldsParity(have, want json.RawMessage) error {
+	var ha, wa map[string]json.RawMessage
+	_ = json.Unmarshal(have, &ha)
+	_ = json.Unmarshal(want, &wa)
+	keys := map[string]bool{}
+	for k := range ha {
+		keys[k] = true
+	}
+	for k := range wa {
+		keys[k] = true
+	}
+	shown := func(raw json.RawMessage) string {
+		if len(raw) == 0 {
+			return "absent"
+		}
+		return string(raw)
+	}
+	var errs []error
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if string(ha[k]) != string(wa[k]) {
+			errs = append(errs, fmt.Errorf("plugin.yaml: %s is %s, and aiops-sdk manifest writes %s", k, shown(ha[k]), shown(wa[k])))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Vet is step 3, T0 static: the import analyzer and plugin vet of internal/vet on Go
 // code, and for every artifact the refusal of a plugin.json of the dashboard server,
 // which no artifact carries (08-profiles-roadmap-adrs.md:391; licence record §7.6).
@@ -241,7 +454,12 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 		return nil, err
 	}
 	var out []launch.Diagnostic
-	if hasGo(dir) {
+	// A directory that holds plugin.toml is the directory of a Python plugin: the import
+	// rule, the layout rule and plugin vet are the Go plugin's, and none of them reads it.
+	// Its step 3 holds each config example to configSchema and compiles the schema
+	// (ADR-061 decision 51; ADR-048 decision 26; G4-D15).
+	python := isPython(dir)
+	if hasGo(dir) && !python {
 		fs, err := vet.Module(dir, vet.Std{})
 		if err != nil {
 			return nil, err
@@ -249,7 +467,9 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 		for _, f := range fs {
 			out = append(out, launch.Diagnostic{Check: "3", File: f.File, Line: f.Line, Text: f.Text})
 		}
-		out = append(out, examples(dir)...)
+	}
+	if hasGo(dir) || python {
+		out = append(out, examples(dir, python)...)
 	}
 	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && !e.IsDir() && e.Name() == "plugin.json" {
@@ -267,26 +487,32 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 // of sdk/plugin on the tree of boot.ParseConfig (07-c4-plugin-sdk.md:1569). An
 // instantiable plugin has at least one, and none holds a reference, so that the row
 // that plugin new connector writes from the first passes check 8 (ADR-047 decision 12).
-// A manifest that does not read is step 1's to report.
-func examples(dir string) []launch.Diagnostic {
+// A manifest that does not read is step 1's to report. compile reports a schema that does
+// not compile even where the plugin has no example: a Python plugin's step 3 compiles it
+// (ADR-048 decision 35; G4-D15).
+func examples(dir string, compile bool) []launch.Diagnostic {
 	files, _ := filepath.Glob(filepath.Join(dir, "testdata", "config", "*.json"))
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
 	if err != nil {
 		return nil
 	}
 	m, err := boot.ReadManifest("plugin.yaml", raw, boot.ManifestLenient)
-	switch {
-	case err != nil:
-		return nil
-	case m.Instantiable && len(files) == 0:
-		return []launch.Diagnostic{{Check: "3", File: "plugin.yaml", Text: "an instantiable plugin has a config example in testdata/config/*.json, the first of which plugin new connector writes as a row's config (ADR-047 decision 12)"}}
-	case len(files) == 0:
+	if err != nil {
 		return nil
 	}
 	schema, _ := json.Marshal(m.ConfigSchema)
 	v, err := plugin.NewValidator(schema)
 	if err != nil {
+		if len(files) == 0 && !compile {
+			return nil
+		}
 		return []launch.Diagnostic{{Check: "3", File: "plugin.yaml", Text: err.Error()}}
+	}
+	if m.Instantiable && len(files) == 0 {
+		return []launch.Diagnostic{{Check: "3", File: "plugin.yaml", Text: "an instantiable plugin has a config example in testdata/config/*.json, the first of which plugin new connector writes as a row's config (ADR-047 decision 12)"}}
+	}
+	if len(files) == 0 {
+		return nil
 	}
 	var out []launch.Diagnostic
 	for _, f := range files {

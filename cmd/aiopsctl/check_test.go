@@ -106,7 +106,11 @@ func builtAiopsctl(t *testing.T, repo string) (bin, home string) {
 // 7 packs its image on the container runtime of the host, so that the attestation names
 // the runtime remote; on a host with none, step 7 is not run, which passes and is
 // printed unless the switch of ADR-061 decision 62, runtimeSwitch, is "required"
-// (ADR-063 decision 31; G3-D15).
+// (ADR-063 decision 31; G3-D15). The remote Python stamper, examples/stamper-remote, is
+// held the same way (G4-D23): its step 2 writes plugin.yaml through aiops-sdk manifest,
+// step 4 starts `python -m example_stamper_remote` on the pinned interpreter, and step 7
+// packs its image from the base image by digest and the wheels that the Makefile filled
+// (G4-D24, G4-D25).
 func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	if testing.Short() {
 		t.Skip(standingRule)
@@ -140,7 +144,7 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 			t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
 		}
 	}
-	if dir == "examples/echoer-remote" {
+	if dir == "examples/echoer-remote" || dir == "examples/stamper-remote" {
 		remoteOne(t, dir, outcomes, rep)
 	}
 	if len(rep.NotRun) > 0 {
@@ -154,8 +158,10 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	if err != nil {
 		t.Fatalf("%s: the attestation it would sign: %v", dir, err)
 	}
-	if dir == "examples/echoer-remote" && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions["echoers"].Suite == nil) {
-		t.Errorf("%s: the attestation names the runtimes %v and echoers %+v; want the runtime remote and the suite of echoers", dir, st.Runtimes, st.Definitions["echoers"])
+	for example, registry := range map[string]string{"examples/echoer-remote": "echoers", "examples/stamper-remote": "stampers"} {
+		if dir == example && (!slices.Equal(st.Runtimes, []string{"remote"}) || st.Definitions[registry].Suite == nil) {
+			t.Errorf("%s: the attestation names the runtimes %v and %s %+v; want the runtime remote and the suite of %s", dir, st.Runtimes, registry, st.Definitions[registry], registry)
+		}
 	}
 	if dir != "examples/echoer" {
 		return
@@ -319,7 +325,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	server := map[string]string{"plugins/clock": "clock", "plugins/config-refs": "refs", "plugins/readiness": "readiness",
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
-		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote"}
+		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote",
+		"examples/stamper-remote": "stamper-remote:stamper-remote"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
@@ -328,7 +335,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		}
 	}
 	enable := filepath.Join(t.TempDir(), "enable.yml")
-	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"), 0o644); err != nil {
+	if err := os.WriteFile(enable, []byte("- {id: echo:e1, enabled: true}\n- {id: echoer-remote:echoer-remote, enabled: true}\n"+
+		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
@@ -340,8 +348,18 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "echoer-remote"), defs); err != nil {
 			return err
 		}
+		// The remote Python example's row is its own, started as the pinned interpreter
+		// runs the module of its entrypoint (G4-D23).
+		pybundle, err := os.ReadFile(filepath.Join(repo, "examples", "stamper-remote", "bundle.yaml"))
+		if err != nil {
+			return err
+		}
+		pydirs := `{"stampers": {"version": "0.2", "suite": 5}}`
+		if err := harness.PythonRemote(t, home, "t3", filepath.Join(repo, "examples", "stamper-remote"), pydirs, pybundle); err != nil {
+			return err
+		}
 		return writeFiles(home, map[string]string{
-			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote]\n",
+			"profiles/t3/profile.yaml": "bundles: [smoke, t3, aiops-test/echo, example/echoer-remote, example/stamper-remote]\n",
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
@@ -384,4 +402,31 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestPythonHome writes the throwaway home that the Python job reads a manifest through
+// (G4-D38, its note of 2026-12-11 at ADR-048 decision 27): the directory AIOPS_TEST_HOME
+// names, which `make python` exports as AIOPS_HOME for the tests that run aiopsctl from
+// outside Go. It is the home of standing rule 2, which builtAiopsctl makes too: a key
+// made in the process signs the repository's distribution manifest, `trust add` makes it
+// a distribution root and `dist use` records it, so an aiopsctl built in the repository
+// boots on that home (ADR-020 decision 13; ADR-060 decision 28). With no variable the
+// case skips, so make check needs no interpreter and writes nothing.
+func TestPythonHome(t *testing.T) {
+	target := os.Getenv("AIOPS_TEST_HOME")
+	if target == "" {
+		t.Skip("AIOPS_TEST_HOME names the home that make python hands the Python job (G4-D38)")
+	}
+	repo := abs(t, filepath.Join("..", ".."))
+	signed, err := os.ReadFile(filepath.Join(repo, "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trusted.Write(t, target, signed)
 }

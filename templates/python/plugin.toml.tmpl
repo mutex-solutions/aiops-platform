@@ -1,0 +1,22 @@
+# The manifest of {{.ID}}, a Python plugin of the registry {{.Registry}} (ADR-048 decisions
+# 25 to 27). aiops-sdk manifest writes the whole of plugin.yaml from this file and the
+# decorators of the package, and plugin check compares the two documents on every field.
+# Fill in the description, source and support.
+manifestVersion = "1.0"
+id = "{{.ID}}"
+version = "0.1.0"
+title = "{{.Title}}"
+description = "A contribution to {{.Registry}}."
+license = "Apache-2.0"
+publisher = {id = "{{.Owner}}"}
+source = "https://example.com/{{.Owner}}/{{.Name}}"
+support = {url = "https://example.com/{{.Owner}}/{{.Name}}/issues"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m {{.PyPackage}}"
+
+# The module whose declarations aiops-sdk reads: the package, whose __main__ the
+# entrypoint runs (ADR-048 decision 26; G4-D19).
+[python]
+module = "{{.PyPackage}}"

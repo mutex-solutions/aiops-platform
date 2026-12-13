@@ -580,6 +580,7 @@ entries:
       - {dir: sdk/remote, decision: "ADR-054 decision 33: the Go that protoc-gen-go writes from its output names it, for the handshake, the protocol and each contrib definition"}
       - {dir: test/remotewire, decision: "ADR-054 decisions 33 and 56; ADR-063 decision 30, its note of 2026-12-01: the Go that protoc-gen-go writes from its output names it, for the test definition probe"}
       - {dir: tools/adaptergen, decision: "ADR-063 decision 45; ADR-054 decision 33: the adapter generator fetches and runs it"}
+      - {dir: python, decision: "ADR-063 decision 30, its note of 2026-11-30; ADR-048 decision 31: the Python message modules and the glue of the protocol and of each definition, which its compilers write under python/"}
     contains:
       - {package: abseil-cpp, version: LTS 20250814, licence: Apache-2.0}
       - {package: upb, version: v36.2, licence: BSD-3-Clause}
@@ -880,6 +881,23 @@ entries:
     mark: needs-approval
     default: false
 
+  # The step that sets the interpreter up in the check workflow of the Python template,
+  # where the Go template pins setup-go (G4-D27; ADR-054 decision 32's neighbour; licence
+  # record 12.7). The exit takes the interpreter from the archive of the entry cpython by
+  # SHA-256 instead, since this action checks no checksum of what it installs.
+  - id: actions-setup-python
+    names: [setup-python]
+    form: process
+    behind: none
+    pin: 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+    licence: MIT
+    verdict: ok
+    modes: [tool]
+    evidence:
+      - {source: "https://raw.githubusercontent.com/actions/setup-python/6d4fd22b/LICENSE, 1,096 bytes, SHA-256 7d070f6b64d9bcc530fe99cc21eaaa4b3c364e0b2d367d7735671fa202a03b32, at the commit that refs/tags/v7.1.0 names (licence record 12.7)", read: "2026-12-11", version: v7.1.0}
+    mark: needs-approval
+    default: false
+
   - id: actions-upload-artifact
     names: [upload-artifact]
     form: process
@@ -959,7 +977,300 @@ entries:
 # with its trailing slash, or a documentation place of decision 22 written
 # `00 §2.1 row <n>` where the item's tokens name its contract; any other place is prose
 # that no check reads before its first case lands.
+
+
+  # The dependency set of aiops-sdk (ADR-054 decisions 30, 41 and 42; ADR-041 decision 34;
+  # ADR-063 decision 18; G4-D6). One entry for each package of python/constraints.txt, each
+  # with the package name that the index publishes, the prefixes U2 matches, the pin that
+  # the pin file selects, the mode link and the row of the licence record that names it.
+  # The texts of all of them, and of the nine libraries that the gRPC runtime bundles in
+  # its native extension, are in python/THIRD_PARTY_LICENSES/ (G4-D32).
+  - id: grpcio
+    names: [grpc, grpcio]
+    form: library
+    behind: none
+    packages: [grpcio]
+    imports:
+      python: [grpc]
+    pin: 1.85.4
+    licence: Apache-2.0 AND BSD-3-Clause AND MPL-2.0
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "The roots.pem line: python/NOTICE names the file, its source at tag v1.85.4 and MPL-2.0, and the template writes the same line", row: L8}
+      - {condition: "The NOTICE.txt of the gRPC project at tag v1.85.4 is carried in python/NOTICE (Apache-2.0 §4(d))", row: L7}
+      - {condition: "The by-name records of G4-D28 for 10.5 (a), (c), (f) and (g) stand on the runtime library of GCC, the notice of Lucent Technologies, the statements of public domain and the notice beside the c-ares tree, each for its component alone and each for the owner's review at the release", row: L7}
+      - {condition: "APSL-2.0 stands on one header of c-ares that no Linux build compiles; the sdist stays unmodified and the release keeps it in mpl-sources/ with the text beside it", row: L7}
+    evidence:
+      - {source: "grpcio-1.85.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl, SHA-256 f279c333de857630e12ce2751672cb0825d1df2f6f2ec209d0d40f86a26e4ac3, whose licenses/LICENSE is the three texts of the entry (SHA-256 58c86a3f2b5cca0e…) and whose METADATA declares Apache-2.0; grpcio-1.85.4.tar.gz, SHA-256 45c4efd77dbfbb92cfebe493518c7e2a97ef3f4da2673508f81214b7493d7cca, kept by the release", read: "2026-12-11", version: 1.85.4}
+      - {source: "the licence file of each bundled library, read at its pin: abseil-cpp LTS 20260526 (commit 5650e9cf76) LICENSE, SHA-256 c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747; boringssl-with-bazel 3adc3d1aba LICENSE, SHA-256 827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f, and third_party/fiat/LICENSE, SHA-256 9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f; c-ares 1.34.5 (commit d3a507e920) LICENSE.md, SHA-256 460f5e768fda3752ca2169a95df062578a10fb126bfd65f3b9b1a1bed2f84807, and LICENSES/APSL-2.0.txt, SHA-256 2d0c12edaaf8d31fec6796fef99291b12e833b6bef28100975120a53d209e06d; re2 0c5616df9c LICENSE, SHA-256 6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449; zlib 1.3.1.1-motley (commit f1f503da85) LICENSE, SHA-256 0f854f426019c475697e17f1b0fa638270f6e700bc756d9bfe50d17268bd3281; protobuf's upb LICENSE at v36.2, SHA-256 6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d; utf8_range LICENSE at the same tag, SHA-256 02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074; gRPC v1.85.4 third_party/address_sorting/LICENSE, SHA-256 be1227afc73a4d58af895a0f95eb21f67697e0a6a0c5b1a3e17436280e9158a6, third_party/xxhash/LICENSE, SHA-256 553d0035773ddd1590045f8fdc3a4c6ead31e36336721aeca8421e88ed1c9f80, third_party/cares/ares_build.h, SHA-256 3f837fc8a61881fa6a4ec2be50f475cd833f60fbd27f52688a6f733669ccda8e, and NOTICE.txt, SHA-256 693ff28ec216d5112ac1bbfe64ef539005867d1c7bd427b57d579683293b947f; GCC releases/gcc-10.2.0 COPYING3, SHA-256 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903, and COPYING.RUNTIME, SHA-256 9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74; the single-file notices of c-ares 1.34.5 ares_sortaddrinfo.c, inet_ntop.c and inet_net_pton.c, and util/rune.cc and util/utf.h of re2 at its commit (licence record 10.3, 10.4 and 12.8)", read: "2026-12-11", version: 1.85.4}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the file of python/ that imports it, the pin file and the build file of the distribution, and the generated glue under python/aiops_sdk"}
+    contains:
+      - {package: abseil-cpp, version: LTS 20260526, licence: Apache-2.0}
+      - {package: boringssl-with-bazel, version: 3adc3d1aba, licence: Apache-2.0}
+      - {package: cares, version: "1.34.5", licence: MIT}
+      - {package: re2, version: 0c5616df9c, licence: BSD-3-Clause}
+      - {package: zlib, version: 1.3.1.1-motley, licence: Zlib}
+      - {package: upb, version: v36.2, licence: BSD-3-Clause}
+      - {package: utf8_range, version: v36.2, licence: MIT}
+      - {package: address_sorting, version: v1.85.4, licence: BSD-3-Clause}
+      - {package: xxhash, version: "0.8.1", licence: BSD-2-Clause}
+      - {package: libgcc, version: GCC 10.2.1 and 4.8.5, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+      - {package: cares-dnsinfo.h, version: "1.34.5", licence: APSL-2.0}
+      - {package: re2-rune-utf, version: 0c5616df9c, licence: dtoa}
+      - {package: public-domain-statements, version: the bundled commits, licence: LicenseRef-public-domain}
+      - {package: cares-ares_build.h, version: v1.85.4, licence: LicenseRef-cares-ares-build-h}
+    default: false
+
+  - id: protobuf-python
+    names: [protobuf, protocol-buffers]
+    form: library
+    behind: none
+    packages: [protobuf]
+    imports:
+      python: [google.protobuf]
+    pin: 7.36.2
+    licence: BSD-3-Clause
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "The by-name record of G4-D28 for 10.5 (a) stands on the start-up objects of GCC inside the native extension alone, for the owner's review at the release", row: L7}
+    evidence:
+      - {source: "protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl, SHA-256 89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2, whose LICENSE is the text of the entry (SHA-256 6e5e117324afd944…) and whose METADATA declares 3-Clause BSD License; protobuf-7.36.2.tar.gz, SHA-256 497d0463ff3316681da6c0b9e8d06cb465d61abce00b613ab42226175644d1bb, evidence only", read: "2026-12-11", version: 7.36.2}
+      - {source: "third_party/utf8_range/LICENSE at tag v36.2, SHA-256 02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074, which no file of the package carries; the upb tree's LICENSE at the same tag, SHA-256 6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d (licence record 10.3 and 10.4)", read: "2026-12-11", version: 7.36.2}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the generated message modules and the glue under python/aiops_sdk, the pin file and the build file"}
+    contains:
+      - {package: upb, version: v36.2, licence: BSD-3-Clause}
+      - {package: utf8_range, version: v36.2, licence: MIT}
+      - {package: libgcc, version: GCC 10.2.1, licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+    default: false
+
+  - id: typing-extensions
+    names: [typing-extensions]
+    form: library
+    behind: none
+    packages: [typing-extensions]
+    imports:
+      python: [typing_extensions]
+    pin: 4.16.0
+    licence: Python-2.0.1 AND 0BSD
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "Recorded by name for this package alone, and listed for the owner's review at the release (G4-D31; ADR-063 decision 52)", row: L7}
+    evidence:
+      - {source: "typing_extensions-4.16.0-py3-none-any.whl, SHA-256 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8, whose licenses/LICENSE is the one text of the entry (the five texts of CPython's, SHA-256 3b2f81fe21d181c4…) and whose METADATA declares PSF-2.0; typing_extensions-4.16.0.tar.gz, SHA-256 dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5 (licence record 10.3)", read: "2026-12-11", version: 4.16.0}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the pin file and the build file, and the package that requires it"}
+    default: false
+
+  - id: pytest
+    names: [pytest]
+    form: library
+    behind: none
+    packages: [pytest]
+    imports:
+      python: [pytest, _pytest]
+    pin: 9.2.0
+    licence: MIT
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "pytest-9.2.0-py3-none-any.whl, SHA-256 07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588, whose licenses/LICENSE is the text of the entry and whose METADATA declares MIT; pytest-9.2.0.tar.gz, SHA-256 97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b, evidence only (licence record 10.3)", read: "2026-12-11", version: 9.2.0}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30 and ADR-063 decision 18: the testing part of aiops-sdk, its pin file and the tests of python/, which no plugin image installs"}
+    default: false
+
+  - id: iniconfig
+    names: [iniconfig]
+    form: library
+    behind: none
+    packages: [iniconfig]
+    imports:
+      python: [iniconfig]
+    pin: 2.3.1
+    licence: MIT
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "iniconfig-2.3.1-py3-none-any.whl, SHA-256 9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7, whose licenses/LICENSE is the text of the entry and whose METADATA declares MIT (licence record 10.3)", read: "2026-12-11", version: 2.3.1}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the pin file and the build file; pytest requires it"}
+    default: false
+
+  - id: packaging
+    names: [packaging]
+    form: library
+    behind: none
+    packages: [packaging]
+    imports:
+      python: [packaging]
+    pin: 26.4
+    licence: Apache-2.0 OR BSD-2-Clause
+    elected: BSD-2-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "packaging-26.4-py3-none-any.whl, SHA-256 81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2, whose licenses/LICENSE.APACHE and licenses/LICENSE.BSD are the two sides of the entry and whose METADATA declares Apache-2.0 OR BSD-2-Clause (licence record 10.3)", read: "2026-12-11", version: "26.4"}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the pin file and the build file; pytest requires it"}
+    default: false
+
+  - id: pluggy
+    names: [pluggy]
+    form: library
+    behind: none
+    packages: [pluggy]
+    imports:
+      python: [pluggy]
+    pin: 1.7.0
+    licence: MIT
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "pluggy-1.7.0-py3-none-any.whl, SHA-256 7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec, whose licenses/LICENSE is the text of the entry and whose METADATA declares MIT (licence record 10.3)", read: "2026-12-11", version: 1.7.0}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the pin file and the build file; pytest requires it"}
+    default: false
+
+  - id: pygments
+    names: [pygments]
+    form: library
+    behind: none
+    packages: [pygments]
+    imports:
+      python: [pygments]
+    pin: 2.21.0
+    licence: BSD-2-Clause
+    verdict: ok
+    modes: [link]
+    evidence:
+      - {source: "pygments-2.21.0-py3-none-any.whl, SHA-256 2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9, whose licenses/LICENSE is the text of the entry and whose licenses/AUTHORS is carried beside it; its METADATA declares BSD-2-Clause (licence record 10.3)", read: "2026-12-11", version: 2.21.0}
+    mark: needs-approval
+    importers:
+      - {dir: python, decision: "ADR-054 decision 30: the pin file and the build file; pytest requires it"}
+    default: false
+
+  # The pinned interpreter (ADR-041 decisions 30 and 46; ADR-063 decisions 27, 34 and 37;
+  # G4-D2). It is the program of the Python job and the interpreter that an author
+  # installs through setup-python, fetched by URL and by the SHA-256 that its release's
+  # SHA256SUMS lists into a cache outside the tree, and run from the cache: never copied
+  # into the repository, baked into no image, and nothing of it ships (L5). Its reading is
+  # licence record section 12: the archive carries CPython's one licence file and the text
+  # of none of the eleven libraries that its build links or of the Tcl/Tk it bundles, each
+  # of which 12.4 reads at its pin.
+  - id: cpython
+    names: [python, cpython]
+    form: process
+    behind: none
+    pin: 3.12.16
+    licence: Python-2.0.1 AND 0BSD
+    verdict: ok-with-conditions
+    modes: [tool, user-installs]
+    conditions:
+      - {condition: "Fetched by URL and SHA-256 into a cache outside the tree and unpacked there, run from that cache, never copied into the repository and baked into no image of the project (G4-D2, G4-D45; 08 §5.3)", row: L5}
+    evidence:
+      - {source: "cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz, 68,214,832 bytes, SHA-256 ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55, equal to the line of the release's SHA256SUMS, itself SHA-256 a051a3a0f56c2c3af4f2cc27c5a169a27ed08262b7b1fda8d1c4fae9386df544; the archive's LICENSE.txt, 13,936 bytes at SHA-256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf, equal byte for byte to LICENSE at tag v3.12.16 of python/cpython; the release's build list pythonbuild/downloads.json at the tag (licence record 12.1 to 12.5)", read: "2026-12-11", version: 3.12.16}
+      - {source: "pip-26.3-py3-none-any.whl of the archive, SHA-256 f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13, with the 20 licence files of the 18 packages of its _vendor/vendor.txt (licence record 12.5)", read: "2026-12-13", version: 26.3}
+    mark: needs-approval
+    contains:
+      - {package: OpenSSL, version: "3.5.10", licence: Apache-2.0}
+      - {package: libffi, version: "3.8.2", licence: MIT}
+      - {package: SQLite, version: "3.54.1", licence: LicenseRef-public-domain}
+      - {package: expat, version: "2.11.0", licence: MIT}
+      - {package: libmpdec, version: "4.0.0", licence: BSD-2-Clause}
+      - {package: zlib, version: "1.4", licence: Zlib}
+      - {package: bzip2, version: "1.0.8", licence: LicenseRef-bzip2}
+      - {package: xz, version: "5.8.4", licence: 0BSD AND LicenseRef-public-domain}
+      - {package: libedit, version: "20260512-3.1", licence: BSD-3-Clause}
+      - {package: ncurses, version: "6.5", licence: LicenseRef-X11}
+      - {package: libuuid, version: "1.0.3", licence: BSD-3-Clause}
+      - {package: Tcl and Tk, version: "9.0.4", licence: LicenseRef-Tcl-Tk}
+      - {package: pip, version: "26.3", licence: MIT AND MPL-2.0 AND Python-2.0.1 AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC}
+    default: false
+
+  # The base image of the Python plugin image (ADR-054 decision 32; ADR-063 decision 19;
+  # G4-D24 and G4-D25): python:3.12.16-slim-trixie, read on 2026-12-11 layer by layer
+  # (licence record 12.6), named by the digest of its linux/amd64 manifest in the
+  # Containerfile that the template writes. It is the interpreter, its pip and the Debian 13
+  # libraries of the runs of ADR-041, ADR-047 and ADR-061, with glibc 2.41 and the
+  # manylinux2014 bindings that the wheels of the dependency set need. The exit uses it
+  # as a tool (decision 32); the template names it for the author's machine to pull by
+  # digest (decision 49). The project publishes no image built on it. Each item of
+  # contains has its text in the template's THIRD_PARTY_LICENSES.
+  - id: python-base-image
+    role: remote-plugin
+    names: [python-base-image]
+    form: process
+    behind: none
+    images:
+      - {ref: "sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
+    pin: 3.12.16-slim-trixie
+    licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD AND Apache-2.0 AND BSD-3-Clause AND ISC AND MPL-2.0
+    verdict: ok-with-conditions
+    modes: [tool, pull]
+    conditions:
+      - {condition: "Named by the digest of its linux/amd64 manifest, never mirrored and baked into no image that the project publishes; the image that a plugin builds on it is the author's (L5, L13)", row: L5}
+      - {condition: "The template's THIRD_PARTY_LICENSES/ carries the package notices of the pinned layers, the expat and libmpdec texts, and the notices of pip's vendors from the matching pip source release. The headers name the image and layer digests and the pip notice also gives the source archive hash (licence record 12.6 and 12.6.1; G4-D32)", row: L7}
+    evidence:
+      - {source: "https://pypi.org/project/pip/25.0.1/#files: pip-25.0.1-py3-none-any.whl (SHA-256 c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f) in the third layer and pip-25.0.1.tar.gz (SHA-256 88f96547ea48b940a3a385494e181e29fb8637898f88d88737c5049780f196ea). The 280 files under pip/_vendor in the wheel match the installed files and the source release. The latter supplies the licence notices of all 18 vendors in pip-LICENSE.txt; packaging is taken under BSD-2-Clause, with both texts kept (licence record 12.6.1)", read: "2026-12-13", version: 25.0.1}
+      - {source: "registry-1.docker.io/v2/library/python/manifests/3.12.16-slim-trixie, the manifest sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217 of the media type application/vnd.oci.image.manifest.v1+json, its config sha256:d497f3e5689c500c07dd6c13dee73cd21ed4da604e09ecd99059843c09ab8cd6, and its four layers (sha256:40748add9f4f6f944f334cbfc286590d6e93f60fb06f6ee7ffa1b894080ad861, sha256:30cf67d7101c07c55eef20970bc403fbde5f8600c2c4c38b4881a2da4fffb0b6, sha256:e3e428093f5e80791498526d73a46eabf0e69575dc10897cf47aa99120e41712, sha256:286d8c291daa64125703b22c3d009462bcae0b630eaa16ad5b934502c4917233) unpacked; the dpkg database of the three content layers, 87 packages of Debian 13 (trixie, /etc/debian_version 13.8), and the 84 copyright files under /usr/share/doc of each; /usr/local/lib/python3.12/LICENSE.txt and pip 25.0.1 (licence record 12.6)", read: "2026-12-11", version: 3.12.16-slim-trixie}
+    mark: needs-approval
+    contains:
+      - package: the 87 packages of Debian 13 (trixie), by their dpkg database and the copyright file of each
+        version: as the image's dpkg database names them
+        licence: LicenseRef-debian-13-package-database
+      - package: expat 2.9.0, whose code pyexpat of the image holds
+        version: "2.9.0"
+        licence: MIT
+      - package: libmpdec 4.0.0, whose code _decimal of the image holds
+        version: "4.0.0"
+        licence: BSD-2-Clause
+      - package: CPython 3.12.16
+        version: 3.12.16
+        licence: Python-2.0.1 AND 0BSD
+      - package: pip 25.0.1
+        version: 25.0.1
+        licence: MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MPL-2.0 AND Python-2.0.1 AND 0BSD
+    default: false
+
+  # The standard library that aiops-sdk imports, of mode link (ADR-054 decision 54;
+  # G4-D31): recorded by name in L7 and in 7.1 under the owner's delegation of 2026-12-05,
+  # and listed for the owner's review at the release. Its one licence file holds the five
+  # texts of licence record 12.3.
+  - id: cpython-stdlib
+    names: [cpython-stdlib]
+    form: library
+    behind: none
+    pin: 3.12.16
+    licence: Python-2.0.1 AND 0BSD
+    verdict: ok-with-conditions
+    modes: [link]
+    conditions:
+      - {condition: "Recorded by name for the standard library of CPython 3.12 alone, and listed for the owner's review at the release (G4-D31, under the delegation of 2026-12-05)", row: L7}
+    evidence:
+      - {source: "LICENSE at tag v3.12.16 of python/cpython, 13,936 bytes at SHA-256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf, equal byte for byte to python/lib/python3.12/LICENSE.txt of the archive of the entry cpython; tools/python-stdlib.txt, read from Python/stdlib_module_names.h at the same tag, 3,545 bytes at SHA-256 450581463358b2ffaeca45b261c2e59a41cd6546b487445ed5ff9e0a2b4163a6 (licence record 12.3)", read: "2026-12-11", version: 3.12.16}
+    mark: needs-approval
+    default: false
+
 exceptions:
+  - item: The attribution file of Pygments, which names the project of each of its contributors
+    tokens: [postgresql]
+    places: [python/THIRD_PARTY_LICENSES/pygments-AUTHORS]
+    source: ADR-054 decision 45 and G4-D32; the file lists each contributor's project in its own words
+  - item: The Python language, which names the language of a plugin, of a template or of aiops-sdk
+    tokens: [python, cpython]
+    places: [python/, sdk/def/operations/]
+    source: 00-decisions.md:268; ADR-054 decision 45
   - item: The PostgreSQL dialect behind sql, sql.Bound, platformSql and sqlDriver
     tokens: [postgres, postgresql, pgx]
     places: [those definitions and their suites, the sql fake and sdk/testkit/sqlfake, an import of pgx v5 in sdk/def/sql, the participants of sqlDriver, the suffix of a row on the allow-list that wraps it, 00 §2.1 row 9]

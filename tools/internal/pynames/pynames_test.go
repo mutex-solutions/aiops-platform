@@ -1,0 +1,184 @@
+package pynames_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
+)
+
+// The name of a method of a base class (ADR-048 decision 31; 07-c4-plugin-sdk.md:1223
+// and :1226; G4-D10): the proto name of the call in lower case, with an underscore
+// before each capital that is not the first character and that either follows a
+// lower-case letter or a digit or stands before a lower-case letter. So a name that
+// already holds an underscore keeps it, and a capital after one is marked again:
+// Run_Once gives run__once, where Run_once, whose letter after the underscore is
+// lower case, gives run_once.
+func TestMethod(t *testing.T) {
+	for _, tc := range []struct{ proto, want string }{
+		{"Describe", "describe"},
+		{"RunOnce", "run_once"},
+		{"HTTPGet", "http_get"},
+		{"Run_Once", "run__once"},
+		{"Run_once", "run_once"},
+		{"Echo", "echo"},
+		{"ABC", "abc"},
+		{"A1B", "a1_b"},
+		{"HTTPServer", "http_server"},
+		{"GetX", "get_x"},
+	} {
+		if got := pynames.Method(tc.proto); got != tc.want {
+			t.Errorf("Method(%q) = %q, want %q", tc.proto, got, tc.want)
+		}
+	}
+}
+
+// The object of a key or of a hook is that mapping in upper case, with each run of
+// characters other than letters and digits as one underscore; the call context gives a
+// callback key the object's name in lower case; and the module of a definition and major
+// is <name>_v<N> (ADR-048 decision 31; G4-D10, G4-D12).
+func TestObjectAndModule(t *testing.T) {
+	for _, tc := range []struct{ name, object, attribute string }{
+		{"echoers", "ECHOERS", "echoers"},
+		{"stampers", "STAMPERS", "stampers"},
+		{"probe", "PROBE", "probe"},
+		{"probe/seen", "PROBE_SEEN", "probe_seen"},
+		{"toy.spine", "TOY_SPINE", "toy_spine"},
+		{"configRefsDryRun", "CONFIG_REFS_DRY_RUN", "config_refs_dry_run"},
+		{"appExit", "APP_EXIT", "app_exit"},
+	} {
+		if got := pynames.Object(tc.name); got != tc.object {
+			t.Errorf("Object(%q) = %q, want %q", tc.name, got, tc.object)
+		}
+		if got := pynames.Attribute(tc.name); got != tc.attribute {
+			t.Errorf("Attribute(%q) = %q, want %q", tc.name, got, tc.attribute)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		major int
+		want  string
+	}{
+		{"echoers", 0, "echoers_v0"},
+		{"probe", 0, "probe_v0"},
+		{"echoers", 3, "echoers_v3"},
+	} {
+		if got := pynames.ModuleName(tc.name, tc.major); got != tc.want {
+			t.Errorf("ModuleName(%q, %d) = %q, want %q", tc.name, tc.major, got, tc.want)
+		}
+	}
+}
+
+// The rule refuses a name that is a keyword of Python, two names of one module that are
+// equal, a proto name that the module's own fixed names DEFINITION, METHODS and handler
+// already hold, a method named registration_name or config_updated, a request field
+// named self or ctx, and a callback key whose context attribute the call context holds
+// (ADR-048 decision 31; G4-D8, G4-D10 to G4-D12).
+func TestRefusals(t *testing.T) {
+	refused := func(want string, use func(m *pynames.Module)) {
+		t.Helper()
+		m := pynames.New("echoers_v0")
+		use(m)
+		err := m.Err()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("the rule: %v; want a refusal that says %q", err, want)
+		}
+	}
+	// A keyword of Python is no name of a method, of a class or of an object.
+	refused("import", func(m *pynames.Module) { _ = m.Call("the method Import", "Import") })
+	refused("class", func(m *pynames.Module) { _ = m.Add("the message class", "class") })
+	// DEFINITION, METHODS and handler are the module's own names.
+	for _, fixed := range []string{"DEFINITION", "METHODS", "handler"} {
+		refused(fixed, func(m *pynames.Module) { _ = m.Add("the message "+fixed, fixed) })
+	}
+	// The base class gives registration_name and config_updated their defaults
+	// (G4-D11).
+	for _, reserved := range []string{"ConfigUpdated", "RegistrationName"} {
+		refused(pynames.Method(reserved), func(m *pynames.Module) { _ = m.Call("the method "+reserved, reserved) })
+	}
+	// Two names of one module are equal: RunOnce and Run_once both give run_once.
+	refused("run_once", func(m *pynames.Module) {
+		_ = m.Call("the call RunOnce", "RunOnce")
+		_ = m.Call("the call Run_once", "Run_once")
+	})
+	// A parameter named self or ctx would take the place of the receiver or of the
+	// context (G4-D8).
+	for _, field := range []string{"self", "ctx"} {
+		refused(field, func(m *pynames.Module) { _ = m.Field("the field "+field, field) })
+	}
+	// A callback key's attribute may not be one that the call context holds.
+	for _, key := range []string{"config", "time_remaining", "cancelled", "activation", "log"} {
+		refused(key, func(m *pynames.Module) { _ = m.Attribute("the key "+key, key) })
+	}
+	// Every definition whose module declares keys gives each key a context attribute, so
+	// the refusal above stands whatever its mark (G4-D12; the first confirmation round).
+	err := pynames.Check(pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"config"}})
+	if err == nil || !strings.Contains(err.Error(), "config is an attribute of the call context") {
+		t.Errorf("a contrib definition whose key is config: %v; want the refusal of G4-D12", err)
+	}
+	good := pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"echoers"}}
+	if err := pynames.Check(good); err != nil {
+		t.Errorf("a contrib definition whose key is echoers: %v; want no refusal", err)
+	}
+	// A module whose names the rule gives is no refusal.
+	ok := pynames.New("echoers_v0")
+	_ = ok.Add("the message EchoRequest", "EchoRequest")
+	_ = ok.Add("the base class Echoer", "Echoer")
+	_ = ok.Call("the method Echo", "Echo")
+	_ = ok.Field("the field msg", "msg")
+	_ = ok.Add("the key ECHOERS", pynames.Object("echoers"))
+	_ = ok.Attribute("the key probe", "probe")
+	if err := ok.Err(); err != nil {
+		t.Errorf("a module of names that the rule gives: %v", err)
+	}
+}
+
+// Two calls of one module may take fields of the same name: a request field is a
+// parameter of one method of a base class, not a name of the module, so the methods
+// echo and describe may both take msg (ADR-048 decision 31; G4-D8).
+func TestTwoCallsMayNameOneField(t *testing.T) {
+	err := pynames.Check(pynames.Definition{
+		Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+		Calls: []pynames.Call{
+			{Name: "Echo", Fields: []string{"msg", "note"}},
+			{Name: "Say", Fields: []string{"msg", "note"}},
+		},
+	})
+	if err != nil {
+		t.Errorf("two calls that take the fields msg and note: %v; want no refusal", err)
+	}
+}
+
+// A callback key's context attribute is public: one that begins with an underscore takes
+// a member that the context keeps for itself, as _deadline and _cancelled do, or a dunder
+// of the object, as __class__ does, and every call of the plugin fails (ADR-041 decision
+// 32; G4-D12).
+func TestAKeyMayNotNameAPrivateAttribute(t *testing.T) {
+	for _, key := range []string{"_deadline", "_cancelled", "__class__"} {
+		err := pynames.Check(pynames.Definition{Module: "echoers_v0", Mark: "contrib", Service: "Echoer", Keys: []string{key}})
+		if err == nil || !strings.Contains(err.Error(), "public attribute") {
+			t.Errorf("the key %s: %v; want the refusal of a private attribute", key, err)
+		}
+	}
+}
+
+// The context attribute of a callback key is one name of the call context, not a name of
+// the generated module: a key named echo beside the method echo, and a key named handler
+// beside the module's own handler, each keep their own slot and are no refusal. Two keys
+// that map to one attribute still are (ADR-048 decision 31; G4-D8, G4-D10, G4-D12).
+func TestAKeyAttributeIsNoNameOfTheModule(t *testing.T) {
+	err := pynames.Check(pynames.Definition{
+		Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+		Calls: []pynames.Call{{Name: "Echo", Fields: []string{"msg"}}},
+		Keys:  []string{"echo", "handler"},
+	})
+	if err != nil {
+		t.Errorf("the keys echo and handler beside the method echo: %v; want no refusal", err)
+	}
+	m := pynames.New("echoers_v0")
+	_ = m.Attribute("the key toySpine", "toySpine")
+	_ = m.Attribute("the key toy.spine", "toy.spine")
+	if err := m.Err(); err == nil || !strings.Contains(err.Error(), "toy_spine") {
+		t.Errorf("two keys that map to toy_spine: %v; want the refusal of one attribute", err)
+	}
+}

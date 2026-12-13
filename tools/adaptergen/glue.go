@@ -257,6 +257,9 @@ func service(p func(string, ...any), imp, pkg, source string, s *descriptorpb.Se
 func once(gen map[string][]byte) error {
 	declared := map[string]map[string]string{} // by directory, the file that declares each name
 	for _, p := range slices.Sorted(maps.Keys(gen)) {
+		if !strings.HasSuffix(p, ".go") {
+			continue // the Python files of the same run are no Go
+		}
 		f, err := parser.ParseFile(token.NewFileSet(), p, gen[p], parser.SkipObjectResolution)
 		if err != nil {
 			return fmt.Errorf("%s does not parse: %w", p, err)

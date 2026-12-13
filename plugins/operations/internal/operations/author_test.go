@@ -3,6 +3,7 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -159,16 +160,26 @@ func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
 	}
 }
 
-// plugin new passes the runtime to the template of the toolbox, and refuses before the
-// first write a runtime outside inproc and remote and the language python, whose
-// template arrives with the Python SDK in group 4, in process or not (ADR-061 decision
-// 50).
+// plugin new passes the runtime to the template of the toolbox, takes an empty runtime
+// as the language's — inproc for go and remote for python — and refuses before the first
+// write a runtime outside inproc and remote and python in process (ADR-061 decision 50;
+// G4-D49).
 func TestNewReadsTheRuntime(t *testing.T) {
 	b := &templateBox{}
 	l := Library{Box: b}
 	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/r", Lang: "go", Runtime: "remote", Dir: filepath.Join(t.TempDir(), "r")}); err != nil ||
 		len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
 		t.Errorf("New of the remote Go form: %v; the template was asked %+v, want the runtime remote", err, b.asked)
+	}
+	b.asked = nil
+	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/i", Lang: "go", Dir: filepath.Join(t.TempDir(), "i")}); err != nil ||
+		len(b.asked) != 1 || b.asked[0].Runtime != "inproc" {
+		t.Errorf("New of the Go form with no runtime: %v; the template was asked %+v, want the runtime inproc", err, b.asked)
+	}
+	b.asked = nil
+	if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/p", Lang: "python", Dir: filepath.Join(t.TempDir(), "p")}); err != nil ||
+		len(b.asked) != 1 || b.asked[0].Runtime != "remote" {
+		t.Errorf("New of the Python form with no runtime: %v; the template was asked %+v, want the runtime remote", err, b.asked)
 	}
 	b.asked = nil
 	dir := filepath.Join(t.TempDir(), "w")
@@ -179,13 +190,37 @@ func TestNewReadsTheRuntime(t *testing.T) {
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refused plugin new wrote %s", dir)
 	}
-	for _, rt := range []string{"inproc", "remote"} {
-		dir := filepath.Join(t.TempDir(), "p")
-		if _, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/p", Lang: "python", Runtime: rt, Dir: dir}); !errors.Is(err, def.ErrRefused) {
-			t.Errorf("New of Python in the runtime %s: %v; want a refusal", rt, err)
-		}
-		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("a refused plugin new wrote %s", dir)
+	dir = filepath.Join(t.TempDir(), "py")
+	if w, err := l.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/py", Lang: "python", Runtime: "inproc", Dir: dir}); !errors.Is(err, def.ErrRefused) ||
+		!strings.Contains(err.Error(), "in process") || len(w.Paths) != 0 || len(b.asked) != 0 {
+		t.Errorf("New of Python in process = %v, %v, the template asked %+v; want a refusal that names the process, before the template", w, err, b.asked)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused plugin new wrote %s", dir)
+	}
+
+}
+
+// plugin new writes the Python template of each registry whose definition is marked
+// contrib, echoers and stampers, with and without --runtime remote, whose default for the
+// language is the runtime that the template is asked for (ADR-061 decision 50; G4-D49).
+// A registry that has no Python form is another language's, and the toolbox refuses it.
+func TestNewWritesThePythonTemplateOfEachContributedRegistry(t *testing.T) {
+	for _, reg := range []string{"echoers", "stampers"} {
+		for _, runtime := range []string{"", "remote"} {
+			b := &templateBox{files: map[string][]byte{"plugin.toml": []byte("id = \"acme/" + reg + "\"\n")}}
+			dir := filepath.Join(t.TempDir(), reg+"-"+cmp.Or(runtime, "default"))
+			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: reg, ID: "acme/" + reg, Lang: "python", Runtime: runtime, Dir: dir})
+			if err != nil || len(b.asked) != 1 || b.asked[0].Lang != "python" || b.asked[0].Runtime != "remote" || len(w.Paths) != 2 {
+				t.Errorf("New of the Python form of %s at the runtime %q = %v, %v; want the template asked for python in the runtime remote, and its two files",
+					reg, runtime, w.Paths, err)
+				continue
+			}
+			for _, p := range w.Paths {
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("New of the Python form of %s wrote no %s: %v", reg, p, err)
+				}
+			}
 		}
 	}
 }
@@ -456,4 +491,73 @@ func TestCheckStep7RefusesAVersionNoRegistryTagHolds(t *testing.T) {
 			t.Errorf("Check of the version %q = %q %+v, %v; want step 7 failed with pack's words", version, steps(r), r.Steps, err)
 		}
 	}
+}
+
+// writeBox is the toolbox of a Python plugin: Generate writes the directory's plugin.yaml
+// and answers the diagnostics it holds, as the authoring part does, and Vet stops the check
+// after step 2 so that the case reads the generation alone.
+type writeBox struct {
+	checkBox
+	diags []launch.Diagnostic
+}
+
+func (b *writeBox) Generate(_ context.Context, q launch.GenerateRequest) ([]launch.Diagnostic, error) {
+	if q.Write {
+		if err := os.WriteFile(filepath.Join(q.Dir, "plugin.yaml"), []byte("id: acme/echo\n"), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	return b.diags, nil
+}
+
+func (b *writeBox) Vet(context.Context, string) ([]launch.Diagnostic, error) {
+	return []launch.Diagnostic{{Check: "3", Text: "the case stops the check after step 2"}}, nil
+}
+
+// A Python plugin holds plugin.toml and no plugin.yaml until aiops-sdk manifest writes it:
+// plugin check --write asks the toolbox to generate the directory before step 1 reads it,
+// step 2 generates again and reports the diagnostics, and a stale plugin.yaml is written
+// again (ADR-061 decision 51; the first confirmation round of group 4).
+func TestCheckWriteGeneratesAPythonPlugin(t *testing.T) {
+	do := func(tb testing.TB) {
+		sum := packSummary()
+		sum.Runtimes = []string{"remote"}
+		box := &writeBox{checkBox: checkBox{&packBox{sum: sum}}}
+		l := Library{Box: box}
+		dir := tb.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "plugin.toml"), []byte("manifestVersion = \"1.0\"\nid = \"acme/echo\"\n"), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		check := func() def.CheckReport {
+			tb.Helper()
+			r, err := l.Check(tb.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Write: true})
+			if err != nil {
+				tb.Fatalf("Check: %v", err)
+			}
+			return r
+		}
+		r := check()
+		if got := steps(r); len(got) < 2 || got[0] != def.StepPass || got[1] != def.StepPass {
+			tb.Fatalf("a fresh Python plugin under --write: %v; want steps 1 and 2 to pass", got)
+		}
+		if body, err := os.ReadFile(filepath.Join(dir, "plugin.yaml")); err != nil || string(body) != "id: acme/echo\n" {
+			tb.Fatalf("--write wrote %q, %v; want the manifest that Generate writes", body, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("id: stale\n"), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+		r = check()
+		if got := steps(r); got[1] != def.StepPass {
+			tb.Fatalf("a stale plugin.yaml under --write: %v; want step 2 to pass", got)
+		}
+		if body, err := os.ReadFile(filepath.Join(dir, "plugin.yaml")); err != nil || string(body) != "id: acme/echo\n" {
+			tb.Errorf("a stale plugin.yaml after --write: %q, %v; want the manifest that Generate writes", body, err)
+		}
+		box.diags = []launch.Diagnostic{{Check: "2", File: "plugin.yaml", Text: "the generated half differs"}}
+		r = check()
+		if got := steps(r); got[1] != def.StepFail || len(r.Steps[1].Diagnostics) != 1 || r.Steps[1].Diagnostics[0].Text != "the generated half differs" {
+			tb.Errorf("--write with a diagnostic of Generate: %v, %+v; want step 2 to fail with it", got, r.Steps[1])
+		}
+	}
+	do(t)
 }

@@ -1,0 +1,23 @@
+# The manifest of example/stamper-remote, the remote Python example of the S2b test release
+# (G4-D23), a Python plugin of the registry stampers (ADR-048 decisions
+# 25 to 27). aiops-sdk manifest writes the whole of plugin.yaml from this file and the
+# decorators of the package, and plugin check compares the two documents on every field.
+# Fill in the description, source and support.
+manifestVersion = "1.0"
+id = "example/stamper-remote"
+version = "0.1.0"
+title = "Remote example stamper"
+description = "A toy stamper that stamps over the remote protocol, in a process of its own."
+license = "Apache-2.0"
+publisher = {id = "example"}
+source = "https://example.com/example/stamper-remote"
+support = {url = "https://example.com/example/stamper-remote/issues"}
+stability = "experimental"
+scope = ["process"]
+runtimes = ["remote"]
+entrypoint = "python -m example_stamper_remote"
+
+# The module whose declarations aiops-sdk reads: the package, whose __main__ the
+# entrypoint runs (ADR-048 decision 26; G4-D19).
+[python]
+module = "example_stamper_remote"

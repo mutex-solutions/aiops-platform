@@ -253,6 +253,13 @@ func TestTestRelease(t *testing.T) {
 			t.Errorf("plugin check of the remote Go form of %s: exit %d, the failed obligations %v; want step 5 failing each of %v once\n%s", reg, code, failed, want, out)
 		}
 	}
+
+	// The Python template of the test release is not a case here: the release's version,
+	// testVersion, is no release of the SDK that the dependency files pin, which ADR-041
+	// decision 34 refuses (vX.Y.Z, vX.Y.Z-alpha.N, vX.Y.Z-beta.N or vX.Y.Z-rc.N), so plugin
+	// new --lang python refuses it before the template is written. The template's Python
+	// form is a case of the template job, on the aiopsctl of this repository, whose SDK
+	// version is 0.0.0 (G4-D5, G4-D24).
 }
 
 // tagged returns, by layerNames, the files of the one layer of the image that the OCI

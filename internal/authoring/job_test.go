@@ -4,6 +4,7 @@ package authoring
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io/fs"
 	"maps"
@@ -144,7 +145,7 @@ func TestTemplateJob(t *testing.T) {
 		es, err := fs.ReadDir(templates.FS, ".")
 		var all []string
 		for _, e := range es {
-			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" && e.Name() != "remote" {
+			if e.IsDir() && e.Name() != "shared" && e.Name() != "go" && e.Name() != "remote" && e.Name() != "python" {
 				all = append(all, e.Name())
 			}
 		}
@@ -253,6 +254,40 @@ func TestTemplateJob(t *testing.T) {
 			j.t = t
 			remoteJob(j, repo, sum, reg)
 		})
+		t.Run(reg+"-python", func(t *testing.T) {
+			ran["python-"+reg], j.t = true, t
+			pythonJob(j, reg)
+		})
+	}
+}
+
+// pythonJob is the case of the Python template of reg in the template job (ADR-061
+// decision 51; G4-D24): plugin new --lang python writes the plugin and no plugin.yaml,
+// which aiops-sdk manifest writes from plugin.toml and the decorators; plugin check
+// passes steps 1 to 3, and steps 4 and 5 name the binary that drives a remote process,
+// which this aiopsctl does not carry. The step of the entrypoint is never reached, so no
+// interpreter runs here.
+func pythonJob(j templateJob, reg string) {
+	t := j.t
+	work := t.TempDir()
+	id := "acme/job-" + reg + "-python"
+	if r := j.run(work, j.bin, "plugin", "new", reg, id, "--lang", "python"); r.code != 0 {
+		t.Fatalf("plugin new %s --lang python: exit %d\n%s", reg, r.code, r.errOut)
+	}
+	dir := filepath.Join(work, "job-"+reg+"-python")
+	if _, err := os.Stat(filepath.Join(dir, "plugin.yaml")); err == nil {
+		t.Errorf("plugin new wrote a plugin.yaml, and aiops-sdk manifest writes the whole of it")
+	}
+	sdk := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
+	if r := j.run(dir, sdk, "manifest", dir); r.code != 0 {
+		t.Fatalf("aiops-sdk manifest: exit %d\n%s%s", r.code, r.out, r.errOut)
+	}
+	// The check stops at step 4, which names the binary that this aiopsctl lacks: a step
+	// before it that failed, step 2's parity or step 3's static rules among them, would
+	// end the check with that step instead, so steps 1 to 3 passed.
+	r := j.run(dir, j.bin, "plugin", "check", "--against", j.against)
+	if want := "this aiopsctl embeds no binary suites/" + builder.RemoteBinary + ".test"; r.code != 1 || !strings.Contains(r.errOut, want) {
+		t.Errorf("plugin check of the Python template of %s: exit %d; want step 4 naming the binary that this aiopsctl lacks, %q\n%s", reg, r.code, want, r.errOut)
 	}
 }
 

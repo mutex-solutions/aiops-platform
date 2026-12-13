@@ -139,6 +139,7 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 		}
 		out = append(out, sideDoors(c.fset, root, info, files)...)
 	}
+	out = append(out, pythonProblems(root)...)
 	out = append(out, roles(defs, plugins)...)
 	sort.Strings(out)
 	return out, len(defs), nil

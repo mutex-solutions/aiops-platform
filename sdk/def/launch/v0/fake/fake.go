@@ -303,6 +303,32 @@ func (notCarried) Release(context.Context, string) (launch.Release, error) {
 	return launch.Release{}, launch.ErrNotCarried
 }
 
+// Box is a toolbox for a test that gives the launcher one: ReadManifest answers the
+// summary of the config, and every other part of the toolbox answers ErrNotCarried, as a
+// fake that was given none answers them.
+type Box struct {
+	launch.NoTools
+	Summary launch.ManifestSummary
+}
+
+func (Box) Render(context.Context, launch.RenderRequest) (launch.Rendered, error) {
+	return launch.Rendered{}, launch.ErrNotCarried
+}
+
+func (Box) Gate(context.Context, launch.GateRequest) (launch.Verdict, error) {
+	return launch.Verdict{}, launch.ErrNotCarried
+}
+
+func (b Box) ReadManifest(context.Context, launch.ManifestRequest) (launch.ManifestSummary, []launch.Diagnostic, error) {
+	return b.Summary, nil, nil
+}
+
+func (Box) Shipped(context.Context) (map[string][]byte, error) { return nil, launch.ErrNotCarried }
+
+func (Box) Release(context.Context, string) (launch.Release, error) {
+	return launch.Release{}, launch.ErrNotCarried
+}
+
 // Tools stands for the parts of the toolbox that reach a container runtime, for a test
 // that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47). Unit, Image
 // and Boot answer from the fields, which a test sets before the first call, and record

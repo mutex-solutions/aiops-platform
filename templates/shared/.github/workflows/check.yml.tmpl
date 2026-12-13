@@ -16,7 +16,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-{{- if ne .Registry "connector"}}
+{{- if eq .Lang "python"}}
+      # The interpreter of the only version that the SDK supports, where the Go template
+      # sets its toolchain up (G4-D27; ADR-041 decisions 30 and 46). The release's
+      # aiops-sdk and its dependency set come from wheels/, which the author fills.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12.16"
+      - name: dependencies
+        run: |
+          pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r constraints.txt -r constraints-test.txt
+          pip install --no-index --find-links wheels --no-deps -r requirements.txt
+          pip install --no-index --find-links wheels -r requirements-test.txt
+{{- else if ne .Registry "connector"}}
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8"
@@ -32,3 +44,9 @@ jobs:
           }
       - name: plugin check
         run: aiopsctl plugin check ./
+{{- if eq .Lang "python"}}
+      - name: tests
+        run: pytest tests
+        env:
+          AIOPSCTL: aiopsctl
+{{- end}}
