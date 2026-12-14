@@ -500,6 +500,22 @@ jobs:
           go-version: "1.26.8" # toolchain directive in go.mod
       - run: make s2a-exit EXIT_BUILDERS=local
 
+  s2b-exit:
+    name: S2b exit, Go and Python remote plugins
+    # ADR-063 decisions 27 and 37: a separate runner and a job-local
+    # registry. The test builds a release, not a checkout in a container.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - run: make s2b-exit
+
   cosign:
     name: cosign and aiopsctl, both ways in key mode
     # ADR-060 decision 36; ADR-020 decisions 1, 2 and 4 (07-c4-plugin-sdk.md:75, :1852):

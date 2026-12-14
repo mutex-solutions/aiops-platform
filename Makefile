@@ -123,6 +123,24 @@ s2a-exit:
 	if ls $$r/report.* >/dev/null 2>&1; then cat $$r/report.*; echo 's2a-exit: a race-built process reported a data race'; s=1; fi; \
 	rm -rf $$r; exit $$s
 
+# The S2b exit uses the pinned programs in its private environments. Only
+# the CI job sets up the outer engine. No local target replaces a daemon.
+# Keep race reports from child processes as well as the test's exit status
+# (ADR-063 decisions 27 and 37).
+.PHONY: s2b-exit
+s2b-exit: runtime-files python-env
+	go mod download $(TOOLCHAIN)
+	set -a; . "$(PYENV)"; set +a; \
+	r=$$(mktemp -d) || exit 1; s=0; \
+	AIOPS_RUNTIME_DIR="$(abspath $(RUNTIME_DIR))" AIOPS_PYDIR="$(abspath $(PYDIR))" \
+		GOFLAGS='$(GOFLAGS) -race' GORACE="log_path=$$r/report" \
+		go test -count=1 -v -timeout 150m -run '^TestS2bExit$$' ./test/remote >"$$r/out" 2>&1 || s=$$?; \
+	cat "$$r/out"; \
+	if grep -q -- '--- SKIP' "$$r/out" || ! grep -q '^--- PASS: TestS2bExit (' "$$r/out"; then \
+		echo 's2b-exit: the exit did not pass in full'; s=1; fi; \
+	if ls "$$r"/report.* >/dev/null 2>&1; then cat "$$r"/report.*; echo 's2b-exit: a race-built process reported a data race'; s=1; fi; \
+	rm -rf "$$r"; exit $$s
+
 # `make cosign` is the cosign job (ADR-060 decision 36; ADR-020 decisions 1, 2 and 4):
 # cosign verifies an artifact and a distribution manifest that aiopsctl signs, and
 # aiopsctl verifies ones that cosign signs, in key mode, on a registry inside the case.

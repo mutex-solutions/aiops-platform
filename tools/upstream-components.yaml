@@ -370,6 +370,7 @@ entries:
       - {dir: plugins/operations, decision: "ADR-047 decision 4; ADR-060 decision 41"}
       - {dir: internal/builder, decision: "ADR-044 decisions 1 and 6: the OCI image layout of the image dist build writes, its distribution manifest a referrer"}
       - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness pushes OCI layouts to the registry of the job"}
+      - {dir: test/remote, tests: true, decision: "ADR-063 decision 27: the S2b exit copies the pinned base image to a temporary OCI layout"}
     contains:
       - {module: github.com/opencontainers/go-digest, version: v1.0.0, licence: Apache-2.0}
       - {module: golang.org/x/sync, version: v0.24.0, licence: BSD-3-Clause}
@@ -399,6 +400,7 @@ entries:
       - {dir: internal/builder, decision: "ADR-044 decision 6: the manifest and the config of the image dist build writes"}
       - {dir: test/authoring, tests: true, decision: "ADR-060 decisions 30 and 31: the S2a exit reads the layouts of the artifacts it checks and writes the copies of D1, D2 and plugin verify"}
       - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness reads and writes the manifests and descriptors of OCI layouts"}
+      - {dir: test/remote, tests: true, decision: "ADR-063 decision 27: the S2b exit checks the descriptors of the pinned Python image"}
     default: false
 
   # The module zip and its h1 sum that plugin pack takes for the module layer and the SBOM
@@ -692,8 +694,8 @@ entries:
     mark: needs-approval
     default: false
 
-  # The registry that the s2a-exit job runs (ADR-060 decisions 30 and 34; ADR-047
-  # decision 4): the Docker Official Image of the registry program of
+  # The registry of the S2a and S2b exit jobs (ADR-060 decisions 30 and 34;
+  # ADR-063 decision 27; ADR-047 decision 4): the Docker Official Image of
   # github.com/distribution/distribution/v3, pinned by the digest of its index. The
   # program is Apache-2.0; the image's layers are Alpine 3.24.4 packages, each licence
   # read in /lib/apk/db/installed of its linux/amd64 image: GPL-2.0-only (busybox,
@@ -708,7 +710,7 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c", key: the test registry of the s2a-exit job}
+      - {ref: "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c", key: the test registry of the S2a and S2b exit jobs}
     pin: v3.1.2
     licence: Apache-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND MPL-2.0 AND Zlib
     verdict: ok-with-conditions

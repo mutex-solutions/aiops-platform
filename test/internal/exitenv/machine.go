@@ -133,6 +133,40 @@ func libraries(t *testing.T, files map[string]string) map[string]string {
 	return all
 }
 
+// InterpreterBinds makes the standalone interpreter available from its
+// cache, not from a layer of the test image. Bind only its system library
+// dependencies, not the host's program directories (G5-D12). The two
+// pinned extension modules also need libstdc++, which Python alone does
+// not load. Read their ELF dependencies from python-env, but do not bind
+// the development venv or its packages into the test.
+func InterpreterBinds(t *testing.T, root, python string) []string {
+	t.Helper()
+	paths := []string{root}
+	inputs := map[string]string{"python": filepath.Join(root, "bin", "python3.12")}
+	site := filepath.Join(filepath.Dir(filepath.Dir(python)), "lib", "python3.12", "site-packages")
+	for _, pattern := range []string{"grpc/_cython/cygrpc.*.so", "google/_upb/_message.*.so"} {
+		matches, err := filepath.Glob(filepath.Join(site, pattern))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("expected one %s in the pinned environment: %v, %v", pattern, matches, err)
+		}
+		inputs[pattern] = matches[0]
+	}
+	deps := libraries(t, inputs)
+	for key := range inputs {
+		delete(deps, key)
+	}
+	for _, path := range deps {
+		if strings.HasPrefix(path, site+"/") {
+			t.Fatalf("a dependency of the pinned wheels is private to the development venv: %s", path)
+		}
+		if !strings.HasPrefix(filepath.Clean(path), root+"/") {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return Bound(paths...)
+}
+
 // Engine describes one disposable runtime. At S2a Image contains the host
 // programs. At S2b PinnedEngine supplies the registered programs and the
 // resolver mounts; only the author builds on the job's registry mirror.
@@ -142,16 +176,17 @@ type Engine struct {
 	Binds         []string
 }
 
-// PinnedEngine uses the same four static programs as the run of ADR-047
-// decision 39. The resolver files are bound read-only, never added to Image.
+// PinnedEngine runs the same four static programs as the probe of ADR-047
+// decision 39. Mount the pinned tools and resolver files read-only instead
+// of baking tools into an image (ADR-054 decision 34).
 func (x *Exit) PinnedEngine(runtimeDir, exitnet string) Engine {
 	t := x.t
-	var paths []string
+	engine := Engine{Image: exitnet, Resolver: ResolverFiles(t, filepath.Join(runtimeDir, "resolver"))}
 	for _, name := range RuntimePrograms {
-		paths = append(paths, filepath.Join(runtimeDir, "bin", name))
+		prog := filepath.Join(runtimeDir, "bin", name)
+		engine.Binds = append(engine.Binds, "--mount", "type=bind,readonly,src="+prog+",dst=/bin/"+name)
 	}
-	files := Programs(t, map[string]string{"exitnet": exitnet}, paths...)
-	return Engine{Image: x.Image(files), Resolver: ResolverFiles(t, filepath.Join(runtimeDir, "resolver"))}
+	return engine
 }
 
 // StartRuntime starts the private daemon in the environment's namespace.
