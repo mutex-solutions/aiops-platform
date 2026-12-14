@@ -158,23 +158,39 @@ PLUGINS_DIR     := $(RUNTIME_DIR)/config/cli-plugins
 # The packages whose cases TestRemote* make remote-runtime runs; a package joins the
 # list in the commit that creates it (G3-D8).
 REMOTE_PKGS     := ./cmd/aiopsctl ./internal/container
-# The stamp of a fetch names the pins, so that a pin that moves fetches again where
-# $(RUNTIME_DIR) persists, as .runtime/ does on a developer's machine.
-FETCHED         := $(RUNTIME_DIR)/fetched-$(DOCKER_VERSION)-$(BUILDX_VERSION)-$(COMPOSE_VERSION)
 
-$(FETCHED):
-	mkdir -p $(RUNTIME_DIR)/bin $(PLUGINS_DIR)
-	curl -fsSLo $(RUNTIME_DIR)/docker.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$(DOCKER_VERSION).tgz
-	curl -fsSLo $(PLUGINS_DIR)/docker-buildx https://github.com/docker/buildx/releases/download/$(BUILDX_VERSION)/buildx-$(BUILDX_VERSION).linux-amd64
-	curl -fsSLo $(PLUGINS_DIR)/docker-compose https://github.com/docker/compose/releases/download/$(COMPOSE_VERSION)/docker-compose-linux-x86_64
-	printf '%s  %s\n' $(DOCKER_SHA256) $(RUNTIME_DIR)/docker.tgz $(BUILDX_SHA256) $(PLUGINS_DIR)/docker-buildx \
-		$(COMPOSE_SHA256) $(PLUGINS_DIR)/docker-compose | sha256sum -c -
-	tar -xzf $(RUNTIME_DIR)/docker.tgz -C $(RUNTIME_DIR)/bin --strip-components=1
-	chmod 0755 $(PLUGINS_DIR)/docker-buildx $(PLUGINS_DIR)/docker-compose
-	touch $@
+# `make runtime-files` fetches the programs alone. It needs no sudo and never
+# starts or stops a daemon (ADR-054 decision 34; ADR-063 decision 27). Check cached
+# files too: a stamp cannot say whether a file is still there or complete.
+# Stage the unpacked programs beside bin/ and replace only a different file,
+# by rename: a job may already be running the engine it fetched earlier.
+.PHONY: runtime-files
+runtime-files:
+	@set -eu; \
+	mkdir -p "$(RUNTIME_DIR)/bin" "$(PLUGINS_DIR)"; \
+	stage=$$(mktemp -d "$(RUNTIME_DIR)/fetch.XXXXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	fetch() { \
+		if [ -f "$$1" ] && [ ! -L "$$1" ] && printf '%s  %s\n' "$$2" "$$1" | sha256sum --check --status; then return; fi; \
+		curl -fsSLo "$$stage/download" "$$3"; \
+		printf '%s  %s\n' "$$2" "$$stage/download" | sha256sum --check; \
+		mv -fT "$$stage/download" "$$1"; \
+	}; \
+	fetch "$(RUNTIME_DIR)/docker.tgz" $(DOCKER_SHA256) https://download.docker.com/linux/static/stable/x86_64/docker-$(DOCKER_VERSION).tgz; \
+	fetch "$(PLUGINS_DIR)/docker-buildx" $(BUILDX_SHA256) https://github.com/docker/buildx/releases/download/$(BUILDX_VERSION)/buildx-$(BUILDX_VERSION).linux-amd64; \
+	fetch "$(PLUGINS_DIR)/docker-compose" $(COMPOSE_SHA256) https://github.com/docker/compose/releases/download/$(COMPOSE_VERSION)/docker-compose-linux-x86_64; \
+	tar -xzf "$(RUNTIME_DIR)/docker.tgz" -C "$$stage"; \
+	for src in "$$stage"/docker/*; do \
+		dst="$(RUNTIME_DIR)/bin/$${src##*/}"; \
+		if [ -L "$$dst" ] || [ ! -f "$$dst" ] || ! cmp -s "$$src" "$$dst"; then mv -fT "$$src" "$$dst"; fi; \
+		if [ ! -x "$$dst" ]; then chmod 0755 "$$dst"; fi; \
+	done; \
+	for dst in "$(PLUGINS_DIR)/docker-buildx" "$(PLUGINS_DIR)/docker-compose"; do \
+		if [ ! -x "$$dst" ]; then chmod 0755 "$$dst"; fi; \
+	done
 
-# `make container-runtime` is the first step of each job that needs a container runtime
-# (G3-D7): it fetches the pinned programs, stops the runner's own docker.service and
+# Never run `make container-runtime` on a shared host. It is the first step of CI jobs
+# (G3-D7): it calls runtime-files, stops the runner's own docker.service and
 # docker.socket, which avoids two daemons over the bridge and the packet filter, and
 # starts the pinned engine with sudo as a transient unit of the service manager, on a
 # socket, a configuration, a data root, an exec root and a pidfile of its own, the
@@ -187,7 +203,7 @@ $(FETCHED):
 .PHONY: container-runtime
 container-runtime:
 	@[ "$$CI" = true ] || { echo 'container-runtime: it stops the docker service of the machine, so it runs where CI is "true" alone'; exit 1; }
-	$(MAKE) --no-print-directory $(FETCHED)
+	$(MAKE) --no-print-directory runtime-files
 	sudo systemctl stop docker.socket docker.service
 	echo '{}' > $(RUNTIME_DIR)/daemon.json
 	sudo systemd-run --unit=aiops-dockerd --setenv=PATH=$(RUNTIME_DIR)/bin:/usr/sbin:/usr/bin:/sbin:/bin \
@@ -343,7 +359,7 @@ export MACHINE_JOB
 # does; the toolchain module that the test release builds with is downloaded first.
 .PHONY: systemd-units
 systemd-units:
-	$(MAKE) --no-print-directory $(FETCHED)
+	$(MAKE) --no-print-directory runtime-files
 	go mod download $(TOOLCHAIN)
 	@# Each download lands under a temporary name, and only one whose SHA-256 is the pinned
 	@# one is renamed into place, so that a download cut off leaves no file that a later
