@@ -9,14 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // A private, read-only registry fixture for the changed copies of ADR-061
@@ -28,22 +25,10 @@ func TestExitnetServesTheCopyUnderItsOriginalDigest(t *testing.T) {
 	}
 	bin := NewExit(t, repo, "").Exitnet()
 	dir := t.TempDir()
-	expectfail.Run(t, "exitenv: exitnet cannot serve the changed copies of a signed artifact", func(t testing.TB) {
-		checkCopy(t, bin, dir)
-	})
-}
-
-func checkCopy(t testing.TB, bin, dir string) {
 	const original, changed = "original", "modified"
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(original)))
 	path := "/v2/acme/echo/blobs/" + digest
-	file := filepath.Join(dir, path)
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte(changed), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	Write(t, filepath.Join(dir, path), changed)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "copies", dir)

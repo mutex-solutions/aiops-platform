@@ -5,6 +5,7 @@
 //
 //	exitnet forward <listen> <to>   accepts on listen and joins each connection to to
 //	exitnet serve <listen> <dir>    serves the files under dir over HTTP
+//	exitnet copies <dir>            serves only the exit's read-only OCI fixtures on loopback
 //	exitnet dial <address>...       prints each address and "connected" or why not
 //	exitnet open <path>...          opens each fixture without reading its contents
 //	exitnet resolve <name>...       reports the addresses of each name, or none
@@ -39,6 +40,8 @@ func main() {
 		fail(err)
 	case len(a) == 3 && a[0] == "serve":
 		fail(http.ListenAndServe(a[1], http.FileServer(http.Dir(a[2]))))
+	case len(a) == 2 && a[0] == "copies":
+		fail(copies(a[1]))
 	case len(a) > 1 && a[0] == "daemon":
 		fail(daemon(a[1:]))
 	case len(a) > 1 && a[0] == "open":
@@ -75,7 +78,7 @@ func main() {
 			fmt.Println(addr, err)
 		}
 	default:
-		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | dial <address>... | open <path>... | resolve <name>... | hello <addr> plain|key"))
+		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | copies <dir> | dial <address>... | open <path>... | resolve <name>... | hello <addr> plain|key"))
 	}
 }
 

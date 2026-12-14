@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -235,6 +236,24 @@ func (m *Machine) StartRuntime(engine Engine) {
 func (m *Machine) Dial(addrs ...string) map[string]string {
 	m.T.Helper()
 	return dial(m.T, m.netns, addrs...)
+}
+
+// Copies serves a read-only fixture in the clean machine's namespace. The
+// client and its private runtime see the same loopback listener. Neither
+// the directory nor another network is added to the client's environment.
+func (m *Machine) Copies(netd, name, dir string) (addr string, requests func() string) {
+	m.T.Helper()
+	args := append([]string{"--network", "container:" + m.netns}, Bound(dir)...)
+	id := m.owned.run("copy-"+name, append(args, netd, "/exitnet", "copies", dir)...)
+	logs := func() string { return Docker(m.T, "logs", id) }
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		addr, _, _ = strings.Cut(logs(), "\n")
+		if host, port, err := net.SplitHostPort(addr); err == nil && host == "127.0.0.1" && port != "" {
+			return addr, logs
+		}
+	}
+	m.T.Fatalf("no loopback listener for %s: %s", name, logs())
+	return "", nil
 }
 
 // Load loads the image of the container runtime of the job into the container runtime
