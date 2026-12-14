@@ -8,7 +8,7 @@ package failurematrix
 // skip none; a cell of a later step is "not yet" and is never a pass. ADR-063 decision
 // 20: from S2b the harness runs every cell whose step is S1 or S2b). The cells of S2b
 // run against the stub remote plugins of test/remotewire/cmd. Only the cell
-// whose stub ignores Deactivate still awaits its main (expectedToFail).
+// whose stub ignores Deactivate still awaits the deadline diagnostic.
 //
 // HOW A COLUMN ENTERS THE PROCESS (08-profiles-roadmap-adrs.md section 1.6). Each
 // scenario is a profile ("smoke", or a variant of it), layer 4 patch files from
@@ -119,12 +119,11 @@ func selected(since string) bool {
 }
 
 // expectedToFail marks the runs of the harness that are expected to fail (ADR-063
-// decision 29), by the id of the run and with the reason: the cells of S2b, until the
-// two stub remote plugins exist (ADR-063 decisions 20 and 64). Such a run fails and
+// decision 29), by the id of the run and with the reason. Such a run fails and
 // does not fail the suite, which reports and counts it; once it passes, the suite fails
 // until its mark is removed. make check lists the marks (kernelcheck expectfail).
 var expectedToFail = expectfail.Set{
-	"20.3/stub-remote-ignore-deactivate": "the stub main test/remotewire/cmd/stub-remote-ignore-deactivate is missing: harness.Remote cannot build it (ADR-063 decision 64)",
+	"20.3/stub-remote-ignore-deactivate": "the proxy returns the error of Deactivate but does not report the missed deadline (ADR-041 decision 17)",
 }
 
 // cellBudget bounds the run of one (cell, fault).
