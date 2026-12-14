@@ -85,6 +85,9 @@ func checkReport(t *testing.T, m *exitenv.Machine, dir, name string, code int, p
 	if !slices.Equal(report.NotRun, notRun) || (len(report.Attestation) != 0) != (code == 0 && pack == operations.StepPass) {
 		t.Errorf("%s: NotRun %v, attestation %d bytes", name, report.NotRun, len(report.Attestation))
 	}
+	if name == "p1" {
+		checkStamperFailures(t, report.Steps[4].Diagnostics, r.ErrOut)
+	}
 	return report
 }
 

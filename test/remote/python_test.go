@@ -30,7 +30,7 @@ func installPins(m *exitenv.Machine, dir string) {
 	m.Must(dir, "pip", "check")
 }
 
-// P1 proves that the work list is the suite's actual list of obligations,
+// P1 proves that the work list names just the obligations the stubs fail,
 // not a failure to install, load or start the skeleton.
 func pythonSkeleton(t *testing.T, py *exitenv.Machine) string {
 	m := py.With()
@@ -44,15 +44,36 @@ func pythonSkeleton(t *testing.T, py *exitenv.Machine) string {
 	if err != nil || man.ID != "acme/stamper-remote" || !slices.Equal(man.Runtimes, []string{"remote"}) {
 		t.Fatalf("aiops-sdk manifest: %s %v, %v", man.ID, man.Runtimes, err)
 	}
-	rep := checkReport(t, m, dir, "p1", 1, operations.StepSkipped)
-	var want []launch.Diagnostic
-	for _, id := range stampers.Obligations {
-		want = append(want, launch.Diagnostic{Check: id, Text: id + ": the obligation failed"})
-	}
-	if !slices.Equal(rep.Steps[4].Diagnostics, want) {
-		t.Errorf("step 5: got %+v, want one failure per obligation: %v", rep.Steps[4].Diagnostics, stampers.Obligations)
-	}
+	checkReport(t, m, dir, "p1", 1, operations.StepSkipped)
 	return dir
+}
+
+// All five cases run on the proxy. It meets cancel and release even for
+// the skeleton. The remote runner reports failures in id order, not in
+// the order in which the suite ran them (ADR-061 decision 51).
+func checkStamperFailures(t *testing.T, got []launch.Diagnostic, stderr string) {
+	t.Helper()
+	failed := []string{"stampers/register", "stampers/stable", "stampers/stamp"}
+	all := append(slices.Clone(failed), "stampers/cancel", "stampers/release")
+	slices.Sort(all)
+	if !slices.Equal(slices.Sorted(slices.Values(stampers.Obligations)), all) {
+		t.Fatalf("unexpected stampers suite: %v, want all five obligations", stampers.Obligations)
+	}
+	var want []launch.Diagnostic
+	var lines []string
+	for _, id := range failed {
+		text := id + ": the obligation failed"
+		want = append(want, launch.Diagnostic{Check: id, Text: text})
+		lines = append(lines, "  "+text)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("step 5: got %+v, want one failure each for %v", got, failed)
+	}
+	_, rest, start := strings.Cut(stderr, "step 5 conformance: fail\n")
+	block, _, end := strings.Cut(rest, "step 6 effects: skipped\n")
+	if !start || !end || block != strings.Join(lines, "\n")+"\n" || strings.Count(stderr, ": the obligation failed") != len(failed) {
+		t.Errorf("step 5: unexpected work list on stderr: %q", stderr)
+	}
 }
 
 // P2 changes just the stub in the one shared directory. The generated

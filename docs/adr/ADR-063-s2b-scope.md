@@ -498,7 +498,7 @@ gaps:
     hook marked remote, and `07:1203` and `07:1207` now say so (ADR-048 decision 31).
 19. **The templates.** `aiopsctl plugin new <registry> --lang python` writes a skeleton
     with its `plugin.toml`, a test and a row snippet, for each registry marked `contrib`,
-    and it fails conformance with one line per obligation until the obligations are
+    and it fails conformance with one line per failed obligation until the obligations are
     written (`07:1213`, `:1556`; ADR-061:934). The template job generates a plugin from
     every template, the Python ones included, and asserts that state (`07:1568`;
     `08:1269`). The documents know `plugin new <registry> --lang go|python` and no form
@@ -776,8 +776,11 @@ gaps:
       serves that image.
     - **P1.** On the Python author's machine `aiopsctl plugin new stampers <id> --lang
       python` writes the skeleton and `aiops-sdk manifest` writes its `plugin.yaml`.
-      `plugin check` passes steps 1 to 4 and fails at step 5 with exactly one line per
-      obligation of the `stampers` suite.
+      `plugin check` passes steps 1 to 4 and fails at step 5. Run all five
+      obligations of `stampers`. Report `stampers/register`, `stampers/stamp`
+      and `stampers/stable` once each and no other failure. The kernel side
+      meets `stampers/cancel` and `stampers/release` even on the stub (owner
+      answer of 2026-12-15 for decisions 19 and 27; ADR-061 decision 51).
     - **P2.** On the same machine, with the stubs filled in from the test's fixture, the
       plugin's own test passes the suite through `aiops_sdk.testing.host()`, and the
       `--json` report of `plugin check` shows steps 1 to 5 passed, steps 6 and 8

@@ -2776,7 +2776,7 @@ such runs can be made; none was made for this text.
       and no `pluginApi` (ADR-063 decision 60; ADR-048 decision 12). The Python template
       holds its `plugin.yaml` after `aiops-sdk manifest` (step P1, `ADR-063:656-659`).
       Each then passes steps 1 to 4 of `plugin check` and fails at step 5 with exactly
-      one line per obligation of the suite (`07:1568`; `ADR-063:450-452`, `:658-659`),
+      one line per failed obligation of the suite (`07:1575`; ADR-063 decisions 19 and 27),
       step 5 run in the runtime `remote` (`ADR-063:368-374`). That state needs no
       container runtime.
     - **The template job** generates a plugin from every template and asserts that
@@ -2836,6 +2836,11 @@ such runs can be made; none was made for this text.
       form passes those two and fails each other one once. Not chosen: stubs that fail
       the two on purpose, which no plugin code can do through the remote protocol; and
       the sentence held as written, which no run can meet.
+    - Owner answer of 2026-12-15 (P1). The same rule applies to the Python
+      template. Keep all five `stampers` cases. Only `register`, `stamp`
+      and `stable` fail on the skeleton, once each. Neither `cancel` nor
+      `release` is skipped. Do not report a passing case as a failure or
+      change the CLI to print a line for every success.
     - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fifth
       review round of group 3, S2b report §4 (au) 7). The Go package of a plugin is its
       name without its hyphens, so a name that is a keyword of Go, as `select`,
