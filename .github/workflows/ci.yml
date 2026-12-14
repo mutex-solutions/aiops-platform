@@ -377,8 +377,7 @@ jobs:
       - name: Failure matrix, the cells of S2b
         # ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The
         # race tests above are short and skip the harness, so this step runs it, held to
-        # the cells of S2b; the s1-suites job runs every cell. A cell of S2b is marked
-        # expected to fail until its stub remote plugin exists (decision 29).
+        # the cells of S2b, all five unmarked; s1-suites runs every cell of S1 and S2b.
         run: |
           MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$' ./test/failure-matrix
       - name: Tests marked expected to fail
@@ -395,8 +394,7 @@ jobs:
     # test/dist/cmd/aiops-test and run it. A cell that does not do what the table says fails
     # this job; there is no list of known deviations (ADR-059 decisions 12 to 15).
     # ADR-063 decisions 20 and 29: the failure matrix runs every cell whose step is S1 or
-    # S2b; a cell of S2b fails until its stub remote plugin exists and is marked expected
-    # to fail, which the suite reports and counts and which does not fail the job.
+    # S2b, including all five S2b cells without marks.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

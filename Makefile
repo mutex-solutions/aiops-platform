@@ -17,9 +17,7 @@ export GOWORK := off
 # the outcomes of enable on a running process (ADR-062 decision 18), on the built test
 # binary. `make check` skips them (-short) and runs the cells of S2b in a step of its own
 # (ADR-063 decision 37). Here the failure matrix runs every cell whose step
-# is S1 or S2b (ADR-063 decision 20); a cell of S2b fails until its stub remote plugin
-# exists and is marked expected to fail, which the suite reports and counts and which
-# does not fail the target (ADR-063 decision 29).
+# is S1 or S2b, including all five S2b cells without marks (ADR-063 decisions 20 and 29).
 # -race in GOFLAGS reaches the suites' nested go build, so the binary is race-built too.
 # A cell passes whatever the binary prints and the harness kills it, so GORACE writes
 # every race report to a file and any report fails the target.
@@ -780,8 +778,7 @@ check:
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race
 	@# tests above are short and skip the harness, so this step runs it, held to the cells
-	@# of S2b; s1-suites runs every cell. A cell of S2b is marked expected to fail until
-	@# its stub remote plugin exists (decision 29).
+	@# of S2b, all five unmarked; s1-suites runs every cell of S1 and S2b.
 	MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMatrix$$' ./test/failure-matrix
 	@# ADR-063 decision 29: the report and the count of the tests that are marked expected
 	@# to fail (sdk/testkit/expectfail). Each fails on this commit and none fails the
