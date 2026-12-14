@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The pinned runtime reports pids in its own namespace. The operator's
@@ -40,7 +38,6 @@ esac
 		t.Fatal(err)
 	}
 	x := NewExit(t, dir, "")
-	var missing []string
 	for i, name := range []string{"clean", "author"} {
 		m := x.NewMachine(name, "ctl", name+"-network", "/bin", nil)
 		m.StartRuntime(Engine{Image: "fixture", Resolver: []string{"--fixture"}})
@@ -55,13 +52,8 @@ esac
 				t.Fatal("the offline client must keep its own network isolation")
 			}
 			if !strings.Contains(line, "--pid container:"+m.daemon+" ") || strings.Count(line, "--pid") != 1 {
-				missing = append(missing, name)
+				t.Errorf("%s command %d cannot read the pid reported by its own engine", name, j+1)
 			}
 		}
 	}
-	expectfail.Run(t, "exitenv: the operator cannot see the nested engine's pids", func(t testing.TB) {
-		if len(missing) != 0 {
-			t.Errorf("commands without their engine's pid namespace: %v", missing)
-		}
-	})
 }

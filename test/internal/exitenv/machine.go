@@ -225,6 +225,12 @@ func (m *Machine) StartRuntime(engine Engine) {
 	}
 	m.env, m.Runtime, m.daemon = append(m.env, "DOCKER_HOST=unix://"+sock), true, id
 	if len(engine.Resolver) != 0 {
+		// The pinned engine reports pids in its own namespace. Give its
+		// operator that view of /proc, never the job's (G5-D40).
+		if !m.owned.owns("container", id) {
+			t.Fatal("cannot identify the pinned runtime of this machine")
+		}
+		m.opts = append(m.opts, "--pid", "container:"+id)
 		version := strings.TrimSpace(m.Must("", "docker", "version", "--format", "{{.Client.Version}} {{.Server.Version}}").Out)
 		t.Logf("%s: client and engine %s; daemon flags %q", m.Name, version, flags)
 		if version != "29.10.0 29.10.0" {
