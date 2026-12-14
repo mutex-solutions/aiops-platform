@@ -368,7 +368,7 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 	if err != nil {
 		return launch.Built{}, err
 	}
-	if err := l.smokeHome(ctx, c, home, key+".pub", r.Plugin, sum.ID); err != nil {
+	if err := l.smokeHome(ctx, c, home, key+".pub", r.Plugin, sum); err != nil {
 		return launch.Built{}, err
 	}
 	if _, err := l.Install(ctx, def.InstallRequest{Caller: c, Home: home, Profile: "smoke", Spec: pushed.Spec}); err != nil {
@@ -458,17 +458,17 @@ func bundleRow(dir, id string) (string, error) {
 	return def.Group(id) + ":" + b[0].Insert[0].ID, nil
 }
 
-// smokeHome writes the throwaway home of plugin smoke of the remote plugin id of the
+// smokeHome writes the throwaway home of plugin smoke of the remote plugin of the
 // plugin directory dir: trust.yaml with the throwaway key pub for the id and the runtime
 // remote, and the test-only profile smoke, the release's aiops-core and aiops-selfhost
 // bundles (ADR-061 decision 55, reading 2) with, where the plugin needs a key that no row
 // of those provides, the bundle smoke-providers of the release's providers (providers).
-func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub, dir, id string) error {
-	if _, err := l.AddTrust(ctx, def.TrustRequest{Caller: c, Home: home, KeyFile: pub, IDs: []string{id}, Runtimes: []string{"remote"}}); err != nil {
+func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub, dir string, sum launch.ManifestSummary) error {
+	if _, err := l.AddTrust(ctx, def.TrustRequest{Caller: c, Home: home, KeyFile: pub, IDs: []string{sum.ID}, Runtimes: []string{"remote"}}); err != nil {
 		return err
 	}
 	bundles := []string{"aiops-core", "aiops-selfhost"}
-	rows, err := l.providers(ctx, dir, bundles)
+	rows, err := l.providers(ctx, dir, bundles, sum.Registers)
 	if err != nil {
 		return err
 	}
@@ -479,7 +479,7 @@ func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub, dir, id
 	}
 	h := Home{Dir: home, LockWait: l.LockWait}
 	changes = append(changes, Change{Path: "profiles/smoke/profile.yaml", Data: []byte("bundles: [" + strings.Join(bundles, ", ") + "]\n")})
-	_, err = h.Write(ctx, Write{Command: "plugin smoke of " + id, Plan: func() ([]Change, error) { return changes, nil }})
+	_, err = h.Write(ctx, Write{Command: "plugin smoke of " + sum.ID, Plan: func() ([]Change, error) { return changes, nil }})
 	return err
 }
 
@@ -491,7 +491,7 @@ func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub, dir, id
 // (ADR-047 decision 27), so with no such row plugin smoke of a plugin that needs a
 // registry could not pass step 6 of ADR-061 decision 55 (decided under the owner's
 // delegation of 2026-12-05, S2b report section 4).
-func (l Library) providers(ctx context.Context, dir string, bundles []string) ([]string, error) {
+func (l Library) providers(ctx context.Context, dir string, bundles, registers []string) ([]string, error) {
 	var pm struct{ Uses []struct{ Key, As string } }
 	if err := readYAML(filepath.Join(dir, "plugin.yaml"), &pm); err != nil {
 		return nil, err
@@ -528,10 +528,18 @@ func (l Library) providers(ctx context.Context, dir string, bundles []string) ([
 			}
 		}
 	}
-	var rows []string
+	// The proxy needs every registry even when uses omits it (Python)
+	// or repeats it (Go). Add each provider only once (ADR-048 decision 46).
+	var needs []string
 	for _, u := range pm.Uses {
-		ps := provides[u.Key]
-		if u.As != "need" || len(ps) != 1 || in[ps[0]] {
+		if u.As == "need" {
+			needs = append(needs, u.Key)
+		}
+	}
+	var rows []string
+	for _, key := range append(needs, registers...) {
+		ps := provides[key]
+		if len(ps) != 1 || in[ps[0]] {
 			continue
 		}
 		in[ps[0]] = true

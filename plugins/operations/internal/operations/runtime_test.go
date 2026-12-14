@@ -18,7 +18,6 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -353,14 +352,12 @@ func TestSmokeSuppliesTheRegistryOfARemoteContribution(t *testing.T) {
 	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "operations: smoke omits the registry provider when uses does not repeat registers", func(t testing.TB) {
-		if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
-			t.Errorf("smoke profile %q, want the provider bundle before the contribution", got)
-		}
-		if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
-			t.Errorf("smoke providers %q, want one dispatcher for the registered key", got)
-		}
-	})
+	if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
+		t.Errorf("smoke profile %q, want the provider bundle before the contribution", got)
+	}
+	if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
+		t.Errorf("smoke providers %q, want one dispatcher for the registered key", got)
+	}
 }
 
 // Smoke of remote code: a usage error with no repository or one with a tag or a digest,
