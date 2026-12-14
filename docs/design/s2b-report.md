@@ -2292,7 +2292,7 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 | G5-D17 | Inspect unpacked layouts, the lock, command output, dumps and logs for private-key headers and the bodies of all test keys. | Checking only headers or only compressed bytes can miss a key. |
 | G5-D18 | Verify G2, P2 and the three altered G2 copies between C2 and C3: installed files exist but no instance is running. Smoke both directories on the author runtime. | Verification after start or removal loses the required site state; changing the ids would change the proof. |
 | G5-D19 | One `s2b-exit` job and target. The 170-minute job contains a 150-minute test. A skip, missing pass or race report fails it. | Two jobs as in S2a: the clean machine does not build, so there is no builder choice. |
-| G5-D20 | Generate both forms of `acme/echo` afresh from one shared source and compare the plugin files byte for byte. | Chaining the two exits or maintaining a second fixture. |
+| G5-D20 | Generate both forms of `acme/echo` afresh. Compare the common source and all of `internal/echo` byte for byte and check the exact remote-only comment, import and embed in `plugin.go` separately (owner answer of 2026-12-14). | Chaining the exits, maintaining a second fixture, changing S2a or allowing another Go file at the root. |
 | G5-D21 | Build the major-7 copy, rewrite the unsigned layout and sign each variant. D2 changes the declared major, not the image. | A production option to skip the pack gate would weaken it. |
 | G5-D22 | Bind the same Python directory at the same path in both author environments. | Copying it would let one author test different files. |
 | G5-D23 | Race-build the test and host-side Go helpers, but build the release and plugin images as shipped or authored. | A race-built release would prove a different artifact. |
@@ -2310,6 +2310,11 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 | G5-D35 | Test all four Compose behaviours in C3, using a labelled copy outside the home for replacement and ownership cases. Check the first process's host uid through `NSpid`. | Moving a case to group 3, editing an installed unit, or relying on a note or the nested engine's `ps`. |
 | G5-D36 | Only the author's runtime drops `--bridge none`: the same offline `RUN` then succeeds. The clean engine keeps the S2a flags. | Forcing a network option in production, changing the template, or leaving P2 unable to build. |
 | G5-D37 | Return the missing stub build error through installation so the existing mark covers it. | Moving all scenarios inside the marked body changes reporting; building the stubs first defeats test first. |
+
+The owner also confirmed on 2026-12-14 that P2 uses the outcomes of
+`operations.O37`: steps 1–5 pass, 6 and 8 are not applicable, 7 alone is not
+run and reports the missing runtime, and there is no attestation. This is
+the Python author's machine, not the subsequent check on the author's runtime.
 
 ## 5. Runs
 

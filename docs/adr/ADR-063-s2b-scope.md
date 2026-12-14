@@ -755,8 +755,9 @@ gaps:
       obligation of the `stampers` suite.
     - **P2.** On the same machine, with the stubs filled in from the test's fixture, the
       plugin's own test passes the suite through `aiops_sdk.testing.host()`, and the
-      `--json` report of `plugin check` shows steps 1 to 6 passed and step 7 not run,
-      naming the container runtime it lacks. In the author's repository the same
+      `--json` report of `plugin check` shows steps 1 to 5 passed, steps 6 and 8
+      `not applicable`, and step 7 alone `not run`, naming the missing container
+      runtime. There is no attestation. In the author's repository the same
       directory passes `plugin check` whole, and `plugin pack`, `sign` and `push`
       publish it as G2 does, its image built on the base image that the registry of the
       test serves by digest.
@@ -859,7 +860,8 @@ gaps:
     - **G5-D13 and G5-D20.** Keep `acme/echo`: even a suffix changes the id,
       default name and import of the fixture. In the fresh S2a author environment
       fill the remote and in-process forms from `test/authoring/testdata/echo.go`.
-      Compare `plugin.go` and `internal/echo` byte for byte. P1 generates
+      Compare the shared source in `plugin.go` and all of `internal/echo` byte
+      for byte. Check the remote-only text separately as specified below. P1 generates
       `acme/stamper-remote` (`acme_stamper_remote`); P2 fills the stubs from
       `test/remote/testdata/stamper`.
     - **G5-D14.** On the clean machine `dist use` writes `image.yaml`, not the
@@ -949,11 +951,23 @@ gaps:
     directories. Group 3's runtime and systemd cases retain the refusal of old
     credentials after disable and remove. The one-fixture case (G5-D20) reads
     `test/authoring/testdata/echo.go`, the one file that both exits read: G1 writes
-    `acme/echo` in the remote form and asserts that `plugin.go` and `internal/echo`
-    are byte-equal to those of the in-process form written in the same run, so one
-    `Plugin` value passes the `echoers` suite in both runtimes. Waiting until
+    `acme/echo` in both forms in the same run. The shared implementation and
+    `internal/echo` must be byte-equal, so one `Plugin` value passes the
+    `echoers` suite in both runtimes. Waiting until
     after D2 would leave running units that prevent verification (G3-D38);
     changing the ids of the copies would change what the cases prove.
+
+    **Owner answers of 2026-12-14, G1 and P2 (decision 33).** Keep the S2a
+    template and the remote embed of ADR-061 decision 51. In `plugin.go` the
+    only permitted additions are the exact comment naming the main, the blank
+    import of `embed` and the documented `Manifest` declaration with its embed
+    directive and vet marker. Check those bytes and their positions, not just
+    the `Plugin` identifier. A separate root `manifest.go` would contradict
+    `07` §1.1 and step 3; adding the embed to both forms would change S2a.
+    In P2, require the eight actual outcomes of `operations.O37` in order.
+    An effects check that does not apply to a stamper is not a successful
+    effects run (ADR-060 decision 23). Do not relabel it or add an effects
+    check before S5.
 
 ### Working rules
 

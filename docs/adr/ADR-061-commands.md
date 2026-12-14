@@ -1855,7 +1855,9 @@ otherwise, the decision here holds.
   container runtime in any language, and "Step 7 needs one when it packs an image"
   (`07:1570`). Without one the check "reports the step as not run and names what it
   lacks" (`ADR-063:382-384`), and step P2 of the exit reads a `--json` report that shows
-  steps 1 to 6 passed and step 7 not run (`ADR-063:660-663`). The gate at the entry
+  steps 1 to 5 passed, steps 6 and 8 `not applicable`, step 7 alone `not run`
+  and no attestation (owner answer of 2026-12-14, ADR-063 decision 27;
+  `operations.O37`). The gate at the entry
   point `plugin check` runs in step 7 (decision 16; `ADR-063:360`), and a remote
   manifest that declares a `provides` entry, an unmarked registry or an unmarked hook
   is "denied with check 9 at `plugin check`" (`ADR-063:731-735`).
