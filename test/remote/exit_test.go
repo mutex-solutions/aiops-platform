@@ -139,6 +139,12 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	artifacts := []artifact{echo, stamper}
+	if !t.Run("smoke", func(t *testing.T) {
+		smoke(t, x, author, goDir, echo)
+		smoke(t, x, author, pyDirPlugin, stamper)
+	}) {
+		return
+	}
 	if !t.Run("C1", func(t *testing.T) {
 		inspectArtifacts(t, clean, home, registry, artifacts)
 	}) {
@@ -147,6 +153,12 @@ func TestS2bExit(t *testing.T) {
 	server := startServer(t, x, clean, home)
 	if !t.Run("C2", func(t *testing.T) {
 		installArtifacts(t, clean, home, registry, artifacts)
+		server.unchanged(t, clean)
+	}) {
+		return
+	}
+	if !t.Run("verify", func(t *testing.T) {
+		verifyArtifacts(t, x, clean, home, artifacts)
 		server.unchanged(t, clean)
 	}) {
 		return
