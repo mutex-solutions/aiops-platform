@@ -111,7 +111,8 @@ func TestS2bExit(t *testing.T) {
 	engine.Mirror = x.Reg
 	engine.Binds = append(engine.Binds, exitenv.Bound(x.Proxy)...)
 	author.StartRuntime(engine)
-	if !t.Run("networks", func(t *testing.T) { networks(t, x.Reg, netd, author, py, clean) }) {
+	var helper string
+	if !t.Run("networks", func(t *testing.T) { helper = networks(t, x.Reg, netd, author, py, clean) }) {
 		return
 	}
 	if !t.Run("holds", func(t *testing.T) { holds(t, pyRoot, author, py, clean) }) {
@@ -169,6 +170,8 @@ func TestS2bExit(t *testing.T) {
 	}
 	if !t.Run("C3", func(t *testing.T) {
 		startInstances(t, clean, home, server, artifacts)
+		checkCompose(t, clean, home, helper, echo)
+		server.unchanged(t, clean)
 	}) {
 		return
 	}
@@ -252,7 +255,8 @@ print(sys.version, sys.executable, sys.base_prefix)`
 
 // Check the three service sets directly and from the two nested runtimes.
 // The local listener is a negative control outside the test networks.
-func networks(t *testing.T, reg, netd string, author, py, clean *exitenv.Machine) {
+func networks(t *testing.T, reg, netd string, author, py, clean *exitenv.Machine) string {
+	var helper string
 	l, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -284,8 +288,12 @@ func networks(t *testing.T, reg, netd string, author, py, clean *exitenv.Machine
 		check("machine", m.Dial(targets...), false)
 		if m.Runtime {
 			img := m.Load(netd)
+			if m == clean {
+				helper = img
+			}
 			check("runtime host", m.DialFrom(img, "host", targets...), false)
 			check("runtime default", m.DialFrom(img, "", targets...), true)
 		}
 	}
+	return helper
 }
