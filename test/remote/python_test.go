@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package remote
+
+import (
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/boot"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	stampers "github.com/mutex-solutions/aiops-platform/sdk/def/stampers/v0/conformance"
+	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
+)
+
+// Only the SDK built for this release lacks a hash in the template. Each
+// venv installs the eight dependency pins under their hashes first.
+func pip(m *exitenv.Machine, dir, action string, args ...string) {
+	m.T.Helper()
+	cmd := []string{"pip", action, "--no-index", "--find-links", "http://packages", "--trusted-host", "packages", "--only-binary=:all:", "--no-deps"}
+	m.Must(dir, append(cmd, args...)...)
+}
+
+func installPins(m *exitenv.Machine, dir string) {
+	pip(m, dir, "install", "--require-hashes", "-r", "constraints.txt", "-r", "constraints-test.txt")
+	pip(m, dir, "install", "-r", "requirements-test.txt")
+	m.Must(dir, "pip", "check")
+}
+
+// P1 proves that the work list is the suite's actual list of obligations,
+// not a failure to install, load or start the skeleton.
+func pythonSkeleton(t *testing.T, py *exitenv.Machine) string {
+	m := py.With()
+	m.T = t
+	dir := filepath.Join(m.Work, "stamper-remote")
+	m.Must("", "aiopsctl", "plugin", "new", "stampers", "acme/stamper-remote", "--lang", "python")
+	installPins(m, dir)
+	m.Must(dir, "aiops-sdk", "manifest", "./")
+	file := filepath.Join(dir, "plugin.yaml")
+	man, err := boot.ReadManifest(file, []byte(exitenv.Read(t, file)), boot.ManifestStrict)
+	if err != nil || man.ID != "acme/stamper-remote" || !slices.Equal(man.Runtimes, []string{"remote"}) {
+		t.Fatalf("aiops-sdk manifest: %s %v, %v", man.ID, man.Runtimes, err)
+	}
+	rep := checkReport(t, m, dir, "p1", 1, operations.StepSkipped)
+	var want []launch.Diagnostic
+	for _, id := range stampers.Obligations {
+		want = append(want, launch.Diagnostic{Check: id, Text: id + ": the obligation failed"})
+	}
+	if !slices.Equal(rep.Steps[4].Diagnostics, want) {
+		t.Errorf("step 5: got %+v, want one failure per obligation: %v", rep.Steps[4].Diagnostics, stampers.Obligations)
+	}
+	return dir
+}
+
+// P2 changes just the stub in the one shared directory. The generated
+// test uses aiops_sdk.testing.host() with the release's own aiopsctl.
+func fillStamper(t *testing.T, x *exitenv.Exit, py, author *exitenv.Machine, dir string) {
+	p, a := py.With("AIOPSCTL=/bin/aiopsctl"), author.With()
+	p.T, a.T = t, t
+	file := filepath.Join("acme_stamper_remote", "__init__.py")
+	fixture := filepath.Join(x.Repo, "test", "remote", "testdata", "stamper", file)
+	exitenv.Write(t, filepath.Join(dir, file), exitenv.Read(t, fixture))
+	p.Must(dir, "pytest", "tests")
+	rep := checkReport(t, p, dir, "p2", 0, operations.StepNotRun)
+	if !slices.ContainsFunc(rep.Steps[6].Diagnostics, func(d launch.Diagnostic) bool {
+		return d.Check == "7" && strings.Contains(d.Text, launch.ErrNoRuntime.Error())
+	}) {
+		t.Errorf("step 7 did not name the missing container runtime: %+v", rep.Steps[6])
+	}
+	installPins(a, dir)
+	pip(a, dir, "download", "-d", "wheels", "--require-hashes", "-r", "constraints.txt")
+	pip(a, dir, "download", "-d", "wheels", "-r", "requirements.txt", "-r", "requirements-test.txt")
+	checkReport(t, a, dir, "p2-author", 0, operations.StepPass)
+}
+
+// Distribution logs requests on the container's output streams. Count
+// only successful GETs that happened during P2, not the initial seed.
+func registryLog(t *testing.T, id string) string {
+	t.Helper()
+	b, err := exec.CommandContext(t.Context(), "docker", "logs", id).CombinedOutput()
+	if err != nil {
+		t.Fatalf("read the job registry log: %v", err)
+	}
+	return string(b)
+}
+
+func checkBaseReads(t *testing.T, registry, before string, paths []string) {
+	t.Helper()
+	after := registryLog(t, registry)
+	for _, path := range paths {
+		count := func(log string) int {
+			n := 0
+			for line := range strings.Lines(log) {
+				if strings.Contains(line, "GET "+path) && strings.Contains(line, `HTTP/1.1" 200 `) {
+					n++
+				}
+			}
+			return n
+		}
+		if count(after) <= count(before) {
+			t.Errorf("no new successful GET of %s during the Python build", path)
+		}
+	}
+}

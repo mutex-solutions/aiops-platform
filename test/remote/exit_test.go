@@ -54,7 +54,7 @@ func TestS2bExit(t *testing.T) {
 	forms := append(exitenv.InProcess(templates.Registries...), exitenv.Form{Registry: "echoers", Remote: true})
 	x.BuildRelease([]byte(exitenv.Read(t, filepath.Join(repo, "test", "release", "dist.yaml"))), version, forms)
 	packages := x.Packages(t, python, pyDir, version)
-	seedPython(t, x)
+	basePaths := seedPython(t, x)
 	netd := x.Image(map[string]string{"exitnet": x.Exitnet()})
 	engine := x.PinnedEngine(rt, netd)
 	ctl := x.Image(map[string]string{"bin/aiopsctl": x.AIOPSctl})
@@ -118,8 +118,20 @@ func TestS2bExit(t *testing.T) {
 	if !t.Run("G1", func(t *testing.T) { goDir = goAuthor(t, x, author) }) {
 		return
 	}
-	t.Run("G2", func(t *testing.T) {
+	if !t.Run("G2", func(t *testing.T) {
 		packRemote(t, x, author, goDir, "acme/echo", "echoers")
+	}) {
+		return
+	}
+	var pyDirPlugin string
+	if !t.Run("P1", func(t *testing.T) { pyDirPlugin = pythonSkeleton(t, py) }) {
+		return
+	}
+	t.Run("P2", func(t *testing.T) {
+		before := registryLog(t, registry)
+		fillStamper(t, x, py, author, pyDirPlugin)
+		packRemote(t, x, author, pyDirPlugin, "acme/stamper-remote", "stampers")
+		checkBaseReads(t, registry, before, basePaths)
 	})
 }
 
