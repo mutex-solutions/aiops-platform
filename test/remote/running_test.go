@@ -24,7 +24,7 @@ import (
 
 // C3: start and enable are separate operator actions. An existing healthy
 // unit must be reused, without replacing the instance or the kernel.
-func startInstances(t *testing.T, clean *exitenv.Machine, home string, server process, arts []artifact) {
+func startInstances(t *testing.T, clean *exitenv.Machine, home string, server process, arts []artifact) map[string]process {
 	m := clean.With()
 	m.T = t
 	before := waitState(t, home, func(s teststate.State) bool { return s.Ready })
@@ -75,6 +75,7 @@ func startInstances(t *testing.T, clean *exitenv.Machine, home string, server pr
 		checkMembers(t, m, checkUnit(t, home, a), instance, server)
 		checkIdentities(t, m, home, a, instance, server)
 	}
+	return instances
 }
 
 func checkMembers(t *testing.T, m *exitenv.Machine, unit string, instance, server process) {

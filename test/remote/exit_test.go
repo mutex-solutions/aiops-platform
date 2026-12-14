@@ -169,8 +169,15 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	if !t.Run("C3", func(t *testing.T) {
-		startInstances(t, clean, home, server, artifacts)
-		checkCompose(t, clean, home, helper, echo)
+		m := clean.With()
+		m.T = t
+		instances := startInstances(t, m, home, server, artifacts)
+		checkIsolation(t, m, home, helper, registry, nets["clean"], server, artifacts, instances)
+		checkCompose(t, m, home, helper, echo)
+		for _, a := range artifacts {
+			instances[a.id].unchanged(t, m)
+			checkMembers(t, m, checkUnit(t, home, a), instances[a.id], server)
+		}
 		server.unchanged(t, clean)
 	}) {
 		return
