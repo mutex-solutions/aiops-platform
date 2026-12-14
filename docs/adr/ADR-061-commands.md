@@ -3946,6 +3946,25 @@ the same date, and each is recorded in its own ADR.
     the definitions `composition` and `reload` do not change, and ADR-062 decision 7 gains
     no note.
 
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D38; the open verdict of lane U3). The proxy reports its first-party
+    reason to its mount (ADR-044 decision 39). It reports the no-answer text
+    before notifying `sidecars`, which can end the activation. A refusal reports
+    the reason, never the underlying error or a diagnostic sent by the peer.
+    A new activation clears the previous report, as does a successful handshake
+    and activation. A new mount has its own report. No report means no inference:
+    a pending row need not have dialled at all.
+
+    `reload` reads the reason with the state of that entry (ADR-063 decision 12).
+    Only the matching row, plugin and state of a failed verdict take that reason
+    as `Detail`, in place of the generic explanation. The sticky FAILED verdict
+    keeps the reason it saw, not a later retry's. The command prints the failed
+    row's non-ACTIVE state separately from the reason of decision 52, using the
+    state already on the wire. It does not parse the reason. Reading a log would
+    make a verdict depend on the logging policy. Returning an error from the
+    loader's `Await` would misreport a mounted row as unmounted and miss the
+    unanswered dial, which leaves the row PENDING, not FAILED.
+
 62. **`plugin check` exits 0 when step 7 did not run for want of a container runtime and
     no step failed, and `make check` needs no container runtime** (Q12 (a)). A step that
     did not run is not a failed step. The report says `not run` and holds no attestation,

@@ -329,6 +329,18 @@ gaps:
     of the second half of those two lines, the new instance handshaken before the old
     contributions are removed, is question Q32. The generation digest already covers the
     lock digests (`00:482`; `boot/digest.go`).
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D38; ADR-061 decisions 52 and 61). `loader` 0.3 adds the optional
+    `Entry.RemoteReason` returned by `Locate` for a PENDING or FAILED proxy.
+    It is empty without a report from that mount, on a local entry, and when
+    the entry is unmounted or ACTIVE. This is a reading, not part of a row's
+    spec. `compatibleFrom` stays 0.1; suite revision 2 checks the field on
+    the loader and its fake. The factory receives the writer at construction
+    (ADR-044 decision 39). There is no new method on a provided value (the
+    no-side-door rule of `07` section 4), no new key and no change to the
+    handshake entry of decision 57. Adding a method outside the definition
+    or giving the proxy access to `profileContext` would break those rules.
 13. **The adapter generator** writes, for each definition marked `contrib`, the remote
     adapter on both sides and the Python module of that definition and major (`08:697`;
     `07:1199`, `:1207`). Its output is committed, since `dist build` runs no `go generate`

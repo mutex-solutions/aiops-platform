@@ -2310,6 +2310,7 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 | G5-D35 | Test all four Compose behaviours in C3, using a labelled copy outside the home for replacement and ownership cases. Check the first process's host uid through `NSpid`. | Moving a case to group 3, editing an installed unit, or relying on a note or the nested engine's `ps`. |
 | G5-D36 | Only the author's runtime drops `--bridge none`: the same offline `RUN` then succeeds. The clean engine keeps the S2a flags. | Forcing a network option in production, changing the template, or leaving P2 unable to build. |
 | G5-D37 | Return the missing stub build error through installation so the existing mark covers it. | Moving all scenarios inside the marked body changes reporting; building the stubs first defeats test first. |
+| G5-D38 | Keep the proxy's first-party reason with its mount. `loader` 0.3 exposes the optional text through `Locate`; the judge puts it in the existing row detail. Print the state separately. ADR-044 decision 39, ADR-061 decision 61 and ADR-063 decision 12. | A reason by plugin id survives a remount. Reading logs, parsing peer text or adding a method outside a definition would not meet the contract. |
 
 ## 5. Runs
 

@@ -1931,6 +1931,16 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
     passes its kernel's duration to the function returned by `Factory`. The
     manifest, module selection and signed bytes do not gain a limits field.
 
+    Further note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D38; ADR-061 decision 61). The factory takes a third argument, `report
+    func(string)`, from the loader through the launcher. The loader's function
+    takes the plugin id and this callback. The table's function takes the kept
+    manifest, the effective load deadline as above and the same callback. Only
+    a mount needs a report: a config check passes nil. `Over` keeps its signature.
+    Neither the manifest nor a service key carries a callback. Passing it at
+    construction binds the report to one mount, not to a process-wide table
+    indexed by plugin id, which would outlive replacements and mix rows.
+
 ### Consequences of the S2b part
 
 - Six modules are served by a change of one list, and no rule of the builder is added
