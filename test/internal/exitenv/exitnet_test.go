@@ -17,8 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The exit builds exitnet from testdata, which go test ./... does not enter.
@@ -30,12 +28,6 @@ func TestExitnet(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := NewExit(t, repo, "").Exitnet()
-	expectfail.Test(t, "exitnet does not yet report file opens, name lookups or handshake outcomes (ADR-063 decision 27)", func(t *testing.T) {
-		exerciseExitnet(t, bin)
-	})
-}
-
-func exerciseExitnet(t *testing.T, bin string) {
 	run := func(t testing.TB, args ...string) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
