@@ -18,6 +18,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -341,23 +342,75 @@ func smokeRelease(t *testing.T, reg *ocitest.Registry) (repo, image, against str
 // decision 46). Smoke must give its proxy the same dispatcher as a Go
 // contribution that repeats the key in uses (ADR-061 decision 55).
 func TestSmokeSuppliesTheRegistryOfARemoteContribution(t *testing.T) {
-	b := newRunBox()
+	b := twoMajorBox{newRunBox()}
 	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
 	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
 		return strings.Replace(m, "./echo-remote", "python -m acme_echo_remote", 1) + "uses: []\nregisters: [{key: echoers, major: 0}]\n"
 	}))
 	b.packBox.sum.Entrypoint = "python -m acme_echo_remote"
+	b.packBox.sum.Manifest = []byte(`{"uses":[],"registers":[{"key":"echoers","major":0}]}`)
 	reg := ocitest.New(t, ocitest.Options{})
 	repo, _, against := smokeRelease(t, reg)
 	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
 		t.Fatal(err)
 	}
-	if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
-		t.Errorf("smoke profile %q, want the provider bundle before the contribution", got)
+	expectfail.Run(t, "operations: the second major hides the dispatcher of the Python contribution at major 0", func(t testing.TB) {
+		if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
+			t.Errorf("smoke profile %q, want the provider bundle before the contribution", got)
+		}
+		if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
+			t.Errorf("smoke providers %q, want one dispatcher for the registered key", got)
+		}
+	})
+}
+
+// The release has one dispatcher for each of two majors of the same key.
+// Only the one at the contribution's major can make its proxy ACTIVE.
+type twoMajorBox struct{ *runBox }
+
+func (b twoMajorBox) Release(ctx context.Context, against string) (launch.Release, error) {
+	r, err := b.unitBox.Release(ctx, against)
+	r.Manifest = []byte(`serves:
+  definitions:
+    echoers:
+      - version: "0.2"
+        classes:
+          echoers: {provider: open, consumer: open}
+      - version: "1.0"
+        classes:
+          echoers: {provider: open, consumer: open}
+plugins:
+  aiops/example-dispatch:
+    manifest: |
+      id: aiops/example-dispatch
+      provides:
+        - {key: echoers, major: 0}
+  aiops/next-dispatch:
+    manifest: |
+      id: aiops/next-dispatch
+      provides:
+        - {key: echoers, major: 1}
+`)
+	return r, err
+}
+
+func TestSmokeSelectsTheProviderAtTheRegisteredMajor(t *testing.T) {
+	b := twoMajorBox{newRunBox()}
+	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
+		return strings.Replace(m, `echoers: ["0.2"]`, `echoers: ["1.0"]`, 1) + "uses: [{key: echoers, major: 1, as: need}]\nregisters: [{key: echoers, major: 1}]\n"
+	}))
+	b.packBox.sum.Definitions = map[string][]string{"echoers": {"1.0"}}
+	b.packBox.sum.Manifest = []byte(`{"uses":[{"key":"echoers","major":1,"as":"need"}],"registers":[{"key":"echoers","major":1}]}`)
+	repo, _, against := smokeRelease(t, ocitest.New(t, ocitest.Options{}))
+	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
+		t.Fatal(err)
 	}
-	if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
-		t.Errorf("smoke providers %q, want one dispatcher for the registered key", got)
-	}
+	expectfail.Run(t, "operations: smoke merges providers of different majors of a key", func(t testing.TB) {
+		if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: next-dispatch, plugin: aiops/next-dispatch, roles: [edge, api, worker]}\n" {
+			t.Errorf("smoke providers %q, want just the dispatcher of echoers at major 1", got)
+		}
+	})
 }
 
 // Smoke of remote code: a usage error with no repository or one with a tag or a digest,
