@@ -181,14 +181,14 @@ type Engine struct {
 }
 
 // PinnedEngine runs the same four static programs as the probe of ADR-047
-// decision 39. Mount the pinned tools and resolver files read-only instead
-// of baking tools into an image (ADR-054 decision 34).
+// decision 39. The daemon stages private files from the four read-only
+// inputs. The resolver files stay mounted in place (ADR-054 decision 34).
 func (x *Exit) PinnedEngine(runtimeDir, exitnet string) Engine {
 	t := x.t
 	engine := Engine{Image: exitnet, Resolver: ResolverFiles(t, filepath.Join(runtimeDir, "resolver"))}
 	for _, name := range RuntimePrograms {
 		prog := filepath.Join(runtimeDir, "bin", name)
-		engine.Binds = append(engine.Binds, "--mount", "type=bind,readonly,src="+prog+",dst=/bin/"+name)
+		engine.Binds = append(engine.Binds, "--mount", "type=bind,readonly,src="+prog+",dst=/pinned/"+name)
 	}
 	return engine
 }
@@ -206,8 +206,10 @@ func (m *Machine) StartRuntime(engine Engine) {
 	store := m.owned.volume(m.Name+"-store", "/var/lib/docker")
 	args := []string{"--privileged", "--network", "container:" + m.netns, "-e", "PATH=/bin",
 		"--mount", store, "--mount", "type=bind,src=" + m.Root + ",dst=" + m.Root}
+	mode := "daemon"
 	if len(engine.Resolver) != 0 {
-		args = append(args, "--cgroupns=private")
+		mode = "pinned-daemon"
+		args = append(args, "--cgroupns=private", "--workdir", "/")
 		args = append(args, engine.Resolver...)
 	}
 	args = append(args, engine.Binds...)
@@ -217,7 +219,7 @@ func (m *Machine) StartRuntime(engine Engine) {
 	} else {
 		flags = append(flags, "--registry-mirror=http://"+engine.Mirror, "--insecure-registry="+engine.Mirror)
 	}
-	args = append(args, engine.Image, "/exitnet", "daemon", "dockerd", "--host", "unix://"+sock, "--group", strconv.Itoa(os.Getgid()))
+	args = append(args, engine.Image, "/exitnet", mode, "dockerd", "--host", "unix://"+sock, "--group", strconv.Itoa(os.Getgid()))
 	id := m.owned.run(m.Name+"-runtime", append(args, flags...)...)
 	for deadline := time.Now().Add(time.Minute); exec.Command("docker", "--host", "unix://"+sock, "version").Run() != nil; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {

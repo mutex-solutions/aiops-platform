@@ -7,8 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Stage the same files the private daemon uses, without starting a daemon.
@@ -35,30 +33,31 @@ func TestExitnetStagesOnlyTheFourRuntimePrograms(t *testing.T) {
 		cmd.Dir = dir
 		return cmd.Run()
 	}
-	expectfail.Run(t, "exitenv: exitnet does not stage private runtime programs for the nested engine", func(t testing.TB) {
-		if err := stage(); err != nil {
-			t.Fatalf("stage the pinned programs: %v", err)
+	if err := stage(); err != nil {
+		t.Fatalf("stage the pinned programs: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "bin"))
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("staged files: %v, %v", entries, err)
+	}
+	for _, name := range []string{"dockerd", "containerd", "containerd-shim-runc-v2", "runc"} {
+		src, dst := filepath.Join(dir, "pinned", name), filepath.Join(dir, "bin", name)
+		a, err := os.Stat(src)
+		if err != nil {
+			t.Fatal(err)
 		}
-		entries, err := os.ReadDir(filepath.Join(dir, "bin"))
-		if err != nil || len(entries) != 4 {
-			t.Fatalf("staged files: %v, %v", entries, err)
+		b, err := os.Lstat(dst)
+		if err != nil || !b.Mode().IsRegular() || b.Mode().Perm() != 0o755 || os.SameFile(a, b) {
+			t.Fatalf("%s: expected a private, executable, byte-identical file: %v, %v", name, b, err)
 		}
-		for _, name := range []string{"dockerd", "containerd", "containerd-shim-runc-v2", "runc"} {
-			src, dst := filepath.Join(dir, "pinned", name), filepath.Join(dir, "bin", name)
-			a, err := os.Stat(src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := os.Lstat(dst)
-			if err != nil || !b.Mode().IsRegular() || b.Mode().Perm() != 0o755 || os.SameFile(a, b) {
-				t.Fatalf("%s: expected a private, executable, byte-identical file: %v, %v", name, b, err)
-			}
-			if data, err := os.ReadFile(dst); err != nil || string(data) != "fixture: "+name {
-				t.Errorf("the copy of %s differs from its input: %v", name, err)
-			}
+		if data, err := os.ReadFile(dst); err != nil || string(data) != "fixture: "+name {
+			t.Errorf("the copy of %s differs from its input: %v", name, err)
 		}
-		if stage() == nil {
-			t.Error("staging over an existing program must fail")
+		if data, err := os.ReadFile(src); err != nil || string(data) != "fixture: "+name || a.Mode().Perm() != 0o555 {
+			t.Errorf("the source of %s changed: %v", name, err)
 		}
-	})
+	}
+	if stage() == nil {
+		t.Error("staging over an existing program must fail")
+	}
 }

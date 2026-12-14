@@ -6,6 +6,9 @@
 //	exitnet forward <listen> <to>   accepts on listen and joins each connection to to
 //	exitnet serve <listen> <dir>    serves the files under dir over HTTP
 //	exitnet copies <dir>            serves only the exit's read-only OCI fixtures on loopback
+//	exitnet stage                   copies the four pinned programs into a fresh fixture
+//	exitnet pinned-daemon <args>    stages them and starts the private daemon
+//	exitnet daemon <args>           starts the daemon of the S2a fixture
 //	exitnet dial <address>...       prints each address and "connected" or why not
 //	exitnet open <path>...          opens each fixture without reading its contents
 //	exitnet resolve <name>...       reports the addresses of each name, or none
@@ -21,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,6 +47,15 @@ func main() {
 		fail(http.ListenAndServe(a[1], http.FileServer(http.Dir(a[2]))))
 	case len(a) == 2 && a[0] == "copies":
 		fail(copies(a[1]))
+	case len(a) == 1 && a[0] == "stage":
+		if err := stage(); err != nil {
+			fail(err)
+		}
+	case len(a) > 1 && a[0] == "pinned-daemon":
+		if err := stage(); err != nil {
+			fail(err)
+		}
+		fail(daemon(a[1:]))
 	case len(a) > 1 && a[0] == "daemon":
 		fail(daemon(a[1:]))
 	case len(a) > 1 && a[0] == "open":
@@ -96,8 +109,36 @@ func main() {
 			fmt.Println(addr, err)
 		}
 	default:
-		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | copies <dir> | dial <address>... | open <path>... | addresses <interface> | resolve <name>... | hello <addr> plain|key"))
+		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | copies <dir> | stage | pinned-daemon <args> | daemon <args> | dial <address>... | open <path>... | addresses <interface> | resolve <name>... | hello <addr> plain|key"))
 	}
+}
+
+// stage runs in the root of a fresh fixture. The inputs are read-only
+// binds; the copies belong to this container, never to its image. The
+// resolver already has a separate mount at bin/iptables.
+func stage() error {
+	for _, name := range []string{"dockerd", "containerd", "containerd-shim-runc-v2", "runc"} {
+		if err := copyProgram(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyProgram(name string) error {
+	src, err := os.Open(filepath.Join("pinned", name))
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(filepath.Join("bin", name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(dst, src); err == nil {
+		err = dst.Chmod(0o755)
+	}
+	return errors.Join(err, dst.Close())
 }
 
 // daemon readies the container it runs in, the first process of a privileged container,

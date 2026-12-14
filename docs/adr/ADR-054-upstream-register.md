@@ -1436,6 +1436,19 @@ compiler release, Compose and the container runtime, each read before its entry 
     enabling the packet filter is needed. The tool remains for the owner's
     review at release, not an exception to the in-process licence rule.
 
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D42). The first nested container of the S2b exit on `bb7369df` could
+    not start. Both engines reported the pinned version and the author
+    engine loaded the image, but the runtime failed during init. Unlike
+    the fixture of ADR-047 decision 39, the four runtime programs were
+    individual host mounts at their execution paths. Keep the inputs
+    read-only. At startup give each disposable daemon its own unmodified
+    copies of `dockerd`, `containerd`, `containerd-shim-runc-v2` and `runc`
+    in its private filesystem. Removing the container removes the copies.
+    Its image still contains only `exitnet`. The resolver remains mounted
+    read-only in place. Do not bake the tools into a layer, change a pin,
+    use the runner's installed programs or change the host's settings.
+
 #### The names
 
 35. **The `names` of each entry**, under the rule of decision 3, every name of the

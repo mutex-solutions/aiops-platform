@@ -27,6 +27,7 @@ case "$1 $2" in
     for id do :; done
     printf '%s\t%s\n' "$id" "$tag" ;;
   'run -d')
+    case "$*" in *'--workdir / '*'fixture /exitnet pinned-daemon dockerd '*) : ;; *) exit 2 ;; esac
     case "$4" in *-clean-runtime) printf '%064d\n' 1 ;; *-author-runtime) printf '%064d\n' 2 ;; *) exit 2 ;; esac ;;
   'run --rm')
     case "$*" in *'docker version'*) printf '29.10.0 29.10.0\n' ;; *) printf '%s\n' "$*" >> "$TRACE" ;; esac ;;
