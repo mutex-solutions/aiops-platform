@@ -41,6 +41,7 @@ func startInstances(t *testing.T, clean *exitenv.Machine, home string, server pr
 			t.Fatalf("%s: running %s instead of %s", a.id, instance.Image, a.image)
 		}
 		instances[a.id] = instance
+		checkProcess(t, m, home, a, unit, instance)
 		checkMembers(t, m, unit, instance, server)
 		server.unchanged(t, m)
 		r = m.Must("", "aiopsctl", "plugin", "enable", a.row(), "--profile", "dev")
@@ -79,11 +80,14 @@ func startInstances(t *testing.T, clean *exitenv.Machine, home string, server pr
 func checkMembers(t *testing.T, m *exitenv.Machine, unit string, instance, server process) {
 	t.Helper()
 	var n struct {
-		Internal   bool
-		Containers map[string]struct{ Name string }
+		Internal, EnableIPv6 bool
+		Driver               string
+		Options              map[string]string
+		Containers           map[string]struct{ Name string }
 	}
 	r := m.Must("", "docker", "network", "inspect", "-f", "{{json .}}", unit)
-	if err := json.Unmarshal([]byte(r.Out), &n); err != nil || !n.Internal || len(n.Containers) != 2 ||
+	if err := json.Unmarshal([]byte(r.Out), &n); err != nil || !n.Internal || n.EnableIPv6 || n.Driver != "bridge" ||
+		n.Options["com.docker.network.bridge.gateway_mode_ipv4"] != "isolated" || n.Options["com.docker.network.bridge.gateway_mode_ipv6"] != "isolated" || len(n.Containers) != 2 ||
 		n.Containers[instance.ID].Name != unit || n.Containers[server.ID].Name != "exit-kernel" {
 		t.Fatalf("%s must hold only the instance and the kernel: %+v, %v", unit, n, err)
 	}

@@ -44,6 +44,7 @@ type Machine struct {
 	Name, Root   string
 	Work         string   // its working directory
 	Runtime      bool     // its containers have a container runtime of its own
+	daemon       string   // the full id of the labelled outer runtime container
 	image, netns string   // the image of its containers, and the container whose network namespace they join
 	opts, env    []string // the options of docker run of its containers, and their variables
 }
@@ -222,7 +223,7 @@ func (m *Machine) StartRuntime(engine Engine) {
 			t.Fatalf("the container runtime of the %s did not answer within a minute:\n%s", m.Name, out)
 		}
 	}
-	m.env, m.Runtime = append(m.env, "DOCKER_HOST=unix://"+sock), true
+	m.env, m.Runtime, m.daemon = append(m.env, "DOCKER_HOST=unix://"+sock), true, id
 	if len(engine.Resolver) != 0 {
 		version := strings.TrimSpace(m.Must("", "docker", "version", "--format", "{{.Client.Version}} {{.Server.Version}}").Out)
 		t.Logf("%s: client and engine %s; daemon flags %q", m.Name, version, flags)
@@ -230,6 +231,28 @@ func (m *Machine) StartRuntime(engine Engine) {
 			t.Fatalf("%s does not use the pinned runtime", m.Name)
 		}
 	}
+}
+
+// RunID distinguishes resources of this exit from every other run.
+func (m *Machine) RunID() string { return m.owned.token }
+
+// RuntimePIDs lists only the processes of this machine's own outer
+// container. The inner runtime has no ps (ADR-047 decision 39, row 8).
+func (m *Machine) RuntimePIDs() []string {
+	m.T.Helper()
+	if !m.Runtime || !m.owned.owns("container", m.daemon) {
+		m.T.Fatal("cannot identify the runtime container of this exit")
+	}
+	pids := strings.Fields(Docker(m.T, "top", m.daemon, "-eo", "pid"))
+	if len(pids) < 2 || pids[0] != "PID" {
+		m.T.Fatal("the runtime did not report its processes")
+	}
+	for _, pid := range pids[1:] {
+		if n, err := strconv.Atoi(pid); err != nil || n <= 0 || strconv.Itoa(n) != pid {
+			m.T.Fatalf("invalid process id %q", pid)
+		}
+	}
+	return pids[1:]
 }
 
 // Dial dials each of addrs from the environment.
