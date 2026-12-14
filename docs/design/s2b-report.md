@@ -6,6 +6,9 @@
 - Status: **a working record, not the exit report.** S2b is open. [`ADR-063`](../adr/ADR-063-s2b-scope.md) decision 32 closes it on the owner's approval of this file "in the form of the S2a report: every decision of this ADR with its status and its evidence". That table is written at the exit. Until then this file holds what the work must not lose before it: how the history meets a working rule (§1), work that was held back (§2), the limits that the fixes of the first review, the work of group 1 and the answers to its review round left (§3) and the points that wait for the owner (§4).
 - Covers: the first batch of S2b with the answers to its review, the 41 commits `fbb1e73` to `3eb10d7` on `62675bd`, and the commit that adds this file. The answers that concern the mark of a test expected to fail stand at the head of the line, before the first commit that marks a test of other code (`a461874` to `93c0236`); the others follow the commits they fix (`91c07fe` to `3f6a334`), and the cap that the owner set for the mark comes last (`3eb10d7`).
 - Covers also group 1 of [`ADR-063`](../adr/ADR-063-s2b-scope.md) decision 30, the protocol, the modules, the adapter generator and the `contrib` minor of the toy registries: the 49 commits `5fb580a` to `d1ee508` on `09adc20`, which merges into the line `main` with the records of the owner answers of 2026-11-30 on group 1 (`f97a00c`); the ten commits `6b332bd` to `30323dd` that answer the findings of its review round and of its runs; and the commit that records them here. The review round found three tests of the group that landed with their code and one test that fails at random, so the line was written again from `c2845f9`, the last commit it kept: the 41 commits `e32cd0b` to `d1ee508` are the 39 commits `780d3c5` to `a67e5ff` of the earlier line, with the changes that §1 and §5 name, and two more. The owner answers of 2026-11-30 on group 1 are numbered 1 to 18; the addition of 2026-11-30 under ADR-041 decision 35 lists where each is recorded. It covers also the 14 commits `dcd1a05` to `158d630` that carry the owner answers of 2026-12-01 on group 1 and the two fixes that a text already decides (§4 (g)), picked from four lanes in turn, the kernel side, `sdk/remotehost`, the adapter generator, and `boot` with the records, on `963ba58`, which merges into the line the records of those answers in the ADRs (`90402d1` to `d4ed884`); and the commit that records their marks and runs here. It covers also the ten commits `a8afea0` to `857c4f9` that answer the six findings of the review of that line, none of which needed an owner answer, each after its failing cases, and the commit that records them here; and the twelve commits `38aec55` to `dbcf4c3` that answer the nine findings of the second review of that line, two of which name one fault, none of which needed an owner answer, each after its failing cases, and the commit that records them here. It covers also the four commits `a99a272` to `7a1f0d8` that carry the kernel side of the second owner answers of 2026-12-01 on group 1, each fix after its failing cases, and the commit that records them here. It covers also the three commits `27615fc` to `69cb706` that answer two tests older than group 1 that fail at random and so can fail `make check` on any commit, `TestPluginCheckOnEveryPlugin` and `TestFaultRows`, and the commit that records them here. It covers also, recorded 2026-12-02, the ten commits `8979ce8` to `06febdf` on `1069003` that answer the five findings of the review of the line that carries both sets, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the twelve commits `8ed299a` to `8f936fd` on `609a698` that answer the seven findings of the second review of the line that carries both sets, two of which name one fault, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the ten commits `159bda3` to `2e4e1e1` on `b320862` that answer the five findings of the third review of the line that carries both sets, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the three commits `fbf1b6c` to `33f8021` on `1051383` that carry the kernel side of the owner answers of 2026-12-02 on group 1, a guard that passes on its base and a fix after its failing case, and the commit that records them here. It covers also, recorded 2026-12-02, the four commits `75cc4a8` to `73b8c00` on `f671381` that carry the part of `sdk/remotehost` and of the adapter generator of the owner answers of 2026-12-02 on group 1, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the six commits `ea0ae5f` to `a2aa3c4` on `40672e2` that answer the four findings of the review of the line that carries the owner answers of 2026-12-02 on group 1, two of which name one fault, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the eight commits `28cf206` to `10fe838` on `ba2e1dc` that answer the four findings of the second review of that line, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the four commits `dcbd6b4` to `c5a4066` on `803921e` that answer the three findings of the third review of that line, two of which name one fault, none of which needed an owner answer, each fix after its failing case, and the commit that records them here. It covers also, recorded 2026-12-02, the twelve commits `cf73566` to `6e2d40e` on `b5e58fa` that answer the five findings of the fourth review of that line, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-02, the two commits `4a65be1` and `bac8327` on `8db10a5` that carry the kernel side of the second owner answers of 2026-12-02 on group 1, a guard that passes on its base and the documentation of the package, and the commit that records them here. It covers also, recorded 2026-12-02, the four commits `f64d2e2` to `92b5f31` on `17904a4` that carry the part of `sdk/remotehost` of the second owner answers of 2026-12-02 on group 1, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-03, the six commits `e7ed78e` to `841735a` on `e2d5534` that answer the two findings of the review of the line that carries the second owner answers of 2026-12-02 on group 1, neither of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-03, the four commits `49dea41` to `63a6db2` on `13bc089` that answer the two findings of the second review of the line that carries the second owner answers of 2026-12-02 on group 1, neither of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-03, the six commits `8a4155d` to `94c3c46` on `6e3d72c` that answer the three findings of the third review of the line that carries the second owner answers of 2026-12-02 on group 1, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-03, the seven commits `749e7e5` to `c1ee430` on `ccf718b` that answer four of the five findings of the fourth review of the line that carries the second owner answers of 2026-12-02 on group 1, none of which needed an owner answer, the fifth no fault (§1): a fix of a test, whose evidence is its run under load, and three fixes, each after its failing cases; and the commit that records them here. It covers also, recorded 2026-12-03, the five commits `eab13f1` to `4c238dc` on `40ba7cc` that answer the three findings of the fifth review of the line that carries the second owner answers of 2026-12-02 on group 1, none of which needed an owner answer: a fix of a test, whose evidence is its run under load, and two fixes, each after its failing cases; and the commit that records them here. It covers also, recorded 2026-12-03, the six commits `504cd56` to `93e4ed4` on `2826d3c`, which merges into the line `main` with the record of the owner answers of 2026-12-03 on group 1 in ADR-041 (`1bfb29f`), that carry those answers, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-03, the eleven commits `8507e1a` to `d9008a9` on `85f6be7` that answer the ten findings of the file-by-file audit of the kernel side of that line, none of which needed an owner answer: seven fixes, in five pairs each after its failing cases, and a commit of documentation for three; and the commit that records them here. It covers also, recorded 2026-12-03, the 21 commits `69670f7` to `a84da07` on `85f6be7` that answer the findings of the audit, file by file, of `sdk/remotehost` of that line, with the bound of the `Hello` that the kernel side reads, none of which needed an owner answer: a fix of the comment of a helper of the tests, with no mark, and ten fixes, each after its failing cases; and the commit that records them here. It covers also, recorded 2026-12-03, the 16 commits `f22d370` to `16a959b` on `85f6be7` that answer the 18 findings of the adapter generator and of the root package of `sdk/remote` of the audit of the line, file by file, none of which needed an owner answer, each fix after its failing cases, and the commit that records them here. It covers also, recorded 2026-12-03, the seventeen commits `7205a6c` to `1bdd001` on `85f6be7` that answer the eighteen findings of the build and its boundaries of the file-by-file audit of group 1, none of which needed an owner answer: eight fixes, each after its failing cases, and a guard that passes on its base; and the commit that records them here. It covers also, recorded 2026-12-03, the sixteen commits `6576598` to `c4cd2da` on `85f6be7` that answer the seventeen findings of the audit, file by file, of `boot`, the loader and the guard of the toy registries, none of which needed an owner answer: eight fixes, each after its failing cases, two of which answer ten findings together, with two corrections of documentation in the fix whose rule they document; and the commit that records them here. It covers also, recorded 2026-12-03, the three commits `37acfd9` to `e6a4f23` on `85f6be7` that answer three of the four findings of the audit, file by file, of the line that carries the owner answers of 2026-12-03 on group 1 that concern its tests and this record, none of which needed an owner answer: two fixes of tests that failed at random, whose evidence is their runs under load, and a fix of the doc of a helper of the tests, with no mark; the fourth, on a test of the recording fakes, is answered by `4143ffd` above (§1); and the commit that records them here. It covers also, recorded 2026-12-04, the line of the 90 commits `8507e1a` to `fcc7d88`, which picks onto `85f6be7` in turn the six sets of answers to the audit, file by file, above, each written on `85f6be7`: the kernel side, `sdk/remotehost`, the adapter generator with the root package of `sdk/remote`, the build and its boundaries, `boot` with the loader and the guard of the toy registries, and the tests with this record; and the commit that records it here. The ids that this file names for those answers are those of that line (§1). It covers also, recorded 2026-12-04, the eleven commits `790119e` to `1c62c55` on `af2b624` that answer the five findings of the exhaustive audit, file by file, of that line, three in `sdk/remotehost` and two in the adapter generator, none of which needed an owner answer, each fix after its failing cases, and a commit that drops four lines that removed marks left in the docs of tests; and the commit that records them here. It covers also, recorded 2026-12-04, the thirteen commits `7ee9a05` to `644ee81` on `0b44612` that answer the eight findings of the review of that line, two of which name one fault, none of which needed an owner answer: a fix of the doc of `start`, with no mark, and five fixes, each after its failing cases, and the plugin's side of one of them, after its failing case; the count of the lines of `sdk/remotehost` that §5 gave is answered in this file; and the commit that records them here. It covers also, recorded 2026-12-04, the sixteen commits `c3d1b90` to `8178567` on `eb02b52`, which merges into the line `main` with the record of the owner answers of 2026-12-04 on group 1 in ADR-041 (`4437297`), that carry those answers: seven fixes, each after its failing cases, and two commits of documentation, one of the kernel side for the answers that change no code and one that names the set in `sdk/remotehost`; and the commit that records them here. It covers also, recorded 2026-12-04, the twelve commits `6d861b4` to `bd89fec` on `610728d` that answer the seven findings of the review of the line that carries the owner answers of 2026-12-04 on group 1, none of which needed an owner answer: a commit of documentation of the kernel side, with no mark, five fixes, each after its failing cases, and a fix of a test that failed at random, whose evidence is its run under load; and the commit that records them here. It covers also, recorded 2026-12-04, the seven commits `f0a6789` to `84f3868` on `f345e37` that answer five of the six findings of the review of that line, none of which needed an owner answer: two fixes, each after its failing case, and three guards of tests with no mark; the sixth does not reproduce against `make check` (§4 (g)); and the commit that records them here. It covers also, recorded 2026-12-04, the eleven commits `d99b2cc` to `8dd4a6d` on `1341472` that answer the nine findings of the review of that line, none of which needed an owner answer: three fixes, each after its failing cases, and five commits of guards of tests with no mark, which answer the six others; and the commit that records them here. It covers also, recorded 2026-12-04, the nine commits `ff532df` to `37a90f7` on `e3f1ef0`, which merges into the line `main` with the record of the second owner answers of 2026-12-04 in ADR-041 and ADR-063 (`d713ea1`), that carry answers 1 to 4 of that set and answer at their root two tests of S0 older than group 1 that failed at random: three fixes, each after its failing cases, two commits of documentation that change comments alone and a guard of a test with no mark; and the commit that records them here. It covers also, recorded 2026-12-05, the commit that records here the confirmation round on `b712ac5` and the findings of low severity that it leaves, which changes this file alone. It covers also, recorded 2026-12-05, the ten commits `49b1bfb` to `94a9a36` on `7bf48e9`, which records the owner answers of 2026-12-05 in ADR-041, that fix five of the seven findings of low severity of that round, two of them by those answers, each fix after its failing cases; and the commit that records them here, with the corrections of this record that the other two owe, by dated notes. It covers also, recorded 2026-12-05, the four commits `7bafd1f` to `bc801aa` on `132fabb` that fix the two findings of low severity of the review of that line, one on the fix of (q) 4 and one on that of (q) 1, neither of which needed an owner answer, each fix after its failing cases; and the commit that records them here. It covers also, recorded 2026-12-05, the merge `3fe0bf0`, which brings into the line from `main` the records of the owner answers of 2026-12-05 on group 2 (G2-Q1 to G2-Q16 and G2-QA to G2-QE, each option (a)), and the two commits `82b9e77` and `34c5c90` of lane K of group 2 on it: the caps of answer G2-Q10, and two guards of the kernel that pass on their base, with no mark; and the commit that records them here. It covers also, recorded 2026-12-05, the five commits `7622c90` to `cf2bb35` of lane A of group 2 on `8ccfe2a`: the waits of the offers taken out of `Timings` by answer G2-QB, and the TLS dial of the kernel side and the check of the pin at each liveness check, each after its failing cases; and the commit that records them here. It covers also, recorded 2026-12-05, the ten commits `4a2def3` to `bc017ae` of lane B of group 2 on `fcb810a`, five test commits each followed by the commit that removes its marks: the fields `remoteProtocol` and `remote` of `serves`, their reader and their writer in one commit; the majors clause of check 3 and the contribution-set clause of check 9 at every entry point; the handshake entry of the gate; the trust clauses of a remote row at boot of answer G2-Q9; and the proxy code as a second subject of a remote row, which the note of 2026-12-05 at ADR-063 decision 30 places in group 2; and the commit that records them here. It covers also, recorded 2026-12-05, the six commits `babb992` to `f98c4cf` of lane C of group 2 on `4995dff`: the test definition `probe` of answer G2-Q11 with its generated Go in the wire directory of the tests, `test/remotewire`, the rows of U2 of that directory, the lines of the root `go.mod` and of the register, the plugin half of `probe` and the main of a remote test plugin, with their cases against a scripted kernel, each deliverable after its failing cases; and the commit that records them here. It covers also, recorded 2026-12-05, the two commits `47ec6f7` and `1ef834c` of lane P of group 2 on `4c94ce9`, the one function that makes a pair of answer G2-Q8, its test commit first; and the commit that records them here. It covers also, recorded 2026-12-05, the line that picks lanes A, B, C and P of group 2 in that order, each written on `8ccfe2a`: the 27 commits `7622c90` to `f64e88c`, and the commit that records the line here. It covers also, recorded 2026-12-05, the two commits `8f36d6b` and `233867c` of lane F of group 2 on `1b702ea`: the factory of the module table that both generators write beside `Modules`, which `dist.Table` and the generated `Load` hand on as `Registry.Remote`, its test commit first; and the commit that records them here. It covers also, recorded 2026-12-06, the eight commits `dc71433` to `ed5b39d` of lane E of group 2 on `1c8b0c1`, the head of lane D: the row of U2 of the proxy plugin and the proxy core, each test commit first; and the commit that records them here. It covers also, recorded 2026-12-06, the four commits `6664100` to `6134f05` of lane G of group 2 on `9392cfe`, the head of lane E: the proxy value and the install of a remote test plugin by the harness, each test commit first; `f734680`, the fix of a case older than lane G that `make s1-suites` met; the three commits `7a29307` to `e6a4680`, cases 3 to 7 of the S2b part of ADR-034 and the fix that case 7 asks for, the test commits first; `44ef770`, the fix of the case of the adapter table that `make builder` met; and the commit that records them here. It covers also, recorded 2026-12-07, lane R3 of group 3 of [`ADR-063`](../adr/ADR-063-s2b-scope.md) decision 30, the operations library, the artifact, the unit with its credential and its network, and the commands, on `aae9209`, the merge of group 2 into `main`: `d02b528`, the dated notes of what group 3 owes before its code; `a7f1020`, the run of the fence of `plugin verify`; and the commit that opens the record of group 3 here. It covers also, recorded 2026-12-07, the commit `c537704` of lane K3 of group 3 on `4c938da`: the caps of G3-D1, which the note of 2026-12-07 at ADR-063 decision 36 records, with no mark; and the commit that records it here. It covers also, recorded 2026-12-07, the six commits `5ca6721` to `4cdee02` of lane D3 of group 3 on `2e34100`: the mark of one case of a suite, `launch` 0.5 and `operations` 0.5 with their fakes and their suites, and the cases of remote code that join the suite of `operations` with the code of their lanes; and the commit that records them here, with the note of 2026-12-07 at ADR-061 decision 46. It covers also, recorded 2026-12-07, the twelve commits `0be9cf7` to `e4be899` of lane G3 of group 3 on `c91375f`: the runtimes of a statement with check 10 and their writers, the one-row clause of check 8 on a remote bundle, the clause of the unit in the denial of a remote row, `requires.remoteProtocol` from plugingen, check 1 on `entrypoint` and the other fields of remote code, and `examples/echoer-remote` with its row of U2; and the commit that records them here. It covers also, recorded 2026-12-07, the four commits `b6f734f` to `07260c0` of lane X3 of group 3 on `d97064f`, the head of lane G3: the pinned container runtime with the targets `container-runtime` and `remote-runtime` and the job `remote-runtime`, and the pinned Fedora machine with the target `systemd-units` and the job `systemd-units`, each test commit first; and the commit that records them here. It covers also, recorded 2026-12-08, the line of gate I1 of group 3, which picks lanes D3, G3 and X3: D3 and G3 as written, `5ca6721` to `d97064f`, and X3 on `d97064f` as `b6f734f` to `ecf0b49`; and the commit that records it here. It covers also, recorded 2026-12-09, the four commits `71abc72` to `b9003ae` of lane B3 of group 3 on `b616fc3`, the line of gate I1: `internal/remotesuite`, the text of the test file of `suites/runtime-remote.test`, the remote form of `Suite` on a local process, and the embed of the binary in a release with the checks that fail closed, each test commit first; and the commit that records them here. It covers also, recorded 2026-12-08, the two commits `c5354e1` and `6dd3aa4` of lane C3 of group 3 on `b616fc3`, the head of gate I1: the commands `plugin start` and `plugin renew-kernel` and the remote forms of the other commands of `command-plugin`, the test commit first; and the commit that records them here, with the note of 2026-12-08 at ADR-061 decision 45. It covers also, recorded 2026-12-09, the line of gate I2 of group 3, which picks lanes A3, B3 and C3 in that order on `b616fc3` as `4bcc430` to `6656437`; and the commit that records it here. It covers also, recorded 2026-12-09, the nine commits `0e49b6d` to `4372fc9` of lane T3 of group 3 on `d11c4d0`, the head of gate I2: step 3 on a remote Go plugin, the remote Go form of `plugin new`, `plugin check` of remote code and the switch of ADR-061 decision 62 in the test job, each test commit first; and the commit that records them here. It covers also, recorded 2026-12-09, the ten commits `c7d9f79` to `14cc3a7` of lane U3 of group 3 on `d11c4d0`: `Unit`, `plugin start`, the refusals of `plugin enable` of a remote row, the stop of `plugin disable` and `plugin remove`, and `plugin renew-kernel`, with their cases on the container runtime and in the machine, each test commit first; the line of gate I3, which picks lanes U3 and T3 in that order on `d11c4d0` as `5d9e34e` to `cae3dc1`; the eight commits `80f288f` to `cb2acfd` of lane V3 on `4a6b4ab`, the line of gate I3: `Boot`, the runner container of `Suite`, and `plugin verify` and `plugin smoke` of remote code, each test commit first; the line of gate I4, which holds lane V3 as written; the commit that records each of them here; the commit of lane W3 that records group 3 here; and the 22 commits `3b29f21` to `542fe35` of the fixes of the review round of group 3 on `a8a57da`, each test commit first, with the commit that records them here. It covers also group 4 of [`ADR-063`](../adr/ADR-063-s2b-scope.md) decision 30, the Python SDK, on `70a31b66`: the 54 commits `6115655b` to `56cad7af`, the three records of R4 first, the caps of K4, the three checks over `python/` of P4, `launch` 0.6 and `operations` 0.6 of D4, the interpreter with the dependency set, the build and the Python job of X4, the Python output of the adapter generator and of the definition lint of G4, the manifest side of `aiops-sdk` of M4, `serve()` and its cross tests of S4, the Python form of `plugin check`, the step-4 dispatch and the fixture of F4, the template, the example and the jobs of T4, each test commit first, and the seven fix commits that no lane of the plan names; and the commit of lane W4 that records them here, whose §5 waits for the integrator.
+- Group 5 through `e16f5a01`: the five matrix cells, the proxy bounds,
+  the remote verdict and the Go and Python exit. See §1 for the marks,
+  §4 (br) for the choices and §5 for the separate runs.
 - Status vocabulary, as in the S2a report: **met**, **met with recorded exception**, **pending** (a run, an edit or a decision is still needed), **not met**.
 
 ## 1. Decision 29, test first: met
@@ -1280,23 +1283,43 @@ Each introduced one mark beside the five pending failure-matrix cells.
 
 The group starts at `e1adb4ba`. R5 adds records, not cases. `20e8a3b7` puts
 the resolver tool in the register before the repeat run. `32059819` records
-the results and decisions that precede the code. The five matrix marks are
-inherited, not five new marks. M5 must first make the missing programs fail
-inside those marks (G5-D37). V5 and the steps of E5 follow decision 29: mark
-a failure on its base, name its owner and remove the mark with the fix. A
-passing step is a guard, not an expected failure (G5-D24).
+the results and decisions that precede the code. M5 made the missing
+programs fail within the five inherited marks before adding the programs
+(G5-D37). The group added sixteen marks. None remains at `e16f5a01`.
+A passing case on its base is a guard, not an expected failure (G5-D24).
 
 | Test commit | Marks | Form | Removed by |
 |---|---|---|---|
-| `459fccf` | 4 | `Set`: `stub-remote-hang`, cells 11.1 to 11.4 | Pending |
-| `459fccf` | 1 | `Set`: `stub-remote-ignore-deactivate`, cell 20.3 | Pending |
+| `459fccf` | 4 | `Set`: `stub-remote-hang`, cells 11.1 to 11.4, exercised by `4c0153bc` | `0576c982` |
+| `459fccf` | 1 | `Set`: `stub-remote-ignore-deactivate`, cell 20.3; `05ecdc55` exposed the missing deadline report | `cfae3e60` |
+| `606f1fb8` | 3 | `Run`: the handshake bound, reconnect activation and the effective `--limits` | `086cf7e8` |
+| `0a91ea32` | 1 | `Test`: file opens, lookup and the two outcomes of a connected client | `f55320eb` |
+| `a4a0db32` | 1 | `Run`: removal needs the resource id and the label of this exit | `6216f46e` |
+| `362e48b2` | 1 | `Run`: sign the finished server image as well as its distribution manifest | `1cf9865e` |
+| `88e00973` | 1 | `Run`: the reason of the unanswered instance in the final verdict | `657813b0` |
+| `91d5ad20` | 1 | `Run`: the non-ACTIVE state beside the reason, not part of it | `db92a946` |
+| `2ac72523` | 1 | `Run`: serve a private changed copy under its original digest | `38342733` |
+| `1efe8e66` | 1 | `Run`: observe the connection end separately from the incompatible `Hello` | `9549277f` |
+| `26c8225c` | 1 | `Run`: the operator sees the pids of its own pinned engine | `0d506512` |
+| `40423845` | 1 | `Run`: reject private output before writing either stream to a verbose log | `ab125810` |
+| `df991f5f` | 1 | `Run`: distinguish an unnumbered fixture bridge from an absent interface | `f168a558` |
+| `26fd655d` | 1 | `Test`: distinguish an archived fiber that missed its deadline from one that finished on time | `bb7369df` |
+| `edbfdbbc` | 1 | `Run`: stage only the four pinned programs in a fresh daemon filesystem | `6ed6df5f` |
+| `a83d1d3d` | 1 | `Run`: supply a registry provider on the smoke profile even when `uses` is empty | `e16f5a01` |
+
+The first draft of `1efe8e66` failed the module check. The marked test
+temporarily needed `sdk/testkit` in `sdk/remotehost`, but the two matching
+dependency lists had not changed. Before publication, `1efe8e66` added
+the dependency and both permissions. `9549277f` removed all three. The
+seven later trees in the rewritten segment did not change.
 
 ## 2. Work held back: the sidecars definition and its provider
 
-Note of 2026-12-14: **group 5 pending**. Group 4 merged as `e1adb4ba` on
-`main`, after phase A (`70a31b66`). Group 5 still owes the proxy bounds, the
-five matrix cells, the remote exit and the confirmation round. The probe in
-§5 is a check of the runtime settings, not the exit.
+Note of 2026-12-15: **group 5 passed I1 on `e16f5a01`.** Group 4 merged
+at `e1adb4ba` after phase A (`70a31b66`). The five matrix cells, including
+the reconnect variant of 11.1, passed without marks. Both S2a paths and
+the 17 subtests of the Go and Python exit passed (§5). The confirmation
+round and the merge gate of ADR-063 decision 30 remain open.
 
 Note of 2026-12-13: **group 4 passed the review part of the merge gate on
 `c0e7e0a7`.** All six clusters returned with no high or medium finding. The
@@ -1396,6 +1419,11 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   Note of 2026-12-07, on phase A of the exit of S2b: "No lookup drops a hold" in the note of 2026-12-07 above names the hold of a check. A lookup that finds the line of a name that a report holds with another attempt, or 60 s after an offer with no report since, drops that report, as the first paragraph of this entry has it, and from `ade9dfd` it asks for the check and times an offer 5 s later, as a report does, so a consumer that the report left PENDING is admitted at once, or within one wait where that request fails. The request has the kernel run the check again, so the offer is a backstop for a request that fails and normal running does not need it (§4 (ae) 1). From `6cfac9a` a report of the attempt that a report holds, before the offer of that hold, keeps the hold, its time and its wait, and logs nothing (§4 (ae) 2).
 - **The waits on the clock** (`be039e6`). One tracked goroutine holds one timer, for the earliest offer that is due, and arms it again at each change; each offer is one request of the check for every name due then.
 - **What the proxy reads of the load deadline** (`2a196e4`, `2e452ad`), recorded 2026-12-06. The kernel gives no `Apply` its load deadline and `sdk/kernel` does not change, so the proxy cannot reckon "four fifths of what is left of the kernel's load deadline" (ADR-041 decision 16). At load its handshake wait is `Timings.Handshake` from the start of `Apply`, which holds the bound where the `Timings` that a distribution passes fit its limits, as the test distribution passes shorter ones (the case of a dial with no answer runs under 10 s with the zero `Timings` and under 1 s with a wait of 400 ms); Activate runs under the context of the activation, which the kernel ends at its load deadline, with the end of the reconnect budget as the deadline that the kernel side asks for. On a reconnect Activate has what is left of the budget, not the load deadline in full. §4 (v).
+  Superseded by `086cf7e8` (§4 (v)). Boot passes the effective duration
+  after `--limits`. Every attempt shares the load end reckoned from
+  `Apply`. After a loss the handshake wait is capped again by four fifths
+  of the time left. On reconnect, activation gets the shorter of one full
+  load duration and the remaining reconnect budget.
 - **Each registration is a child fiber** (`2a196e4`). The kernel unwinds no one effect of a fiber alone, so each accepted contribution is a child fiber of the proxy, an effect of its fiber, whose `Apply` registers it with the dispatcher and whose disposal unwinds it. A dispatcher guards each activation that registers, so each registration of a proxy row has its own guard and breaker, where an in-process row shares one. §4 (w).
 - **Callbacks and listeners before the contract of answer G2-Q7** (`2a196e4`). The proxy judges a `Callback` and a listener `Register` on the gate and refuses them with the check; one that the gate admits is answered `unknown`, since no value that it injects has a wire form before lane G lands the contract in the root package of `sdk/remote`. Note of 2026-12-06: from `3ee9aec` the proxy serves both through the wire forms of answer G2-Q7, on the value of the key that its caller passes (lane G above).
 - **The process state of the proxy** (`2a196e4`). The replica and the count of epochs are package variables of the internal package, the one form that outlives each value that the loader builds again; plugin vet prints each as an `allow-var` exemption with its reason.
@@ -1441,14 +1469,29 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 - **The jobs of lane X3** (`5c89f2a`, `07260c0`), recorded 2026-12-07. `make container-runtime` stops the docker service of the machine, so it runs where `CI` is `"true"` alone, and no run outside a runner of CI has made it; its first run is the job `remote-runtime`. The local runs of §5 ran `make remote-runtime` on the engine of the host, 29.10.1, and `make systemd-units` under QEMU 10.2.1 with KVM, not the pinned revision of noble; the jobs run both on their pins. The machine boots with emulation where the runner has no KVM, and no run has measured that path against the 90 minutes of the job. The packages of polkit enter the machine by their SHA-256 alone, since the image holds no key of Fedora in its RPM database (§4 (ai)). The rules of polkit and sudo and the line of the registries configuration are the job's, an operator's setup that no file of the project installs on a host (ADR-061 decision 48, its note of 2026-12-07). The engine in the machine runs with its SELinux support off, its default, so the containers of the Docker unit run as `unconfined_t`. Rootless Docker, a reboot of the machine with lingering on, and the systemd of an operator's host are not run.
 - **The callback of step 4 on the `aiopsctl` of the test release** (`9bf4797`, `b9003ae`), recorded 2026-12-09. No case runs step 4 of a plugin that uses `probe` on the binary that the `aiopsctl` of the test release embeds (§4 (ak) 2). The point rests on the mark `callback` of `probe` in the serves of the test release, on the check of the marks that its second phase passes, which fails a build whose binary lacks the fake of a definition marked `callback`, and on the case of `internal/authoring` that runs step 4 of a plugin that uses `probe` on the overlay compile of the same text against the serves of `test/dist`. The embedded binary runs end to end in lane T3's case of the remote forms on that `aiopsctl`.
 - **Steps 4 and 5 of a remote Go plugin on an `aiopsctl` built in the repository** (`770ff12`), recorded 2026-12-09. Outside the root module the binary that drives a remote process is the release's alone, so `plugin check` of a remote Go plugin in a module of its own stops at step 4 with the error that names the binary, and prints no step, as the suites of a pack do on the same `aiopsctl` (§4 (an) 2). The template job reaches steps 1 to 3 through that stop, and runs the plugin's own and generated tests itself; steps 4 and 5 of the form run in the builder job alone, on the `aiopsctl` of the test release.
+  Group 5 also runs both steps in G1 on its own test release. An
+  `aiopsctl` built in the repository still lacks that embedded binary.
 - **Two obligations of each suite in the runtime remote** (`4372fc9`), recorded 2026-12-09. The kernel side meets `<registry>/cancel` and `<registry>/release` whatever the plugin does, so step 5 of a remote Go plugin never names them, and a plugin that answers a cancelled call late or keeps state after its release passes them there (§4 (an) 6).
+  P1 confirms the same result for the Python stamper. The work list
+  names the three failures, not these two passes (owner answer of
+  2026-12-15, ADR-061 decision 51).
 - **Step 7 of the remote example in `make check`** (`770ff12`), recorded 2026-12-09. `make check` holds no container runtime of its own: on a host whose default engine answers, step 7 of `examples/echoer-remote` builds its image there, which leaves the layers of the build in the build cache of that engine, and on a host with none it is not run and printed. The test job of CI sets the switch on the pinned runtime, so there it runs on every commit (`d299728`).
 - **The line of the wait of `plugin start`** (`6dd3aa4`), recorded 2026-12-08. `plugin start` prints it in the order of ADR-061 decision 45, after the line of the instance, so it reaches the terminal once the wait of 5 s has ended, with the other lines, and not as the wait begins (§4 (al) 1). The step that makes the network of the kernel container on Podman comes the same way, after the line of the instance and before the line of none (§4 (al) 5). Until lanes U3 and V3 land, the words of the refusals of `plugin start`, of the step of the network of the kernel container on Podman, of the stop that failed in `plugin disable` and `plugin remove`, of the line of the systemd target and of the not-running line of `plugin enable` stand in the cases of `command-plugin` as the texts word them, on its stub; the library writes them, and its own cases hold them.
 
 - **The reason of a failed remote row in the final result** (lane U3), recorded 2026-12-09. For rows 3 and 4 of ADR-061 decision 52, an instance that did not answer, a peer that is not the pinned instance, one that refused the kernel's certificate and one that did not complete the TLS handshake, the proxy gives the row the reason of that decision, and the reason reaches the log of the kernel; the final result that `aiopsctl` prints names the row with "created, changed or enabled by this generation and not ACTIVE" (`plugins/reload/internal/engine`, `why`), without the reason that the decision has stderr hold. The runtime cases of the lane hold the rollback in the output of `aiopsctl` and the reason in the log of the kernel container. The verdict of `reload` is not the code of the lane: the point is open, for the lane that owns it, before the S2b exit.
+  Group 5 (`db92a946`, `657813b0`): the proxy records the first-party
+  reason on the mount. `loader` 0.3, suite 2, exposes it on `Locate`;
+  the judge returns it in the existing row detail, while the command
+  prints the state separately. The failed verdict keeps its reason after
+  rollback, and the next successful activation has none. The wire format
+  and the definitions of `composition` and `reload` did not change.
 - **What `Unit` reads of the host** (`7803361`), recorded 2026-12-09. "The host holds an address in it" is read from the interfaces of the host that `aiopsctl` runs on (§4 (am) 2), so an engine that runs in another network namespace, a remote `DOCKER_HOST` or a rootless Docker, is read as one in which the host holds no address; the target is the service manager of that host.
 - **Two cases that the machine does not make** (§4 (am) 13), recorded 2026-12-09: the policy rule withheld from `plugin disable` on the systemd target, and rootful Podman, each held by T1 cases and by the case of `command-plugin`.
 - **What the cases of lane V3 do not make**, recorded 2026-12-09. A copy whose image is changed under the pinned digest is not a case of `make remote-runtime`: on Docker with its containerd image store the content that the build of the pack left there answers the pull by that digest and the registry is not reached, so the case waits for the clean machine of the exit (group 5); the step `image` fails on a pull that the runtime refuses in the T1 cases of the library. No case starts a process other than the instance that answers the runner, which the pin that the kernel side compares refuses (ADR-041 decision 21), and the route out of the instance is held by the cases of the unit of lane U3, on the same renderer and network. `internal/container` has no case of its own in `make remote-runtime` for `Boot` and the runner container, which `TestRemoteVerifyAndSmoke` and `TestSystemdUnitsVerifyOnPodman` make end to end. The words `no kernel image: <what>: <error>` and `no suite run: exit <status>: <error>` are held by T1 cases, and by no case of `fixtures/commands/`, which ADR-061 decisions 78, 84 and 85 name.
+  Group 5 puts the three changed copies before either successful verify
+  on the clean machine. Only a failed pull may omit a second image digest;
+  the test still needs evidence of a digest error rather than a missing
+  blob. See ADR-061 decision 54 and `test/remote/copies_test.go`.
 - **What no job of group 3 runs** (lane W3), recorded 2026-12-09. The plan of the group lists these, and the lanes leave them so (§4 (ap) 3):
   - rootless Docker, which ADR-047 decision 14 admits: no job runs a unit on it, and `Unit` reads a rootless Docker as an engine in which the host holds no address (§4 (am) 2);
   - SELinux under Docker with its SELinux support on: the engine in the machine runs with it off, so the containers of the Docker unit run as `unconfined_t`; the label of the directory of an instance is written and read back on both units, and a policy reads it on the rootless Podman of the site user alone;
@@ -1467,6 +1510,18 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 - **Unary calls only** (G4-D53, `f32488fd`, `3c563767`), recorded 2026-12-12. `python/aiops_sdk/_calls.py` carries the unit of the unary call alone, and the generator refuses a definition whose method is a stream with "a contribution method is a unary call" (`tools/adaptergen/python.go`); the bidirectional stream of a session is the protocol's and is not a contribution's. L-STREAM leaves S4, and a stream path of a definition lands with the first definition that streams: an author's method that streams is refused at generation and not at run time, so no Python plugin can half-work on a stream.
 - **The report of the Python marks reads one form** (`cf3705a4`), recorded 2026-12-12. `kernelcheck expectfail` reads a Python mark from the literal `@pytest.mark.xfail(strict=True, reason="expectfail: …")` line alone, and a mark behind a name is listed by none of its runs: the 56 marks of `cf3705a4` were written as module constants, `EXPECTFAIL = pytest.mark.xfail(...)` applied as `@EXPECTFAIL`, and `make check` listed none of them from that commit, while the target `python` ran every case strictly and held the mark; `445efff0` and `1feaf061` are the commits that make the cases pass and remove the marks. This is the Python counterpart of the limit that group 1 leaves for a `Set` under another name, and a later Python mark is written in the literal form that the report reads.
 - **Steps 4 and 5 of the Python template on a release binary** (`56cad7af`), recorded 2026-12-12. `TestTemplateJob` asserts steps 1 to 3 of a generated Python plugin on the `aiopsctl` of this repository, and steps 4 and 5 run on no release binary: the test release's `v0.2.0-s2a.test` is no release of the SDK that the template's dependency files pin, which ADR-041 decision 34 refuses, so the case that `TestTestRelease` carried left with `56cad7af`. The reading of G4-D37 that placed it there is corrected by the note of 2026-12-12 at ADR-061 decision 51, and §4 (bc) 37 and (bg) 2 with it.
+  Group 5 supplies a different test release, `v0.0.0-rc.1`, and builds
+  `aiops_sdk` at `0.0.0rc1` from the same checkout. P1 and P2 of the
+  remote exit use that release's `aiopsctl`. The suffix and coverage of
+  `TestTestRelease` itself have not changed.
+- **The two major-version fixtures** (`162279ee`, G5-D21). D1 and D2 use
+  one major-7 image and different signed manifests. Only the first declares
+  the major the image speaks. Neither synthetic statement attests a new run
+  of the obligations at major 7. They distinguish admission from negotiation.
+- **The two clocks in 20.3** (`bb7369df`, G5-D41). The last ACTIVE sample
+  and first absence are observations, not kernel timestamps. The test
+  therefore also requires the exact fiber in the kernel archive without a
+  deadline overrun. An absent record cannot establish a timely disposal.
 
 ## 4. For the owner
 
@@ -1567,6 +1622,10 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   reconnect could otherwise take almost the entire 30 s budget for an
   activation whose load limit is 10 s. ADR-041 decisions 16 and 35 and
   ADR-044 decision 39 record the path. The fix and its tests remain V5's.
+  Closed by `086cf7e8` after the three failures of `606f1fb8`. The tests
+  include a run with `--limits` shortening the load deadline to 500 ms,
+  below the configured 700 ms handshake wait. The row stays PENDING
+  after the report, not FAILED at the kernel's load deadline.
 - (w) **The breaker of a remote row** (§3), recorded 2026-12-06. ADR-041 decision 9 has the proxy register each accepted contribution "as an effect of the proxy fiber", and decision 18 has it unwind one at an `Unregister` and one that a new activation does not take over; the kernel unwinds no one effect alone. Options: (a) as built: each registration is a child fiber of the proxy, so a dispatcher guards each registration, with its own breaker; (b) one effect per registration on the proxy fiber, with an `Unregister` that leaves the entry in the dispatcher until the fiber unloads, which decision 9 does not have; (c) an ADR-034 addition that withdraws one effect, a kernel change. Recommended: (a).
   Note of 2026-12-06, on lane G: under (a) as lane E built it, the case register of the obligations half of each toy suite failed on the proxy fiber, since the kernel lists no child fiber in the ledger of its parent. Lane G keeps (a) and makes each registration also a scope of the proxy fiber, labelled as the registration, whose disposer disposes its child (`3ee9aec`, §3), so the ledger of the proxy fiber holds the registration and an `Unregister` still unwinds it alone. The options and the recommendation stand.
   Note of 2026-12-07: decided under the owner's delegation of 2026-12-05 (G5-D28): (a), as built in `2a196e4` and `3ee9aec`, by the addition of this date under ADR-041 decision 35 on the breaker of a remote row, with a note of this date at decision 9, which record (b) and (c) as not chosen and read the guard of each registration against the guard per (tenant, row) of `07:783`. No code changes.
@@ -1823,13 +1882,13 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
      - (aj) 8: the acceptance line `go list -deps ./cmd/aiops | grep -c internal/container` prints 1, read as no package of this repository at `internal/container` in the closure of `aiops`, which the guard case of `internal/vet` holds.
   2. **The class of `systemctl` (G3-D24)**, as (af) puts it: no register entry, and the row of section 11.3 of the licence record that classes `systemctl` as part of the host's init, which `aiopsctl` runs and neither ships, links nor fetches. The owner's word is still asked; until it, the row stands as (a).
   3. **The points of the lanes that still hold**, each recorded at its place:
-     - the reason of a failed remote row in the final result of `aiopsctl`, rows 3 and 4 of ADR-061 decision 52 (§3, lane U3): it reaches the log of the kernel and not stderr; owed before the S2b exit by the lane that owns the verdict of `reload`;
+     - the reason of a failed remote row, rows 3 and 4 of ADR-061 decision 52: group 5 carries the reason to `aiopsctl` through the verdict (`db92a946`, `657813b0`; §3, G5-D38);
      - the closed directories after a late refusal of install, which stay at 0700 ((aj) 4);
      - the callback of step 4 on the `aiopsctl` of the test release (§3; (ak) 2): the embedded binary now runs end to end in the case of the remote Go forms in `TestTestRelease` (`a8558ff`, `cae352d`), and the callback of `probe` on it rests on the check of the marks and on the case of the overlay compile;
-     - steps 4 and 5 of a remote Go plugin in a module of its own, which run on the `aiopsctl` of the test release alone, in the builder job (§3; (an) 2);
+     - steps 4 and 5 of a remote Go plugin in a module of its own, which run on the `aiopsctl` of the test release alone, in the builder job and now also in G1 of the remote exit (§3; (an) 2);
      - the obligations `<registry>/cancel` and `<registry>/release`, which the kernel side meets whatever the plugin does in the runtime remote (§3; (an) 6; the note of 2026-12-09 at ADR-061 decision 51);
      - what `Unit` reads of the host (§3; (am) 2), and the two cases that the machine does not make, the policy rule withheld from `plugin disable` and rootful Podman (§3; (am) 13);
-     - the four limits of lane V3 (§3): no copy changed under the pinned digest until the clean machine of group 5; no process other than the instance that answers the runner; no case of `internal/container` of its own in `make remote-runtime` for `Boot` and the runner container; and the words `no kernel image: <what>: <error>` and `no suite run: exit <status>: <error>`, held by T1 cases and by no case of `fixtures/commands/`;
+     - the four limits of lane V3 (§3): group 5 now checks the changed image on the clean machine before either plugin image has been pulled successfully (§5); no process other than the instance that answers the runner; no case of `internal/container` of its own in `make remote-runtime` for `Boot` and the runner container; and the words `no kernel image: <what>: <error>` and `no suite run: exit <status>: <error>`, held by T1 cases and by no case of `fixtures/commands/`;
      - check 3 on an image built from another `plugin.yaml` than the artifact holds (ADR-020 decision 38; an addition of the review): held by the case of the handshake entry in the binary ((ak) 1), which the runner of `plugin verify` runs, and by no case of `plugin verify` that builds such an image;
      - what no job of group 3 runs (§3, the entry of lane W3).
 
@@ -2311,11 +2370,22 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 | G5-D36 | Only the author's runtime drops `--bridge none`: the same offline `RUN` then succeeds. The clean engine keeps the S2a flags. | Forcing a network option in production, changing the template, or leaving P2 unable to build. |
 | G5-D37 | Return the missing stub build error through installation so the existing mark covers it. | Moving all scenarios inside the marked body changes reporting; building the stubs first defeats test first. |
 | G5-D38 | Keep the proxy's first-party reason with its mount. `loader` 0.3 exposes the optional text through `Locate`; the judge puts it in the existing row detail. Print the state separately. ADR-044 decision 39, ADR-061 decision 61 and ADR-063 decision 12. | A reason by plugin id survives a remount. Reading logs, parsing peer text or adding a method outside a definition would not meet the contract. |
+| G5-D39 | The Go host records the transport's close after an incompatible Hello (ADR-041 decision 3). No session opened. | Neither the denial nor the intent to close proves the peer observed the end. |
+| G5-D40 | The operator sees the private pid namespace of its own pinned engine. Independently check the first process through `NSpid` on the job host. | A fresh pid namespace hides the process; the job's pid namespace gives the wrong pid and exposes unrelated processes. |
+| G5-D41 | Measure the observed unmount from the last ACTIVE sample, then require the kernel's own archived deadline verdict for the same fiber (ADR-063 decision 20). | The submission clock includes polling and admission. A poll can miss UNLOADING altogether. Absence alone cannot distinguish late disposal. |
+| G5-D42 | Give each disposable daemon private copies of the four pinned programs at startup. The inputs and resolver stay mounted read-only (ADR-054 decision 34). | Executing directly from the host mounts differed from the probe. Baking the programs into an image or using an unpinned runtime is not allowed. |
 
 The owner also confirmed on 2026-12-14 that P2 uses the outcomes of
 `operations.O37`: steps 1–5 pass, 6 and 8 are not applicable, 7 alone is not
 run and reports the missing runtime, and there is no attestation. This is
 the Python author's machine, not the subsequent check on the author's runtime.
+
+For P1 the owner confirmed on 2026-12-15 that the Python skeleton has
+the same rule as the remote Go form. Run all five obligations and require
+exactly three failure lines, one each for `stampers/register`,
+`stampers/stable` and `stampers/stamp`, in both the JSON diagnostics and
+stderr. `stampers/cancel` and `stampers/release` pass on the proxy. The
+alternative of printing a line for each success would change the CLI.
 
 ## 5. Runs
 
@@ -2358,6 +2428,145 @@ completed `RUN` and exported the OCI layout. Each run removed all 17 labelled
 objects and its scratch directory. E5 still owes the real registry and the
 steps on the test release. `make check` on an archive of `20e8a3b7` passed
 in 1,450 s with exactly the five marks of §1.
+
+**Integration through `e16f5a01`.** The common base was `bb5995f7` on
+`e1adb4ba`. `c34ca949` joined the deadline and matrix changes. `22d27e07`
+joined the remote verdict and exit changes. The first two commits after that
+merge correct the measurement of cell 20.3. No change to `sdk/kernel`
+or to the matrix file was needed.
+
+The first three CI runs passed all 14 jobs each: [V5](https://github.com/mutex-solutions/aiops-platform/actions/runs/49244789566),
+[the shared environments](https://github.com/mutex-solutions/aiops-platform/actions/runs/49253114397)
+and [the pinned test environments](https://github.com/mutex-solutions/aiops-platform/actions/runs/49258537434).
+The two S2a paths had the same 21 passing subtests in the same order on
+each of the three heads. None of these runs contained the new S2b job.
+
+The test built the same echoer implementation twice, with protocol major 0
+and major 7. It deliberately reuses the G2 predicate in its signed
+negative fixtures. It does not count an additional successful suite run at
+major 7. On the test registry both graph read-backs retained four manifests
+and named the new subject. The declared major 7 failed check 3 alone; the
+copy declaring 0 passed admission with the same image digest. The actual
+handshake is a separate D2 check. A loopback registry also verified that
+the untagged distribution referrer was in the index and reached the registry
+unchanged. The first build phase stops at the manifest, before linking an image.
+
+The output checks rejected a synthetic private header on either stream
+before printing the command result. In a separate tar of all 11,518 entries
+of the pinned Go module they accepted exactly three unchanged examples.
+Changing one, omitting or repeating it, moving it, putting it in a different
+image, or including a test key body at an allowed path failed the checks.
+Raw and gzip cases also cover a body split across reads. The gzip cases
+reject a truncated trailer.
+
+At `22d27e07` the archive passed in 1,470 s but 10 of the 12 concurrent
+runs failed 20.3. Its one-second clock started before the submission was
+even read. With a three-second polling interval on the submit row alone,
+the same check failed twice: 3,699 and 3,782 ms from submission, but 406
+and 400 ms from the first UNLOADING sample to the first absence. The row
+was already disabled at publication while its fiber was still unloading.
+At `bb7369df` both delayed submissions passed. An observation delayed until
+after the one-second limit, a leaked fiber and a record for a different id
+each failed the case in a separate control. The kernel, the one-second
+dispose deadline and the 400 ms remote wait did not change.
+
+On `bb7369df`, four copies of the race-built S2b failure matrix ran
+concurrently with `make check` on an archive of that commit. Each copy
+ran the five cells three times, with no skip, expected failure or race
+report. They took 64.699, 69.357, 73.350 and 65.937 seconds respectively.
+
+On that commit `make check` took 1,464 s. With no runtime, `make s1-suites`
+took 98 s, `make python` 96 s (177 Python and eight Go cross tests),
+`make templates` 40 s (five cases) and `make builder` 888 s (seven cases).
+The hygiene check passed. In [CI run 49321870028](https://github.com/mutex-solutions/aiops-platform/actions/runs/49321870028)
+14 of 15 jobs passed, including both S2a paths (21 cases each), the
+pinned remote runtime and the systemd machine. `TestS2bExit` did not pass.
+Both private engines reported Docker 29.10.0. After `proxy` and a successful
+image load, the author engine could not start the first helper in `networks`:
+the runtime reported permission denied during init, exit 126. No step
+from `holds` onwards ran. This was not a negative network result.
+
+The four private copies of G5-D42 matched the pinned archive byte for byte.
+The offline case checked the executable modes and rejected replacing a
+file. In the command fixture, selecting the old startup path failed the
+check. On `6ed6df5f` the four concurrent matrix runs took 75.887, 65.955,
+70.560 and 69.410 seconds. All 60 cell runs passed without a skip or race.
+
+`make check` passed on `edbfdbbc` with its one mark in 1,394 s and on
+`6ed6df5f` with none in 1,447 s. On the latter, `make s1-suites` took
+91 s, `make python` 88 s (177 Python and eight Go cross tests), `make
+templates` 40 s and `make builder` 881 s. All seven builder cases passed.
+In [CI run 49339781179](https://github.com/mutex-solutions/aiops-platform/actions/runs/49339781179)
+14 of 15 jobs passed. On S2b, `proxy`, `networks`, `holds`, G1 and G2
+passed. P1 failed the assertion about its work list. All five obligations
+ran on the generated Python skeleton in a separate run with the test
+distribution's Go suite: `cancel` and `release` passed. The three failures
+matched the CLI's JSON diagnostics and stderr in the job. No case skipped.
+
+`7f2f0d3c` corrects the test under the owner's answer of 2026-12-15
+(ADR-061 decision 51 and ADR-063 decisions 19 and 27). Replaying the job's
+diagnostics failed the old assertion and passed the new one. Nine controls
+failed, including a duplicate, a missing failure, a spurious failure for
+either passing case, a skip and a difference between JSON and stderr. The
+kernel, SDK and CLI are unchanged. The four concurrent matrix runs took
+78.093, 76.300, 72.357 and 70.300 seconds, with all 60 cell runs passing.
+
+At `7f2f0d3c` the archive passed in 1,495 s. The times for `s1-suites`,
+`python`, `templates` and `builder` were 94, 90, 40 and 942 s. There were
+177 Python passes, eight Go cross tests, five template and seven builder
+cases. [CI run 49356116266](https://github.com/mutex-solutions/aiops-platform/actions/runs/49356116266)
+passed 14 of 15 jobs. Both S2a paths passed 21 cases each. The S2b job
+passed P1, P2 and the Go smoke command. The Python smoke command printed
+`row stamper-remote:stamper-remote: PENDING and waits for stampers` and
+failed at two minutes. The profile lacked the dispatcher. C1 did not run.
+
+`a83d1d3d` reproduced the missing bundle and row on a throwaway home.
+`e16f5a01` uses the registry keys from the manifest summary as well as
+mandatory entries of `uses`. A Python contribution names its registry
+only in `registers` (ADR-048 decision 46). Both forms need its provider
+once (ADR-061 decision 55). Neither the template nor the timeout changed.
+The four concurrent matrix runs took 70.969, 80.867, 76.357 and 71.387 s;
+all 60 cell runs passed.
+
+**I1, 2026-12-15, `e16f5a01`.** Each of the 54 commits since `e1adb4ba`,
+including the two merges, passed `make check` on an archive of its own
+tree. The runs took 1,386 to 1,540 s. `a83d1d3d` took 1,458 s with one
+mark. The head took 1,527 s with 140 successful package lines and zero
+marks. On that head `make s1-suites` and `make python` took 95 s each
+(177 Python and eight Go cross tests), `make templates` 40 s (five cases)
+and `make builder` 887 s (seven cases). Hygiene passed. A separate check
+with the generated Python stamper manifest, boot's strict reader, the
+shipped bundles and the test distribution reproduced the missing row
+before the fix and found exactly one dispatcher after it.
+
+[Attempt 1](https://github.com/mutex-solutions/aiops-platform/actions/runs/49374376157/attempts/1)
+passed 13 jobs. The local builder and S2b jobs both stopped in
+`modsrc.Fill`: the Go checksum service returned a stream error while
+verifying different modules. `TestDistBuildSignAndUse` and `TestS2bExit`
+skipped, so both targets failed. Only those jobs ran again, on the same
+commit and with checksum verification unchanged.
+[Attempt 2](https://github.com/mutex-solutions/aiops-platform/actions/runs/49374376157/attempts/2)
+passed all 15 jobs, including the pinned remote runtime (673 s), the
+systemd machine (810 s) and the local builder (1,305 s, seven cases).
+Both S2a paths passed the same 21 cases: 875.76 s on the builder image
+and 1,120.70 s with the local toolchain. Neither exit had a skipped test
+or a race report in the passing logs.
+
+The [S2b exit](https://github.com/mutex-solutions/aiops-platform/actions/runs/49374376157/job/151973140287)
+passed all 17 subtests in 1,096.71 s including setup and cleanup. The
+following times are those of the subtests, in seconds.
+
+| Steps | Seconds, in order | Result |
+|---|---|---|
+| `proxy`, `networks`, `holds` | 18.82, 17.59, 9.23 | The isolated environments used Docker 29.10.0, Compose v5.8.1, buildx v0.39.1 and CPython 3.12.16. |
+| G1, G2 | 84.37, 6.28 | The Go forms shared their implementation. The remote artifact and image were served by digest. |
+| P1, P2 | 4.43, 16.54 | Three failure lines on the stub. The filled plugin passed its test, reported only step 7 not run without an engine, then passed the full check on the author engine. |
+| `smoke` | 29.42 | Both contributions became ACTIVE. Each install fetched its own artifact, and both graphs remained readable. |
+| C1, C2 | 2.01, 6.52 | Inspection and installation pulled no plugin image. Enabling either row before its instance started rolled back with the row state and reason. |
+| `verify` | 9.33 | The three changed copies failed before either unmodified artifact passed. |
+| C3, C4, C5 | 36.62, 0.22, 0.11 | Both instances ran with the same kernel process. The caller got both replies and the composition had only the expected process rows. |
+| D1, D2 | 15.72, 5.03 | The declared mismatch failed admission. The other artifact reached the incompatible handshake and rolled back. |
+| `keys` | 184.95 | The check covered six test keys, eleven layouts, site files, logs and 236 nonempty output streams. |
 
 **Open before the exit (G5-D32).** The 200 ms dispose failure recorded below
 on `2d4100a4` recurred on `e1adb4ba` in the local-builder S2a job. The same
