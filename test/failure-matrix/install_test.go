@@ -10,9 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/dist"
 	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
+	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -62,4 +66,35 @@ func installFault(home, fault string) error {
 		return err
 	}
 	return os.WriteFile(profile, []byte("bundles: [smoke, "+id+"]\n"), 0o644)
+}
+
+// installRemote starts the stub of test/remotewire/cmd/<fault> and installs
+// its disabled row last in smoke. The attestation names the version and suite
+// of echoers that the test distribution serves (ADR-063 decisions 20 and 64).
+func installRemote(t testing.TB, home, fault string) (*harness.Instance, error) {
+	t.Helper()
+	id := "aiops-test/" + fault
+	d, err := boot.ReadDistribution("distribution.yaml", harness.Signed)
+	if err != nil {
+		return nil, err
+	}
+	sds := d.Serves.Definitions["echoers"]
+	i := slices.IndexFunc(sds, func(sd boot.ServedDefinition) bool { return strings.HasPrefix(sd.Version, "0.") })
+	if i < 0 {
+		return nil, fmt.Errorf("the distribution serves no v0 of echoers")
+	}
+	definitions := fmt.Sprintf(`{"echoers": {"version": %q, "suite": %d}}`, sds[i].Version, sds[i].Suite)
+	bundle := []byte("- insert:\n    - {id: fault, plugin: " + id + ", roles: [api], enabled: false}\n")
+	inst, err := harness.Remote(t, home, "smoke", fault, bundle, definitions)
+	if err != nil {
+		return nil, err
+	}
+	profile := filepath.Join(home, "profiles", "smoke", "profile.yaml")
+	if err := os.MkdirAll(filepath.Dir(profile), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(profile, []byte("bundles: [smoke, "+id+"]\n"), 0o644); err != nil {
+		return nil, err
+	}
+	return inst, nil
 }

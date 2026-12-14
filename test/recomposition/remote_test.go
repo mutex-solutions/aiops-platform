@@ -41,7 +41,7 @@ func bootRemote(t *testing.T, config, refs string) *world {
 	}
 	return bootInstalled(t, harness.Options{RefsDir: refs, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: a, tag: t}}\n")
-		if err := harness.Remote(t, home, "smoke", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 5}}`); err != nil {
+		if _, err := harness.Remote(t, home, "smoke", "echo", bundle, `{"echoers": {"version": "0.2", "suite": 5}}`); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Join(home, "profiles", "smoke"), 0o755); err != nil {

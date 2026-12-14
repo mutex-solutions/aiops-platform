@@ -802,7 +802,11 @@ func (r *row) dispose(ctx context.Context) error {
 	case <-s.conn.Done():
 		return nil
 	default:
-		return s.conn.Deactivate(ctx)
+		err := s.conn.Deactivate(ctx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			r.log.Warn("the remote session closed at the Deactivate deadline", "error", err)
+		}
+		return err
 	}
 }
 
