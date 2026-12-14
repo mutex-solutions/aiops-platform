@@ -16,7 +16,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -62,14 +61,13 @@ func TestUseTheImageOfTheTestRelease(t *testing.T) {
 	if _, err := ops.UseDist(t.Context(), q); err == nil || !strings.Contains(err.Error(), "and a signature of the image") {
 		t.Fatalf("dist use must refuse the unsigned image: %v", err)
 	}
-	expectfail.Run(t, "the exit pipeline signs the manifest but not the finished server image (ADR-020 decision 12)", func(t testing.TB) {
-		if _, err := ops.UseDist(t.Context(), q); err != nil {
-			t.Fatalf("dist use of the finished test release: %v", err)
-		}
-		if got := string(readFile(t, filepath.Join(home, "image.yaml"))); got != "image: "+ref+"\n" {
-			t.Errorf("image.yaml = %q, want the released image %s", got, ref)
-		}
-	})
+	SignImage(t, ref)
+	if _, err := ops.UseDist(t.Context(), q); err != nil {
+		t.Fatalf("dist use of the finished test release: %v", err)
+	}
+	if got := string(readFile(t, filepath.Join(home, "image.yaml"))); got != "image: "+ref+"\n" {
+		t.Errorf("image.yaml = %q, want the released image %s", got, ref)
+	}
 }
 
 // What Write writes is what boot reads (ADR-020 decisions 10, 12 and 13; ADR-060

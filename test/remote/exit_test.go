@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
+	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
 const version = "v0.0.0-rc.1"
@@ -53,6 +54,7 @@ func TestS2bExit(t *testing.T) {
 	registry := x.StartRegistry()
 	forms := append(exitenv.InProcess(templates.Registries...), exitenv.Form{Registry: "echoers", Remote: true})
 	x.BuildRelease([]byte(exitenv.Read(t, filepath.Join(repo, "test", "release", "dist.yaml"))), version, forms)
+	trusted.SignImage(t, x.ServerImage)
 	packages := x.Packages(t, python, pyDir, version)
 	basePaths := seedPython(t, x)
 	netd := x.Image(map[string]string{"exitnet": x.Exitnet()})

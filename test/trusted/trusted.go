@@ -211,6 +211,21 @@ func Sign(tb testing.TB, manifest []byte) (bundle, pub []byte) {
 	return signer.bundles[digest(manifest)], signer.pub
 }
 
+// SignImage completes a test release after its second phase has produced
+// the server image. The same throwaway key must sign the distribution
+// manifest and the digest of the actual image (ADR-020 decision 12).
+// Neither the authors nor the clean machine receive the signing key.
+func SignImage(tb testing.TB, ref string) {
+	tb.Helper()
+	ops := mount(tb)
+	signer.Lock()
+	defer signer.Unlock()
+	key, _ := keys(tb, ops)
+	if _, err := ops.SignDist(tb.Context(), def.SignDistRequest{Caller: caller(), Image: ref, Key: key}); err != nil {
+		tb.Fatalf("dist sign of the finished image: %v", err)
+	}
+}
+
 func readFile(tb testing.TB, p string) []byte {
 	tb.Helper()
 	b, err := os.ReadFile(p)

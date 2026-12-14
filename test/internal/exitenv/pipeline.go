@@ -45,6 +45,7 @@ type Exit struct {
 	Manifest     []byte // the test release's signed manifest
 	Signed       string // the file that the release publishes it in, for plugin gate --against
 	Release      string // the release artifact, by digest
+	ServerImage  string // the subject of the release artifact, for dist use
 	AIOPSctl     string // the aiopsctl of the test release
 	BuilderImage string // the builder image, by digest
 	owned        *objects
@@ -291,6 +292,7 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 		switch {
 		case m.ArtifactType == Distribution && m.Subject != nil:
 			x.Release = x.Reg + "/aiops/release@" + d.Digest.String()
+			x.ServerImage = x.Reg + "/aiops/release@" + m.Subject.Digest.String()
 		case d.Annotations[ocispec.AnnotationRefName] == "builder":
 			x.BuilderImage = x.Reg + "/aiops/release@" + d.Digest.String()
 		}
