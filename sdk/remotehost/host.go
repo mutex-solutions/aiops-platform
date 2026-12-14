@@ -257,7 +257,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 		lis.Close()
 		return nil
 	}
-	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
+	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{log: h.log}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
 		grpc.UnknownServiceHandler(unknown), grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
 		opts = append(opts, grpc.Creds(creds))

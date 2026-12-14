@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
@@ -199,6 +200,18 @@ func denyHandshake(t *testing.T, clean *exitenv.Machine, home string, server pro
 	checkMembers(t, m, unit, instance, server)
 	const reason = "gate check 3: no common major: the kernel speaks [0], the plugin [7]"
 	rolledBack(t, m, home, "echo-major7:echo", "FAILED", reason)
+	// There is no session at all. Check the transport's close on the
+	// receiving side, after the incompatible Hello, with both processes live.
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		r := m.Must("", "docker", "logs", instance.ID)
+		_, after, found := strings.Cut(r.Out+r.ErrOut, "no common major")
+		if found && strings.Contains(after, "the connection ended after incompatible majors") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the incompatible connection was not observed to end")
+		}
+	}
 	for _, p := range []process{server, instance} {
 		p.unchanged(t, m)
 		r := m.Must("", "docker", "logs", p.ID)

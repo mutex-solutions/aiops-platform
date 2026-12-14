@@ -20,7 +20,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -201,9 +200,7 @@ func TestHello(t *testing.T) {
 		if err := cc.Close(); err != nil {
 			t.Fatal(err)
 		}
-		expectfail.Run(t, "remotehost: the log shows the refusal but not the end of the connection", func(t testing.TB) {
-			eventually(t, ended, func() bool { return count(s.log.String(), ended) == 1 })
-		})
+		eventually(t, ended, func() bool { return count(s.log.String(), ended) == 1 })
 	})
 	session := func(t testing.TB, majors ...uint32) {
 		_, cc := unixHost(t, &host{})
