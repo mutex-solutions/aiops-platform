@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The exit builds exitnet from testdata, which go test ./... does not enter.
@@ -52,6 +54,19 @@ func TestExitnet(t *testing.T) {
 		if !slices.Contains(strings.Fields(got["localhost"]), "127.0.0.1") || got["bad..name"] != "none" {
 			t.Errorf("resolve: %s", out)
 		}
+	})
+	t.Run("addresses of one interface", func(t *testing.T) {
+		expectfail.Run(t, "exitnet: the bridge of the fixture cannot yet report its addresses", func(t testing.TB) {
+			// Use only loopback here. A missing interface must not look
+			// like a bridge that was positively observed to be unnumbered.
+			got := strings.Fields(run(t, "addresses", "lo"))
+			if len(got) < 2 || got[0] != "lo" || !slices.Contains(got[1:], "127.0.0.1") {
+				t.Error("the loopback address was not reported")
+			}
+			if err := exec.CommandContext(t.Context(), bin, "addresses", "missing-test-interface").Run(); err == nil {
+				t.Error("an unknown interface must fail")
+			}
+		})
 	})
 	// The TLS fixture certificate and listener belong to this test. One
 	// server accepts the throwaway client's certificate; the other requires
