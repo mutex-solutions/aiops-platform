@@ -84,10 +84,14 @@ func checkMembers(t *testing.T, m *exitenv.Machine, unit string, instance, serve
 		Internal, EnableIPv6 bool
 		Driver               string
 		Options              map[string]string
-		Containers           map[string]struct{ Name string }
+		IPAM                 struct {
+			Config []struct{ Subnet, Gateway string }
+		}
+		Containers map[string]struct{ Name string }
 	}
 	r := m.Must("", "docker", "network", "inspect", "-f", "{{json .}}", unit)
 	if err := json.Unmarshal([]byte(r.Out), &n); err != nil || !n.Internal || n.EnableIPv6 || n.Driver != "bridge" ||
+		len(n.IPAM.Config) != 1 || n.IPAM.Config[0].Subnet == "" || n.IPAM.Config[0].Gateway != "" ||
 		n.Options["com.docker.network.bridge.gateway_mode_ipv4"] != "isolated" || n.Options["com.docker.network.bridge.gateway_mode_ipv6"] != "isolated" || len(n.Containers) != 2 ||
 		n.Containers[instance.ID].Name != unit || n.Containers[server.ID].Name != "exit-kernel" {
 		t.Fatalf("%s must hold only the instance and the kernel: %+v, %v", unit, n, err)

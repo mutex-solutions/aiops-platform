@@ -9,6 +9,7 @@
 //	exitnet dial <address>...       prints each address and "connected" or why not
 //	exitnet open <path>...          opens each fixture without reading its contents
 //	exitnet resolve <name>...       reports the addresses of each name, or none
+//	exitnet addresses <interface>   reports the named fixture interface and its addresses
 //	exitnet hello <addr> plain|key  checks a test listener's first response
 package main
 
@@ -54,6 +55,23 @@ func main() {
 			f.Close()
 			fmt.Println(path, "opened")
 		}
+	case len(a) == 2 && a[0] == "addresses":
+		iface, err := net.InterfaceByName(a[1])
+		if err != nil {
+			fail(err)
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(iface.Name)
+		for _, addr := range addrs {
+			ip, _, err := net.ParseCIDR(addr.String())
+			if err != nil {
+				fail(err)
+			}
+			fmt.Println(ip)
+		}
 	case len(a) > 1 && a[0] == "resolve":
 		for _, name := range a[1:] {
 			addrs, err := net.LookupHost(name)
@@ -78,7 +96,7 @@ func main() {
 			fmt.Println(addr, err)
 		}
 	default:
-		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | copies <dir> | dial <address>... | open <path>... | resolve <name>... | hello <addr> plain|key"))
+		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | copies <dir> | dial <address>... | open <path>... | addresses <interface> | resolve <name>... | hello <addr> plain|key"))
 	}
 }
 

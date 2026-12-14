@@ -76,24 +76,28 @@ func checkCompose(t *testing.T, clean *exitenv.Machine, home, helper string, ech
 	}
 	// An object from the not-created cases carries only the run label.
 	// Neither its name nor its Compose project alone proves ownership.
-	type object struct{ id, start string }
-	inspect := func(kind, ref, project string) object {
-		format := `{{.Id}}|{{index .Labels "aiops.exit.run"}}|{{index .Labels "com.docker.compose.project"}}|`
+	type object struct{ id, start, finished string }
+	readState := func(kind, ref, project, running string) object {
+		format := `{{.Id}}|{{index .Labels "aiops.exit.run"}}|{{with index .Labels "com.docker.compose.project"}}{{.}}{{end}}|`
 		if kind == "container" {
-			format = strings.ReplaceAll(format, ".Labels", ".Config.Labels") + `{{.State.StartedAt}}|{{.State.Running}}|{{.RestartCount}}`
+			format = strings.ReplaceAll(format, ".Labels", ".Config.Labels") + `{{.State.StartedAt}}|{{.State.Running}}|{{.RestartCount}}|{{.State.FinishedAt}}`
 		}
 		f := strings.Split(strings.TrimSpace(m.Must("", "docker", kind, "inspect", "-f", format, ref).Out), "|")
 		if len(f) < 4 || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(f[0]) || f[1] != m.RunID() || f[2] != project ||
-			kind == "container" && (len(f) != 6 || f[3] == "" || f[4] != "true" || f[5] != "0") {
+			kind == "container" && (len(f) != 7 || f[3] == "" || f[4] != running || f[5] != "0" || f[6] == "") {
 			t.Fatalf("unexpected %s identity or state for %s: %v", kind, ref, f)
 		}
-		return object{f[0], f[3]}
+		return object{f[0], f[3], f[len(f)-1]}
+	}
+	inspect := func(kind, ref, project string) object {
+		return readState(kind, ref, project, "true")
 	}
 	remove := func(kind string, o object, project string) {
 		if inspect(kind, o.id, project) != o {
 			t.Fatalf("%s changed before cleanup", kind)
 		}
 		if kind == "container" {
+			m.Must("", "docker", "logs", o.id)
 			m.Must("", "docker", "container", "rm", "-f", o.id)
 		} else {
 			m.Must("", "docker", "network", "rm", o.id)
@@ -142,14 +146,34 @@ func checkCompose(t *testing.T, clean *exitenv.Machine, home, helper string, ech
 	c := m.Must("", "docker", "run", "-d", "--pull=never", "--label", label, "--name", name, "--network", other.id,
 		"--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
 		"--mount", "type=bind,src="+src+",dst=/aiops/identity,readonly", helper, "/exitnet", "serve", ":7443", "/aiops/identity")
+	conflict := func(before object, running string) {
+		if r := up(); r.Code == 0 || !strings.Contains(strings.ToLower(r.ErrOut+r.Out), "already in use") {
+			t.Error("Compose must refuse the occupied name")
+		}
+		if readState("container", name, "", running) != before || inspect("network", name, "") != other {
+			t.Fatal("Compose changed objects it did not create")
+		}
+	}
 	preexisting := inspect("container", strings.TrimSpace(c.Out), "")
-	if r := up(); r.Code == 0 || !strings.Contains(strings.ToLower(r.ErrOut+r.Out), "already in use") {
-		t.Error("Compose must refuse the occupied name")
+	conflict(preexisting, "true")
+	m.Must("", "docker", "stop", "--timeout", "2", preexisting.id)
+	stopped := readState("container", preexisting.id, "", "false")
+	conflict(stopped, "false")
+	m.Must("", "docker", "logs", stopped.id)
+	if readState("container", stopped.id, "", "false") != stopped {
+		t.Fatal("the stopped fixture changed before cleanup")
 	}
-	if inspect("container", name, "") != preexisting || inspect("network", name, "") != other {
-		t.Fatal("Compose changed objects it did not create")
-	}
-	remove("container", preexisting, "")
+	m.Must("", "docker", "container", "rm", stopped.id)
 	remove("network", other, "")
 	free()
+	// Remove only the three entries we created. An unexpected file in
+	// the empty bind or a replaced path must fail the test.
+	for _, path := range []string{compose, src, dir} {
+		if resolved, err := filepath.EvalSymlinks(path); err != nil || resolved != path || !filepath.IsAbs(path) {
+			t.Fatal("cannot confirm the path of the Compose copy")
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

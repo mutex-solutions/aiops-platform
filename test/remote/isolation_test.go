@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
 )
@@ -41,6 +42,7 @@ func checkIsolation(t *testing.T, clean *exitenv.Machine, home, helper, registry
 		if len(listener) != 64 || strings.TrimSpace(got) != listener+" "+m.RunID() {
 			t.Fatal("cannot confirm the identity of the fixture listener")
 		}
+		m.Must("", "docker", "logs", listener)
 		m.Must("", "docker", "container", "rm", "-f", listener)
 	}()
 	outside := []string{reg + ":5000", host + port}
@@ -75,10 +77,12 @@ func checkIsolation(t *testing.T, clean *exitenv.Machine, home, helper, registry
 			}
 		}
 		paths := []string{home, filepath.Join(home, "profiles/dev/plugins.lock"), filepath.Join(home, "run/reload.sock")}
-		const own = "/aiops/identity/key.pem"
-		opened := strings.Split(probe(instance, append([]string{"open", own}, paths...)...), "\n")
-		if !slices.Contains(opened, own+" opened") {
-			t.Errorf("%s cannot open its own identity", a.id)
+		own := []string{"/aiops/identity/key.pem", "/aiops/identity/cert.pem", "/aiops/identity/kernel.pem"}
+		opened := strings.Split(probe(instance, slices.Concat([]string{"open"}, own, paths)...), "\n")
+		for _, file := range own {
+			if !slices.Contains(opened, file+" opened") {
+				t.Errorf("%s cannot open %s", a.id, file)
+			}
 		}
 		for _, path := range paths {
 			if !slices.ContainsFunc(opened, func(line string) bool {
@@ -94,6 +98,7 @@ func checkIsolation(t *testing.T, clean *exitenv.Machine, home, helper, registry
 			t.Errorf("%s: name lookup %v, want %v", a.id, resolved, want)
 		}
 		denied := append(slices.Clone(outside), ips[other]+":7443")
+		denied = append(denied, bridgeControls(t, m, helper, units[i])...)
 		local := ips[i] + ":7443"
 		result := strings.Split(probe(instance, append([]string{"dial", local}, denied...)...), "\n")
 		if !slices.Contains(result, local+" connected") {
@@ -109,4 +114,42 @@ func checkIsolation(t *testing.T, clean *exitenv.Machine, home, helper, registry
 		instance.unchanged(t, m)
 		checkMembers(t, m, units[i], instance, server)
 	}
+}
+
+// An isolated bridge must have no IPv4 address. Docker does not report
+// an IPv6 link-local address in IPAM. Where one exists, first require
+// the fixture's listener to answer on the host side, then check the
+// corresponding address from the sole interface of the instance.
+func bridgeControls(t *testing.T, m *exitenv.Machine, helper, unit string) []string {
+	t.Helper()
+	id := strings.TrimSpace(m.Must("", "docker", "network", "inspect", "-f", "{{.Id}}", unit).Out)
+	if len(id) != 64 {
+		t.Fatalf("invalid network id for %s", unit)
+	}
+	bridge := "br-" + id[:12]
+	list := strings.Fields(m.Must("", "docker", "run", "--rm", "--pull=never", "--network", "host", "--label", "aiops.exit.run="+m.RunID(),
+		"--user", "65532:65532", "--cap-drop", "ALL", helper, "/exitnet", "addresses", bridge).Out)
+	if len(list) == 0 || list[0] != bridge {
+		t.Fatalf("the runtime did not report the bridge of %s", unit)
+	}
+	var targets []string
+	for _, addr := range list[1:] {
+		ip := net.ParseIP(addr)
+		if ip == nil || ip.To4() != nil || !ip.IsLinkLocalUnicast() {
+			t.Fatalf("unexpected host address on the bridge of %s", unit)
+		}
+		local := net.JoinHostPort(addr+"%"+bridge, "7755")
+		// A newly assigned address may still be tentative.
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			result := m.DialFrom(helper, "host", local)[local]
+			if result == "connected" {
+				break
+			}
+			if time.Now().After(end) || !strings.Contains(result, "cannot assign requested address") {
+				t.Fatalf("no control on the bridge of %s: %s", unit, result)
+			}
+		}
+		targets = append(targets, net.JoinHostPort(addr+"%eth0", "7755"))
+	}
+	return targets
 }
