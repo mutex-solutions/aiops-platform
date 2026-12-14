@@ -13,7 +13,6 @@ import (
 
 	launcher "github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -100,15 +99,8 @@ func TestRemoteLoadUsesTheLimitsFile(t *testing.T) {
 			if p.Stop(10*time.Second) != launcher.ExitOK {
 				t.Fatalf("the process did not stop cleanly: %s", p.Output())
 			}
-			check := func(t testing.TB) {
-				if s.RowState(rowID) != "PENDING" || !strings.Contains(s.Output, "reported to sidecars") || strings.Contains(s.Output, timeout) {
-					t.Errorf("load %s: row %s, want PENDING after a handshake report, not a kernel load timeout\n%s", load, s.RowState(rowID), s.Output)
-				}
-			}
-			if load == "500ms" {
-				expectfail.Run(t, "the proxy misses the shorter load deadline set by --limits (ADR-041 decision 16)", check)
-			} else {
-				check(t)
+			if s.RowState(rowID) != "PENDING" || !strings.Contains(s.Output, "reported to sidecars") || strings.Contains(s.Output, timeout) {
+				t.Errorf("load %s: row %s, want PENDING after a handshake report, not a kernel load timeout\n%s", load, s.RowState(rowID), s.Output)
 			}
 		})
 	}

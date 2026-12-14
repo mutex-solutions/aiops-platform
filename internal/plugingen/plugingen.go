@@ -276,13 +276,14 @@ func Accessor(have string, file *ast.File) string {
 }
 
 // Factory reports whether a file of a plugin package declares the factory of the module
-// table, a package-level func Proxy with one parameter and two results, func(manifest
-// []byte) (kernel.Plugin, error); the generators of a table read it only from the
-// package that declares aiops/remote in a release module (ADR-044 decision 39).
+// table, a package-level func Proxy with two parameters and two results, func(manifest
+// []byte, load time.Duration) (kernel.Plugin, error); the generators of a table read it
+// only from the package that declares aiops/remote in a release module (ADR-044
+// decision 39; its note of 2026-12-14, ADR-041 decision 16).
 func Factory(file *ast.File) bool {
 	return slices.ContainsFunc(file.Decls, func(d ast.Decl) bool {
 		f, ok := d.(*ast.FuncDecl)
-		return ok && f.Recv == nil && f.Name.Name == "Proxy" && f.Type.Params.NumFields() == 1 && f.Type.Results.NumFields() == 2
+		return ok && f.Recv == nil && f.Name.Name == "Proxy" && f.Type.Params.NumFields() == 2 && f.Type.Results.NumFields() == 2
 	})
 }
 

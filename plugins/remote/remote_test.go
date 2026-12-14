@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/remote/internal/proxy"
 	echoers "github.com/mutex-solutions/aiops-platform/sdk/def/echoers/v0"
@@ -86,6 +87,9 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 	}
 }
 
+// These cases inspect the value without mounting it.
+const noRun = 0
+
 // Proxy decodes the kept plugin.yaml with go-yaml into the manifest of FromManifest
 // (answer G2-Q15), which reads no entrypoint and builds the value of a manifest that
 // carries one: the value of the plugin under its own id, which needs the registry of
@@ -93,7 +97,7 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 // (ADR-047 decision 64). Bytes that do not decode build no value, and neither does a
 // manifest that uses a key that Proxy does not serve, since a release serves no callback.
 func TestProxyBuildsTheValueOfAKeptManifest(t *testing.T) {
-	v, err := Proxy([]byte(kept))
+	v, err := Proxy([]byte(kept), noRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,11 +111,11 @@ func TestProxyBuildsTheValueOfAKeptManifest(t *testing.T) {
 	if v.ID != "acme/echo" || !slices.Contains(keys, echoers.Key.Name()) || !slices.Contains(keys, launch.RemoteHandshakeKey.Name()) {
 		t.Errorf("the value: %s with the needs %v", v.ID, keys)
 	}
-	if _, err := Proxy([]byte("id: [")); err == nil || !strings.Contains(err.Error(), "the kept plugin.yaml") {
+	if _, err := Proxy([]byte("id: ["), noRun); err == nil || !strings.Contains(err.Error(), "the kept plugin.yaml") {
 		t.Errorf("bytes that do not decode: %v", err)
 	}
 	uses := strings.Replace(kept, "uses: []", "uses:\n  - {key: cb, major: 0, as: need}", 1)
-	if _, err := Proxy([]byte(uses)); err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback") {
+	if _, err := Proxy([]byte(uses), noRun); err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback") {
 		t.Errorf("a manifest that uses a callback that Proxy does not serve: %v", err)
 	}
 }
@@ -132,7 +136,7 @@ func TestFactoryServesTheCallbacksOfItsCaller(t *testing.T) {
 	served := []Callback{{Definition: "cb", Need: kernel.Need(cbKey), Want: kernel.Want(cbKey),
 		Hooks: []kernel.HookUse{cbHook.Use(kernel.DefaultStage), cbSealed.Use(kernel.DefaultStage)}, Of: func(c *kernel.Context) any { return cbKey.Of(c) }}}
 	uses := strings.Replace(strings.Replace(kept, "uses: []", "uses:\n  - {key: cb, major: 0, as: need}", 1), "hooks: []", "hooks:\n  - {hook: cb/heard, stage: default}", 1)
-	v, err := Factory(kernelside.Timings{}, served)([]byte(uses))
+	v, err := Factory(kernelside.Timings{}, served)([]byte(uses), noRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +145,7 @@ func TestFactoryServesTheCallbacksOfItsCaller(t *testing.T) {
 		t.Errorf("the value injects %v and declares %v, want cb and cb/heard", v.Inject, v.Hooks)
 	}
 	sealed := strings.Replace(uses, "cb/heard", "cb/sealed", 1)
-	if _, err := Factory(kernelside.Timings{}, served)([]byte(sealed)); err == nil || !strings.Contains(err.Error(), "the hook is sealed") {
+	if _, err := Factory(kernelside.Timings{}, served)([]byte(sealed), noRun); err == nil || !strings.Contains(err.Error(), "the hook is sealed") {
 		t.Errorf("a manifest that names a sealed hook of the set: %v", err)
 	}
 }
@@ -152,7 +156,8 @@ func TestFactoryServesTheCallbacksOfItsCaller(t *testing.T) {
 // the proxy at the step of the dial.
 func TestOverDialsThroughItsCaller(t *testing.T) {
 	home := t.TempDir()
-	root := kerneltest.New(t)
+	var load time.Duration
+	root := kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { load = c.LoadDeadline }))
 	side, sp := sidecarsfake.New()
 	side.Set("acme/echo", "127.0.0.1:7", strings.Repeat("a", 32))
 	l, lp := launchfake.New()
@@ -165,7 +170,7 @@ func TestOverDialsThroughItsCaller(t *testing.T) {
 		files    kernelside.Files
 	}
 	got := make(chan dialled, 8)
-	v, err := Over([]byte(kept), func(_ context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+	v, err := Over([]byte(kept), load, func(_ context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 		got <- dialled{endpoint, files}
 		return nil, errors.New("the dial of the test")
 	}, nil)

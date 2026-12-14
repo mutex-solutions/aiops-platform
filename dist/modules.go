@@ -3,6 +3,8 @@
 package dist
 
 import (
+	"time"
+
 	aiops "github.com/mutex-solutions/aiops-platform"
 	p0 "github.com/mutex-solutions/aiops-platform/loader"
 	p1 "github.com/mutex-solutions/aiops-platform/plugins/cli"
@@ -50,6 +52,6 @@ func Modules() []Module {
 // Remote is the factory of the module table, which turns the kept plugin.yaml of a locked
 // remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
 // nil for a table that holds none (ADR-044 decision 39).
-func Remote() func(manifest []byte) (kernel.Plugin, error) {
+func Remote() func(manifest []byte, load time.Duration) (kernel.Plugin, error) {
 	return p13.Proxy
 }

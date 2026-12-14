@@ -110,7 +110,8 @@ var timings = aiopsremote.Timings{Handshake: 700 * time.Millisecond, UpdateConfi
 
 // Distribution returns what the test binary links: the table of Modules, whose proxy is
 // the factory of plugins/remote with the timings above, which may serve the test
-// definition probe through its provider (answers G2-Q12 and G2-QA).
+// definition probe through its provider (answers G2-Q12 and G2-QA). Boot gives
+// that factory the load deadline after --limits, not the default read here.
 func Distribution() (serve.Distribution, error) {
 	reg, err := dist.Table(aiopsremote.Factory(timings, []aiopsremote.Callback{probeprovider.Served()}), Modules()...)
 	if err != nil {

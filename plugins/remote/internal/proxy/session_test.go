@@ -424,6 +424,10 @@ func TestSession(t *testing.T) {
 				t.Errorf("an Activated with an error: the reason %q", said)
 			}
 			w = newWorld(t)
+			// Exercise the proxy's own timeout on the first Activate. Give it
+			// the original 1.5 s bound, inside the test kernel's 10 s, so the
+			// kernel cannot win the race and replace the proxy's diagnostic.
+			w.load = 1500 * time.Millisecond
 			w.serve(&instance{play: func(_ int, p *peer) error { p.activate(nil, func() bool { return false }); return p.hold() }}, &w.instance, "a1")
 			if said := w.failed(w.mount(nil)); said != "the instance of acme/echo sent no Activated by the bound of its activation" {
 				t.Errorf("no Activated: the reason %q", said)
@@ -467,10 +471,10 @@ func TestSession(t *testing.T) {
 		// addition of 2026-11-30 under decision 35).
 		{"the kernel's Hello carries the release", func(t testing.TB) {
 			bi, _ := debug.ReadBuildInfo()
-			for name, factory := range map[string]func([]byte) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
+			for name, factory := range map[string]func([]byte, time.Duration) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
 				w := newWorld(t)
 				in := w.serve(&instance{}, &w.instance, "a1")
-				v, err := factory([]byte(kept))
+				v, err := factory([]byte(kept), w.load)
 				if err != nil {
 					t.Fatal(err)
 				}

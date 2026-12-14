@@ -9,7 +9,6 @@ import (
 
 	sidecarsfake "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -30,19 +29,15 @@ func TestLoadHandshakeIsBoundedByTheLoadDeadline(t *testing.T) {
 	if got := in.hellos.Load(); got != 1 {
 		t.Fatalf("the instance got %d Hello calls, want one", got)
 	}
-	expectfail.Run(t, "the proxy lets the kernel end Apply before it can report the unanswered handshake (ADR-041 decision 16)", func(t testing.TB) {
-		if got := w.side.Reports(); len(got) != 1 || got[0] != (sidecarsfake.Report{Name: id, Attempt: "a1"}) {
-			t.Fatalf("reports %v, state %s; want one report of attempt a1 before the load deadline", got, w.state(f))
-		}
-		if d < 700*time.Millisecond || d >= time.Second {
-			t.Errorf("report after %v, want four fifths of the 1 s load deadline", d)
-		}
-	})
-	if len(w.side.Reports()) > 0 {
-		w.want(f, kernel.Pending)
-		if !w.never(f, kernel.Failed) || w.snapshot(f).Error != "" {
-			t.Errorf("states %v, error %q; want PENDING without a load failure", w.states(f), w.snapshot(f).Error)
-		}
+	if got := w.side.Reports(); len(got) != 1 || got[0] != (sidecarsfake.Report{Name: id, Attempt: "a1"}) {
+		t.Fatalf("reports %v, state %s; want one report of attempt a1 before the load deadline", got, w.state(f))
+	}
+	if d < 700*time.Millisecond || d >= time.Second {
+		t.Errorf("report after %v, want four fifths of the 1 s load deadline", d)
+	}
+	w.want(f, kernel.Pending)
+	if !w.never(f, kernel.Failed) || w.snapshot(f).Error != "" {
+		t.Errorf("states %v, error %q; want PENDING without a load failure", w.states(f), w.snapshot(f).Error)
 	}
 }
 

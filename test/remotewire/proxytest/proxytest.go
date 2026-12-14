@@ -294,6 +294,9 @@ func signed(t testing.TB) boot.Distribution {
 	return d
 }
 
+// load is the load deadline that Kernel and Value share (ADR-041 decision 16).
+const load = 10 * time.Second
+
 // Kernel makes a kernel of t on the home with more mounted: sidecars-static, the fake of
 // clock and the fake of launch, whose home is h, whose handshake entry is boot's on the
 // signed manifest of the test distribution and whose sidecarsRecheck notifies sidecars.
@@ -301,6 +304,7 @@ func (h *Home) Kernel(t testing.TB, more ...kernel.Plugin) *Kernel {
 	t.Helper()
 	k := &Kernel{t: t, logs: &logs{}}
 	k.Root = kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) {
+		c.LoadDeadline = load
 		c.LogHandler = slog.NewTextHandler(k.logs, &slog.HandlerOptions{Level: slog.LevelDebug})
 		c.ObserverLog = func(err error) { fmt.Fprintf(k.logs, "observer: %v\n", err) }
 	}))
@@ -327,7 +331,7 @@ func (k *Kernel) Logs() string { return k.logs.String() }
 // served.
 func Value(t testing.TB, kept []byte, tm kernelside.Timings, served ...aiopsremote.Callback) kernel.Plugin {
 	t.Helper()
-	v, err := aiopsremote.Factory(tm, served)(kept)
+	v, err := aiopsremote.Factory(tm, served)(kept, load)
 	if err != nil {
 		t.Fatal(err)
 	}

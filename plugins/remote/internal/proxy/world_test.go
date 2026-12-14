@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,6 +188,7 @@ type world struct {
 	kernel    pair
 	instance  pair
 	timings   kernelside.Timings
+	load      time.Duration                                 // the proxy's load deadline, by default the kernel's
 	callbacks []proxy.Callback                              // the definitions marked callback that the value may serve
 	dialed    func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
 }
@@ -208,9 +210,12 @@ func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest
 	w := &world{t: t, gate: &gate{}, logs: &logs{}, home: t.TempDir(), timings: short,
 		kernel:   newPair(t, "aiops://kernel", x509.ExtKeyUsageClientAuth),
 		instance: newPair(t, "aiops://plugin/"+id, x509.ExtKeyUsageServerAuth)}
-	w.root = kerneltest.New(t, append([]kerneltest.Option{kerneltest.WithConfig(func(c *kernel.Config) {
+	log := kerneltest.WithConfig(func(c *kernel.Config) {
 		c.LogHandler = slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})
-	})}, opts...)...)
+	})
+	// Capture the deadline after the case's options have taken effect.
+	limits := kerneltest.WithConfig(func(c *kernel.Config) { w.load = c.LoadDeadline })
+	w.root = kerneltest.New(t, slices.Concat([]kerneltest.Option{log}, opts, []kerneltest.Option{limits})...)
 	var sp kernel.Plugin
 	if lines == nil {
 		w.side, sp = sidecarsfake.New()
@@ -281,7 +286,7 @@ func (w *world) value() kernel.Plugin {
 	w.t.Helper()
 	tm := w.timings
 	v, err := proxy.New(aiopsremote.Plugin, []byte("the kept plugin.yaml"), manifest(), plugin.ContributionSet{Registries: []kernel.AnyKey{echoers.Key}},
-		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, Callbacks: w.callbacks,
+		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, LoadDeadline: w.load, Callbacks: w.callbacks,
 			Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 				c, err := kernelside.Dial(ctx, endpoint, files, tm)
 				if err == nil && w.dialed != nil {

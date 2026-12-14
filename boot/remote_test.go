@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -383,11 +384,13 @@ func TestGateJudgesARemoteArtifactWithNoRebuildClause(t *testing.T) {
 
 // remoteRun is a run whose module table holds the proxy plugin, which needs the key
 // cache, and whose Registry.Remote builds, from the manifest it is given, a copy of the
-// proxy's value under the manifest's id. It records each manifest and each config.
+// proxy's value under the manifest's id. It records each manifest, each load and each
+// config.
 type remoteRun struct {
 	*fixture
 	mu        sync.Mutex
 	manifests [][]byte
+	loads     []time.Duration
 	applied   map[string]any
 	refuse    error
 }
@@ -396,10 +399,11 @@ func newRemoteRun(t *testing.T, bundle string, extra ...ModuleEntry) *remoteRun 
 	r := &remoteRun{applied: map[string]any{}}
 	proxy := toy(toySpec{id: RemoteID, needs: []kernel.AnyKey{cacheKey}})
 	r.fixture = newFixture(t, bundle, append([]ModuleEntry{proxy, toy(toySpec{id: "t/cache", provides: []kernel.AnyKey{cacheKey}})}, extra...)...)
-	r.reg.Remote = func(manifest []byte) (kernel.Plugin, error) {
+	r.reg.Remote = func(manifest []byte, load time.Duration) (kernel.Plugin, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.manifests = append(r.manifests, manifest)
+		r.loads = append(r.loads, load)
 		m, err := ReadManifest("plugin.yaml", manifest, ManifestLenient)
 		if err = cmp2(err, r.refuse); err != nil {
 			return kernel.Plugin{}, err
@@ -472,6 +476,9 @@ func TestRunMountsALockedRemotePlugin(t *testing.T) {
 	kept := r.files["bundles/acme/echo/plugin.yaml"].Data
 	if len(r.manifests) != 1 || string(r.manifests[0]) != string(kept) {
 		t.Errorf("the function was given %d manifests, want the one that install kept", len(r.manifests))
+	}
+	if len(r.loads) != 1 || r.loads[0] != r.opt.Limits.LoadDeadline {
+		t.Errorf("the function was given the load %v, want the effective load deadline %v", r.loads, r.opt.Limits.LoadDeadline)
 	}
 	if cfg, _ := r.applied["acme/echo"].(map[string]any); cfg["reply"] != "hi" {
 		t.Errorf("the value was applied with %v", r.applied)

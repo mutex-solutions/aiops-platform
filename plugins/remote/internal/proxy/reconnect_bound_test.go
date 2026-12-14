@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -46,9 +45,7 @@ func TestReconnectActivationBound(t *testing.T) {
 		t.Fatalf("the proxy failed for another reason: %s", reason)
 	}
 	d := time.Since(at)
-	expectfail.Run(t, "on reconnect the proxy gives Activate the remaining budget alone (ADR-041 decision 16)", func(t testing.TB) {
-		if d < 850*time.Millisecond || d > 1500*time.Millisecond {
-			t.Errorf("the reconnect failed %v after Activate, want the full load deadline of 1 s", d)
-		}
-	})
+	if d < 850*time.Millisecond || d > 1500*time.Millisecond {
+		t.Errorf("the reconnect failed %v after Activate, want the full load deadline of 1 s", d)
+	}
 }

@@ -9,15 +9,10 @@
 // ADR-041 decision 35).
 //
 // Where the texts leave the way open it reads them so:
-//   - The kernel gives no Apply its load deadline, so the proxy cannot reckon four fifths
-//     of what is left of it (ADR-041 decision 16). At load the handshake wait is
-//     Timings.Handshake from the start of Apply, so the Timings that a distribution
-//     passes fit its limits, as the test distribution passes shorter ones, and an
-//     attempt has the whole of what is left of it for its dial and its handshake, which
-//     the kernel side ends at four fifths of the deadline that it is given; Activate runs
-//     under the context of the activation, which the kernel ends at its load deadline,
-//     with the end of the reconnect budget as the deadline that the kernel side asks
-//     for. On a reconnect Activate has what is left of the reconnect budget.
+//   - At load, all attempts share the deadline reckoned from the start of Apply.
+//     The handshake takes at most four fifths of the time left, so the proxy can
+//     report an instance that does not answer. On reconnect, Activate gets the
+//     full load duration, cut short at the end of the budget (ADR-041 decision 16).
 //   - Each accepted registration is a child fiber of the proxy, an effect of its fiber
 //     that holds that one registration with the dispatcher, so that an Unregister, or an
 //     entry that a new activation does not take over, unwinds it alone. A dispatcher
@@ -96,11 +91,12 @@ type Callback struct {
 // table of the adapters, the callbacks that the values may serve and the release that
 // Hello.diagnostics carries.
 type Options struct {
-	Dial      func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
-	Timings   kernelside.Timings
-	Adapters  []Adapter
-	Callbacks []Callback
-	Release   string
+	Dial         func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
+	Timings      kernelside.Timings
+	LoadDeadline time.Duration // the kernel's positive load deadline; zero only for a value never mounted
+	Adapters     []Adapter
+	Callbacks    []Callback
+	Release      string
 }
 
 // replica is the first part of each activation id: 16 bytes that the process draws once,
@@ -200,6 +196,7 @@ func (e *entry) unwind(ctx context.Context) {
 }
 
 func (r *row) apply(c *kernel.Context) error {
+	start := time.Now()
 	home, ok := launch.CmdlineKey.Of(c).Flag("home")
 	if !ok || home == "" {
 		return fmt.Errorf("%s: no home (--home or $AIOPS_HOME), so no files of a dial under <home>/remote (ADR-041 decision 23)", r.m.ID)
@@ -219,11 +216,12 @@ func (r *row) apply(c *kernel.Context) error {
 		}
 		return nil
 	})
-	std, start := c.Std(), time.Now()
-	until := start.Add(r.t.Handshake)
+	std := c.Std()
+	end := start.Add(r.o.LoadDeadline)
+	until := r.handshakeBound(start, end)
 	var last *session
 	for {
-		s, out, err := r.attempt(std, until, start.Add(r.t.Budget))
+		s, out, err := r.attempt(std, until, end)
 		switch out {
 		case activated:
 			c.Go("remote session", r.run)
@@ -238,11 +236,12 @@ func (r *row) apply(c *kernel.Context) error {
 			last = nil
 		case lost:
 			// A session lost before Activated was ACTIVE on the wire: it is a loss, and the
-			// dial after it has a handshake wait of its own (ADR-041 decisions 9 and 18).
+			// dial after it has a handshake wait of its own, under the same end of the load
+			// (ADR-041 decisions 9, 16 and 18).
 			if err := r.lost(s, err); err != nil {
 				return err
 			}
-			last, until = nil, time.Now().Add(r.t.Handshake)
+			last, until = nil, r.handshakeBound(time.Now(), end)
 		}
 		// A refused dial, and a lookup that finds no line, are tried again inside the
 		// handshake wait (ADR-041 decision 18; answer G2-QD).
@@ -255,6 +254,13 @@ func (r *row) apply(c *kernel.Context) error {
 	}
 	r.report(std, last, "load")
 	return nil
+}
+
+// handshakeBound limits one handshake wait, including its retries, to four
+// fifths of the remaining load. Subtract a fifth to avoid multiplying a duration.
+func (r *row) handshakeBound(start, end time.Time) time.Time {
+	left := end.Sub(start)
+	return start.Add(min(r.t.Handshake, left-left/5))
 }
 
 // outcome is the end of an attempt at an activation.
@@ -295,9 +301,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	}
 	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
 	// The kernel side ends the dial and the handshake at four fifths of what is left of the
-	// deadline of their context, so that deadline puts those four fifths at until.
+	// deadline of their context. Add a quarter of the wait to put those four fifths at until.
 	now := time.Now()
-	hctx, cancel := context.WithDeadline(std, now.Add(until.Sub(now)*5/4))
+	hctx, cancel := context.WithDeadline(std, until.Add(until.Sub(now)/4))
 	defer cancel()
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
 		switch {
@@ -329,6 +335,11 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 			return s, refused, r.fail("handshake", s, err, "the instance of "+r.m.ID+" refused the handshake with the code "+code+" and no reason that the kernel knows")
 		}
 		return s, unanswered, err
+	}
+	// At load, by already bounds the whole Apply. On reconnect it is the
+	// budget end, so cap Activate itself at one load duration (decision 16).
+	if limit := time.Now().Add(r.o.LoadDeadline); limit.Before(by) {
+		by = limit
 	}
 	actx, cancel := context.WithDeadline(std, by)
 	defer cancel()
