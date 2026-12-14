@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // A command can print a key on either stream, even if it fails. Capture
@@ -39,20 +37,18 @@ esac
 		m.With().Offline("", "aiopsctl", "plugin", "inspect", "fixture")
 		return
 	}
-	expectfail.Run(t, "exitenv: private command output reaches the verbose log", func(t testing.TB) {
-		for _, mode := range []string{"out", "err"} {
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.count=1", "-test.v", "-test.run=^"+t.Name()+"$")
-			cmd.Env = append(os.Environ(), child+"="+mode)
-			out, err := cmd.CombinedOutput()
-			if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "private key in command output") {
-				t.Errorf("%s: the exit did not reject private command output", mode)
-			}
-			for line := range strings.Lines(string(canary)) {
-				if strings.Contains(string(out), strings.TrimSpace(line)) {
-					t.Errorf("%s: command output reached the test log", mode)
-					break
-				}
+	for _, mode := range []string{"out", "err"} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.count=1", "-test.v", "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), child+"="+mode)
+		out, err := cmd.CombinedOutput()
+		if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), "private key in command output") {
+			t.Errorf("%s: the exit did not reject private command output", mode)
+		}
+		for line := range strings.Lines(string(canary)) {
+			if strings.Contains(string(out), strings.TrimSpace(line)) {
+				t.Errorf("%s: command output reached the test log", mode)
+				break
 			}
 		}
-	})
+	}
 }

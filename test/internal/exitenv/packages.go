@@ -29,6 +29,7 @@ func (x *Exit) Packages(t *testing.T, python, pyDir, version string) string {
 	cmd.Dir = x.Repo
 	cmd.Env = append(os.Environ(), "AIOPS_RELEASE="+version)
 	out, err := cmd.CombinedOutput()
+	checkOutput(t, x.CheckOutput, out)
 	if err != nil || strings.TrimSpace(string(out)) != "aiops_sdk-0.0.0rc1-py3-none-any.whl" {
 		t.Fatalf("the SDK wheel of %s: %v\n%s", version, err, out)
 	}

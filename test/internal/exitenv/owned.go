@@ -54,6 +54,22 @@ func (o *objects) run(role string, args ...string) string {
 	return o.make("container", append([]string{"run", "-d", "--name", o.name(role), "--label", o.label()}, args...)...)
 }
 
+// CheckLogs reads both output streams of each long-running container
+// before the exit removes it. A missing log is not an empty log.
+func (x *Exit) CheckLogs(t *testing.T) {
+	t.Helper()
+	o := x.objects()
+	if x.CheckOutput == nil || len(o.refs["container"]) == 0 {
+		t.Fatal("no exit log check or no containers")
+	}
+	for _, id := range o.refs["container"] {
+		if !o.owns("container", id) {
+			t.Fatal("cannot confirm ownership of the exit's log source")
+		}
+		dockerOutput(t, x.CheckOutput, "logs", id)
+	}
+}
+
 func (o *objects) volume(role, dst string) string {
 	name := o.name(role)
 	if id := o.make("volume", "volume", "create", "--label", o.label(), name); id != name || !o.owns("volume", id) {

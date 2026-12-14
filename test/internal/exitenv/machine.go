@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,9 +43,10 @@ type Machine struct {
 	T            *testing.T
 	owned        *objects
 	Name, Root   string
-	Work         string   // its working directory
-	Runtime      bool     // its containers have a container runtime of its own
-	daemon       string   // the full id of the labelled outer runtime container
+	Work         string // its working directory
+	Runtime      bool   // its containers have a container runtime of its own
+	daemon       string // the full id of the labelled outer runtime container
+	checkOutput  func(*testing.T, []byte)
 	image, netns string   // the image of its containers, and the container whose network namespace they join
 	opts, env    []string // the options of docker run of its containers, and their variables
 }
@@ -55,7 +57,7 @@ type Machine struct {
 func (x *Exit) NewMachine(name, image, netns, path string, opts []string, extra ...string) *Machine {
 	t := x.t
 	t.Helper()
-	m := &Machine{T: t, owned: x.objects(), Name: name, Root: filepath.Join(x.Root, name), image: image, netns: netns}
+	m := &Machine{T: t, owned: x.objects(), Name: name, Root: filepath.Join(x.Root, name), image: image, netns: netns, checkOutput: x.CheckOutput}
 	m.Work = filepath.Join(m.Root, "work")
 	for _, d := range []string{"home", "tmp", "cache", "config", "gopath", "work"} {
 		if err := os.MkdirAll(filepath.Join(m.Root, d), 0o755); err != nil {
@@ -220,6 +222,7 @@ func (m *Machine) StartRuntime(engine Engine) {
 	for deadline := time.Now().Add(time.Minute); exec.Command("docker", "--host", "unix://"+sock, "version").Run() != nil; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			out, _ := exec.Command("docker", "logs", id).CombinedOutput()
+			checkOutput(t, m.checkOutput, out)
 			t.Fatalf("the container runtime of the %s did not answer within a minute:\n%s", m.Name, out)
 		}
 	}
@@ -274,7 +277,7 @@ func (m *Machine) Copies(netd, name, dir string) (addr string, requests func() s
 	m.T.Helper()
 	args := append([]string{"--network", "container:" + m.netns}, Bound(dir)...)
 	id := m.owned.run("copy-"+name, append(args, netd, "/exitnet", "copies", dir)...)
-	logs := func() string { return Docker(m.T, "logs", id) }
+	logs := func() string { return dockerOutput(m.T, m.checkOutput, "logs", id) }
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		addr, _, _ = strings.Cut(logs(), "\n")
 		if host, port, err := net.SplitHostPort(addr); err == nil && host == "127.0.0.1" && port != "" {
@@ -382,6 +385,7 @@ func (m *Machine) run(network, dir string, args ...string) Result {
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
+	checkOutput(m.T, m.checkOutput, out.Bytes(), errOut.Bytes())
 	r := Result{Out: out.String(), ErrOut: errOut.String()}
 	var exit *exec.ExitError
 	switch {
@@ -412,6 +416,7 @@ func (m *Machine) RequireAbsent(names ...string) {
 			args = append(args, "-e", e)
 		}
 		out, err := exec.Command("docker", append(args, m.image, name, "--version")...).CombinedOutput()
+		checkOutput(m.T, m.checkOutput, out)
 		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 127 || !strings.Contains(string(out), "executable file not found in $PATH") {
 			m.T.Errorf("%s: expected %s absent from PATH, got %v: %s", m.Name, name, err, out)
 		}
@@ -428,13 +433,39 @@ func (m *Machine) Must(dir string, args ...string) Result {
 	return r
 }
 
+// PrivateHeader recognizes a PEM private-key header even in a larger
+// diagnostic. It never returns or prints the bytes that matched.
+func PrivateHeader(b []byte) bool {
+	return bytes.Contains(b, []byte("-----BEGIN ")) && privateHeader.Match(b)
+}
+
+var privateHeader = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9-]+ )*PRIVATE KEY-----`)
+
+func checkOutput(t *testing.T, extra func(*testing.T, []byte), streams ...[]byte) {
+	t.Helper()
+	for _, b := range streams {
+		if PrivateHeader(b) {
+			t.Fatal("private key in command output; output withheld")
+		}
+		if extra != nil {
+			extra(t, b)
+		}
+	}
+}
+
 // Docker runs the container runtime of the job and returns its standard output.
 func Docker(t *testing.T, args ...string) string {
+	t.Helper()
+	return dockerOutput(t, nil, args...)
+}
+
+func dockerOutput(t *testing.T, extra func(*testing.T, []byte), args ...string) string {
 	t.Helper()
 	var stderr bytes.Buffer
 	cmd := exec.Command("docker", args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	checkOutput(t, extra, out, stderr.Bytes())
 	if err != nil {
 		t.Fatalf("docker %s: %v\n%s%s", strings.Join(args, " "), err, out, stderr.Bytes())
 	}

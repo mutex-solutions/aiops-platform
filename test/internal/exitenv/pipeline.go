@@ -39,15 +39,16 @@ type Exit struct {
 	t            *testing.T
 	Root         string
 	Repo         string
-	Builder      string // the path of the clean machine's builds: image or local
-	Proxy        string // the module proxy: a directory, served at http://proxy and the module source of the builds
-	Reg          string // the registry: its host and port on the loopback interface
-	Manifest     []byte // the test release's signed manifest
-	Signed       string // the file that the release publishes it in, for plugin gate --against
-	Release      string // the release artifact, by digest
-	ServerImage  string // the subject of the release artifact, for dist use
-	AIOPSctl     string // the aiopsctl of the test release
-	BuilderImage string // the builder image, by digest
+	Builder      string                   // the path of the clean machine's builds: image or local
+	Proxy        string                   // the module proxy: a directory, served at http://proxy and the module source of the builds
+	Reg          string                   // the registry: its host and port on the loopback interface
+	Manifest     []byte                   // the test release's signed manifest
+	Signed       string                   // the file that the release publishes it in, for plugin gate --against
+	Release      string                   // the release artifact, by digest
+	ServerImage  string                   // the subject of the release artifact, for dist use
+	AIOPSctl     string                   // the aiopsctl of the test release
+	BuilderImage string                   // the builder image, by digest
+	CheckOutput  func(*testing.T, []byte) // optional checks before reporting command output
 	owned        *objects
 }
 
@@ -274,12 +275,16 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 	var progress bytes.Buffer
 	q := builder.Request{Input: releaseFile, Root: version, ModCache: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), Out: filepath.Join(x.Root, "release-first"), Progress: &progress}
 	first, err := builder.Build(context.Background(), q)
+	checkOutput(t, x.CheckOutput, progress.Bytes())
 	if err != nil {
 		t.Fatalf("the test release, its first phase: %v\n%s", err, progress.String())
 	}
 	bundle, pub := trusted.Sign(t, first.Manifest)
 	q.Out, q.Signed = filepath.Join(x.Root, "release"), &builder.Signed{Manifest: first.Manifest, Bundle: bundle, Key: pub, Definition: def}
-	if _, err := builder.Build(context.Background(), q); err != nil {
+	progress.Reset()
+	_, err = builder.Build(context.Background(), q)
+	checkOutput(t, x.CheckOutput, progress.Bytes())
+	if err != nil {
 		t.Fatalf("the test release, its second phase: %v\n%s", err, progress.String())
 	}
 	x.Manifest, x.AIOPSctl = first.Manifest, filepath.Join(q.Out, "aiopsctl", "aiopsctl")
