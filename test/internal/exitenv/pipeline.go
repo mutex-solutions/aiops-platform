@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -48,20 +47,14 @@ type Exit struct {
 	Release      string // the release artifact, by digest
 	AIOPSctl     string // the aiopsctl of the test release
 	BuilderImage string // the builder image, by digest
-	images       []string
+	owned        *objects
 }
 
 // NewExit returns the pipeline of an exit of the repository at repo, whose clean machine
 // builds on the path b: image or local. Its directory is temporary, and it removes the
 // images it records when the test ends.
 func NewExit(t *testing.T, repo, b string) *Exit {
-	x := &Exit{t: t, Root: t.TempDir(), Repo: repo, Builder: b}
-	t.Cleanup(func() {
-		for _, img := range x.images {
-			_ = exec.Command("docker", "image", "rm", img).Run()
-		}
-	})
-	return x
+	return &Exit{t: t, Root: t.TempDir(), Repo: repo, Builder: b}
 }
 
 // Image imports into the container runtime an image of one layer on no base layer that
@@ -73,6 +66,7 @@ func (x *Exit) Image(files map[string]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files = libraries(t, files)
 	w := tar.NewWriter(f)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		b, err := os.ReadFile(files[name])
@@ -89,9 +83,8 @@ func (x *Exit) Image(files map[string]string) string {
 	if err := errors.Join(w.Close(), f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	id := Docker(t, "import", f.Name())
-	x.images = append(x.images, id)
-	return id
+	o := x.objects()
+	return o.make("image", "import", "--change", "LABEL "+o.label(), f.Name())
 }
 
 // Exitnet builds the program of the package's testdata/exitnet, static, into the
@@ -109,38 +102,46 @@ func (x *Exit) Exitnet() string {
 	return out
 }
 
-// Networks makes the network of each environment and returns, by name, the container
-// whose network namespace its containers join (ADR-060 decision 21; the owner's answer
-// of 2026-11-26). Each is an internal network whose bridge has no address on the host,
-// so that it routes to no address outside it, the host's among them. The registry is on
-// each. The module proxy, the image netd serving the module proxy's directory at
-// http://proxy, is on the author's repository's alone, whose go command resolves
-// modules through it: the pack author's machine reaches the registry alone (ADR-060
-// decision 30), and the clean machine's only module reader is the builder, whose module
-// source is that directory until L14 clears (ADR-044 decision 7). The container of each
-// network forwards, on its loopback interface, the registry's host and port to the
-// registry, so that the registry has inside each environment the name it has on the
-// host, where the container runtime pulls from it, and aiopsctl speaks plain HTTP to it
-// there as it does on the host. Each network is removed with the test.
-func (x *Exit) Networks(registry, netd string) map[string]string {
+// Access lists the services on one environment's private network. Packages
+// names the directory to serve, or is empty for an environment without it.
+type Access struct {
+	Name            string
+	Registry, Proxy bool
+	Packages        string
+}
+
+// Networks returns the container whose namespace each machine joins. Only
+// machines with registry access get a forwarder on the same loopback port
+// as the host (ADR-060 decision 21; ADR-063 decision 27). The Python author's
+// machine joins the namespace of its package server and has no forwarder.
+func (x *Exit) Networks(registry, netd string, machines ...Access) map[string]string {
 	t := x.t
+	o := x.objects()
 	netns := map[string]string{}
-	for _, name := range []string{"author", "packer", "clean"} {
-		n := fmt.Sprintf("aiops-exit-%d-%s", time.Now().UnixNano(), name)
-		Docker(t, "network", "create", "--internal", "-o", "com.docker.network.bridge.inhibit_ipv4=true", n)
-		t.Cleanup(func() {
-			_ = exec.Command("docker", "network", "disconnect", "-f", n, registry).Run()
-			_ = exec.Command("docker", "network", "rm", n).Run()
-		})
-		Docker(t, "network", "connect", "--alias", "registry", n, registry)
-		reach := []string{x.Reg}
-		if name == "author" {
-			proxy := Docker(t, append(append([]string{"run", "-d", "--network", n, "--network-alias", "proxy"}, Bound(x.Proxy)...), netd, "/exitnet", "serve", ":80", x.Proxy)...)
-			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", proxy).Run() })
-			reach = append(reach, "proxy:80")
+	for _, a := range machines {
+		name := a.Name
+		n := o.make("network", "network", "create", "--internal", "--label", o.label(), "-o", "com.docker.network.bridge.inhibit_ipv4=true", o.name(name))
+		var reach []string
+		var id string
+		serve := func(alias, dir string) string {
+			reach = append(reach, alias+":80")
+			args := append([]string{"--network", n, "--network-alias", alias}, Bound(dir)...)
+			return o.run(name+"-"+alias, append(args, netd, "/exitnet", "serve", ":80", dir)...)
 		}
-		id := Docker(t, "run", "-d", "--network", n, netd, "/exitnet", "forward", x.Reg, "registry:5000")
-		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })
+		if a.Proxy {
+			id = serve("proxy", x.Proxy)
+		}
+		if a.Packages != "" {
+			id = serve("packages", a.Packages)
+		}
+		if a.Registry {
+			Docker(t, "network", "connect", "--alias", "registry", n, registry)
+			id = o.run(name+"-forward", "--network", n, netd, "/exitnet", "forward", x.Reg, "registry:5000")
+			reach = append(reach, x.Reg)
+		}
+		if id == "" {
+			t.Fatalf("no service for the %s network", name)
+		}
 		netns[name] = id
 		// Its containers start once what it reaches answers.
 		for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
@@ -174,19 +175,17 @@ func dialed(out string) map[string]string {
 }
 
 // StartRegistry runs the pinned registry image with its port published on the loopback
-// interface, and returns its host and port and its container, which Networks attaches to
-// the network of each environment. It removes the container with the volume that the
-// image declares, which holds what the exit pushed, and the image when the job held none
-// before; a volume left behind fails the test, which then removes it.
-func StartRegistry(t *testing.T) (string, string) {
+// interface. It records the address in Reg and returns the container for
+// Networks. Give the image's declared data directory a labelled volume.
+func (x *Exit) StartRegistry() string {
+	t := x.t
 	t.Helper()
-	if exec.Command("docker", "image", "inspect", registryImage).Run() != nil {
-		t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", registryImage).Run() })
+	o := x.objects()
+	ref := o.pull(registryImage)
+	if Docker(t, "image", "inspect", "-f", `{{json .Config.Volumes}}`, ref) != `{"/var/lib/registry":{}}` {
+		t.Fatal("the pinned registry must declare just its data volume")
 	}
-	id := Docker(t, "run", "-d", "-p", "127.0.0.1::5000", registryImage)
-	if len(Removed(t, id)) == 0 {
-		t.Errorf("the registry's container mounts no volume: the pinned image declares /var/lib/registry one")
-	}
+	id := o.run("registry", "--pull=never", "--mount", o.volume("registry-data", "/var/lib/registry"), "-p", "127.0.0.1::5000", ref)
 	host := Docker(t, "port", id, "5000/tcp")
 	if i := strings.IndexByte(host, '\n'); i >= 0 {
 		host = host[:i]
@@ -195,7 +194,8 @@ func StartRegistry(t *testing.T) (string, string) {
 		if r, err := http.Get("http://" + host + "/v2/"); err == nil {
 			r.Body.Close()
 			if r.StatusCode == http.StatusOK {
-				return host, id
+				x.Reg = host
+				return id
 			}
 		}
 		if time.Now().After(deadline) {
@@ -236,12 +236,26 @@ func PushLayout(t *testing.T, dir, repo string) []ocispec.Descriptor {
 	return idx
 }
 
-// BuildRelease builds what the release pipeline of the exit builds: the module proxy,
-// the test release of the release definition releaseFile at the version in two phases
-// with a throwaway release key, and the release image, builder image and release
-// artifact in the registry. PrimeProxy makes the proxy serve the modules of each Go
-// template of forms before the release is built.
-func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []string) {
+// Form selects a Go template. The remote form adds a main and a build file
+// to the in-process plugin (ADR-061 decisions 50 and 51).
+type Form struct {
+	Registry string
+	Remote   bool
+}
+
+// InProcess selects the in-process form of each registry, as at S2a.
+func InProcess(registries ...string) []Form {
+	forms := make([]Form, len(registries))
+	for i, r := range registries {
+		forms[i] = Form{Registry: r}
+	}
+	return forms
+}
+
+// BuildRelease primes the module proxy, builds releaseFile at version in two
+// phases with a throwaway key and pushes the two images and the release
+// artifact to the registry of the job.
+func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 	t := x.t
 	x.Proxy = filepath.Join(x.Root, "proxy")
 	if err := builder.Serve(x.Repo, version, x.Proxy); err != nil {
@@ -286,15 +300,11 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []string) 
 	}
 }
 
-// PrimeProxy makes the module proxy serve what the module of a plugin of each Go
-// template of forms resolves at the version, the modules that the tests of its
-// dependencies import among them, which the build list of the release need not hold
-// (go mod tidy reads those tests): the release pipeline renders each template at the
-// served SDK version, writes its generated half and tests as plugin check --write does,
-// and runs go mod tidy through the module proxy and then the host's module cache and
-// module proxy, which checks every module of another path against the checksum database;
-// it adds to the module proxy what that fetched.
-func (x *Exit) PrimeProxy(version string, forms []string) {
+// PrimeProxy adds the dependencies of each template to the module proxy.
+// Run plugin check --write's generator and go mod tidy at the served SDK
+// version: tidy reads the tests of dependencies too, which can need modules
+// outside the release's build list. Only the job may fetch these modules.
+func (x *Exit) PrimeProxy(version string, forms []Form) {
 	x.t.Run("proxy", func(t *testing.T) {
 		gopath := t.TempDir()
 		t.Cleanup(func() { Writable(gopath) })
@@ -311,26 +321,31 @@ func (x *Exit) PrimeProxy(version string, forms []string) {
 		t.Setenv("GOFLAGS", "-mod=mod")
 		t.Setenv("GOTOOLCHAIN", "local")
 		t.Setenv("GOWORK", "off")
-		for _, reg := range forms {
-			data, err := templates.NewData("acme/proxy-"+reg, version, false)
+		for _, form := range forms {
+			name := form.Registry
+			if form.Remote {
+				name += "-remote"
+			}
+			data, err := templates.NewData("acme/proxy-"+name, version, false)
 			var files map[string][]byte
 			if err == nil {
-				files, err = templates.Render(reg, data)
+				data.Remote = form.Remote
+				files, err = templates.Render(form.Registry, data)
 			}
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("the template form %s: %v", name, err)
 			}
-			dir := filepath.Join(gopath, reg)
-			for name, b := range files {
-				Write(t, filepath.Join(dir, filepath.FromSlash(name)), string(b))
+			dir := filepath.Join(gopath, name)
+			for file, b := range files {
+				Write(t, filepath.Join(dir, filepath.FromSlash(file)), string(b))
 			}
 			if ds, err := authoring.New().Generate(context.Background(), launch.GenerateRequest{Dir: dir, Write: true}); err != nil || len(ds) > 0 {
-				t.Fatalf("plugin check --write of the template of %s: %+v, %v", reg, ds, err)
+				t.Fatalf("plugin check --write of the template of %s: %+v, %v", name, ds, err)
 			}
 			cmd := exec.Command("go", "mod", "tidy")
 			cmd.Dir = dir
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("go mod tidy of the template of %s: %v\n%s", reg, err, out)
+				t.Fatalf("go mod tidy of the template of %s: %v\n%s", name, err, out)
 			}
 		}
 		modsrc.Merge(t, filepath.Join(gopath, "mod", "cache", "download"), x.Proxy)

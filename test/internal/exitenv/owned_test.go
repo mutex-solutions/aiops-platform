@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // An imported fixture belongs to one exit. A second exit in the same
@@ -63,11 +61,9 @@ esac
 	})
 	trace := Read(t, filepath.Join(dir, "trace"))
 	a, b := Read(t, filepath.Join(dir, "trace.1")), Read(t, filepath.Join(dir, "trace.2"))
-	expectfail.Run(t, "the exit removes imported images without checking a per-run label (ADR-063 decision 27)", func(t testing.TB) {
-		if a == b || strings.Contains(a+b, "missing") || strings.Count(trace, "image rm ") != 2 ||
-			!strings.Contains(trace, "image rm "+first) || strings.Count(trace, "image inspect ") < 2 ||
-			!strings.Contains(trace, "label=aiops.exit.run="+strings.TrimSpace(a)) || !strings.Contains(trace, "label=aiops.exit.run="+strings.TrimSpace(b)) {
-			t.Errorf("each exit must label, check and remove its own image and verify the result:\n%s", trace)
-		}
-	})
+	if a == b || strings.Contains(a+b, "missing") || strings.Count(trace, "image rm ") != 2 ||
+		!strings.Contains(trace, "image rm "+first) || strings.Count(trace, "image inspect ") < 2 ||
+		!strings.Contains(trace, "label=aiops.exit.run="+strings.TrimSpace(a)) || !strings.Contains(trace, "label=aiops.exit.run="+strings.TrimSpace(b)) {
+		t.Errorf("each exit must label, check and remove its own image and verify the result:\n%s", trace)
+	}
 }

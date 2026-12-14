@@ -132,13 +132,14 @@ func TestS2aExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var registry string
-	x.Reg, registry = exitenv.StartRegistry(t)
-	x.BuildRelease(input, version, templates.Registries)
+	registry := x.StartRegistry()
+	x.BuildRelease(input, version, exitenv.InProcess(templates.Registries...))
 	exitnet := x.Exitnet()
 	netd := x.Image(map[string]string{"exitnet": exitnet})
-	netns := x.Networks(registry, netd)
-	daemon := x.Image(exitenv.Programs(t, map[string]string{"exitnet": exitnet}, exitenv.RuntimePrograms...))
+	netns := x.Networks(registry, netd, exitenv.Access{Name: "author", Registry: true, Proxy: true},
+		exitenv.Access{Name: "packer", Registry: true}, exitenv.Access{Name: "clean", Registry: true})
+	daemon := exitenv.Engine{Image: x.Image(exitenv.Programs(t, map[string]string{"exitnet": exitnet}, exitenv.RuntimePrograms...)),
+		Binds: exitenv.Bound(x.Proxy)}
 
 	// The image of the author's repository and of the pack author's machine holds the
 	// test release's aiopsctl alone. The author's containers also have, read-only, the
@@ -159,11 +160,11 @@ func TestS2aExit(t *testing.T) {
 			system = append(system, d)
 		}
 	}
-	author := exitenv.NewMachine(t, x.Root, "author", ctl, netns["author"], "/bin:"+goroot+"/bin:/usr/local/bin:/usr/bin", exitenv.Bound(append(system, goroot, x.Proxy)...))
+	author := x.NewMachine("author", ctl, netns["author"], "/bin:"+goroot+"/bin:/usr/local/bin:/usr/bin", exitenv.Bound(append(system, goroot, x.Proxy)...))
 	if x.Builder == "image" {
-		author.StartRuntime(daemon, x.Proxy)
+		author.StartRuntime(daemon)
 	}
-	packer := exitenv.NewMachine(t, x.Root, "packer", ctl, netns["packer"], "/bin", nil)
+	packer := x.NewMachine("packer", ctl, netns["packer"], "/bin", nil)
 	// The clean machine's image holds that aiopsctl and the host's docker client, with
 	// the shared libraries it loads; its containers have a container runtime of their
 	// own, the module proxy's directory and the release's signed manifest. Its only
@@ -171,9 +172,9 @@ func TestS2aExit(t *testing.T) {
 	// names a URL until L14 clears (ADR-044 decision 7), so its GOPROXY names the
 	// directory.
 	home := filepath.Join(x.Root, "clean", "site", "home")
-	clean := exitenv.NewMachine(t, x.Root, "clean", x.Image(exitenv.Programs(t, map[string]string{"bin/aiopsctl": x.AIOPSctl}, "docker")), netns["clean"], "/bin",
+	clean := x.NewMachine("clean", x.Image(exitenv.Programs(t, map[string]string{"bin/aiopsctl": x.AIOPSctl}, "docker")), netns["clean"], "/bin",
 		exitenv.Bound(x.Proxy, x.Signed), "GOPROXY=file://"+x.Proxy, "AIOPS_HOME="+home)
-	clean.StartRuntime(daemon, x.Proxy)
+	clean.StartRuntime(daemon)
 	if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
 		t.Fatal(err)
 	}

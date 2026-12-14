@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +39,7 @@ const password = "a throwaway key of the exit"
 // the go command runs no version control.
 type Machine struct {
 	T            *testing.T
+	owned        *objects
 	Name, Root   string
 	Work         string   // its working directory
 	Runtime      bool     // its containers have a container runtime of its own
@@ -44,12 +47,13 @@ type Machine struct {
 	opts, env    []string // the options of docker run of its containers, and their variables
 }
 
-// NewMachine returns the environment name under root, whose containers run image in the
+// NewMachine returns the environment name under the exit root, whose containers run image in the
 // network namespace of netns, with the options opts, path as their PATH and the
 // variables extra over the others.
-func NewMachine(t *testing.T, root, name, image, netns, path string, opts []string, extra ...string) *Machine {
+func (x *Exit) NewMachine(name, image, netns, path string, opts []string, extra ...string) *Machine {
+	t := x.t
 	t.Helper()
-	m := &Machine{T: t, Name: name, Root: filepath.Join(root, name), image: image, netns: netns}
+	m := &Machine{T: t, owned: x.objects(), Name: name, Root: filepath.Join(x.Root, name), image: image, netns: netns}
 	m.Work = filepath.Join(m.Root, "work")
 	for _, d := range []string{"home", "tmp", "cache", "config", "gopath", "work"} {
 		if err := os.MkdirAll(filepath.Join(m.Root, d), 0o755); err != nil {
@@ -81,8 +85,8 @@ func Bound(paths ...string) []string {
 // environment runs.
 var RuntimePrograms = []string{"dockerd", "containerd", "containerd-shim-runc-v2", "runc"}
 
-// Programs adds to files, at bin/<name> of an image, each program of the host named,
-// and each shared library it loads at its own path, and returns files.
+// Programs adds each named program at bin/<name> of the image. A name
+// may be an absolute path into the runtime that runtime-files fetched.
 func Programs(t *testing.T, files map[string]string, names ...string) map[string]string {
 	t.Helper()
 	for _, n := range names {
@@ -90,39 +94,92 @@ func Programs(t *testing.T, files map[string]string, names ...string) map[string
 		if err != nil {
 			t.Fatal(err)
 		}
-		files["bin/"+n] = p
-		libs, _ := exec.Command("ldd", p).Output() // a static program loads none
-		for _, f := range strings.Fields(string(libs)) {
-			if filepath.IsAbs(f) {
-				files[f[1:]] = f
-			}
-		}
+		files["bin/"+filepath.Base(n)] = p
 	}
 	return files
 }
 
-// StartRuntime gives the environment a container runtime of its own (the owner's answer
-// of 2026-11-26): the daemon of the job's container runtime, run from the image daemon,
-// which holds its programs and exitnet, in a privileged container in the environment's
-// network namespace, so that what it pulls and the containers it runs reach what the
-// environment reaches and nothing else. It keeps its images in a volume that is removed
-// with it. The environment's directory is bound into it read-write and each of paths
-// read-only, each at its own path, so that a path that a command of the environment
-// binds into a container names the same file. It runs no bridge, so a container on its
-// default network has no network. It listens on a socket in the environment's directory
-// that the test's group owns, which DOCKER_HOST names in the environment's containers.
-func (m *Machine) StartRuntime(daemon string, paths ...string) {
+// libraries adds the dependencies of each ELF file in the input, including
+// extension modules that an interpreter loads later. ldd reports the whole
+// closure. Do not add a host library to a static runtime image.
+func libraries(t *testing.T, files map[string]string) map[string]string {
+	t.Helper()
+	all := maps.Clone(files)
+	for _, p := range files {
+		f, err := elf.Open(p)
+		if err != nil {
+			continue // a script or data; Image still requires a readable file
+		}
+		deps, err := f.ImportedLibraries()
+		f.Close()
+		if err != nil {
+			t.Fatalf("ELF dependencies of %s: %v", p, err)
+		}
+		if len(deps) == 0 {
+			continue
+		}
+		cmd := exec.CommandContext(t.Context(), "ldd", p)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.CombinedOutput()
+		if err != nil || bytes.Contains(out, []byte("=> not found")) {
+			t.Fatalf("ldd %s: %v\n%s", p, err, out)
+		}
+		for _, path := range strings.Fields(string(out)) {
+			if filepath.IsAbs(path) {
+				all[strings.TrimPrefix(filepath.Clean(path), "/")] = path
+			}
+		}
+	}
+	return all
+}
+
+// Engine describes one disposable runtime. At S2a Image contains the host
+// programs. At S2b PinnedEngine supplies the registered programs and the
+// resolver mounts; only the author builds on the job's registry mirror.
+type Engine struct {
+	Image, Mirror string
+	Resolver      []string
+	Binds         []string
+}
+
+// PinnedEngine uses the same four static programs as the run of ADR-047
+// decision 39. The resolver files are bound read-only, never added to Image.
+func (x *Exit) PinnedEngine(runtimeDir, exitnet string) Engine {
+	t := x.t
+	var paths []string
+	for _, name := range RuntimePrograms {
+		paths = append(paths, filepath.Join(runtimeDir, "bin", name))
+	}
+	files := Programs(t, map[string]string{"exitnet": exitnet}, paths...)
+	return Engine{Image: x.Image(files), Resolver: ResolverFiles(t, filepath.Join(runtimeDir, "resolver"))}
+}
+
+// StartRuntime starts the private daemon in the environment's namespace.
+// Both sides see the environment's working tree at the same path. Nothing
+// here changes the engine of the job (ADR-063 decision 27).
+func (m *Machine) StartRuntime(engine Engine) {
 	t := m.T
 	t.Helper()
 	sock := filepath.Join(m.Root, "runtime", "docker.sock")
 	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"run", "-d", "--privileged", "--network", "container:" + m.netns, "-e", "PATH=/bin",
-		"--mount", "type=volume,dst=/var/lib/docker", "--mount", "type=bind,src=" + m.Root + ",dst=" + m.Root}, Bound(paths...)...)
-	id := Docker(t, append(args, daemon, "/exitnet", "daemon", "dockerd", "--host", "unix://"+sock, "--group", strconv.Itoa(os.Getgid()),
-		"--bridge", "none", "--iptables=false", "--ip6tables=false", "--userland-proxy=false")...)
-	Removed(t, id)
+	store := m.owned.volume(m.Name+"-store", "/var/lib/docker")
+	args := []string{"--privileged", "--network", "container:" + m.netns, "-e", "PATH=/bin",
+		"--mount", store, "--mount", "type=bind,src=" + m.Root + ",dst=" + m.Root}
+	if len(engine.Resolver) != 0 {
+		args = append(args, "--cgroupns=private")
+		args = append(args, engine.Resolver...)
+	}
+	args = append(args, engine.Binds...)
+	flags := []string{"--iptables=false", "--ip6tables=false", "--userland-proxy=false"}
+	if engine.Mirror == "" {
+		flags = append([]string{"--bridge", "none"}, flags...)
+	} else {
+		flags = append(flags, "--registry-mirror=http://"+engine.Mirror, "--insecure-registry="+engine.Mirror)
+	}
+	args = append(args, engine.Image, "/exitnet", "daemon", "dockerd", "--host", "unix://"+sock, "--group", strconv.Itoa(os.Getgid()))
+	id := m.owned.run(m.Name+"-runtime", append(args, flags...)...)
 	for deadline := time.Now().Add(time.Minute); exec.Command("docker", "--host", "unix://"+sock, "version").Run() != nil; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			out, _ := exec.Command("docker", "logs", id).CombinedOutput()
@@ -130,24 +187,13 @@ func (m *Machine) StartRuntime(daemon string, paths ...string) {
 		}
 	}
 	m.env, m.Runtime = append(m.env, "DOCKER_HOST=unix://"+sock), true
-}
-
-// Removed removes the container id with its volumes when the test ends, and returns
-// the names of its volumes; a volume left behind fails the test, which then removes it.
-func Removed(t *testing.T, id string) []string {
-	t.Helper()
-	var volumes []string
-	t.Cleanup(func() {
-		_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
-		for _, v := range volumes {
-			if exec.Command("docker", "volume", "inspect", v).Run() == nil {
-				t.Errorf("the container %s left its volume %s", id, v)
-				_ = exec.Command("docker", "volume", "rm", "-f", v).Run()
-			}
+	if len(engine.Resolver) != 0 {
+		version := strings.TrimSpace(m.Must("", "docker", "version", "--format", "{{.Client.Version}} {{.Server.Version}}").Out)
+		t.Logf("%s: client and engine %s; daemon flags %q", m.Name, version, flags)
+		if version != "29.10.0 29.10.0" {
+			t.Fatalf("%s does not use the pinned runtime", m.Name)
 		}
-	})
-	volumes = strings.Fields(Docker(t, "inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", id))
-	return volumes
+	}
 }
 
 // Dial dials each of addrs from the environment.
@@ -184,8 +230,7 @@ func (m *Machine) DialFrom(image, network string, addrs ...string) map[string]st
 // hold a byte, and of its links but those into /proc that the container runtime makes.
 func (m *Machine) Holds() []string {
 	m.T.Helper()
-	id := Docker(m.T, "create", m.image, "aiopsctl")
-	defer exec.Command("docker", "rm", id).Run()
+	id := m.owned.make("container", "create", "--label", m.owned.label(), "--network", "none", m.image, "aiopsctl")
 	cmd := exec.Command("docker", "export", id)
 	pipe, err := cmd.StdoutPipe()
 	if err == nil {
@@ -234,7 +279,19 @@ type Result struct {
 // args[0] is a program on its PATH or an absolute path.
 func (m *Machine) Run(dir string, args ...string) Result {
 	m.T.Helper()
-	a := append([]string{"run", "--rm", "--network", "container:" + m.netns, "-w", cmp.Or(dir, m.Work)}, m.opts...)
+	return m.run("container:"+m.netns, dir, args...)
+}
+
+// Offline runs one command on the same files with no network. In particular
+// plugin enable reaches the running kernel only through its local socket.
+func (m *Machine) Offline(dir string, args ...string) Result {
+	m.T.Helper()
+	return m.run("none", dir, args...)
+}
+
+func (m *Machine) run(network, dir string, args ...string) Result {
+	m.T.Helper()
+	a := append([]string{"run", "--rm", "--label", m.owned.label(), "--network", network, "-w", cmp.Or(dir, m.Work)}, m.opts...)
 	for _, e := range m.env {
 		a = append(a, "-e", e)
 	}

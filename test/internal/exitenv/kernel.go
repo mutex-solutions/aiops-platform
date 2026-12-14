@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // KernelContainer is the kernel of the clean machine.
@@ -42,17 +41,16 @@ func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {
 	}
 	PushLayout(t, layout, x.Reg+"/site/aiops")
 	ref := x.Reg + "/site/aiops@" + digest
-	x.images = append(x.images, ref)
-	name := fmt.Sprintf("aiops-exit-%d", time.Now().UnixNano())
+	o := x.objects()
+	o.pull(ref)
 	run := filepath.Join(home, "run")
-	id := Docker(t, "run", "-d", "--name", name, "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+	id := o.run("kernel", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", home+":"+home+":ro", "-v", run+":"+run, "-e", "AIOPS_HOME="+home, ref, "--profile", "dev")
 	k := KernelContainer{ID: id}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the kernel container:\n%s", k.Logs(t))
 		}
-		_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
 	})
 	return k
 }
