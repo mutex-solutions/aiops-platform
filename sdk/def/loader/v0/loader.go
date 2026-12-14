@@ -96,6 +96,11 @@ type Entry struct {
 	Spec  EntrySpec
 	Mount Mount
 	State kernel.State
+	// RemoteReason is the first-party reason of the current proxy mount
+	// while PENDING or FAILED, empty for any other entry or without a
+	// report. It is display text, not a cause to act on (added at 0.3;
+	// ADR-061 decision 61 and ADR-063 decision 12).
+	RemoteReason string
 }
 
 // OpKind names what one operation of Apply does.

@@ -104,16 +104,17 @@ type Registry struct {
 	// those values and of that function: no launch key offers them. boot may not import
 	// the loader package (08-profiles-roadmap-adrs.md:1252), so the module table, which
 	// may, carries this one function.
-	LoaderConfig func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin, remote func(id string) (kernel.Plugin, error)) any
+	LoaderConfig func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin, remote func(id string, report func(string)) (kernel.Plugin, error)) any
 	// Remote turns the manifest that install kept of a locked remote plugin, the bytes
 	// of its plugin.yaml, into its plugin value: plugin.FromManifest on the defined value
 	// of the proxy plugin RemoteID, with that plugin's code (ADR-063 decisions 10, 12
 	// and 41). It takes beside the manifest the load deadline of the effective limits,
-	// which --limits may have replaced. boot imports neither sdk/plugin nor a plugin, so
-	// the module table carries the function. The launcher reads plugins.lock and the kept
-	// files around it and hands the result to the loader alone, as it hands the values of
-	// the module table. It is nil in a distribution that runs no remote code.
-	Remote func(manifest []byte, load time.Duration) (kernel.Plugin, error)
+	// which --limits may have replaced, and the report function of its caller. boot
+	// imports neither sdk/plugin nor a plugin, so the module table carries the function.
+	// The launcher reads plugins.lock and the kept files around it and hands the result
+	// to the loader alone, as it hands the values of the module table. It is nil in a
+	// distribution that runs no remote code.
+	Remote func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error)
 }
 
 // kernelHooks are the hooks that boot knows to be sealed by their definition: the

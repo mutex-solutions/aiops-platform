@@ -732,7 +732,7 @@ func TestRunRequiredKeyMissingAtRunTime(t *testing.T) {
 
 func TestRunLoaderFails(t *testing.T) {
 	f := newFixture(t, happyBundle)
-	f.reg.LoaderConfig = func([]loaderdef.EntrySpec, BatchFunc, map[string]kernel.Plugin, func(string) (kernel.Plugin, error)) any {
+	f.reg.LoaderConfig = func([]loaderdef.EntrySpec, BatchFunc, map[string]kernel.Plugin, func(string, func(string)) (kernel.Plugin, error)) any {
 		return "not a config"
 	}
 	code := f.run(t.Context())

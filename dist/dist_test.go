@@ -487,7 +487,7 @@ func TestReadinessRowKeepsAnUnknownStateAcrossARestart(t *testing.T) {
 // the release's table, Remote, and no other function (ADR-044 decision 39).
 func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
 	errFactory := errors.New("the factory of this test")
-	reg, err := Table(func(_ []byte, load time.Duration) (kernel.Plugin, error) {
+	reg, err := Table(func(_ []byte, load time.Duration, _ func(string)) (kernel.Plugin, error) {
 		if load != time.Second {
 			t.Errorf("the factory got a load deadline of %v, want 1 s", load)
 		}
@@ -496,7 +496,7 @@ func TestTableHandsOnTheFactoryOfTheTable(t *testing.T) {
 	if err != nil || reg.Remote == nil {
 		t.Fatalf("Table gives a registry with no factory (%v)", err)
 	}
-	if _, err := reg.Remote(nil, time.Second); !errors.Is(err, errFactory) {
+	if _, err := reg.Remote(nil, time.Second, nil); !errors.Is(err, errFactory) {
 		t.Errorf("Registry.Remote is not the factory that Table was given: %v", err)
 	}
 	reg, _, _, err = Load()

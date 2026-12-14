@@ -217,7 +217,7 @@ func TestTheTableHandsOnItsFactory(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	const proxy = "\nfunc Proxy(manifest []byte, load time.Duration) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
+	const proxy = "\nfunc Proxy(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
 	for dir, p := range map[string][2]string{"remote": {"aiops/remote", proxy}, "other": {"aiops/other", proxy}, "bare": {"aiops/remote", strings.Replace(proxy, "Proxy", "Build", 1)}} {
 		d := filepath.Join(root, "plugins", dir)
 		man := strings.Replace(string(clock), "id: aiops/clock", "id: "+p[0], 1)
@@ -233,7 +233,7 @@ func TestTheTableHandsOnItsFactory(t *testing.T) {
 		}
 		return []byte("modules: [" + strings.Join(dirs, ", ") + "]\n")
 	}
-	const fn = "func Remote() func(manifest []byte, load time.Duration) (kernel.Plugin, error) {\n\treturn "
+	const fn = "func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {\n\treturn "
 	if got, err := table(root, input("other", "remote")); err != nil || !bytes.Contains(got, []byte(fn+"p1.Proxy\n}")) {
 		t.Errorf("the table of aiops/remote and of another plugin that declares Proxy: %v\n%s", err, got)
 	}

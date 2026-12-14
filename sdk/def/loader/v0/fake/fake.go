@@ -5,8 +5,9 @@
 // refusals, the outcome of each operation, and when the three hooks fire with what.
 // It runs no fiber of a row: an entry that gets a fiber is ACTIVE until SetState
 // says otherwise, or FAILED when a listener of loader/patch-context fails or
-// vetoes it. Its plugin provides loader.Key and binds the three hooks, so a test of
-// a listener can dispatch them (07-c4-plugin-sdk.md:1410). The conformance suite
+// vetoes it or RemoteFailures scripts a refusal. Its plugin provides loader.Key
+// and binds the three hooks, so a test of a listener can dispatch them
+// (07-c4-plugin-sdk.md:1410). The conformance suite
 // holds it to the real loader. It imports the standard library, sdk/kernel and the
 // loader and launch definitions only.
 package fake
@@ -35,6 +36,8 @@ type Loader struct {
 	// launch.CatalogEntry.Volatile does: an update that changes only those commits in
 	// place, any other config change restarts.
 	Volatile map[string][]string
+	// RemoteFailures scripts a failed activation by plugin id. Set before mount.
+	RemoteFailures map[string]string
 
 	mu      sync.Mutex
 	lc      *kernel.Context // the plugin's activation, nil while it has none
@@ -49,9 +52,10 @@ type Loader struct {
 // entry is an entry and its fiber: the scripted state, and the context the fiber
 // was mounted from.
 type entry struct {
-	spec  loader.EntrySpec
-	state kernel.State
-	ctx   *kernel.Context
+	spec   loader.EntrySpec
+	state  kernel.State
+	ctx    *kernel.Context
+	reason string
 }
 
 var _ loader.Loader = (*Loader)(nil)
@@ -163,7 +167,7 @@ func (f *Loader) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, e
 		old, had := f.entries[id]
 		if f.mount(p.entries, e.spec) == loader.Mounted && (!had || p.fresh[id] || slices.Contains(born, e.spec.Parent) ||
 			f.mount(f.entries, old.spec) != loader.Mounted) {
-			e.state, e.ctx = kernel.Pending, nil
+			e.state, e.ctx, e.reason = kernel.Pending, nil, ""
 			p.entries[id], born = e, append(born, id)
 		}
 	}
@@ -184,13 +188,15 @@ func (f *Loader) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, e
 			continue // its group mounts it when it is ACTIVE
 		}
 		mc, err := f.Patch(ctx, e.spec, pc)
-		st := kernel.Active
+		st, reason := kernel.Active, ""
 		if err != nil {
 			mc, st = pc, kernel.Failed
+		} else if text := f.RemoteFailures[e.spec.Plugin]; text != "" {
+			st, reason = kernel.Failed, text
 		}
 		f.mu.Lock()
 		if e, ok := f.entries[id]; ok {
-			e.state, e.ctx = st, mc
+			e.state, e.ctx, e.reason = st, mc, reason
 			f.entries[id] = e
 		}
 		f.mu.Unlock()
@@ -383,6 +389,9 @@ func (f *Loader) view(e entry) loader.Entry {
 	out := loader.Entry{Spec: cloneSpec(e.spec), Mount: f.mount(f.entries, e.spec)}
 	if out.Mount == loader.Mounted {
 		out.State = e.state
+		if e.state == kernel.Failed || e.state == kernel.Pending {
+			out.RemoteReason = e.reason
+		}
 	}
 	return out
 }
@@ -394,7 +403,7 @@ func (f *Loader) SetState(id string, st kernel.State) bool {
 	defer f.mu.Unlock()
 	e, ok := f.entries[id]
 	if ok {
-		e.state = st
+		e.state, e.reason = st, ""
 		f.entries[id] = e
 	}
 	return ok

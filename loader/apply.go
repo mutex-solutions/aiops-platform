@@ -207,8 +207,8 @@ func (t *tree) mountItems(ctx context.Context, ids []string) []mountItem {
 	}
 	t.mu.Unlock()
 	for i := range items {
-		p, cfg, mc, rebuild := t.build(ctx, items[i].pc, items[i].spec)
-		items[i].mc, items[i].op, items[i].rebuild = mc, mc.MountOp(p, cfg), rebuild
+		p, cfg, mc, rebuild, reason := t.build(ctx, items[i].pc, items[i].spec)
+		items[i].mc, items[i].op, items[i].rebuild, items[i].reason = mc, mc.MountOp(p, cfg), rebuild, reason
 	}
 	return items
 }
@@ -310,7 +310,7 @@ func (t *tree) retireIn(ctx context.Context, p *plan, id string) {
 			t.addPrev(x, previous{e.fiber, t.provides(p.snap.entries, x)})
 		}
 		covered[x] = live || covered[e.spec.Parent]
-		e.fiber, e.kids = nil, nil
+		e.fiber, e.kids, e.reason = nil, nil, nil
 	}
 	p.updates = slices.DeleteFunc(p.updates, func(u held) bool { return slices.Contains(ids, u.id) })
 	p.announce = slices.DeleteFunc(p.announce, func(a def.VolatileUpdateArgs) bool { return slices.Contains(ids, a.ID) })
@@ -404,7 +404,7 @@ func (t *tree) stageUpdate(ctx context.Context, p *plan, cur *entry, e def.Entry
 	cur.spec = e
 	now := t.mount(cur)
 	if cur.fiber != nil && gone(ctx, cur.fiber) {
-		cur.fiber = nil
+		cur.fiber, cur.reason = nil, nil
 	}
 	mount := func(o def.Outcome) def.Outcome { p.mounts = append(p.mounts, e.ID); return o }
 	switch {

@@ -331,7 +331,7 @@ func (k *Kernel) Logs() string { return k.logs.String() }
 // served.
 func Value(t testing.TB, kept []byte, tm kernelside.Timings, served ...aiopsremote.Callback) kernel.Plugin {
 	t.Helper()
-	v, err := aiopsremote.Factory(tm, served)(kept, load)
+	v, err := aiopsremote.Factory(tm, served)(kept, load, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,4 +29,4 @@ requires:
   definitions:
     composition: ["0.1"]
     launch: ["0.6"]
-    loader: ["0.2"]
+    loader: ["0.3"]

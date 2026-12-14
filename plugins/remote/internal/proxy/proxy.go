@@ -94,6 +94,7 @@ type Options struct {
 	Dial         func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
 	Timings      kernelside.Timings
 	LoadDeadline time.Duration // the kernel's positive load deadline; zero only for a value never mounted
+	Report       func(string)  // optional, one mount's first-party reason; empty clears it
 	Adapters     []Adapter
 	Callbacks    []Callback
 	Release      string
@@ -197,6 +198,9 @@ func (e *entry) unwind(ctx context.Context) {
 
 func (r *row) apply(c *kernel.Context) error {
 	start := time.Now()
+	if r.o.Report != nil {
+		r.o.Report("") // a retry reuses the value, not the last activation's reason
+	}
 	home, ok := launch.CmdlineKey.Of(c).Flag("home")
 	if !ok || home == "" {
 		return fmt.Errorf("%s: no home (--home or $AIOPS_HOME), so no files of a dial under <home>/remote (ADR-041 decision 23)", r.m.ID)
@@ -316,12 +320,21 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		// file, a missing pin with the reason revoked, or an identity of row 4 of ADR-061
 		// decision 52, whose text is the whole reason.
 		said := err.Error()
+		// The diagnostic may name a local file or an invalid endpoint.
+		// Only the proxy's own words belong in the verdict.
+		reason := "the dial of " + r.m.ID + " was refused before the handshake"
 		if e, ok := errors.AsType[*remote.Error](err); ok {
 			said = e.Message
 			if e.Reason != "" {
 				said += " (" + e.Reason + ")"
+				if e.Reason == remote.ReasonRevoked {
+					reason = "the pin of " + r.m.ID + " is absent (revoked)"
+				}
+			} else if e.Code == codes.Unauthenticated && identityReason(r.m.ID, said) {
+				reason = said
 			}
 		}
+		r.tell(reason)
 		return s, refused, r.fail("dial", s, err, said)
 	}
 	if err := r.step(std, s, func() error { return s.conn.Handshake(hctx, r.peer(s)) }); err != nil {
@@ -585,6 +598,7 @@ func (r *row) unregister(s *session, effect uint64) error {
 // an earlier handover still unwinds are kept. An entry stays until a Register of its key
 // takes it, at most one for each name that the instance registered, and goes with the row.
 func (r *row) handover(s *session) {
+	r.tell("")
 	r.mu.Lock()
 	var stale []*entry
 	for k, e := range r.entries {
@@ -769,11 +783,13 @@ func (r *row) report(std context.Context, last *session, step string) {
 	if last == nil {
 		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
 	} else {
+		said := fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID)
+		r.tell(said) // Report can end the activation before the log is written.
 		r.side.Report(r.m.ID, last.attempt)
 		reported = &last.attempt
 		r.log.Warn("the handshake with a remote instance got no answer: reported to sidecars, the row waits for the next offer of its endpoint",
 			"step", step, "endpoint", last.endpoint, "attempt", last.attempt,
-			"reason", fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID))
+			"reason", said)
 	}
 	for sleep(std, r.t.FirstWait) {
 		ep, err := r.side.Endpoint(r.m.ID)
@@ -875,8 +891,26 @@ func (r *row) said(s *session, err error) string {
 	}[e.Reason]
 	if !ok {
 		f = "the session of %s ended with " + e.Code.String()
+		if e.Reason != remote.ReasonInactiveEffect && e.Reason != remote.ReasonInactive && e.Reason != remote.ReasonUnknown {
+			return fmt.Sprintf(f, r.m.ID) // never echo a reason outside the closed list
+		}
 	}
 	return fmt.Sprintf(f+" (%s)", r.m.ID, e.Reason)
+}
+
+// identityReason admits only the three forms the kernel side writes for
+// row 4 of ADR-061 decision 52. An arbitrary dial error is not a verdict.
+func identityReason(id, text string) bool {
+	tail, ok := strings.CutPrefix(text, "the peer at the endpoint of "+id+" ")
+	return ok && regexp.MustCompile(`^(did not complete the TLS handshake|refused the kernel's certificate [0-9a-f]{64}|is not the pinned instance: expected [0-9a-f]{64}, saw [0-9a-f]{64})$`).MatchString(tail)
+}
+
+// Only Apply and the tracked session it starts report to this mount. The
+// kernel ends both before another activation can reuse the value.
+func (r *row) tell(said string) {
+	if r.o.Report != nil && r.c.Std().Err() == nil {
+		r.o.Report(said)
+	}
 }
 
 // failure is the error of a failed proxy: the reason of the row, and why, which the log
@@ -892,6 +926,9 @@ func (f failure) Unwrap() error { return f.why }
 // fail logs the end of the proxy at step with the text of why quoted, and returns the
 // failure whose text is said, which names the step of the handshake (answer G2-QE).
 func (r *row) fail(step string, s *session, why error, said string) error {
+	if step != "dial" { // a dial reports separately, without local paths
+		r.tell(said)
+	}
 	r.log.Error("the handshake or the session with a remote instance failed: the proxy fails", "step", step, "endpoint", s.endpoint,
 		"reason", said, "error", strconv.Quote(why.Error()))
 	return failure{said, why}

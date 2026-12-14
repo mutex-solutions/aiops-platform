@@ -20,6 +20,47 @@ import (
 // The tests give it a function of their own, with no manifest, no protocol and no
 // network: what it returns is a value like any other.
 
+// A report can arrive after its row was replaced. Only the new mount's
+// report belongs to Locate, even for the same row and the same plugin.
+func TestRemoteReasonFollowsTheMount(t *testing.T) {
+	missing := kernel.NewKey[int]("waiting", 0)
+	reports := make(chan func(string), 2)
+	far := row("far", "acme/far")
+	x := newFx(t, fxOpt{rows: []def.EntrySpec{far}, remote: func(id string, report func(string)) (kernel.Plugin, error) {
+		reports <- report
+		return kernel.Define(kernel.Plugin{ID: id, Inject: []kernel.Dep{kernel.Need(missing)},
+			Apply: func(*kernel.Context, any) error { return nil }}), nil
+	}})
+	want := func(text string) {
+		t.Helper()
+		if e, ok := x.ld.Locate(far.ID); !ok || e.State != kernel.Pending || e.RemoteReason != text {
+			t.Fatalf("Locate gave %+v, want PENDING with %q", e, text)
+		}
+	}
+	take := func() func(string) {
+		t.Helper()
+		select {
+		case report := <-reports:
+			return report
+		default:
+			t.Fatal("no report function for the settled mount")
+			return nil
+		}
+	}
+	first := take()
+	want("")
+	first("first")
+	want("first")
+	x.apply(remove(far.ID), create(far))
+	second := take()
+	want("")
+	second("second")
+	first("late")
+	want("second")
+	second("")
+	want("")
+}
+
 // builder is the function of a test: the values it builds by plugin id, which a test
 // may add to while the loader runs, and the ids it was asked for.
 type builder struct {
@@ -28,7 +69,7 @@ type builder struct {
 	asked  []string
 }
 
-func (b *builder) remote(id string) (kernel.Plugin, error) {
+func (b *builder) remote(id string, _ func(string)) (kernel.Plugin, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.asked = append(b.asked, id)
@@ -111,11 +152,11 @@ func TestLoaderFailsARowWhoseValueCannotBeBuilt(t *testing.T) {
 	p := newProbe()
 	refused := errors.New("the kept manifest declares a provides entry")
 	b := &builder{values: map[string]kernel.Plugin{}}
-	fn := func(id string) (kernel.Plugin, error) {
+	fn := func(id string, report func(string)) (kernel.Plugin, error) {
 		if id == "acme/refused" {
 			return kernel.Plugin{}, refused
 		}
-		return b.remote(id)
+		return b.remote(id, report)
 	}
 	x := newFx(t, fxOpt{plugins: plugins(p.plugin("t/near", nil)), remote: fn,
 		rows: []def.EntrySpec{row("near", "t/near"), row("gone", "acme/gone"), row("bad", "acme/refused")}})
@@ -128,10 +169,10 @@ func TestLoaderFailsARowWhoseValueCannotBeBuilt(t *testing.T) {
 	if err := x.failure("bad"); !contains(err, `row "bad": plugin "acme/refused"`) || !contains(err, refused.Error()) || contains(err, "unknown plugin") {
 		t.Errorf("bad fails with %q", err)
 	}
-	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("gone", "acme/gone")); !errors.Is(err, def.ErrUnknownPlugin) {
+	if _, _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("gone", "acme/gone")); !errors.Is(err, def.ErrUnknownPlugin) {
 		t.Errorf("resolve of an id that is not locked: %v", err)
 	}
-	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("bad", "acme/refused")); !errors.Is(err, refused) || errors.Is(err, def.ErrUnknownPlugin) {
+	if _, _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, row("bad", "acme/refused")); !errors.Is(err, refused) || errors.Is(err, def.ErrUnknownPlugin) {
 		t.Errorf("resolve of a value that cannot be built: %v", err)
 	}
 	if st, _ := x.fiber.State(t.Context()); st != kernel.Active {

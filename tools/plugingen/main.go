@@ -181,7 +181,7 @@ func Modules() []Module {
 // Remote is the factory of the module table, which turns the kept plugin.yaml of a locked
 // remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
 // nil for a table that holds none (ADR-044 decision 39).
-func Remote() func(manifest []byte, load time.Duration) (kernel.Plugin, error) {
+func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
 	return %s
 }
 `, modPath, modPath, imports.String(), entries.String(), factory))

@@ -90,8 +90,10 @@ type profileContext struct {
 	tie           map[string]Tie
 	commits       chan struct{} // pinged at each commit: the run loop publishes the rows
 	box           *toolbox
-	build         func(manifest []byte, load time.Duration) (kernel.Plugin, error) // Registry.Remote
-	load          time.Duration                                                    // the effective load deadline, which --limits may have replaced
+	// build is Registry.Remote; load is the effective load deadline, which --limits may
+	// have replaced.
+	build func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error)
+	load  time.Duration
 
 	mu        sync.Mutex
 	committed Composition
@@ -200,9 +202,10 @@ func (p *profileContext) input(c Composition) GateInput {
 // the manifest that install kept of the remote plugin that plugins.lock holds under id
 // into a plugin value, with the function of the module table (Registry.Remote; ADR-063
 // decision 12), which it gives the effective load deadline of the limits beside the
-// manifest. It reads the home at every call, so it builds the value of a plugin that was
-// locked after boot. The loader calls it at every mount of a row of the plugin: a create,
-// a replacement of the row's fiber, a group activation that mounts its children, and a
+// manifest, and the report function that the loader gave it. It reads the home at every
+// call, so it builds the value of a plugin that was locked after boot. The loader calls
+// it at every mount of a row of the plugin: a create, a replacement of the
+// row's fiber, a group activation that mounts its children, and a
 // restart, or an update of the config, of a row whose value it did not build. A restart of
 // the row's fiber, by OpRestart, a retry or a provider's epoch, reuses the value of its
 // mount. The home may have changed since the gate read it: it builds the value of an
@@ -213,7 +216,7 @@ func (p *profileContext) input(c Composition) GateInput {
 // code to run is the loader's ErrUnknownPlugin, as is every id where the module table
 // carries no function. The digest that plugins.lock names for id must be one that a
 // generation the loader may mount pinned.
-func (p *profileContext) remote(id string) (kernel.Plugin, error) {
+func (p *profileContext) remote(id string, report func(string)) (kernel.Plugin, error) {
 	lock, lerr := ReadLock(p.src.Home, p.profile)
 	a := installedArtifact(p.src.Home, p.profile, id, lock, lerr)
 	_, err := remoteCode(id, a)
@@ -226,7 +229,7 @@ func (p *profileContext) remote(id string) (kernel.Plugin, error) {
 	if !p.pinned(id, a.Digest) {
 		return kernel.Plugin{}, fmt.Errorf("remote code of %s: plugins.lock names %s, and no generation that the gate admitted holds an enabled row of the plugin at that digest: the home changed after the gate read it", id, a.Digest)
 	}
-	return p.build(a.Kept.Manifest, p.load)
+	return p.build(a.Kept.Manifest, p.load, report)
 }
 
 // errNoBuild is why a module table with no Registry.Remote builds no value of remote code.
@@ -402,7 +405,8 @@ func (p *profileContext) configErrors(ctx context.Context, c Composition, in Gat
 		if in.Mods[r.Plugin].Runs == RemoteID {
 			err := errNoBuild
 			if p.build != nil {
-				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest, p.load)
+				// The value is built for its Decode alone, so the build reports nothing.
+				pl, err = p.build(in.Artifacts[r.Plugin].Kept.Manifest, p.load, nil)
 			}
 			if err != nil {
 				out = append(out, fmt.Errorf("row %q: plugin %s: %w", r.ID, r.Plugin, err))

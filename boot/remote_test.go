@@ -399,7 +399,7 @@ func newRemoteRun(t *testing.T, bundle string, extra ...ModuleEntry) *remoteRun 
 	r := &remoteRun{applied: map[string]any{}}
 	proxy := toy(toySpec{id: RemoteID, needs: []kernel.AnyKey{cacheKey}})
 	r.fixture = newFixture(t, bundle, append([]ModuleEntry{proxy, toy(toySpec{id: "t/cache", provides: []kernel.AnyKey{cacheKey}})}, extra...)...)
-	r.reg.Remote = func(manifest []byte, load time.Duration) (kernel.Plugin, error) {
+	r.reg.Remote = func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.manifests = append(r.manifests, manifest)
@@ -587,7 +587,7 @@ func TestALockedRemotePluginIsAdmittedAndBuiltWithNoRestart(t *testing.T) {
 	if build == nil {
 		t.Fatal("the launcher handed the loader no function")
 	}
-	if _, err := build("acme/echo"); !errors.Is(err, loaderdef.ErrUnknownPlugin) || !strings.Contains(err.Error(), "acme/echo") {
+	if _, err := build("acme/echo", nil); !errors.Is(err, loaderdef.ErrUnknownPlugin) || !strings.Contains(err.Error(), "acme/echo") {
 		t.Fatalf("before the install the function answers %v", err)
 	}
 
@@ -611,7 +611,7 @@ func TestALockedRemotePluginIsAdmittedAndBuiltWithNoRestart(t *testing.T) {
 	if acts["echo:e1"] != launch.ActionCreate || acts["store"] != launch.ActionUnchanged {
 		t.Errorf("plan %v", acts)
 	}
-	p, err := build("acme/echo")
+	p, err := build("acme/echo", nil)
 	if err != nil || p.ID != "acme/echo" || p.Apply == nil {
 		t.Fatalf("after the install the function builds %+v, %v", p, err)
 	}
@@ -753,7 +753,7 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 		defer r.mu.Unlock()
 		return string(r.manifests[len(r.manifests)-1])
 	}
-	if _, err := build("acme/echo"); err != nil {
+	if _, err := build("acme/echo", nil); err != nil {
 		t.Fatalf("the artifact that the booted generation admitted: %v", err)
 	}
 
@@ -765,7 +765,7 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 	}
 	refused := func(when string) {
 		t.Helper()
-		if _, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
+		if _, err := build("acme/echo", nil); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
 			t.Errorf("%s the function answers %v, want a refusal that names %s", when, err, second)
 		}
 		if given() == again {
@@ -812,7 +812,7 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 	if adm, err := pc.Admit(t.Context(), compose()); err == nil || !strings.Contains(err.Error(), "reply is refused") || len(adm.Denied) != 0 {
 		t.Fatalf("admit of a config that the value refuses: %+v, %v; want its error and no row denied", adm, err)
 	}
-	if _, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
+	if _, err := build("acme/echo", nil); err == nil || !strings.Contains(err.Error(), second) || !strings.Contains(err.Error(), "no generation") {
 		t.Errorf("after a generation that Admit rejected the function answers %v, want a refusal that names %s", err, second)
 	}
 	r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte(enableRemote)}
@@ -823,7 +823,7 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 		t.Fatalf("admit: %+v, %v", adm, err)
 	}
 	for _, when := range []string{"admitted", "committed"} {
-		if p, err := build("acme/echo"); err != nil || p.ID != "acme/echo" || given() != again {
+		if p, err := build("acme/echo", nil); err != nil || p.ID != "acme/echo" || given() != again {
 			t.Fatalf("the artifact of the %s generation: %v", when, err)
 		}
 		commit(next)
@@ -839,7 +839,7 @@ func TestTheLoaderIsHandedOnlyAnArtifactThatAGenerationAdmitted(t *testing.T) {
 			t.Fatal(err)
 		}
 		commit(off)
-		if _, err := build("acme/echo"); (err == nil) != (i == 0) {
+		if _, err := build("acme/echo", nil); (err == nil) != (i == 0) {
 			t.Errorf("after %d generations that disable the row the function answers %v", i+1, err)
 		}
 	}
@@ -883,7 +883,7 @@ func TestTheGateJudgesTheArtifactThatTheGenerationPins(t *testing.T) {
 		t.Errorf("Admit of the generation that pins %s, while plugins.lock names another: %+v, %v; want the row denied", pin, adm.Denied, err)
 	}
 	installRemote(r.files, bad, remoteBundle)
-	if p, err := build("acme/echo"); err == nil || !strings.Contains(err.Error(), pin) {
+	if p, err := build("acme/echo", nil); err == nil || !strings.Contains(err.Error(), pin) {
 		t.Errorf("the loader's function built %q, %v of the artifact %s that the gate never judged", p.ID, err, pin)
 	}
 	if code := stopAndWait(t, r.fixture, done); code != ExitOK {

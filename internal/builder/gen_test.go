@@ -41,7 +41,7 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := t.TempDir()
-	const proxy = "\nfunc Proxy(manifest []byte, load time.Duration) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
+	const proxy = "\nfunc Proxy(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) { return kernel.Plugin{}, nil }\n"
 	// serve writes the zip of m into the module source, with a plugin package in each
 	// directory of pkgs: its id, and the code that follows its var Plugin.
 	serve := func(m module.Version, pkgs map[string][2]string) string {
@@ -67,7 +67,7 @@ func TestTheTableHandsOnTheFactoryOfTheRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const fn = "func Remote() func(manifest []byte, load time.Duration) (kernel.Plugin, error) {\n\treturn "
+	const fn = "func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {\n\treturn "
 	for _, c := range []struct {
 		name  string
 		table []tablePlugin

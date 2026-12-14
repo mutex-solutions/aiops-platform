@@ -73,7 +73,7 @@ func Modules() []dist.Module {
 
 // Remote is the factory of the module table: Proxy of the release's aiops/remote, or nil
 // for a table that holds none.
-func Remote() func(manifest []byte, load time.Duration) (kernel.Plugin, error) {
+func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
 	return %s
 }
 

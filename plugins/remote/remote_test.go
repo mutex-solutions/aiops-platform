@@ -97,7 +97,7 @@ const noRun = 0
 // (ADR-047 decision 64). Bytes that do not decode build no value, and neither does a
 // manifest that uses a key that Proxy does not serve, since a release serves no callback.
 func TestProxyBuildsTheValueOfAKeptManifest(t *testing.T) {
-	v, err := Proxy([]byte(kept), noRun)
+	v, err := Proxy([]byte(kept), noRun, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,11 +111,11 @@ func TestProxyBuildsTheValueOfAKeptManifest(t *testing.T) {
 	if v.ID != "acme/echo" || !slices.Contains(keys, echoers.Key.Name()) || !slices.Contains(keys, launch.RemoteHandshakeKey.Name()) {
 		t.Errorf("the value: %s with the needs %v", v.ID, keys)
 	}
-	if _, err := Proxy([]byte("id: ["), noRun); err == nil || !strings.Contains(err.Error(), "the kept plugin.yaml") {
+	if _, err := Proxy([]byte("id: ["), noRun, nil); err == nil || !strings.Contains(err.Error(), "the kept plugin.yaml") {
 		t.Errorf("bytes that do not decode: %v", err)
 	}
 	uses := strings.Replace(kept, "uses: []", "uses:\n  - {key: cb, major: 0, as: need}", 1)
-	if _, err := Proxy([]byte(uses), noRun); err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback") {
+	if _, err := Proxy([]byte(uses), noRun, nil); err == nil || !strings.Contains(err.Error(), "no key of a definition marked callback") {
 		t.Errorf("a manifest that uses a callback that Proxy does not serve: %v", err)
 	}
 }
@@ -136,7 +136,7 @@ func TestFactoryServesTheCallbacksOfItsCaller(t *testing.T) {
 	served := []Callback{{Definition: "cb", Need: kernel.Need(cbKey), Want: kernel.Want(cbKey),
 		Hooks: []kernel.HookUse{cbHook.Use(kernel.DefaultStage), cbSealed.Use(kernel.DefaultStage)}, Of: func(c *kernel.Context) any { return cbKey.Of(c) }}}
 	uses := strings.Replace(strings.Replace(kept, "uses: []", "uses:\n  - {key: cb, major: 0, as: need}", 1), "hooks: []", "hooks:\n  - {hook: cb/heard, stage: default}", 1)
-	v, err := Factory(kernelside.Timings{}, served)([]byte(uses), noRun)
+	v, err := Factory(kernelside.Timings{}, served)([]byte(uses), noRun, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestFactoryServesTheCallbacksOfItsCaller(t *testing.T) {
 		t.Errorf("the value injects %v and declares %v, want cb and cb/heard", v.Inject, v.Hooks)
 	}
 	sealed := strings.Replace(uses, "cb/heard", "cb/sealed", 1)
-	if _, err := Factory(kernelside.Timings{}, served)([]byte(sealed), noRun); err == nil || !strings.Contains(err.Error(), "the hook is sealed") {
+	if _, err := Factory(kernelside.Timings{}, served)([]byte(sealed), noRun, nil); err == nil || !strings.Contains(err.Error(), "the hook is sealed") {
 		t.Errorf("a manifest that names a sealed hook of the set: %v", err)
 	}
 }

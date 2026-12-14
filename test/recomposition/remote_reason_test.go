@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 )
 
@@ -54,11 +53,9 @@ func TestRemoteVerdictNamesTheUnansweredInstance(t *testing.T) {
 		t.Fatalf("expected a rolled-back unanswered dial: %+v", s.State.Reload)
 	}
 	const reason = `the instance of aiops-test/echo did not answer: run "aiopsctl plugin start aiops-test/echo"`
-	expectfail.Run(t, "reload: the final verdict omits the proxy's reason", func(t testing.TB) {
-		if v.Detail != reason {
-			t.Errorf("the final verdict of %s is %q; want the server's reason %q", v.ID, v.Detail, reason)
-		}
-	})
+	if v.Detail != reason {
+		t.Errorf("the final verdict of %s is %q; want the server's reason %q", v.ID, v.Detail, reason)
+	}
 	if err := instance.Continue(); err != nil {
 		t.Fatal(err)
 	}
