@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command exitnet is the network side of the S2a exit's environments, which the test
+// Command exitnet is the network side of the exit tests' environments, which the test
 // builds static into an image that holds it alone:
 //
 //	exitnet forward <listen> <to>   accepts on listen and joins each connection to to
 //	exitnet serve <listen> <dir>    serves the files under dir over HTTP
+//	exitnet copies <dir>            serves only the exit's read-only OCI fixtures on loopback
 //	exitnet dial <address>...       prints each address and "connected" or why not
+//	exitnet open <path>...          opens each fixture without reading its contents
+//	exitnet resolve <name>...       reports the addresses of each name, or none
+//	exitnet addresses <interface>   reports the named fixture interface and its addresses
+//	exitnet hello <addr> plain|key  checks a test listener's first response
 package main
 
 import (
@@ -36,8 +41,50 @@ func main() {
 		fail(err)
 	case len(a) == 3 && a[0] == "serve":
 		fail(http.ListenAndServe(a[1], http.FileServer(http.Dir(a[2]))))
+	case len(a) == 2 && a[0] == "copies":
+		fail(copies(a[1]))
 	case len(a) > 1 && a[0] == "daemon":
 		fail(daemon(a[1:]))
+	case len(a) > 1 && a[0] == "open":
+		for _, path := range a[1:] {
+			f, err := os.Open(path)
+			if err != nil {
+				fmt.Println(path, err)
+				continue
+			}
+			f.Close()
+			fmt.Println(path, "opened")
+		}
+	case len(a) == 2 && a[0] == "addresses":
+		iface, err := net.InterfaceByName(a[1])
+		if err != nil {
+			fail(err)
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(iface.Name)
+		for _, addr := range addrs {
+			ip, _, err := net.ParseCIDR(addr.String())
+			if err != nil {
+				fail(err)
+			}
+			fmt.Println(ip)
+		}
+	case len(a) > 1 && a[0] == "resolve":
+		for _, name := range a[1:] {
+			addrs, err := net.LookupHost(name)
+			if err != nil || len(addrs) == 0 {
+				fmt.Println(name, "none")
+				continue
+			}
+			fmt.Println(name, strings.Join(addrs, " "))
+		}
+	case len(a) == 3 && a[0] == "hello" && (a[2] == "plain" || a[2] == "key"):
+		if err := hello(a[1], a[2] == "key"); err != nil {
+			fail(err)
+		}
 	case len(a) > 1 && a[0] == "dial":
 		for _, addr := range a[1:] {
 			c, err := net.DialTimeout("tcp", addr, 5*time.Second)
@@ -49,7 +96,7 @@ func main() {
 			fmt.Println(addr, err)
 		}
 	default:
-		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | dial <address>..."))
+		fail(fmt.Errorf("usage: exitnet forward <listen> <to> | serve <listen> <dir> | copies <dir> | dial <address>... | open <path>... | addresses <interface> | resolve <name>... | hello <addr> plain|key"))
 	}
 }
 

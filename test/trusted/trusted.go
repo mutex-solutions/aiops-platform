@@ -20,6 +20,7 @@
 package trusted
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -209,6 +210,36 @@ func Sign(tb testing.TB, manifest []byte) (bundle, pub []byte) {
 	signer.Lock()
 	defer signer.Unlock()
 	return signer.bundles[digest(manifest)], signer.pub
+}
+
+// ReleaseKeyCheck returns a predicate over the throwaway signing key, not
+// the key itself. Match even a body without its PEM framing. Neither the
+// operator nor the author gets the signer's bytes (ADR-063 decision 28).
+func ReleaseKeyCheck(tb testing.TB) func([]byte) bool {
+	tb.Helper()
+	signer.Lock()
+	defer signer.Unlock()
+	block, rest := pem.Decode(signer.key)
+	if block == nil || len(block.Bytes) == 0 || len(rest) != 0 || !strings.HasSuffix(block.Type, "PRIVATE KEY") {
+		tb.Fatal("expected the throwaway release key after signing")
+	}
+	body := []byte(base64.StdEncoding.EncodeToString(block.Bytes))
+	return func(b []byte) bool { return bytes.Contains(b, body) || bytes.Contains(b, block.Bytes) }
+}
+
+// SignImage completes a test release after its second phase has produced
+// the server image. The same throwaway key must sign the distribution
+// manifest and the digest of the actual image (ADR-020 decision 12).
+// Neither the authors nor the clean machine receive the signing key.
+func SignImage(tb testing.TB, ref string) {
+	tb.Helper()
+	ops := mount(tb)
+	signer.Lock()
+	defer signer.Unlock()
+	key, _ := keys(tb, ops)
+	if _, err := ops.SignDist(tb.Context(), def.SignDistRequest{Caller: caller(), Image: ref, Key: key}); err != nil {
+		tb.Fatalf("dist sign of the finished image: %v", err)
+	}
 }
 
 func readFile(tb testing.TB, p string) []byte {

@@ -345,6 +345,14 @@ list against the code and the texts at `bbfd839` shows these facts:
    and closes the connection, and the denial names check 3 (`07:1127`; `08:501`;
    ADR-063 decision 27, steps D1 and D2).
 
+   Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+   (G5-D39). In D2 no session stream opens. The Go host logs the end of the
+   connection on which it answered with incompatible majors, separately from
+   the two lists. The test reads that observation from the instance while
+   both processes still run. A refusal alone cannot prove a close, and a
+   log at the start of the kernel's close would only show intent. This adds
+   no message, protocol field or deadline.
+
 ### The session and its messages
 
 4. **One connection, one session stream, and a service per definition.** The package
@@ -1110,7 +1118,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       replaces or deletes one holds its copy in the snapshot of the home only while the
       command runs (ADR-047 decision 13). No key is in an artifact, an image,
       `plugins.lock`, a dump or a log, and a log names a plugin id and a fingerprint
-      (ADR-063 decision 23).
+      (ADR-063 decision 23). The owner's answer of 2026-12-14 on G5-D17
+      distinguishes the three byte-identical public examples in the builder's
+      pinned toolchain from credentials (ADR-063 decision 28). It permits no
+      project key in any output.
     - The SDK learns its two inputs from two variables that the unit template sets and
       no artifact can set (ADR-063 decision 25): `AIOPS_REMOTE_LISTEN`, the address to
       listen on, and `AIOPS_REMOTE_CREDENTIALS`, the path of its directory.

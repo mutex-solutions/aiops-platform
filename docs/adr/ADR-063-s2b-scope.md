@@ -608,7 +608,8 @@ gaps:
       to a process that it started, and no row of a server profile reaches it.
     - No private key is in an artifact, in an image, in `plugins.lock`, in a dump or in a
       log, and a log names an identity and never key material. The kernel's key is in no
-      file that a unit gives an instance.
+      file that a unit gives an instance. The three public Go fixtures of decision 28
+      are not credentials of the project (owner answer of 2026-12-14).
     - The callbacks ride that stream and have no credential of their own (`00:417`).
     - `plugin disable` and `plugin remove` revoke the instance's credential first and
       then unload the proxy (`03:495`; `07:1195`). From that moment the kernel refuses a
@@ -767,8 +768,9 @@ gaps:
       obligation of the `stampers` suite.
     - **P2.** On the same machine, with the stubs filled in from the test's fixture, the
       plugin's own test passes the suite through `aiops_sdk.testing.host()`, and the
-      `--json` report of `plugin check` shows steps 1 to 6 passed and step 7 not run,
-      naming the container runtime it lacks. In the author's repository the same
+      `--json` report of `plugin check` shows steps 1 to 5 passed, steps 6 and 8
+      `not applicable`, and step 7 alone `not run`, naming the missing container
+      runtime. There is no attestation. In the author's repository the same
       directory passes `plugin check` whole, and `plugin pack`, `sign` and `push`
       publish it as G2 does, its image built on the base image that the registry of the
       test serves by digest.
@@ -846,8 +848,9 @@ gaps:
       packages --only-binary=:all:`. A bind would not prove network reach, and
       an index or an extra release file is unnecessary.
     - **G5-D8 and G5-D9.** Copy the pinned linux/amd64 manifest, config and
-      layers with `oras-go` v2.7.0 into a layout, then `PushLayout` to the job's
-      registry as `library/python` by digest. Delete the copy with the job.
+      layers with `oras-go` v2.7.0 into a layout. The shared test helper
+      `exitenv.PushLayout` pushes it to the job's registry as `library/python`
+      by digest. Delete the copy with the job.
       The author's daemon uses `--registry-mirror` and `--insecure-registry`
       for that registry. Check the access log for the digest and layers, not
       just a successful build. Neither pull and tag on the shared engine nor
@@ -860,6 +863,14 @@ gaps:
       program and its read-only files of licence record 11.4. The runs of ADR-047
       decision 39 distinguish these two needs. Check reach from each environment
       and its containers; add no option to a production build.
+    - **G5-D40.** The commands of each machine with a pinned runtime share
+      that runtime container's private pid namespace. `Unit` reads the host uid
+      at the pid the engine reports (`internal/container/unit.go`, `hostUID`).
+      A fresh pid namespace per command would hide that process, and the job's
+      host namespace would expose other processes and give the wrong pid.
+      Neither the kernel nor an instance joins it. The offline client's network
+      remains `none`. The outer check of `NSpid` in ADR-047 decision 39 is an
+      independent observation, not a substitute for the operator's check.
     - **G5-D12 and G5-D22.** Bind the standalone CPython 3.12.16 from `$(PYDIR)`
       read-only in the author's repository. Give the Python author the same
       interpreter with its shared libraries, not the host system directories.
@@ -870,7 +881,8 @@ gaps:
     - **G5-D13 and G5-D20.** Keep `acme/echo`: even a suffix changes the id,
       default name and import of the fixture. In the fresh S2a author environment
       fill the remote and in-process forms from `test/authoring/testdata/echo.go`.
-      Compare `plugin.go` and `internal/echo` byte for byte. P1 generates
+      Compare the shared source in `plugin.go` and all of `internal/echo` byte
+      for byte. Check the remote-only text separately as specified below. P1 generates
       `acme/stamper-remote` (`acme_stamper_remote`); P2 fills the stubs from
       `test/remote/testdata/stamper`.
     - **G5-D14.** On the clean machine `dist use` writes `image.yaml`, not the
@@ -953,6 +965,22 @@ gaps:
     of commands that read them. A header alone misses a key without its header;
     a scan of compressed bytes misses the contents of a layer.
 
+    Owner answer of 2026-12-14 on G5-D17. ADR-044 decisions 4 and 16 require
+    the builder to carry the pinned Go toolchain unmodified. Its source holds
+    four example PEM blocks in three files. Only in the builder layer, at
+    `cache/aiopsctl/toolchain/<pinned version>/`, accept the following exact
+    files after comparing each byte with the corresponding entry of the module
+    zip verified against the release pin:
+
+    - `src/crypto/tls/example_test.go`;
+    - `src/crypto/tls/testdata/example-key.pem`;
+    - `src/crypto/x509/platform_root_key.pem`.
+
+    Each must occur once. Neither a path alone nor a matching file elsewhere
+    suffices. Check all six private key bodies even there, including the key of
+    the D2 instance. Removing files from Go would change the pinned tree;
+    skipping the builder or exempting a directory would hide changes.
+
     **G5-D18.** The verify case runs between C2 and C3: the unit files exist but
     neither instance has started. `plugin verify` checks the G2 and P2 specs and the
     three copies of ADR-061 decision 54 made from G2. `plugin smoke` runs in the
@@ -960,11 +988,23 @@ gaps:
     directories. Group 3's runtime and systemd cases retain the refusal of old
     credentials after disable and remove. The one-fixture case (G5-D20) reads
     `test/authoring/testdata/echo.go`, the one file that both exits read: G1 writes
-    `acme/echo` in the remote form and asserts that `plugin.go` and `internal/echo`
-    are byte-equal to those of the in-process form written in the same run, so one
-    `Plugin` value passes the `echoers` suite in both runtimes. Waiting until
+    `acme/echo` in both forms in the same run. The shared implementation and
+    `internal/echo` must be byte-equal, so one `Plugin` value passes the
+    `echoers` suite in both runtimes. Waiting until
     after D2 would leave running units that prevent verification (G3-D38);
     changing the ids of the copies would change what the cases prove.
+
+    **Owner answers of 2026-12-14, G1 and P2 (decision 33).** Keep the S2a
+    template and the remote embed of ADR-061 decision 51. In `plugin.go` the
+    only permitted additions are the exact comment naming the main, the blank
+    import of `embed` and the documented `Manifest` declaration with its embed
+    directive and vet marker. Check those bytes and their positions, not just
+    the `Plugin` identifier. A separate root `manifest.go` would contradict
+    `07` §1.1 and step 3; adding the embed to both forms would change S2a.
+    In P2, require the eight actual outcomes of `operations.O37` in order.
+    An effects check that does not apply to a stamper is not a successful
+    effects run (ADR-060 decision 23). Do not relabel it or add an effects
+    check before S5.
 
 ### Working rules
 

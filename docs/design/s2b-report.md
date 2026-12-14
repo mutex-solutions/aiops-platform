@@ -2289,10 +2289,10 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 | G5-D14 | Let `dist use` write `image.yaml`. The test starts that image before C2 and checks the same kernel process through C4. | Fabricating the file or adding a command to start the kernel. |
 | G5-D15 | Probe from the existing network namespaces. Test `hello`, `open` and `resolve` from `exitenv`, outside `testdata`. | Adding a network member, inserting files into a plugin, or adding a gRPC client for checks that precede a frame. |
 | G5-D16 | Compare the registry access log and runtime inventories for C1 and C2. | The engine alone cannot show whether a client fetched image blobs. |
-| G5-D17 | Inspect unpacked layouts, the lock, command output, dumps and logs for private-key headers and the bodies of all test keys. | Checking only headers or only compressed bytes can miss a key. |
+| G5-D17 | Inspect unpacked layouts, the lock, command output, dumps and logs for private-key headers and all six test key bodies. The owner confirmed on 2026-12-14 that only three public examples at their exact builder paths may match the verified toolchain byte for byte (ADR-063 decision 28). | Checking only headers or compressed bytes can miss a key. Dropping the examples changes the pinned toolchain. A path-only exception can hide changes. |
 | G5-D18 | Verify G2, P2 and the three altered G2 copies between C2 and C3: installed files exist but no instance is running. Smoke both directories on the author runtime. | Verification after start or removal loses the required site state; changing the ids would change the proof. |
 | G5-D19 | One `s2b-exit` job and target. The 170-minute job contains a 150-minute test. A skip, missing pass or race report fails it. | Two jobs as in S2a: the clean machine does not build, so there is no builder choice. |
-| G5-D20 | Generate both forms of `acme/echo` afresh from one shared source and compare the plugin files byte for byte. | Chaining the two exits or maintaining a second fixture. |
+| G5-D20 | Generate both forms of `acme/echo` afresh. Compare the common source and all of `internal/echo` byte for byte and check the exact remote-only comment, import and embed in `plugin.go` separately (owner answer of 2026-12-14). | Chaining the exits, maintaining a second fixture, changing S2a or allowing another Go file at the root. |
 | G5-D21 | Build the major-7 copy, rewrite the unsigned layout and sign each variant. D2 changes the declared major, not the image. | A production option to skip the pack gate would weaken it. |
 | G5-D22 | Bind the same Python directory at the same path in both author environments. | Copying it would let one author test different files. |
 | G5-D23 | Race-build the test and host-side Go helpers, but build the release and plugin images as shipped or authored. | A race-built release would prove a different artifact. |
@@ -2311,6 +2311,11 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 | G5-D36 | Only the author's runtime drops `--bridge none`: the same offline `RUN` then succeeds. The clean engine keeps the S2a flags. | Forcing a network option in production, changing the template, or leaving P2 unable to build. |
 | G5-D37 | Return the missing stub build error through installation so the existing mark covers it. | Moving all scenarios inside the marked body changes reporting; building the stubs first defeats test first. |
 | G5-D38 | Keep the proxy's first-party reason with its mount. `loader` 0.3 exposes the optional text through `Locate`; the judge puts it in the existing row detail. Print the state separately. ADR-044 decision 39, ADR-061 decision 61 and ADR-063 decision 12. | A reason by plugin id survives a remount. Reading logs, parsing peer text or adding a method outside a definition would not meet the contract. |
+
+The owner also confirmed on 2026-12-14 that P2 uses the outcomes of
+`operations.O37`: steps 1–5 pass, 6 and 8 are not applicable, 7 alone is not
+run and reports the missing runtime, and there is no attestation. This is
+the Python author's machine, not the subsequent check on the author's runtime.
 
 ## 5. Runs
 

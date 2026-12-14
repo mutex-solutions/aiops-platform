@@ -5,7 +5,9 @@ package trusted
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +38,46 @@ configSchema: {}
 durable: []
 requires: {pluginApi: "0.2", definitions: {}}
 `
+
+// A signed distribution manifest alone does not sign the server image
+// that the second phase of a release builds (ADR-020 decisions 12 and 13).
+// The clean machine uses that image by digest, not the referrer by digest.
+func TestUseTheImageOfTheTestRelease(t *testing.T) {
+	data := []byte("distVersion: 1\n")
+	bundle, pub := Sign(t, data)
+	contains := ReleaseKeyCheck(t)
+	signer.Lock()
+	block, _ := pem.Decode(signer.key)
+	signer.Unlock()
+	if block == nil || !contains([]byte(base64.StdEncoding.EncodeToString(block.Bytes))) || !contains(block.Bytes) || contains(bundle) || contains(pub) {
+		t.Fatal("the output check must distinguish the release key from public material")
+	}
+	reg := ocitest.New(t, ocitest.Options{})
+	img := reg.Artifact("release", "latest", "application/vnd.example.server.v1", nil)
+	reg.Artifact("release", "", def.DistributionType, &img,
+		ocitest.Layer{MediaType: def.DistributionLayer, Data: data}, ocitest.Layer{MediaType: bundleMedia, Data: bundle})
+	ref := reg.Host + "/release@" + img.Digest
+	root := t.TempDir()
+	key, home := filepath.Join(root, "release.pub"), filepath.Join(root, "home")
+	if err := os.WriteFile(key, pub, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := mount(t)
+	if _, err := ops.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: key, Distribution: true}); err != nil {
+		t.Fatal(err)
+	}
+	q := def.UseRequest{Caller: caller(), Home: home, Image: ref}
+	if _, err := ops.UseDist(t.Context(), q); err == nil || !strings.Contains(err.Error(), "and a signature of the image") {
+		t.Fatalf("dist use must refuse the unsigned image: %v", err)
+	}
+	SignImage(t, ref)
+	if _, err := ops.UseDist(t.Context(), q); err != nil {
+		t.Fatalf("dist use of the finished test release: %v", err)
+	}
+	if got := string(readFile(t, filepath.Join(home, "image.yaml"))); got != "image: "+ref+"\n" {
+		t.Errorf("image.yaml = %q, want the released image %s", got, ref)
+	}
+}
 
 // What Write writes is what boot reads (ADR-020 decisions 10, 12 and 13; ADR-060
 // decision 28): trust.yaml with the default root and a key under distributions, the
