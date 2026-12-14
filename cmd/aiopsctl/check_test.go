@@ -342,7 +342,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
 		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
-		if err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
+		if _, err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
 			return err
 		}
 		if err := harness.RemoteExample(t, home, "t3", filepath.Join(repo, "examples", "echoer-remote"), defs); err != nil {

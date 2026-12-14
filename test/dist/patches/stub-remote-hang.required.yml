@@ -1,0 +1,4 @@
+# Layer 4 patch: the disabled row "fault" that the bundle of the remote stub
+# aiops-test/stub-remote-hang inserted under its group (ADR-047 decision 5) is enabled
+# and required, so a boot that cannot settle it exits with boot.ExitRequired.
+- {id: stub-remote-hang:fault, enabled: true, required: true}

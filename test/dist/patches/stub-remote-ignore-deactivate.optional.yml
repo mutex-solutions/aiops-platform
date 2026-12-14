@@ -1,0 +1,4 @@
+# Layer 4 patch: the disabled row "fault" that the bundle of the remote stub
+# aiops-test/stub-remote-ignore-deactivate inserted under its group (ADR-047 decision 5)
+# is enabled at boot, and so mounts as "stub-remote-ignore-deactivate:fault".
+- {id: stub-remote-ignore-deactivate:fault, enabled: true}

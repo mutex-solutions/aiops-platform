@@ -7,8 +7,9 @@ package failurematrix
 // asserts the cell's expect (ADR-059 decision 3: S1 passes every cell marked S1 and may
 // skip none; a cell of a later step is "not yet" and is never a pass. ADR-063 decision
 // 20: from S2b the harness runs every cell whose step is S1 or S2b). The cells of S2b
-// have no procedure yet, since their faults are the two stub remote plugins, and are
-// marked expected to fail (expectedToFail).
+// have procedures here; their faults are the two stub remote plugins of
+// test/remotewire/cmd, whose mains are not built yet, so the cells are marked expected
+// to fail (expectedToFail).
 //
 // HOW A COLUMN ENTERS THE PROCESS (08-profiles-roadmap-adrs.md section 1.6). Each
 // scenario is a profile ("smoke", or a variant of it), layer 4 patch files from
@@ -62,10 +63,15 @@ package failurematrix
 // writes: "reload op <id>: <status> at <stage>: <error>; <row>=<outcome> ...". Reload
 // logs nothing itself.
 //
-// "fault", "dependant" and "required" are row ids of the patch files of test/dist.
+// "fault", "dependant" and "required" are row ids of the patch files of test/dist. A
+// fault of the remote protocol (plan.remote) is instead a stub main of
+// test/remotewire/cmd that harness.Remote installs and starts as the test's own process
+// (installRemote); the expect's row "fault" mounts under the stub's group as
+// "<fault>:fault".
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,6 +85,7 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/examples/caller"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
@@ -118,11 +125,11 @@ func selected(since string) bool {
 // does not fail the suite, which reports and counts it; once it passes, the suite fails
 // until its mark is removed. make check lists the marks (kernelcheck expectfail).
 var expectedToFail = expectfail.Set{
-	"11.1/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
-	"11.2/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
-	"11.3/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
-	"11.4/stub-remote-hang":              "the stub remote plugin that hangs a call is not built: it waits for the remote protocol (ADR-041)",
-	"20.3/stub-remote-ignore-deactivate": "the stub remote plugin that ignores Deactivate is not built: it waits for the remote protocol (ADR-041)",
+	"11.1/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
+	"11.2/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
+	"11.3/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
+	"11.4/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
+	"20.3/stub-remote-ignore-deactivate": "the stub main test/remotewire/cmd/stub-remote-ignore-deactivate is missing: harness.Remote cannot build it (ADR-063 decision 64)",
 }
 
 // cellBudget bounds the run of one (cell, fault).
@@ -210,7 +217,8 @@ type plan struct {
 	// "Rejected; the row keeps its instance" (ADR-059 decision 16): the process boots to a
 	// settled tree first, and every row and every kernel fiber is then as it was.
 	rejected bool
-	// heal: once the cell's expect holds, remove run/fault.go, so the fault recovers at
+	// heal: once the cell's expect holds, resume the instance or remove run/fault.go,
+	// so the fault recovers at
 	// its next retry; the fault and every row of the expect must then be ACTIVE again
 	// ("they return with the provider").
 	heal bool
@@ -224,6 +232,30 @@ type plan struct {
 	// install: the fault plugin that the fresh home holds as an installed artifact
 	// (installFault).
 	install string
+	// remote: the fault is a stub main of test/remotewire/cmd, which installRemote
+	// installs and starts through harness.Remote; the expect's row "fault" mounts as
+	// "<remote>:fault".
+	remote string
+	// stop: the moment at which the remote instance is stopped with SIGSTOP: "boot"
+	// (before the process starts) or "trigger" (with the trigger); "" does not stop it.
+	stop string
+	// calls: keep asking the caller for another round, each with a new message.
+	calls bool
+	// fallback: a round answers the echoers fallback for the fault's echoer while the
+	// breaker is open.
+	fallback bool
+	// steady: rows whose kernel fibers must keep their ids across the fault.
+	steady []string
+}
+
+// row is the row of the state file and the expect that id names: for an installed or
+// remote fault, the expect's "fault" is the row that boot mounts under the artifact's
+// group, "<fault>:fault".
+func (p plan) row(id string) string {
+	if id == "fault" && (p.remote != "" || p.install != "") {
+		return cmp.Or(p.remote, p.install) + ":fault"
+	}
+	return id
 }
 
 // leakLabel is the label of the open work of each leak fault (test/dist/plugins/<fault>).
@@ -252,8 +284,10 @@ func withRefsFile(name string, v variant) variant {
 const liveBase = "- {id: extra, enabled: false}\n"
 
 // planFor returns the scenario for a cell and one of its faults, and false when this
-// harness has none (the test then fails: no cell of S1 or S2b may be skipped). It has
-// none for the rows "remote" and "disposer", whose faults are the stub remote plugins.
+// harness has none (the test then fails: no cell of S1 or S2b may be skipped). The rows
+// "remote" and "disposer" are the stub remote plugins: installRemote installs the one
+// that harness.Remote starts, and every cell boots with stub-remote.rows.yml, which
+// holds sidecars-static (smoke does not), the dispatcher and the caller.
 func planFor(row, col, fault string) (plan, bool) {
 	opt, req := fault+".optional", fault+".required"
 	switch row {
@@ -355,6 +389,28 @@ func planFor(row, col, fault string) (plan, bool) {
 			plan{base: []string{"fail-apply.required.yml"}, code: boot.ExitRequired},
 			plan{live: "fail-apply.trigger.required.yml", trigger: true},
 			plan{base: []string{"fail-apply.trigger.required.yml"}, trigger: true}), true
+	case "remote":
+		reconnect := variant{"reconnect",
+			plan{remote: fault, base: []string{"stub-remote.rows.yml", fault + ".optional.yml"}, stop: "boot", heal: true},
+			boot.Expect{Exit: "running", Ready: "true", States: []boot.StateExpect{{Row: "fault", State: "PENDING"}}, Diagnostic: "handshake"}}
+		return byColumn(col,
+			// 11.1: the stub is stopped before boot, so the row waits for the handshake;
+			// the reconnect variant continues it and the row is ACTIVE again.
+			plan{remote: fault, base: []string{"stub-remote.rows.yml", fault + ".optional.yml"}, stop: "boot", then: []variant{reconnect}},
+			// 11.2: the row is required, so boot exits 3 with the required-set audit.
+			plan{remote: fault, base: []string{"stub-remote.rows.yml", fault + ".required.yml"}, stop: "boot", code: boot.ExitRequired},
+			// 11.3: the stopped row is enabled by the live generation; the handshake
+			// fails, the verdict is rolled back and the row is disabled again.
+			plan{remote: fault, base: []string{"stub-remote.rows.yml"}, stop: "boot", live: fault + ".optional.yml", rolledBack: true},
+			// 11.4: the row is ACTIVE first; the trigger stops it, so the breaker opens,
+			// the calls fall back and the row unloads after its budget.
+			plan{remote: fault, base: []string{"stub-remote.rows.yml", fault + ".optional.yml"}, stop: "trigger", trigger: true,
+				calls: true, fallback: true, steady: []string{"dispatch", "caller"}}), true
+	case "disposer":
+		// 20.3: the remote disposer outlasts Deactivate, not the kernel's
+		// dispose deadline. The rest of the process stays up.
+		return plan{remote: fault, base: []string{"stub-remote.rows.yml", fault + ".optional.yml"}, live: fault + ".disabled.yml",
+			steady: []string{"dispatch", "caller"}}, col == colLive
 	}
 	return plan{}, false
 }
@@ -377,7 +433,7 @@ type result struct {
 	output   string
 }
 
-var stateLine = regexp.MustCompile(`"([a-z-]+)" is ([A-Z]+)`)
+var stateLine = regexp.MustCompile(`"([a-z:-]+)" is ([A-Z]+)`)
 
 // reloadText renders the last operation of reload as the diagnostic corpus.
 func reloadText(s harness.Snapshot) string {
@@ -412,8 +468,9 @@ func checkRunning(e boot.Expect, p plan, s harness.Snapshot) []string {
 		bad = append(bad, "the live generation has no verdict yet")
 	}
 	for _, st := range e.States {
-		if got := s.RowState(st.Row); got != st.State {
-			bad = append(bad, fmt.Sprintf("row %s is %q, expect %s", st.Row, got, st.State))
+		id := p.row(st.Row)
+		if got := s.RowState(id); got != st.State {
+			bad = append(bad, fmt.Sprintf("row %s is %q, expect %s", id, got, st.State))
 		}
 	}
 	if !strings.Contains(s.Output+"\n"+reloadText(s), e.Diagnostic) {
@@ -447,8 +504,9 @@ func checkExited(e boot.Expect, p plan, s harness.Snapshot) []string {
 		seen[m[1]] = m[2]
 	}
 	for _, st := range e.States {
-		if !slices.Contains(strings.Split(st.State, "|"), seen[st.Row]) {
-			bad = append(bad, fmt.Sprintf("the required-set audit says row %s is %q, expect %s", st.Row, seen[st.Row], st.State))
+		id := p.row(st.Row)
+		if !slices.Contains(strings.Split(st.State, "|"), seen[id]) {
+			bad = append(bad, fmt.Sprintf("the required-set audit says row %s is %q, expect %s", id, seen[id], st.State))
 		}
 	}
 	return bad
@@ -456,8 +514,9 @@ func checkExited(e boot.Expect, p plan, s harness.Snapshot) []string {
 
 // rolledBackProblems says whether the live generation was rolled back and the tree is what
 // it was before it: reload says "rolled back" with a rollback that did not fail, numbered
-// after the failed generation, and the rows that generation created are gone.
-func rolledBackProblems(s harness.Snapshot) []string {
+// after the failed generation, and the rows that generation created are gone. A remote
+// row that generation enabled is disabled again, as it was before.
+func rolledBackProblems(p plan, s harness.Snapshot) []string {
 	op := s.State.Reload
 	if op == nil || op.Status != "rolled back" || op.Rollback == nil {
 		return []string{"expected the failed verdict to be rolled back, but the operation is not"}
@@ -465,6 +524,17 @@ func rolledBackProblems(s harness.Snapshot) []string {
 	var bad []string
 	if op.Rollback.Error != "" || op.Rollback.Generation != op.Generation+1 {
 		bad = append(bad, fmt.Sprintf("the rollback is %+v, want no error and generation %d", *op.Rollback, op.Generation+1))
+	}
+	if p.remote != "" {
+		id := p.row("fault")
+		if r, ok := s.Row(id); !ok || r.Mount != "disabled" {
+			bad = append(bad, fmt.Sprintf("not rolled back: want %s disabled again, got %+v", id, r))
+		}
+		if !slices.ContainsFunc(op.Verdict, func(v teststate.Verdict) bool {
+			return v.ID == id && v.Outcome == "fail" && v.State == "PENDING"
+		}) {
+			bad = append(bad, "the verdict did not fail the pending remote row: "+reloadText(s))
+		}
 	}
 	for _, r := range s.State.Rows {
 		if (r.ID == "fault" || r.ID == "dependant" || r.ID == "slow") && r.Mount != "unknown" {
@@ -509,8 +579,70 @@ func rejectedProblems(before, s harness.Snapshot) []string {
 	return bad
 }
 
+// activeFiber returns the kernel id of the one active fiber of the plugin
+// that row runs. In the remote cells each steady row runs a distinct plugin.
+func activeFiber(s harness.Snapshot, row string) uint64 {
+	r, ok := s.Row(row)
+	if !ok || r.State != "ACTIVE" {
+		return 0
+	}
+	var id uint64
+	for _, f := range s.Kernel {
+		if f.Plugin == r.Plugin {
+			if id != 0 || f.State != "ACTIVE" {
+				return 0
+			}
+			id = f.ID
+		}
+	}
+	return id
+}
+
+// fallbackRound drives example-caller until the dispatcher answers the
+// message itself without an error, after its breaker opened. A new control
+// file must not overtake the reply: match the digest of each distinct round.
+func fallbackRound(proc *harness.Proc, left func() time.Duration) error {
+	path := filepath.Join(proc.RunDir(), caller.Control)
+	for n := 1; ; n++ {
+		msg := fmt.Sprintf("round %d", n)
+		if err := os.WriteFile(path+".tmp", []byte(msg), 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			return err
+		}
+		want := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
+		var reply caller.Reply
+		s, ok := proc.Until(left(), func(s harness.Snapshot) bool {
+			var out caller.Outcome
+			if !proc.ReadJSON(caller.Result, &out) || out.Request != want {
+				return false
+			}
+			reply = out.Echoers["fault"]
+			return true
+		})
+		if !ok || left() <= time.Millisecond {
+			return fmt.Errorf("no fallback for the stopped instance by %s: %+v", msg, reply)
+		}
+		if strings.Contains(s.Output, "the breaker of a row opened") && reply.Error == "" && reply.Reply == msg {
+			return nil
+		}
+	}
+}
+
 func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 	opts := harness.Options{Profile: p.profile, Env: p.env}
+	var instance *harness.Instance
+	if p.remote != "" {
+		opts.Install = func(home string) error {
+			var err error
+			instance, err = installRemote(t, home, p.remote)
+			if err == nil && p.stop == "boot" {
+				err = instance.Stop()
+			}
+			return err
+		}
+	}
 	if p.install != "" {
 		opts.Install = func(home string) error { return installFault(home, p.install) }
 	}
@@ -564,6 +696,15 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 		// The process must be running healthy before the live generation or the
 		// trigger. A boot that fails here is a failed cell, not a pass.
 		s, ok := proc.Until(left(), func(s harness.Snapshot) bool {
+			if p.remote != "" {
+				if !settled(s) || !s.Status.Ready {
+					return false
+				}
+				r, found := s.Row(p.row("fault"))
+				if !found || (p.rolledBack && r.Mount != "disabled") || (!p.rolledBack && r.State != "ACTIVE") {
+					return false
+				}
+			}
 			return s.Running() && s.State.Ready && (!p.rejected || settled(s))
 		})
 		if !ok {
@@ -584,8 +725,24 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 		if err := os.WriteFile(livePath, body, 0o644); err != nil {
 			return fail("%v", err)
 		}
+		submitted := time.Now()
 		if err := proc.Submit("1"); err != nil {
 			return fail("%v", err)
+		}
+		if p.remote != "" && !p.rolledBack {
+			// 20.3: bound the whole disable, from submission to a disabled
+			// row with no fiber (not merely the diagnostic of a timeout).
+			limits, err := boot.ParseLimits("limits.yaml", []byte(harness.Limits))
+			if err != nil {
+				return fail("%v", err)
+			}
+			s, ok := proc.Until(min(left(), time.Until(submitted.Add(limits.DisposeDeadline))), func(s harness.Snapshot) bool {
+				r, ok := s.Row(p.row("fault"))
+				return ok && r.Mount == "disabled" && len(s.TreeProblems()) == 0
+			})
+			if !ok {
+				return fail("the remote row did not unmount within %v: %s", limits.DisposeDeadline, status(s))
+			}
 		}
 		if p.trigger {
 			// A fault that fails after the generation passed: the trigger comes once the
@@ -596,8 +753,17 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 			}
 		}
 	}
-	if p.trigger {
+	if p.stop == "trigger" {
+		if err := instance.Stop(); err != nil {
+			return fail("%v", err)
+		}
+	} else if p.trigger {
 		if err := proc.Touch("fault.go"); err != nil {
+			return fail("%v", err)
+		}
+	}
+	if p.calls && p.fallback {
+		if err := fallbackRound(proc, left); err != nil {
 			return fail("%v", err)
 		}
 	}
@@ -608,18 +774,36 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 		snap, _ = proc.Until(left(), func(s harness.Snapshot) bool {
 			last = checkRunning(e, p, s)
 			if len(last) == 0 && p.rolledBack {
-				last = rolledBackProblems(s)
+				last = rolledBackProblems(p, s)
 			}
 			if p.rejected { // also when the diagnostic is missing: what reload did says why
 				last = append(last, rejectedProblems(before, s)...)
 			}
-			if len(last) == 0 && p.live != "" { // the loader's rows are the kernel's fibers
+			if p.stop == "trigger" && (!strings.Contains(s.Output, "the session with a remote instance was lost") ||
+				!strings.Contains(s.Output, "step=reconnect") || !strings.Contains(s.Output, "a report holds the instance as not ready")) {
+				last = append(last, "no loss and report at the end of the reconnect budget")
+			}
+			if p.remote != "" && p.live != "" && !p.rolledBack && (!s.OpDone(1) || s.State.Reload.Status != "passed") {
+				last = append(last, "the live generation did not disable the remote row: "+reloadText(s))
+			}
+			for _, row := range p.steady {
+				if was, now := activeFiber(before, row), activeFiber(s, row); was == 0 || now != was {
+					last = append(last, fmt.Sprintf("the active fiber of %s changed from %d to %d", row, was, now))
+				}
+			}
+			if len(last) == 0 && (p.live != "" || p.remote != "") { // the loader's rows are the kernel's fibers
 				last = s.TreeProblems()
 			}
 			return len(last) == 0
 		})
 		if p.heal && len(last) == 0 {
-			if err := os.Remove(filepath.Join(proc.RunDir(), "fault.go")); err != nil {
+			change := "run/fault.go was removed"
+			if p.remote != "" {
+				change = "the instance continued"
+				if err := instance.Continue(); err != nil {
+					return fail("%v", err)
+				}
+			} else if err := os.Remove(filepath.Join(proc.RunDir(), "fault.go")); err != nil {
 				return fail("%v", err)
 			}
 			healed := e
@@ -632,7 +816,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				return len(last) == 0
 			})
 			for i := range last {
-				last[i] = "once run/fault.go was removed: " + last[i]
+				last[i] = "once " + change + ": " + last[i]
 			}
 		}
 	} else {
