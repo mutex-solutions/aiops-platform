@@ -26,7 +26,6 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -932,11 +931,9 @@ func TestEnablePrintsTheFailedRowStateApartFromTheReason(t *testing.T) {
 	if code != 1 || out != "" || !strings.Contains(text, "row a:echo fail: "+reason) || strings.Count(text, reason) != 1 {
 		t.Fatalf("enable: exit %d, stdout %q, stderr %q", code, out, text)
 	}
-	expectfail.Run(t, "command-plugin: the non-ACTIVE state is missing beside the proxy reason", func(t testing.TB) {
-		if !strings.Contains(text, "row a:echo: not ACTIVE (PENDING)\n") || strings.Count(text, "not ACTIVE") != 1 {
-			t.Errorf("missing the state of the failed row alone: %q", text)
-		}
-	})
+	if !strings.Contains(text, "row a:echo: not ACTIVE (PENDING)\n") || strings.Count(text, "not ACTIVE") != 1 {
+		t.Errorf("missing the state of the failed row alone: %q", text)
+	}
 }
 
 // notStopped is the error of the library for a stop that failed, in the words of ADR-061
