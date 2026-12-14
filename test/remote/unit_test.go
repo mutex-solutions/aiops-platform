@@ -38,6 +38,8 @@ func checkUnit(t *testing.T, home string, a artifact) string {
 	var cmd any
 	if a.id == "acme/stamper-remote" {
 		entry, cmd = []string{"python"}, []string{"-m", "acme_stamper_remote"}
+	} else if a.id == majorID {
+		entry = []string{"./echo"}
 	}
 	env := map[string]string{"AIOPS_REMOTE_LISTEN": "0.0.0.0:7443", "AIOPS_REMOTE_CREDENTIALS": "/aiops/identity"}
 	if !exitenv.JSONEqual(s["entrypoint"], entry) || !exitenv.JSONEqual(s["command"], cmd) || !exitenv.JSONEqual(s["environment"], env) {

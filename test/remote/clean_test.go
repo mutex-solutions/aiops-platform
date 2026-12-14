@@ -232,25 +232,32 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 		t.Fatalf("unexpected dev profile: %s", profile)
 	}
 	for _, a := range arts {
-		before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
-		r := m.Offline("", "aiopsctl", "plugin", "enable", a.row(), "--profile", "dev")
 		reason := fmt.Sprintf(`the instance of %s did not answer: run "aiopsctl plugin start %s"`, a.id, a.id)
-		_, result, ok := strings.Cut(r.ErrOut, "result rolled back, generation ")
-		var generation uint64
-		if _, err := fmt.Sscanf(result, "%d,", &generation); !ok || err != nil || r.Code != 1 || r.Out != "" || generation == 0 ||
-			!strings.Contains(r.ErrOut, "row "+a.row()+": not ACTIVE (PENDING)\n") || !strings.Contains(r.ErrOut, "row "+a.row()+" fail: "+reason) {
-			t.Fatalf("enable before start of %s: exit %d, %s%s", a.id, r.Code, r.Out, r.ErrOut)
-		}
-		s := waitState(t, home, func(s teststate.State) bool {
-			return s.Reload != nil && s.Reload.Generation == generation && s.Reload.Status == "rolled back"
-		})
-		want := teststate.Verdict{ID: a.row(), Outcome: "fail", State: "PENDING", Detail: reason}
-		if !slices.Contains(s.Reload.Verdict, want) || s.Reload.Rollback == nil || s.Reload.Rollback.Error != "" || active(s, a.row()) {
-			t.Errorf("expected the unanswered row and a successful rollback: %+v", s.Reload)
-		}
-		if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
-			t.Errorf("enable before start of %s changed %v", a.id, diff)
-		}
+		rolledBack(t, m, home, a.row(), "PENDING", reason)
+	}
+}
+
+// C2 and D2 run the client without a network. The state of the rejected
+// generation, its reason and the generation number must match the server.
+func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason string) {
+	t.Helper()
+	before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+	r := m.Offline("", "aiopsctl", "plugin", "enable", row, "--profile", "dev")
+	_, result, ok := strings.Cut(r.ErrOut, "result rolled back, generation ")
+	var generation uint64
+	if _, err := fmt.Sscanf(result, "%d,", &generation); !ok || err != nil || r.Code != 1 || r.Out != "" || generation == 0 ||
+		!strings.Contains(r.ErrOut, "row "+row+": not ACTIVE ("+state+")\n") || !strings.Contains(r.ErrOut, "row "+row+" fail: "+reason) {
+		t.Fatalf("enable %s: exit %d, %s%s", row, r.Code, r.Out, r.ErrOut)
+	}
+	s := waitState(t, home, func(s teststate.State) bool {
+		return s.Reload != nil && s.Reload.Generation == generation && s.Reload.Status == "rolled back"
+	})
+	want := teststate.Verdict{ID: row, Outcome: "fail", State: state, Detail: reason}
+	if !slices.Contains(s.Reload.Verdict, want) || s.Reload.Rollback == nil || s.Reload.Rollback.Error != "" || active(s, row) {
+		t.Errorf("expected %v and a successful rollback: %+v", want, s.Reload)
+	}
+	if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
+		t.Errorf("rolled-back enable of %s changed %v", row, diff)
 	}
 }
 

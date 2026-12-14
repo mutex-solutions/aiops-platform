@@ -55,6 +55,7 @@ func TestS2bExit(t *testing.T) {
 	forms := append(exitenv.InProcess(templates.Registries...), exitenv.Form{Registry: "echoers", Remote: true})
 	x.BuildRelease([]byte(exitenv.Read(t, filepath.Join(repo, "test", "release", "dist.yaml"))), version, forms)
 	trusted.SignImage(t, x.ServerImage)
+	secondServing(t, x)
 	packages := x.Packages(t, python, pyDir, version)
 	basePaths := seedPython(t, x)
 	netd := x.Image(map[string]string{"exitnet": x.Exitnet()})
@@ -175,7 +176,26 @@ func TestS2bExit(t *testing.T) {
 		checkReplies(t, home)
 		server.unchanged(t, clean)
 	})
-	t.Run("C5", func(t *testing.T) { checkComposition(t, x, home) })
+	if !t.Run("C5", func(t *testing.T) { checkComposition(t, x, home) }) {
+		return
+	}
+	var src, image string
+	var declared artifact
+	if !t.Run("D1", func(t *testing.T) {
+		src, image = majorImage(t, author, goDir)
+		declared = publishMajor(t, x, author, echo, src, image, 7)
+		denyMajor(t, x, clean, home, declared)
+		server.unchanged(t, clean)
+	}) {
+		return
+	}
+	t.Run("D2", func(t *testing.T) {
+		other := publishMajor(t, x, author, echo, src, image, 0)
+		if other.image != declared.image || other.spec == declared.spec {
+			t.Fatal("D2 must use the image of D1 under a different signed manifest")
+		}
+		denyHandshake(t, clean, home, server, other)
+	})
 }
 
 func holds(t *testing.T, pyRoot string, author, py, clean *exitenv.Machine) {
