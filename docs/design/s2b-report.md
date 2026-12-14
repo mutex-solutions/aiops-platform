@@ -1276,7 +1276,27 @@ Each introduced one mark beside the five pending failure-matrix cells.
   a skip, and the report lists the marks from the source while `make python` runs
   the cases with the mark. `3c563767` removes them with the mark of `204fec35`.
 
+### Group 5
+
+The group starts at `e1adb4ba`. R5 adds records, not cases. `20e8a3b7` puts
+the resolver tool in the register before the repeat run. `32059819` records
+the results and decisions that precede the code. The five matrix marks are
+inherited, not five new marks. M5 must first make the missing programs fail
+inside those marks (G5-D37). V5 and the steps of E5 follow decision 29: mark
+a failure on its base, name its owner and remove the mark with the fix. A
+passing step is a guard, not an expected failure (G5-D24).
+
+| Test commit | Marks | Form | Removed by |
+|---|---|---|---|
+| `459fccf` | 4 | `Set`: `stub-remote-hang`, cells 11.1 to 11.4 | Pending |
+| `459fccf` | 1 | `Set`: `stub-remote-ignore-deactivate`, cell 20.3 | Pending |
+
 ## 2. Work held back: the sidecars definition and its provider
+
+Note of 2026-12-14: **group 5 pending**. Group 4 merged as `e1adb4ba` on
+`main`, after phase A (`70a31b66`). Group 5 still owes the proxy bounds, the
+five matrix cells, the remote exit and the confirmation round. The probe in
+§5 is a check of the runtime settings, not the exit.
 
 Note of 2026-12-13: **group 4 passed the review part of the merge gate on
 `c0e7e0a7`.** All six clusters returned with no high or medium finding. The
@@ -1541,6 +1561,12 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
 - (v) **The load deadline of the proxy** (§3), recorded 2026-12-06. ADR-041 decision 16 bounds the handshake at load by four fifths of what is left of the kernel's load deadline and Activate by what is left of it, and on a reconnect gives Activate the load deadline in full; the kernel gives `Apply` no deadline. Options: (a) as built: the handshake wait is `Timings.Handshake`, which the `Timings` of each distribution fit to its limits, Activate at load runs under the context that the kernel ends at its load deadline, and on a reconnect has what is left of the budget, read so by a note at decision 16; (b) an addition to ADR-041 that the construction data of the proxy hold the load deadline of the distribution beside `Timings`, passed by the function of answer G2-Q12 and by `Proxy`; (c) an ADR-034 addition that gives `Apply` its deadline, a kernel change. Recommended: (a), which holds every bound that the proxy can hold with no new parameter.
   Note of 2026-12-06, on the confirmation round of group 2: as built until `eacb5a7` the kernel side ended the dial and the handshake at load at four fifths of that wait, 1.6 s with the zero `Timings`, since the proxy gave them the end of the wait as the deadline of their context; from it the wait holds whole, as (a) reads it (§3). The options and the recommendation stand.
   Note of 2026-12-07: not in phase A of the exit of S2b. By G5-D1 and G5-D27 of the plan of group 5 its record is made by lane R5 and its code is built by lane V5 on the line of group 5, which closes it.
+  Note of 2026-12-14, decided under the owner's delegation of 2026-12-05:
+  take (b), with the load duration of the run after `--limits`, not a value
+  fixed by the distribution. This supersedes the recommendation of (a): a
+  reconnect could otherwise take almost the entire 30 s budget for an
+  activation whose load limit is 10 s. ADR-041 decisions 16 and 35 and
+  ADR-044 decision 39 record the path. The fix and its tests remain V5's.
 - (w) **The breaker of a remote row** (§3), recorded 2026-12-06. ADR-041 decision 9 has the proxy register each accepted contribution "as an effect of the proxy fiber", and decision 18 has it unwind one at an `Unregister` and one that a new activation does not take over; the kernel unwinds no one effect alone. Options: (a) as built: each registration is a child fiber of the proxy, so a dispatcher guards each registration, with its own breaker; (b) one effect per registration on the proxy fiber, with an `Unregister` that leaves the entry in the dispatcher until the fiber unloads, which decision 9 does not have; (c) an ADR-034 addition that withdraws one effect, a kernel change. Recommended: (a).
   Note of 2026-12-06, on lane G: under (a) as lane E built it, the case register of the obligations half of each toy suite failed on the proxy fiber, since the kernel lists no child fiber in the ledger of its parent. Lane G keeps (a) and makes each registration also a scope of the proxy fiber, labelled as the registration, whose disposer disposes its child (`3ee9aec`, §3), so the ledger of the proxy fiber holds the registration and an `Unregister` still unwinds it alone. The options and the recommendation stand.
   Note of 2026-12-07: decided under the owner's delegation of 2026-12-05 (G5-D28): (a), as built in `2a196e4` and `3ee9aec`, by the addition of this date under ADR-041 decision 35 on the breaker of a remote row, with a note of this date at decision 9, which record (b) and (c) as not chosen and read the guard of each registration against the guard per (tenant, row) of `07:783`. No code changes.
@@ -2243,7 +2269,97 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   4. The same table gives `src/pip/_vendor/` paths without identifying the
      common `pip-26.3.dist-info/licenses/` prefix inside the wheel.
 
+- (br) **Group 5, recorded 2026-12-14.** The following choices were decided under the owner's delegation of 2026-12-05. G5-D9 and G5-D11 are licence items for the owner's review at release. A choice of test procedure is not a claim that the test has passed.
+
+| Decision | Choice and reason | Alternatives not taken |
+|---|---|---|
+| G5-D1 | Phase A landed on `main` at `70a31b66` before group 4. Keep (v) on the group 5 line because it changes boot and both generators. Phase B follows the group 5 merge. | Waiting with all fixes until phase B, moving the base during review, or making overlapping table changes in phase A. |
+| G5-D2 | Two stub mains, each `aiops-test/<fault>`, keep the matrix's fault names in `<fault>:fault` and satisfy the remote manifest reader. | Renaming the existing echoer, shorter ids that mount different rows, or a two-mode main. |
+| G5-D3 | Stop the hang stub after TLS readiness, then continue it. The other stub ignores the dispose context for 5 s, longer than the bound but short enough to clean up. | A self-stop racing readiness, a blocked call on a live session, a relay, or a disposer that never returns. |
+| G5-D4 | The harness adds sidecars, dispatch and caller, varies call contents and tests the five procedures of ADR-063 decision 20, including recovery and unchanged fibers. | Expect fields alone miss outcomes. New fields would change boot and matrix parity. |
+| G5-D5 | Move the common harness into `test/internal/exitenv` so both exit packages can use it. | Copying the helpers or putting both exits in `test/authoring`. |
+| G5-D6 | Serve all six modules at `v0.0.0-rc.1` (wheel `0.0.0rc1`) and again at `v0.0.0-rc.2` for D1. These versions fit both grammars and precede the first release. | Alpha aliases, the unsupported S2a suffix and a candidate version a later release could tag. |
+| G5-D7 | Serve a directory with `exitnet`. Install the generated hashed pins first, then the built SDK wheel without dependencies. Trust only the package host for plain HTTP. | An extra hash file no author gets, a bind that proves no network reach, an index service, or removing pin checks. |
+| G5-D8 | The author engine uses the job registry as a mirror. Check requests by digest so the template's `FROM` stays unchanged. | Pre-pulling and tagging, which cannot prove digest resolution, or rewriting the author's file. |
+| G5-D9 | Copy the manifest and its graph by digest through `oras-go` and a layout. Delete the private copy with the job (licence record §2.1). | Pulling, tagging and pushing on an engine the test does not own, or publishing a mirror. |
+| G5-D10 | Use the registered Docker 29.10.0, buildx v0.39.1 and Compose v5.8.1. Separate fetch-only `runtime-files` from the CI-only daemon setup. | Stopping a developer's engine, relying on an unpinned build command or introducing another daemon image. |
+| G5-D11 | The resolver failed without `iptables`. Mount the pinned program, extensions and libraries read-only in the two test daemons (licence record §11.4). Keep packet filtering off. | Inferring behaviour from `dind`, using it instead, enabling the filter, copying an unpinned host tool or baking it into an image. |
+| G5-D12 | Use the standalone CPython 3.12.16 in each author venv. The plugin image already supplies its own 3.12.16. Check both origins. | Assuming one binary everywhere, using the base image as the author's machine, or importing host tools with system directories. |
+| G5-D13 | Keep `acme/echo` to preserve the fixture's id, name and import. Use `acme/stamper-remote` for Python and a separate `acme/echo-major7` for the denial cases. | Adding a suffix to the Go fixture or trying to install two digests under one id. |
+| G5-D14 | Let `dist use` write `image.yaml`. The test starts that image before C2 and checks the same kernel process through C4. | Fabricating the file or adding a command to start the kernel. |
+| G5-D15 | Probe from the existing network namespaces. Test `hello`, `open` and `resolve` from `exitenv`, outside `testdata`. | Adding a network member, inserting files into a plugin, or adding a gRPC client for checks that precede a frame. |
+| G5-D16 | Compare the registry access log and runtime inventories for C1 and C2. | The engine alone cannot show whether a client fetched image blobs. |
+| G5-D17 | Inspect unpacked layouts, the lock, command output, dumps and logs for private-key headers and the bodies of all test keys. | Checking only headers or only compressed bytes can miss a key. |
+| G5-D18 | Verify G2, P2 and the three altered G2 copies between C2 and C3: installed files exist but no instance is running. Smoke both directories on the author runtime. | Verification after start or removal loses the required site state; changing the ids would change the proof. |
+| G5-D19 | One `s2b-exit` job and target. The 170-minute job contains a 150-minute test. A skip, missing pass or race report fails it. | Two jobs as in S2a: the clean machine does not build, so there is no builder choice. |
+| G5-D20 | Generate both forms of `acme/echo` afresh from one shared source and compare the plugin files byte for byte. | Chaining the two exits or maintaining a second fixture. |
+| G5-D21 | Build the major-7 copy, rewrite the unsigned layout and sign each variant. D2 changes the declared major, not the image. | A production option to skip the pack gate would weaken it. |
+| G5-D22 | Bind the same Python directory at the same path in both author environments. | Copying it would let one author test different files. |
+| G5-D23 | Race-build the test and host-side Go helpers, but build the release and plugin images as shipped or authored. | A race-built release would prove a different artifact. |
+| G5-D24 | Commit the exit by step, with the job from the first pipeline test. Mark only assertions that fail on their base and name the owner of the failure. | One large test commit obscures which step failed; tests after fixes break decision 29. |
+| G5-D25 | For (t), set the fake home flag only in cycle tests that inject `cmdline`. | A home for every launcher or a new configuration path. |
+| G5-D26 | For (u), record no failed suite. For (x), send `Bye` within the `Pong` bound. These phase A fixes keep the contracts outside marked tests too. | Removing the record variable in the child or omitting `Bye`. |
+| G5-D27 | Pass the effective load duration alongside the manifest. Bound the handshake by the shorter of its setting and four fifths of the time left since `Apply` began, even across retries. Cap reconnect activation by the full load duration and the budget end. | Hand-fitting the handshake, accepting the whole budget, a new launch key or changing the kernel. |
+| G5-D28 | For (w), keep a child fiber, scope and dispatcher guard per registration. `Unregister` unwinds that entry alone. | Leaving effects until unload or changing the kernel to withdraw one effect. |
+| G5-D29 | Phase A raised the provisional cap of `sdk/remote/kernelside` from 1,900 to 2,000 after measuring 1,889 lines. The three checks moved together. | Squeezing the fixes into eleven lines or leaving them open. |
+| G5-D30 | At exit set each provisional cap to `max(100, ceil(1.1 × n / 100) × 100)`, using the largest package for a pattern. Measure again after each round. Fixed caps stay. | A zero cap, adjusting only packages that grew, or measuring only once. |
+| G5-D31 | Close the report under the delegation only after a clean whole-step round and passing CI. List delegated choices for release review. | Waiting for a separate group approval or treating a group round as the exit round. |
+| G5-D32 | Audit §5 as well as §4. The 1 s test-state stop closed in phase A. The later 200 ms dispose failure still needs reproduction and a fix. | Ignoring failures absent from §4 or counting a passing retry as a fix. |
+| G5-D33 | No new production package or cap. V5 and any production fix stay within the existing limits or first record a permitted provisional increase. | Capping the stubs and harness under `test/`. |
+| G5-D34 | Run only the C2 and D2 enable client without a network, keeping the local reload socket. This separates the client from the server that dials. | Logs alone, tracing or a packet capture. |
+| G5-D35 | Test all four Compose behaviours in C3, using a labelled copy outside the home for replacement and ownership cases. Check the first process's host uid through `NSpid`. | Moving a case to group 3, editing an installed unit, or relying on a note or the nested engine's `ps`. |
+| G5-D36 | Only the author's runtime drops `--bridge none`: the same offline `RUN` then succeeds. The clean engine keeps the S2a flags. | Forcing a network option in production, changing the template, or leaving P2 unable to build. |
+| G5-D37 | Return the missing stub build error through installation so the existing mark covers it. | Moving all scenarios inside the marked body changes reporting; building the stubs first defeats test first. |
+
 ## 5. Runs
+
+### Group 5
+
+**R5, 2026-12-14.** At `e1adb4ba`, `trusted.RemoteRow` writes a test row
+through the code of install without running the command
+(`test/trusted/trusted.go:287-313`). `harness.Remote` calls it through `remote`,
+which also calls `operations.Pair`. The two callers of `harness.Remote` are
+`test/recomposition/remote_test.go:44` and `cmd/aiopsctl/check_test.go:345`.
+`RemoteExample` and `PythonRemote` are separate entry points. Both `Remote`
+and `RemoteExample` call `remoteBinary`, which still calls `Fatalf` on a
+build error (`test/dist/harness/harness.go:112`). The manifest reader requires
+`entrypoint` for the remote form. The Go template writes `runtimes: [remote]`
+and `./<name>`;
+the Python entrypoint is `python -m <package>`. Both `launch` and `operations`
+are 0.6, not the planned 0.4 and 0.5.
+
+`container-runtime` is CI-only. `DOCKER_SHA256`, `BUILDX_SHA256` and
+`COMPOSE_SHA256` cover the three downloads in `RUNTIME_DIR`. The file target
+`$(FETCHED)` exists; `runtime-files` is new work. `python-env` uses `PYDIR`
+for the standalone interpreter and a `WHEELHOUSE` keyed by the hash of
+`python/constraints.txt`. `$(PYLOCAL)/env` provides `AIOPS_PYTHON`. The
+backend reads `AIOPS_RELEASE`; the exit must set it. Of the template's
+`constraints.txt`, `constraints-test.txt`, `requirements.txt` and
+`requirements-test.txt`, only the first two carry the dependency hashes
+(three runtime wheels and five test wheels). The template installs with
+`--only-binary=:all:` and carries the pip notices. `AIOPS_RUNTIME_DIR` and
+`AIOPS_PYDIR` are planned test inputs, not variables read at this base.
+
+**Runtime probe.** The run of ADR-047 decision 39 dated 2026-12-14 records
+the four invocations. With only the static programs the resolver did not
+start. After `20e8a3b7`, mounting the seven packages' selected files read-only
+kept the daemon image unchanged. Two checks needed correction: an empty
+DNS answer need not have the code `SERVFAIL`, and a control on a link-local
+address must answer before testing isolation. The final run passed rows 4,
+5, 6 and 8. Both fresh author engines fetched the exact manifest, config and
+four layers from a read-only fixture. Only the one without `--bridge none`
+completed `RUN` and exported the OCI layout. Each run removed all 17 labelled
+objects and its scratch directory. E5 still owes the real registry and the
+steps on the test release. `make check` on an archive of `20e8a3b7` passed
+in 1,450 s with exactly the five marks of §1.
+
+**Open before the exit (G5-D32).** The 200 ms dispose failure recorded below
+on `2d4100a4` recurred on `e1adb4ba` in the local-builder S2a job. The same
+job passed on retry, as did the focused repeats. That does not identify the
+cause. Keep it separate from the 1 s stop fixed in `39dc3b7` and from §4 (bb),
+which concerns other rows. Reproduce and resolve it before the strict round.
+
+### Earlier runs
 
 Group 4. The fifth confirmation round and the repeated I3 runs below used
 `9b976c23` before the rebase, corresponding to `d84f5c2e` on this line. The
