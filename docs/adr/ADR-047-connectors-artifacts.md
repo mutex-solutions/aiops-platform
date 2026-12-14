@@ -1320,6 +1320,20 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       store refused by name, which the note of 2026-12-10 at decision 73 does not take for
       `Unit` either; and a build through a builder of the `docker-container` driver,
       which changes the build command that the note of 2026-12-07 fixes.
+    - Note of 2026-12-14, decided under the owner's delegation of 2026-12-05 (G5-D36
+      of the plan of group 5 of ADR-063 decision 30). The exit's author runtime drops
+      `--bridge none`, and only that flag: `--iptables=false`, `--ip6tables=false` and
+      `--userland-proxy=false` stand. The exit must check that the build's bridge
+      reaches nothing beyond the daemon's namespace and that the environment's own
+      network reaches only the registry, the proxy and the package directory.
+      The clean machine keeps S2a's flags. The run of this date is the evidence: with
+      `--bridge none` a build stopped at its first `RUN` step with `network bridge not
+      found`, and on a fresh daemon of the same image with only that option removed the
+      step printed `python 3.12.16`. Not chosen: `--network=none` passed to every
+      build, a production change against the bullet "What the build file names is the
+      author's" that also breaks an author whose build fetches; `RUN --network=none` in
+      the template's `Containerfile`, which changes the file an author owns; and keeping
+      `--bridge none` and letting the Python build fail.
 
 25. **What each command does with the image.** This adds to decision 2.
     - `plugin push` copies the image manifest and every blob it names to the repository
@@ -1766,6 +1780,23 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       (decision 36).
     - A remote manifest that lists a `network` entry is refused at install (ADR-063
       decision 56), so every unit of S2b has this network and no other.
+    - Note of 2026-12-14, decided under the owner's delegation of 2026-12-05 (G5-D11
+      of the plan of group 5 of ADR-063 decision 30). On the exact daemon image of the
+      exit, with S2a's flags, points 1 to 3 hold once the engine's embedded resolver
+      can start. The clean daemon image holds the pinned programs and `exitnet` alone,
+      and the resolver reported `iptables not found` and started for neither instance.
+      The runner's Ubuntu Noble `iptables` 1.8.10-3ubuntu2 is therefore bound read-only
+      into the disposable daemon containers: the program, the loader, `libc`, `libm`,
+      `libxtables`, `libmnl`, `libnftnl`, `libnetfilter_conntrack`, `libnfnetlink`,
+      the 116 xtables extension objects and their six aliases. It is not baked into an
+      image and not installed on the host; its register entry and its reading in the
+      licence record, §11.4, were written before first use. The flags are otherwise
+      S2a's: `--bridge none`, `--iptables=false`, `--ip6tables=false` and
+      `--userland-proxy=false`, and each instance network is internal with the gateway
+      mode `isolated` for IPv4 and IPv6 and IPv6 off. Not chosen: recording S2a's flags
+      from the earlier `dind` runs, an image other than the exit's and so not evidence;
+      turning the packet filter on with the host's programs and a GPL row before any
+      probe; and using the `dind` image as the daemon.
 
 33. **The kernel container.**
     - **How `aiopsctl` names it.** It gives the kernel container no name and reads none
@@ -2121,6 +2152,27 @@ to 22 and the code at `bbfd839` leaves ten gaps:
     before this part is accepted is question Q14. The runs of 2026-11-27 were throwaway
     runs before any code of this part: the exit and the systemd job still prove the
     rows on what is built.
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D35). The run below settles the settings, not the exit. Its subtests
+    still have to prove the rows on the release under test:
+
+    - G2 and P2: one manifest and the registry's copy by digest (rows 1 and 2).
+      C2 checks the rendered fragment and its read-only identity bind. C3 checks
+      the pulled image and running reference (rows 2 and 3), isolation, lookup
+      and attachment without restart (4 to 6), the user and file access (8 and
+      10). Match the nested pid to the first process through `NSpid` and read
+      its uid on the host; the daemon image lacks `ps`. Row 9 stays with the
+      systemd job.
+    - C3 also proves all of row 7. Check the running fragment's keys and the
+      kernel's continued attachment. Start each id again: the container ids and
+      start times must not change. Outside the home, give a labelled copy of
+      the echoer's fragment fresh project, container and network names and an
+      empty bind source. Run it twice unchanged, then with an environment entry
+      added: only the last run replaces the container. Check the cases of a
+      pre-existing container and network of those names, then remove the copy.
+      A group 3 test alone would not prove this on the exit's runtime; changing
+      the installed fragment would make `plugin start` refuse it.
 
 40. **What this part asks of the other S2b parts** (ADR-063 decision 34). Each is
     proposed with its own ADR, and the texts are made one before any of them goes to
@@ -2769,6 +2821,83 @@ Q11 stays (a), and ADR-063 decision 27 and decision 15 stand as written.
 - **The programs are not pinned by the project yet.** The rows ran at the versions that
   the first table of decision 39 read. Each program still gets its register entry and
   its row of the licence record in the commit that first uses it (decision 39).
+
+#### The run of 2026-12-14 on the exit's daemon image
+
+The earlier nested engine came in a `dind` image. This run tested the smaller
+environment of ADR-063 decision 27 on Ubuntu 26.04.1, Linux 7.0.0-48-generic,
+linux/amd64. Two static Go listeners stood for instances, and a Go process
+started without a network stood for the kernel. The host of the listeners
+below is the nested engine's network namespace, not the developer's machine.
+
+Four invocations were made, each with a fresh scratch directory and a fresh label.
+Every one removed all 17 outer objects that it created: seven containers, four
+networks, three volumes and three images. Each ledger ends with `closed` and an empty
+error list, and each invocation deleted its scratch directory. Nothing without the
+run's label was stopped, removed or reconfigured; the shared outer engine was not
+stopped or reconfigured.
+
+**Versions.** The outer client and engine were Docker 29.10.2. The static
+archive `docker-29.10.0.tgz` matched `DOCKER_SHA256`. Its client used a private
+socket for each nested engine: `dockerd` 29.10.0, containerd v2.4.2, runc 1.5.3
+and the overlayfs driver. The build used buildx v0.39.1 on the `docker` driver.
+The client reported Compose v5.8.1; the run did not exercise Compose.
+The daemon image holds `bin/dockerd`, `bin/containerd`,
+`bin/containerd-shim-runc-v2`, `bin/runc` and `/exitnet` and nothing else; the
+resolver inputs of decision 32 are bound read-only into it and are not part of it. The
+base image is `docker.io/library/python` at
+`sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217`, the
+linux/amd64 manifest.
+
+**The registry fixture.** The mirror was served by a small local program that held
+exactly one manifest, one config and four layer blobs, checked by digest at start, and
+that ran read-only and listened on no port of the host. It served only those six
+blobs. It is not the Distribution registry: this run proves the mirror mechanism and
+the digest-addressed requests, not Distribution's own serving. The registry of
+decision 4 is pulled in CI only, and the full exit run follows in E5. The outer
+networks of the fixture and daemon were internal and published no port.
+
+**The diagnostic runs.** Run 01 was made at `e1adb4ba`, before the tool was recorded.
+The resolver started for neither instance (`iptables not found`), so row 5's
+positive control failed. The next three runs used `20e8a3b7` and the read-only
+files of licence record 11.4. Run 02 expected `SERVFAIL` for a single-label
+name, where the resolver returned `NOERROR` with no answer. That is
+a defect of the check, not a network finding: zero answers is not an address. The
+check now accepts `NOERROR` with no answer for a single label and still requires a DNS
+message with an answer count of zero. In run 03 a host control reported
+`cannot assign requested address`. Run 04 waited for that link-local address
+to answer before testing isolation. Only run 04 completed all four rows.
+
+**The commands and what was observed.** The tables name the program and the shape of
+each command, not the addresses the run printed.
+
+| # | Command | Observed |
+|---|---|---|
+| 4 | `docker network create --internal --ipv6=false` with both gateway modes `isolated`; `docker run` of the listener as 65532:65532 with all capabilities dropped; read the routes and dial from each instance | No gateway or IPv4 address on either bridge. Each instance had one IPv4 route to its own subnet and no IPv6 path. Its own name on port 7443 connected. Dials to the registry, the other instance and the host listener on its environment address and the bridge's IPv6 link-local address all gave `network is unreachable`. The host controls connected on both addresses. |
+| 5 | From inside the instance, an `A` and an `AAAA` query on the raw wire and a Go lookup, for its own name, the other unit, the registry and a name with a dot outside the network | The runtime's resolver answered the instance's own name with its address. Every outside name got one DNS message per query type with an answer count of zero: `SERVFAIL` for the dotted name and `NOERROR` with no answer for the single-label names, and the Go lookup was negative in every case (`nxdomain` or `servfail`). No name outside the network got an address. Point 3 holds. |
+| 6 | A kernel container started with `--network none`; a connect while it was in that mode; a disconnect from `none`; a connect to the instance; then the container's id, start time, pid and restart count, its logs, and the resolver it uses | The connect in the no-network mode was refused with the message that decision 39 quotes. The detach succeeded, and the later attach started nothing again: the id, start time, pid and restart count 0 were unchanged. The running process resolved the unit name and dialled port 7443 about 5.0 s after the first attach, and its resolver was then the runtime's. It joined a second instance's network, both memberships were exact, and neither instance reached the other. Row 6 holds. |
+| 8 | `docker info` security options; the first process of the instance found through its namespace id on the outer daemon; the uid, gid, capability and no-new-privileges fields of `/proc/<pid>/status`; its uid map | The security options listed seccomp and the cgroup namespace, with no rootless and no user namespace. The first process had the user and group 65532, no effective capability, `NoNewPrivs` 1, and an identity uid map. Row 8 holds. |
+
+**The build and the mirror.** Each author engine started with an empty image
+store and build cache, `--registry-mirror=http://<registry>` and
+`--insecure-registry=<registry>`. `docker buildx build --platform linux/amd64
+--provenance=false -f Containerfile --output type=oci,tar=false,dest=<out> <context>`
+used the template's `FROM` line unchanged and one offline `RUN` step that
+checked the interpreter version. Both author daemons requested the
+same six blobs from the fixture and got them, each with a 200 at its exact digest
+path: the manifest (1746 bytes), its config (5664 bytes), and the four layers (248,
+1290225, 12122319 and 29842182 bytes). The first author, with S2a's flags, resolved
+the `FROM` by digest through the mirror and then stopped at the `RUN` step with
+`network bridge not found`. A fresh author of the same image with only `--bridge none`
+removed, the packet filter and the userland proxy still off and the mirror flags
+unchanged, built the same file: its `RUN` step printed `python 3.12.16` and exported
+one OCI image manifest,
+`sha256:72f23930244b5d22e60b75be6b3bfe831edb291bbfd5af0f2f39515b18de27fb`,
+with five layers. The first four diff ids matched the pinned base image.
+
+**Limits.** Only the fixture's endpoints and names were used as test targets.
+No public dial, other image store, rootless or remapped runtime, SELinux,
+Compose behaviour, real credential bind or release artifact was tested here.
 
 #### Questions for the owner after the runs
 

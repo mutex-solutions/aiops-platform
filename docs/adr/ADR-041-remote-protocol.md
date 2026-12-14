@@ -148,6 +148,8 @@
   contribution gives to decisions 11 to 19, 31 and 37, are decided under the owner's
   delegation of 2026-12-05 and recorded by a dated addition under decision 35 of
   2026-12-11 on the Python SDK's shapes.
+  The addition of 2026-12-14 under decision 35 records how the load deadline of
+  decision 16 reaches the proxy (S2b report §4 (v); G5-D27).
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -805,6 +807,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       other values of decision 18. The proxy of the test distribution gets its shorter
       values from a function of `plugins/remote/plugin.go` that `test/dist/dist.go`
       calls, and still no file, no row config and no key sets them.
+      Note of 2026-12-14 (G5-D27, addition under decision 35): the kernel's load
+      deadline is a separate input, not a field of `Timings`. A change to the
+      limits of a run therefore changes the bounds in the first two rows without
+      changing the protocol constants.
 17. **The proxy disposer.** At unload the proxy cancels its calls in flight, sends
     `Deactivate`, waits for `Deactivated` no longer than the bound of decision 16 and
     closes the connection whether or not the answer came. Its registrations are effects
@@ -3171,6 +3177,30 @@ list against the code and the texts at `bbfd839` shows these facts:
     record's section 12, with the commits that first use each upstream; the cases of
     `test/remotewire` and `test/recomposition` that group 4 owes (G4-D22); and the record
     of these decisions in the working record `docs/design/s2b-report.md` §4.
+
+    **Addition of 2026-12-14: the proxy's load deadline.** G5-D27 was
+    decided under the owner's delegation of 2026-12-05 (S2b report §4 (v),
+    option (b)). The proxy needs the same duration as the kernel of this run,
+    not a guess from the distribution's defaults. Boot passes `LoadDeadline`
+    through `Registry.Remote` after `--limits` takes effect. `Proxy`, the
+    function returned by `Factory` and the check seam `Over` take that duration
+    beside the manifest. The proxy keeps it beside `Timings`.
+
+    - At load, reckon the end of the load from the start of `Apply`, once, even
+      across retries. The handshake gets the smaller of `Timings.Handshake` and
+      four fifths of the time left. Apply that fraction only once across the
+      proxy and the kernel side. `Activate` gets what remains of the load.
+    - On reconnect, `Activate` gets the full load duration, cut short at the end
+      of the reconnect budget. With the release limits this caps it at 10 s,
+      not the nearly 30 s that the budget alone could allow.
+
+    Fitting the handshake by hand to each distribution misses `--limits`, and
+    accepting the remaining budget alone would weaken decision 16. A new launch
+    key would require a minor and a suite revision to carry one duration. Giving
+    `Apply` a deadline through ADR-034 would change the kernel unnecessarily.
+    V5 follows the records and a failing case, not exit phase A: groups 3 and 4
+    also change boot and the generated tables. A change to `sdk/kernel` or a word
+    outside boot's closed vocabulary stops this work (ADR-063 decision 33).
 
 36. **Not fixed by this ADR.**
 

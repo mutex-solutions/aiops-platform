@@ -1417,6 +1417,25 @@ compiler release, Compose and the container runtime, each read before its entry 
     container-runtime` in those jobs now, which changes jobs whose definitions group 3
     keeps (plan of group 3, "CI and make").
 
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D10 and G5-D11). The author's repository and the clean machine of the
+    S2b exit each get a separate engine from that same Docker 29.10.0 archive,
+    with its client, buildx v0.39.1 and Compose v5.8.1. The Python author's
+    machine has none. `runtime-files` fetches and checks the pins without
+    starting or stopping a daemon. Only CI uses `container-runtime` for the
+    outer engine. A developer's engine hosts the labelled fixtures; it neither
+    builds the plugin images nor changes its settings for the test.
+
+    The run of ADR-047 decision 39 found that the resolver also needs `iptables`.
+    Its entry and licence record 11.4 precede the repeat run. Use the runner
+    distribution's pinned packages on both hosts. Where the plan says to add
+    the program to the daemon images, bind it, its userspace extensions and
+    shared libraries read-only to the two running containers instead: `08` §5.3
+    forbids baking a tool into the image. Using the developer's installed
+    version would test different bytes. Neither the larger `dind` image nor
+    enabling the packet filter is needed. The tool remains for the owner's
+    review at release, not an exception to the in-process licence rule.
+
 #### The names
 
 35. **The `names` of each entry**, under the rule of decision 3, every name of the
@@ -2194,6 +2213,10 @@ decisions below continue the numbering of this ADR.
     in `test/remotewire/probe/v0`, the Go package `probe`, and the mains of the test
     plugins are in `test/remotewire/cmd/<name>`. The entries of the register and the
     rows of U2 name the directory, each in the commit that needs it.
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D2). `stub-remote-hang` and `stub-remote-ignore-deactivate` are two
+    such mains. The existing importer covers both. They add no dependency or
+    register entry and put no fault switch in the example or the shipped SDK.
 
 **Edits made with this record.** `00` is edited in the commit that records the answers
 (`08:999`), and that commit makes the edits that the chosen options and the section

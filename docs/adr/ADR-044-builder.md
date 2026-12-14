@@ -1918,6 +1918,19 @@ Read for this part in `google.golang.org/grpc@v1.82.1`:
       with one entry per adapter under `sdk/remote/def` and a test that fails on a
       directory with no entry (answer G2-Q14). `dist.Module` gains no field.
 
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D27; ADR-041 decisions 16 and 35). The type of `boot.Registry.Remote`
+    becomes `func(manifest []byte, load time.Duration) (kernel.Plugin, error)`.
+    Both `Proxy` and the function returned by `Factory` have this type. Boot
+    supplies just the load duration of the effective limits, not `boot.Limits`
+    and not a value fixed when the table was built: `--limits` can replace it.
+    `dist.Table` passes the factory on. `internal/plugingen` and `internal/builder`
+    emit the new type for the distribution, release and site tables; regenerate
+    the checked-in output. The test distribution keeps its shorter `Timings`.
+    Callers of `Over`, including the check runner and `proxytest`, pass the load
+    duration of the kernel they build for. The manifest, module selection and
+    signed bytes do not gain a limits field.
+
 ### Consequences of the S2b part
 
 - Six modules are served by a change of one list, and no rule of the builder is added
