@@ -1,4 +1,7 @@
 # Layer 4 patch: the disabled row "fault" that the bundle of the remote stub
 # aiops-test/stub-remote-hang inserted under its group (ADR-047 decision 5) is enabled
-# and required, so a boot that cannot settle it exits with boot.ExitRequired.
+# and required. Require its providers too, so the static closure passes and
+# the audit after the handshake, not admission, stops the boot.
+- {id: dispatch, required: true}
+- {id: sidecars-static, required: true}
 - {id: stub-remote-hang:fault, enabled: true, required: true}

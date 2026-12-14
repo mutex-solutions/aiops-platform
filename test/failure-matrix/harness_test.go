@@ -7,9 +7,8 @@ package failurematrix
 // asserts the cell's expect (ADR-059 decision 3: S1 passes every cell marked S1 and may
 // skip none; a cell of a later step is "not yet" and is never a pass. ADR-063 decision
 // 20: from S2b the harness runs every cell whose step is S1 or S2b). The cells of S2b
-// have procedures here; their faults are the two stub remote plugins of
-// test/remotewire/cmd, whose mains are not built yet, so the cells are marked expected
-// to fail (expectedToFail).
+// run against the stub remote plugins of test/remotewire/cmd. Only the cell
+// whose stub ignores Deactivate still awaits its main (expectedToFail).
 //
 // HOW A COLUMN ENTERS THE PROCESS (08-profiles-roadmap-adrs.md section 1.6). Each
 // scenario is a profile ("smoke", or a variant of it), layer 4 patch files from
@@ -125,10 +124,6 @@ func selected(since string) bool {
 // does not fail the suite, which reports and counts it; once it passes, the suite fails
 // until its mark is removed. make check lists the marks (kernelcheck expectfail).
 var expectedToFail = expectfail.Set{
-	"11.1/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
-	"11.2/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
-	"11.3/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
-	"11.4/stub-remote-hang":              "the stub main test/remotewire/cmd/stub-remote-hang is missing: harness.Remote cannot build it (ADR-063 decision 64)",
 	"20.3/stub-remote-ignore-deactivate": "the stub main test/remotewire/cmd/stub-remote-ignore-deactivate is missing: harness.Remote cannot build it (ADR-063 decision 64)",
 }
 
@@ -218,8 +213,8 @@ type plan struct {
 	// settled tree first, and every row and every kernel fiber is then as it was.
 	rejected bool
 	// heal: once the cell's expect holds, resume the instance or remove run/fault.go,
-	// so the fault recovers at
-	// its next retry; the fault and every row of the expect must then be ACTIVE again
+	// so the fault recovers at its next retry; the fault and every row of the
+	// expect must then be ACTIVE again
 	// ("they return with the provider").
 	heal bool
 	// label: the label that the kernel's record of the leak must name ("Logged with its
