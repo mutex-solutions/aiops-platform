@@ -160,8 +160,9 @@ func publishMajor(t *testing.T, x *exitenv.Exit, author *exitenv.Machine, echo a
 	out := filepath.Join(m.Root, "layouts", fmt.Sprintf("declared-%d", major))
 	digest, pin := majorLayout(t, echo, src, image, out, major)
 	m.Must(src, "aiopsctl", "plugin", "sign", "--key", filepath.Join(m.Work, "author.key"), "--out", out)
-	d, _ := exitenv.ArtifactOf(t, out)
-	if st := exitenv.AttestationOf(t, out, d); st.Name != majorID+"@0.1.0" || st.Subject != d.Digest.Encoded() || d.Digest.String() != digest {
+	// G5-D21 deliberately keeps G2's predicate in these synthetic
+	// negative fixtures. It is not evidence of a suite run at major 7.
+	if subject, imageDigest := checkSignedLayout(t, x, out, majorID, "echoers", major); subject != digest || imageDigest != pin {
 		t.Fatalf("the signed copy does not name %s at %s", majorID, digest)
 	}
 	repo := x.Reg + "/" + majorID

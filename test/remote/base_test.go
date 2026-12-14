@@ -4,6 +4,7 @@ package remote
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -31,7 +32,7 @@ func seedPython(t *testing.T, x *exitenv.Exit) []string {
 	if err != nil || d.Digest.String() != digest || d.MediaType != ocispec.MediaTypeImageManifest {
 		t.Fatalf("resolve the pinned Python base: %v, %v", d, err)
 	}
-	dir := t.TempDir()
+	dir := filepath.Join(x.Root, "python-base")
 	dst, err := oci.New(dir)
 	if err != nil {
 		t.Fatal(err)

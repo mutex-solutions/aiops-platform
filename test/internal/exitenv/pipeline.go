@@ -49,6 +49,7 @@ type Exit struct {
 	AIOPSctl     string                   // the aiopsctl of the test release
 	BuilderImage string                   // the builder image, by digest
 	CheckOutput  func(*testing.T, []byte) // optional checks before reporting command output
+	OnSigned     func(func([]byte) bool)  // arm the check before the second phase runs
 	owned        *objects
 }
 
@@ -280,6 +281,9 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 		t.Fatalf("the test release, its first phase: %v\n%s", err, progress.String())
 	}
 	bundle, pub := trusted.Sign(t, first.Manifest)
+	if x.OnSigned != nil {
+		x.OnSigned(trusted.ReleaseKeyCheck(t))
+	}
 	q.Out, q.Signed = filepath.Join(x.Root, "release"), &builder.Signed{Manifest: first.Manifest, Bundle: bundle, Key: pub, Definition: def}
 	progress.Reset()
 	_, err = builder.Build(context.Background(), q)

@@ -51,6 +51,9 @@ func TestS2bExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := exitenv.NewExit(t, repo, "image")
+	guard := newOutputGuard(x.Root)
+	x.CheckOutput = guard.command
+	x.OnSigned = func(contains func([]byte) bool) { guard.release = contains }
 	registry := x.StartRegistry()
 	forms := append(exitenv.InProcess(templates.Registries...), exitenv.Form{Registry: "echoers", Remote: true})
 	x.BuildRelease([]byte(exitenv.Read(t, filepath.Join(repo, "test", "release", "dist.yaml"))), version, forms)
@@ -199,12 +202,18 @@ func TestS2bExit(t *testing.T) {
 	}) {
 		return
 	}
-	t.Run("D2", func(t *testing.T) {
-		other := publishMajor(t, x, author, echo, src, image, 0)
+	var other artifact
+	if !t.Run("D2", func(t *testing.T) {
+		other = publishMajor(t, x, author, echo, src, image, 0)
 		if other.image != declared.image || other.spec == declared.spec {
 			t.Fatal("D2 must use the image of D1 under a different signed manifest")
 		}
 		denyHandshake(t, clean, home, server, other)
+	}) {
+		return
+	}
+	t.Run("keys", func(t *testing.T) {
+		guard.outputs(t, x, clean, home, server, append(artifacts, declared, other))
 	})
 }
 

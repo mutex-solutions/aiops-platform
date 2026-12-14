@@ -20,6 +20,11 @@ const imageLayer = "application/vnd.aiops.plugin.image.v1+json"
 // the Python writer quotes fields that the Go writer leaves unquoted.
 func checkPacked(t *testing.T, x *exitenv.Exit, dir, id, registry string) (string, string) {
 	t.Helper()
+	return checkSignedLayout(t, x, dir, id, registry, 0)
+}
+
+func checkSignedLayout(t *testing.T, x *exitenv.Exit, dir, id, registry string, declared int) (string, string) {
+	t.Helper()
 	dist, err := boot.ReadDistribution("distribution.yaml", x.Manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +39,7 @@ func checkPacked(t *testing.T, x *exitenv.Exit, dir, id, registry string) (strin
 	pm, err := boot.ReadManifest("plugin.yaml", layers[exitenv.LayerManifest], boot.ManifestStrict)
 	if err != nil || pm.ManifestVersion != "1.0" || pm.ID != id || pm.Version != "0.1.0" ||
 		!slices.Equal(pm.Runtimes, []string{"remote"}) || !slices.Equal(pm.Requires.Definitions[registry], []string{"0.2"}) ||
-		!slices.Equal(pm.Requires.RemoteProtocol, []int{0}) || pm.Requires.PluginAPI != "" || art.Annotations[ocispec.AnnotationRefName] != pm.Version {
+		!slices.Equal(pm.Requires.RemoteProtocol, []int{declared}) || pm.Requires.PluginAPI != "" || art.Annotations[ocispec.AnnotationRefName] != pm.Version {
 		t.Fatalf("%s: unexpected manifest or version tag: %+v, %v", id, pm, err)
 	}
 	if rows := exitenv.BundleRows(t, layers[exitenv.LayerBundle]); len(rows) != 1 || rows[0]["enabled"] != false || rows[0]["plugin"] != id {

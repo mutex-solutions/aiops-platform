@@ -21,6 +21,7 @@ type objects struct {
 	t     *testing.T
 	token string
 	refs  map[string][]string
+	logs  []string          // only started containers; Holds also creates containers it never runs
 	pulls map[string]string // new digest references and the image ids they resolved to
 }
 
@@ -51,7 +52,9 @@ func (o *objects) make(kind string, args ...string) string {
 }
 
 func (o *objects) run(role string, args ...string) string {
-	return o.make("container", append([]string{"run", "-d", "--name", o.name(role), "--label", o.label()}, args...)...)
+	id := o.make("container", append([]string{"run", "-d", "--name", o.name(role), "--label", o.label()}, args...)...)
+	o.logs = append(o.logs, id)
+	return id
 }
 
 // CheckLogs reads both output streams of each long-running container
@@ -59,10 +62,10 @@ func (o *objects) run(role string, args ...string) string {
 func (x *Exit) CheckLogs(t *testing.T) {
 	t.Helper()
 	o := x.objects()
-	if x.CheckOutput == nil || len(o.refs["container"]) == 0 {
+	if x.CheckOutput == nil || len(o.logs) == 0 {
 		t.Fatal("no exit log check or no containers")
 	}
-	for _, id := range o.refs["container"] {
+	for _, id := range o.logs {
 		if !o.owns("container", id) {
 			t.Fatal("cannot confirm ownership of the exit's log source")
 		}

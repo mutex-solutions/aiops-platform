@@ -5,7 +5,9 @@ package trusted
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +45,13 @@ requires: {pluginApi: "0.2", definitions: {}}
 func TestUseTheImageOfTheTestRelease(t *testing.T) {
 	data := []byte("distVersion: 1\n")
 	bundle, pub := Sign(t, data)
+	contains := ReleaseKeyCheck(t)
+	signer.Lock()
+	block, _ := pem.Decode(signer.key)
+	signer.Unlock()
+	if block == nil || !contains([]byte(base64.StdEncoding.EncodeToString(block.Bytes))) || !contains(block.Bytes) || contains(bundle) || contains(pub) {
+		t.Fatal("the output check must distinguish the release key from public material")
+	}
 	reg := ocitest.New(t, ocitest.Options{})
 	img := reg.Artifact("release", "latest", "application/vnd.example.server.v1", nil)
 	reg.Artifact("release", "", def.DistributionType, &img,
