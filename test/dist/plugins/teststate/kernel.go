@@ -22,6 +22,10 @@ import (
 // since the loader's records alone cannot show that they diverged from the kernel.
 const KernelFile = "kernel.json"
 
+// DisposedFile maps recently disposed fiber ids to the kernel's Leaked
+// flag. A late disposer still reaches DISPOSED after it finally returns.
+const DisposedFile = "disposed.json"
+
 // Fiber is one fiber of the kernel that is not DISPOSED, root excluded.
 type Fiber struct {
 	ID     uint64 `json:"id"`
@@ -31,8 +35,9 @@ type Fiber struct {
 
 // RecordKernel is the test binary's boot.RunOptions.Kernel: it starts a goroutine of
 // the process, outside the tree, that reads root.Inspect every 10ms and writes the
-// fibers to runDir/KernelFile when they change, until the kernel refuses the read or
-// stop is called. stop returns once the goroutine has ended, so no write follows it;
+// live fibers to KernelFile and the archive's deadline verdicts to DisposedFile
+// when they change, until the kernel refuses the read or stop is called.
+// stop returns once the goroutine has ended, so no write follows it;
 // serve.Run calls it once boot has returned.
 func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -40,6 +45,7 @@ func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 	go func() {
 		defer close(done)
 		var last []byte
+		var retired map[uint64]bool
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -53,9 +59,21 @@ func RecordKernel(root *kernel.Root, runDir string) (stop func()) {
 				return
 			}
 			fibers := []Fiber{}
+			disposed := make(map[uint64]bool)
 			for _, f := range v.Fibers {
-				if f.ID != 0 && f.State != kernel.Disposed {
+				switch {
+				case f.ID == 0:
+					continue
+				case f.State == kernel.Disposed:
+					disposed[f.ID] = f.Leaked
+				default:
 					fibers = append(fibers, Fiber{ID: f.ID, Plugin: f.Plugin, State: string(f.State)})
+				}
+			}
+			if !maps.Equal(retired, disposed) {
+				data, _ := json.Marshal(disposed)
+				if runfile.Write(runDir, DisposedFile, data) == nil {
+					retired = disposed
 				}
 			}
 			data, _ := json.Marshal(fibers)

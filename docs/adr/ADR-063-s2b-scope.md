@@ -552,6 +552,18 @@ gaps:
     - 20.3: the report names the deadline, the row unmounts within the dispose
       deadline and the same process remains ready (decision 65).
 
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D41). In 20.3 use the kernel's deadline verdict for the exact fiber
+    that was ACTIVE. Require its archived DISPOSED state with `Leaked` false,
+    the disabled row, no live fiber for it and the proxy's report of the
+    `Deactivate` deadline. The kernel starts its dispose clock after drain
+    and retains an overrun even after the disposer returns. Timing from the
+    submission file charges the disposer for polling, composition, admission
+    and planning. As an independent check, bound the time from the last
+    ACTIVE observation to the first absence by the same dispose deadline.
+    Starting at the first sample of UNLOADING could miss the start or the
+    whole transition. No cell budget or runtime bound changes.
+
     **G5-D37.** Return the stub build error from `harness.Remote` through
     `Options.Install`. `runScenario` precedes `expectedToFail.Run`, so a fatal
     error there would bypass the mark. Keep each mark until the stub makes the

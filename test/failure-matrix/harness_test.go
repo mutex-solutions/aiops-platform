@@ -589,6 +589,38 @@ func activeFiber(s harness.Snapshot, row string) uint64 {
 	return id
 }
 
+// Check the observed unmount as well as the kernel's own deadline verdict.
+// Use the last ACTIVE sample and the first absence, even if no poll saw
+// UNLOADING. The archived verdict also catches overruns between samples.
+func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func() time.Duration) error {
+	limits, err := boot.ParseLimits("limits.yaml", []byte(harness.Limits))
+	if err != nil {
+		return err
+	}
+	if id == 0 {
+		return fmt.Errorf("no unique active fiber before disable")
+	}
+	var elapsed time.Duration
+	s, ok := proc.Until(left(), func(s harness.Snapshot) bool {
+		if !s.HaveKernel || s.Exited {
+			return false
+		}
+		i := slices.IndexFunc(s.Kernel, func(f teststate.Fiber) bool { return f.ID == id })
+		if i >= 0 && s.Kernel[i].State == "ACTIVE" {
+			lastActive = time.Now()
+		}
+		elapsed = time.Since(lastActive)
+		return i < 0 || elapsed >= limits.DisposeDeadline
+	})
+	if !ok {
+		return fmt.Errorf("no unmount of fiber %d before exit or cell timeout: %s", id, status(s))
+	}
+	if elapsed >= limits.DisposeDeadline {
+		return fmt.Errorf("fiber %d: %s since last ACTIVE, want unmounted within %s", id, elapsed, limits.DisposeDeadline)
+	}
+	return nil
+}
+
 // fallbackRound drives example-caller until the dispatcher answers the
 // message itself without an error, after its breaker opened. A new control
 // file must not overtake the reply: match the digest of each distinct round.
@@ -721,18 +753,8 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 			return fail("%v", err)
 		}
 		if p.remote != "" && !p.rolledBack {
-			// 20.3: bound the whole disable, from submission to a disabled
-			// row with no fiber (not merely the diagnostic of a timeout).
-			limits, err := boot.ParseLimits("limits.yaml", []byte(harness.Limits))
-			if err != nil {
+			if err := checkUnmount(proc, activeFiber(before, p.row("fault")), submitted, left); err != nil {
 				return fail("%v", err)
-			}
-			s, ok := proc.Until(min(left(), time.Until(submitted.Add(limits.DisposeDeadline))), func(s harness.Snapshot) bool {
-				r, ok := s.Row(p.row("fault"))
-				return ok && r.Mount == "disabled" && len(s.TreeProblems()) == 0
-			})
-			if !ok {
-				return fail("the remote row did not unmount within %v: %s", limits.DisposeDeadline, status(s))
 			}
 		}
 		if p.trigger {
@@ -774,8 +796,27 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				!strings.Contains(s.Output, "step=reconnect") || !strings.Contains(s.Output, "a report holds the instance as not ready")) {
 				last = append(last, "no loss and report at the end of the reconnect budget")
 			}
-			if p.remote != "" && p.live != "" && !p.rolledBack && (!s.OpDone(1) || s.State.Reload.Status != "passed") {
-				last = append(last, "the live generation did not disable the remote row: "+reloadText(s))
+			if p.remote != "" && p.live != "" && !p.rolledBack {
+				// 20.3: the kernel measures disposal, not the time to notice
+				// the submission, compose, admit and plan the generation.
+				row := p.row("fault")
+				id := activeFiber(before, row)
+				r, found := s.Row(row)
+				var disposed map[uint64]bool
+				read := proc.ReadJSON(teststate.DisposedFile, &disposed)
+				leaked, recorded := disposed[id]
+				switch {
+				case !s.OpDone(1) || s.State.Reload.Status != "passed" || !found || r.Mount != "disabled":
+					last = append(last, "the live generation did not disable the remote row: "+reloadText(s))
+				case id == 0 || !read || !recorded:
+					last = append(last, fmt.Sprintf("no disposal of the active fiber %d of %s", id, row))
+				case leaked:
+					last = append(last, fmt.Sprintf("fiber %d of %s passed its drain or dispose deadline", id, row))
+				case !s.State.Ready:
+					last = append(last, "the readiness latch is down after disposal")
+				case !strings.Contains(s.Output, "the remote session closed at the Deactivate deadline"):
+					last = append(last, "the proxy did not report the Deactivate deadline")
+				}
 			}
 			for _, row := range p.steady {
 				if was, now := activeFiber(before, row), activeFiber(s, row); was == 0 || now != was {
