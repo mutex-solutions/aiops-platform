@@ -596,7 +596,8 @@ gaps:
       to a process that it started, and no row of a server profile reaches it.
     - No private key is in an artifact, in an image, in `plugins.lock`, in a dump or in a
       log, and a log names an identity and never key material. The kernel's key is in no
-      file that a unit gives an instance.
+      file that a unit gives an instance. The three public Go fixtures of decision 28
+      are not credentials of the project (owner answer of 2026-12-14).
     - The callbacks ride that stream and have no credential of their own (`00:417`).
     - `plugin disable` and `plugin remove` revoke the instance's credential first and
       then unload the proxy (`03:495`; `07:1195`). From that moment the kernel refuses a
@@ -951,6 +952,22 @@ gaps:
     keys. Exclude the credential directories and kernel key file, not the outputs
     of commands that read them. A header alone misses a key without its header;
     a scan of compressed bytes misses the contents of a layer.
+
+    Owner answer of 2026-12-14 on G5-D17. ADR-044 decisions 4 and 16 require
+    the builder to carry the pinned Go toolchain unmodified. Its source holds
+    four example PEM blocks in three files. Only in the builder layer, at
+    `cache/aiopsctl/toolchain/<pinned version>/`, accept the following exact
+    files after comparing each byte with the corresponding entry of the module
+    zip verified against the release pin:
+
+    - `src/crypto/tls/example_test.go`;
+    - `src/crypto/tls/testdata/example-key.pem`;
+    - `src/crypto/x509/platform_root_key.pem`.
+
+    Each must occur once. Neither a path alone nor a matching file elsewhere
+    suffices. Check all six private key bodies even there, including the key of
+    the D2 instance. Removing files from Go would change the pinned tree;
+    skipping the builder or exempting a directory would hide changes.
 
     **G5-D18.** The verify case runs between C2 and C3: the unit files exist but
     neither instance has started. `plugin verify` checks the G2 and P2 specs and the

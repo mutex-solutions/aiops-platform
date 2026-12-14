@@ -1118,7 +1118,10 @@ list against the code and the texts at `bbfd839` shows these facts:
       replaces or deletes one holds its copy in the snapshot of the home only while the
       command runs (ADR-047 decision 13). No key is in an artifact, an image,
       `plugins.lock`, a dump or a log, and a log names a plugin id and a fingerprint
-      (ADR-063 decision 23).
+      (ADR-063 decision 23). The owner's answer of 2026-12-14 on G5-D17
+      distinguishes the three byte-identical public examples in the builder's
+      pinned toolchain from credentials (ADR-063 decision 28). It permits no
+      project key in any output.
     - The SDK learns its two inputs from two variables that the unit template sets and
       no artifact can set (ADR-063 decision 25): `AIOPS_REMOTE_LISTEN`, the address to
       listen on, and `AIOPS_REMOTE_CREDENTIALS`, the path of its directory.
