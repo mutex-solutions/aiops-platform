@@ -26,6 +26,7 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -913,6 +914,29 @@ func TestPrintsTheWordsOfTheLibraryForRemoteCode(t *testing.T) {
 	if code, _, errOut := dispatch(t, rec, "plugin", "enable", "a:echo"); code != 1 || strings.ContainsAny(errOut, "\x1b\r\u009b") || !strings.Contains(errOut, `run \"aiopsctl plugin start acme/a\"`) {
 		t.Errorf("a failed generation: exit %d, stderr %q; want it quoted, with no control character", code, errOut)
 	}
+}
+
+// ADR-063 decision 27, C2: show the row's state without changing the
+// server's reason or guessing why a different row failed.
+func TestEnablePrintsTheFailedRowStateApartFromTheReason(t *testing.T) {
+	const reason = `the instance of acme/a did not answer: run "aiopsctl plugin start acme/a"`
+	s := &stub{}
+	rec := world(t, s)
+	s.ch = operations.Change{Result: &reload.WireResult{Status: reload.RolledBack, Generation: 5,
+		Report: reload.WireReport{Rows: []reload.WireRow{
+			{ID: "b", Outcome: "pass", State: "ACTIVE"},
+			{ID: "a:echo", Outcome: "fail", State: "PENDING", Detail: reason},
+		}}}}
+	s.err = fmt.Errorf("%w: rolled back at generation 5: row a:echo fail: %s", operations.ErrSubmission, reason)
+	code, out, text := dispatch(t, rec, "plugin", "enable", "a:echo")
+	if code != 1 || out != "" || !strings.Contains(text, "row a:echo fail: "+reason) || strings.Count(text, reason) != 1 {
+		t.Fatalf("enable: exit %d, stdout %q, stderr %q", code, out, text)
+	}
+	expectfail.Run(t, "command-plugin: the non-ACTIVE state is missing beside the proxy reason", func(t testing.TB) {
+		if !strings.Contains(text, "row a:echo: not ACTIVE (PENDING)\n") || strings.Count(text, "not ACTIVE") != 1 {
+			t.Errorf("missing the state of the failed row alone: %q", text)
+		}
+	})
 }
 
 // notStopped is the error of the library for a stop that failed, in the words of ADR-061
