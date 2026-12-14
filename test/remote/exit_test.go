@@ -86,7 +86,11 @@ func TestS2bExit(t *testing.T) {
 		return []string{"--mount", "type=bind,readonly,src=" + filepath.Join(rt, "bin", "docker") + ",dst=/bin/docker",
 			"--mount", "type=bind,readonly,src=" + filepath.Join(rt, "config", "cli-plugins") + ",dst=" + dir}
 	}
-	goRoot := runtime.GOROOT()
+	root, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goRoot := strings.TrimSpace(string(root))
 	system := []string{"/usr", goRoot, x.Proxy, pyRoot}
 	for _, p := range []string{"/lib", "/lib32", "/lib64", "/libx32"} {
 		if _, err := os.Stat(p); err == nil {
@@ -96,6 +100,9 @@ func TestS2bExit(t *testing.T) {
 	author := x.NewMachine("author", ctl, nets["author"], venvPath("author")+":"+goRoot+"/bin:/usr/local/bin:/usr/bin",
 		append(client("author"), exitenv.Bound(system...)...), "PYTHONDONTWRITEBYTECODE=1")
 	home := filepath.Join(x.Root, "clean", "site", "home")
+	if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	clean := x.NewMachine("clean", ctl, nets["clean"], "/bin", append(client("clean"), exitenv.Bound(x.Signed)...), "AIOPS_HOME="+home)
 	clean.StartRuntime(engine)
 	engine.Mirror = x.Reg
@@ -107,6 +114,13 @@ func TestS2bExit(t *testing.T) {
 	if !t.Run("holds", func(t *testing.T) { holds(t, pyRoot, author, py, clean) }) {
 		return
 	}
+	var goDir string
+	if !t.Run("G1", func(t *testing.T) { goDir = goAuthor(t, x, author) }) {
+		return
+	}
+	t.Run("G2", func(t *testing.T) {
+		packRemote(t, x, author, goDir, "acme/echo", "echoers")
+	})
 }
 
 func holds(t *testing.T, pyRoot string, author, py, clean *exitenv.Machine) {
@@ -118,6 +132,15 @@ func holds(t *testing.T, pyRoot string, author, py, clean *exitenv.Machine) {
 		// executable is supplied by the explicit binds above.
 		if got := m.Holds(); !slices.Equal(got, []string{"bin/aiopsctl"}) {
 			t.Errorf("%s: unexpected image files: %v", m.Name, got)
+		}
+		if m == author {
+			got := strings.TrimSpace(m.Must("", "go", "env", "GOVERSION").Out)
+			if "v0.0.1-"+got+".linux-amd64" != builder.ToolchainVersion {
+				t.Fatalf("author toolchain %s, want %s", got, builder.ToolchainVersion)
+			}
+		}
+		if m == clean {
+			m.RequireAbsent("go", "gofmt", "python", "python3", "python3.12", "pip", "pip3")
 		}
 		if m != clean {
 			venv := filepath.Join(m.Root, "venv")

@@ -3,6 +3,7 @@
 package remote
 
 import (
+	"encoding/json"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -27,7 +28,7 @@ func seedPython(t *testing.T, x *exitenv.Exit) []string {
 	src.Client = &auth.Client{Cache: auth.NewCache()}
 	ctx := t.Context()
 	d, err := src.Resolve(ctx, digest)
-	if err != nil || d.Digest.String() != digest {
+	if err != nil || d.Digest.String() != digest || d.MediaType != ocispec.MediaTypeImageManifest {
 		t.Fatalf("resolve the pinned Python base: %v, %v", d, err)
 	}
 	dir := t.TempDir()
@@ -43,6 +44,10 @@ func seedPython(t *testing.T, x *exitenv.Exit) []string {
 	m := exitenv.ManifestOf(t, dir, d)
 	if len(m.Layers) != 4 || m.Config.Digest == "" {
 		t.Fatalf("the pinned base does not have a config and four layers: %+v", m)
+	}
+	var cfg ocispec.Image
+	if err := json.Unmarshal(exitenv.Blob(t, dir, m.Config), &cfg); err != nil || cfg.OS != "linux" || cfg.Architecture != "amd64" {
+		t.Fatalf("base platform %s/%s, want linux/amd64: %v", cfg.OS, cfg.Architecture, err)
 	}
 	exitenv.PushLayout(t, dir, x.Reg+"/library/python")
 	const prefix = "/v2/library/python/"

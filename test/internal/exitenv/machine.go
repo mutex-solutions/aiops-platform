@@ -353,6 +353,23 @@ func (m *Machine) With(env ...string) *Machine {
 	return &c
 }
 
+// RequireAbsent checks the actual command environment, including its
+// binds, without adding a shell or a tool to the machine. A failed start
+// for any reason other than a missing executable is not evidence.
+func (m *Machine) RequireAbsent(names ...string) {
+	m.T.Helper()
+	for _, name := range names {
+		args := append([]string{"run", "--rm", "--label", m.owned.label(), "--network", "none"}, m.opts...)
+		for _, e := range m.env {
+			args = append(args, "-e", e)
+		}
+		out, err := exec.Command("docker", append(args, m.image, name, "--version")...).CombinedOutput()
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 127 || !strings.Contains(string(out), "executable file not found in $PATH") {
+			m.T.Errorf("%s: expected %s absent from PATH, got %v: %s", m.Name, name, err, out)
+		}
+	}
+}
+
 // Must runs args and fails unless they exit 0.
 func (m *Machine) Must(dir string, args ...string) Result {
 	m.T.Helper()
