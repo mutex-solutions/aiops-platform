@@ -117,11 +117,12 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	var goDir string
+	var echo, stamper artifact
 	if !t.Run("G1", func(t *testing.T) { goDir = goAuthor(t, x, author) }) {
 		return
 	}
 	if !t.Run("G2", func(t *testing.T) {
-		packRemote(t, x, author, goDir, "acme/echo", "echoers")
+		echo = packRemote(t, x, author, goDir, "acme/echo", "echoers")
 	}) {
 		return
 	}
@@ -129,12 +130,37 @@ func TestS2bExit(t *testing.T) {
 	if !t.Run("P1", func(t *testing.T) { pyDirPlugin = pythonSkeleton(t, py) }) {
 		return
 	}
-	t.Run("P2", func(t *testing.T) {
+	if !t.Run("P2", func(t *testing.T) {
 		before := registryLog(t, registry)
 		fillStamper(t, x, py, author, pyDirPlugin)
-		packRemote(t, x, author, pyDirPlugin, "acme/stamper-remote", "stampers")
+		stamper = packRemote(t, x, author, pyDirPlugin, "acme/stamper-remote", "stampers")
 		checkBaseReads(t, registry, before, basePaths)
+	}) {
+		return
+	}
+	artifacts := []artifact{echo, stamper}
+	if !t.Run("C1", func(t *testing.T) {
+		inspectArtifacts(t, clean, home, registry, artifacts)
+	}) {
+		return
+	}
+	server := startServer(t, x, clean, home)
+	if !t.Run("C2", func(t *testing.T) {
+		installArtifacts(t, clean, home, registry, artifacts)
+		server.unchanged(t, clean)
+	}) {
+		return
+	}
+	if !t.Run("C3", func(t *testing.T) {
+		startInstances(t, clean, home, server, artifacts)
+	}) {
+		return
+	}
+	t.Run("C4", func(t *testing.T) {
+		checkReplies(t, home)
+		server.unchanged(t, clean)
 	})
+	t.Run("C5", func(t *testing.T) { checkComposition(t, x, home) })
 }
 
 func holds(t *testing.T, pyRoot string, author, py, clean *exitenv.Machine) {
