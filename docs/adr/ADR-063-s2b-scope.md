@@ -834,8 +834,9 @@ gaps:
       packages --only-binary=:all:`. A bind would not prove network reach, and
       an index or an extra release file is unnecessary.
     - **G5-D8 and G5-D9.** Copy the pinned linux/amd64 manifest, config and
-      layers with `oras-go` v2.7.0 into a layout, then `PushLayout` to the job's
-      registry as `library/python` by digest. Delete the copy with the job.
+      layers with `oras-go` v2.7.0 into a layout. The shared test helper
+      `exitenv.PushLayout` pushes it to the job's registry as `library/python`
+      by digest. Delete the copy with the job.
       The author's daemon uses `--registry-mirror` and `--insecure-registry`
       for that registry. Check the access log for the digest and layers, not
       just a successful build. Neither pull and tag on the shared engine nor

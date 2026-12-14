@@ -369,7 +369,7 @@ entries:
     importers:
       - {dir: plugins/operations, decision: "ADR-047 decision 4; ADR-060 decision 41"}
       - {dir: internal/builder, decision: "ADR-044 decisions 1 and 6: the OCI image layout of the image dist build writes, its distribution manifest a referrer"}
-      - {dir: test/authoring, tests: true, decision: "ADR-060 decision 30: the release pipeline of the S2a exit pushes the release layout, and the host the site's image, into the registry of the job"}
+      - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness pushes OCI layouts to the registry of the job"}
     contains:
       - {module: github.com/opencontainers/go-digest, version: v1.0.0, licence: Apache-2.0}
       - {module: golang.org/x/sync, version: v0.24.0, licence: BSD-3-Clause}
@@ -398,6 +398,7 @@ entries:
       - {dir: plugins/operations, decision: "ADR-047 decisions 1 and 4: the types of the OCI client"}
       - {dir: internal/builder, decision: "ADR-044 decision 6: the manifest and the config of the image dist build writes"}
       - {dir: test/authoring, tests: true, decision: "ADR-060 decisions 30 and 31: the S2a exit reads the layouts of the artifacts it checks and writes the copies of D1, D2 and plugin verify"}
+      - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness reads and writes the manifests and descriptors of OCI layouts"}
     default: false
 
   # The module zip and its h1 sum that plugin pack takes for the module layer and the SBOM
