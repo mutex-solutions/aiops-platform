@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -60,17 +61,9 @@ func copyOfEcho(t *testing.T, dir string, a artifact, kind string) changedCopy {
 			c.subject = c.changed
 			path, c.path = "/v2/acme/echo/manifests/"+c.subject, "/v2/acme/echo/referrers/"+c.subject
 		case kind == "image" && d.Digest.String() == image:
-			// Change a single hex digit in the image manifest without
-			// changing its length or making it invalid JSON.
-			i := bytes.Index(b, []byte(m.Config.Digest.Encoded()))
-			if i < 0 {
-				t.Fatal("the image manifest does not name its config")
-			}
-			if b[i] == '0' {
-				b[i] = '1'
-			} else {
-				b[i] = '0'
-			}
+			// Move the first member to the end. A missing config or
+			// layer must not turn a 404 into a passing digest check.
+			b = reorderImage(t, b)
 			c.path, c.original, c.changed = path, image, fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 		}
 		write(path, b)
@@ -91,6 +84,35 @@ func copyOfEcho(t *testing.T, dir string, a artifact, kind string) changedCopy {
 	return c
 }
 
+func reorderImage(t *testing.T, b []byte) []byte {
+	t.Helper()
+	var before, after map[string]any
+	if err := json.Unmarshal(b, &before); err != nil {
+		t.Fatal(err)
+	}
+	start, end := bytes.IndexByte(b, '{')+1, bytes.LastIndexByte(b, '}')
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if _, err := dec.Token(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dec.Token(); err != nil {
+		t.Fatal(err)
+	}
+	var first json.RawMessage
+	if err := dec.Decode(&first); err != nil {
+		t.Fatal(err)
+	}
+	comma := int(dec.InputOffset())
+	if comma >= end || b[comma] != ',' {
+		t.Fatal("expected another member of the image manifest")
+	}
+	next := bytes.Join([][]byte{b[:start], b[comma+1 : end], {','}, b[start:comma], b[end:]}, nil)
+	if json.Unmarshal(next, &after) != nil || !reflect.DeepEqual(before, after) || len(next) != len(b) || bytes.Equal(next, b) {
+		t.Fatal("the changed bytes must name the same image graph")
+	}
+	return next
+}
+
 func verifyCopies(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home, netd string, echo artifact) {
 	m := clean.With()
 	m.T = t
@@ -108,14 +130,34 @@ func verifyCopies(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home, n
 			}
 		} else {
 			_, detail, ok := strings.Cut(r.Out, "step image: fail: ")
-			line, _, _ := strings.Cut(detail, "\n")
-			if !ok || !strings.Contains(line, c.original) || !strings.Contains(line, c.changed) ||
-				!strings.Contains(r.Out, "step suites: not-run: the step image did not pass\n") {
-				t.Errorf("the %s copy must fail at image and name %s and %s: %s%s", kind, c.original, c.changed, r.Out, r.ErrOut)
+			reason, rest, _ := strings.Cut(detail, "\nstep suites: ")
+			if !ok || !copyFailure(kind, addr, c, reason) || rest != "not-run: the step image did not pass\n" {
+				t.Errorf("the %s copy must fail the image digest check: %s%s", kind, r.Out, r.ErrOut)
 			}
 		}
 		if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
 			t.Errorf("verify %s changed %v", kind, diff)
 		}
 	}
+}
+
+// ADR-061 decision 54 distinguishes an engine refusing the pull from
+// one holding a different digest. Only the former may omit the second
+// digest, and it must report a digest error, not a missing blob.
+func copyFailure(kind, addr string, c changedCopy, reason string) bool {
+	if !strings.Contains(reason, c.original) {
+		return false
+	}
+	if kind == "image" {
+		ref := addr + "/acme/echo@" + c.original
+		prefix := "the pull of " + ref + " by the pinned digest " + c.original + ": docker pull " + ref + ": "
+		if msg, ok := strings.CutPrefix(reason, prefix); ok {
+			msg = strings.ToLower(msg)
+			return !strings.Contains(msg, "status code 404") && !strings.Contains(msg, "not found") &&
+				(strings.Contains(msg, "digest") || strings.Contains(msg, "checksum")) &&
+				(strings.Contains(msg, "mismatch") || strings.Contains(msg, "did not match") ||
+					strings.Contains(msg, "does not match") || strings.Contains(msg, "unexpected") || strings.Contains(msg, c.changed))
+		}
+	}
+	return strings.Contains(reason, c.changed)
 }

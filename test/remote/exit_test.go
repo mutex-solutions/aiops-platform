@@ -135,14 +135,14 @@ func TestS2bExit(t *testing.T) {
 		before := registryLog(t, registry)
 		fillStamper(t, x, py, author, pyDirPlugin)
 		stamper = packRemote(t, x, author, pyDirPlugin, "acme/stamper-remote", "stampers")
-		checkBaseReads(t, registry, before, basePaths)
+		checkRegistryReads(t, registry, before, basePaths)
 	}) {
 		return
 	}
 	artifacts := []artifact{echo, stamper}
 	if !t.Run("smoke", func(t *testing.T) {
-		smoke(t, x, author, goDir, echo)
-		smoke(t, x, author, pyDirPlugin, stamper)
+		smoke(t, x, author, registry, goDir, echo, "echoers")
+		smoke(t, x, author, registry, pyDirPlugin, stamper, "stampers")
 	}) {
 		return
 	}

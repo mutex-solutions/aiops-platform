@@ -77,7 +77,7 @@ func fillStamper(t *testing.T, x *exitenv.Exit, py, author *exitenv.Machine, dir
 }
 
 // Distribution logs requests on the container's output streams. Count
-// only successful GETs that happened during P2, not the initial seed.
+// only successful GETs during the action, not the initial seed or our checks.
 func registryLog(t *testing.T, id string) string {
 	t.Helper()
 	b, err := exec.CommandContext(t.Context(), "docker", "logs", id).CombinedOutput()
@@ -87,7 +87,7 @@ func registryLog(t *testing.T, id string) string {
 	return string(b)
 }
 
-func checkBaseReads(t *testing.T, registry, before string, paths []string) {
+func checkRegistryReads(t *testing.T, registry, before string, paths []string) {
 	t.Helper()
 	after := registryLog(t, registry)
 	for _, path := range paths {
@@ -101,7 +101,7 @@ func checkBaseReads(t *testing.T, registry, before string, paths []string) {
 			return n
 		}
 		if count(after) <= count(before) {
-			t.Errorf("no new successful GET of %s during the Python build", path)
+			t.Errorf("no new successful GET of %s in the registry log", path)
 		}
 	}
 }

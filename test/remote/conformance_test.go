@@ -3,12 +3,17 @@
 package remote
 
 import (
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
@@ -18,20 +23,50 @@ import (
 
 // Smoke installs what it pushed with a throwaway key, not the author's
 // signed artifact. Keep its repository separate for each plugin.
-func smoke(t *testing.T, x *exitenv.Exit, author *exitenv.Machine, dir string, a artifact) {
+func smoke(t *testing.T, x *exitenv.Exit, author *exitenv.Machine, registry, dir string, a artifact, definition string) {
 	t.Helper()
 	m := author.With()
 	m.T = t
 	repo := x.Reg + "/smoke/" + operations.Group(a.id)
+	before := registryLog(t, registry)
 	r := m.Must(dir, "aiopsctl", "plugin", "smoke", ".", "--against", x.Release, "--repository", repo)
 	digest := smokeResult(t, r, repo, a.row())
+	// Check the install's GET before the test itself fetches anything.
+	checkRegistryReads(t, registry, before, []string{"/v2/smoke/" + operations.Group(a.id) + "/manifests/" + digest})
+	out := filepath.Join(x.Root, "smoke", definition)
+	retained(t, repo, digest, out)
+	if got, _ := checkPacked(t, x, out, a.id, definition); got != digest {
+		t.Fatalf("smoke of %s installed %s but left %s", a.id, digest, got)
+	}
+}
+
+// Read back both graphs, including the signature and the signed
+// statement. Resolving the artifact by digest alone does not establish
+// that its image tag or any referenced blob survived smoke (ADR-061, 75).
+func retained(t *testing.T, repo, digest, out string) {
+	t.Helper()
 	reg, err := remote.NewRepository(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reg.PlainHTTP = true
-	if d, err := reg.Resolve(t.Context(), digest); err != nil || d.Digest.String() != digest {
-		t.Fatalf("smoke did not leave the artifact at %s@%s: %v", repo, digest, err)
+	dst, err := oci.New(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	art, err := oras.ExtendedCopy(ctx, reg, "0.1.0", dst, "0.1.0", oras.DefaultExtendedCopyOptions)
+	if err != nil || art.Digest.String() != digest {
+		t.Fatalf("smoke did not retain the artifact %s@%s: %v", repo, digest, err)
+	}
+	_, layers := exitenv.ArtifactOf(t, out)
+	var image ocispec.Descriptor
+	if err := json.Unmarshal(layers[imageLayer], &image); err != nil || image.Digest.Validate() != nil {
+		t.Fatalf("smoke left no image descriptor: %v", err)
+	}
+	tag := "image-" + image.Digest.Encoded()
+	if got, err := oras.Copy(ctx, reg, tag, dst, tag, oras.DefaultCopyOptions); err != nil || got.Digest != image.Digest {
+		t.Fatalf("smoke did not retain the image under %s: %v", tag, err)
 	}
 }
 
