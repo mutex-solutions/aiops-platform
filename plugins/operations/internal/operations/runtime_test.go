@@ -18,6 +18,7 @@ import (
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -335,6 +336,31 @@ func smokeRelease(t *testing.T, reg *ocitest.Registry) (repo, image, against str
 	img := reg.Artifact("smoke-release", "", "application/vnd.example.image.v1", nil, ocitest.Layer{MediaType: "application/vnd.example.layer.v1", Data: []byte("server")})
 	rel := reg.Artifact("smoke-release", "", def.DistributionType, &img, ocitest.Layer{MediaType: def.DistributionLayer, Data: []byte("distVersion: 1\n")})
 	return reg.Host + "/smoke", reg.Host + "/smoke-release@" + img.Digest, "oci://" + reg.Host + "/smoke-release@" + rel.Digest
+}
+
+// A Python contribution declares its registry only in registers (ADR-048
+// decision 46). Smoke must give its proxy the same dispatcher as a Go
+// contribution that repeats the key in uses (ADR-061 decision 55).
+func TestSmokeSuppliesTheRegistryOfARemoteContribution(t *testing.T) {
+	b := newRunBox()
+	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
+		return strings.Replace(m, "./echo-remote", "python -m acme_echo_remote", 1) + "uses: []\nregisters: [{key: echoers, major: 0}]\n"
+	}))
+	b.packBox.sum.Entrypoint = "python -m acme_echo_remote"
+	reg := ocitest.New(t, ocitest.Options{})
+	repo, _, against := smokeRelease(t, reg)
+	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
+		t.Fatal(err)
+	}
+	expectfail.Run(t, "operations: smoke omits the registry provider when uses does not repeat registers", func(t testing.TB) {
+		if got := b.homes["profiles/smoke/profile.yaml"]; got != "bundles: [aiops-core, aiops-selfhost, smoke-providers, acme/echo-remote]\n" {
+			t.Errorf("smoke profile %q, want the provider bundle before the contribution", got)
+		}
+		if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: example-dispatch, plugin: aiops/example-dispatch, roles: [edge, api, worker]}\n" {
+			t.Errorf("smoke providers %q, want one dispatcher for the registered key", got)
+		}
+	})
 }
 
 // Smoke of remote code: a usage error with no repository or one with a tag or a digest,
