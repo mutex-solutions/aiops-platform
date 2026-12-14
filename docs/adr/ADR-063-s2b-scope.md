@@ -850,6 +850,14 @@ gaps:
       program and its read-only files of licence record 11.4. The runs of ADR-047
       decision 39 distinguish these two needs. Check reach from each environment
       and its containers; add no option to a production build.
+    - **G5-D40.** The commands of each machine with a pinned runtime share
+      that runtime container's private pid namespace. `Unit` reads the host uid
+      at the pid the engine reports (`internal/container/unit.go`, `hostUID`).
+      A fresh pid namespace per command would hide that process, and the job's
+      host namespace would expose other processes and give the wrong pid.
+      Neither the kernel nor an instance joins it. The offline client's network
+      remains `none`. The outer check of `NSpid` in ADR-047 decision 39 is an
+      independent observation, not a substitute for the operator's check.
     - **G5-D12 and G5-D22.** Bind the standalone CPython 3.12.16 from `$(PYDIR)`
       read-only in the author's repository. Give the Python author the same
       interpreter with its shared libraries, not the host system directories.
