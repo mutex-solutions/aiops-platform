@@ -181,7 +181,7 @@ def _hints(config: type, path: str) -> dict[str, object]:
     """_hints resolves the annotations of the class through the module that declares it."""
     try:
         return typing.get_type_hints(config)
-    except (NameError, TypeError) as e:
+    except Exception as e:
         raise SchemaError(f"{path}: the annotations of {config.__name__} do not resolve: {e}") from e
 
 

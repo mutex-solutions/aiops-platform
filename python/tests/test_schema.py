@@ -224,7 +224,6 @@ def test_the_map_refuses_what_it_does_not_name(name):
     assert "config.value" in str(refused_error.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: an annotation that raises escapes as another exception")
 def test_an_annotation_that_raises_is_a_schema_error_naming_class_and_path():
     """An annotation string that raises while resolving is a SchemaError naming class and path."""
     for annotation in ("1/0", "1 +"):
