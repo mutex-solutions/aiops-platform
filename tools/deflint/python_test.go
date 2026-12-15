@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -77,14 +75,12 @@ func TestPythonContribWithSeveralKeysIsRefused(t *testing.T) {
 		})
 	}
 	contrib := definition("contrib")
-	expectfail.Run(t, "deflint accepts a contrib definition with two registry keys", func(t testing.TB) {
-		problems := pythonNames(contrib)
-		if !slices.ContainsFunc(problems, func(p string) bool {
-			return strings.Contains(p, "Echoer") && strings.Contains(p, "equal")
-		}) {
-			t.Errorf("pythonNames of a contrib definition with the keys alpha and beta: %q; want the refusal of the base class Echoer twice", problems)
-		}
-	})
+	problems := pythonNames(contrib)
+	if !slices.ContainsFunc(problems, func(p string) bool {
+		return strings.Contains(p, "Echo") && strings.Contains(p, "equal")
+	}) {
+		t.Errorf("pythonNames of a contrib definition with the keys alpha and beta: %q; want the refusal of the base class Echo twice", problems)
+	}
 	if problems := pythonNames(definition("callback")); len(problems) > 0 {
 		t.Errorf("pythonNames of a callback definition with two keys: %q; want no problem", problems)
 	}

@@ -11,8 +11,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -214,12 +212,9 @@ func TestPythonContribWithSeveralKeysIsRefused(t *testing.T) {
 	writeFile(t, root, "test/dist/def/probe/v0/definition.yaml", "key: probe\nversion: \"0.1\"\nstability: experimental\n"+
 		"class:\n  probe: {provider: open, consumer: open}\n  probeAudit: {provider: open, consumer: open}\nremote: callback\nsuite: 0\n"+
 		"hooks:\n  probe/seen: {stages: [early, late], access: open, remote: \"yes\"}\n  probe/signed: {stages: [default], access: signed, remote: \"yes\"}\n")
-	expectfail.Run(t, "the generator accepts a contrib definition with two registry keys", func(t testing.TB) {
-		_, err := pythonFiles(root, pythonSet(t), pythonCompiled())
-		if err == nil || !strings.Contains(err.Error(), "Echoer") || !strings.Contains(err.Error(), "equal") {
-			t.Errorf("pythonFiles of a contrib definition with the keys alpha and beta: %v; want the refusal of the base class Echoer twice", err)
-		}
-	})
+	if _, err := pythonFiles(root, pythonSet(t), pythonCompiled()); err == nil || !strings.Contains(err.Error(), "Echoer") || !strings.Contains(err.Error(), "equal") {
+		t.Errorf("pythonFiles of a contrib definition with the keys alpha and beta: %v; want the refusal of the base class Echoer twice", err)
+	}
 	// The callback definition alone, with its two keys, still generates its module.
 	set := pythonSet(t)
 	set.File = slices.DeleteFunc(set.File, func(f *descriptorpb.FileDescriptorProto) bool {

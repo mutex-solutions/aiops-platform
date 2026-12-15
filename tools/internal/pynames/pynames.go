@@ -152,7 +152,12 @@ func Check(d Definition) error {
 		_ = m.Add("the message "+msg, msg)
 	}
 	if d.Mark == "contrib" {
+		// All registry keys would use the one service name unchanged for
+		// their base classes (ADR-048 decisions 31 and 44).
 		_ = m.Add("the base class "+d.Service, d.Service)
+		if len(d.Keys) > 1 {
+			_ = m.refuse(fmt.Errorf("the base class names for keys %s are equal: the definition has one service %s (ADR-048 decisions 31 and 44)", strings.Join(d.Keys, ", "), d.Service))
+		}
 		for _, c := range d.Calls {
 			_ = m.Call("the method "+c.Name, c.Name)
 		}
