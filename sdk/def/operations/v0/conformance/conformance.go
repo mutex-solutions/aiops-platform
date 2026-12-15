@@ -1290,6 +1290,101 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("SanitizeProfile while the lock is held = %+v, %v; want ErrLocked naming %q, nothing written and no note that no layer stops the profile", ch, err, holder)
 			}
 		})
+		rec.Run(t, "operations.O50 trust add refuses a relative key file", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			before := u.home()
+			_, err := u.ops.AddTrust(t.Context(), operations.TrustRequest{Caller: u.caller(), Home: u.s.Home, KeyFile: "relative", IDs: []string{"acme/*"}})
+			if !errors.Is(err, operations.ErrUsage) || !reflect.DeepEqual(u.home(), before) {
+				t.Errorf("trust add of a relative key file: %v; want ErrUsage and nothing written", err)
+			}
+		})
+		rec.Run(t, "operations.O51 trust add refuses a public key with trailing text or PEM headers", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			const pub = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN\n7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==\n-----END PUBLIC KEY-----\n"
+			lines := strings.Split(strings.TrimSpace(pub), "\n")
+			for i, c := range []struct {
+				why  string
+				data string
+			}{
+				{"trailing text", pub + "trailing text\n"},
+				{"PEM headers", lines[0] + "\nComment: acme\n\n" + strings.Join(lines[1:], "\n") + "\n"},
+			} {
+				f := filepath.Join(u.s.Dir, fmt.Sprintf("bad-key-%d.pub", i))
+				if err := os.WriteFile(f, []byte(c.data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				before := u.home()
+				_, err := u.ops.AddTrust(t.Context(), operations.TrustRequest{Caller: u.caller(), Home: u.s.Home, KeyFile: f, IDs: []string{"acme/*"}})
+				if !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "one PEM block") || !reflect.DeepEqual(u.home(), before) {
+					t.Errorf("trust add of a public key with %s: %v; want ErrRefused naming one PEM block and nothing written", c.why, err)
+				}
+			}
+		})
+		rec.Run(t, "operations.O52 each request path refuses a relative path as the row does", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			against := filepath.Join(u.s.Dir, "against.yaml")
+			if err := os.WriteFile(against, []byte("distVersion: 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			abs := filepath.Join(u.s.Dir, "out")
+			for _, c := range []struct {
+				what string
+				call func() error
+			}{
+				{"sign layout", func() error {
+					_, err := u.ops.Sign(t.Context(), operations.SignRequest{Caller: u.caller(), Out: "relative", Key: filepath.Join(u.s.Dir, "key")})
+					return err
+				}},
+				{"sign key file", func() error {
+					_, err := u.ops.Sign(t.Context(), operations.SignRequest{Caller: u.caller(), Out: abs, Key: "relative"})
+					return err
+				}},
+				{"pack plugin directory", func() error {
+					_, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: "relative", Out: abs})
+					return err
+				}},
+				{"pushes layout", func() error {
+					_, err := u.ops.Push(t.Context(), operations.PushRequest{Caller: u.caller(), Out: "relative", Registry: u.s.Registry + "/x"})
+					return err
+				}},
+				{"inspect spec", func() error {
+					_, err := u.ops.Inspect(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: "relative"})
+					return err
+				}},
+				{"verify spec", func() error {
+					_, err := u.ops.Verify(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: "relative", Home: u.s.Home})
+					return err
+				}},
+				{"install spec", func() error {
+					_, err := u.ops.Install(t.Context(), operations.InstallRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", Spec: "relative"})
+					return err
+				}},
+				{"gate spec", func() error {
+					_, err := u.ops.Gate(t.Context(), operations.GateRequest{Caller: u.caller(), Spec: "relative", Against: against})
+					return err
+				}},
+				{"gate against", func() error {
+					_, err := u.ops.Gate(t.Context(), operations.GateRequest{Caller: u.caller(), Spec: "oci://" + u.s.Registry + "/x@sha256:" + strings.Repeat("ab", 32), Against: "relative"})
+					return err
+				}},
+				{"check against", func() error {
+					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Against: "relative"})
+					return err
+				}},
+				{"build module cache", func() error {
+					_, err := u.ops.Build(t.Context(), operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), ModCache: "relative"}})
+					return err
+				}},
+				{"dist sign key file", func() error {
+					_, err := u.ops.SignDist(t.Context(), operations.SignDistRequest{Caller: u.caller(), Image: u.image("site"), Key: "relative"})
+					return err
+				}},
+			} {
+				if err := c.call(); !errors.Is(err, operations.ErrUsage) {
+					t.Errorf("%s of a relative path: %v; want ErrUsage", c.what, err)
+				}
+			}
+		})
 		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
 
 		rec.Run(t, caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
