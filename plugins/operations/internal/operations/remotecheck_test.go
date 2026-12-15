@@ -5,12 +5,15 @@ package operations
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -207,4 +210,52 @@ func TestConformanceWordsAReasonOfTheRun(t *testing.T) {
 	if r.Steps[4].Outcome != def.StepFail || !slices.Contains(texts, proxyFailed) || !slices.ContainsFunc(texts, func(s string) bool { return strings.HasSuffix(s, "/register: the obligation failed") }) {
 		t.Errorf("step 5 says %q (%s); want the obligation by its id and the reason as it is", texts, r.Steps[4].Outcome)
 	}
+}
+
+// activationFailureBox answers step 4 with a failure of the activation of the remote
+// process and step 5 as checkRemoteBox does.
+type activationFailureBox struct{ checkRemoteBox }
+
+func (b activationFailureBox) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
+	if len(q.Definitions) == 0 {
+		return launch.SuiteReport{Definitions: []launch.SuiteResult{{Failed: []string{"TestActivation"}}}}, nil
+	}
+	return b.checkRemoteBox.Suite(ctx, q)
+}
+
+func remotePluginDir(t testing.TB, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, data := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// Step 4 words a failure of the activation of a remote process as a failure, and a
+// failure of the plugin's own tests under -race as one under the race detector
+// (s2b-report §4 (aq) 15).
+func TestStep4WordsAnActivationFailureApartFromTheRaceTests(t *testing.T) {
+	expectfail.Run(t, "step 4 words a non-race activation failure as failed under -race", func(t testing.TB) {
+		dir := remotePluginDir(t, remotePlugin)
+		against := remotePluginDir(t, map[string]string{"dist.yaml": "the release"})
+		b := activationFailureBox{checkRemoteBox{remoteBox: newRemoteBox()}}
+		r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
+		if err != nil || len(r.Steps) != 8 || r.Steps[3].Outcome != def.StepFail {
+			t.Fatalf("Check = %+v, %v; want step 4 failed", r.Steps, err)
+		}
+		var texts []string
+		for _, d := range r.Steps[3].Diagnostics {
+			texts = append(texts, d.Text)
+		}
+		if want := []string{"TestActivation failed"}; !slices.Equal(texts, want) {
+			t.Errorf("step 4 says %q; want %q", texts, want)
+		}
+	})
 }
