@@ -25,6 +25,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -521,6 +522,48 @@ func TestInstallOfRemoteCode(t *testing.T) {
 		_, lines := endpointTable(t, home)
 		if !equal(kernel, tree(t, Home{Dir: filepath.Join(home, "remote", "kernel")})) || len(lines) != 2 || lines[0]["name"] != "acme/echo-remote" || lines[1]["name"] != "acme/other-remote" {
 			t.Errorf("the second remote plugin changed the kernel's pair or the table %v; want the pair kept and two lines sorted by name", lines)
+		}
+	})
+}
+
+// Install keeps no plan note when the write fails and restores the snapshot: the note
+// that says it removed a leftover belongs to a write that kept its files
+// (§4 (bw) N2; ADR-047 decision 10; ADR-061 decision 17).
+func TestInstallDropsPlanNotesOfARestoredWrite(t *testing.T) {
+	l := Library{Box: newRemoteBox(), LockWait: time.Second}
+	p := newPublisher(t, l, "remote")
+	home := filepath.Join(t.TempDir(), "home")
+	p.trusts(t, home)
+	leftover := filepath.Join(home, "bundles", "acme", "echo-remote", "stale")
+	if err := os.MkdirAll(filepath.Dir(leftover), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leftover, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := p.publish(t, remotePlugin, true)
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "unconfined_u:object_r:user_home_t:s0", nil },
+		setLabel: func(p string, _ string) error {
+			if filepath.Base(p) == "echo-remote" {
+				return fmt.Errorf("setxattr %s: operation not permitted", p)
+			}
+			return nil
+		}}
+	before := tree(t, Home{Dir: home})
+	expectfail.Run(t, "Install returns the leftover note of a write it restored", func(t testing.TB) {
+		ch, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: spec})
+		if err == nil || !strings.Contains(err.Error(), "operation not permitted") {
+			t.Fatalf("Install with a refused label: %+v, %v; want the refusal of the label", ch, err)
+		}
+		if slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, "leftover") }) {
+			t.Errorf("notes %q; want no note that says a leftover was removed once the write is restored", ch.Notes)
+		}
+		if _, serr := os.Stat(leftover); serr != nil {
+			t.Errorf("the leftover %s is gone after the refused label: %v; want it restored", leftover, serr)
+		}
+		if after := tree(t, Home{Dir: home}); !equal(before, after) {
+			t.Errorf("the refused label left %v; the home held %v, which the snapshot restores", after, before)
 		}
 	})
 }
