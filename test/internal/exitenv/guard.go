@@ -4,6 +4,7 @@ package exitenv
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -64,6 +65,27 @@ func CheckRunnerOutcomes(out, definition string, pass, fail []string) error {
 		if o, ok := got[name]; !ok || o != "FAIL" {
 			return fmt.Errorf("%s: outcome %q, want FAIL in the runner output", name, o)
 		}
+	}
+	return nil
+}
+
+var pytestSummary = regexp.MustCompile(`(?m)^=+ (\d+) passed in .* =+$`)
+
+// CheckPytestPassed holds the output of the generated Python test to one
+// passed test and no skipped, failed or errored one. A zero exit status
+// alone also admits a run whose only case was skipped (§4 (bs) 4).
+func CheckPytestPassed(out string) error {
+	m := pytestSummary.FindAllStringSubmatch(out, -1)
+	if len(m) != 1 || m[0][1] != "1" {
+		return fmt.Errorf("pytest summary does not say 1 passed: %q", out)
+	}
+	for _, word := range []string{" skipped", " failed", " error", "no tests ran"} {
+		if strings.Contains(out, word) {
+			return fmt.Errorf("pytest output holds %q: %q", word, out)
+		}
+	}
+	if !strings.Contains(out, "PASSED tests/") {
+		return fmt.Errorf("pytest -rA named no passed test: %q", out)
 	}
 	return nil
 }

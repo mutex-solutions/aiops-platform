@@ -132,3 +132,31 @@ func TestExitHelperRunnerOutcomes(t *testing.T) {
 		t.Errorf("a skipped cancel: %v, want a refusal naming it", err)
 	}
 }
+
+// P2 requires the generated case itself to pass; pytest exits zero with its
+// only case skipped.
+func TestExitHelperPytestPassed(t *testing.T) {
+	const good = "=================================== test session starts ===================================\n" +
+		"collected 1 item\n\n" +
+		"tests/test_acme_stamper_remote.py .                                      [100%]\n\n" +
+		"===================================== PASSES =====================================\n" +
+		"=================================== short test summary info ===================================\n" +
+		"PASSED tests/test_acme_stamper_remote.py::test_conformance\n" +
+		"============================== 1 passed in 0.42s ==============================\n"
+	if err := CheckPytestPassed(good); err != nil {
+		t.Fatalf("a passing generated test is refused: %v", err)
+	}
+	const skipped = "tests/test_acme_stamper_remote.py s                                      [100%]\n" +
+		"============================== 1 skipped in 0.01s ==============================\n"
+	if err := CheckPytestPassed(skipped); err == nil || !strings.Contains(err.Error(), "1 passed") {
+		t.Errorf("the recorded skipped run: %v, want a refusal naming the missing passed", err)
+	}
+	mixed := "PASSED tests/test_acme_stamper_remote.py::test_conformance\n" +
+		"============================== 1 passed, 1 skipped in 0.42s ==============================\n"
+	if err := CheckPytestPassed(mixed); err == nil || !strings.Contains(err.Error(), "skipped") {
+		t.Errorf("a mixed run: %v, want a refusal naming skipped", err)
+	}
+	if err := CheckPytestPassed("============================== 1 passed in 0.42s ==============================\n"); err == nil {
+		t.Error("a summary without the PASSED case line passed")
+	}
+}

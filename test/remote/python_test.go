@@ -84,7 +84,13 @@ func fillStamper(t *testing.T, x *exitenv.Exit, py, author *exitenv.Machine, dir
 	file := filepath.Join("acme_stamper_remote", "__main__.py")
 	fixture := filepath.Join(x.Repo, "test", "remote", "testdata", "stamper", file)
 	exitenv.Write(t, filepath.Join(dir, file), exitenv.Read(t, fixture))
-	p.Must(dir, "pytest", "tests")
+	r := p.Run(dir, "pytest", "-rA", "tests")
+	if r.Code != 0 {
+		t.Fatalf("pytest tests: exit %d\n%s%s", r.Code, r.Out, r.ErrOut)
+	}
+	if err := exitenv.CheckPytestPassed(r.Out + r.ErrOut); err != nil {
+		t.Fatalf("the generated pytest case did not pass: %v", err)
+	}
 	rep := checkReport(t, p, dir, "p2", 0, operations.StepNotRun)
 	if !slices.ContainsFunc(rep.Steps[6].Diagnostics, func(d launch.Diagnostic) bool {
 		return d.Check == "7" && strings.Contains(d.Text, launch.ErrNoRuntime.Error())
