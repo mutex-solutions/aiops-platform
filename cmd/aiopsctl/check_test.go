@@ -16,7 +16,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -135,6 +134,11 @@ func pluginCheckCommand(t testing.TB, bin, home, repo, against, dir string) *exe
 	cmd := exec.CommandContext(t.Context(), bin, args...)
 	cmd.Dir = filepath.Join(repo, filepath.FromSlash(dir))
 	cmd.Env = append(os.Environ(), "AIOPS_HOME="+home)
+	if dir == "plugins/operations" {
+		// The package can take more than ten minutes under -race. Leave five
+		// minutes of the outer 20-minute bound for the other steps and T3.
+		cmd.Env = append(cmd.Env, "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -timeout=15m"))
+	}
 	return cmd
 }
 
@@ -151,15 +155,12 @@ func TestOperationsPluginCheckBoundsNestedRaceTests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("go test -n in %s: %v: %s", dir, err, out)
 		}
-		fields := strings.Fields(string(out))
+		want := "-test.timeout=10m0s"
 		if dir == "plugins/operations" {
-			expectfail.Run(t, "the operations race tests in step 4 still have the default ten-minute timeout", func(t testing.TB) {
-				if !slices.Contains(fields, "-test.timeout=15m0s") {
-					t.Errorf("%s: step 4 did not pass -test.timeout=15m0s to the race-built tests", dir)
-				}
-			})
-		} else if !slices.Contains(fields, "-test.timeout=10m0s") {
-			t.Errorf("%s: the timeout of an unrelated plugin changed", dir)
+			want = "-test.timeout=15m0s"
+		}
+		if !slices.Contains(strings.Fields(string(out)), want) {
+			t.Errorf("%s: step 4 did not pass %s to the race-built tests", dir, want)
 		}
 	}
 }
