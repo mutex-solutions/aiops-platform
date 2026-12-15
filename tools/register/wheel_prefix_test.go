@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The vendor rows of the licence record's 12.5 table name the licence files of the
@@ -17,9 +15,7 @@ import (
 // register pins for it (S2b report §4 (bq) 4). The base image's pip 25.0.1 is a
 // different wheel (12.6.1), and its paths are not of this table.
 func TestVendorLicencePathsNameTheWheelPrefix(t *testing.T) {
-	expectfail.Run(t, "licence record 12.5 gives the vendors' paths without the wheel's dist-info/licenses prefix", func(t testing.TB) {
-		vendorLicencePathsNameTheWheelPrefix(t)
-	})
+	vendorLicencePathsNameTheWheelPrefix(t)
 }
 
 func vendorLicencePathsNameTheWheelPrefix(t testing.TB) {

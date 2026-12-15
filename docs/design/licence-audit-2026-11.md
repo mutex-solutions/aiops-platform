@@ -704,24 +704,24 @@ pip is a program of the tool, and the image's is a program of the image.
 
 | Vendored package and version | Licence file of the wheel | Licence as read |
 |---|---|---|
-| `pip` 26.3 itself | `pip-26.3.dist-info/licenses/LICENSE.txt` (SHA-256 `634300a669d49aea…`), with `AUTHORS.txt` beside it | MIT, by `License-Expression: MIT` of its `METADATA`, and the file's own text |
-| CacheControl 0.14.4 | `src/pip/_vendor/cachecontrol/LICENSE.txt` (SHA-256 `86eeee87be2a43f3…`) | Apache-2.0, "Copyright 2012-2021 Eric Larson" |
-| `certifi` 2026.10.23 | `src/pip/_vendor/certifi/LICENSE` (SHA-256 `e93716da6b9c0d5a…`) | MPL-2.0, "This package contains a modified version of ca-bundle.crt", the text of the Mozilla Public License that the file sets out |
-| `distlib` 0.4.4 | `src/pip/_vendor/distlib/LICENSE.txt` (SHA-256 `808e10c8a6ab8deb…`) | The PSF licence of Python's own file, "A. HISTORY OF THE SOFTWARE", i.e. `Python-2.0.1` |
-| `distro` 1.9.0 | `src/pip/_vendor/distro/LICENSE` (SHA-256 `cb5e8e7e5f4a3988…`) | Apache-2.0 |
-| `idna` 3.20 | `src/pip/_vendor/idna/LICENSE.md` (SHA-256 `1a9a4f0e3d479a27…`) | BSD-3-Clause, "Copyright (c) 2013-2026, Kim Davies and contributors" |
-| `msgpack` 1.2.4 | `src/pip/_vendor/msgpack/COPYING` (SHA-256 `492dedba85da5872…`) | Apache-2.0, "Copyright (C) 2008-2011 INADA Naoki" |
-| `packaging` 26.3 | `src/pip/_vendor/packaging/LICENSE` (SHA-256 `cad1ef5bd340d73e…`), with `LICENSE.APACHE` (`0d542e0c8804e39a…`) and `LICENSE.BSD` (`b70e7e9b742f1cc6…`) | Apache-2.0 OR BSD-2-Clause, the file's own "either" (G4-D30 elects BSD-2-Clause) |
-| `platformdirs` 4.12.4 | `src/pip/_vendor/platformdirs/LICENSE` (SHA-256 `29e0fd62e929850e…`) | MIT, "Copyright (c) 2010-202x The platformdirs developers" |
-| `pygments` 2.21.0, under `rich` | `src/pip/_vendor/pygments/LICENSE` (SHA-256 `a9d66f1d526df02e…`) | BSD-2-Clause, "Copyright (c) 2006-2022 by the respective authors (see AUTHORS file)" (12.8) |
-| `pyproject-hooks` 1.3.3 | `src/pip/_vendor/pyproject_hooks/LICENSE` (SHA-256 `1b22b049b5267d6d…`) | MIT, "Copyright (c) 2017 Thomas Kluyver" |
-| `requests` 2.34.2 | `src/pip/_vendor/requests/LICENSE` (SHA-256 `09e8a9bcec806710…`) | Apache-2.0 |
-| `resolvelib` 1.2.1 | `src/pip/_vendor/resolvelib/LICENSE` (SHA-256 `f388fd38cad13112…`) | ISC, "Copyright (c) 2018, Tzu-ping Chung" |
-| `rich` 15.0.0 | `src/pip/_vendor/rich/LICENSE` (SHA-256 `deed7c17a4318158…`) | MIT, "Copyright (c) 2020 Will McGugan" |
-| `setuptools` 70.3.0, as `pkg_resources` | `src/pip/_vendor/pkg_resources/LICENSE` (SHA-256 `86da0f01aeae4634…`) | MIT, the text with "Permission is hereby granted, free of charge, to any person obtaining a copy" |
-| `tomli` 2.3.2; `tomli-w` 1.2.0 | `src/pip/_vendor/tomli/LICENSE` and `tomli_w/LICENSE`, one file (SHA-256 `b80816b0d530b8ac…`) | MIT, "Copyright (c) 2021 Taneli Hukkinen" |
-| `truststore` 0.10.5 | `src/pip/_vendor/truststore/LICENSE` (SHA-256 `33be7b7e8fa4fd19…`) | MIT, "Copyright (c) 2022 Seth Michael Larson" |
-| `urllib3` 2.8.0, under `requests` | `src/pip/_vendor/urllib3/LICENSE.txt` (SHA-256 `130e3a64d5fdd5d0…`) | MIT, "Copyright (c) 2008-2020 Andrey Petrov and contributors" |
+| `pip` 26.3 itself | `pip-26.3.dist-info/licenses/LICENSE.txt` (SHA-256 `634300a669d49aea…`), with `pip-26.3.dist-info/licenses/AUTHORS.txt` beside it | MIT, by `License-Expression: MIT` of its `METADATA`, and the file's own text |
+| CacheControl 0.14.4 | `pip-26.3.dist-info/licenses/src/pip/_vendor/cachecontrol/LICENSE.txt` (SHA-256 `86eeee87be2a43f3…`) | Apache-2.0, "Copyright 2012-2021 Eric Larson" |
+| `certifi` 2026.10.23 | `pip-26.3.dist-info/licenses/src/pip/_vendor/certifi/LICENSE` (SHA-256 `e93716da6b9c0d5a…`) | MPL-2.0, "This package contains a modified version of ca-bundle.crt", the text of the Mozilla Public License that the file sets out |
+| `distlib` 0.4.4 | `pip-26.3.dist-info/licenses/src/pip/_vendor/distlib/LICENSE.txt` (SHA-256 `808e10c8a6ab8deb…`) | The PSF licence of Python's own file, "A. HISTORY OF THE SOFTWARE", i.e. `Python-2.0.1` |
+| `distro` 1.9.0 | `pip-26.3.dist-info/licenses/src/pip/_vendor/distro/LICENSE` (SHA-256 `cb5e8e7e5f4a3988…`) | Apache-2.0 |
+| `idna` 3.20 | `pip-26.3.dist-info/licenses/src/pip/_vendor/idna/LICENSE.md` (SHA-256 `1a9a4f0e3d479a27…`) | BSD-3-Clause, "Copyright (c) 2013-2026, Kim Davies and contributors" |
+| `msgpack` 1.2.4 | `pip-26.3.dist-info/licenses/src/pip/_vendor/msgpack/COPYING` (SHA-256 `492dedba85da5872…`) | Apache-2.0, "Copyright (C) 2008-2011 INADA Naoki" |
+| `packaging` 26.3 | `pip-26.3.dist-info/licenses/src/pip/_vendor/packaging/LICENSE` (SHA-256 `cad1ef5bd340d73e…`), with `pip-26.3.dist-info/licenses/src/pip/_vendor/packaging/LICENSE.APACHE` (`0d542e0c8804e39a…`) and `pip-26.3.dist-info/licenses/src/pip/_vendor/packaging/LICENSE.BSD` (`b70e7e9b742f1cc6…`) | Apache-2.0 OR BSD-2-Clause, the file's own "either" (G4-D30 elects BSD-2-Clause) |
+| `platformdirs` 4.12.4 | `pip-26.3.dist-info/licenses/src/pip/_vendor/platformdirs/LICENSE` (SHA-256 `29e0fd62e929850e…`) | MIT, "Copyright (c) 2010-202x The platformdirs developers" |
+| `pygments` 2.21.0, under `rich` | `pip-26.3.dist-info/licenses/src/pip/_vendor/pygments/LICENSE` (SHA-256 `a9d66f1d526df02e…`) | BSD-2-Clause, "Copyright (c) 2006-2022 by the respective authors (see AUTHORS file)" (12.8) |
+| `pyproject-hooks` 1.3.3 | `pip-26.3.dist-info/licenses/src/pip/_vendor/pyproject_hooks/LICENSE` (SHA-256 `1b22b049b5267d6d…`) | MIT, "Copyright (c) 2017 Thomas Kluyver" |
+| `requests` 2.34.2 | `pip-26.3.dist-info/licenses/src/pip/_vendor/requests/LICENSE` (SHA-256 `09e8a9bcec806710…`) | Apache-2.0 |
+| `resolvelib` 1.2.1 | `pip-26.3.dist-info/licenses/src/pip/_vendor/resolvelib/LICENSE` (SHA-256 `f388fd38cad13112…`) | ISC, "Copyright (c) 2018, Tzu-ping Chung" |
+| `rich` 15.0.0 | `pip-26.3.dist-info/licenses/src/pip/_vendor/rich/LICENSE` (SHA-256 `deed7c17a4318158…`) | MIT, "Copyright (c) 2020 Will McGugan" |
+| `setuptools` 70.3.0, as `pkg_resources` | `pip-26.3.dist-info/licenses/src/pip/_vendor/pkg_resources/LICENSE` (SHA-256 `86da0f01aeae4634…`) | MIT, the text with "Permission is hereby granted, free of charge, to any person obtaining a copy" |
+| `tomli` 2.3.2; `tomli-w` 1.2.0 | `pip-26.3.dist-info/licenses/src/pip/_vendor/tomli/LICENSE` and `pip-26.3.dist-info/licenses/src/pip/_vendor/tomli_w/LICENSE`, one file (SHA-256 `b80816b0d530b8ac…`) | MIT, "Copyright (c) 2021 Taneli Hukkinen" |
+| `truststore` 0.10.5 | `pip-26.3.dist-info/licenses/src/pip/_vendor/truststore/LICENSE` (SHA-256 `33be7b7e8fa4fd19…`) | MIT, "Copyright (c) 2022 Seth Michael Larson" |
+| `urllib3` 2.8.0, under `requests` | `pip-26.3.dist-info/licenses/src/pip/_vendor/urllib3/LICENSE.txt` (SHA-256 `130e3a64d5fdd5d0…`) | MIT, "Copyright (c) 2008-2020 Andrey Petrov and contributors" |
 
 The named set is the one `pip/_vendor/vendor.txt` of the archive gives, with the
 nesting that the file writes; the two licence files of `packaging` and the
