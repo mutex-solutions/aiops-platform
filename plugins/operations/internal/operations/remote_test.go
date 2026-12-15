@@ -22,7 +22,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -441,58 +440,56 @@ func TestReadTableRefusesTrailingData(t *testing.T) {
 // each an object with exactly name, which no other line has, address of <host>:<port>,
 // and attempt of 32 lower-case hexadecimal digits (s2b report §4 (by) 1).
 func TestReadTableClosedForm(t *testing.T) {
-	expectfail.Run(t, "readTable accepts malformed endpoint tables that sidecars-static refuses", func(t testing.TB) {
+	dir := t.TempDir()
+	if tb, err := readTable(Home{Dir: dir}); err != nil || tb.TableVersion != 1 || len(tb.Endpoints) != 0 {
+		t.Errorf("readTable of an absent table = %+v, %v; want version 1 and no endpoints", tb, err)
+	}
+	const attempt = "0123456789abcdef0123456789abcdef"
+	valid := `{"tableVersion":1,"endpoints":[{"name":"acme/echo-remote","address":"echo-remote:7443","attempt":"` + attempt + `"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(valid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tb, err := readTable(Home{Dir: dir}); err != nil || len(tb.Endpoints) != 1 ||
+		tb.Endpoints[0] != (line{Name: "acme/echo-remote", Address: "echo-remote:7443", Attempt: attempt}) {
+		t.Errorf("readTable of a closed-form table = %+v, %v; want its line", tb, err)
+	}
+	for _, data := range []string{
+		`null`,
+		`[]`,
+		`{}`,
+		`{"tableVersion":1}`,
+		`{"tableVersion":1,"endpoints":null}`,
+		`{"tableVersion":1,"endpoints":{}}`,
+		`{"tableVersion":1,"endpoints":[],"extra":1}`,
+		`{"tableVersion":2,"endpoints":[]}`,
+		`{"tableVersion":"1","endpoints":[]}`,
+		`{"tableVersion":1,"tableVersion":1,"endpoints":[]}`,
+		`{"TableVersion":1,"endpoints":[]}`,
+		`{"tableVersion":1,"Endpoints":[]}`,
+		`{"tableVersion":1,"endpoints":[]} trailing`,
+		`{"tableVersion":1,"endpoints":[]} null`,
+		`{"tableVersion":1,"endpoints":[null]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `","extra":1}]}`,
+		`{"tableVersion":1,"endpoints":[{"Name":"a","address":"a:1","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"","address":"a:1","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:0","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:65536","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":":1","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"bad host:1","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"0123456789ABCDEF0123456789abcdef"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"0123"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":null}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `","attempt":"` + attempt + `"}]}`,
+		`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `"},{"name":"a","address":"a:2","attempt":"` + attempt + `"}]}`,
+	} {
 		dir := t.TempDir()
-		if tb, err := readTable(Home{Dir: dir}); err != nil || tb.TableVersion != 1 || len(tb.Endpoints) != 0 {
-			t.Errorf("readTable of an absent table = %+v, %v; want version 1 and no endpoints", tb, err)
-		}
-		const attempt = "0123456789abcdef0123456789abcdef"
-		valid := `{"tableVersion":1,"endpoints":[{"name":"acme/echo-remote","address":"echo-remote:7443","attempt":"` + attempt + `"}]}`
-		if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(valid), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if tb, err := readTable(Home{Dir: dir}); err != nil || len(tb.Endpoints) != 1 ||
-			tb.Endpoints[0] != (line{Name: "acme/echo-remote", Address: "echo-remote:7443", Attempt: attempt}) {
-			t.Errorf("readTable of a closed-form table = %+v, %v; want its line", tb, err)
+		if tb, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {
+			t.Errorf("readTable of %q = %+v, %v; want ErrRefused naming the endpoint table", data, tb, err)
 		}
-		for _, data := range []string{
-			`null`,
-			`[]`,
-			`{}`,
-			`{"tableVersion":1}`,
-			`{"tableVersion":1,"endpoints":null}`,
-			`{"tableVersion":1,"endpoints":{}}`,
-			`{"tableVersion":1,"endpoints":[],"extra":1}`,
-			`{"tableVersion":2,"endpoints":[]}`,
-			`{"tableVersion":"1","endpoints":[]}`,
-			`{"tableVersion":1,"tableVersion":1,"endpoints":[]}`,
-			`{"TableVersion":1,"endpoints":[]}`,
-			`{"tableVersion":1,"Endpoints":[]}`,
-			`{"tableVersion":1,"endpoints":[]} trailing`,
-			`{"tableVersion":1,"endpoints":[]} null`,
-			`{"tableVersion":1,"endpoints":[null]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `","extra":1}]}`,
-			`{"tableVersion":1,"endpoints":[{"Name":"a","address":"a:1","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"","address":"a:1","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:0","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:65536","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":":1","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"bad host:1","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"0123456789ABCDEF0123456789abcdef"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"0123"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":null}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `","attempt":"` + attempt + `"}]}`,
-			`{"tableVersion":1,"endpoints":[{"name":"a","address":"a:1","attempt":"` + attempt + `"},{"name":"a","address":"a:2","attempt":"` + attempt + `"}]}`,
-		} {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(data), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if tb, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {
-				t.Errorf("readTable of %q = %+v, %v; want ErrRefused naming the endpoint table", data, tb, err)
-			}
-		}
-	})
+	}
 }
