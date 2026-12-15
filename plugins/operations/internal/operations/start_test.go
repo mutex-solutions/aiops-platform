@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -798,13 +797,11 @@ func TestStartRefusesRootfulPodmanBeforeNoUnit(t *testing.T) {
 	l, home := site(t, b)
 	before := tree(t, Home{Dir: home})
 	b.engine, b.rootful, b.calls = "Podman Engine", true, nil
-	expectfail.Run(t, "Start refuses an id with no unit on rootful Podman as no unit instead of ErrNoRuntime", func(t testing.TB) {
-		_, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"})
-		if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
-			!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/none"}) {
-			t.Errorf("Start of no unit on rootful Podman: %v, calls %q; want the rootful Podman refusal after the state read alone, and nothing written", err, b.calls)
-		}
-	})
+	_, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"})
+	if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+		!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/none"}) {
+		t.Errorf("Start of no unit on rootful Podman: %v, calls %q; want the rootful Podman refusal after the state read alone, and nothing written", err, b.calls)
+	}
 }
 
 // With no container runtime, Start of an id with no unit ends at the state read of step 1

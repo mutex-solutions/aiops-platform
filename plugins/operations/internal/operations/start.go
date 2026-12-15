@@ -272,6 +272,12 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	if errors.Is(err, launch.ErrNoRuntime) || errors.Is(err, launch.ErrNotCarried) {
 		return out, err
 	}
+	if err == nil {
+		out.Target = st.Target
+		if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
+			return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+		}
+	}
 	if _, serr := os.Stat(h.path("remote/units/" + r.ID + "/compose.yaml")); errors.Is(serr, fs.ErrNotExist) {
 		return out, none()
 	}
@@ -290,10 +296,6 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	}
 	if err != nil { // a fragment that the runtime does not read meets the gate first
 		return out, cmp.Or(gate(), err)
-	}
-	out.Target = st.Target
-	if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
-		return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
 	}
 	running := ours(h, r.ID, st)
 	var made bool
