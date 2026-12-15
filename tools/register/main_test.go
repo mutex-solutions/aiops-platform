@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -652,12 +650,10 @@ func main() { _ = files }
 		}
 	}
 	err := runCheck(root)
-	expectfail.Run(t, "the source scanner misses a quoted name and includes a hidden file", func(t testing.TB) {
-		if err == nil || !strings.Contains(err.Error(), "cmd/aiops/release notes.txt") ||
-			!strings.Contains(err.Error(), "cmd/aiops/data/version") || strings.Contains(err.Error(), "cmd/aiops/data/.draft") {
-			t.Errorf("want findings for the two shipped files only, got %v", err)
-		}
-	})
+	if err == nil || !strings.Contains(err.Error(), "cmd/aiops/release notes.txt") ||
+		!strings.Contains(err.Error(), "cmd/aiops/data/version") || strings.Contains(err.Error(), "cmd/aiops/data/.draft") {
+		t.Errorf("want findings for the two shipped files only, got %v", err)
+	}
 }
 
 // The modules build list of each signed distribution manifest, dist/distribution.yaml,

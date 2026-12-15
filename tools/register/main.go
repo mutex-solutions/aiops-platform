@@ -41,8 +41,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -1110,86 +1112,60 @@ func isFirstPartyEmbedded(p string) bool {
 	return false
 }
 
-var embedLine = regexp.MustCompile(`(?m)^//go:embed[ \t]+(.+)$`)
-
 // readEmbedded returns every file that a //go:embed directive in a package of the aiops
 // or aiopsctl package graph embeds, relative to root in slash form. A package of any
 // module of the repository is read, the root module and its nested modules alike, since a
-// shipped binary may link them all (ADR-054 decisions 5 and 12).
+// shipped binary may link them all (ADR-054 decisions 5 and 12). Let the build resolve
+// patterns, quoting, hidden files and build constraints.
 func readEmbedded(root string) ([]string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
-	root = abs
-	found := map[string]bool{}
-	sawCmd := false
+	args := []string{"list", "-deps", "-json=Dir,Module,EmbedFiles"}
 	for _, cmd := range []string{"cmd/aiops", "cmd/aiopsctl"} {
-		if _, err := os.Stat(filepath.Join(root, cmd)); err != nil {
+		if _, err := os.Stat(filepath.Join(abs, cmd)); errors.Is(err, fs.ErrNotExist) {
 			continue
-		}
-		sawCmd = true
-		out, err := goCmd(root, "list", "-deps", "-f", "{{if .Module}}{{.Module.Path}}\t{{.Dir}}{{end}}", "./"+cmd)
-		if err != nil {
+		} else if err != nil {
 			return nil, err
 		}
-		for _, l := range strings.Split(out, "\n") {
-			mp, dir, ok := strings.Cut(l, "\t")
-			if !ok || !isRepositoryModule(mp) {
-				continue
-			}
-			files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-			for _, f := range files {
-				if strings.HasSuffix(f, "_test.go") {
-					continue
-				}
-				b, err := os.ReadFile(f)
-				if err != nil {
-					return nil, err
-				}
-				for _, m := range embedLine.FindAllStringSubmatch(string(b), -1) {
-					for _, pat := range strings.Fields(m[1]) {
-						pat = strings.TrimPrefix(pat, "all:")
-						matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pat)))
-						if matches == nil {
-							matches = []string{filepath.Join(dir, filepath.FromSlash(pat))}
-						}
-						for _, p := range matches {
-							info, err := os.Stat(p)
-							if err != nil {
-								continue
-							}
-							var list []string
-							if info.IsDir() {
-								_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
-									if err == nil && !d.IsDir() {
-										list = append(list, q)
-									}
-									return nil
-								})
-							} else {
-								list = []string{p}
-							}
-							for _, q := range list {
-								if rel, err := filepath.Rel(root, q); err == nil && !strings.HasPrefix(rel, "..") {
-									found[filepath.ToSlash(rel)] = true
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+		args = append(args, "./"+cmd)
 	}
-	if !sawCmd {
+	if len(args) == 3 {
 		return nil, nil
 	}
-	var sets []string
-	for d := range found {
-		sets = append(sets, d)
+	out, err := goCmd(abs, args...)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(sets)
-	return sets, nil
+	dec := json.NewDecoder(strings.NewReader(out))
+	found := map[string]bool{}
+	for {
+		var pkg struct {
+			Dir        string
+			Module     *struct{ Path string }
+			EmbedFiles []string
+		}
+		if err := dec.Decode(&pkg); err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("read go list for embedded data: %w", err)
+		}
+		if pkg.Module == nil || !isRepositoryModule(pkg.Module.Path) {
+			continue
+		}
+		for _, file := range pkg.EmbedFiles {
+			rel, err := filepath.Rel(abs, filepath.Join(pkg.Dir, file))
+			if err != nil {
+				return nil, err
+			}
+			if !filepath.IsLocal(rel) {
+				return nil, fmt.Errorf("embedded file %s is outside the repository", rel)
+			}
+			found[filepath.ToSlash(rel)] = true
+		}
+	}
+	return sortedKeys(found), nil
 }
 
 // isRepositoryModule reports whether path is the path of the root module or of one of the
