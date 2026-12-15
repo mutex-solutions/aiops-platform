@@ -111,6 +111,7 @@ class Host:
     def __init__(self, declarations, *, volatile=False):
         self.decls = declarations
         self.activations: dict = {}
+        self.lock = threading.Lock()
         self.volatile = volatile
         self.log = errors.log
         self.plugin_id = "aiops-test/session"
@@ -899,3 +900,31 @@ def test_update_config_refuses_a_non_json_constant(monkeypatch, constant):
     assert "one JSON value" in updated.status.message
     assert host.activations[NAME].config == Config()
     stage.close()
+
+
+class BarrieredHost(Host):
+    """A host whose holds waits for both sessions, so both pass it before either inserts."""
+
+    def __init__(self, declarations):
+        super().__init__(declarations)
+        self.holders = threading.Barrier(2)
+
+    def holds(self, ident):
+        self.holders.wait(timeout=5)
+        return False
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: the holds check and the insert of an activation are not atomic")
+def test_two_sessions_activating_the_same_id_leave_one_holder():
+    host = BarrieredHost(declarations())
+    first, second = Stage(host), Stage(host)
+    open_session(first)
+    open_session(second)
+    activate(first)
+    activate(second)
+    frames = [first.next(), second.next()]
+    statuses = sorted((frame.activated.status.code, frame.activated.status.reason) for frame in frames)
+    assert statuses == [(errors.OK, ""), (errors.INVALID_ARGUMENT, "protocol")]
+    assert len(host.activations) == 1
+    first.close()
+    second.close()
