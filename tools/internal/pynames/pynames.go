@@ -71,22 +71,30 @@ func Method(proto string) string {
 
 // Object returns the Python name of the object of a key or of a hook: that mapping in
 // upper case, with each run of characters other than letters and digits as one
-// underscore. So stampers gives STAMPERS, probe/seen PROBE_SEEN and toy.spine TOY_SPINE.
+// underscore, a run of underscores among them, at either end of the name too. So
+// stampers gives STAMPERS, probe/seen PROBE_SEEN, toy.spine TOY_SPINE and run__once
+// RUN_ONCE. A name that begins with a separator keeps one underscore, so the attribute
+// of a key that names a private attribute of the context still begins with one and the
+// refusal of a private attribute stands (G4-D12).
 func Object(name string) string {
+	s := strings.ToUpper(Method(name))
 	var b strings.Builder
 	run := false
-	for i := 0; i < len(name); i++ {
-		if c := name[i]; ident(c) {
-			if run && b.Len() > 0 {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; lower(c) || digit(c) || 'A' <= c && c <= 'Z' {
+			if run {
+				run = false
 				b.WriteByte('_')
 			}
-			run = false
 			b.WriteByte(c)
 			continue
 		}
 		run = true
 	}
-	return strings.ToUpper(Method(b.String()))
+	if run {
+		b.WriteByte('_')
+	}
+	return b.String()
 }
 
 // Attribute returns the name of the attribute that the call context gives a callback key:
@@ -268,7 +276,3 @@ func lower(c byte) bool { return 'a' <= c && c <= 'z' }
 
 // digit reports whether c is a digit of ASCII.
 func digit(c byte) bool { return '0' <= c && c <= '9' }
-
-// ident reports whether c may stand in a name of Python: a letter, a digit or the
-// underscore of ASCII.
-func ident(c byte) bool { return lower(c) || digit(c) || 'A' <= c && c <= 'Z' || c == '_' }

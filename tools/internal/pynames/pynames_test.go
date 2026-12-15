@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -78,23 +77,21 @@ func TestObjectAndModule(t *testing.T) {
 // (G4-D12). A key whose object begins with a separator keeps it, so its attribute stays
 // private and the refusal of a private attribute stands (G4-D12).
 func TestObjectCollapsesEachRunOfSeparators(t *testing.T) {
-	expectfail.Run(t, "the object keeps both underscores of run__once (§4 (bo) 1)", func(t testing.TB) {
-		for _, tc := range []struct{ key, object, attribute string }{
-			{"run__once", "RUN_ONCE", "run_once"},
-			{"run._once", "RUN_ONCE", "run_once"},
-			{"run/Once", "RUN_ONCE", "run_once"},
-			{"run__", "RUN_", "run_"},
-			{"_deadline", "_DEADLINE", "_deadline"},
-			{"__class__", "_CLASS_", "_class_"},
-		} {
-			if got := pynames.Object(tc.key); got != tc.object {
-				t.Errorf("Object(%q) = %q, want %q", tc.key, got, tc.object)
-			}
-			if got := pynames.Attribute(tc.key); got != tc.attribute {
-				t.Errorf("Attribute(%q) = %q, want %q", tc.key, got, tc.attribute)
-			}
+	for _, tc := range []struct{ key, object, attribute string }{
+		{"run__once", "RUN_ONCE", "run_once"},
+		{"run._once", "RUN_ONCE", "run_once"},
+		{"run/Once", "RUN_ONCE", "run_once"},
+		{"run__", "RUN_", "run_"},
+		{"_deadline", "_DEADLINE", "_deadline"},
+		{"__class__", "_CLASS_", "_class_"},
+	} {
+		if got := pynames.Object(tc.key); got != tc.object {
+			t.Errorf("Object(%q) = %q, want %q", tc.key, got, tc.object)
 		}
-	})
+		if got := pynames.Attribute(tc.key); got != tc.attribute {
+			t.Errorf("Attribute(%q) = %q, want %q", tc.key, got, tc.attribute)
+		}
+	}
 }
 
 // The rule refuses a name that is a keyword of Python, two names of one module that are
