@@ -1,0 +1,12 @@
+{"ImportPath":"example.test/own/a [example.test/own/a.test]","Action":"build-output","Output":"# example.test/own/a [example.test/own/a.test]\n"}
+{"ImportPath":"example.test/own/a [example.test/own/a.test]","Action":"build-output","Output":"a/a_test.go:5:28: undefined: missingA\n"}
+{"ImportPath":"example.test/own/a [example.test/own/a.test]","Action":"build-fail"}
+{"Time":"2026-12-15T19:46:17.507979694+07:00","Action":"start","Package":"example.test/own/a"}
+{"Time":"2026-12-15T19:46:17.508101639+07:00","Action":"output","Package":"example.test/own/a","Output":"FAIL\texample.test/own/a [build failed]\n"}
+{"Time":"2026-12-15T19:46:17.508112953+07:00","Action":"fail","Package":"example.test/own/a","Elapsed":0,"FailedBuild":"example.test/own/a [example.test/own/a.test]"}
+{"ImportPath":"example.test/own/b [example.test/own/b.test]","Action":"build-output","Output":"# example.test/own/b [example.test/own/b.test]\n"}
+{"ImportPath":"example.test/own/b [example.test/own/b.test]","Action":"build-output","Output":"b/b_test.go:5:28: undefined: missingB\n"}
+{"ImportPath":"example.test/own/b [example.test/own/b.test]","Action":"build-fail"}
+{"Time":"2026-12-15T19:46:17.508178905+07:00","Action":"start","Package":"example.test/own/b"}
+{"Time":"2026-12-15T19:46:17.50819362+07:00","Action":"output","Package":"example.test/own/b","Output":"FAIL\texample.test/own/b [build failed]\n"}
+{"Time":"2026-12-15T19:46:17.508198359+07:00","Action":"fail","Package":"example.test/own/b","Elapsed":0,"FailedBuild":"example.test/own/b [example.test/own/b.test]"}
