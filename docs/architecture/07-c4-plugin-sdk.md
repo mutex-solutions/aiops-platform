@@ -1548,7 +1548,7 @@ Writing a plugin is meant to be easy: an SDK, a solo test kit, a template and on
 | From | To | Relationship worth explaining |
 |---|---|---|
 | `Fit` | `Scaffold` | The form decides the template: one per registry, and one for a connector pack. |
-| `Scaffold` | `Write` | A new plugin compiles and passes T0 and the generated tests at once. Its conformance run fails with one line per obligation of the definition, and that list is the work list. |
+| `Scaffold` | `Write` | A new plugin compiles and passes T0 and the generated tests at once. Its conformance run fails with one line per failed obligation of the definition, and that list is the work list. |
 | `Write` | `Record` | Tests replay by default, so a contributor records once and CI needs no vendor credential. |
 | `Record` | `Check` | `plugin check` replays the fixtures; with `--write` it regenerates the generated half of the manifest, `requires` included. |
 | `Check` | `Smoke` | Smoke is not part of the check, because it needs a container runtime. Our CI runs it for `contrib/`. |

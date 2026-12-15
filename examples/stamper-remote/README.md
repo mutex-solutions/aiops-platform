@@ -19,8 +19,8 @@ template, and its stubs are filled.
    of the tree.
 3. Record the responses of the external system in `fixtures/`: the tests replay them, so
    they pass with the network off.
-4. Run `aiopsctl plugin check ./` until it passes. It prints one line per obligation of the
-   `stampers` suite, with the obligation id, and that list is the work list.
+4. Run `aiopsctl plugin check ./` until it passes. It prints one line per failed obligation
+   of the `stampers` suite, with the obligation id, and that list is the work list.
 5. Run the plugin's own test, which runs the same suite through the fixture:
    `pytest tests`, with `AIOPSCTL` naming the aiopsctl it checks against.
 
