@@ -106,6 +106,9 @@ type Runtime struct {
 	Kernel                  string
 	Running, Systemd        []string
 	StopFails, RestartFails bool
+	// Program is the program of the container runtime that stops and restarts a unit of
+	// the compose target; the fake words its commands with it, "runtime" when empty.
+	Program string
 }
 
 // Fake is the in-memory engine.
@@ -451,6 +454,16 @@ func repository(ref string) string {
 func digestOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// unitName is the name of the unit of the remote plugin id (ADR-047 decision 46).
+func unitName(id string) string {
+	base := strings.Replace(id, "/", "--", 1)
+	if len(base) > 32 {
+		base = base[:32]
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "remote-plugin-" + strings.TrimRight(base, "-") + "-" + hex.EncodeToString(sum[:])[:16]
 }
 
 func (s served) UseDist(ctx context.Context, r operations.UseRequest) (operations.Change, error) {

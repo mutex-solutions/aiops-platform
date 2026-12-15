@@ -79,7 +79,8 @@ func (s served) Pack(_ context.Context, r operations.PackRequest) (operations.Wr
 			if s.f.runtime().None {
 				return operations.Written{}, fmt.Errorf("%w: the fake holds none", launch.ErrNoRuntime)
 			}
-			a.in.Runtimes, a.image = []string{"remote"}, digestOf("image "+in.Digest)
+			a.image = digestOf("image " + in.Digest)
+			a.in.Runtimes, a.in.Image = []string{"remote"}, a.image
 		}
 		if b, err := os.ReadFile(filepath.Join(r.Dir, "go.mod")); err == nil {
 			for _, l := range strings.Split(string(b), "\n") {

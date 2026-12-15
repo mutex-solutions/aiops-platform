@@ -58,7 +58,7 @@ func (s served) Install(ctx context.Context, r operations.InstallRequest) (opera
 		case r.Profile == "cli" && !slices.Contains(a.in.Runtimes, "inproc"):
 			return ch, refused("into the profile cli only in-process code installs (ADR-061 decision 40)")
 		}
-		return s.f.change(ctx, r.Home, r.Profile, reload.CommandInstall, a.in.ID, &ch, func(l *layer, st *state) error {
+		ch, _, err = s.f.change(ctx, r.Home, r.Profile, reload.CommandInstall, a.in.ID, &ch, func(l *layer, st *state) error {
 			held, kept := st.holders(r.Profile, a.in.ID), st.kept[a.in.ID]
 			clash := slices.IndexFunc(l.bundles, func(b string) bool { return operations.Group(b) == operations.Group(a.in.ID) })
 			switch {
@@ -71,13 +71,14 @@ func (s served) Install(ctx context.Context, r operations.InstallRequest) (opera
 				ch.Notes = append(ch.Notes, "removed the leftover bundles/"+a.in.ID+", which no profile names (ADR-047 decision 10)")
 			}
 			st.kept[a.in.ID], l.bundles = a.in.Digest, append(l.bundles, a.in.ID)
-			if len(a.in.Runtimes) == 0 {
+			if !slices.Contains(a.in.Runtimes, "inproc") {
 				l.locked = append(l.locked, operations.Locked{ID: a.in.ID, Digest: a.in.Digest})
 			}
 			st.records = append(slices.DeleteFunc(st.records, func(x operations.Record) bool { return x.Digest == a.in.Digest }),
 				operations.Record{Digest: a.in.Digest, Kind: "artifact", Signer: signer, ID: a.in.ID})
 			return nil
 		})
+		return ch, err
 	})
 }
 
@@ -89,19 +90,25 @@ func (st *state) holders(p, id string) []string {
 }
 
 func (s served) Enable(ctx context.Context, r operations.RowRequest) (operations.Change, error) {
-	return do(s, "Enable", func() (operations.Change, error) { return s.f.row(ctx, r, true) })
+	return do(s, "Enable", func() (operations.Change, error) {
+		ch, _, err := s.f.row(ctx, r, true)
+		return ch, err
+	})
 }
 
 func (s served) Disable(ctx context.Context, r operations.RowRequest) (operations.Change, error) {
 	return do(s, "Disable", func() (operations.Change, error) {
-		ch, err := s.f.row(ctx, r, false)
-		return s.f.stop(r.Home, s.f.originOf(r.Profile, r.Row), "aiopsctl plugin disable "+r.Row, ch, err)
+		ch, kept, err := s.f.row(ctx, r, false)
+		if !kept {
+			return ch, err
+		}
+		return s.f.stop(r.Home, s.f.originOf(r.Profile, r.Row), ch, err)
 	})
 }
 
 // row writes the enabled departure of r.Row from the Rendered of the config, or drops
 // the one the profile holds, after the rules of that Rendered.
-func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (operations.Change, error) {
+func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (operations.Change, bool, error) {
 	rd, command := f.cfg.Rendered[r.Profile], reload.CommandEnable
 	err := cmp.Or(homeOf(r.Home), f.composes(r.Profile))
 	switch {
@@ -112,7 +119,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 		err = refused("%s composes no row %q", r.Profile, r.Row)
 	}
 	if err != nil {
-		return operations.Change{}, err
+		return operations.Change{}, false, err
 	}
 	var ch operations.Change
 	id := f.originOf(r.Profile, r.Row)
@@ -141,7 +148,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operations.Change, error) {
 	return do(s, "Remove", func() (operations.Change, error) {
 		var ch operations.Change
-		ch, err := s.f.change(ctx, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
+		ch, kept, err := s.f.change(ctx, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
 			i, err := slices.Index(l.bundles, r.ID), cmp.Or(operations.CannotRemove(s.f.cfg.Rendered[r.Profile], r.Profile, r.ID), s.f.composes(r.Profile))
 			switch _, kept := st.kept[r.ID]; {
 			case i < 0:
@@ -160,7 +167,10 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 			st.revoke(r.ID, r.Profile, s.f.rowOf(r.ID))
 			return nil
 		})
-		ch, err = s.f.stop(r.Home, r.ID, "aiopsctl plugin remove "+r.ID+" --profile "+r.Profile, ch, err)
+		if !kept {
+			return ch, err
+		}
+		ch, err = s.f.stop(r.Home, r.ID, ch, err)
 		return ch, errors.Join(err, s.f.unrender(ctx, r.Home, r.ID, ch))
 	})
 }
@@ -199,15 +209,15 @@ func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
 // Result that does not pass and a refusal of Socket restore the home; a pass that does
 // not show the change and the other outcomes of Socket keep it, and each fails with
 // ErrSubmission.
-func (f *Fake) change(ctx context.Context, home, profile, command, target string, ch *operations.Change, edit func(*layer, *state) error) (operations.Change, error) {
+func (f *Fake) change(ctx context.Context, home, profile, command, target string, ch *operations.Change, edit func(*layer, *state) error) (operations.Change, bool, error) {
 	if err := homeOf(home); err != nil {
-		return *ch, err
+		return *ch, false, err
 	}
 	if err := operations.ProfileName(profile); err != nil {
-		return *ch, err
+		return *ch, false, err
 	}
 	var notes []string
-	var kept error // the outcome of a submission that keeps the files
+	var submit error // the outcome of a submission that keeps the files
 	written, err := f.write(ctx, home, func(st *state) error {
 		if copied, err := f.copyProfile(st, profile); err != nil {
 			return err
@@ -230,13 +240,13 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 			return fmt.Errorf("%w: %s: %s", operations.ErrSubmission, s, ch.Error.Text)
 		case s == operations.ReasonNoAnswer:
 			ch.Outcome, ch.Reason = operations.RestartRequired, s
-			kept = fmt.Errorf("%w: restart-required: the socket did not answer; the change applies at the next start", operations.ErrSubmission)
+			submit = fmt.Errorf("%w: restart-required: the socket did not answer; the change applies at the next start", operations.ErrSubmission)
 		case s != "": // NoFinalResult, an id of each submission, or VerdictUnknown, of the one
 			ch.IDs, ch.Last = []reload.ID{1}, reload.Queued
 			if s == operations.NoFinalResult {
 				ch.IDs = append(ch.IDs, 2)
 			}
-			kept = fmt.Errorf("%w: %s: operation %v, last status %q", operations.ErrSubmission, s, ch.IDs, ch.Last)
+			submit = fmt.Errorf("%w: %s: operation %v, last status %q", operations.ErrSubmission, s, ch.IDs, ch.Last)
 		case ch.Result == nil:
 			ch.Outcome = operations.NotRunning
 		case ch.Result.Status != reload.Passed:
@@ -244,12 +254,13 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 		}
 		return nil
 	})
+	kept := err == nil
 	ch.Notes = append(append(written, notes...), ch.Notes...)
 	if err == nil {
-		err = kept
+		err = submit
 	}
 	if err == nil && ch.Result != nil && !operations.Shows(ch.Result, command, target) {
 		err = fmt.Errorf("%w: passed, and a later layer overrides %s %s", operations.ErrSubmission, command, target)
 	}
-	return *ch, err
+	return *ch, kept, err
 }

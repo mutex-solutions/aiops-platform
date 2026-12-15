@@ -107,7 +107,7 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 			}
 		}
 		sum := sha256.Sum256([]byte(c.Summary.ID + "@" + c.Summary.Version))
-		rep.Attestation = operations.Statement(c.Summary.ID, c.Summary.Version, hex.EncodeToString(sum[:]), defs, nil, c.Skipped)
+		rep.Attestation = operations.Statement(c.Summary.ID, c.Summary.Version, hex.EncodeToString(sum[:]), defs, nil, c.Skipped, c.Summary.Runtimes...)
 		return rep, nil
 	})
 }
@@ -135,7 +135,11 @@ func (s served) Smoke(_ context.Context, r operations.BuildRequest) (launch.Buil
 		case strings.Contains(repo, "@") || strings.LastIndex(repo, ":") > strings.LastIndex(repo, "/"):
 			return launch.Built{}, usage("--repository %s holds a tag or a digest: it takes <registry>/<repository>", repo)
 		}
-		if err := operations.SmokeForm(r); err != nil {
+		form := r
+		if s.f.remote() {
+			form.ModCache = "/" // remote code runs from a registry and reads no module cache (ADR-061 decision 55)
+		}
+		if err := operations.SmokeForm(form); err != nil {
 			return launch.Built{}, err
 		}
 		return s.f.cfg.Built, operations.Smoked(s.f.cfg.Built.Rows)
