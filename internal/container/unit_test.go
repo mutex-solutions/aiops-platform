@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -97,7 +98,10 @@ type world struct {
 	// exitAfterUp: the exit status of the instance that the fragment starts, 0 for one
 	// that keeps running
 	exitAfterUp int
-	ctx         context.Context // the context of Unit, the case's where nil
+	// failUp, failStart: docker compose up or the service manager creates the instance of
+	// the unit and then returns an error
+	failUp, failStart bool
+	ctx               context.Context // the context of Unit, the case's where nil
 }
 
 func newWorld(t testing.TB) *world { return newWorldIn(t, t.TempDir()) }
@@ -201,11 +205,14 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		}
 		if b := w.box(caseUnit); b != nil && b.project == caseUnit {
 			b.running, b.exitCode = w.exitAfterUp == 0, w.exitAfterUp
-			return nil, nil
+		} else {
+			w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: w.upUser, project: caseUnit, running: w.exitAfterUp == 0, pid: 42,
+				exitCode: w.exitAfterUp,
+				mounts:   []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 		}
-		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: w.upUser, project: caseUnit, running: w.exitAfterUp == 0, pid: 42,
-			exitCode: w.exitAfterUp,
-			mounts:   []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+		if w.failUp {
+			return nil, errors.New("exit status 1: failed to start the services of the fragment")
+		}
 		return nil, nil
 	case line == "docker info --format {{json .SecurityOptions}}":
 		if w.podman && !w.rootful && !w.sockRootful {
@@ -232,12 +239,14 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		}
 		return []byte("not-found\n"), nil
 	case c.Name == "systemctl" && a[0] == "start":
-		if w.box(caseUnit) != nil { // docker run --rm --name of the unit fails on the name once systemctl has returned
-			return nil, nil
+		if w.box(caseUnit) == nil { // docker run --rm --name of the unit fails on the name once systemctl has returned
+			w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", autoRemove: true, running: true, pid: 42,
+				mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+			w.nets[caseUnit] = w.unitNet()
 		}
-		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", autoRemove: true, running: true, pid: 42,
-			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
-		w.nets[caseUnit] = w.unitNet()
+		if w.failStart {
+			return nil, errors.New("exit status 1: Failed to start the unit")
+		}
 		return nil, nil
 	case c.Name == "systemctl" && a[0] == "stop":
 		if b := w.box(caseUnit); b != nil {
@@ -732,6 +741,30 @@ func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
 		!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
 		t.Errorf("start with a read that fails after the fragment: %v, ran %q; want the error and the instance stopped", err, w.calls)
 	}
+}
+
+// An error of the fragment after it created the instance stops what this run started,
+// whether docker compose up or the service manager returned it: the deferred removal
+// runs and the error says the instance was stopped (ADR-047 decision 36; s2b report
+// §4 (bv)).
+func TestUnitStartStopsTheInstanceWhenTheFragmentFailsAfterCreatingIt(t *testing.T) {
+	expectfail.Run(t, "start does not stop the instance that the fragment created when compose up or systemd start fails after creating it", func(t testing.TB) {
+		for _, c := range []struct {
+			name                     string
+			systemd, failUp, failStr bool
+		}{
+			{"docker compose up", false, true, false},
+			{"the systemd target", true, false, true},
+		} {
+			w := newWorld(t)
+			w.systemd, w.failUp, w.failStart = c.systemd, c.failUp, c.failStr
+			_, err := w.unit("start")
+			if err == nil || !strings.Contains(err.Error(), "the instance that this run started was stopped") ||
+				!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
+				t.Errorf("%s: start = %v, ran %q; want the error saying the instance that this run started was stopped and the container removed", c.name, err, w.calls)
+			}
+		}
+	})
 }
 
 // On the classic image store of Docker, container inspect reports the id of the image and
