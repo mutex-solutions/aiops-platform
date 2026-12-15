@@ -493,7 +493,8 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 		unread[id] = err
 	}
 	var out def.Renewed
-	var notes []string
+	var closedNotes, labelNotes []string
+	var fingerprint string
 	done, err := h.Write(ctx, Write{Command: "plugin renew-kernel",
 		Plan: func() ([]Change, error) {
 			if _, err := os.Stat(h.path("remote/kernel")); err != nil {
@@ -510,7 +511,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 				if err != nil {
 					return nil, err
 				}
-				notes = append(notes, n...)
+				closedNotes = append(closedNotes, n...)
 				dir := h.path("remote/instances/" + id)
 				files := map[string][]byte{"kernel.pem": cert}
 				for _, f := range []string{"key.pem", "cert.pem"} {
@@ -520,8 +521,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 				}
 				changes = append(changes, Change{Path: "remote/instances/" + id, Files: files, Instance: true})
 			}
-			out.Fingerprint = derSum(cert)
-			notes = append(notes, fmt.Sprintf("a new kernel pair was made for %s: %s", h.Dir, out.Fingerprint))
+			fingerprint = derSum(cert)
 			return append(changes, Change{Path: "remote/kernel", Files: map[string][]byte{"key.pem": key, "cert.pem": cert}}), nil
 		},
 		Applied: func(*Done) error {
@@ -530,15 +530,18 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 				if err != nil {
 					return err
 				}
-				notes = append(notes, n...)
+				labelNotes = append(labelNotes, n...)
 			}
 			return nil
 		},
 	})
-	out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, notes...)}
 	if err != nil {
+		out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, closedNotes, labelNotes)}
 		return out, err
 	}
+	out.Fingerprint = fingerprint
+	notes := slices.Concat(closedNotes, []string{fmt.Sprintf("a new kernel pair was made for %s: %s", h.Dir, out.Fingerprint)}, labelNotes)
+	out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, notes)}
 	var failed []string
 	for _, id := range ids {
 		u := l.restart(ctx, r.Caller, h, id, states[id], unread[id])
