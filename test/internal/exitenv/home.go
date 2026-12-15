@@ -79,8 +79,12 @@ func HomeTree(t testing.TB, home string) map[string]string {
 }
 
 // HomeAndDirs returns the tree of a home and of each extra dir for a step that
-// writes nothing in them.
+// writes nothing in them. The home is compared with HomeTree, so only the
+// contents of HomeKeeps are volatile; each extra dir never holds run/ and is
+// recorded with Tree and no skip.
 func HomeAndDirs(t testing.TB, home string, dirs ...string) map[string]string {
 	t.Helper()
-	return Tree(t, HomeKeeps(home), append([]string{home}, dirs...)...)
+	out := HomeTree(t, home)
+	maps.Copy(out, Tree(t, nil, dirs...))
+	return out
 }

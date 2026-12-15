@@ -177,12 +177,12 @@ func denyMajor(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home strin
 	m := clean.With()
 	m.T = t
 	for _, args := range [][]string{{"gate", a.spec, "--against", x.Signed}, {"install", a.spec, "--profile", "dev"}} {
-		before := exitenv.HomeTree(t, home)
+		before := exitenv.HomeAndDirs(t, home)
 		r := m.Run("", append([]string{"aiopsctl", "plugin"}, args...)...)
 		if r.Code != 1 || !slices.Equal(exitenv.DeniedChecks(r.Out+r.ErrOut), []int{3}) {
 			t.Errorf("%s: expected denial by check 3 alone: %d, %s%s", args[0], r.Code, r.Out, r.ErrOut)
 		}
-		if diff := exitenv.Changed(before, exitenv.HomeTree(t, home)); len(diff) != 0 {
+		if diff := exitenv.Changed(before, exitenv.HomeAndDirs(t, home)); len(diff) != 0 {
 			t.Errorf("%s of the incompatible copy changed %v", args[0], diff)
 		}
 	}

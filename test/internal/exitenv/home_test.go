@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // HomeKeeps must not hide changes under run/ or write.lock: only the known
@@ -119,33 +117,31 @@ func TestHomeAndDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(run, ".status.json.123"), []byte("temp"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "Tree with HomeKeeps drops write.lock and run/ entries and sees the temporary files under run/", func(t testing.TB) {
-		if diff := Changed(before, HomeAndDirs(t, home, dir)); len(diff) != 0 {
-			t.Errorf("a temporary file of an atomic write under run/ is a change: %v", diff)
-		}
-		if err := os.Remove(filepath.Join(run, ".status.json.123")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(filepath.Join(run, "status.json"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if diff := Changed(before, HomeAndDirs(t, home, dir)); !slices.Equal(diff, []string{filepath.Join(run, "status.json")}) {
-			t.Errorf("the mode of run/status.json changed: %v", diff)
-		}
-		if err := os.Chmod(filepath.Join(run, "status.json"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(filepath.Join(home, "write.lock")); err != nil {
-			t.Fatal(err)
-		}
-		if diff := Changed(before, HomeAndDirs(t, home, dir)); !slices.Equal(diff, []string{filepath.Join(home, "write.lock")}) {
-			t.Errorf("write.lock removed: %v", diff)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("changed"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if diff := Changed(before, HomeAndDirs(t, home, dir)); !slices.Equal(diff, []string{filepath.Join(home, "write.lock"), filepath.Join(dir, "note.txt")}) {
-			t.Errorf("the extra dir changed: %v", diff)
-		}
-	})
+	if diff := Changed(before, HomeAndDirs(t, home, dir)); len(diff) != 0 {
+		t.Errorf("a temporary file of an atomic write under run/ is a change: %v", diff)
+	}
+	if err := os.Remove(filepath.Join(run, ".status.json.123")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(run, "status.json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeAndDirs(t, home, dir)); !slices.Equal(diff, []string{filepath.Join(run, "status.json")}) {
+		t.Errorf("the mode of run/status.json changed: %v", diff)
+	}
+	if err := os.Chmod(filepath.Join(run, "status.json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, "write.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeAndDirs(t, home, dir)); !slices.Equal(diff, []string{filepath.Join(home, "write.lock")}) {
+		t.Errorf("write.lock removed: %v", diff)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeAndDirs(t, home, dir)); !slices.Equal(diff, []string{filepath.Join(home, "write.lock"), filepath.Join(dir, "note.txt")}) {
+		t.Errorf("the extra dir changed: %v", diff)
+	}
 }
