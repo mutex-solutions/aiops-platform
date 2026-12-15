@@ -14,7 +14,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The image of remote code is named so that Docker reads its registry as the host from
@@ -64,11 +63,9 @@ func TestRemoveNamesTheRemoteProfileItemItKeeps(t *testing.T) {
 	if err := readYAML(filepath.Join(home, layer), &items); err != nil || len(items) != 1 || items[0]["id"] != "echo-remote:echo" || items[0]["enabled"] != nil || items[0]["config"] == nil {
 		t.Fatalf("the kept profile layer: %v, %v", items, err)
 	}
-	expectfail.Run(t, "the check of other profiles overwrites the note of a kept remote item", func(t testing.TB) {
-		if !strings.Contains(strings.Join(ch.Notes, "\n"), `kept in `+layer+`: {"config":{"level":2},"id":"echo-remote:echo"}`) {
-			t.Errorf("notes %q do not name the kept item of %s", ch.Notes, layer)
-		}
-	})
+	if !strings.Contains(strings.Join(ch.Notes, "\n"), `kept in `+layer+`: {"config":{"level":2},"id":"echo-remote:echo"}`) {
+		t.Errorf("notes %q do not name the kept item of %s", ch.Notes, layer)
+	}
 }
 
 // In a process whose toolbox carries no Unit, Remove stops nothing, so it keeps the files

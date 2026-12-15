@@ -1081,7 +1081,10 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 				changes = append(changes, Change{Path: layer, Data: patch})
 			}
 			if remote = remoteCode(h, r.ID); remote {
-				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, r.ID, launch.Rendered{}); !left {
+				var notes []string
+				left, notes = l.enabledElsewhere(ctx, h, r.Profile, r.ID, launch.Rendered{})
+				ch.Notes = append(ch.Notes, notes...)
+				if !left {
 					revoke, changes = true, append(changes, revoked(h, r.ID)...)
 				}
 			}
