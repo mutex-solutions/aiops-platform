@@ -94,6 +94,57 @@ func TestInterpreterPipVendorLicences(t *testing.T) {
 	}
 }
 
+// pip itself and its 18 vendors in the archive's pip 26.3, as the verified
+// vendor manifest of that wheel gives them (`pip/_vendor/vendor.txt`, read
+// against the wheel); captured from the manifest, no external evidence. S2b
+// report §4 (bq) 3: the register case checked no part of the 12.5 table, so a
+// version change in it alone passed.
+func TestInterpreterPipVendorTable(t *testing.T) {
+	want := []string{
+		"pip 26.3",
+		"CacheControl 0.14.4",
+		"certifi 2026.10.23",
+		"distlib 0.4.4",
+		"distro 1.9.0",
+		"idna 3.20",
+		"msgpack 1.2.4",
+		"packaging 26.3",
+		"platformdirs 4.12.4",
+		"pygments 2.21.0",
+		"pyproject-hooks 1.3.3",
+		"requests 2.34.2",
+		"resolvelib 1.2.1",
+		"rich 15.0.0",
+		"setuptools 70.3.0",
+		"tomli 2.3.2",
+		"tomli-w 1.2.0",
+		"truststore 0.10.5",
+		"urllib3 2.8.0",
+	}
+	slices.Sort(want)
+	// One cell may hold two pins ("`tomli` 2.3.2; `tomli-w` 1.2.0"); an
+	// annotation after the version ("under `rich`", "as `pkg_resources`",
+	// pip's "itself") carries no pin. Rows match by pin, not order, path or prose.
+	pin := regexp.MustCompile("^`?([A-Za-z][A-Za-z0-9._-]*)`? +([0-9][0-9.]*)$")
+	var got []string
+	for _, cell := range strings.Split(documentSection(t, "design/licence-audit-2026-11.md", "### 12.5 ", "### 12.6 "), "|") {
+		for _, part := range strings.Split(cell, ";") {
+			part = strings.TrimSpace(part)
+			if j := strings.Index(part, ","); j >= 0 {
+				part = strings.TrimSpace(part[:j])
+			}
+			part = strings.TrimSuffix(part, " itself")
+			if m := pin.FindStringSubmatch(part); m != nil {
+				got = append(got, m[1]+" "+m[2])
+			}
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("licence record 12.5 pins %q; the manifest of the archive's pip gives %q", got, want)
+	}
+}
+
 // The exit uses the image as a tool and the template names it for the author to
 // pull (ADR-054 decisions 32 and 49). Both uses belong in the mode cell itself.
 func TestBaseImageUseModes(t *testing.T) {
