@@ -68,11 +68,13 @@ func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error)
 		}
 		return def.Written{}, refused("%v", err)
 	}
-	// The binary of the remote form goes at ./<name> of the build context, so a name that
-	// a path of the form begins with, as cmd, internal or fixtures, has no place for it
-	// (ADR-048 decision 28). A connector pack reads no runtime (ADR-061 decision 50).
+	// The binary of the remote Go form goes at ./<name> of the build context, so a name
+	// that a path of the form begins with, as cmd, internal or fixtures, has no place for
+	// it (ADR-048 decision 28). The Python form builds no binary at ./<name>, its entrypoint
+	// being python -m <package>, and a connector pack reads no runtime (ADR-061 decisions
+	// 50 and 51).
 	for p := range files {
-		if _, name, _ := strings.Cut(r.ID, "/"); runtime == "remote" && r.Registry != def.Connector && strings.SplitN(p, "/", 2)[0] == name {
+		if _, name, _ := strings.Cut(r.ID, "/"); lang == "go" && runtime == "remote" && strings.SplitN(p, "/", 2)[0] == name {
 			return def.Written{}, refused("the remote form of %s writes %s, and the binary of ./cmd/%s goes at ./%s of the build context of its image (ADR-048 decision 28): name the plugin otherwise", r.ID, p, name, name)
 		}
 	}
