@@ -1281,6 +1281,15 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("Install rolled back = %+v, %v; want ErrSubmission, the home restored and no note of a copied profile", ch, err)
 			}
 		})
+		rec.Run(t, "operations.O49 profile sanitize returns no note that no layer stops the profile when its write fails", func(t *testing.T) {
+			const holder = "a holder of the suite"
+			u := use(t, mount, Setup{Held: holder, LockWait: 50 * time.Millisecond})
+			before := u.home()
+			ch, err := u.ops.SanitizeProfile(t.Context(), operations.ProfileRequest{Caller: u.caller(), Home: u.s.Home})
+			if !errors.Is(err, operations.ErrLocked) || !strings.Contains(err.Error(), holder) || !reflect.DeepEqual(u.home(), before) || hasNote(ch, "no layer file") {
+				t.Errorf("SanitizeProfile while the lock is held = %+v, %v; want ErrLocked naming %q, nothing written and no note that no layer stops the profile", ch, err, holder)
+			}
+		})
 		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
 
 		rec.Run(t, caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
