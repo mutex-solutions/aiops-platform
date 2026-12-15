@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Step 4 names a test of the plugin that failed by its first subtest that failed and the
@@ -46,7 +48,7 @@ func TestStep4NamesAPackageThatDoesNotBuild(t *testing.T) {
 
 // stubGoTest puts a go command on PATH that prints the recorded go test -json stream in
 // testdata/<file>, so that own reads a stream of several packages without running go.
-func stubGoTest(t *testing.T, file string) {
+func stubGoTest(t testing.TB, file string) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("testdata", file))
 	if err != nil {
@@ -89,4 +91,36 @@ func TestStep4NamesABuildFailureBesideAFailedTest(t *testing.T) {
 	if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
 		t.Errorf("own = %+v, %v; want the build failure and the test failure %q", rep, err, want)
 	}
+}
+
+// Step 4 names the first failed subtest with the line that subtest logged, not the
+// earlier line of a passing sibling (§4 (cb); §4 (aq) 23; ADR-061 decision 47).
+func TestStep4NamesFailedSiblingNotPassedSiblingLog(t *testing.T) {
+	expectfail.Run(t, "step 4 attaches a passing sibling's log line to the failed subtest: §4 (cb) fixes it", func(t testing.TB) {
+		stubGoTest(t, "own_sibling_failure.json")
+		want := []string{
+			"TestSibling/bad (sib_test.go:20: the bound of bad)",
+			"TestSilentSibling/bad",
+		}
+		rep, err := own(t.Context(), t.TempDir())
+		if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
+			t.Errorf("own = %+v, %v; want %q", rep, err, want)
+		}
+	})
+}
+
+// Step 4 keeps identically named tests of different packages apart, in their first
+// failed subtest and its line (§4 (cb); §4 (aq) 23; ADR-061 decision 47).
+func TestStep4KeepsSameNamedTestsApartByPackage(t *testing.T) {
+	expectfail.Run(t, "step 4 mixes identically named tests across packages: §4 (cb) fixes it", func(t testing.TB) {
+		stubGoTest(t, "own_duplicate_names.json")
+		want := []string{
+			"TestSame/bad (a_test.go:12: failure in a)",
+			"TestSame/other (b_test.go:24: failure in b)",
+		}
+		rep, err := own(t.Context(), t.TempDir())
+		if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
+			t.Errorf("own = %+v, %v; want %q", rep, err, want)
+		}
+	})
 }
