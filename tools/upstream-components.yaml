@@ -56,6 +56,7 @@ entries:
       - {condition: "Baked in unmodified at the h1 sum the release's signed manifest records, on no base layer, so the image holds no package under GPL, LGPL or AGPL and its source offer says so", row: L5}
     evidence:
       - {source: "golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64 LICENSE, PATENTS and the licence files under src/", read: "2026-11-23", version: go1.26.8}
+      - {source: "internal/builder/stdnotices.txt, the list of the files of that tree's standard library whose headers carry a third-party notice, written by StdNotices (ADR-044 decision 27)", read: "2026-12-15", version: go1.26.8}
     mark: needs-approval
     sbom: "builder.spdx.json of the builder image: the toolchain module, the modules of its three modules.txt files, the two golang.org/fips140 modules, and aiopsctl with its build list (ADR-044 decision 5)"
     source: "the module zip of golang.org/toolchain at its pin, unmodified; THIRD_PARTY_LICENSES/ and SOURCE-OFFER of the builder image (ADR-044 decisions 5 and 17)"

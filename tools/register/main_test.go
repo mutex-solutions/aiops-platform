@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -498,26 +496,24 @@ func embedTree(t testing.TB) string {
 // 6 and 12): a new embedded file that is neither fails U7 naming it, and the embedded
 // files of the repository pass.
 func TestEveryEmbeddedFileIsClassified(t *testing.T) {
-	expectfail.Run(t, "U7 checks a fixed list of two embedded data sets and ignores every other embedded file", func(t testing.TB) {
-		root := embedTree(t)
-		t.Setenv("GOWORK", "")
-		err := runCheck(root)
-		if err == nil || !strings.Contains(err.Error(), "cmd/aiops/data.txt") {
-			t.Errorf("U7 on a tree that embeds an unclassified file: %v, want a finding naming cmd/aiops/data.txt", err)
+	root := embedTree(t)
+	t.Setenv("GOWORK", "")
+	err := runCheck(root)
+	if err == nil || !strings.Contains(err.Error(), "cmd/aiops/data.txt") {
+		t.Errorf("U7 on a tree that embeds an unclassified file: %v, want a finding naming cmd/aiops/data.txt", err)
+	}
+	embedded, err := readEmbedded(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"internal/authoring/spdx.txt", "internal/builder/spdx-corpus.tar.gz", "internal/builder/stdnotices.txt"} {
+		if !slices.Contains(embedded, want) {
+			t.Errorf("readEmbedded of the repository returns %v, which lacks %s", embedded, want)
 		}
-		embedded, err := readEmbedded(filepath.Join("..", ".."))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{"internal/authoring/spdx.txt", "internal/builder/spdx-corpus.tar.gz", "internal/builder/stdnotices.txt"} {
-			if !slices.Contains(embedded, want) {
-				t.Errorf("readEmbedded of the repository returns %v, which lacks %s", embedded, want)
-			}
-		}
-		if bad := check(repositoryRegister(t), inputs{embedded: embedded}); len(bad) > 0 {
-			t.Errorf("U7 fails the embedded files of the repository:\n%s", strings.Join(bad, "\n"))
-		}
-	})
+	}
+	if bad := check(repositoryRegister(t), inputs{embedded: embedded}); len(bad) > 0 {
+		t.Errorf("U7 fails the embedded files of the repository:\n%s", strings.Join(bad, "\n"))
+	}
 }
 
 // The modules build list of each signed distribution manifest, dist/distribution.yaml,
@@ -525,23 +521,21 @@ func TestEveryEmbeddedFileIsClassified(t *testing.T) {
 // path with no entry and a version that differs from its entry's pin or contains
 // version both fail.
 func TestDistributionModulesHeld(t *testing.T) {
-	expectfail.Run(t, "U7 reads dist/*.yaml only as text and checks no module of the distribution manifest", func(t testing.TB) {
-		in := baseInputs()
-		in.dist["dist/distribution.yaml"] = "modules:\n" +
-			"  - {path: example.org/lib, version: v1.1.0}\n" +
-			"  - {path: example.org/dep, version: v0.3.0}\n" +
-			"  - {path: example.org/new, version: v1.0.0}\n"
-		got := run(t, base, in)
-		for _, want := range []string{
-			"example.org/lib: the build selects v1.1.0, the pin is v1.0.0",
-			"example.org/dep: the build selects v0.3.0, the pin is v0.2.0",
-			"example.org/new v1.0.0: no entry",
-		} {
-			if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
-				t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
-			}
+	in := baseInputs()
+	in.dist["dist/distribution.yaml"] = "modules:\n" +
+		"  - {path: example.org/lib, version: v1.1.0}\n" +
+		"  - {path: example.org/dep, version: v0.3.0}\n" +
+		"  - {path: example.org/new, version: v1.0.0}\n"
+	got := run(t, base, in)
+	for _, want := range []string{
+		"example.org/lib: the build selects v1.1.0, the pin is v1.0.0",
+		"example.org/dep: the build selects v0.3.0, the pin is v0.2.0",
+		"example.org/new v1.0.0: no entry",
+	} {
+		if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
 		}
-	})
+	}
 }
 
 // elected is one side of an OR group, and the ids checked against the modes are the AND
@@ -549,41 +543,37 @@ func TestDistributionModulesHeld(t *testing.T) {
 // an elected id outside the OR sides fails, and an LGPL AND term still fails L7 beside
 // an OR group.
 func TestElectedSideAndAndTerms(t *testing.T) {
-	expectfail.Run(t, "U7 accepts elected anywhere in the licence and drops the AND terms when an OR is present", func(t testing.TB) {
-		outside := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
-			"licence: Apache-2.0 AND MIT AND (Apache-2.0 OR GPL-2.0-or-later)\n    elected: MIT\n    verdict: ok\n    modes: [link]", 1)
-		if outside == base {
-			t.Fatal("base holds no lib licence")
-		}
-		if got := run(t, outside, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: licence holds OR") }) {
-			t.Errorf("U7 accepts elected MIT, which is no side of the OR group: %q", got)
-		}
-		lgpl := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
-			"licence: MIT AND LGPL-2.1-only AND (Apache-2.0 OR GPL-2.0-or-later)\n    elected: Apache-2.0\n    verdict: ok\n    modes: [link]", 1)
-		if got := run(t, lgpl, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: linked licence LGPL-2.1-only is outside L7") }) {
-			t.Errorf("U7 drops the LGPL AND term beside an OR group: %q", got)
-		}
-	})
+	outside := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+		"licence: Apache-2.0 AND MIT AND (Apache-2.0 OR GPL-2.0-or-later)\n    elected: MIT\n    verdict: ok\n    modes: [link]", 1)
+	if outside == base {
+		t.Fatal("base holds no lib licence")
+	}
+	if got := run(t, outside, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: licence holds OR") }) {
+		t.Errorf("U7 accepts elected MIT, which is no side of the OR group: %q", got)
+	}
+	lgpl := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+		"licence: MIT AND LGPL-2.1-only AND (Apache-2.0 OR GPL-2.0-or-later)\n    elected: Apache-2.0\n    verdict: ok\n    modes: [link]", 1)
+	if got := run(t, lgpl, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: linked licence LGPL-2.1-only is outside L7") }) {
+		t.Errorf("U7 drops the LGPL AND term beside an OR group: %q", got)
+	}
 }
 
 // An entry with mode pull, or a shipped upstream image, carries its images (ADR-054
 // decision 3, table row images); the builder image, which the project builds itself and
 // whose evidence names dist/builder/image.yaml, is exempt.
 func TestImagesRequiredWhenPulledOrShipped(t *testing.T) {
-	expectfail.Run(t, "U7 does not check that an entry with mode pull or a shipped image has images", func(t testing.TB) {
-		const images = "    images:\n      - {ref: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", key: store}\n"
-		pulled := strings.Replace(base, images, "", 1)
-		if pulled == base {
-			t.Fatal("base holds no images of store")
-		}
-		if got := run(t, pulled, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "store: images") }) {
-			t.Errorf("U7 passes a pull entry with no images: %q", got)
-		}
-		shipped := strings.Replace(pulled, "modes: [pull]", "modes: [ship]\n    sbom: the image SBOM\n    source: THIRD_PARTY_LICENSES/ of the image", 1)
-		if got := run(t, shipped, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "store: images") }) {
-			t.Errorf("U7 passes a shipped upstream image with no images: %q", got)
-		}
-	})
+	const images = "    images:\n      - {ref: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", key: store}\n"
+	pulled := strings.Replace(base, images, "", 1)
+	if pulled == base {
+		t.Fatal("base holds no images of store")
+	}
+	if got := run(t, pulled, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "store: images") }) {
+		t.Errorf("U7 passes a pull entry with no images: %q", got)
+	}
+	shipped := strings.Replace(pulled, "modes: [pull]", "modes: [ship]\n    sbom: the image SBOM\n    source: THIRD_PARTY_LICENSES/ of the image", 1)
+	if got := run(t, shipped, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "store: images") }) {
+		t.Errorf("U7 passes a shipped upstream image with no images: %q", got)
+	}
 }
 
 // The readers of 00 §3.2, of the AGPL boundary list and of the licence record find

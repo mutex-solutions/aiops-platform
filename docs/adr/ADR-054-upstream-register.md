@@ -194,6 +194,15 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
    nothing of the project ships or deploys a program of those modes. The register check
    follows with the first such entry.
 
+   Note of 2026-12-15, decided under the owner's delegation of 2026-12-05: U7 requires
+   `images` of an entry with mode `pull` and of a shipped upstream image with mode
+   `ship`; a tool baked into an image (mode `tool` beside `ship`) is no image of its
+   own. An image that the project builds itself is exempt: the builder image has role
+   `builder` and evidence that names `dist/builder/image.yaml`, and its digest is each
+   release's (ADR-044 decision 1), so the register pins none. Not taken: a per-release
+   digest recorded in the register, and a new key for an image the project builds
+   itself.
+
 4. **Enumerations.** `form`: `process`, `library`, `service`, `content`, `contract`, `port`
    (licence:210). `verdict`: `ok`, `ok-with-conditions`, `optional-plugin-only`,
    `replace-or-rebuild`, `unverified` (`08:1324`). `mark`: `suffix-ok`, `needs-approval`,
