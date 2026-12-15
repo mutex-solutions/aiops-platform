@@ -250,6 +250,33 @@ func TestLineCapsInStep(t *testing.T) {
 	}
 }
 
+// The race-built tests of plugins/operations/internal/operations take 465 to 590 s
+// beside two other copies (report §4 (as), its closing paragraph), and nine runs of
+// the line passed go test's default bound of ten minutes under load. make check and the
+// test job of CI each run the package with an explicit bound of its own, and the rest
+// of the root module still runs under the same short race sweep.
+func TestOperationsRaceTestsHaveABound(t *testing.T) {
+	const (
+		pkg  = "./plugins/operations/internal/operations"
+		want = "go test -race -short -count=1 -timeout 30m " + pkg
+	)
+	for _, file := range []string{"../../Makefile", "../../.github/workflows/ci.yml"} {
+		var found bool
+		for _, c := range commands(t, file) {
+			if !strings.Contains(c, pkg) {
+				continue
+			}
+			found = true
+			if c != want {
+				t.Errorf("%s runs the operations tests as %q, want %q", file, c, want)
+			}
+		}
+		if !found {
+			t.Errorf("%s gives %s no command of its own with the bound of its race tests", file, pkg)
+		}
+	}
+}
+
 // The in-step tests read the commands that the check target of the Makefile and the test
 // job of CI run, and no line that is a comment: a cap or a fence that is commented out,
 // or that another target or job runs, runs in neither. Nor does one whose failure the
