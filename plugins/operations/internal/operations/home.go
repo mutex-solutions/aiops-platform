@@ -108,6 +108,7 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 	if err := h.snapshot(changes); err != nil {
 		return done, errors.Join(err, os.RemoveAll(h.path(snapshotNew)))
 	}
+	kept := slices.Clone(done.Notes) // what the write kept, before Applied adds its notes
 	err = h.apply(ctx, changes, &done)
 	if err == nil && w.Applied != nil {
 		err = w.Applied(&done)
@@ -130,7 +131,7 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 		if rerr := h.restore(rctx); rerr != nil {
 			return Done{}, fmt.Errorf("%w; the restore stopped, and the next writer restores %s: %v", err, h.path(snapshotDir), rerr)
 		}
-		return Done{Notes: append(done.Notes, "restored the home from its snapshot")}, err
+		return Done{Notes: append(kept, "restored the home from its snapshot")}, err
 	}
 	if err := h.drop(); err != nil {
 		return done, err

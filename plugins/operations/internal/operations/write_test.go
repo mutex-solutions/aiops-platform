@@ -18,8 +18,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // newHome returns a home in a fresh directory with trust.yaml "before\n", which the
@@ -488,22 +486,20 @@ func TestAStoppedRestoreResumes(t *testing.T) {
 func TestRestoredWriteDropsTheNotesOfApplied(t *testing.T) {
 	h := newHome(t)
 	refused := errors.New("the label is refused")
-	expectfail.Run(t, "Home.Write returns the Applied notes of a write it restored", func(t testing.TB) {
-		done, err := h.Write(t.Context(), Write{Command: "test",
-			Plan: plan([]Change{{Path: "trust.yaml", Data: []byte("after\n")}}),
-			Applied: func(d *Done) error {
-				d.Notes = append(d.Notes, "labelled the path of the write")
-				return refused
-			},
-		})
-		if !errors.Is(err, refused) {
-			t.Fatalf("write: %v; want the refusal of Applied", err)
-		}
-		if slices.ContainsFunc(done.Notes, func(n string) bool { return strings.Contains(n, "labelled") }) {
-			t.Errorf("notes %q; want no note of Applied once the write is restored", done.Notes)
-		}
-		if !slices.Contains(done.Notes, "restored the home from its snapshot") {
-			t.Errorf("notes %q; want the note that says the snapshot was restored", done.Notes)
-		}
+	done, err := h.Write(t.Context(), Write{Command: "test",
+		Plan: plan([]Change{{Path: "trust.yaml", Data: []byte("after\n")}}),
+		Applied: func(d *Done) error {
+			d.Notes = append(d.Notes, "labelled the path of the write")
+			return refused
+		},
 	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("write: %v; want the refusal of Applied", err)
+	}
+	if slices.ContainsFunc(done.Notes, func(n string) bool { return strings.Contains(n, "labelled") }) {
+		t.Errorf("notes %q; want no note of Applied once the write is restored", done.Notes)
+	}
+	if !slices.Contains(done.Notes, "restored the home from its snapshot") {
+		t.Errorf("notes %q; want the note that says the snapshot was restored", done.Notes)
+	}
 }
