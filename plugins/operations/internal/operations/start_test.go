@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -644,6 +645,18 @@ func TestTheInstanceOfAnotherHomeIsNoUnitOfThisHome(t *testing.T) {
 			t.Errorf("%s beside the instance of another home: %+v, %v; want not-running, no command and that instance left", method, u, err)
 		}
 	}
+}
+
+// A stopped container is worded as not the unit, with its exit status, and not as one
+// that runs (s2b-report §4 (aq) 7; ADR-061 decision 45).
+func TestWordedStoppedInstanceNamesItsExitStatus(t *testing.T) {
+	expectfail.Run(t, "operations: a stopped container is worded as running and without its exit status", func(t testing.TB) {
+		x := launch.UnitRefusal{Point: launch.PointNotUnit, Object: "remote-plugin-x", Found: []string{"not running", "exit status 7"}, Stopped: true}
+		want := "operations: refused: a container named remote-plugin-x is not the unit of acme/echo-remote of /site: not running, exit status 7: the instance that this run started was stopped"
+		if got := worded(&x, "acme/echo-remote", "/site").Error(); got != want {
+			t.Errorf("worded = %q; want %q", got, want)
+		}
+	})
 }
 
 // A state read of one unit that fails with another error than ErrNoRuntime ends no step of

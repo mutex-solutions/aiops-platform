@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -52,6 +53,7 @@ type box struct {
 	networks   []string
 	running    bool
 	pid        int
+	exitCode   int
 }
 
 // net is a network of the fake runtime.
@@ -64,7 +66,7 @@ type fnet struct {
 // world is the fake runtime of a case: its containers and networks, what the service
 // manager holds, and the commands that Unit ran.
 type world struct {
-	t        *testing.T
+	t        testing.TB
 	home     string
 	podman   bool
 	rootful  bool
@@ -93,14 +95,17 @@ type world struct {
 	// badFragment: docker compose config refuses the fragment, as it refuses a key that
 	// its schema lacks
 	badFragment bool
+	// exitAfterUp: the exit status of the instance that the fragment starts, 0 for one
+	// that keeps running
+	exitAfterUp int
 	ctx         context.Context // the context of Unit, the case's where nil
 }
 
-func newWorld(t *testing.T) *world { return newWorldIn(t, t.TempDir()) }
+func newWorld(t testing.TB) *world { return newWorldIn(t, t.TempDir()) }
 
 // newWorldIn is newWorld on the home named, which a case gives where the path matters,
 // as one that holds a $.
-func newWorldIn(t *testing.T, home string) *world {
+func newWorldIn(t testing.TB, home string) *world {
 	dir := filepath.Join(home, "remote", "units", "acme", "echo-remote")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -196,11 +201,12 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			w.nets[caseUnit] = w.unitNet()
 		}
 		if b := w.box(caseUnit); b != nil && b.project == caseUnit {
-			b.running = true
+			b.running, b.exitCode = w.exitAfterUp == 0, w.exitAfterUp
 			return nil, nil
 		}
-		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: w.upUser, project: caseUnit, running: true, pid: 42,
-			mounts: []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
+		w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: w.upUser, project: caseUnit, running: w.exitAfterUp == 0, pid: 42,
+			exitCode: w.exitAfterUp,
+			mounts:   []mount{{"bind", w.instance(), "/aiops/identity", false}}, networks: []string{caseUnit}})
 		return nil, nil
 	case line == "docker info --format {{json .SecurityOptions}}":
 		if w.podman && !w.rootful && !w.sockRootful {
@@ -274,7 +280,7 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 				image = classicID
 			}
 		}
-		return json.Marshal([]any{map[string]any{"Name": "/" + b.name, "Image": image, "State": map[string]any{"Running": b.running, "Pid": b.pid},
+		return json.Marshal([]any{map[string]any{"Name": "/" + b.name, "Image": image, "State": map[string]any{"Running": b.running, "Pid": b.pid, "ExitCode": b.exitCode},
 			"Config":     map[string]any{"Image": b.image, "User": b.user, "Labels": map[string]string{"com.docker.compose.project": b.project}},
 			"HostConfig": map[string]any{"AutoRemove": b.autoRemove},
 			"Mounts":     b.mounts, "NetworkSettings": map[string]any{"Networks": nets, "Ports": map[string]any{"7443/tcp": nil}}}})
@@ -835,6 +841,21 @@ func TestUnitStartOnTheSystemdTargetRefusesAStoppedContainerItDidNotMake(t *test
 	if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running"}) || w.ran("docker rm") || w.ran("systemctl start") || w.box(caseUnit) == nil {
 		t.Errorf("start on the systemd target beside a stopped container that the fragment did not make: %v, ran %q; want the refusal of the container with nothing started or removed", err, w.calls)
 	}
+}
+
+// An instance that exits at once is refused with its exit status as a number, before
+// the container is removed (s2b-report §4 (aq) 7).
+func TestUnitStartRefusesAnInstanceThatExitsAtOnceWithItsExitStatus(t *testing.T) {
+	expectfail.Run(t, "container: the refusal of an exited instance carries no exit status", func(t testing.TB) {
+		w := newWorld(t)
+		w.exitAfterUp = 7
+		_, err := w.unit("start")
+		var x *launch.UnitRefusal
+		if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running", "exit status 7"}) ||
+			!x.Stopped || w.box(caseUnit) != nil {
+			t.Errorf("start of an instance that exits at once: %v, %+v, ran %q; want the refusal with the exit status, stopped, and the container removed", err, x, w.calls)
+		}
+	})
 }
 
 // A state read that fails still reports the target, from the unit file that install
