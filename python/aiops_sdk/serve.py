@@ -113,20 +113,15 @@ class Host:
         """hello answers the call of the handshake (decisions 2, 3 and 19)."""
         _calls.check_identity(self, grpc_ctx, "Hello")
         peer = grpc_ctx.peer()
-        with self.lock:
-            existing = self.connections.get(peer)
-            refused = self.credentials is not None and existing is not None
-            if not refused:
-                if self.credentials is None:
-                    self.connections.pop(peer, None)
-                conn = self.connections[peer] = Conn()
-                conn.hello = True
-                pending = [p for p, c in self.connections.items() if c.hello and not c.session]
-                for oldest in pending[: max(0, len(pending) - PENDING_HELLOS)]:
-                    self.connections.pop(oldest, None)
-        if refused:
+
+        def refuse_duplicate():
             self.log.warning("refused a second Hello on its connection: peer %s", peer)
             _calls.abort(grpc_ctx, errors.protocol("a second Hello on its connection"))
+
+        with self.lock:
+            refused = self.credentials is not None and peer in self.connections
+        if refused:
+            refuse_duplicate()
         # With TLS each connection has a peer of its own, and one connection carries one
         # Hello exchange (decisions 2 and 5), so a second Hello on one connection is
         # refused, whether or not its Session opened; the entry is removed when its
@@ -134,9 +129,12 @@ class Host:
         # Unix socket every connection has the same peer string, so two connections cannot
         # be told apart (the ceiling of G4-D48, reading 10 of the addition of 2026-12-01
         # under decision 35): a Hello there replaces the entry, and the kernel side's
-        # reconnect is a new Hello. Entries whose Hello was not followed by a Session are
-        # bounded to PENDING_HELLOS, the oldest evicted; a Session whose entry was evicted
-        # is refused protocol as a session that does not follow one Hello, and the proxy
+        # reconnect is a new Hello. A Hello is validated before it changes any entry, so
+        # an invalid Hello leaves the map as it was; a completely initialized connection
+        # is published under the lock, with its common major, after the second-Hello
+        # check is repeated. Entries whose Hello was not followed by a Session are bounded
+        # to PENDING_HELLOS, the oldest evicted; a Session whose entry was evicted is
+        # refused protocol as a session that does not follow one Hello, and the proxy
         # fails as decision 18 has it (a denial is not "not ready").
         name, size = hello_bound(raw)
         if name:
@@ -150,11 +148,22 @@ class Host:
         if message.kind != handshake_pb2.KERNEL:
             self.log.warning("refused a Hello of another kind than KERNEL: peer %s, kind %d", grpc_ctx.peer(), message.kind)
             _calls.abort(grpc_ctx, errors.protocol(f"a Hello of kind {message.kind}, not KERNEL"))
+        conn = Conn()
+        conn.hello = True
+        conn.major = any(major in message.majors for major in MAJORS)
+        with self.lock:
+            refused = self.credentials is not None and peer in self.connections
+            if not refused:
+                self.connections[peer] = conn
+                pending = [p for p, c in self.connections.items() if c.hello and not c.session]
+                for oldest in pending[: max(0, len(pending) - PENDING_HELLOS)]:
+                    self.connections.pop(oldest, None)
+        if refused:
+            refuse_duplicate()
         entries = " ".join(f"{json.dumps(k)}={json.dumps(message.diagnostics[k])}" for k in sorted(message.diagnostics))
         self.log.info("accepted a Hello: peer %s, majors %s, diagnostics %s", grpc_ctx.peer(), list(message.majors), entries)
         if self.credentials is not None:
             self.log.info("the kernel: name %s, fingerprint %s", kernel_name(grpc_ctx), _calls.fingerprint(self.credentials.kernel_der))
-        conn.major = any(major in message.majors for major in MAJORS)
         if not conn.major:
             self.log.warning("no common major: kernel %s, plugin %s", list(message.majors), list(MAJORS))
         answer = handshake_pb2.Hello(majors=list(MAJORS), kind=handshake_pb2.PLUGIN, diagnostics=diagnostics())

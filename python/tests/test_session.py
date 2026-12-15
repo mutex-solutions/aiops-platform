@@ -565,7 +565,6 @@ def invalid_hellos():
 
 
 @pytest.mark.parametrize("bad,code,reason,details", invalid_hellos())
-@pytest.mark.xfail(strict=True, reason="expectfail: an invalid Hello mutates the connection map before validation")
 def test_an_invalid_hello_leaves_accepted_connections_and_keeps_duplicate_precedence(bad, code, reason, details):
     """An invalid Hello changes no entry and evicts none; a second Hello on a TLS connection is still protocol first (d2, d5, d19, G4-D48)."""
     host = tls_host()
@@ -592,7 +591,6 @@ def test_an_invalid_hello_leaves_accepted_connections_and_keeps_duplicate_preced
 
 
 @pytest.mark.parametrize("bad,code,reason,details", invalid_hellos())
-@pytest.mark.xfail(strict=True, reason="expectfail: an invalid Hello replaces a Unix connection before validation")
 def test_an_invalid_hello_does_not_replace_a_unix_connection(bad, code, reason, details):
     """On a Unix socket an invalid Hello leaves the accepted entry in place (d2, d5, d19, G4-D48)."""
     host = serve_host()
@@ -609,7 +607,6 @@ def test_an_invalid_hello_does_not_replace_a_unix_connection(bad, code, reason, 
     assert entry.hello and entry.major and not entry.session
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: Hello publishes its connection before its major is set")
 def test_a_hello_publishes_a_connection_only_with_its_major(monkeypatch):
     """No caller sees a Hello connection before its validation and common major are set (d2, d5, G4-D48)."""
     host = tls_host()
@@ -640,9 +637,36 @@ def test_a_hello_publishes_a_connection_only_with_its_major(monkeypatch):
     finally:
         release.set()
         thread.join(timeout=5)
-    assert isinstance(outcome[0], bytes)
+    assert not thread.is_alive() and len(outcome) == 1 and isinstance(outcome[0], bytes)
     conn = host.connections["peer"]
     assert conn.hello and conn.major and not conn.session
+
+
+def test_a_hello_accepted_during_validation_keeps_its_connection(monkeypatch):
+    """A competing Hello wins during validation; refuse the other outside the map lock."""
+    host = tls_host()
+    raw, original = kernel_hello(), serve.hello_bound
+    accepted = []
+
+    def validate(data):
+        monkeypatch.setattr(serve, "hello_bound", original)
+        host.hello(raw, hello_context("peer"))
+        accepted.append(host.connections["peer"])
+        return original(data)
+
+    ctx = hello_context("peer")
+    abort = ctx.abort
+
+    def refuse(code, details):
+        assert not host.lock.locked()
+        abort(code, details)
+
+    monkeypatch.setattr(serve, "hello_bound", validate)
+    monkeypatch.setattr(ctx, "abort", refuse)
+    with pytest.raises(Abort):
+        host.hello(raw, ctx)
+    assert ctx.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+    assert accepted == [host.connections["peer"]]
 
 
 # The session.
