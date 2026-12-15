@@ -669,6 +669,51 @@ def test_a_hello_accepted_during_validation_keeps_its_connection(monkeypatch):
     assert accepted == [host.connections["peer"]]
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: a second session on a Unix socket is accepted")
+def test_a_second_session_on_a_unix_socket_is_refused():
+    """One session per accepted Hello on a Unix socket too, while a fresh Hello reconnects and an old session's end keeps a newer entry (d4, d5, G4-D48)."""
+    host = serve_host()
+    raw = kernel_hello()
+    hello = hello_context("unix:")
+    host.hello(raw, hello)
+    entry = host.connections["unix:"]
+    requests = Requests()
+    iterator = host.session(requests, hello)
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    try:
+        second = hello_context("unix:")
+        with pytest.raises(Abort):
+            host.session(Requests(), second)
+        assert second.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert second.details == "a second session on its connection"
+        assert second.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+        assert host.connections["unix:"] is entry
+        assert entry.session
+        fresh_ctx = hello_context("unix:")
+        host.hello(raw, fresh_ctx)
+        fresh = host.connections["unix:"]
+        assert fresh is not entry and fresh.hello and fresh.major and not fresh.session
+    finally:
+        requests.end()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert host.connections == {"unix:": fresh}
+    fresh_requests = Requests()
+    fresh_iterator = host.session(fresh_requests, fresh_ctx)
+    fresh_thread = threading.Thread(target=lambda: list(fresh_iterator), daemon=True)
+    fresh_thread.start()
+    fresh_requests.end()
+    fresh_thread.join(timeout=5)
+    assert not fresh_thread.is_alive()
+    assert host.connections == {}
+    after = hello_context("unix:")
+    with pytest.raises(Abort):
+        host.session(Requests(), after)
+    assert after.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert after.details == "a session that does not follow one Hello with a common major on its connection"
+
+
 # The session.
 
 
