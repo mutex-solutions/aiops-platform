@@ -638,6 +638,37 @@ def test_the_command_line_forms_of_the_decision(tmp_path):
     assert _cli.main(["new"]) == 2
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: invalid UTF-8 in plugin.toml prints a traceback")
+def test_invalid_utf8_in_plugin_toml_is_refused_in_one_line(tmp_path, capsys):
+    """Invalid UTF-8 in plugin.toml is a ManifestError naming plugin.toml (ADR-041 d35; G4-D13)."""
+    from aiops_sdk import _cli
+
+    directory = plugin(tmp_path, text=TOML.format(name="bad-utf8"), name="bad-utf8")
+    (directory / "plugin.toml").write_bytes(b'id = "\xff"\n')
+    with pytest.raises(manifest().ManifestError) as refused:
+        manifest().build(directory)
+    assert "plugin.toml" in str(refused.value)
+    assert _cli.main(["manifest", str(directory)]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("aiops-sdk: ") and "plugin.toml" in lines[0]
+    assert not (directory / "plugin.yaml").exists()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a module import that raises SystemExit is not refused")
+def test_a_module_whose_import_exits_zero_is_refused_in_one_line(tmp_path, capsys):
+    """A BaseException other than KeyboardInterrupt in the import is one refusal line (G4-D13)."""
+    from aiops_sdk import _cli
+
+    directory = plugin(tmp_path, text=TOML.format(name="exits"), source="import sys\nsys.exit(0)\n", name="exits")
+    with pytest.raises(manifest().ManifestError) as refused:
+        manifest().build(directory)
+    assert "plugin.toml" in str(refused.value) and "does not import" in str(refused.value)
+    assert _cli.main(["manifest", str(directory)]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("aiops-sdk: ")
+    assert not (directory / "plugin.yaml").exists()
+
+
 def test_dir_stands_first_on_the_path_so_a_package_beside_plugin_toml_imports(tmp_path):
     """The command imports the module of DIR, wherever the process runs from."""
     directory = tmp_path / "package-plugin"
