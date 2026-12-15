@@ -451,6 +451,16 @@ def test_every_key_of_decision_25_round_trips(tmp_path):
     assert "instantiable" not in fields
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: an empty tested list is written as null")
+def test_an_empty_list_in_a_table_entry_is_written_as_brackets(tmp_path):
+    """An empty list of a table entry is [] (ADR-048 decision 27)."""
+    text = EVERY_KEY_TOML.replace('tested = ["9.4"]', "tested = []")
+    directory = plugin(tmp_path, text=text, source=EVERY_KEY_MODULE, name="empty-tested")
+    written = document(directory)
+    assert "  tested: []\n" in written
+    assert yaml_read(written)["integrates"][0]["tested"] == []
+
+
 @pytest.mark.parametrize("fault", sorted(refusals()), ids=sorted(refusals()))
 def test_a_key_a_table_or_a_form_outside_the_table_is_refused(tmp_path, fault):
     """A key, a table or a TOML form outside decision 25's table is refused."""
