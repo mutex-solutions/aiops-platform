@@ -25,6 +25,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -596,6 +597,90 @@ func TestInstallKeepsClosedDirNotesOfARestoredWrite(t *testing.T) {
 	if serr != nil || st.Mode().Perm() != 0o700 || !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, closed) }) {
 		t.Errorf("%s is %v, %v with the notes %q; want it at mode 0700 and the note %q once the write is restored", instances, st.Mode().Perm(), serr, ch.Notes, closed)
 	}
+}
+
+// The notes of closed() say that a directory of another mode was set to 0700 before the
+// snapshot, and that change stays when a later chmod, pairs or withLine fails: closed,
+// remoteChanges, Install, Start and RenewKernel keep them, and restore no note of an
+// uncommitted write (ADR-047 decision 30; s2b report §4 (by) 2).
+func TestClosedNotesSurviveLaterFailures(t *testing.T) {
+	outer := t
+	expectfail.Run(t, "closed notes of changed directory modes are lost when a later chmod, pairs or withLine fails", func(t testing.TB) {
+		hasNote := func(notes []string, path string) bool {
+			note := "set " + path + " to mode 0700"
+			return slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, note) })
+		}
+		l := Library{Box: newRemoteBox(), LockWait: time.Second}
+		p := newPublisher(outer, l, "remote")
+		spec, _ := p.publish(outer, remotePlugin, true)
+
+		// A malformed endpoint table refuses the write in remoteChanges after closed() closed
+		// the directories above the instance.
+		home := filepath.Join(t.TempDir(), "home")
+		p.trusts(outer, home)
+		instances := filepath.Join(home, "remote", "instances")
+		if err := errors.Join(os.MkdirAll(instances, 0o755), os.Chmod(instances, 0o755), os.Chmod(filepath.Join(home, "remote"), 0o700),
+			os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]} trailing`), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		ch, err := p.install(outer, home, "dev", spec)
+		st, serr := os.Stat(instances)
+		if !errors.Is(err, def.ErrRefused) || serr != nil || st.Mode().Perm() != 0o700 || len(ch.Written) != 0 || !hasNote(ch.Notes, instances) {
+			t.Errorf("Install over a malformed endpoint table = %+v, %v, mode %v; want ErrRefused, nothing written and the closed note of %s", ch, err, st.Mode().Perm(), instances)
+		}
+
+		// A kernel pair that is not whole refuses the write in remoteChanges after closed().
+		home2 := filepath.Join(t.TempDir(), "home")
+		p.trusts(outer, home2)
+		instances2 := filepath.Join(home2, "remote", "instances")
+		if err := errors.Join(os.MkdirAll(instances2, 0o755), os.Chmod(instances2, 0o755), os.Chmod(filepath.Join(home2, "remote"), 0o700),
+			os.MkdirAll(filepath.Join(home2, "remote", "kernel"), 0o700), os.WriteFile(filepath.Join(home2, "remote", "kernel", "key.pem"), []byte("key"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		ch, err = p.install(outer, home2, "dev", spec)
+		st, serr = os.Stat(instances2)
+		if !errors.Is(err, def.ErrRefused) || serr != nil || st.Mode().Perm() != 0o700 || len(ch.Written) != 0 || !hasNote(ch.Notes, instances2) {
+			t.Errorf("Install over a kernel pair that is not whole = %+v, %v, mode %v; want ErrRefused, nothing written and the closed note of %s", ch, err, st.Mode().Perm(), instances2)
+		}
+
+		// closed() keeps the note of a directory it closed when a later directory fails to
+		// stat.
+		home3 := filepath.Join(t.TempDir(), "home")
+		if err := errors.Join(os.Mkdir(home3, 0o755), os.Chmod(home3, 0o755), os.Symlink("remote", filepath.Join(home3, "remote"))); err != nil {
+			t.Fatal(err)
+		}
+		notes, cerr := closed(Home{Dir: home3}, "acme/echo-remote", os.Geteuid())
+		if cerr == nil || !hasNote(notes, home3) {
+			t.Errorf("closed with a later stat that fails = %q, %v; want the error and the closed note of %s", notes, cerr, home3)
+		}
+
+		// Start keeps the closed note when closed() fails after closing the home, and keeps no
+		// note of a credential that was not written.
+		b := newUnitBox()
+		l2, home4 := site(outer, b)
+		acme4 := filepath.Join(home4, "remote", "instances", "acme")
+		if err := errors.Join(os.Chmod(home4, 0o755), os.RemoveAll(acme4), os.Symlink("acme", acme4)); err != nil {
+			t.Fatal(err)
+		}
+		s, err := start(t, l2, home4, nil)
+		if err == nil || !hasNote(s.Change.Notes, home4) || slices.Contains(s.Change.Notes, "a new credential was made for acme/echo-remote") {
+			t.Errorf("Start with a later stat that fails = %+v, %v; want an error, the closed note of %s and no credential note", s.Change, err, home4)
+		}
+
+		// RenewKernel keeps the closed note when closed() fails after closing the home, and
+		// keeps no note of a kernel pair that was not written.
+		b5 := newUnitBox()
+		l5, home5 := site(outer, b5)
+		acme5 := filepath.Join(home5, "remote", "instances", "acme")
+		if err := errors.Join(os.Chmod(home5, 0o755), os.RemoveAll(acme5), os.Symlink("acme", acme5)); err != nil {
+			t.Fatal(err)
+		}
+		r, err := l5.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home5})
+		if err == nil || r.Fingerprint != "" || len(r.Change.Written) != 0 || !hasNote(r.Change.Notes, home5) ||
+			slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.HasPrefix(n, "a new kernel pair was made") }) {
+			t.Errorf("RenewKernel with a later stat that fails = %+v, %v; want an error, no fingerprint, nothing written, the closed note of %s and no new-pair note", r, err, home5)
+		}
+	})
 }
 
 // handSpec pushes an artifact of acme/echo-remote packed by hand, whose statement names
