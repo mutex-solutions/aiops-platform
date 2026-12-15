@@ -27,7 +27,8 @@ func HomeKeeps(home string) []string {
 		filepath.Join(run, "process.lock"),
 		filepath.Join(run, "reload.sock"),
 		filepath.Join(run, "reload.lock"),
-		filepath.Join(run, "call.result.json"), // the result of the example caller row
+		filepath.Join(run, "call.result.json"),   // the result of the example caller row
+		filepath.Join(run, "submit.result.json"), // the result of the test-submit row
 	}
 }
 

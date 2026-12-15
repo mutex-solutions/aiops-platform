@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // HomeKeeps must not hide changes under run/ or write.lock: only the known
@@ -244,29 +242,27 @@ func TestHomeTempFileForm(t *testing.T) {
 // rename (test/dist/plugins/testsubmit); a step that writes nothing in the home leaves
 // that result to the row, as it leaves call.result.json to the caller (§4 (bw)).
 func TestHomeKeepsTheResultOfSubmit(t *testing.T) {
-	expectfail.Run(t, "HomeKeeps omits the result file that the test-submit row writes under run/", func(t testing.TB) {
-		home := t.TempDir()
-		run := filepath.Join(home, "run")
-		result := filepath.Join(run, "submit.result.json")
-		if err := os.MkdirAll(run, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(result, []byte(`{"ok":true,"id":1}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		before := HomeTree(t, home)
-		tmp := filepath.Join(run, ".submit.result.json.123")
-		if err := os.WriteFile(tmp, []byte(`{"ok":true,"id":2}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
-			t.Errorf("a temporary file of the submit result shows as a change: %v", c)
-		}
-		if err := os.Rename(tmp, result); err != nil {
-			t.Fatal(err)
-		}
-		if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
-			t.Errorf("a new result of the submit row shows as a change: %v", c)
-		}
-	})
+	home := t.TempDir()
+	run := filepath.Join(home, "run")
+	result := filepath.Join(run, "submit.result.json")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(result, []byte(`{"ok":true,"id":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := HomeTree(t, home)
+	tmp := filepath.Join(run, ".submit.result.json.123")
+	if err := os.WriteFile(tmp, []byte(`{"ok":true,"id":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
+		t.Errorf("a temporary file of the submit result shows as a change: %v", c)
+	}
+	if err := os.Rename(tmp, result); err != nil {
+		t.Fatal(err)
+	}
+	if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
+		t.Errorf("a new result of the submit row shows as a change: %v", c)
+	}
 }
