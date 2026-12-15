@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -173,8 +171,11 @@ func capsOf(cmds []string, call string) []string {
 // internal/container 1,700 lines (1,600 until then), the note of 2026-12-11 1,800, and
 // the group 4 note of that day the adapter generator 2,100. The same note gives the
 // hand-written Python of the SDK its count, every .py under python/ except tests/ and the
-// generated files, at 2,500 provisional (G4-D1). The note of 2026-12-11 of lane D4 gives
-// the fake of the operations definition 1,600 lines (1,500 until then).
+// generated files, at 2,500 provisional (G4-D1).
+// The cap of the hand-written Python now stands at 3,100 provisional
+// (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
+// The note of 2026-12-11 of lane D4 gives the fake of the operations definition
+// 1,600 lines (1,500 until then).
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
@@ -289,29 +290,27 @@ var capAt = regexp.MustCompile(`The cap of the hand-written Python now stands at
 // that moves the cap in the table, the Makefile and ci.yml without the commentary fails
 // here, and the history that the commentary keeps stands.
 func TestCapsCommentStatesThePythonCap(t *testing.T) {
-	expectfail.Run(t, "the commentary above caps does not state the figure of the hand-written Python that the caps table enforces", func(t testing.TB) {
-		b, err := os.ReadFile("caps_test.go")
-		if err != nil {
-			t.Fatal(err)
+	b, err := os.ReadFile("caps_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := strings.Index(string(b), "var caps = []string{")
+	if end < 0 {
+		t.Fatal("the file holds no caps table")
+	}
+	m := capAt.FindStringSubmatch(string(b)[:end])
+	var want string
+	for _, c := range caps {
+		if e := strings.Fields(c); e[0] == "python" {
+			want = e[1]
 		}
-		end := strings.Index(string(b), "var caps = []string{")
-		if end < 0 {
-			t.Fatal("the file holds no caps table")
-		}
-		m := capAt.FindStringSubmatch(string(b)[:end])
-		var want string
-		for _, c := range caps {
-			if e := strings.Fields(c); e[0] == "python" {
-				want = e[1]
-			}
-		}
-		if m == nil || want == "" {
-			t.Fatal("the commentary above caps states the cap of the hand-written Python in no phrase with a figure, or the table holds no entry for python")
-		}
-		if n := strings.ReplaceAll(m[1], ",", ""); n != strings.ReplaceAll(want, ",", "") {
-			t.Errorf("the commentary above caps caps the hand-written Python at %s, but the caps table enforces %s", n, strings.ReplaceAll(want, ",", ""))
-		}
-	})
+	}
+	if m == nil || want == "" {
+		t.Fatal("the commentary above caps states the cap of the hand-written Python in no phrase with a figure, or the table holds no entry for python")
+	}
+	if n := strings.ReplaceAll(m[1], ",", ""); n != strings.ReplaceAll(want, ",", "") {
+		t.Errorf("the commentary above caps caps the hand-written Python at %s, but the caps table enforces %s", n, strings.ReplaceAll(want, ",", ""))
+	}
 }
 
 // The in-step tests read the commands that the check target of the Makefile and the test
