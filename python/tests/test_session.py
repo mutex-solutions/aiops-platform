@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -288,6 +289,86 @@ def test_the_hello_bounds_are_measured_on_the_raw_bytes():
     long_value = handshake_pb2.Hello(majors=[0], diagnostics={"k": "v" * 257}).SerializeToString()
     assert serve.hello_bound(long_value)[0] == "a value of 256 bytes"
     assert serve.hello_bound(handshake_pb2.Hello(majors=[0, 1]).SerializeToString()) == ("", 0)
+
+
+def serve_host(credentials=None):
+    """serve_host is a real Host for the handshake and connection map cases."""
+    module = type(sys)("pkg")
+    listener = SimpleNamespace(credentials=credentials)
+    return serve.Host(module, b'id: "aiops-test/serve"\nversion: 0.0.1\n', declarations(), listener, 4)
+
+
+def hello_context(peer="peer"):
+    ctx = FakeContext()
+    ctx.peer_name = peer
+    return ctx
+
+
+def kernel_hello():
+    from aiops_sdk._wire import handshake_pb2
+
+    return handshake_pb2.Hello(majors=[0], kind=handshake_pb2.KERNEL).SerializeToString()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a stale connection entry refuses a new Hello from the same peer")
+def test_a_new_hello_from_the_same_peer_after_a_closed_connection_is_accepted():
+    """A connection that ended before its Session does not refuse a new connection (ADR-041 d2, d5)."""
+    host = serve_host(SimpleNamespace(kernel_der=None))
+    raw = kernel_hello()
+    host.hello(raw, hello_context("peer"))
+    answer = host.hello(raw, hello_context("peer"))
+    from aiops_sdk._wire import handshake_pb2
+
+    hello = handshake_pb2.Hello.FromString(answer)
+    assert list(hello.majors) == list(serve.MAJORS) and hello.kind == handshake_pb2.PLUGIN
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: Host.connections keeps an entry after its session ends")
+def test_the_connections_map_is_empty_after_the_sessions_end():
+    """The connection entry is removed when its session ends (ADR-041 d5)."""
+    host = serve_host()
+    raw = kernel_hello()
+    for _ in range(2):
+        ctx = hello_context("peer")
+        host.hello(raw, ctx)
+        assert "peer" in host.connections
+        requests = Requests()
+        iterator = host.session(requests, ctx)
+        thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+        thread.start()
+        requests.end()
+        thread.join(timeout=5)
+        assert host.connections == {}
+
+
+class CallbackContext(FakeContext):
+    """A context that runs the callbacks that the SDK adds when its call ends."""
+
+    def __init__(self, peer):
+        super().__init__()
+        self.peer_name = peer
+        self.callbacks = []
+
+    def add_callback(self, callback):
+        self.callbacks.append(callback)
+        return True
+
+    def close(self):
+        for callback in self.callbacks:
+            callback()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a closed Hello call leaves its connection entry in the map")
+def test_the_connections_map_is_empty_after_a_closed_hello_call():
+    """The connection entry is removed when its Hello call ends without a Session (ADR-041 d2, d5)."""
+    host = serve_host(SimpleNamespace(kernel_der=None))
+    raw = kernel_hello()
+    for _ in range(2):
+        ctx = CallbackContext("peer")
+        host.hello(raw, ctx)
+        assert "peer" in host.connections
+        ctx.close()
+        assert host.connections == {}
 
 
 # The session.
