@@ -337,7 +337,6 @@ def tls_host():
 PENDING = 64
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a second Hello on one TLS connection is accepted after its Hello call ends")
 def test_a_second_hello_on_one_tls_connection_is_refused():
     """A second Hello on one TLS connection is refused, as the cross test wants (ADR-041 d2, d5)."""
     host = tls_host()
@@ -353,7 +352,6 @@ def test_a_second_hello_on_one_tls_connection_is_refused():
     assert second.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a second Hello on one TLS connection before its Session is accepted")
 def test_a_second_hello_on_one_tls_connection_before_its_session_is_refused():
     """A second Hello is refused whether or not a Session opened on the connection (ADR-041 d2, d5)."""
     host = tls_host()
@@ -366,7 +364,6 @@ def test_a_second_hello_on_one_tls_connection_before_its_session_is_refused():
     assert second.details == "a second Hello on its connection"
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a closed Hello call drops its connection entry on TLS")
 def test_a_closed_hello_call_leaves_its_connection_entry_for_its_session():
     """The entry outlives the Hello call, and its session removes it at its end (ADR-041 d2, d5)."""
     host = tls_host()
@@ -396,7 +393,6 @@ def test_a_second_hello_on_a_unix_socket_replaces_the_entry():
     assert "unix:" in host.connections and host.connections["unix:"] is not entry
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: entries whose Hello was not followed by a Session are not bounded or evicted")
 def test_the_pending_hello_entries_are_bounded_and_the_oldest_is_evicted():
     """The entries without a Session are bounded, and the oldest is evicted first (ADR-041 d5)."""
     host = tls_host()
@@ -410,7 +406,6 @@ def test_the_pending_hello_entries_are_bounded_and_the_oldest_is_evicted():
     assert "peer-1" in host.connections and "peer-new" in host.connections
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a Session opens on an evicted Hello entry")
 def test_a_session_needs_its_own_hello_after_an_evicted_or_ended_entry_is_refused():
     """No Session follows an ended or evicted entry without its own Hello (ADR-041 d2, d4, d5)."""
     host = tls_host()

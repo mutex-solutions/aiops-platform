@@ -39,19 +39,19 @@ MANIFEST = "plugin.yaml"
 #: The major of the remote protocol that this SDK speaks, from the generated glue (G4-D9).
 MAJORS = zz_glue.MAJORS
 
+#: The most entries whose Hello was not followed by a Session that one process keeps.
+PENDING_HELLOS = 64
+
 
 class Conn:
     """The state of one connection of the transport, which carries one Hello and one session (decisions 2 and 5)."""
 
-    __slots__ = ("hello", "major", "session", "ended")
+    __slots__ = ("hello", "major", "session")
 
     def __init__(self):
         self.hello = False
         self.major = False
         self.session = False
-        #: ended is set when a session of the connection has ended, so that a new Hello on
-        #: a connection that the transport reuses is a new connection (decision 5).
-        self.ended = False
 
 
 class Host:
@@ -67,7 +67,6 @@ class Host:
         self.listener = listener
         self.log = errors.log
         self.connections: dict[str, Conn] = {}
-        self.accepted: dict[str, Conn] = {}
         self.lock = threading.Lock()
         self.activations: dict[str, _session.Activation] = {}
         self.definitions = sorted({str(c.definition) for c in declarations.contributions} | {str(l.definition) for l in declarations.listeners})
@@ -110,34 +109,33 @@ class Host:
 
     # The handshake and the session.
 
-    def conn(self, grpc_ctx) -> Conn:
-        """conn is the state of the connection that grpc_ctx is on."""
-        with self.lock:
-            return self.connections.setdefault(grpc_ctx.peer(), Conn())
-
     def hello(self, raw: bytes, grpc_ctx) -> bytes:
         """hello answers the call of the handshake (decisions 2, 3 and 19)."""
         peer = grpc_ctx.peer()
         with self.lock:
-            conn = self.connections.get(peer)
-            refused = self.credentials is not None and conn is not None and conn.hello and not conn.ended and conn.session
+            existing = self.connections.get(peer)
+            refused = self.credentials is not None and existing is not None
             if not refused:
+                if self.credentials is None:
+                    self.connections.pop(peer, None)
                 conn = self.connections[peer] = Conn()
+                conn.hello = True
+                pending = [p for p, c in self.connections.items() if c.hello and not c.session]
+                for oldest in pending[: max(0, len(pending) - PENDING_HELLOS)]:
+                    self.connections.pop(oldest, None)
         if refused:
             self.log.warning("refused a second Hello on its connection: peer %s", peer)
             _calls.abort(grpc_ctx, errors.protocol("a second Hello on its connection"))
-        add_callback = getattr(grpc_ctx, "add_callback", None)
-        if add_callback is not None:
-            add_callback(lambda: self._forget_connection(peer, conn))
         # With TLS each connection has a peer of its own, and one connection carries one
         # Hello exchange (decisions 2 and 5), so a second Hello on one connection is
-        # refused. On a Unix socket every connection has the same peer string, so two
-        # connections cannot be told apart (the ceiling of G4-D48, reading 10 of the
-        # addition of 2026-12-01 under decision 35): a Hello there is a new connection,
-        # and the kernel side's reconnect is a new Hello. A connection with no live
-        # session has ended before its Session (decision 5), so a new Hello from its peer
-        # replaces its stale entry rather than being refused as a second Hello.
-        conn.hello, conn.ended = True, False
+        # refused, whether or not its Session opened; the entry is removed when its
+        # session ends, so a later Hello from that peer string is a new connection. On a
+        # Unix socket every connection has the same peer string, so two connections cannot
+        # be told apart (the ceiling of G4-D48, reading 10 of the addition of 2026-12-01
+        # under decision 35): a Hello there replaces the entry, and the kernel side's
+        # reconnect is a new Hello. Entries whose Hello was not followed by a Session are
+        # bounded to PENDING_HELLOS, the oldest evicted; a Session whose entry was evicted
+        # is refused protocol, and the kernel side reconnects.
         name, size = hello_bound(raw)
         if name:
             self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
@@ -157,8 +155,6 @@ class Host:
         conn.major = any(major in message.majors for major in MAJORS)
         if not conn.major:
             self.log.warning("no common major: kernel %s, plugin %s", list(message.majors), list(MAJORS))
-        with self.lock:
-            self.accepted[peer] = conn
         answer = handshake_pb2.Hello(majors=list(MAJORS), kind=handshake_pb2.PLUGIN, diagnostics=diagnostics())
         return answer.SerializeToString()
 
@@ -166,29 +162,23 @@ class Host:
         """session serves the one session of a connection (decisions 4 and 5)."""
         peer = grpc_ctx.peer()
         with self.lock:
-            conn = self.connections.get(peer) or self.accepted.get(peer)
-        if conn is None or not conn.hello or not conn.major:
-            _calls.abort(grpc_ctx, errors.protocol("a session that does not follow one Hello with a common major on its connection"))
-        if self.credentials is not None and conn.session:
-            _calls.abort(grpc_ctx, errors.protocol("a second session on its connection"))
-        conn.session = True
-        with self.lock:
-            self.connections[peer] = conn
+            conn = self.connections.get(peer)
+            refusal = None
+            if conn is None or not conn.hello or not conn.major:
+                refusal = errors.protocol("a session that does not follow one Hello with a common major on its connection")
+            elif self.credentials is not None and conn.session:
+                refusal = errors.protocol("a second session on its connection")
+            else:
+                conn.session = True
+        if refusal is not None:
+            _calls.abort(grpc_ctx, refusal)
         return _session.Session(self, grpc_ctx, requests, ended=lambda: self.ended(peer, conn)).run()
-
-    def _forget_connection(self, peer: str, conn: Conn) -> None:
-        """_forget_connection removes the Hello call's connection entry when that call ends."""
-        with self.lock:
-            if self.connections.get(peer) is conn:
-                self.connections.pop(peer, None)
 
     def ended(self, peer: str, conn: Conn | None = None) -> None:
         """ended removes the connection of peer when its session ends (decision 5)."""
         with self.lock:
             if conn is None or self.connections.get(peer) is conn:
                 self.connections.pop(peer, None)
-            if conn is None or self.accepted.get(peer) is conn:
-                self.accepted.pop(peer, None)
 
 
 def modules(definitions: list) -> list:

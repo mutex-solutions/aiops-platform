@@ -375,6 +375,23 @@ list against the code and the texts at `bbfd839` shows these facts:
    messages and a new activation (`03:491`: activation is per connection). So gate
    check 3 is evaluated at every connection, as `08:495` has it for every remote
    handshake.
+
+   Note of 2026-12-15, decided under the owner's delegation of 2026-12-05. `serve()` of
+   the Python SDK keeps one map of connections, keyed by the peer string of the
+   transport. A `Hello` on a TLS connection whose peer holds an entry whose session has
+   not ended is refused with `protocol`, whether or not a `Session` opened on it; a
+   `Hello` on a Unix socket, where the credentials are absent, replaces the entry of its
+   peer string, since two connections there cannot be told apart (G4-D48; reading 10 of
+   the addition of 2026-12-01 under decision 35). The entry is removed when its session
+   ends, so a later `Hello` from that peer string is a new connection. The entries whose
+   `Hello` was not followed by a `Session` are bounded to 64, and the oldest is evicted
+   when a new one passes the bound; a `Session` whose entry was evicted is refused with
+   `protocol` as a session that does not follow one `Hello`, and the kernel side
+   reconnects as after a dial that got no session (decision 18; decisions 61 and 65).
+   Not chosen: dropping the entry when the `Hello` RPC ends, which refuses no second
+   `Hello` on a TLS connection because gRPC Python reports the end of that call, not the
+   end of its connection; keeping every entry forever, which grows the map without
+   bound; and a transport hook, which gRPC Python does not expose.
 6. **The first message of the chosen major is one exchange, and each field has one
    sender** (`07:1128`). The kernel's first session message is `Open`, and the plugin's
    is `Identify`.
