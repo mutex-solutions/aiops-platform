@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -833,4 +834,46 @@ func TestStartWhoseStopFailsAfterANewPair(t *testing.T) {
 			t.Errorf("Start whose stop fails after a new pair, on the %s target: %v; want the kept credential, the old key and %q", target, err, again)
 		}
 	}
+}
+
+// RenewKernel of a write that fails and is restored keeps no label note of an instance
+// whose new kernel.pem the restore replaced, since only the closed directories and the
+// restore stand (§4 (bw) N3; ADR-061 decision 17; ADR-061 decision 70).
+func TestRenewKernelDropsAppliedLabelNotesOfARestoredWrite(t *testing.T) {
+	l := Library{Box: newUnitBox(), LockWait: time.Second}
+	p := newPublisher(t, l, "remote")
+	home := filepath.Join(t.TempDir(), "home")
+	p.trusts(t, home)
+	for _, id := range []string{"acme/echo-remote", "acme/other-remote"} {
+		spec, _ := p.publish(t, remoteFiles(id, nil), true)
+		if _, err := p.install(t, home, "dev", spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	labels := map[string]string{}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(p string) (string, error) { return cmp.Or(labels[p], "unconfined_u:object_r:user_home_t:s0"), nil },
+		setLabel: func(p string, v string) error {
+			if filepath.Base(p) == "other-remote" {
+				return errors.New("refused")
+			}
+			labels[p] = v
+			return nil
+		}}
+	before := tree(t, Home{Dir: home})
+	expectfail.Run(t, "RenewKernel returns the label notes of instances of a write it restored", func(t testing.TB) {
+		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+		if err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("RenewKernel with a refused label: %+v, %v; want the refusal of the label", r, err)
+		}
+		if slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.Contains(n, "labelled container_file_t") }) {
+			t.Errorf("notes %q; want no label note of an instance once the write is restored", r.Change.Notes)
+		}
+		if !slices.Contains(r.Change.Notes, "restored the home from its snapshot") {
+			t.Errorf("notes %q; want the note that says the snapshot was restored", r.Change.Notes)
+		}
+		if after := tree(t, Home{Dir: home}); !equal(before, after) {
+			t.Errorf("the refused label left %v; the home held %v, which the snapshot restores", after, before)
+		}
+	})
 }
