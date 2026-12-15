@@ -201,6 +201,7 @@ func TestPythonTemplateContainerfile(t *testing.T) {
 // The notices: NOTICE is python/'s, byte for byte, and THIRD_PARTY_LICENSES holds one text
 // per item of the base image entry's contains, its first line naming the item, the image
 // and the layer digest that it was read from (G4-D32; licence record 12.6).
+// The entry's aggregate licence is the exact set of terms of its contains, in no order.
 func TestPythonTemplateNotices(t *testing.T) {
 	notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
 	if err != nil {
@@ -238,6 +239,13 @@ func TestPythonTemplateNotices(t *testing.T) {
 			t.Errorf("THIRD_PARTY_LICENSES holds no text for the item %q of the base image's contains", c.Package)
 		}
 	}
+	ids := strings.Split(e.Licence, " AND ")
+	slices.Sort(ids)
+	want := append(slices.Clone(wantPipLicence), "LicenseRef-debian-13-package-database")
+	slices.Sort(want)
+	if !slices.Equal(ids, want) {
+		t.Errorf("%s: the register records the aggregate licence %q, want all of %q", e.ID, e.Licence, want)
+	}
 }
 
 // The third layer of the pinned image puts pip's licence directly under dist-info
@@ -268,16 +276,19 @@ func TestPythonPipNoticeCarriesTheVendorTexts(t *testing.T) {
 		if c.Package != "pip 25.0.1" {
 			continue
 		}
-		terms := strings.Fields(c.Licence)
-		for _, id := range []string{"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Python-2.0.1", "0BSD"} {
-			if !slices.Contains(terms, id) {
-				t.Errorf("%s: licence %q lacks %s", c.Package, c.Licence, id)
-			}
+		ids := strings.Split(c.Licence, " AND ")
+		slices.Sort(ids)
+		if !slices.Equal(ids, wantPipLicence) {
+			t.Errorf("%s: the register records the licence %q, want all of %q", c.Package, c.Licence, wantPipLicence)
 		}
 		return
 	}
 	t.Error("the base image entry lists no pip 25.0.1")
 }
+
+// wantPipLicence are the licence terms of the entry's pip 25.0.1 item, the terms of the
+// vendor texts its notice carries (licence record 12.6.1), sorted for the set comparison.
+var wantPipLicence = []string{"0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "MPL-2.0", "Python-2.0.1"}
 
 // The shared workflow sets the interpreter up where the Go template pins the toolchain:
 // actions/setup-python at its commit, with python-version 3.12.16, and no setup-go
@@ -433,9 +444,11 @@ type item struct {
 
 // baseEntry is the register entry of the base image that the template's Containerfile
 // names, as the register reads it (ADR-054 decision 32; G4-D25): the digest of its image,
-// the name the build file holds it under, and the items of contains.
+// its aggregate licence, the name the build file holds it under, and the items of
+// contains.
 type baseEntry struct {
 	ID       string
+	Licence  string
 	Images   []struct{ Ref, Key string }
 	Contains []item
 }
@@ -470,6 +483,8 @@ func baseImage(t testing.TB) baseEntry {
 	}
 	for i := begin + 1; i < end; i++ {
 		switch {
+		case strings.HasPrefix(lines[i], "    licence: "):
+			e.Licence = strings.TrimPrefix(lines[i], "    licence: ")
 		case strings.HasPrefix(lines[i], "    images:") && i+1 < end:
 			e.Images = append(e.Images, struct{ Ref, Key string }{
 				Ref: field(lines[i+1], `{ref: "`, `"`), Key: field(lines[i+1], ", key: ", "}")})
@@ -492,8 +507,8 @@ func baseImage(t testing.TB) baseEntry {
 			}
 		}
 	}
-	if e.ID != "python-base-image" || len(e.Images) != 1 || len(e.Contains) == 0 {
-		t.Fatalf("the upstream register holds no entry python-base-image with one image and its contains: %+v", e)
+	if e.ID != "python-base-image" || e.Licence == "" || len(e.Images) != 1 || len(e.Contains) == 0 {
+		t.Fatalf("the upstream register holds no entry python-base-image with its aggregate licence, one image and its contains: %+v", e)
 	}
 	return e
 }
