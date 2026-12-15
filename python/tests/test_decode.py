@@ -47,7 +47,6 @@ def test_a_float_field_takes_an_integer():
     assert _schema.decode(Config, {"ratio": 1.5}).ratio == 1.5
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a float field overflows on a large integer")
 def test_a_float_field_refuses_an_integer_too_large_for_a_float():
     """An integer that float overflows is a DecodeError naming the path (ADR-048 decision 35)."""
     _schema = schema()

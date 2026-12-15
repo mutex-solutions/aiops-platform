@@ -227,7 +227,10 @@ def _decode(annotation: object, tree: object, path: str, open: tuple[type, ...])
     if annotation is float:
         if isinstance(tree, bool) or not isinstance(tree, (int, float)):
             raise DecodeError(f"at {path}: {_show(tree)} is not a number")
-        return float(tree)
+        try:
+            return float(tree)
+        except OverflowError as e:
+            raise DecodeError(f"at {path}: {_show(tree)} is not a number that fits a float") from e
     if annotation is str:
         if not isinstance(tree, str):
             raise DecodeError(f"at {path}: {_show(tree)} is not a string")
