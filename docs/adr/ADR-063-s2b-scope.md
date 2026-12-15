@@ -1261,7 +1261,8 @@ gaps:
     reaches `main` by merge. Commits follow Conventional Commits. Nothing is published
     outside the private repository: the exit's registry, module proxy, package
     directory, images and keys exist only inside the test. S2b closes on the owner's
-    approval of an exit report, `docs/design/s2b-report.md`, in the form of the S2a
+    approval of an exit report, `docs/design/s2b-exit-report.md` (the working record
+    `docs/design/s2b-report.md` holds its evidence), in the form of the S2a
     report: every decision of this ADR with its status and its evidence.
 33. **A written requirement is never weakened.** Where the work finds that a line of the
     documents cannot be built as written, the work stops on that point and the owner is
@@ -1530,9 +1531,9 @@ gaps:
 
     Note of 2026-12-15 (the S2b exit): the caps that S2b grows or adds are settled by
     the rule of this decision: each cap is the larger of 100 and the measured count plus
-    ten per cent, rounded up to the next hundred (G5-D30). The counts were measured at
-    the S2b exit head
-    `95324ba1839020d99623abe9361cac99c2ee55e6` with the command that the Makefile runs
+    ten per cent, rounded up to the next hundred (G5-D30). The counts were measured on
+    the tree that the settlement commit changes, the last commit of the phase-B fixes,
+    with the command that the Makefile runs
     for each row, `go run ./tools/kernelcheck lines <dir> <anything>`, and a pattern row
     takes the largest package it covers. The hand-written Python of `aiops-sdk` measures
     3,099 and settles at 3,500. The Makefile, `ci.yml` and the caps list of
