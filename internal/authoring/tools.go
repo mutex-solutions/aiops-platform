@@ -423,12 +423,16 @@ func oneLine(s string) string {
 	return strings.Join(parts, " ")
 }
 
+// manifestCommand starts the manifest command; a test replaces it to read the
+// environment that the command is given.
+var manifestCommand = exec.CommandContext
+
 // sdkManifest runs aiops-sdk manifest in dir with args, and names the program in the
 // error of a program that is not found or does not exit 0, with what it wrote on its
 // standard error stream (ADR-061 decision 51).
 func sdkManifest(ctx context.Context, dir string, args ...string) error {
 	prog := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
-	cmd := exec.CommandContext(ctx, prog, append([]string{"manifest"}, args...)...)
+	cmd := manifestCommand(ctx, prog, append([]string{"manifest"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "PYTHONDONTWRITEBYTECODE=1")
 	out, err := cmd.CombinedOutput()
