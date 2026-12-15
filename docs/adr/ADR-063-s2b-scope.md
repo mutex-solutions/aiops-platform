@@ -1498,7 +1498,7 @@ gaps:
     with the code of the fake compressed, or the fake's Python template left to T4 with
     the case of the template.
 
-| Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b | S2b exit cap |
+| Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b, before settlement | S2b exit cap |
 |---|---|---|---|---|
 | `sdk/kernel` | 8,175 | 8,200 | 8,200, unchanged (ADR-034) | 8,200 (unchanged) |
 | `loader` | 1,104 | 1,300 | 1,300, unchanged | 1,300 (unchanged) |
@@ -1508,11 +1508,11 @@ gaps:
 | `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,500 |
 | `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,900 |
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,900, 2,200 |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,600, 1,900, provisional (suite raised on 2026-12-07, fake on 2026-12-11) | 1,000, 1,900, 2,200 |
 | the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
-| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) | 2,100 |
+| `internal/container` (note of 2026-12-07) | new | | 1,800, provisional (notes of 2026-12-10 and 2026-12-11) | 2,100 |
 | `plugins/command-plugin` | 466 | 600 | 800, provisional | 700 |
-| `internal/authoring` | 827 | 1,000 | 1,500, provisional | 1,800 |
+| `internal/authoring` | 827 | 1,000 | 1,600, provisional (note of 2026-12-13) | 1,800 |
 | `internal/packsuite` | 310 | 400 | 800, provisional | 400 |
 | `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional | 500 |
 | `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional | 200 |
@@ -1525,7 +1525,7 @@ gaps:
 | the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 | 2,200 |
 | `sdk/remotehost`, hand-written | new | | 2,000, provisional | 2,000 |
 | the proxy plugin, with its internal package | new | | 1,500, provisional | 1,300 |
-| the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) | 2,400 |
+| the adapter generator | new | | 2,100, provisional (notes of 2026-12-05 and 2026-12-11) | 2,400 |
 | with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional | 100; 200; 300; 700 |
 | hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,600 |
 
