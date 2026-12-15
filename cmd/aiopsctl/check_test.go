@@ -16,6 +16,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -126,15 +127,48 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	})
 }
 
-// checkOne runs plugin check in the plugin directory dir and holds it to standing rule 2.
-func checkOne(t testing.TB, bin, home, repo, against, dir string) {
+func pluginCheckCommand(t testing.TB, bin, home, repo, against, dir string) *exec.Cmd {
 	args := []string{"plugin", "check", "--json"}
 	if strings.HasPrefix(dir, "examples/") {
 		args = append(args, "--against", against)
 	}
 	cmd := exec.CommandContext(t.Context(), bin, args...)
+	cmd.Dir = filepath.Join(repo, filepath.FromSlash(dir))
+	cmd.Env = append(os.Environ(), "AIOPS_HOME="+home)
+	return cmd
+}
+
+// Step 4 runs go test a second time, inside aiopsctl. Exercise the Go tool
+// with the child's environment rather than timing a ten-minute test (§4 (as)).
+func TestOperationsPluginCheckBoundsNestedRaceTests(t *testing.T) {
+	t.Setenv("GOFLAGS", "-mod=readonly -tags=grpcnotrace")
+	repo := abs(t, filepath.Join("..", ".."))
+	for _, dir := range []string{"plugins/operations", "plugins/clock"} {
+		check := pluginCheckCommand(t, "aiopsctl", t.TempDir(), repo, "", dir)
+		probe := exec.CommandContext(t.Context(), "go", "test", "-n", "-count=1", "-race", "-skip", "^TestConformance$", "./...")
+		probe.Dir, probe.Env = check.Dir, check.Env
+		out, err := probe.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go test -n in %s: %v: %s", dir, err, out)
+		}
+		fields := strings.Fields(string(out))
+		if dir == "plugins/operations" {
+			expectfail.Run(t, "the operations race tests in step 4 still have the default ten-minute timeout", func(t testing.TB) {
+				if !slices.Contains(fields, "-test.timeout=15m0s") {
+					t.Errorf("%s: step 4 did not pass -test.timeout=15m0s to the race-built tests", dir)
+				}
+			})
+		} else if !slices.Contains(fields, "-test.timeout=10m0s") {
+			t.Errorf("%s: the timeout of an unrelated plugin changed", dir)
+		}
+	}
+}
+
+// checkOne runs plugin check in the plugin directory dir and holds it to standing rule 2.
+func checkOne(t testing.TB, bin, home, repo, against, dir string) {
+	cmd := pluginCheckCommand(t, bin, home, repo, against, dir)
 	var out, errOut bytes.Buffer
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(repo, filepath.FromSlash(dir)), append(os.Environ(), "AIOPS_HOME="+home), &out, &errOut
+	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	var rep checkReport
 	if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
