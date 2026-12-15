@@ -20,10 +20,13 @@
 //
 // The clause on baked-in tools reads the definition of each image the repository
 // builds, dist/<image>/image.yaml: at S2a the builder image, which bakes in the Go
-// toolchain; the server image bakes in nothing. The clauses on images and embedded data
-// sets have no case until a shipped image is pulled and a data set lacks its entry, and
-// the clause on the base provider allow-list none before the first row of aiops-base
-// (S3); each lands with its first case (08-profiles-roadmap-adrs.md:678).
+// toolchain; the server image bakes in nothing. The clause on embedded data sets reads
+// the files that a //go:embed directive in the package graph of aiops or aiopsctl
+// embeds and that hold third-party data: at S2a the SPDX License List data,
+// internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz. The clauses on
+// images and base provider allow-list have no case until a shipped image is pulled and
+// before the first row of aiops-base (S3); each lands with its first case
+// (08-profiles-roadmap-adrs.md:678).
 package main
 
 import (
@@ -436,6 +439,11 @@ func check(r register, in inputs) []string {
 			bad = append(bad, fmt.Sprintf("%s bakes in %s %s: no entry of mode ship at that pin (ADR-054 decisions 5 and 12)", b.Definition, b.Entry, b.Version))
 		}
 	}
+	for _, d := range in.embedded {
+		if !slices.ContainsFunc(r.Entries, func(e entry) bool { return e.Form == "content" && entryNames(e, d) }) {
+			bad = append(bad, fmt.Sprintf("%s: no entry of form content names this embedded data set (ADR-054 decisions 5 and 12)", d))
+		}
+	}
 	for _, m := range sortedKeys(in.graph) {
 		if _, ok := pins[m]; !ok {
 			bad = append(bad, fmt.Sprintf("%s %s: no entry has it in modules or contains (ADR-054 decisions 5 and 18)", m, in.graph[m]))
@@ -478,6 +486,34 @@ func check(r register, in inputs) []string {
 	bad = append(bad, checkPins(r, in)...)
 	slices.Sort(bad)
 	return slices.Compact(bad)
+}
+
+// entryNames reports whether the decision 3 fields of an entry name path: its evidence,
+// its conditions, its contains and its importers. A comment is no place of the schema,
+// so a data set is named in a field that U7 reads.
+func entryNames(e entry, path string) bool {
+	has := func(s string) bool { return strings.Contains(s, path) }
+	for _, ev := range e.Evidence {
+		if has(ev.Source) || has(ev.Read) || has(ev.Version) {
+			return true
+		}
+	}
+	for _, c := range e.Conditions {
+		if has(c.Condition) {
+			return true
+		}
+	}
+	for _, c := range e.Contains {
+		if has(c.Package) || has(c.Module) || has(c.Chart) || has(c.Layer) {
+			return true
+		}
+	}
+	for _, im := range e.Importers {
+		if has(im.Dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // excluded are the packages that a pin file may not hold: the exit supports CPython 3.12
@@ -645,10 +681,94 @@ func gather(root string) (inputs, error) {
 	if err != nil {
 		return in, err
 	}
+	in.embedded, err = readEmbedded(abs)
+	if err != nil {
+		return in, err
+	}
 	if len(in.sec32) == 0 || len(in.agplBoundary) == 0 {
 		return in, errors.New("00-decisions.md: no §3.2 table or no AGPL boundary list found")
 	}
 	return in, nil
+}
+
+// embeddedData are the embedded data sets of the shipped commands that hold third-party
+// data: the SPDX License List data, which aiopsctl embeds as internal/authoring/spdx.txt
+// and internal/builder/spdx-corpus.tar.gz (ADR-054 decisions 5 and 12). readEmbedded
+// holds them to the //go:embed directives of the packages of the aiops and aiopsctl
+// package graphs.
+var embeddedData = []string{"internal/authoring/spdx.txt", "internal/builder/spdx-corpus.tar.gz"}
+
+var embedLine = regexp.MustCompile(`(?m)^//go:embed[ \t]+(.+)$`)
+
+// readEmbedded returns the data sets of embeddedData that a //go:embed directive in a
+// package of the aiops or aiopsctl package graph embeds.
+func readEmbedded(root string) ([]string, error) {
+	found := map[string]bool{}
+	sawCmd := false
+	for _, cmd := range []string{"cmd/aiops", "cmd/aiopsctl"} {
+		if _, err := os.Stat(filepath.Join(root, cmd)); err != nil {
+			continue
+		}
+		sawCmd = true
+		out, err := goCmd(root, "list", "-deps", "-f", "{{if .Module}}{{if eq .Module.Path \""+modPath+"\"}}{{.Dir}}{{end}}{{end}}", "./"+cmd)
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range strings.Fields(out) {
+			files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+			for _, f := range files {
+				if strings.HasSuffix(f, "_test.go") {
+					continue
+				}
+				b, err := os.ReadFile(f)
+				if err != nil {
+					return nil, err
+				}
+				for _, m := range embedLine.FindAllStringSubmatch(string(b), -1) {
+					for _, pat := range strings.Fields(m[1]) {
+						pat = strings.TrimPrefix(pat, "all:")
+						matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pat)))
+						if matches == nil {
+							matches = []string{filepath.Join(dir, filepath.FromSlash(pat))}
+						}
+						for _, p := range matches {
+							info, err := os.Stat(p)
+							if err != nil {
+								continue
+							}
+							var list []string
+							if info.IsDir() {
+								_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
+									if err == nil && !d.IsDir() {
+										list = append(list, q)
+									}
+									return nil
+								})
+							} else {
+								list = []string{p}
+							}
+							for _, q := range list {
+								if rel, err := filepath.Rel(root, q); err == nil && slices.Contains(embeddedData, filepath.ToSlash(rel)) {
+									found[filepath.ToSlash(rel)] = true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if !sawCmd {
+		return nil, nil
+	}
+	var sets []string
+	for _, d := range embeddedData {
+		if !found[d] {
+			return nil, fmt.Errorf("%s: embedded data set is in no //go:embed directive of aiops or aiopsctl", d)
+		}
+		sets = append(sets, d)
+	}
+	return sets, nil
 }
 
 // sameDir reports whether a and b name one directory.

@@ -615,7 +615,7 @@ entries:
     evidence:
       - {source: "github.com/spdx/license-list-data@v3.29.0+incompatible README.md (Licensing Information), json/licenses.json and json/exceptions.json", read: "2026-11-24", version: v3.29.0}
       - {source: "github.com/spdx/license-list-XML@v3.29.0+incompatible RELEASE-NOTES.md (version 3.3: the .json, schema and .js files of the list under CC0-1.0); no LICENSE file at that version", read: "2026-11-24", version: v3.29.0}
-      - {source: "github.com/spdx/license-list-data@v3.29.0+incompatible, h1:zLVVtcoiXca+aMQmv9wyCUL3xfOXLv1LLjJow34CQnA=, json/details/*.json and json/exceptions/*.json, the files of the corpus", read: "2026-11-25", version: v3.29.0}
+      - {source: "internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz, read from github.com/spdx/license-list-data@v3.29.0+incompatible, h1:zLVVtcoiXca+aMQmv9wyCUL3xfOXLv1LLjJow34CQnA=, json/details/*.json and json/exceptions/*.json, the files of the corpus", read: "2026-11-25", version: v3.29.0}
     mark: needs-approval
     importers:
       - {dir: internal/authoring, decision: "ADR-060 decision 23: the SPDX list data embedded in aiopsctl"}
