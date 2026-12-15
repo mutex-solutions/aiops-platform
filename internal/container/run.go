@@ -170,7 +170,8 @@ func fullName(ref string) string {
 // temporary directory, named by the kernel container and a random part, and that a label
 // of the container names, so that no other user of the host plants the directory or the
 // file that the kernel boots from (ADR-047 decision 14). A start that fails removes what
-// it made, the image that it pulled among them.
+// it made, the image that it pulled among them; a start that restarted an existing
+// container made nothing new and stops the restarted container.
 func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
 	name := kernelName(q.Home)
 	switch q.Action {
@@ -210,7 +211,18 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"start", name}}); err != nil {
 			return launch.BootState{}, fmt.Errorf("%s start %s: %w", prog, name, err)
 		}
-		return r.booted(ctx, q, name)
+		st, err := r.booted(ctx, q, name)
+		if err != nil {
+			// The restart made nothing new; stopping the restarted container undoes the
+			// start that it made, and it removes nothing that was there before.
+			cctx, cancel := detached(ctx)
+			defer cancel()
+			if _, serr := r.run(cctx, Cmd{Name: prog, Args: []string{"stop", name}}); serr != nil {
+				err = errors.Join(err, fmt.Errorf("%s stop %s: %w", prog, name, serr))
+			}
+			return launch.BootState{}, err
+		}
+		return st, nil
 	}
 	ref := strings.TrimPrefix(q.Image, "oci://")
 	// The kernel container starts from a reference of a registry by digest alone, the one
@@ -240,6 +252,9 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	run := runfile.Dir(q.Home)
 	text := "# plugin smoke: reload-socket disabled, as nothing submits (ADR-062 decision 27).\n- {id: reload-socket, enabled: false}\n"
 	if err := os.MkdirAll(run, 0o700); err != nil {
+		return undo(err)
+	}
+	if err := os.Remove(filepath.Join(run, serve.StatusFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return undo(err)
 	}
 	if patch, err = os.MkdirTemp("", name+"-"); err != nil {
@@ -288,10 +303,15 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	if _, err := r.run(ctx, Cmd{Name: prog, Args: args}); err != nil {
 		return undo(fmt.Errorf("%s run of %s: %w", prog, ref, err))
 	}
-	return r.booted(ctx, q, name)
+	st, err := r.booted(ctx, q, name)
+	if err != nil {
+		return undo(err)
+	}
+	return st, nil
 }
 
-// booted waits within Bound for the boot to settle and returns its rows; with none it does not wait.
+// booted waits within Bound for the boot to settle and returns its rows; with none it does
+// not wait. A status whose phase is stopped is answered at once as bootState answers it.
 func (r Runtime) booted(ctx context.Context, q launch.BootRequest, name string) (launch.BootState, error) {
 	st := launch.BootState{Container: name}
 	if q.Bound <= 0 {
@@ -300,12 +320,15 @@ func (r Runtime) booted(ctx context.Context, q launch.BootRequest, name string) 
 	ctx, cancel := context.WithTimeout(ctx, q.Bound)
 	defer cancel()
 	for {
-		var s serve.Status
-		if b, err := os.ReadFile(filepath.Join(runfile.Dir(q.Home), serve.StatusFile)); err == nil && json.Unmarshal(b, &s) == nil && s.Phase == "running" {
-			for _, row := range s.Rows {
-				st.Rows = append(st.Rows, launch.RowWait{ID: row.ID, State: kernel.State(row.State), WaitsFor: row.WaitsFor})
+		if s, ok := readStatus(q.Home); ok {
+			switch s.Phase {
+			case "running":
+				st.Rows = rowsOf(s)
+				return st, nil
+			case "stopped":
+				st.Rows = rowsOf(s)
+				return st, stoppedErr(name, s)
 			}
-			return st, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -322,23 +345,41 @@ func formVar(k string) bool {
 	return strings.HasPrefix(k, "AIOPS_REF_") || k == "AIOPS_AGENTS_PAUSED" || k == "AIOPS_TELEMETRY_DISABLED"
 }
 
+// readStatus reads run/status.json of the home and reports whether it holds a complete status.
+func readStatus(home string) (serve.Status, bool) {
+	var s serve.Status
+	b, err := os.ReadFile(filepath.Join(runfile.Dir(home), serve.StatusFile))
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		return s, false // not written yet, or written part-way
+	}
+	return s, true
+}
+
+// rowsOf is the rows of a status as the state of Boot answers them.
+func rowsOf(s serve.Status) []launch.RowWait {
+	var rows []launch.RowWait
+	for _, row := range s.Rows {
+		rows = append(rows, launch.RowWait{ID: row.ID, State: kernel.State(row.State), WaitsFor: row.WaitsFor})
+	}
+	return rows
+}
+
+// stoppedErr is the error of a kernel container that stopped, with its exit and detail.
+func stoppedErr(name string, s serve.Status) error {
+	return fmt.Errorf("the kernel container %s stopped: exit %d: %s", name, s.Exit, s.Detail)
+}
+
 // bootState reads run/status.json of the home: each row's state and what it waits for,
 // once boot has read them; a kernel that stopped is an error with its exit and detail.
 func (r Runtime) bootState(home, name string) (launch.BootState, error) {
 	st := launch.BootState{Container: name}
-	var s serve.Status
-	b, err := os.ReadFile(filepath.Join(runfile.Dir(home), serve.StatusFile))
-	if err != nil {
-		return st, nil // not written yet
+	s, ok := readStatus(home)
+	if !ok {
+		return st, nil
 	}
-	if err := json.Unmarshal(b, &s); err != nil {
-		return st, nil // written part-way is not read
-	}
-	for _, row := range s.Rows {
-		st.Rows = append(st.Rows, launch.RowWait{ID: row.ID, State: kernel.State(row.State), WaitsFor: row.WaitsFor})
-	}
+	st.Rows = rowsOf(s)
 	if s.Phase == "stopped" {
-		return st, fmt.Errorf("the kernel container %s stopped: exit %d: %s", name, s.Exit, s.Detail)
+		return st, stoppedErr(name, s)
 	}
 	return st, nil
 }

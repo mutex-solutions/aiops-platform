@@ -3382,6 +3382,13 @@ such runs can be made; none was made for this text.
       within `Bound` fails naming the bound, and a zero `Bound` waits not. No definition
       change is made and a T1 case holds it. Not chosen: dropping the field and the
       promise of the doc, a definition change that weakens a written requirement.
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (strict round
+      1, s1-operations O1). A `Boot` start whose wait fails removes what it made, as the doc
+      of the part says: on the fresh path the container, its Podman network, the patch
+      directory and the image it pulled, as `undo`; on the path that restarted an existing
+      container it made nothing new and stops the restarted container. Not chosen: leaving
+      the restarted container running, and the full stop that removes that container, its
+      network and its image.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
