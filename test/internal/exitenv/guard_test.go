@@ -206,3 +206,34 @@ func TestExitHelperRollbackRow(t *testing.T) {
 		t.Errorf("the row 3 line with its start command: %v", err)
 	}
 }
+
+// The rewritten manifest is refused at check 5 before any step, so the
+// copies fixture's log must hold no GET of the image manifest even though
+// the artifact manifest and its referrers were fetched.
+func TestExitHelperImageGraphReads(t *testing.T) {
+	paths := []string{
+		"/v2/acme/echo/manifests/sha256:" + strings.Repeat("a", 64),
+		"/v2/acme/echo/blobs/sha256:" + strings.Repeat("b", 64),
+		"/v2/acme/echo/blobs/sha256:" + strings.Repeat("c", 64),
+	}
+	good := "127.0.0.1:41000\n" +
+		"GET /v2/acme/echo/manifests/sha256:" + strings.Repeat("d", 64) + "\n" +
+		"GET /v2/acme/echo/referrers/sha256:" + strings.Repeat("d", 64) + "\n" +
+		"GET /v2/acme/echo/manifests/sha256:" + strings.Repeat("e", 64) + "\n"
+	if got := ImageGraphReads(good, paths); len(got) != 0 {
+		t.Errorf("the check-5 refusal log requests the image graph %v", got)
+	}
+	bad := good +
+		"GET " + paths[0] + "\n" +
+		"GET " + paths[1] + "\n" +
+		"GET " + paths[2] + " extra\n"
+	want := slices.Sorted(slices.Values(paths))
+	if got := ImageGraphReads(bad, paths); !slices.Equal(got, want) {
+		t.Errorf("the image graph GETs: %v, want manifest, config and layer", got)
+	}
+	for _, p := range paths {
+		if got := ImageGraphReads("HEAD "+p+"\n", paths); len(got) != 0 {
+			t.Errorf("a HEAD of %s counted as GET: %v", p, got)
+		}
+	}
+}

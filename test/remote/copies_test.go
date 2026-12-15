@@ -128,6 +128,9 @@ func verifyCopies(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home, n
 			if r.Out != "" || !slices.Equal(exitenv.DeniedChecks(r.ErrOut), []int{5}) || !strings.Contains(r.ErrOut, c.changed) {
 				t.Errorf("the rewritten manifest must fail check 5 before any step: %s%s", r.Out, r.ErrOut)
 			}
+			if got := exitenv.ImageGraphReads(requests(), imageGraphPaths(t, echo)); len(got) != 0 {
+				t.Errorf("the rewritten manifest fetched the image graph %v before the check-5 refusal:\n%s", got, requests())
+			}
 		} else {
 			_, detail, ok := strings.Cut(r.Out, "step image: fail: ")
 			reason, rest, _ := strings.Cut(detail, "\nstep suites: ")
@@ -160,4 +163,29 @@ func copyFailure(kind, addr string, c changedCopy, reason string) bool {
 		}
 	}
 	return strings.Contains(reason, c.changed)
+}
+
+// imageGraphPaths returns the registry paths of the image manifest, its
+// config and its layers of a signed layout: what a check-5 refusal of a
+// rewritten manifest must not GET.
+func imageGraphPaths(t *testing.T, a artifact) []string {
+	t.Helper()
+	_, image, _ := strings.Cut(a.image, "@")
+	paths := []string{"/v2/acme/echo/manifests/" + image}
+	found := false
+	for _, d := range exitenv.ReadIndex(t, a.signed) {
+		if d.Digest.String() != image {
+			continue
+		}
+		found = true
+		doc := exitenv.ManifestOf(t, a.signed, d)
+		paths = append(paths, "/v2/acme/echo/blobs/"+doc.Config.Digest.String())
+		for _, l := range doc.Layers {
+			paths = append(paths, "/v2/acme/echo/blobs/"+l.Digest.String())
+		}
+	}
+	if !found || len(paths) < 2 {
+		t.Fatalf("the signed layout of %s holds no image graph for %s", a.id, image)
+	}
+	return paths
 }

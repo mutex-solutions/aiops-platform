@@ -137,3 +137,24 @@ func CheckRollbackRow(errOut, row, reason string) error {
 	}
 	return fmt.Errorf("no failed row line for %s in %q", row, errOut)
 }
+
+// ImageGraphReads returns the paths of the image manifest, config or layer
+// that the copies fixture's request log shows a GET for. A refusal of a
+// rewritten manifest at check 5 must fetch none of them before it refuses
+// (§4 (bt) 6; ADR-061 decision 54, "Before the steps").
+func ImageGraphReads(log string, paths []string) []string {
+	var got []string
+	for line := range strings.Lines(log) {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "GET" {
+			continue
+		}
+		for _, p := range paths {
+			if f[1] == p && !slices.Contains(got, p) {
+				got = append(got, p)
+			}
+		}
+	}
+	slices.Sort(got)
+	return got
+}
