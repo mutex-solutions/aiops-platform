@@ -48,11 +48,13 @@ func goAuthor(t *testing.T, x *exitenv.Exit, author *exitenv.Machine) string {
 	}
 	m.Must(scratch, "aiopsctl", "plugin", "new", "echoers", "acme/echo", "--lang", "go")
 	other := filepath.Join(scratch, "echo")
+	writtenInproc := exitenv.Contents(t, filepath.Join(other, "internal", "echo"))
+	writtenRemote := exitenv.Contents(t, filepath.Join(dir, "internal", "echo"))
 	fixture := exitenv.Read(t, filepath.Join(x.Repo, "test", "authoring", "testdata", "echo.go"))
 	for _, root := range []string{dir, other} {
 		exitenv.Write(t, filepath.Join(root, "internal", "echo", "echo.go"), fixture)
 	}
-	sameEcho(t, other, dir)
+	sameEcho(t, other, dir, writtenInproc, writtenRemote)
 	checkReport(t, m, dir, "g1", 0, operations.StepPass)
 	return dir
 }
