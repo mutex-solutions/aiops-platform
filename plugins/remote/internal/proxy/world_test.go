@@ -191,6 +191,7 @@ type world struct {
 	load      time.Duration                                 // the proxy's load deadline, by default the kernel's
 	callbacks []proxy.Callback                              // the definitions marked callback that the value may serve
 	dialed    func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
+	dialing   func()                                        // unless nil, runs at the start of each dial, before kernelside.Dial
 	reason    atomic.Pointer[string]                        // what the proxy reported to this mount
 }
 
@@ -290,6 +291,9 @@ func (w *world) value() kernel.Plugin {
 		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, LoadDeadline: w.load, Callbacks: w.callbacks,
 			Report: func(text string) { w.reason.Store(&text) },
 			Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+				if w.dialing != nil {
+					w.dialing()
+				}
 				c, err := kernelside.Dial(ctx, endpoint, files, tm)
 				if err == nil && w.dialed != nil {
 					w.dialed(ctx, c)
