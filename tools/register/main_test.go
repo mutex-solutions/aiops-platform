@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -442,6 +444,20 @@ func TestEveryRecordedVersionIsHeld(t *testing.T) {
 	if slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "in the entry river-like") }) {
 		t.Errorf("a finding on the record that the build selects:\n%s", strings.Join(got, "\n"))
 	}
+}
+
+// A data set that a shipped artifact embeds has an entry of form content that names
+// the embedded file (ADR-054 decisions 5 and 12): at S2a the SPDX list data, which
+// aiopsctl embeds as internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz.
+func TestEmbeddedDataSetNeedsAContentEntry(t *testing.T) {
+	expectfail.Run(t, "U7 does not check that an embedded data set has an entry of form content", func(t testing.TB) {
+		in := baseInputs()
+		in.embedded = []string{"internal/authoring/spdx.txt"}
+		got := run(t, base, in)
+		if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "internal/authoring/spdx.txt") }) {
+			t.Errorf("U7 passes a register with no entry of form content for the embedded data set internal/authoring/spdx.txt: %q", got)
+		}
+	})
 }
 
 // The readers of 00 §3.2, of the AGPL boundary list and of the licence record find

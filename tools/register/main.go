@@ -279,6 +279,7 @@ type inputs struct {
 	agplBoundary []string            // the AGPL boundary list of 00:167
 	record       map[string]string   // a component id of the licence record to its "Licence as verified"
 	bakes        []baked             // what each image definition under dist/ bakes in
+	embedded     []string            // the embedded data sets of the shipped binaries that hold third-party data
 	elsewhere    []string            // each module that a build takes from elsewhere than its pin or its own directory, as a finding
 	pins         []pinFile           // each pin file of python/, with the packages it holds
 }
