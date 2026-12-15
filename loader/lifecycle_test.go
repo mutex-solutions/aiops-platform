@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -60,28 +61,31 @@ func TestDisposingTheLoaderDisposesTheTreeInReverse(t *testing.T) {
 
 // A child's drain and disposal count against the child's own deadlines, never
 // against those of the loader or of its group: the kernel's join of a parent's
-// children has no clock (ADR-034, 2026-11-19 teardown order).
+// children has no clock (ADR-034, 2026-11-19 teardown order). The synthetic clock
+// keeps a host scheduler stall from consuming those budgets.
 func TestAParentIsNotChargedForItsChildren(t *testing.T) {
-	slow := kernel.Define(kernel.Plugin{ID: "t/slow", Apply: func(c *kernel.Context, _ any) error {
-		// Each takes 600ms of the child's own 1s budgets, 1.2s in all.
-		c.Go("drain", func(ctx context.Context) error { <-ctx.Done(); time.Sleep(600 * time.Millisecond); return nil })
-		c.Defer("dispose", func(context.Context) error { time.Sleep(600 * time.Millisecond); return nil })
-		return nil
-	}})
-	x := newFx(t, fxOpt{plugins: plugins(slow), kopts: []kerneltest.Option{kerneltest.WithDeadlines(10*time.Second, time.Second, time.Second)},
-		rows: []def.EntrySpec{group("g"), child("g", "s", "t/slow")}})
-	x.want("g:s", kernel.Active)
-	l := record(t, x.root)
-	if err := x.fiber.Dispose(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := x.fiber.Await(t.Context()); err != nil {
-		t.Fatalf("disposing the loader: %v", err)
-	}
-	x.settle()
-	if got := l.of(t, x.root, "deadline"); len(got) != 0 {
-		t.Errorf("deadlines passed for %v", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		slow := kernel.Define(kernel.Plugin{ID: "t/slow", Apply: func(c *kernel.Context, _ any) error {
+			// Each takes 600ms of the child's own 1s budgets, 1.2s in all.
+			c.Go("drain", func(ctx context.Context) error { <-ctx.Done(); time.Sleep(600 * time.Millisecond); return nil })
+			c.Defer("dispose", func(context.Context) error { time.Sleep(600 * time.Millisecond); return nil })
+			return nil
+		}})
+		x := newFx(t, fxOpt{plugins: plugins(slow), kopts: []kerneltest.Option{kerneltest.WithDeadlines(10*time.Second, time.Second, time.Second)},
+			rows: []def.EntrySpec{group("g"), child("g", "s", "t/slow")}})
+		x.want("g:s", kernel.Active)
+		l := record(t, x.root)
+		if err := x.fiber.Dispose(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := x.fiber.Await(t.Context()); err != nil {
+			t.Fatalf("disposing the loader: %v", err)
+		}
+		x.settle()
+		if got := l.of(t, x.root, "deadline"); len(got) != 0 {
+			t.Errorf("deadlines passed for %v", got)
+		}
+	})
 }
 
 func TestRemountingTheLoaderLeavesNothingBehind(t *testing.T) {
