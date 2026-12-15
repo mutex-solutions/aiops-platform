@@ -1088,7 +1088,7 @@ The 4 marks of the table are gone at the head, and `kernelcheck expectfail` list
 
 ### The exit of S2b, phase A
 
-Phase A of the exit of S2b, recorded 2026-12-07, fixes on the line the lows that §4 owes before the exit: (u), (x), the two of (aa), the fault that was owed under (ac), (ae) 1 to 8, and the stop of test-state past its deadlines that §5 left to a finding (G5-D32 of the plan of group 5). Two commits carry no mark and come first: `08f3049` decides (t), (u) and (w) under the owner's delegation of 2026-12-05 and raises the provisional cap of the kernel side by a note at ADR-063 decision 36, and `d0ab615` makes that raise, from 1,900 to 2,000 lines, in the Makefile, `ci.yml` and the caps list together, before the code that needs it. Three lanes wrote the fixes on `d0ab615`, and the line picks them in the order kernel side, `sidecars-static`, the rest, with no conflict, as the 23 commits `7ef8bab` to `39dc3b7`. `997728b` records under ADR-041 decision 35 the two choices that the fixes of (x) and (ae) 2 met and that no text decides, and the commit that adds this text records the rest. Each fix follows its failing cases, marked; the guards `bff6a5f`, `95b2894` and `c501b47` pass on their base, carry no mark and fail against the mutants that §5 names; `41a44ce` and `18b9430` are fixes of tests, with their evidence under load in §5.
+Phase A of the exit of S2b, recorded 2026-12-07, fixed on the line the lows that §4 owed before the exit then: (u), (x), the two of (aa), the fault that was owed under (ac), (ae) 1 to 8, and the stop of test-state past its deadlines that §5 left to a finding (G5-D32 of the plan of group 5). Two commits carry no mark and come first: `08f3049` decides (t), (u) and (w) under the owner's delegation of 2026-12-05 and raises the provisional cap of the kernel side by a note at ADR-063 decision 36, and `d0ab615` makes that raise, from 1,900 to 2,000 lines, in the Makefile, `ci.yml` and the caps list together, before the code that needs it. Three lanes wrote the fixes on `d0ab615`, and the line picks them in the order kernel side, `sidecars-static`, the rest, with no conflict, as the 23 commits `7ef8bab` to `39dc3b7`. `997728b` records under ADR-041 decision 35 the two choices that the fixes of (x) and (ae) 2 met and that no text decides, and the commit that adds this text records the rest. Each fix follows its failing cases, marked; the guards `bff6a5f`, `95b2894` and `c501b47` pass on their base, carry no mark and fail against the mutants that §5 names; `41a44ce` and `18b9430` are fixes of tests, with their evidence under load in §5.
 
 | Test commit | Marks | Form | Removed by |
 |---|---|---|---|
@@ -1343,7 +1343,7 @@ The batch built the definition `sidecars` with its fake and its suite, the provi
 
 ADR-063 decision 39 moves the two to S2b, "where the proxy is the first consumer". What was built is not settled:
 
-- [`ADR-061`](../adr/ADR-061-commands.md) question Q18 is open and "Blocks: `sidecars-static`": no text carries the rule on when the provider reads the endpoint table, and decision 60 has the owner "asked again before `sidecars-static` merges". The suite obligation "a lookup reads the table as it stands" bound every provider to one half of that rule.
+- [`ADR-061`](../adr/ADR-061-commands.md) question Q18 was open then and "Blocks: `sidecars-static`": no text carries the rule on when the provider reads the endpoint table, and decision 60 has the owner "asked again before `sidecars-static` merges". The suite obligation "a lookup reads the table as it stands" bound every provider to one half of that rule.
 - [`ADR-041`](../adr/ADR-041-remote-protocol.md) decision 36, not accepted, leaves "its key, its fake, its suite, and how a provider tells which instance a consumer waits for" to the S2b part of ADR-047, which is proposed. The held-back code fixed the last point as an intercept config of the consumer's row.
 - A definition lands with its first consumer (ADR-063, question Q2 and decision 39). The proxy waits for ADR-041, and the toy consumer stood in for it so that the definition lint found one.
 
@@ -1352,7 +1352,7 @@ The review also found two faults in that code. They are recorded here for the co
 - A provider whose released value answers again after a restart passed the suite. The suite needs a guard case that keeps the value of the first activation, restarts the provider and wants `kernel.ErrInactive` from the kept value, while a new consumer resolves a working one.
 - The toy consumer went FAILED when its instance left the table between the availability check and `Apply`, where the definition says that a consumer that names an instance is PENDING and never FAILED. The definition has to say what a consumer does with "not ready" in `Apply`, and the suite needs a case for a line that leaves in that window. The proxy would copy the pattern.
 
-Status: **pending**, on Q18, on the S2b part of ADR-047 and on ADR-041.
+Status on 2026-11-28: **pending**, on Q18, on the S2b part of ADR-047 and on ADR-041; answered by the note of 2026-12-06 below.
 
 Note of 2026-12-06: the three points are answered (ADR-047 decisions 53 to 67; ADR-041 and its addition of 2026-12-05 on group 2), and lane D of group 2 builds the definition and its provider again, as §1 records. The two faults are cases 7 and 8 of the suite at revision 1 (answer G2-Q3): case 7 keeps the value of a first activation, restarts the provider and wants `kernel.ErrInactive` from it while a new consumer resolves a working one; case 8 removes the line between the check and `Apply` and wants the consumer PENDING and never FAILED, with `ErrNotReady` from `Endpoint` and the check asked for by the provider. The package of the definition says what a consumer does with `ErrNotReady` in `Apply`. The first consumer is the proxy plugin `aiops/remote`, a stand-in in the module table until the proxy is written, and no toy consumer is built. Status: **met**.
 
@@ -1572,7 +1572,7 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
   Note of 2026-12-03, on the review of the line that carries the second owner answers of 2026-12-02 on group 1: its two findings needed no owner answer, since a text already decides each, and each is fixed on the line after its failing cases, `e7ed78e` to `841735a` (§1, §3). The first is the text of a status, which the note above says needed no change on the side of `sdk/remotehost`: both sides wrote one U+FFFD for each run of bytes that is not valid UTF-8, and the second note of 2026-12-02 at ADR-041 decision 10 has the bytes replaced as grpc-go does, one U+FFFD for each byte, which both sides now do. The second is a panic of the error of the plugin's `Apply`, `Commit` or an adapter's `Provide`, which ended the plugin process and which `sdk/remotehost` now answers with `INTERNAL`, the row of decision 10 for a panic. The merge of group 1 waits for no point of this section, and by the answers of 2026-12-01 and of 2026-12-02 for a final review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
   Note of 2026-12-03, on the second review of the line that carries the second owner answers of 2026-12-02 on group 1: its two findings needed no owner answer, since a text already decides each, and each is fixed on the line after its failing cases, `49dea41` to `63a6db2` (§1, §3). The first is the close of the connection of a session, which held each end, and each step that waits for it, about 5 s past its deadline when the socket of the plugin stalls, against decision 17 and reading 2 of the addition of 2026-12-01 under ADR-041 decision 35; the second is a service with no rpc, which the adapter generator passed into Go that does not compile. The second owner answers of 2026-12-02 stand as recorded above, the merge rule among them: the merge of group 1 waits for no point of this section, and by ADR-063 decision 30 and the answers of 2026-12-01 and of 2026-12-02 for a review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
   Note of 2026-12-03, on the third review of the line that carries the second owner answers of 2026-12-02 on group 1: its three findings needed no owner answer, since a text already decides each, and each is fixed on the line after its failing cases, `8a4155d` to `94c3c46` (§1, §3). Two are inputs that the adapter generator passed into Go that does not compile, a service whose kernel half starts as the file-level names of protoc-gen-go and a method of the `Registry` that is not exported; the third is the error of an `UpdateConfig` that a `ConfigUpdated` with a reason that the kernel side knows answered, which read as a refusal where ADR-041 decisions 16 and 31 have a lost session. The second owner answers of 2026-12-02 stand as recorded above, the merge rule among them: the merge of group 1 waits for no point of this section, and by ADR-063 decision 30 and the answers of 2026-12-01 and of 2026-12-02 for a review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
-  Note of 2026-12-03, on the fourth review of the line that carries the second owner answers of 2026-12-02 on group 1: its five findings needed no owner answer, since a text already decides each. Four are fixed on the line, `749e7e5` to `c1ee430` (§1, §3): a case of `TestEnds` that failed at random, so that `make check` could fail on any commit; two inputs that the adapter generator passed into Go that does not build, a definition named `main` and a definition named after a GOOS, a GOARCH or `test`; and the sends of `sdk/remotehost` to a kernel that reads nothing, which held a callback and the disposal of a registration past their contexts. The fifth, a file written by hand under `sdk/remote` with the header of another generator, is no fault: `TestGeneratedFilesAreHeldByAParityCheck` fails on it in `make check` (§1). One run of `make check` on this line failed in the case `held-root-cleanup` of `TestGraphLockScopeQueuedCancellationAndHeldCleanupAreReal` of `test/spike/s0/concurrency`, older than group 1 and outside its code, which the runs of 2026-12-01 recorded once; it fails at random under load (§5), so by the note of that date a finding opens on it, with that reproduction, and it is open. The second owner answers of 2026-12-02 stand as recorded above, the merge rule among them: the merge of group 1 waits for no point of this section, and by ADR-063 decision 30 and the answers of 2026-12-01 and of 2026-12-02 for a review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
+  Note of 2026-12-03, on the fourth review of the line that carries the second owner answers of 2026-12-02 on group 1: its five findings needed no owner answer, since a text already decides each. Four are fixed on the line, `749e7e5` to `c1ee430` (§1, §3): a case of `TestEnds` that failed at random, so that `make check` could fail on any commit; two inputs that the adapter generator passed into Go that does not build, a definition named `main` and a definition named after a GOOS, a GOARCH or `test`; and the sends of `sdk/remotehost` to a kernel that reads nothing, which held a callback and the disposal of a registration past their contexts. The fifth, a file written by hand under `sdk/remote` with the header of another generator, is no fault: `TestGeneratedFilesAreHeldByAParityCheck` fails on it in `make check` (§1). One run of `make check` on this line failed in the case `held-root-cleanup` of `TestGraphLockScopeQueuedCancellationAndHeldCleanupAreReal` of `test/spike/s0/concurrency`, older than group 1 and outside its code, which the runs of 2026-12-01 recorded once; it fails at random under load (§5), so by the note of that date a finding opened on it, with that reproduction; `eab13f1` closed it (§1). The second owner answers of 2026-12-02 stand as recorded above, the merge rule among them: the merge of group 1 waits for no point of this section, and by ADR-063 decision 30 and the answers of 2026-12-01 and of 2026-12-02 for a review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
   Note of 2026-12-03, on the fifth review of the line that carries the second owner answers of 2026-12-02 on group 1: its three findings needed no owner answer, since a text already decides each, and each is fixed on the line, `eab13f1` to `4c238dc` (§1, §3). The first is the finding that the note above left open, the case `held-root-cleanup` of `TestGraphLockScopeQueuedCancellationAndHeldCleanupAreReal`, which called `Settle` before the worker of the spike had ended the stall of the cleanup that its `Await` had seen end; it is fixed as a test, with its runs under load as its evidence (§5), and that finding is closed. The second is the frame of a callback, which held the payload and the handle of its caller past a return with its context, and the third two names, `documentation` and `init`, under which the adapter generator wrote a Go package that Go does not import; each is fixed after its failing case. No finding of this section is open. The merge of group 1 waits for no point of this section, and by ADR-063 decision 30 and the answers of 2026-12-01 and of 2026-12-02 for a review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
   Note of 2026-12-03, on the owner answers of 2026-12-03 on group 1: the owner answered the two points that the line left, a `Deactivate` on a session on which no `Activate` was sent and UTF-8 in the other fields of type string that a side sends, each with the option recommended, and a sixth dated addition under ADR-041 decision 35 records them, with notes of that date at decisions 8 and 10; `2826d3c` merges that record into the line. Both are on the line after their failing cases, `504cd56` to `93e4ed4` (§1, §3): the kernel side ends a session on which no `Activate` was sent with its `Bye` at once, and each side refuses before the send a field of type string of its own that is not valid UTF-8, the kernel side a release, a feature name or a generation, and `Serve` at start a version, a plugin id or a definition of an adapter. The earlier answers of 2026-12-01 and 2026-12-02 stand, the merge rule among them: the merge of group 1 waits for no point of this section, and by ADR-063 decision 30 for a review round that leaves no open finding and for CI to pass on the head of `s2b/integration`.
   Note of 2026-12-03, on the audit of the line, file by file: its 18 findings of the adapter generator and of the root package of `sdk/remote` needed no owner answer, since a text already decides each, and each is fixed on the line after its failing cases, `f22d370` to `16a959b` (§1, §3). The merge rule of the note above stands.
@@ -2280,7 +2280,7 @@ Note of 2026-12-07: group 2, which carries the definition and its provider, meet
      contributes`.
   2. The comment above `caps` in `tools/kernelcheck/caps_test.go` names the
      original Python allowance of 2,500 lines but not the later raises. The
-     enforced limit in all three places was 3,100 then; the S2b exit settles it at 3,500 (ADR-063 decision 36). Closed 2026-12-15 by
+     enforced limit in all three places was 3,100 then; the S2b exit settles it at 3,500, and at 3,600 after the third whole-step round (ADR-063 decision 36). Closed 2026-12-15 by
      `946e6a71 fix(kernelcheck): state the enforced Python cap in the caps
      comment`.
   3. The templates put the decorated class in the package's `__init__.py`
@@ -2613,7 +2613,7 @@ alternative of printing a line for each success would change the CLI.
      whole-step round of S2b`.
 
 - (bw) **Third whole-step round on `d31704a2`**, 2026-12-15, under the strict
-  rule. Six clusters returned: none high, eighteen medium and twenty-six low,
+  rule. Six clusters returned: none high, seventeen medium and twenty-two low,
   each reproduced or read against the code before it was fixed; most predate
   phase B. Each code fix follows its failing case; a test that could not catch
   its claim was rewritten and shown red on a mutant.
@@ -2666,6 +2666,43 @@ alternative of printing a line for each success would change the CLI.
   9. **The record** (six low): the count of round 2, the closed items still
      worded as owed, the rows of `actions/setup-python` and the list of (bv) 8.
      Closed by the commit that adds this text.
+
+- (bx) **Fourth whole-step round on `0ff9ae77`**, 2026-12-15, under the strict
+  rule. Six clusters returned: one high, eight medium and nine low; the cluster
+  of the exits and the matrix found nothing. Each was reproduced or read against
+  the code before it was fixed, each code fix after its failing case.
+  1. **The connection state of `serve()`** (high and medium; ADR-041 decisions
+     2, 4 and 5). The rewrite of (bw) 7 let a second Hello on one TLS connection
+     through and kept an entry per Hello with no session. Closed by `4b29966d
+     fix(serve): keep one connection map for Hello and session state`, with the
+     bound and the eviction decided under the delegation in a dated note at
+     ADR-041 decision 5. The check of (bw) 7 had run the cross tests on the SDK
+     installed in the interpreter's environment, which their own `PYTHONPATH`
+     selects; these cases were run on the SDK of the tree.
+  2. **The register** (two medium; ADR-054 decisions 3, 5 and 12): the embedded
+     files of every module of the repository are read (`d954548e`), and a
+     licence that is not an SPDX expression fails (`59b13721`).
+  3. **`sdk/remotehost`** (medium; ADR-041 decisions 9 and 10): a callback
+     checks its activation again under the lock of the sends (`6add7bf2`). The
+     reconnect budget case of the proxy measures against the end the proxy
+     starts (`98da0072`, medium, a case that failed at random under `-race`).
+  4. **`internal/container`** (medium and low; ADR-047 decision 36; ADR-061
+     decision 54): the kernel is detached when the read after its attach fails
+     (`8efd9021`); an image that pull fetched and could not hold is removed
+     (`dfb9236e`).
+  5. **The operations library and its fake** (two medium, one low; ADR-047
+     decisions 29 and 30; ADR-020 decision 4; ADR-061 decisions 16 to 18): a
+     restored install keeps its notes of directories closed to 0700
+     (`f8c16098`); the endpoint table refuses data after its object
+     (`f34af622`); the fake keeps the row's refusals of a relative path and of
+     a public key file with more than one PEM block, at suite revision 24
+     (`da24930b`).
+  6. **The caps** (low): measured again, three settle again (`06dfa1b2`).
+  7. **The record** (six low): the count of round 3 (seventeen medium and
+     twenty-two low, as its items give), the cap comments of the suite of
+     `operations`, the second settlement in the exit report, the Python cap of
+     (bn) 2, four lines in the present tense, and the evidence wording of the
+     exit report. Closed by the commit that adds this text.
 
 ## 5. Runs
 
