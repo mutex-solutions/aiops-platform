@@ -23,12 +23,15 @@
 // toolchain; the server image bakes in nothing. The clause on embedded data sets reads
 // every file that a //go:embed directive in the package graph of aiops or aiopsctl
 // embeds and requires each to be first-party by an explicit pattern (the project's own
-// manifests, templates, bundles and profiles) or third-party data covered by an entry
-// that names it: the SPDX License List data,
-// internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz, under
-// spdx-license-list, and internal/builder/stdnotices.txt, the list of the files of the
-// pinned Go standard library whose headers carry third-party notices, under
-// go-toolchain. The clause on images requires images of an entry with mode pull and of
+// manifests, templates, bundles, profiles and the list StdNotices writes) or third-party
+// data covered by an entry of form content that names its directory or file: the SPDX
+// License List data, internal/authoring/spdx.txt and
+// internal/builder/spdx-corpus.tar.gz, under spdx-license-list. The embedded
+// internal/builder/stdnotices.txt is first-party: it is our list of the Go standard
+// library file paths whose headers carry third-party notices, produced by StdNotices
+// (ADR-044 decision 27), not the notice content of the toolchain; the go-toolchain
+// evidence that names the list stays as the reading of that list. The clause on images
+// requires images of an entry with mode pull and of
 // an upstream image with mode ship; an image the project builds itself, the builder
 // image with role builder and evidence that names dist/builder/image.yaml, is exempt
 // (ADR-054 decision 3, its note of 2026-12-15, and decision 12). The clause on the base
@@ -458,7 +461,7 @@ func check(r register, in inputs) []string {
 		if isFirstPartyEmbedded(d) {
 			continue
 		}
-		if !slices.ContainsFunc(r.Entries, func(e entry) bool { return entryNames(e, d) }) {
+		if !slices.ContainsFunc(r.Entries, func(e entry) bool { return e.Form == "content" && entryNames(e, d) }) {
 			bad = append(bad, fmt.Sprintf("%s: no entry names this embedded data set (ADR-054 decisions 5 and 12)", d))
 		}
 	}
@@ -528,11 +531,13 @@ func check(r register, in inputs) []string {
 	return slices.Compact(bad)
 }
 
-// entryNames reports whether the decision 3 fields of an entry name path: its evidence,
-// its conditions, its contains and its importers. A comment is no place of the schema,
-// so a data set is named in a field that U7 reads.
+// entryNames reports whether the decision 3 fields of a content entry name path: its
+// evidence, its conditions, its contains and its importers. A comment is no place of the
+// schema, so a data set is named in a field that U7 reads. A field names the file itself
+// or a directory that holds it, by whole path components and not as a substring of
+// another path.
 func entryNames(e entry, path string) bool {
-	has := func(s string) bool { return strings.Contains(s, path) }
+	has := func(s string) bool { return namesPath(s, path) }
 	for _, ev := range e.Evidence {
 		if has(ev.Source) || has(ev.Read) || has(ev.Version) {
 			return true
@@ -554,6 +559,48 @@ func entryNames(e entry, path string) bool {
 		}
 	}
 	return false
+}
+
+// namesPath reports whether field names path or a directory that holds it. Every path
+// component boundary must fall on a character outside a path, so a substring of another
+// path or file name is no match; a directory may carry a trailing slash.
+func namesPath(field, path string) bool {
+	if containsWholePath(field, path, false) {
+		return true
+	}
+	for dir := pathpkg.Dir(path); dir != "." && dir != "/"; dir = pathpkg.Dir(dir) {
+		if containsWholePath(field, dir, true) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsWholePath reports whether s holds candidate bounded by non-path characters on
+// both sides. When dir is true, the candidate may end in a trailing slash that is itself
+// bounded.
+func containsWholePath(s, candidate string, dir bool) bool {
+	isPathChar := func(c byte) bool {
+		return c == '/' || c == '.' || c == '_' || c == '-' ||
+			(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+	}
+	for from := 0; ; {
+		i := strings.Index(s[from:], candidate)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(candidate)
+		before := i == 0 || !isPathChar(s[i-1])
+		after := end == len(s) || !isPathChar(s[end])
+		if dir && !after && s[end] == '/' {
+			after = end+1 == len(s) || !isPathChar(s[end+1])
+		}
+		if before && after {
+			return true
+		}
+		from = i + 1
+	}
 }
 
 // excluded are the packages that a pin file may not hold: the exit supports CPython 3.12
@@ -1032,6 +1079,7 @@ var firstPartyEmbedded = []struct{ pattern, reason string }{
 	{"dist/bundles/**", "a bundle shipped with the release"},
 	{"dist/profiles/**", "a profile shipped with the release"},
 	{"templates/**", "a template of aiopsctl plugin new"},
+	{"internal/builder/stdnotices.txt", "the first-party list of the Go standard library file paths whose headers carry third-party notices, written by StdNotices (ADR-044 decision 27); not the upstream notice content"},
 }
 
 // isFirstPartyEmbedded reports whether a path relative to the repository is one of the
