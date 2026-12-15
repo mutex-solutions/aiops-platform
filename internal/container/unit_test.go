@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -754,25 +753,23 @@ func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
 // with the program of the runtime, as a refusal after the attach does (ADR-047 decision
 // 36; s2b report §4 (bx) O6).
 func TestUnitStartDisconnectsTheKernelOnAReadErrorAfterAttach(t *testing.T) {
-	expectfail.Run(t, "a read error after the attach returns without the disconnect of the kernel container", func(t testing.TB) {
-		for _, podman := range []bool{false, true} {
-			w := newWorld(t)
-			w.podman = podman
-			w.kernel("aiops-kernel")
-			w.breakAfterConnect = true
-			_, err := w.unit("start")
-			prog := "docker"
-			if podman {
-				prog = "podman"
-			}
-			conn := slices.Index(w.calls, prog+" network connect "+caseUnit+" aiops-kernel")
-			disc := slices.Index(w.calls, prog+" network disconnect "+caseUnit+" aiops-kernel")
-			k := w.box("aiops-kernel")
-			if err == nil || !strings.Contains(err.Error(), "permission denied") || conn < 0 || disc < conn || k == nil || slices.Contains(k.networks, caseUnit) {
-				t.Errorf("start on Podman %t with a read that fails after the attach: %v, ran %q, the kernel on %v; want the error and the kernel detached with %s", podman, err, w.calls, k.networks, prog)
-			}
+	for _, podman := range []bool{false, true} {
+		w := newWorld(t)
+		w.podman = podman
+		w.kernel("aiops-kernel")
+		w.breakAfterConnect = true
+		_, err := w.unit("start")
+		prog := "docker"
+		if podman {
+			prog = "podman"
 		}
-	})
+		conn := slices.Index(w.calls, prog+" network connect "+caseUnit+" aiops-kernel")
+		disc := slices.Index(w.calls, prog+" network disconnect "+caseUnit+" aiops-kernel")
+		k := w.box("aiops-kernel")
+		if err == nil || !strings.Contains(err.Error(), "permission denied") || conn < 0 || disc < conn || k == nil || slices.Contains(k.networks, caseUnit) {
+			t.Errorf("start on Podman %t with a read that fails after the attach: %v, ran %q, the kernel on %v; want the error and the kernel detached with %s", podman, err, w.calls, k.networks, prog)
+		}
+	}
 }
 
 // An error of the fragment after it created the instance stops what this run started,

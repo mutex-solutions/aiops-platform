@@ -776,11 +776,15 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 				return f.report, fmt.Errorf("%s network connect %s %s: %w", prog, s.name, kname, err)
 			}
 			st.Kernel = "attached"
+			disconnect := func() {
+				_, _ = r.run(ctx, Cmd{Name: prog, Args: []string{"network", "disconnect", s.name, kname}})
+			}
 			if f, err = r.read(ctx, q.Home, s); err != nil {
+				disconnect()
 				return f.report, err
 			}
 			if x := judgeNetwork(f, s.name); x != nil {
-				_, _ = r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, kname}})
+				disconnect()
 				return f.report, x
 			}
 		}
