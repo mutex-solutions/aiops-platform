@@ -34,8 +34,9 @@ func HomeKeeps(home string) []string {
 // VolatileHome replaces the content hash of each path of HomeKeeps with a
 // volatile marker while keeping its mode and existence, leaves the mode of a
 // socket as Tree recorded it without content, drops the transient temporary
-// files that an atomic write of one of its run/ files leaves, and keeps every
-// other entry as Tree recorded it.
+// files that an atomic write of one of its run/ files leaves
+// (.<name>.<decimal>, the suffix os.CreateTemp gives the pattern "."+name+".*"),
+// and keeps every other entry as Tree recorded it.
 func VolatileHome(home string, entries map[string]string) map[string]string {
 	out := maps.Clone(entries)
 	run := filepath.Join(home, "run")
@@ -64,7 +65,8 @@ func VolatileHome(home string, entries map[string]string) map[string]string {
 		}
 		name := strings.TrimPrefix(base, ".")
 		for k := range known {
-			if strings.HasPrefix(name, k+".") {
+			suffix, ok := strings.CutPrefix(name, k+".")
+			if ok && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
 				delete(out, p)
 				break
 			}
