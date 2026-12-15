@@ -2753,9 +2753,49 @@ alternative of printing a line for each success would change the CLI.
   The loader timing failure on the earlier archive of `333b722c` is a
   separate run finding, not another report on `800e45ed` (see §5).
 
+- (bz) **Sixth whole-step round on `0e7ef8eb`**, 2026-12-16. Four of the
+  six reviews found nothing. The other two reported one low finding each.
+  A further register observation, confirmed during integration, brings the
+  total to three low findings, none high or medium.
+  1. **Licence tokens.** U7 accepted punctuation alone as an identifier and
+     allowed misplaced plus signs. `73d99bde` checks the lexical form of
+     licence and exception identifiers after the failing cases in `8dcb2111`
+     (ADR-054 decisions 3 and 12).
+  2. **Python TLS cross tests.** In two negative cases the client refused
+     the server pin, so neither proved the plugin refused the client.
+     `f6566f16` keeps the instance pin fixed, checks the refusal in the
+     plugin log, and covers the two signing cases of ADR-041 decision 37.
+     Restoring the mismatched pin in an overlay now fails the guard.
+  3. **Wire importers.** The proxy and the check runner appeared only in
+     the gRPC entry. ADR-054 decision 27 requires both directories in both
+     entries when either module is imported. `ac69b934` adds the two missing
+     entries to the Protocol Buffers importer list after `b7e64143` exposed
+     the omission. No new module or direct import was added.
+
+  The archive failure of `d954548e` is recorded separately in §5.
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Nested operations tests, 2026-12-16.** On `d954548e` the operations
+package passed the direct race run in 564.111 s. Step 4 of the subsequent
+`plugin check` ran the package again and reported failure at 600.125 s.
+The report did not preserve a timeout stack. A dry run confirmed that the
+nested command still used Go's ten-minute default, independent of both
+the direct run's 30-minute limit and the outer test's 20-minute limit.
+The same archive passed on retry in 1,975 s; that did not change the limit.
+
+`288d8c41` checks the effective child timeout with `go test -n`.
+`543884a6` gives only the operations plugin's check in the repository test
+15 minutes for its nested Go tests. The operations subtest passed in
+677.85 s. Other plugins, the shipped CLI and the outer limit are unchanged.
+
+**Round six.** The register tests and import check passed with 52 entries.
+On `f6566f16` the race-built Python wire tests passed seven top-level cases
+and 32 subtests; `TestPythonStamperVolatile` also passed. The interpreter
+loaded the SDK from that tree. No case skipped and no race was reported.
+The 34 measured caps still followed G5-D30, and the fixed caps held.
 
 **Loader timing, 2026-12-16.** The archive of `333b722c` failed
 `TestAParentIsNotChargedForItsChildren` in 1.69 s. Only `t/slow` exceeded
