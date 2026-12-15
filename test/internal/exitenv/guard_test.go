@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The remote Go template requires all five SDK modules directly before
@@ -160,6 +162,19 @@ func TestExitHelperPytestPassed(t *testing.T) {
 	if err := CheckPytestPassed("============================== 1 passed in 0.42s ==============================\n"); err == nil {
 		t.Error("a summary without the PASSED case line passed")
 	}
+}
+
+// P2 accepts only the fixed generated node id of acme/stamper-remote, not any
+// other test that pytest reports as PASSED under tests/.
+func TestExitHelperPytestPassedExactNode(t *testing.T) {
+	const wrongNode = "=================================== short test summary info ===================================\n" +
+		"PASSED tests/test_other.py::test_conformance\n" +
+		"============================== 1 passed in 0.42s ==============================\n"
+	expectfail.Run(t, "CheckPytestPassed accepts any passed test under tests/, not the fixed generated node id of acme/stamper-remote", func(t testing.TB) {
+		if err := CheckPytestPassed(wrongNode); err == nil {
+			t.Fatal("a pass of another test node was accepted")
+		}
+	})
 }
 
 // A runtime that verify leaves as it found it has no added container,
