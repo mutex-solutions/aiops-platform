@@ -347,7 +347,6 @@ def test_the_bytes_of_decision_27(tmp_path):
     assert all(line.count('"') % 2 == 0 for line in written.splitlines())
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: an integer outside int64 is written into plugin.yaml")
 def test_an_integer_outside_int64_is_refused_and_its_bounds_are_written(tmp_path):
     """An integer of a configSchema default fits int64 (ADR-048 decision 27)."""
     for name, value in (("over", 2**63), ("under", -2**63 - 1)):
