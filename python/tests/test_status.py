@@ -203,7 +203,6 @@ def call_host(target_definition="echoers@0.2"):
         pytest.param([(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "1")], id="repeated activation"),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="expectfail: invalid call metadata is refused inactive, not protocol")
 def test_a_call_metadata_that_names_no_one_activation_and_effect_is_protocol(metadata):
     """A call carries one activation and one integer effect, or it is refused protocol (ADR-041 d9, d10)."""
     handler = _calls.Calls(call_host(), 1).unary(echoers_v0.METHODS[0])
@@ -214,7 +213,6 @@ def test_a_call_metadata_that_names_no_one_activation_and_effect_is_protocol(met
     assert transport.reason == errors.PROTOCOL
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a target of another definition runs the call instead of inactive")
 def test_a_call_for_an_effect_of_another_definition_is_inactive():
     """The definition of the target is compared with the service's definition (ADR-041 d9)."""
     handler = _calls.Calls(call_host("stampers@0.2"), 1).unary(echoers_v0.METHODS[0])

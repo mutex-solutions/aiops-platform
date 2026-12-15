@@ -60,16 +60,18 @@ class Calls:
             if der != host.credentials.kernel_der:
                 host.log.warning("refused a call of a dialler that is not the kernel: %s", fingerprint(der))
                 abort(grpc_ctx, errors.Status(errors.UNAUTHENTICATED, "", "the dialler's certificate is not the kernel's"))
-        metadata = dict(grpc_ctx.invocation_metadata() or ())
-        activation = host.activations.get(metadata.get(errors.METADATA_ACTIVATION))
+        metadata: dict[str, list] = {}
+        for key, value in grpc_ctx.invocation_metadata() or ():
+            metadata.setdefault(key if isinstance(key, str) else key.decode("ascii", "replace"), []).append(value)
+        activations = metadata.get(errors.METADATA_ACTIVATION, ())
+        effect = _effect_id(metadata.get(errors.METADATA_EFFECT, ()))
+        if len(activations) != 1 or not isinstance(activations[0], str) or not activations[0] or effect is None:
+            abort(grpc_ctx, errors.protocol("a call before Hello, or whose metadata names no activation and effect"))
+        activation = host.activations.get(activations[0])
         if activation is None or not activation.active:
             abort(grpc_ctx, errors.inactive())
-        try:
-            effect = int(metadata.get(errors.METADATA_EFFECT, ""), 10)
-        except ValueError:
-            effect = 0
         target = activation.targets.get(effect)
-        if target is None:
+        if target is None or not self._same_definition(method, target.definition):
             abort(grpc_ctx, errors.inactive())
         if not self.slots.acquire(blocking=False):
             grpc_ctx.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "")
@@ -81,6 +83,20 @@ class Calls:
             with self._lock:
                 self.in_flight -= 1
             self.slots.release()
+
+    def _same_definition(self, method, definition: str) -> bool:
+        """_same_definition reports whether target's definition is the service's definition."""
+        for module in getattr(self.host, "modules", ()):
+            if any(m.path == method.path for m in getattr(module, "METHODS", ())):
+                return definition == str(module.DEFINITION)
+        parts = method.path.strip("/").split("/")
+        if len(parts) != 2 or "." not in parts[0]:
+            return False
+        package = parts[0].rsplit(".", 1)[0].split(".")
+        if len(package) < 2 or not package[-1].startswith("v") or not package[-1][1:].isdigit() or not package[-2]:
+            return False
+        name, _, version = definition.partition("@")
+        return name == package[-2] and version.partition(".")[0] == package[-1][1:]
 
     def _serve(self, method, request, grpc_ctx, activation, target):
         end = deadline(grpc_ctx)
@@ -119,6 +135,16 @@ def abort(grpc_ctx, status) -> None:
         grpc_ctx.set_trailing_metadata(((errors.METADATA_REASON, _text.status(status.reason)),))
     code = CODES.get(status.code, grpc.StatusCode.UNKNOWN)
     grpc_ctx.abort(code, _text.status(status.message))
+
+
+def _effect_id(values) -> int | None:
+    """_effect_id reads the one decimal uint64 of aiops-effect, or None."""
+    if len(values) != 1 or not isinstance(values[0], str) or not values[0]:
+        return None
+    if any(ch < "0" or ch > "9" for ch in values[0]):
+        return None
+    effect = int(values[0], 10)
+    return effect if effect <= (1 << 64) - 1 else None
 
 
 def pack(method, value):
