@@ -536,7 +536,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 		},
 	})
 	if err != nil {
-		out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, closedNotes, labelNotes)}
+		out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, closedNotes)}
 		return out, err
 	}
 	out.Fingerprint = fingerprint

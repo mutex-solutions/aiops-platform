@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -861,19 +860,17 @@ func TestRenewKernelDropsAppliedLabelNotesOfARestoredWrite(t *testing.T) {
 			return nil
 		}}
 	before := tree(t, Home{Dir: home})
-	expectfail.Run(t, "RenewKernel returns the label notes of instances of a write it restored", func(t testing.TB) {
-		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
-		if err == nil || !strings.Contains(err.Error(), "refused") {
-			t.Fatalf("RenewKernel with a refused label: %+v, %v; want the refusal of the label", r, err)
-		}
-		if slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.Contains(n, "labelled container_file_t") }) {
-			t.Errorf("notes %q; want no label note of an instance once the write is restored", r.Change.Notes)
-		}
-		if !slices.Contains(r.Change.Notes, "restored the home from its snapshot") {
-			t.Errorf("notes %q; want the note that says the snapshot was restored", r.Change.Notes)
-		}
-		if after := tree(t, Home{Dir: home}); !equal(before, after) {
-			t.Errorf("the refused label left %v; the home held %v, which the snapshot restores", after, before)
-		}
-	})
+	r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("RenewKernel with a refused label: %+v, %v; want the refusal of the label", r, err)
+	}
+	if slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.Contains(n, "labelled container_file_t") }) {
+		t.Errorf("notes %q; want no label note of an instance once the write is restored", r.Change.Notes)
+	}
+	if !slices.Contains(r.Change.Notes, "restored the home from its snapshot") {
+		t.Errorf("notes %q; want the note that says the snapshot was restored", r.Change.Notes)
+	}
+	if after := tree(t, Home{Dir: home}); !equal(before, after) {
+		t.Errorf("the refused label left %v; the home held %v, which the snapshot restores", after, before)
+	}
 }
