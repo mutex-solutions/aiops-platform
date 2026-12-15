@@ -11,6 +11,7 @@ order of the frames that one connection carries without a socket.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import logging
@@ -47,6 +48,19 @@ REPO = Path(__file__).resolve().parents[2]
 IDENT = remote_v0_pb2.ActivationId(replica=b"1" * 16, epoch=1)
 NAME = IDENT.replica.hex() + "/1"
 
+#: Synthetic certificate fixtures: the DER bytes are never parsed by this SDK, which
+#: compares the DER encoding of the PEM block with `kernel.pem` (ADR-041 decision 21).
+KERNEL_DER = b"aiops-test kernel certificate"
+OTHER_DER = b"aiops-test other certificate"
+
+
+def cert_pem(der: bytes) -> bytes:
+    return b"-----BEGIN CERTIFICATE-----\n" + base64.b64encode(der) + b"\n-----END CERTIFICATE-----\n"
+
+
+KERNEL_PEM = cert_pem(KERNEL_DER)
+OTHER_PEM = cert_pem(OTHER_DER)
+
 
 class Abort(Exception):
     """The end of a call that the fake context refuses."""
@@ -55,11 +69,12 @@ class Abort(Exception):
 class FakeContext:
     """Enough of the gRPC context for a session that runs without a transport."""
 
-    def __init__(self):
+    def __init__(self, cert=KERNEL_PEM):
         self.code = None
         self.details = None
         self.trailers = None
         self.peer_name = "unix:"
+        self.cert = cert
 
     def peer(self):
         return self.peer_name
@@ -71,7 +86,7 @@ class FakeContext:
         return True
 
     def auth_context(self):
-        return {}
+        return {} if self.cert is None else {"x509_pem_cert": (self.cert,)}
 
     def set_code(self, code):
         self.code = code
@@ -299,8 +314,8 @@ def serve_host(credentials=None):
     return serve.Host(module, b'id: "aiops-test/serve"\nversion: 0.0.1\n', declarations(), listener, 4)
 
 
-def hello_context(peer="peer"):
-    ctx = FakeContext()
+def hello_context(peer="peer", cert=KERNEL_PEM):
+    ctx = FakeContext(cert=cert)
     ctx.peer_name = peer
     return ctx
 
@@ -330,7 +345,7 @@ class CallbackContext(FakeContext):
 
 def tls_host():
     """tls_host is a Host with credentials, whose peer string names one connection."""
-    return serve_host(SimpleNamespace(kernel_der=None))
+    return serve_host(SimpleNamespace(kernel_der=KERNEL_DER))
 
 
 #: The bound of the entries whose Hello was not followed by a Session.
@@ -374,6 +389,81 @@ def test_a_closed_hello_call_leaves_its_connection_entry_for_its_session():
     assert "peer" in host.connections
     requests = Requests()
     iterator = host.session(requests, hello_context("peer"))
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    requests.end()
+    thread.join(timeout=5)
+    assert host.connections == {}
+
+
+@pytest.mark.parametrize(
+    "cert",
+    [
+        pytest.param(OTHER_PEM, id="another certificate"),
+        pytest.param(None, id="no certificate"),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="expectfail: Hello accepts a dialler whose certificate is not the kernel's")
+def test_a_hello_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
+    """Hello refuses a dialler that fails decision 21 before touching the connection map (d21, d54, d55, G4-D48)."""
+    host = tls_host()
+    ctx = hello_context("peer", cert=cert)
+    with caplog.at_level(logging.WARNING, logger="aiops_sdk"):
+        with pytest.raises(Abort):
+            host.hello(kernel_hello(), ctx)
+    assert ctx.code == grpc.StatusCode.UNAUTHENTICATED
+    assert ctx.details == "the dialler's certificate is not the kernel's"
+    assert ctx.trailers is None
+    assert host.connections == {}
+    assert "refused a Hello of a dialler that is not the kernel" in caplog.text
+    if cert is not None:
+        assert hashlib.sha256(OTHER_DER).hexdigest() in caplog.text
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: Hello overwrites an existing connection entry from a peer that is not the kernel")
+def test_a_refused_hello_leaves_the_connection_entry_of_its_peer_as_it_was():
+    """The identity comparison runs before the connection state changes (d21, d55, G4-D48)."""
+    host = tls_host()
+    raw = kernel_hello()
+    host.hello(raw, hello_context("peer"))
+    entry = host.connections["peer"]
+    second = hello_context("peer", cert=OTHER_PEM)
+    with pytest.raises(Abort):
+        host.hello(raw, second)
+    assert second.code == grpc.StatusCode.UNAUTHENTICATED
+    assert host.connections == {"peer": entry}
+    assert entry.hello and not entry.session
+
+
+@pytest.mark.parametrize(
+    "cert",
+    [
+        pytest.param(OTHER_PEM, id="another certificate"),
+        pytest.param(None, id="no certificate"),
+    ],
+)
+@pytest.mark.xfail(strict=True, reason="expectfail: Session accepts a dialler whose certificate is not the kernel's")
+def test_a_session_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
+    """Session refuses a dialler that fails decision 21 before marking the connection's session (d21, d54, d55, G4-D48)."""
+    host = tls_host()
+    good = hello_context("peer")
+    host.hello(kernel_hello(), good)
+    entry = host.connections["peer"]
+    bad = hello_context("peer", cert=cert)
+    requests = Requests()
+    with caplog.at_level(logging.WARNING, logger="aiops_sdk"):
+        with pytest.raises(Abort):
+            host.session(requests, bad)
+    assert bad.code == grpc.StatusCode.UNAUTHENTICATED
+    assert bad.details == "the dialler's certificate is not the kernel's"
+    assert bad.trailers is None
+    assert host.connections == {"peer": entry}
+    assert not entry.session
+    assert "refused a Session of a dialler that is not the kernel" in caplog.text
+    if cert is not None:
+        assert hashlib.sha256(OTHER_DER).hexdigest() in caplog.text
+    requests = Requests()
+    iterator = host.session(requests, good)
     thread = threading.Thread(target=lambda: list(iterator), daemon=True)
     thread.start()
     requests.end()
