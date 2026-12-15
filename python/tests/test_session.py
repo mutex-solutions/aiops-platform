@@ -833,3 +833,40 @@ def test_a_callback_rounds_its_timeout_up_and_returns_the_payload():
     session._deliver(remote_v0_pb2.PluginFrame(id=frame.id, re=frame.id, result=remote_v0_pb2.Result(status=remote_v0_pb2.Status(code=0), payload=b"answer")))
     thread.join(timeout=5)
     assert answers == [b"answer"]
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a callback is refused by payload plus overhead, not the encoded frame bound")
+def test_a_callback_bound_is_measured_on_the_encoded_frame():
+    # Decision 19 bounds the message as encoded: a payload of MESSAGE_BYTES-512 fits
+    # its Callback frame, although len(payload)+1024 is over the bound.
+    session, activation = bare_session()
+    payload = b"x" * (errors.MESSAGE_BYTES - 512)
+    deadline = time.monotonic() + 5
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, deadline).call("Echo", payload))
+        except Exception as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call)
+    thread.start()
+    try:
+        raw = session.out.get(timeout=5)
+    except queue.Empty:
+        thread.join(timeout=5)
+        pytest.fail(f"the callback sent no frame: {answers!r}")
+    assert len(raw) <= errors.MESSAGE_BYTES
+    assert len(raw) > errors.MESSAGE_BYTES - 1024
+    frame = remote_v0_pb2.PluginFrame.FromString(raw)
+    assert frame.callback.payload == payload
+    session._deliver(remote_v0_pb2.PluginFrame(id=frame.id, re=frame.id, result=remote_v0_pb2.Result(status=remote_v0_pb2.Status(code=0), payload=b"answer")))
+    thread.join(timeout=5)
+    assert answers == [b"answer"]
+
+    session, activation = bare_session()
+    with pytest.raises(errors.RemoteError) as caught:
+        envelope(activation, time.monotonic() + 5).call("Echo", b"x" * (errors.MESSAGE_BYTES - 8))
+    assert caught.value.reason == "bound"
+    assert session.out.empty()
