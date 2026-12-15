@@ -21,7 +21,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -582,18 +581,16 @@ func TestUnitPullAndRemoveImage(t *testing.T) {
 // and joins a removal error to the error it returns (ADR-061 decision 54, its note of
 // 2026-12-09; s2b report §4 (bx) O10).
 func TestUnitPullRemovesTheImageItPulledWhenTheSecondCheckFails(t *testing.T) {
-	expectfail.Run(t, "pull leaves the image it pulled when its second held check fails", func(t testing.TB) {
-		for _, fail := range []bool{false, true} {
-			w := newWorld(t)
-			w.pullUnheld, w.failImageRm = true, fail
-			_, err := w.unit("pull")
-			rm := slices.Index(w.calls, "docker image rm "+caseRef)
-			pull := slices.Index(w.calls, "docker pull "+caseRef)
-			if err == nil || !strings.Contains(err.Error(), "after the pull") || pull < 0 || rm < pull || w.held || fail && !strings.Contains(err.Error(), "image is in use") {
-				t.Errorf("pull with a failed removal %t: %v, ran %q, held %t; want the error, the image removed after the pull, and the removal error kept", fail, err, w.calls, w.held)
-			}
+	for _, fail := range []bool{false, true} {
+		w := newWorld(t)
+		w.pullUnheld, w.failImageRm = true, fail
+		_, err := w.unit("pull")
+		rm := slices.Index(w.calls, "docker image rm "+caseRef)
+		pull := slices.Index(w.calls, "docker pull "+caseRef)
+		if err == nil || !strings.Contains(err.Error(), "after the pull") || pull < 0 || rm < pull || w.held || fail && !strings.Contains(err.Error(), "image is in use") {
+			t.Errorf("pull with a failed removal %t: %v, ran %q, held %t; want the error, the image removed after the pull, and the removal error kept", fail, err, w.calls, w.held)
 		}
-	})
+	}
 }
 
 // stop with RemoveImage removes the image that the run pulled also where the container

@@ -567,13 +567,25 @@ func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, 
 		return f.report, err
 	}
 	f.report.Held = held
+	pulled := false
 	if !held {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
 			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
 		}
+		pulled = true
 	}
 	if ok, _, err := r.held(ctx, f.podman, s.image); err != nil || !ok {
-		return f.report, fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
+		after := fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
+		if pulled {
+			prog := "docker"
+			if f.podman {
+				prog = "podman"
+			}
+			if _, rerr := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", s.image}}); rerr != nil {
+				after = errors.Join(after, fmt.Errorf("%s image rm %s: %w", prog, s.image, rerr))
+			}
+		}
+		return f.report, after
 	}
 	return f.report, nil
 }
