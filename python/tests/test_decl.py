@@ -15,6 +15,7 @@ another definition, is refused where the module is imported.
 from __future__ import annotations
 
 import dataclasses
+import runpy
 import sys
 import types
 
@@ -360,3 +361,97 @@ def test_two_keys_that_name_one_context_attribute_are_refused(monkeypatch):
 
     (use,) = _decl.declarations(module_of(again)).uses
     assert use.key == key
+
+
+#: The reason of the mark below, which make check lists and counts (ADR-063 decision 29).
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="expectfail: the program reads the package, and not the __main__ that holds the declarations (S2b report §4 (bn) 3)",
+)
+def test_the_program_reads_the_declarations_main_holds(tmp_path, monkeypatch):
+    """The program reads the declarations that its __main__ holds (ADR-061 decision 51)."""
+    package = tmp_path / "acme_probe"
+    package.mkdir()
+    (package / "__init__.py").write_text('"""The package of the probe."""\n')
+    (package / "__main__.py").write_text(
+        "import sys\n"
+        "from dataclasses import dataclass\n"
+        "\n"
+        "from aiops_sdk import _decl, contributes\n"
+        "from aiops_sdk.defs import echoers_v0\n"
+        "\n"
+        "\n"
+        "@dataclass\n"
+        "class Config:\n"
+        '    """Config is the row config."""\n'
+        "\n"
+        '    name: str = "probe"\n'
+        "\n"
+        "\n"
+        "@contributes(echoers_v0.DEFINITION, config=Config)\n"
+        "class Echoer(echoers_v0.Echoer):\n"
+        '    """Echoer answers the calls of its activation."""\n'
+        "\n"
+        "    def registration_name(self, config):\n"
+        "        return config.name\n"
+        "\n"
+        "    def echo(self, ctx, msg):\n"
+        "        return msg\n"
+        "\n"
+        "\n"
+        'assert _decl.plugin_module() is sys.modules["__main__"], "the program read another module"\n'
+        'assert [c.cls.__name__ for c in _decl.declarations(_decl.plugin_module()).contributions] == ["Echoer"]\n'
+    )
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    runpy.run_module("acme_probe", run_name="__main__", alter_sys=True)
+
+
+def test_plugin_module_reads_every_declaration_of_a_package(tmp_path, monkeypatch):
+    """A package keeps every declaration though its __main__ imports one of them."""
+    package = tmp_path / "acme_legacy"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        "from dataclasses import dataclass\n"
+        "\n"
+        "from aiops_sdk import contributes\n"
+        "from aiops_sdk.defs import echoers_v0\n"
+        "\n"
+        "\n"
+        "@dataclass\n"
+        "class Config:\n"
+        '    """Config is the row config."""\n'
+        "\n"
+        '    name: str = "legacy"\n'
+        "\n"
+        "\n"
+        "@contributes(echoers_v0.DEFINITION, config=Config)\n"
+        "class EchoerA(echoers_v0.Echoer):\n"
+        "    def registration_name(self, config):\n"
+        "        return config.name\n"
+        "\n"
+        "    def echo(self, ctx, msg):\n"
+        "        return msg\n"
+        "\n"
+        "\n"
+        "@contributes(echoers_v0.DEFINITION, config=Config)\n"
+        "class EchoerB(echoers_v0.Echoer):\n"
+        "    def registration_name(self, config):\n"
+        "        return config.name\n"
+        "\n"
+        "    def echo(self, ctx, msg):\n"
+        "        return msg\n"
+    )
+    (package / "__main__.py").write_text(
+        "from . import EchoerA\n"
+        "from aiops_sdk import _decl\n"
+        "\n"
+        "selected = _decl.plugin_module()\n"
+        'assert selected.__name__ == "acme_legacy", selected.__name__\n'
+        'assert sorted(c.cls.__name__ for c in _decl.declarations(selected).contributions) == ["EchoerA", "EchoerB"]\n'
+    )
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    runpy.run_module("acme_legacy", run_name="__main__", alter_sys=True)
