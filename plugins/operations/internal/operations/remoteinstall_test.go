@@ -25,6 +25,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -563,6 +564,41 @@ func TestInstallDropsPlanNotesOfARestoredWrite(t *testing.T) {
 	if after := tree(t, Home{Dir: home}); !equal(before, after) {
 		t.Errorf("the refused label left %v; the home held %v, which the snapshot restores", after, before)
 	}
+}
+
+// The notes of closed() say that a directory of another mode was set to 0700 before the
+// snapshot, and the change stays when a refusal restores the home: install keeps them on
+// a restored write, as Start and RenewKernel do (ADR-047 decision 30; s2b report §4 (bx)
+// O7).
+func TestInstallKeepsClosedDirNotesOfARestoredWrite(t *testing.T) {
+	l := Library{Box: newRemoteBox(), LockWait: time.Second}
+	p := newPublisher(t, l, "remote")
+	home := filepath.Join(t.TempDir(), "home")
+	p.trusts(t, home)
+	instances := filepath.Join(home, "remote", "instances")
+	if err := errors.Join(os.MkdirAll(instances, 0o755), os.Chmod(instances, 0o755), os.Chmod(filepath.Join(home, "remote"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := p.publish(t, remotePlugin, true)
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "unconfined_u:object_r:user_home_t:s0", nil },
+		setLabel: func(p string, _ string) error {
+			if filepath.Base(p) == "echo-remote" {
+				return fmt.Errorf("setxattr %s: operation not permitted", p)
+			}
+			return nil
+		}}
+	expectfail.Run(t, "install drops the closed-directory notes when a refusal restores the write", func(b testing.TB) {
+		ch, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: spec})
+		if err == nil || !strings.Contains(err.Error(), "operation not permitted") {
+			b.Fatalf("Install with a refused label: %+v, %v; want the refusal of the label", ch, err)
+		}
+		closed := "set " + instances + " to mode 0700"
+		st, serr := os.Stat(instances)
+		if serr != nil || st.Mode().Perm() != 0o700 || !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, closed) }) {
+			b.Errorf("%s is %v, %v with the notes %q; want it at mode 0700 and the note %q once the write is restored", instances, st.Mode().Perm(), serr, ch.Notes, closed)
+		}
+	})
 }
 
 // handSpec pushes an artifact of acme/echo-remote packed by hand, whose statement names
