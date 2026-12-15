@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // HomeKeeps must not hide changes under run/ or write.lock: only the known
@@ -204,4 +206,38 @@ func TestHomeKeepsTheResultOfTheCaller(t *testing.T) {
 	if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
 		t.Errorf("a new result of the caller shows as a change: %v", c)
 	}
+}
+
+// VolatileHome leaves out only the temporary files that an atomic write of a run/
+// file leaves: os.CreateTemp(dir, "."+name+".*") gives a decimal suffix, so a stray
+// run/.status.json.bak is kept and shows as a change (§4 (bw)).
+func TestHomeTempFileForm(t *testing.T) {
+	expectfail.Run(t, "VolatileHome hides a stray .status.json.bak as a temporary file of an atomic write", func(t testing.TB) {
+		home := t.TempDir()
+		run := filepath.Join(home, "run")
+		if err := os.MkdirAll(run, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(run, "status.json"), []byte(`{"phase":"ready"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := HomeTree(t, home)
+		tmp := filepath.Join(run, ".status.json.123")
+		if err := os.WriteFile(tmp, []byte(`{"phase":"draft"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if diff := Changed(before, HomeTree(t, home)); len(diff) != 0 {
+			t.Errorf("a temporary file of an atomic write shows as a change: %v", diff)
+		}
+		if err := os.Remove(tmp); err != nil {
+			t.Fatal(err)
+		}
+		bak := filepath.Join(run, ".status.json.bak")
+		if err := os.WriteFile(bak, []byte(`{"phase":"old"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{bak}) {
+			t.Errorf("a stray .status.json.bak: changed %v, want only %s", diff, bak)
+		}
+	})
 }
