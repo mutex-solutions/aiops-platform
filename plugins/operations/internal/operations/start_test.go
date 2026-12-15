@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -554,6 +555,75 @@ func TestRemoveLeavesTheUnitWhenCliEnablesTheRemoteRow(t *testing.T) {
 		ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitLeft}) || len(b.calls) != 0 || !b.running {
 		t.Errorf("Remove with an enabled remote row in cli = %+v, %v, calls %q; want left, the pin kept and no stop", ch, err, b.calls)
 	}
+}
+
+// A Disable of a remote row that the bundle layers already disable writes nothing, and
+// still leaves the unit while another profile or the site layer keeps the plugin
+// enabled; the render error of another profile is named as well (§4 (cb); ADR-061
+// decision 49; ADR-063 decision 68).
+func TestDisableWithoutAWriteLeavesTheUnit(t *testing.T) {
+	disabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
+	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	cases := []struct {
+		name     string
+		full     map[string][]launch.Row
+		aside    map[string][]launch.Row
+		fails    map[string]error
+		profiles []string
+		wantUnit string
+		wantNote string
+	}{
+		{
+			name:     "another profile enables the remote row",
+			full:     map[string][]launch.Row{"dev": disabled, "ops": enabled},
+			aside:    map[string][]launch.Row{"dev": disabled},
+			profiles: []string{"ops"},
+			wantUnit: def.UnitLeft,
+		},
+		{
+			name:     "the site layer enables the remote row",
+			full:     map[string][]launch.Row{"dev": enabled},
+			aside:    map[string][]launch.Row{"dev": disabled},
+			wantUnit: def.UnitLeft,
+			wantNote: "overrides the change",
+		},
+		{
+			name:     "a profile that does not render is named",
+			full:     map[string][]launch.Row{"dev": disabled},
+			aside:    map[string][]launch.Row{"dev": disabled},
+			fails:    map[string]error{"ops": errors.New("ops does not compose")},
+			profiles: []string{"ops"},
+			wantNote: "ops does not render, so no row of it is read as naming acme/echo-remote: ops does not compose",
+		},
+	}
+	expectfail.Run(t, "Disable without a write leaves Change.Unit empty instead of left and drops enabledElsewhere notes", func(t testing.TB) {
+		for _, tc := range cases {
+			b := newUnitBox()
+			l, home := site(t, b)
+			for _, p := range tc.profiles {
+				put(t, Home{Dir: home}, "profiles/"+p+"/profile.yaml", "bundles: []\n")
+			}
+			l.Box = &profileBox{unitBox: b, full: tc.full, aside: tc.aside, fails: tc.fails}
+			b.running, b.calls = true, nil
+			before := tree(t, Home{Dir: home})
+			ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+			after := tree(t, Home{Dir: home})
+			wantUnit := def.UnitDone{}
+			if tc.wantUnit != "" {
+				wantUnit = def.UnitDone{ID: "acme/echo-remote", Outcome: tc.wantUnit}
+			}
+			if err != nil || ch.Unit != wantUnit || len(b.calls) != 0 || !b.running ||
+				!equal(after, before) || len(ch.Written) != 0 {
+				t.Errorf("%s: %+v, %v, calls %q; want unit %+v, nothing written, the pin kept and no stop", tc.name, ch, err, b.calls, wantUnit)
+			}
+			if _, serr := os.Stat(filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")); serr != nil {
+				t.Errorf("%s removed the pin: %v", tc.name, serr)
+			}
+			if tc.wantNote != "" && !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, tc.wantNote) }) {
+				t.Errorf("%s: notes %q; want a note with %q", tc.name, ch.Notes, tc.wantNote)
+			}
+		}
+	})
 }
 
 // A Disable or a Remove whose submission keeps the change with no confirmed result, here
