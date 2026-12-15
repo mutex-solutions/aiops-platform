@@ -629,18 +629,21 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 		return launch.SuiteReport{}, err
 	}
 	var r launch.SuiteResult
-	diag := map[string]string{}                           // the first compile diagnostic of a package's build output
-	pkgOut := map[string][]string{}                       // the package-level output of a failed package
-	named := map[string]bool{}                            // packages with a failed test named in OwnFailed
-	reported := map[string]bool{}                         // failed packages already named as a package
-	said, sub := map[string]string{}, map[string]string{} // the first line logged under a top-level test; its first failed subtest
+	diag := map[string]string{}     // the first compile diagnostic of a package's build output
+	pkgOut := map[string][]string{} // the package-level output of a failed package
+	named := map[string]bool{}      // packages with a failed test named in OwnFailed
+	reported := map[string]bool{}   // failed packages already named as a package
+	type testKey struct{ pkg, name string }
+	said, sub := map[testKey]string{}, map[testKey]string{} // the first line a test logged; the first failed subtest of a top-level test
 	for _, e := range evs {
-		top, _, nested := strings.Cut(e.Test, "/")
-		if line := strings.TrimSpace(e.Output); e.Test != "" && said[top] == "" && logged.MatchString(line) {
-			said[top] = line
+		key := testKey{e.Package, e.Test}
+		if line := strings.TrimSpace(e.Output); e.Test != "" && said[key] == "" && logged.MatchString(line) {
+			said[key] = line
 		}
-		if nested && e.Action == "fail" && sub[top] == "" {
-			sub[top] = e.Test
+		top, _, nested := strings.Cut(e.Test, "/")
+		subKey := testKey{e.Package, top}
+		if nested && e.Action == "fail" && sub[subKey] == "" {
+			sub[subKey] = e.Test
 		}
 		if top != "" && e.Action == "fail" {
 			named[e.Package] = true
@@ -650,9 +653,14 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 		top := e.Test != "" && !strings.Contains(e.Test, "/")
 		switch {
 		case top && e.Action == "fail":
-			name := cmp.Or(sub[e.Test], e.Test)
-			if said[e.Test] != "" {
-				name += " (" + said[e.Test] + ")"
+			key := testKey{e.Package, e.Test}
+			name := cmp.Or(sub[key], e.Test)
+			line := said[testKey{e.Package, name}]
+			if line == "" && name != e.Test {
+				line = said[key]
+			}
+			if line != "" {
+				name += " (" + line + ")"
 			}
 			r.OwnFailed = append(r.OwnFailed, name)
 		case top && e.Action == "skip":
