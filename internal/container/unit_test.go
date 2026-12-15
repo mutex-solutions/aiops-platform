@@ -92,6 +92,9 @@ type world struct {
 	// breakAfterUp: every read of a network fails once the fragment has run;
 	// breakAfterConnect: it fails once the kernel container is connected
 	breakAfterUp, breakAfterConnect, broken bool
+	// pullUnheld: docker pull leaves the image unheld, as a pull whose second check fails;
+	// failImageRm: image rm fails
+	pullUnheld, failImageRm bool
 	// badFragment: docker compose config refuses the fragment, as it refuses a key that
 	// its schema lacks
 	badFragment bool
@@ -340,7 +343,9 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		w.boxes = slices.DeleteFunc(w.boxes, func(b *box) bool { return b.name == a[2] })
 		return nil, nil
 	case c.Name == "docker" && a[0] == "pull":
-		w.held = true
+		if !w.pullUnheld {
+			w.held = true
+		}
 		return nil, nil
 	case a[0] == "image" && a[1] == "inspect":
 		if !w.held {
@@ -348,6 +353,9 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		}
 		return []byte(`["` + caseRef + `"] linux/amd64` + "\n"), nil
 	case a[0] == "image" && a[1] == "rm":
+		if w.failImageRm {
+			return nil, errors.New("exit status 1: Error response from daemon: image is in use")
+		}
 		w.held = false
 		return nil, nil
 	}
