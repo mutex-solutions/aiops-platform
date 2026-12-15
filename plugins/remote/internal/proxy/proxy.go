@@ -272,7 +272,7 @@ type outcome int
 
 const (
 	activated  outcome = iota // Activated came with no error: the activation is ACTIVE
-	notReady                  // Endpoint answered ErrNotReady, or its provider has gone: no dial
+	notReady                  // no dial: Endpoint answered ErrNotReady, its provider has gone, or its answer came after the wait
 	unanswered                // the dial or the handshake got no answer
 	lost                      // the session ended after Activate with no Activated: a loss
 	refused                   // a refusal that fails the proxy (ADR-041 decision 18)
@@ -302,6 +302,15 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		return nil, unloading, nil
 	case err != nil:
 		return nil, notReady, err
+	}
+	// A lookup can take time, and no dial may start at or after the end of the handshake
+	// wait or the reconnect budget. A lookup that ends there is treated as one that got no
+	// answer: no session is made and no attempt that was never dialled is reported, while
+	// the report after the wait or budget looks the endpoint up again and reports a line
+	// that comes back (ADR-041 decision 18 and its note of 2026-12-06; ADR-061 decision 61,
+	// note of 2026-12-14).
+	if !time.Now().Before(until) {
+		return nil, notReady, nil
 	}
 	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
 	// The kernel side ends the dial and the handshake at four fifths of what is left of the
