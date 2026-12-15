@@ -15,6 +15,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -187,6 +188,38 @@ func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
 			t.Errorf("New of the in-process form of acme/%s: %v", name, err)
 		}
 	}
+}
+
+// The Python form builds no binary at ./<name> of the build context, so a name that
+// begins a path of its template, tests or fixtures, is written as any other; only the
+// remote Go form, whose binary of ./cmd/<name> goes at ./<name> of the build context, is
+// refused for such a name (ADR-048 decision 28; ADR-061 decisions 50 and 51). The Go
+// form with no runtime, which is in process and builds no binary, writes it too.
+func TestNewDoesNotRefuseThePythonFormOfANameOfItsOwnDirectory(t *testing.T) {
+	expectfail.Run(t, "the remote form check refuses the Python form of acme/tests and acme/fixtures, which writes no binary at ./<name>", func(t testing.TB) {
+		files := map[string][]byte{
+			"tests/test_acme_tests.py":   nil,
+			"fixtures/echoers/README.md": nil,
+			"cmd/fixtures/main.go":       nil,
+			"internal/echo/echo.go":      nil,
+		}
+		for _, name := range []string{"tests", "fixtures"} {
+			for _, runtime := range []string{"", "remote"} {
+				b := &templateBox{files: files}
+				dir := filepath.Join(t.TempDir(), name+"-"+cmp.Or(runtime, "default"))
+				w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "python", Runtime: runtime, Dir: dir})
+				if err != nil || len(w.Paths) != 5 {
+					t.Errorf("New of the Python form of acme/%s at the runtime %q = %v, %v; want its five files", name, runtime, w.Paths, err)
+				}
+			}
+			b := &templateBox{files: files}
+			dir := filepath.Join(t.TempDir(), name+"-go-default")
+			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Dir: dir})
+			if err != nil || len(w.Paths) != 5 {
+				t.Errorf("New of the Go form of acme/%s with no runtime = %v, %v; want its five files", name, w.Paths, err)
+			}
+		}
+	})
 }
 
 // plugin new passes the runtime to the template of the toolbox, takes an empty runtime
