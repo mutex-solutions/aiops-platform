@@ -664,16 +664,96 @@ func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, left func
 	return nil
 }
 
-// checkReconnectEnd holds the log of the stopped remote instance to a lost
-// session, a sidecars report and the proxy's step=reconnect.
-func checkReconnectEnd(out, instance string, budget time.Duration) error {
-	_, _ = instance, budget
-	if !strings.Contains(out, "the session with a remote instance was lost") ||
-		!strings.Contains(out, "step=reconnect") ||
-		!strings.Contains(out, "a report holds the instance as not ready") {
-		return fmt.Errorf("no loss and report at the end of the reconnect budget")
+// logResolution is the millisecond resolution of slog's text timestamps. A
+// lower bound on a duration measured from two such timestamps allows this
+// one millisecond and no more (G5-D4).
+const logResolution = time.Millisecond
+
+var logTimeField = regexp.MustCompile(`^time=(\S+) `)
+
+// logTimestamp reads the timestamp with which slog wrote a log line.
+func logTimestamp(line string) (time.Time, error) {
+	m := logTimeField.FindStringSubmatch(line)
+	if m == nil {
+		return time.Time{}, fmt.Errorf("log line has no timestamp: %q", strings.TrimSpace(line))
 	}
-	return nil
+	at, err := time.Parse(time.RFC3339Nano, m[1])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("log timestamp %q: %w", m[1], err)
+	}
+	return at, nil
+}
+
+// logField matches a complete field in the fixed log format of the test distribution.
+func logField(line, field string) bool {
+	return slices.Contains(strings.Fields(line), field)
+}
+
+func lossLineFor(line, instance string) bool {
+	return strings.Contains(line, `msg="the session with a remote instance was lost:`) && logField(line, "plugin="+instance)
+}
+
+func reportLineFor(line, instance string) bool {
+	return strings.Contains(line, `msg="sidecars-static: a report holds the instance as not ready"`) && logField(line, "instance="+instance)
+}
+
+func reconnectLineFor(line, instance string) bool {
+	return strings.Contains(line, `msg="the handshake with a remote instance got no answer:`) &&
+		logField(line, "plugin="+instance) && logField(line, "step=reconnect")
+}
+
+// checkReconnectEnd follows the log of the stopped remote instance for the
+// same instance id through three observations in order: the loss of a session,
+// the sidecars report that holds it as not ready, and the proxy's
+// step=reconnect line after that report. The configured budget, not a budget
+// value the log line itself carries, must have passed from the loss to the
+// report, allowing one millisecond for slog's timestamp truncation. A later
+// loss starts the budget again (G5-D4; ADR-041 decision 18).
+func checkReconnectEnd(out, instance string, budget time.Duration) error {
+	const (
+		wantLoss = iota
+		wantReport
+		wantReconnect
+	)
+	state := wantLoss
+	var lossAt, reportAt time.Time
+	for line := range strings.Lines(out) {
+		switch {
+		case lossLineFor(line, instance):
+			at, err := logTimestamp(line)
+			if err != nil {
+				return fmt.Errorf("the loss line: %w", err)
+			}
+			lossAt, state = at, wantReport
+		case state == wantReport && reportLineFor(line, instance):
+			at, err := logTimestamp(line)
+			if err != nil {
+				return fmt.Errorf("the report line: %w", err)
+			}
+			if elapsed := at.Sub(lossAt); elapsed < budget-logResolution {
+				return fmt.Errorf("the reconnect report came %v after the loss at %s, want the configured budget %v (log resolution %v) before it",
+					elapsed, logTime(lossAt), budget, logResolution)
+			}
+			reportAt, state = at, wantReconnect
+		case state == wantReconnect && reconnectLineFor(line, instance):
+			at, err := logTimestamp(line)
+			if err != nil {
+				return fmt.Errorf("the step=reconnect line: %w", err)
+			}
+			if at.Before(reportAt) {
+				return fmt.Errorf("the step=reconnect line at %s precedes its report at %s", logTime(at), logTime(reportAt))
+			}
+			return nil
+		}
+	}
+	switch state {
+	case wantLoss:
+		return fmt.Errorf("no loss and report at the end of the reconnect budget")
+	case wantReport:
+		return fmt.Errorf("no report after the loss at %s for %s", logTime(lossAt), instance)
+	default:
+		return fmt.Errorf("no step=reconnect line after the report at %s for %s", logTime(reportAt), instance)
+	}
 }
 
 const reconnectInstance = "aiops-test/stub-remote-hang"
@@ -683,9 +763,9 @@ func logTime(t time.Time) string {
 	return t.Format("2006-01-02T15:04:05.000Z07:00")
 }
 
-func lossLine(at time.Time, budget string) string {
+func lossLine(at time.Time, loggedBudget string) string {
 	return fmt.Sprintf(`time=%s level=WARN msg="the session with a remote instance was lost: its calls fail at once with UNAVAILABLE behind the dispatcher's breaker while the proxy dials again within the reconnect budget" plugin=aiops-test/stub-remote-hang endpoint=stub-remote-hang.invalid:7443 budget=%s error="kernelside: the session was lost: no Pong within 1s"
-`, logTime(at), budget)
+`, logTime(at), loggedBudget)
 }
 
 func reportLine(at time.Time) string {
@@ -710,13 +790,42 @@ func reconnectLog(loss, report, reconnect time.Time, loggedBudget string) string
 // times are fixed, so the case uses no wall clock.
 func TestReconnectBudgetBeforeReport(t *testing.T) {
 	loss := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
-	early := loss.Add(4 * time.Second)
-	out := reconnectLog(loss, early, early, "3s")
-	expectfail.Run(t, "the harness checks only the loss and report strings, not that the configured reconnect budget passed before the report", func(t testing.TB) {
-		if err := checkReconnectEnd(out, reconnectInstance, testdist.ReconnectBudget); err == nil {
-			t.Fatal("a report 4s after the loss with a configured 5s budget was accepted")
+	budget := testdist.ReconnectBudget
+	good := reconnectLog(loss, loss.Add(budget+2*time.Millisecond), loss.Add(budget+2*time.Millisecond), "5s")
+	if err := checkReconnectEnd(good, reconnectInstance, budget); err != nil {
+		t.Fatalf("a report after the configured budget is refused: %v", err)
+	}
+	// The log line's budget claim does not lower the configured budget.
+	longClaim := reconnectLog(loss, loss.Add(budget+2*time.Millisecond), loss.Add(budget+2*time.Millisecond), "3s")
+	if err := checkReconnectEnd(longClaim, reconnectInstance, budget); err != nil {
+		t.Fatalf("a report after the configured budget with a shorter log claim is refused: %v", err)
+	}
+	// The lower bound allows the one millisecond that slog's timestamp
+	// truncation can remove, and no more.
+	edge := reconnectLog(loss, loss.Add(budget-logResolution), loss.Add(budget-logResolution), "5s")
+	if err := checkReconnectEnd(edge, reconnectInstance, budget); err != nil {
+		t.Fatalf("a report one log tick before the configured budget is refused: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{"a report 4s after the loss", reconnectLog(loss, loss.Add(4*time.Second), loss.Add(4*time.Second), "5s")},
+		{"a 4s report with a 3s log budget claim", reconnectLog(loss, loss.Add(4*time.Second), loss.Add(4*time.Second), "3s")},
+		{"a report 2ms before the configured budget", reconnectLog(loss, loss.Add(budget-2*time.Millisecond), loss.Add(budget-2*time.Millisecond), "5s")},
+		{"the report before the loss", reportLine(loss.Add(budget)) + reconnectLine(loss.Add(budget)) + lossLine(loss, "5s")},
+		{"a report for another instance", strings.Replace(good, "instance="+reconnectInstance, "instance=aiops-test/other", 1)},
+		{"a loss for another instance", strings.Replace(good, "plugin="+reconnectInstance, "plugin=aiops-test/other", 1)},
+		{"a later loss starts a new budget", lossLine(loss, "5s") + lossLine(loss.Add(3*time.Second), "5s") + reportLine(loss.Add(5*time.Second)) + reconnectLine(loss.Add(5*time.Second))},
+		{"a report without step=reconnect", lossLine(loss, "5s") + reportLine(loss.Add(5*time.Second))},
+		{"a reconnect line before its report", lossLine(loss, "5s") + reconnectLine(loss.Add(5*time.Second)) + reportLine(loss.Add(5*time.Second))},
+		{"a reconnect line stamped before its report", lossLine(loss, "5s") + reportLine(loss.Add(5*time.Second)) + reconnectLine(loss.Add(5*time.Second-time.Millisecond))},
+		{"a loss without a timestamp", strings.Replace(lossLine(loss, "5s"), "time=", "no-time=", 1) + reportLine(loss.Add(5*time.Second)) + reconnectLine(loss.Add(5*time.Second))},
+	} {
+		if err := checkReconnectEnd(tc.out, reconnectInstance, budget); err == nil {
+			t.Errorf("%s was accepted", tc.name)
 		}
-	})
+	}
 }
 
 // The seeding of checkUnmount must be the actual time the last ACTIVE sample
