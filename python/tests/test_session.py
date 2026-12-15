@@ -542,6 +542,109 @@ def test_the_connections_map_is_empty_after_the_sessions_end():
         assert host.connections == {}
 
 
+def invalid_hellos():
+    from aiops_sdk._wire import handshake_pb2
+
+    return [
+        pytest.param(
+            b"x" * (errors.HELLO_BYTES + 1),
+            grpc.StatusCode.RESOURCE_EXHAUSTED,
+            errors.BOUND,
+            f"a Hello over the bound of {errors.HELLO_BYTES} bytes",
+            id="over a bound",
+        ),
+        pytest.param(b"\xff\xff\xff", grpc.StatusCode.INVALID_ARGUMENT, errors.PROTOCOL, "a Hello that does not decode", id="does not decode"),
+        pytest.param(
+            handshake_pb2.Hello(majors=[0], kind=handshake_pb2.PLUGIN).SerializeToString(),
+            grpc.StatusCode.INVALID_ARGUMENT,
+            errors.PROTOCOL,
+            f"a Hello of kind {handshake_pb2.PLUGIN}, not KERNEL",
+            id="wrong kind",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("bad,code,reason,details", invalid_hellos())
+@pytest.mark.xfail(strict=True, reason="expectfail: an invalid Hello mutates the connection map before validation")
+def test_an_invalid_hello_leaves_accepted_connections_and_keeps_duplicate_precedence(bad, code, reason, details):
+    """An invalid Hello changes no entry and evicts none; a second Hello on a TLS connection is still protocol first (d2, d5, d19, G4-D48)."""
+    host = tls_host()
+    raw = kernel_hello()
+    for i in range(PENDING):
+        host.hello(raw, hello_context(f"peer-{i}"))
+    accepted = host.connections["peer-0"]
+    before = dict(host.connections)
+    duplicate = hello_context("peer-0")
+    with pytest.raises(Abort):
+        host.hello(bad, duplicate)
+    assert duplicate.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert duplicate.details == "a second Hello on its connection"
+    assert duplicate.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+    assert host.connections == before
+    fresh = hello_context("peer-new")
+    with pytest.raises(Abort):
+        host.hello(bad, fresh)
+    assert fresh.code == code
+    assert fresh.details == details
+    assert fresh.trailers == ((errors.METADATA_REASON, reason),)
+    assert host.connections == before
+    assert accepted.hello and accepted.major and not accepted.session
+
+
+@pytest.mark.parametrize("bad,code,reason,details", invalid_hellos())
+@pytest.mark.xfail(strict=True, reason="expectfail: an invalid Hello replaces a Unix connection before validation")
+def test_an_invalid_hello_does_not_replace_a_unix_connection(bad, code, reason, details):
+    """On a Unix socket an invalid Hello leaves the accepted entry in place (d2, d5, d19, G4-D48)."""
+    host = serve_host()
+    raw = kernel_hello()
+    host.hello(raw, hello_context("unix:"))
+    entry = host.connections["unix:"]
+    ctx = hello_context("unix:")
+    with pytest.raises(Abort):
+        host.hello(bad, ctx)
+    assert ctx.code == code
+    assert ctx.details == details
+    assert ctx.trailers == ((errors.METADATA_REASON, reason),)
+    assert host.connections == {"unix:": entry}
+    assert entry.hello and entry.major and not entry.session
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: Hello publishes its connection before its major is set")
+def test_a_hello_publishes_a_connection_only_with_its_major(monkeypatch):
+    """No caller sees a Hello connection before its validation and common major are set (d2, d5, G4-D48)."""
+    host = tls_host()
+    real = host.log
+    entered, release = threading.Event(), threading.Event()
+
+    def info(message, *args):
+        if message.startswith("accepted a Hello"):
+            entered.set()
+            assert release.wait(timeout=5)
+        return real.info(message, *args)
+
+    monkeypatch.setattr(host, "log", SimpleNamespace(warning=real.warning, info=info))
+    outcome = []
+
+    def call():
+        try:
+            outcome.append(host.hello(kernel_hello(), hello_context("peer")))
+        except BaseException as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(timeout=5)
+        conn = host.connections.get("peer")
+        assert conn is None or (conn.hello and conn.major and not conn.session)
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert isinstance(outcome[0], bytes)
+    conn = host.connections["peer"]
+    assert conn.hello and conn.major and not conn.session
+
+
 # The session.
 
 
