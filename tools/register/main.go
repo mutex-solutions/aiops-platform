@@ -648,8 +648,9 @@ type licenceExpr struct {
 }
 
 // licenceTokens splits an SPDX licence expression into ids, operators and parentheses.
-func licenceTokens(expr string) []string {
-	var toks []string
+// ok is false when the expression holds a character outside an id, an operator, a
+// parenthesis or whitespace; no character is skipped.
+func licenceTokens(expr string) (toks []string, ok bool) {
 	for i := 0; i < len(expr); {
 		c := expr[i]
 		switch {
@@ -658,7 +659,7 @@ func licenceTokens(expr string) []string {
 		case c == '(' || c == ')':
 			toks = append(toks, string(c))
 			i++
-		default:
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-':
 			j := i
 			for j < len(expr) {
 				d := expr[j]
@@ -668,15 +669,13 @@ func licenceTokens(expr string) []string {
 					break
 				}
 			}
-			if j == i {
-				i++
-				continue
-			}
 			toks = append(toks, expr[i:j])
 			i = j
+		default:
+			return nil, false
 		}
 	}
-	return toks
+	return toks, true
 }
 
 type licenceParser struct {
@@ -702,7 +701,11 @@ func (p *licenceParser) next() string {
 // parseLicenceExpr parses an SPDX licence expression, with AND binding tighter than OR
 // and parentheses grouping. ok is false when the expression is malformed.
 func parseLicenceExpr(expr string) (n *licenceExpr, ok bool) {
-	p := &licenceParser{toks: licenceTokens(expr)}
+	toks, ok := licenceTokens(expr)
+	if !ok {
+		return nil, false
+	}
+	p := &licenceParser{toks: toks}
 	n, ok = p.parseOr()
 	if !ok || p.pos != len(p.toks) || n == nil {
 		return nil, false
