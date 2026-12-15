@@ -324,7 +324,11 @@ func isPack(dir string) bool {
 // words of decision 51, and it is no not-run.
 func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diagnostic {
 	fail := func(err error) []launch.Diagnostic {
-		return lines("2", fmt.Errorf("aiops-sdk manifest: %v: install aiops-sdk, or set AIOPS_SDK to its command", err))
+		// One diagnostic of check 2, whatever the programme wrote: the lines of its
+		// standard error stream are joined, so every line keeps the programme and
+		// the remedy (ADR-061 decision 51).
+		text := "aiops-sdk manifest: " + oneLine(err.Error()) + ": install aiops-sdk, or set AIOPS_SDK to its command"
+		return []launch.Diagnostic{{Check: "2", Text: text}}
 	}
 	if q.Write {
 		return writePythonManifest(ctx, q.Dir, fail)
@@ -405,6 +409,18 @@ func writePythonManifest(ctx context.Context, dir string, fail func(error) []lau
 	}
 	accepted = true
 	return nil
+}
+
+// oneLine joins the non-empty lines of s with single spaces, for a diagnostic that is
+// one line whatever a programme wrote on its error stream.
+func oneLine(s string) string {
+	var parts []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			parts = append(parts, l)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // sdkManifest runs aiops-sdk manifest in dir with args, and names the program in the
