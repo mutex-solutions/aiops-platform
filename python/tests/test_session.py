@@ -988,7 +988,6 @@ def test_a_callback_gives_up_when_its_context_ends_while_it_waits_for_the_result
     assert session.out.empty()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a callback after Deactivate is still sent")
 def test_a_callback_after_deactivate_is_refused_inactive():
     host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -1006,7 +1005,6 @@ def test_a_callback_after_deactivate_is_refused_inactive():
     stage.close()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a callback of an inactive activation does not check it before the lock")
 def test_a_callback_of_an_inactive_activation_is_refused_before_the_send_lock():
     session, activation = bare_session()
     activation.active = False
@@ -1020,7 +1018,6 @@ def test_a_callback_of_an_inactive_activation_is_refused_before_the_send_lock():
     assert session.out.empty()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a callback of an inactive activation does not check it after the lock")
 def test_a_callback_whose_activation_deactivates_at_the_send_lock_is_refused_inactive():
     session, activation = bare_session()
     real = session.sending

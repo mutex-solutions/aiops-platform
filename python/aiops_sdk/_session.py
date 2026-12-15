@@ -79,6 +79,8 @@ class Activation:
         is sent (decision 10, its note of 2026-12-02).
         """
         session = self.session
+        if not self.active:
+            raise errors.inactive()
         # The transport reports an ended context for both causes. A cancellation
         # observed while time remains wins; expiry is not a cancellation.
         left = end - time.monotonic()
@@ -89,6 +91,8 @@ class Activation:
         if not session.sending.acquire(timeout=left):
             raise errors.DeadlineExceeded()
         try:
+            if not self.active:
+                raise errors.inactive()
             if session.done.is_set():
                 raise errors.Cancelled("the session ended while the callback waited for the lock of its sends")
             left = end - time.monotonic()
