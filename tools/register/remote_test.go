@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire of the remote protocol in the register (ADR-054 decisions 26, 27, 35, 36 and
@@ -90,22 +88,10 @@ func TestRemoteWire(t *testing.T) {
 					got.Verdict != want.Verdict || got.Mark != want.Mark || e.Default == nil || *e.Default {
 					t.Errorf("the entry %s reads %+v, want %+v and default false", id, got, want)
 				}
-				for _, dir := range []string{"sdk/remote", "sdk/remotehost", "tools/adaptergen", "test/remotewire"} {
+				for _, dir := range []string{"sdk/remote", "sdk/remotehost", "tools/adaptergen", "plugins/remote", "internal/remotesuite", "test/remotewire"} {
 					if !slices.ContainsFunc(e.Importers, func(im importer) bool { return im.Dir == dir && !im.Tests && im.Decision != "" }) {
 						t.Errorf("the entry %s lists no importer %s with its decision", id, dir)
 					}
-				}
-				check := func(t testing.TB) {
-					for _, dir := range []string{"plugins/remote", "internal/remotesuite"} {
-						if !slices.ContainsFunc(e.Importers, func(im importer) bool { return im.Dir == dir && !im.Tests && im.Decision != "" }) {
-							t.Errorf("the entry %s lists no importer %s with its decision", id, dir)
-						}
-					}
-				}
-				if id == "protobuf-go" {
-					expectfail.Run(t, "the protobuf entry omits the proxy and the check runner", check)
-				} else {
-					check(t)
 				}
 			}
 		}},
