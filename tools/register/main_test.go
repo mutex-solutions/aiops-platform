@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -733,6 +735,44 @@ func TestLicenceLexicalErrorsAreRejected(t *testing.T) {
 			t.Errorf("U7 accepts the malformed licence %q of lib: %q", expr, got)
 		}
 	}
+}
+
+// The licence of an entry is an SPDX expression (ADR-054 decision 3), and decision 12
+// fails an entry that breaks decision 3. Every id and every WITH exception has a
+// lexical form with at least one alphanumeric character, and a single trailing plus is
+// allowed only on a normal licence id, not embedded and not on a LicenseRef, NONE or an
+// exception: the tool entry is a process whose licence no mode filters, so U7 itself
+// must reject punctuation-only ids such as ++ and malformed plus suffixes.
+func TestLicenceIdsAndExceptionsHaveLexicalForm(t *testing.T) {
+	expectfail.Run(t, "punctuation-only licence ids and malformed plus suffixes pass U7", func(t testing.TB) {
+		edit := func(expr string) string {
+			src := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [tool]",
+				"licence: \""+expr+"\"\n    verdict: ok\n    modes: [tool]", 1)
+			if src == base {
+				t.Fatal("base holds no tool licence")
+			}
+			return src
+		}
+		for _, expr := range []string{
+			"+", "-", ".", "++", "MIT AND ++",
+			"MIT++", "MIT+Apache-2.0", "+MIT", "LicenseRef-Foo+",
+			"MIT WITH +", "MIT WITH -", "MIT WITH Classpath-exception-2.0+",
+		} {
+			if got := run(t, edit(expr), baseInputs()); !slices.ContainsFunc(got, func(s string) bool {
+				return strings.Contains(s, "tool: licence is not an SPDX expression")
+			}) {
+				t.Errorf("U7 accepts the malformed licence %q of tool: %q", expr, got)
+			}
+		}
+		for _, expr := range []string{
+			"GPL-2.0+", "GPL-2.0-or-later WITH GCC-exception-3.1",
+			"MIT AND LicenseRef-Foo", "LicenseRef-Refused-EULA", "NONE",
+		} {
+			if got := run(t, edit(expr), baseInputs()); len(got) != 0 {
+				t.Errorf("U7 rejects the valid licence %q of tool: %q", expr, got)
+			}
+		}
+	})
 }
 
 // An entry with mode pull, or a shipped upstream image, carries its images (ADR-054
