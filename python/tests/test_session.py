@@ -655,6 +655,57 @@ def test_one_pong_and_one_unknown_result_are_pending():
     stage.close()
 
 
+class HeldRequests(Requests):
+    """Requests that signals once count frames have been read, then waits before the rest."""
+
+    def __init__(self, count):
+        super().__init__()
+        self.count = count
+        self.read = threading.Event()
+        self.held = threading.Event()
+
+    def __iter__(self):
+        for _ in range(self.count):
+            yield self.frames.get()
+        self.read.set()
+        self.held.wait(timeout=5)
+        yield from super().__iter__()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: pending Pong and Result unknown are cleared when queued, not when sent")
+def test_a_pong_and_an_unknown_result_stay_pending_while_the_sender_does_not_drain():
+    requests = HeldRequests(10)
+    session = _session.Session(Host(declarations()), FakeContext(), requests)
+    iterator = session.run()
+    # The sender is not drained, so the answers that the reader queues stay unsent.
+    for i in range(5):
+        requests.push(remote_v0_pb2.KernelFrame(id=20 + i, ping=remote_v0_pb2.Ping()))
+    for i in range(5):
+        requests.push(remote_v0_pb2.KernelFrame(id=30 + i))
+    try:
+        assert requests.read.wait(timeout=5), "the reader did not read the frames"
+        deadline = time.monotonic() + 5
+        while any(thread.name == "aiops-reply" and thread.is_alive() for thread in threading.enumerate()):
+            assert time.monotonic() < deadline, "the reply threads did not finish"
+            time.sleep(0.005)
+        frames = []
+        while not session.out.empty():
+            frames.append(remote_v0_pb2.PluginFrame.FromString(session.out.get_nowait()))
+        pongs = [frame for frame in frames if frame.WhichOneof("message") == "pong"]
+        results = [frame for frame in frames if frame.WhichOneof("message") == "result"]
+        assert len(frames) == 2, [frame.WhichOneof("message") for frame in frames]
+        assert len(pongs) == 1 and pongs[0].re == 20
+        assert len(results) == 1 and results[0].re == 30
+        assert results[0].result.status.reason == errors.UNKNOWN_REASON
+    finally:
+        session._end(None)
+        requests.held.set()
+        requests.end()
+        session.reader.join(timeout=5)
+        session.changer.join(timeout=5)
+        iterator.close()
+
+
 def test_the_count_is_the_pool_and_the_transport_limit_beside_it():
     calls = serve._calls.Calls(Host(declarations()), 4)
     assert isinstance(calls.slots, threading.BoundedSemaphore) and calls.limit == 4
