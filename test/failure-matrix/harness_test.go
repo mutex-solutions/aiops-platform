@@ -589,10 +589,54 @@ func activeFiber(s harness.Snapshot, row string) uint64 {
 	return id
 }
 
+// timedSnapshot is a snapshot together with the time it was observed.
+type timedSnapshot struct {
+	harness.Snapshot
+	at time.Time
+}
+
+// unmountWatch follows one fiber's observations. Each observation carries the
+// time its snapshot was read; the watch reads no wall clock, so its timing is
+// the time the caller observed each sample (G5-D41).
+type unmountWatch struct {
+	id         uint64
+	deadline   time.Duration
+	lastActive time.Time
+	haveActive bool
+}
+
+// newUnmountWatch starts the watch for fiber id from before, the last snapshot
+// observed before the live generation, and submittedAt, when that generation
+// was submitted.
+func newUnmountWatch(id uint64, deadline time.Duration, before timedSnapshot, submittedAt time.Time) *unmountWatch {
+	w := &unmountWatch{id: id, deadline: deadline}
+	w.observe(before)
+	if w.haveActive {
+		w.lastActive = submittedAt
+	}
+	return w
+}
+
+// observe folds one observed snapshot into w, returning whether the fiber is
+// absent or its dispose deadline passed since the last ACTIVE observation, and
+// the time elapsed from that observation.
+func (w *unmountWatch) observe(s timedSnapshot) (done bool, elapsed time.Duration) {
+	i := slices.IndexFunc(s.Kernel, func(f teststate.Fiber) bool { return f.ID == w.id })
+	if i >= 0 && s.Kernel[i].State == "ACTIVE" {
+		w.lastActive = s.at
+		w.haveActive = true
+	}
+	if !w.haveActive {
+		return false, 0
+	}
+	elapsed = s.at.Sub(w.lastActive)
+	return i < 0 || elapsed >= w.deadline, elapsed
+}
+
 // Check the observed unmount as well as the kernel's own deadline verdict.
 // Use the last ACTIVE sample and the first absence, even if no poll saw
 // UNLOADING. The archived verdict also catches overruns between samples.
-func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func() time.Duration) error {
+func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, submitted time.Time, left func() time.Duration) error {
 	limits, err := boot.ParseLimits("limits.yaml", []byte(harness.Limits))
 	if err != nil {
 		return err
@@ -600,17 +644,18 @@ func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func
 	if id == 0 {
 		return fmt.Errorf("no unique active fiber before disable")
 	}
+	w := newUnmountWatch(id, limits.DisposeDeadline, before, submitted)
+	if !w.haveActive {
+		return fmt.Errorf("fiber %d is not ACTIVE in the last observation before disable", id)
+	}
 	var elapsed time.Duration
 	s, ok := proc.Until(left(), func(s harness.Snapshot) bool {
 		if !s.HaveKernel || s.Exited {
 			return false
 		}
-		i := slices.IndexFunc(s.Kernel, func(f teststate.Fiber) bool { return f.ID == id })
-		if i >= 0 && s.Kernel[i].State == "ACTIVE" {
-			lastActive = time.Now()
-		}
-		elapsed = time.Since(lastActive)
-		return i < 0 || elapsed >= limits.DisposeDeadline
+		var done bool
+		done, elapsed = w.observe(timedSnapshot{Snapshot: s, at: time.Now()})
+		return done
 	})
 	if !ok {
 		return fmt.Errorf("no unmount of fiber %d before exit or cell timeout: %s", id, status(s))
@@ -619,6 +664,47 @@ func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func
 		return fmt.Errorf("fiber %d: %s since last ACTIVE, want unmounted within %s", id, elapsed, limits.DisposeDeadline)
 	}
 	return nil
+}
+
+// The seeding of checkUnmount must be the actual time the last ACTIVE sample
+// was observed, not the later time the live generation was submitted: a delay
+// between the observation and the submission must not hide a disposal past the
+// deadline. The observation times are fixed, so the case uses no wall clock.
+func TestUnmountSeedsFromLastActiveObservation(t *testing.T) {
+	observed := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	before := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}}}, at: observed}
+	submitted := observed.Add(400 * time.Millisecond)
+	absent := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1200 * time.Millisecond)}
+	deadline := time.Second
+	expectfail.Run(t, "checkUnmount is seeded with the submission time after the live write, not the last ACTIVE observation", func(t testing.TB) {
+		w := newUnmountWatch(7, deadline, before, submitted)
+		gone, elapsed := w.observe(absent)
+		if !gone || elapsed != absent.at.Sub(observed) {
+			t.Fatalf("fiber 7 absent %v after its last ACTIVE observation: gone=%v elapsed=%v, want gone at the dispose deadline %v", absent.at.Sub(observed), gone, elapsed, deadline)
+		}
+	})
+}
+
+// Controlled observations: an ACTIVE sample resets the clock to the time that
+// sample was observed, and the deadline is measured from the last such sample.
+func TestUnmountWatchUsesObservationTimes(t *testing.T) {
+	observed := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	deadline := time.Second
+	before := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}}}, at: observed}
+	w := newUnmountWatch(7, deadline, before, before.at)
+	active := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}, {ID: 8, Plugin: "other", State: "ACTIVE"}}}, at: observed.Add(300 * time.Millisecond)}
+	gone, elapsed := w.observe(active)
+	if gone || elapsed != 0 {
+		t.Fatalf("an ACTIVE sample at 300 ms: gone=%v elapsed=%v, want the clock reset at that sample", gone, elapsed)
+	}
+	gone, elapsed = w.observe(timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1299 * time.Millisecond)})
+	if !gone || elapsed != 999*time.Millisecond {
+		t.Fatalf("absent at 1299 ms: gone=%v elapsed=%v, want the watch to stop on absence at 999 ms", gone, elapsed)
+	}
+	gone, elapsed = w.observe(timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1300 * time.Millisecond)})
+	if !gone || elapsed != deadline {
+		t.Fatalf("absent at 1300 ms: gone=%v elapsed=%v, want done at the deadline %v", gone, elapsed, deadline)
+	}
 }
 
 // fallbackRound drives example-caller until the dispatcher answers the
@@ -714,7 +800,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 	left := func() time.Duration { return max(time.Until(deadline), time.Millisecond) }
 
 	needsBoot := p.live != "" || p.trigger
-	var before harness.Snapshot
+	var before timedSnapshot
 	if needsBoot {
 		// The process must be running healthy before the live generation or the
 		// trigger. A boot that fails here is a failed cell, not a pass.
@@ -728,12 +814,15 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 					return false
 				}
 			}
-			return s.Running() && s.State.Ready && (!p.rejected || settled(s))
+			if !(s.Running() && s.State.Ready && (!p.rejected || settled(s))) {
+				return false
+			}
+			before = timedSnapshot{Snapshot: s, at: time.Now()}
+			return true
 		})
 		if !ok {
 			return result{problems: []string{"the process did not boot healthy before the fault: " + status(s)}, output: s.Output}
 		}
-		before = s
 	}
 	if p.live != "" {
 		if refsFile != "" {
@@ -753,7 +842,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 			return fail("%v", err)
 		}
 		if p.remote != "" && !p.rolledBack {
-			if err := checkUnmount(proc, activeFiber(before, p.row("fault")), submitted, left); err != nil {
+			if err := checkUnmount(proc, activeFiber(before.Snapshot, p.row("fault")), before, submitted, left); err != nil {
 				return fail("%v", err)
 			}
 		}
@@ -790,7 +879,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				last = rolledBackProblems(p, s)
 			}
 			if p.rejected { // also when the diagnostic is missing: what reload did says why
-				last = append(last, rejectedProblems(before, s)...)
+				last = append(last, rejectedProblems(before.Snapshot, s)...)
 			}
 			if p.stop == "trigger" && (!strings.Contains(s.Output, "the session with a remote instance was lost") ||
 				!strings.Contains(s.Output, "step=reconnect") || !strings.Contains(s.Output, "a report holds the instance as not ready")) {
@@ -800,7 +889,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				// 20.3: the kernel measures disposal, not the time to notice
 				// the submission, compose, admit and plan the generation.
 				row := p.row("fault")
-				id := activeFiber(before, row)
+				id := activeFiber(before.Snapshot, row)
 				r, found := s.Row(row)
 				var disposed map[uint64]bool
 				read := proc.ReadJSON(teststate.DisposedFile, &disposed)
@@ -819,7 +908,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				}
 			}
 			for _, row := range p.steady {
-				if was, now := activeFiber(before, row), activeFiber(s, row); was == 0 || now != was {
+				if was, now := activeFiber(before.Snapshot, row), activeFiber(s, row); was == 0 || now != was {
 					last = append(last, fmt.Sprintf("the active fiber of %s changed from %d to %d", row, was, now))
 				}
 			}
