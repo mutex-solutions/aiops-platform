@@ -13,7 +13,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // checkRemoteBox is remoteBox with what plugin check needs beside it: T0 and plugingen
@@ -223,6 +222,17 @@ func (b activationFailureBox) Suite(ctx context.Context, q launch.SuiteRequest) 
 	return b.checkRemoteBox.Suite(ctx, q)
 }
 
+// mixedFailureBox answers step 4 with a failed activation and a failed own test of the
+// plugin.
+type mixedFailureBox struct{ checkRemoteBox }
+
+func (b mixedFailureBox) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
+	if len(q.Definitions) == 0 {
+		return launch.SuiteReport{Definitions: []launch.SuiteResult{{Failed: []string{"TestActivation"}, OwnFailed: []string{"TestLoss"}}}}, nil
+	}
+	return b.checkRemoteBox.Suite(ctx, q)
+}
+
 func remotePluginDir(t testing.TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -242,10 +252,11 @@ func remotePluginDir(t testing.TB, files map[string]string) string {
 // failure of the plugin's own tests under -race as one under the race detector
 // (s2b-report §4 (aq) 15).
 func TestStep4WordsAnActivationFailureApartFromTheRaceTests(t *testing.T) {
-	expectfail.Run(t, "step 4 words a non-race activation failure as failed under -race", func(t testing.TB) {
+	run := func(t testing.TB, suite launch.Toolbox, want []string) {
+		t.Helper()
 		dir := remotePluginDir(t, remotePlugin)
 		against := remotePluginDir(t, map[string]string{"dist.yaml": "the release"})
-		b := activationFailureBox{checkRemoteBox{remoteBox: newRemoteBox()}}
+		b := suite
 		r, err := Library{Box: b}.Check(t.Context(), def.CheckRequest{Caller: caller(), Dir: dir, Against: against + "/dist.yaml"})
 		if err != nil || len(r.Steps) != 8 || r.Steps[3].Outcome != def.StepFail {
 			t.Fatalf("Check = %+v, %v; want step 4 failed", r.Steps, err)
@@ -254,8 +265,10 @@ func TestStep4WordsAnActivationFailureApartFromTheRaceTests(t *testing.T) {
 		for _, d := range r.Steps[3].Diagnostics {
 			texts = append(texts, d.Text)
 		}
-		if want := []string{"TestActivation failed"}; !slices.Equal(texts, want) {
+		if !slices.Equal(texts, want) {
 			t.Errorf("step 4 says %q; want %q", texts, want)
 		}
-	})
+	}
+	run(t, activationFailureBox{checkRemoteBox{remoteBox: newRemoteBox()}}, []string{"TestActivation failed"})
+	run(t, mixedFailureBox{checkRemoteBox{remoteBox: newRemoteBox()}}, []string{"TestActivation failed", "TestLoss failed under -race"})
 }

@@ -21,7 +21,7 @@ func TestStep4NamesWhatFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := own(t.Context(), dir)
-	if want := []string{"TestA/b (a_test.go:6: the reason)"}; err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].Failed, want) {
+	if want := []string{"TestA/b (a_test.go:6: the reason)"}; err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
 		t.Errorf("own = %+v, %v; want the failure %q", rep, err, want)
 	}
 }

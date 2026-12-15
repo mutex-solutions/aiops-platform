@@ -33,6 +33,9 @@
 # them, leaves an absent optional field out, an empty string read as absent, sorts the
 # sets and holds configSchema as parsed. compatibleFrom stays 0.1. Suite revision 6:
 # the case of the field.
+# 0.6 also adds SuiteResult.OwnFailed, the failures of the plugin's own tests under
+# -race apart from the failures of an activation of a remote process or of an obligation
+# in SuiteResult.Failed (S2b report §4 (aq) 15). No suite case is added; suite stays 6.
 key: launch
 version: "0.6"
 stability: preview

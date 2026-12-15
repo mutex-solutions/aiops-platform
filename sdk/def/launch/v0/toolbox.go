@@ -345,12 +345,16 @@ type SuiteReport struct {
 
 // SuiteResult is the run of one definition's suite, or of the plugin's own tests: each
 // failed obligation or test by its id, and each test that skipped by its name.
+// OwnFailed holds the failures of the plugin's own tests, which run under -race,
+// apart from Failed, which holds the failures of an activation of a remote process or
+// of an obligation (added at 0.6; S2b report §4 (aq) 15).
 type SuiteResult struct {
-	Name     string
-	Revision int
-	Halves   []string
-	Failed   []string
-	Skipped  []string
+	Name      string
+	Revision  int
+	Halves    []string
+	Failed    []string
+	Skipped   []string
+	OwnFailed []string
 }
 
 // TemplateRequest names a template: a registry or "connector", the plugin id, the

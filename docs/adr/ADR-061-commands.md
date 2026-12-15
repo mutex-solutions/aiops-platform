@@ -2523,6 +2523,17 @@ such runs can be made; none was made for this text.
     carried the parts of this decision. No decision moves, and the earlier text is read
     with this note.
 
+    Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+    §4 (aq) 15). `launch` 0.6 also gains `SuiteResult.OwnFailed`, the failed tests of the
+    plugin's own tests under `-race`, apart from `SuiteResult.Failed`, which holds the
+    failures of an activation of a remote process or of an obligation. Step 4 of
+    `plugin check` words `Failed` as `failed` and `OwnFailed` as `failed under -race`,
+    keeping one `SuiteResult` with no name as ADR-044 decision 33 has it; no launch suite
+    case is added and the suite revision stays 6. Not chosen: a `Own bool` field of
+    `SuiteResult` with two results, which would contradict the one unnamed result of
+    step 4; and a prefix of the failed entries, which would change the test ids of the
+    report.
+
 #### The systemd target, and the stop of a unit
 
 48. **On a site that runs the systemd unit, `aiopsctl` does what question Q14 decides.**

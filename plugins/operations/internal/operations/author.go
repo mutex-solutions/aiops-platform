@@ -407,6 +407,9 @@ func (c *checkRun) alone() (string, []launch.Diagnostic, error) {
 	var ds []launch.Diagnostic
 	for _, res := range rep.Definitions {
 		for _, t := range res.Failed {
+			ds = append(ds, launch.Diagnostic{Check: "4", Text: t + " failed"})
+		}
+		for _, t := range res.OwnFailed {
 			ds = append(ds, launch.Diagnostic{Check: "4", Text: t + " failed under -race"})
 		}
 		for _, t := range res.Skipped {

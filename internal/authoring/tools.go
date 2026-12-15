@@ -621,7 +621,7 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 			if said[e.Test] != "" {
 				name += " (" + said[e.Test] + ")"
 			}
-			r.Failed = append(r.Failed, name)
+			r.OwnFailed = append(r.OwnFailed, name)
 		case top && e.Action == "skip":
 			r.Skipped = append(r.Skipped, e.Test)
 		case e.Test == "" && e.Action == "output":

@@ -124,6 +124,7 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	}
 	r := &rep.Definitions[0]
 	r.Failed, r.Skipped = append(r.Failed, own.Definitions[0].Failed...), append(r.Skipped, own.Definitions[0].Skipped...)
+	r.OwnFailed = append(r.OwnFailed, own.Definitions[0].OwnFailed...)
 	return rep, nil
 }
 
