@@ -498,7 +498,7 @@ func CopyDir(t *testing.T, from, to string) {
 
 // Tree returns the SHA-256 and the mode of each file under each of dirs, by path, but
 // under the directories of skip: what a step must leave unchanged.
-func Tree(t *testing.T, skip []string, dirs ...string) map[string]string {
+func Tree(t testing.TB, skip []string, dirs ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, dir := range dirs {

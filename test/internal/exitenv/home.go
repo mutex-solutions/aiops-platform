@@ -73,7 +73,14 @@ func VolatileHome(home string, entries map[string]string) map[string]string {
 
 // HomeTree returns the tree of home as Tree records it, with only the
 // legitimately volatile contents of HomeKeeps normalized.
-func HomeTree(t *testing.T, home string) map[string]string {
+func HomeTree(t testing.TB, home string) map[string]string {
 	t.Helper()
 	return VolatileHome(home, Tree(t, nil, home))
+}
+
+// HomeAndDirs returns the tree of a home and of each extra dir for a step that
+// writes nothing in them.
+func HomeAndDirs(t testing.TB, home string, dirs ...string) map[string]string {
+	t.Helper()
+	return Tree(t, HomeKeeps(home), append([]string{home}, dirs...)...)
 }
