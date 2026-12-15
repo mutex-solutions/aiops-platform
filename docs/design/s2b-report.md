@@ -1317,10 +1317,11 @@ seven later trees in the rewritten segment did not change.
 
 ## 2. Work held back: the sidecars definition and its provider
 
-Note of 2026-12-15: **the first confirmation round of group 5 stopped on
-`187d4367`.** The six clusters found one medium issue. The fix at `3de98b5e`
-needs a new round and CI. Five low findings are due before the S2b exit
-(§4 (bs)).
+Note of 2026-12-15: **the second confirmation round of group 5 found no
+high or medium issue on `3ae151c8`.** The first round stopped on
+`187d4367` with one medium issue, fixed at `3de98b5e`. The merge still
+needs CI on the head of the line. Thirteen low findings are due before
+the S2b exit (§4 (bs) and (bt)).
 
 Note of 2026-12-15: **group 5 passed I1 on `e16f5a01`.** Group 4 merged
 at `e1adb4ba` after phase A (`70a31b66`). The five matrix cells, including
@@ -2429,6 +2430,43 @@ alternative of printing a line for each success would change the CLI.
      for rc.1. Make the check follow the argument. D1's second serving is
      of Go modules alone and needs no second wheel.
 
+- (bt) **Second confirmation round of group 5 on `3ae151c8`**, 2026-12-15.
+  All six clusters returned with no high or medium finding. The author,
+  proxy bounds and matrix clusters found nothing. The verdict, record and
+  clean machine clusters reported eight low items, each reproduced. None
+  is a defect of the code; each is a check that would not catch one.
+
+  1. **Loader suite 2, a PENDING row with a reason.** The suite checks
+     `RemoteReason` on a FAILED row only. Dropping the PENDING branch from
+     the loader and its fake still passes the suite. A case with a PENDING
+     remote row and a reason fails on that change and passes on the code
+     (ADR-063 decision 12; G5-D38).
+  2. **Smoke with a provider at another major only.** The cases of
+     `68ad666a` both use a release with providers at two majors. Falling
+     back to every provider of the name when none matches the major still
+     passes them. A release with a provider at major 1 alone for a
+     registration at major 0 fails on that change.
+  3. **Site files after verify, D1, D2 and rollback.** `HomeKeeps` leaves
+     out `run/` and `write.lock`, so a change to either is not seen. A
+     change to `trust.yaml` is (ADR-061 decision 54).
+  4. **No session in D2.** The exit checks the close line and the two
+     processes, not that no session stream opened. The kernel side and the
+     proxy assert no session in their own tests (ADR-041 decision 3,
+     G5-D39).
+  5. **The rollback line in D2.** The exit matches the reason as a
+     substring, so a start command appended to it passes. Row 5 of ADR-061
+     decision 52 gives no command for an instance that runs.
+  6. **Copies before check 5.** The exit checks the refusal of a rewritten
+     manifest but not that no image was fetched first. Library cases
+     refuse before any step; none reads the registry log for that copy.
+  7. **Runs of the round's commits.** This section named no run of
+     `68ad666a`, `3de98b5e` or `3ae151c8` (ADR-063 decision 29). The
+     record below adds them.
+  8. **A deleted file cited.** ADR-063 at lines 162 and 749, ADR-047 at
+     1166 and 1773 and ADR-054 at 1068 and 1953 cite
+     `test/authoring/env_test.go`. G5-D5 moved its content to
+     `test/internal/exitenv`.
+
 ## 5. Runs
 
 ### Group 5
@@ -2631,6 +2669,20 @@ skipped lists as the full Python stub run. Marking the generated pytest
 case skipped gave one skip and exit zero. With removal of the pulled image
 turned off, the existing library test failed. The wheel backend returned
 distinct rc.1 and rc.2 filenames for the two release arguments.
+
+**Second confirmation round, `3ae151c8`.** Each commit since `187d4367`
+passed the archive with 140 package lines: `68ad666a` in 1,529 s with its
+two marks, `3de98b5e` in 1,513 s and `3ae151c8` in 1,506 s with none.
+The proof covered the 58 commits from `e1adb4ba`. Four copies of the
+matrix took 67.521, 69.683, 76.890 and 67.518 s alongside the head's
+archive, all 60 cell runs passing. The times for `s1-suites`, `python`,
+`templates` and `builder` were 93, 92, 40 and 877 s. Hygiene passed.
+
+The checks for §4 (bt) ran apart from these. The loader and its fake passed
+their suites with the PENDING branch removed. A smoke change that ignored
+the major when no provider matched passed the three committed cases.
+Changes under `run/` and to `write.lock` left the compared tree equal.
+The library cases for (bt) 4 and 6 passed without Docker.
 
 **Open before the exit (G5-D32).** The 200 ms dispose failure recorded below
 on `2d4100a4` recurred on `e1adb4ba` in the local-builder S2a job. The same
