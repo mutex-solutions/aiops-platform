@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -197,6 +199,44 @@ func TestPythonFiles(t *testing.T) {
 		t.Fatalf("pythonFiles with Majors 7: %v", err)
 	}
 	pyHolds(t, "zz_glue.py with Majors 7", pyFile(t, gen, "python/aiops_sdk/_wire/zz_glue.py"), "MAJORS = (7,)")
+}
+
+// A contrib definition with two registry keys has one base class per key, each named as
+// its one service unchanged (ADR-048 decisions 31 and 44; ADR-041 addition of 2026-11-30,
+// answer 1), so the generator refuses the collision of the base class name through
+// pynames.Check and writes no module with one key silently chosen. A callback definition
+// has no base class and keeps an object for each of its keys.
+func TestPythonContribWithSeveralKeysIsRefused(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "sdk/remote/remote.go", "package remote\n\nfunc Majors() []uint32 { return []uint32{0} }\n")
+	writeFile(t, root, "sdk/def/echoers/v0/definition.yaml", "key: echoers\nversion: \"0.2\"\nstability: experimental\n"+
+		"class:\n  alpha: {provider: open, consumer: open}\n  beta: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n")
+	writeFile(t, root, "test/dist/def/probe/v0/definition.yaml", "key: probe\nversion: \"0.1\"\nstability: experimental\n"+
+		"class:\n  probe: {provider: open, consumer: open}\n  probeAudit: {provider: open, consumer: open}\nremote: callback\nsuite: 0\n"+
+		"hooks:\n  probe/seen: {stages: [early, late], access: open, remote: \"yes\"}\n  probe/signed: {stages: [default], access: signed, remote: \"yes\"}\n")
+	expectfail.Run(t, "the generator accepts a contrib definition with two registry keys", func(t testing.TB) {
+		_, err := pythonFiles(root, pythonSet(t), pythonCompiled())
+		if err == nil || !strings.Contains(err.Error(), "Echoer") || !strings.Contains(err.Error(), "equal") {
+			t.Errorf("pythonFiles of a contrib definition with the keys alpha and beta: %v; want the refusal of the base class Echoer twice", err)
+		}
+	})
+	// The callback definition alone, with its two keys, still generates its module.
+	set := pythonSet(t)
+	set.File = slices.DeleteFunc(set.File, func(f *descriptorpb.FileDescriptorProto) bool {
+		return !strings.HasPrefix(f.GetName(), "test/dist/def/probe/")
+	})
+	gen, err := pythonFiles(root, set, pythonCompiled())
+	if err != nil {
+		t.Fatalf("pythonFiles of a callback definition with two keys: %v", err)
+	}
+	probe := pyFile(t, gen, "python/tests/defs/probe_v0.py")
+	pyHolds(t, "probe_v0.py", probe,
+		`PROBE = Key(name="probe", major=0, attribute="probe")`,
+		`PROBE_AUDIT = Key(name="probeAudit", major=0, attribute="probe_audit")`,
+	)
+	if strings.Contains(probe, "Contribution") {
+		t.Errorf("probe_v0.py names a base class, and a callback definition has none:\n%s", probe)
+	}
 }
 
 // writeFile writes content at <root>/<rel>.

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -58,6 +60,33 @@ func TestPythonNames(t *testing.T) {
 		if !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, d.rel+": ") }) {
 			t.Errorf("%s: %q; want a problem of %s", tc.name, problems, d.rel)
 		}
+	}
+}
+
+// A contrib definition with two registry keys has one base class per key, each named as
+// its one service unchanged (ADR-048 decisions 31 and 44; ADR-041 addition of 2026-11-30,
+// answer 1), so the lint refuses the collision of the base class name through the same
+// pynames.Check as the generator. A callback definition declares no base class and keeps
+// its keys.
+func TestPythonContribWithSeveralKeysIsRefused(t *testing.T) {
+	definition := func(mark string) *definition {
+		return fixture(t, "x", map[string]string{
+			"definition.yaml": "key: x\nversion: \"0.1\"\nstability: experimental\n" +
+				"class:\n  alpha: {provider: open, consumer: open}\n  beta: {provider: open, consumer: open}\nremote: " + mark + "\nsuite: 1\n",
+			"x.proto": pythonProto("Echo"),
+		})
+	}
+	contrib := definition("contrib")
+	expectfail.Run(t, "deflint accepts a contrib definition with two registry keys", func(t testing.TB) {
+		problems := pythonNames(contrib)
+		if !slices.ContainsFunc(problems, func(p string) bool {
+			return strings.Contains(p, "Echoer") && strings.Contains(p, "equal")
+		}) {
+			t.Errorf("pythonNames of a contrib definition with the keys alpha and beta: %q; want the refusal of the base class Echoer twice", problems)
+		}
+	})
+	if problems := pythonNames(definition("callback")); len(problems) > 0 {
+		t.Errorf("pythonNames of a callback definition with two keys: %q; want no problem", problems)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -191,6 +192,30 @@ func TestAKeyMayNotNameAPrivateAttribute(t *testing.T) {
 // the generated module: a key named echo beside the method echo, and a key named handler
 // beside the module's own handler, each keep their own slot and are no refusal. Two keys
 // that map to one attribute still are (ADR-048 decision 31; G4-D8, G4-D10, G4-D12).
+// A contrib definition has one base class per registry key, each named as the proto
+// declaration that lists the calls of one contribution, unchanged (ADR-048 decisions 31
+// and 44; ADR-041 addition of 2026-11-30, answer 1). Two registry keys of one service
+// therefore give two base classes of one name, which the rule refuses as two equal names
+// of one module; a callback definition declares no base class and keeps its keys.
+func TestContribWithSeveralKeysRefusesTheBaseClassCollision(t *testing.T) {
+	expectfail.Run(t, "pynames.Check accepts a contrib definition with two registry keys", func(t testing.TB) {
+		err := pynames.Check(pynames.Definition{
+			Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+			Keys: []string{"alpha", "beta"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "Echoer") || !strings.Contains(err.Error(), "equal") {
+			t.Errorf("a contrib definition with the keys alpha and beta: %v; want the refusal of the base class Echoer twice", err)
+		}
+	})
+	err := pynames.Check(pynames.Definition{
+		Module: "probe_v0", Mark: "callback", Service: "Probe",
+		Keys: []string{"probe", "probeAudit"},
+	})
+	if err != nil {
+		t.Errorf("a callback definition with the keys probe and probeAudit: %v; want no refusal", err)
+	}
+}
+
 func TestAKeyAttributeIsNoNameOfTheModule(t *testing.T) {
 	err := pynames.Check(pynames.Definition{
 		Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
