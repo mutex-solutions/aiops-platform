@@ -102,13 +102,16 @@ func NewData(id, sdk string, contrib bool) (Data, error) {
 // does "go"; "python" renders the Python form of a registry of PythonRegistries, in which
 // the path segment pkg is written as the plugin's Python package (ADR-061 decision 51;
 // G4-D24 to G4-D27). A Go template refuses a plugin whose package name is a keyword of Go,
-// in which no Go form compiles (ADR-061 decision 51).
+// in which no Go form compiles (ADR-061 decision 51). A connector pack has no code and
+// reads neither the language nor the runtime, so both are ignored (ADR-061 decision 50).
 func Render(registry string, d Data) (map[string][]byte, error) {
 	var dirs []string
-	switch d.Lang {
-	case "", "go":
+	if registry == Connector {
+		d.Lang, d.Remote = "", false
 		dirs = []string{"shared", Connector}
-		if registry != Connector {
+	} else {
+		switch d.Lang {
+		case "", "go":
 			if !slices.Contains(Registries, registry) {
 				return nil, fmt.Errorf("no template for the registry %q: the templates are %s and %s", registry, strings.Join(Registries, ", "), Connector)
 			}
@@ -119,23 +122,20 @@ func Render(registry string, d Data) (map[string][]byte, error) {
 				return nil, fmt.Errorf("the Go package of %s is main, which no import may name, so its Go form does not compile: name the plugin otherwise", d.ID)
 			}
 			dirs = []string{"shared", "go", registry}
-		}
-		if d.Remote {
-			if !slices.Contains(RemoteRegistries, registry) {
-				return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, strings.Join(RemoteRegistries, " and "))
+			if d.Remote {
+				if !slices.Contains(RemoteRegistries, registry) {
+					return nil, fmt.Errorf("no remote form of the registry %q, which has no remote contribution: the remote forms are those of %s", registry, strings.Join(RemoteRegistries, " and "))
+				}
+				dirs = append(dirs, "remote")
 			}
-			dirs = append(dirs, "remote")
+		case "python":
+			if !slices.Contains(PythonRegistries, registry) {
+				return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s", registry, strings.Join(PythonRegistries, " and "))
+			}
+			dirs = []string{"shared", "python", "python-" + registry}
+		default:
+			return nil, fmt.Errorf("no template in %q: the languages are go and python", d.Lang)
 		}
-	case "python":
-		if registry == Connector {
-			return nil, fmt.Errorf("no Python template of a connector pack, which has no code: the Python forms are those of %s", strings.Join(PythonRegistries, " and "))
-		}
-		if !slices.Contains(PythonRegistries, registry) {
-			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s", registry, strings.Join(PythonRegistries, " and "))
-		}
-		dirs = []string{"shared", "python", "python-" + registry}
-	default:
-		return nil, fmt.Errorf("no template in %q: the languages are go and python", d.Lang)
 	}
 	d.Registry = registry
 	out := map[string][]byte{}

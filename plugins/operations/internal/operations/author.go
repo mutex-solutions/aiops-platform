@@ -57,11 +57,11 @@ func (l Library) New(ctx context.Context, r def.NewRequest) (def.Written, error)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return def.Written{}, err
 	}
-	runtime := ""
+	lang, runtime := "", ""
 	if r.Registry != def.Connector {
-		runtime = cmp.Or(r.Runtime, languageRuntime(r.Lang))
+		lang, runtime = r.Lang, cmp.Or(r.Runtime, languageRuntime(r.Lang))
 	}
-	files, err := l.Box.Template(ctx, launch.TemplateRequest{Registry: r.Registry, ID: r.ID, Lang: r.Lang, Contrib: r.Contrib, Runtime: runtime})
+	files, err := l.Box.Template(ctx, launch.TemplateRequest{Registry: r.Registry, ID: r.ID, Lang: lang, Contrib: r.Contrib, Runtime: runtime})
 	if err != nil {
 		if ctx.Err() != nil {
 			return def.Written{}, ctx.Err()

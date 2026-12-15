@@ -167,11 +167,11 @@ func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[stri
 	if err != nil {
 		return nil, err
 	}
+	if q.Registry == templates.Connector {
+		return templates.Render(q.Registry, d)
+	}
 	switch q.Lang {
 	case "python":
-		if q.Registry == templates.Connector {
-			return nil, fmt.Errorf("no Python template of a connector pack, which has no code: the Python forms are those of %s", strings.Join(templates.PythonRegistries, " and "))
-		}
 		if !slices.Contains(templates.PythonRegistries, q.Registry) {
 			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s",
 				q.Registry, strings.Join(templates.PythonRegistries, " and "))
@@ -185,14 +185,12 @@ func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[stri
 		}
 		d.Lang, d.PyVersion = "python", version
 	case "", "go":
-		if q.Registry != templates.Connector {
-			switch q.Runtime {
-			case "", "inproc":
-			case "remote":
-				d.Remote = true
-			default:
-				return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
-			}
+		switch q.Runtime {
+		case "", "inproc":
+		case "remote":
+			d.Remote = true
+		default:
+			return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
 		}
 	default:
 		return nil, fmt.Errorf("no template in %q: plugin new writes go and python", q.Lang)

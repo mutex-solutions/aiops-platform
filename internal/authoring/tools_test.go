@@ -12,7 +12,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -75,22 +74,20 @@ func TestTemplateConnectorReadsNoLanguageOrRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "the connector template refuses a language or runtime value and renders different bytes", func(t testing.TB) {
-		for _, q := range []launch.TemplateRequest{
-			{Lang: "python"},
-			{Lang: "python", Runtime: "inproc"},
-			{Lang: "python", Runtime: "remote"},
-			{Lang: "go", Runtime: "remote"},
-			{Lang: "rust"},
-			{Runtime: "wasm"},
-		} {
-			q.Registry, q.ID = templates.Connector, "acme/pack-x"
-			files, err := tl.Template(t.Context(), q)
-			if err != nil || !reflect.DeepEqual(files, want) {
-				t.Errorf("Template(%+v) = %d files, %v; want the connector files of the default form", q, len(files), err)
-			}
+	for _, q := range []launch.TemplateRequest{
+		{Lang: "python"},
+		{Lang: "python", Runtime: "inproc"},
+		{Lang: "python", Runtime: "remote"},
+		{Lang: "go", Runtime: "remote"},
+		{Lang: "rust"},
+		{Runtime: "wasm"},
+	} {
+		q.Registry, q.ID = templates.Connector, "acme/pack-x"
+		files, err := tl.Template(t.Context(), q)
+		if err != nil || !reflect.DeepEqual(files, want) {
+			t.Errorf("Template(%+v) = %d files, %v; want the connector files of the default form", q, len(files), err)
 		}
-	})
+	}
 	for _, q := range []launch.TemplateRequest{
 		{Registry: "echoers", ID: "acme/pack-x", Lang: "rust"},
 		{Registry: "commands", ID: "acme/pack-x", Lang: "python"},

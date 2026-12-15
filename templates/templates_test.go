@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -250,24 +249,22 @@ func TestConnectorTemplateReadsNoLanguageOrRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "the connector template refuses a language or runtime value and renders different bytes", func(t testing.TB) {
-		for _, c := range []struct {
-			lang   string
-			remote bool
-		}{
-			{"python", false},
-			{"python", true},
-			{"rust", false},
-			{"go", true},
-		} {
-			d := base
-			d.Lang, d.Remote = c.lang, c.remote
-			files, err := templates.Render(templates.Connector, d)
-			if err != nil || !reflect.DeepEqual(files, want) {
-				t.Errorf("Render(connector, lang %q, remote %t) = %d files, %v; want the connector files of the default form", c.lang, c.remote, len(files), err)
-			}
+	for _, c := range []struct {
+		lang   string
+		remote bool
+	}{
+		{"python", false},
+		{"python", true},
+		{"rust", false},
+		{"go", true},
+	} {
+		d := base
+		d.Lang, d.Remote = c.lang, c.remote
+		files, err := templates.Render(templates.Connector, d)
+		if err != nil || !reflect.DeepEqual(files, want) {
+			t.Errorf("Render(connector, lang %q, remote %t) = %d files, %v; want the connector files of the default form", c.lang, c.remote, len(files), err)
 		}
-	})
+	}
 	for _, c := range []struct {
 		registry string
 		lang     string
