@@ -672,8 +672,8 @@ check:
 	$(KC) lines internal/builder 4500
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
-	@# decision 16), each. The internal package has 7,600 lines by the note of 2026-12-07
-	@# at ADR-063 decision 36 (6,200 until then).
+	@# decision 16), each. The internal package has 7,700 lines at the S2b exit
+	@# (ADR-063 decision 36); it was 7,600 while provisional (6,200 until 2026-12-07).
 	$(KC) lines plugins/operations 200 internal
 	$(KC) lines plugins/operations/internal/operations 7700
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
@@ -692,21 +692,23 @@ check:
 	@# ADR-063 decision 36: the packages that S2b adds, each at its exit cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
 	@# kernel side of the protocol and the adapter generator, whose directories the
-	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 2,000 and 1,600 lines
-	@# by the notes of 2026-12-07 and 2026-12-05 at decision 36 (1,500 each until
-	@# 2026-12-05, and the kernel side 1,900 until 2026-12-07). The proxy plugin with its
-	@# internal package, plugins/remote and plugins/remote/internal/proxy, which the note
-	@# of 2026-12-05 and ADR-044 decision 39 name, has 1,500 from its first commit, its
-	@# internal package counted with it. The note of
+	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 2,200 and 2,400 lines
+	@# at the S2b exit; they were 2,000 and 1,600 while provisional (1,500 each until
+	@# 2026-12-05, the kernel side 1,900 until 2026-12-07, and the adapter generator 2,100
+	@# from the group 4 note of 2026-12-11). The proxy plugin with its internal package,
+	@# plugins/remote and plugins/remote/internal/proxy, which the note of 2026-12-05 and
+	@# ADR-044 decision 39 name, has 1,300 lines at the S2b exit, its internal package
+	@# counted with it (1,500 while provisional, from its first commit). The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
 	@# a Go file anywhere else below it refused; the generated handshake; the messages of
 	@# aiops.remote.v0; and the generated Go of each contrib definition, in the loop over
 	@# sdk/remote/def/*/v* below. Their generated files are listed apart. The note of
 	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
-	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
-	@# the renderer of the unit files, 700; internal/container has 1,800 by the note of
-	@# 2026-12-11, and the adapter generator 2,100 by the group 4 note of that day.
+	@# that runs the container runtime, and plugins/operations/internal/unit, the renderer
+	@# of the unit files; internal/container has 2,000 lines at the S2b exit (1,600 while
+	@# provisional, 1,700 from the note of 2026-12-10 and 1,800 from the note of
+	@# 2026-12-11), and plugins/operations/internal/unit has 300 (700 while provisional).
 	$(KC) lines internal/remotesuite 500
 	$(KC) lines internal/container 2000
 	$(KC) lines plugins/operations/internal/unit 300

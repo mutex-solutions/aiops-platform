@@ -156,28 +156,32 @@ func capsOf(cmds []string, call string) []string {
 // The mark of a test that is expected to fail is a package that S2b adds, with a cap
 // that the note of 2026-11-29 adds to the table. The kernel side of the protocol and
 // the adapter generator, in the directories that the addition of 2026-11-30 under
-// ADR-041 decision 35 names, have
-// 2,000 and 1,600 lines by the notes of 2026-12-07 and 2026-12-05 (1,500 each until
-// 2026-12-05, and the kernel side 1,900 until 2026-12-07); the proxy plugin with its
-// internal package, which the note of 2026-12-05 and ADR-044 decision 39 name, has
-// 1,500 from its first commit. The module sdk/remote has the four rows of the note of
+// ADR-041 decision 35 names, have 2,200 and 2,400 lines at the S2b exit; they were
+// 2,000 and 1,600 while provisional (1,500 each until 2026-12-05, the kernel side 1,900
+// until 2026-12-07, and the adapter generator 2,100 from the group 4 note of
+// 2026-12-11). The proxy plugin with its internal package, which the note of 2026-12-05
+// and ADR-044 decision 39 name, has 1,300 lines at the S2b exit (1,500 while
+// provisional, from its first commit). The module sdk/remote has the four rows of the note of
 // 2026-11-30: the root package, with every package of its own skipped and any other
 // refused; the handshake; the messages of aiops.remote.v0; and each
 // sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
 // apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
-// suite. The note of 2026-12-07 gives the internal package of the operations library
-// 7,600 lines (6,200 until then), the suite of operations 1,900 (1,600 until then) and the
-// suite of launch 600 (500, fixed, until then), and adds two rows: the
-// toolbox package that runs the container runtime, internal/container, and the renderer
-// of the unit files, plugins/operations/internal/unit. The note of 2026-12-10 gives
-// internal/container 1,700 lines (1,600 until then), the note of 2026-12-11 1,800, and
-// the group 4 note of that day the adapter generator 2,100. The same note gives the
-// hand-written Python of the SDK its count, every .py under python/ except tests/ and the
-// generated files, at 2,500 provisional (G4-D1).
+// suite. At the S2b exit the internal package of the operations library has 7,700 lines
+// (was 7,600 while provisional, 6,200 until 2026-12-07), the suite of operations 2,000
+// (was 1,600 while provisional, then 1,900) and the suite of launch 600 (was 500 while
+// provisional), and two rows: the toolbox package that runs the container runtime,
+// internal/container, and the renderer of the unit files,
+// plugins/operations/internal/unit. internal/container has 2,000 lines at the S2b exit
+// (was 1,600 while provisional, 1,700 from the note of 2026-12-10 and 1,800 from the
+// note of 2026-12-11), the unit renderer 300 (was 700 while provisional), and the
+// adapter generator 2,400 at the S2b exit (was 2,100 from the group 4 note of
+// 2026-12-11). The same note gives the hand-written Python of the SDK its count, every
+// .py under python/ except tests/ and the generated files; it was 2,500 while
+// provisional (G4-D1).
 // The cap of the hand-written Python now stands at 3,500 at the S2b exit
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
-// The note of 2026-12-11 of lane D4 gives the fake of the operations definition
-// 1,600 lines (1,500 until then).
+// The fake of the operations definition has 1,800 lines at the S2b exit, by the note
+// of 2026-12-11 of lane D4 (was 1,600 while provisional, 1,500 until then).
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
 	"cmd/aiopsctl:internal/aiopsctl 300", "plugins/operations 200 internal", "internal/vet 1300",
