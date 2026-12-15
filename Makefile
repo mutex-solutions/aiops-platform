@@ -672,8 +672,8 @@ check:
 	$(KC) lines internal/builder 4500
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
-	@# decision 16), each. The internal package has 7,700 lines at the S2b exit
-	@# (ADR-063 decision 36); it was 7,600 while provisional (6,200 until 2026-12-07).
+	@# decision 16), each. The exit cap follows ADR-063 decision 36. The internal
+	@# package had 7,600 lines while provisional (6,200 until 2026-12-07).
 	$(KC) lines plugins/operations 200 internal
 	$(KC) lines plugins/operations/internal/operations 7800
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and

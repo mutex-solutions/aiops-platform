@@ -2613,10 +2613,12 @@ alternative of printing a line for each success would change the CLI.
      whole-step round of S2b`.
 
 - (bw) **Third whole-step round on `d31704a2`**, 2026-12-15, under the strict
-  rule. Six clusters returned: none high, seventeen medium and twenty-two low,
-  each reproduced or read against the code before it was fixed; most predate
-  phase B. Each code fix follows its failing case; a test that could not catch
-  its claim was rewritten and shown red on a mutant.
+  rule. The six clusters found no high, 14 medium and 23 low issues. The
+  register review included the cap measurement in point 8; the allow-list
+  check deferred to S3 by ADR-054 decision 10 is not a finding. Points 6 and
+  7 divide the Python review between Go and Python code. Each code fix follows
+  its failing case; a test that could not catch its claim was rewritten and
+  shown red on a mutant.
   1. **The proxy** (medium; ADR-041 decision 18): a lookup that answered after
      the budget still led to a dial. Closed by `19423adc fix(proxy): stop a
      reconnect dial at the end of the budget`.
@@ -2627,17 +2629,18 @@ alternative of printing a line for each success would change the CLI.
      required, with the exemption of the builder image under a dated note at
      decision 3. Closed by `2e025b3f fix(register): classify embedded files,
      hold dist modules and read licences`, with the tests of `85eb4d54`.
-  3. **The volatile files of a home** (three low; §4 (bt) 3): only the decimal
+  3. **Exit and plugin checks** (five low; §4 (bt) 3): only the decimal
      temporary name of an atomic write is dropped (`1b929411`); the result of
      test-submit is volatile (`eca538b1`); and the S2b exit holds the pair
      comparison of `internal/echo` and the fixture order (`0ea24b70`) and an
      install's request of the image descriptor (`68bbb126`, ADR-047 decision
      25). `af2413d2` accepts not run only for step 7 of remote code (ADR-061
      decision 53).
-  4. **Notes of a write that was not kept** (four medium, one low; ADR-061
-     decisions 17 and 18): `Home.Write` drops the notes of `Applied` on a
-     restore (`0576f327`); install joins its plan notes only to a kept write
-     (`fcc7b1b6`); renew-kernel drops its label notes (`45368075`); the fake
+  4. **Notes of a write that was not kept** (three medium, one low; ADR-061
+     decisions 17 and 18): two fixes address the same install finding:
+     `Home.Write` drops the notes of `Applied` on a restore (`0576f327`) and
+     install joins its plan notes only to a kept write (`fcc7b1b6`). On a
+     restore, renew-kernel drops its label notes (`45368075`); the fake
      returns only the notes of a kept write, at suite revision 23 (`b3f6bfc4`,
      `fd608242`).
   5. **Own tests in step 4** (medium and low; ADR-061 decision 47): one line
@@ -2648,7 +2651,7 @@ alternative of printing a line for each success would change the CLI.
      51): a failed manifest command is one diagnostic (`735c5c96`); the Python
      package under `--contrib` follows the rewritten id (`227bb851`); the
      manifest environment replaces `PYTHONDONTWRITEBYTECODE` (`0007a58a`).
-  7. **`serve()`** (seven medium, five low; ADR-041 decisions 2, 5, 8 to 10, 16
+  7. **Python SDK** (five medium, four low; ADR-041 decisions 2, 5, 8 to 10, 16
      and 19, the additions of 2026-12-01 and 2026-12-04, G4-D13 and G4-D16): a
      callback waits for its Result within its deadline and context
      (`e7436e39`) and is refused locally once its activation is inactive
@@ -2668,7 +2671,7 @@ alternative of printing a line for each success would change the CLI.
      Closed by the commit that adds this text.
 
 - (bx) **Fourth whole-step round on `0ff9ae77`**, 2026-12-15, under the strict
-  rule. Six clusters returned: one high, eight medium and nine low; the cluster
+  rule. Six clusters returned: one high, eight medium and eight low; the cluster
   of the exits and the matrix found nothing. Each was reproduced or read against
   the code before it was fixed, each code fix after its failing case.
   1. **The connection state of `serve()`** (high and medium; ADR-041 decisions
@@ -2697,12 +2700,15 @@ alternative of printing a line for each success would change the CLI.
      (`f34af622`); the fake keeps the row's refusals of a relative path and of
      a public key file with more than one PEM block, at suite revision 24
      (`da24930b`).
-  6. **The caps** (low): measured again, three settle again (`06dfa1b2`).
-  7. **The record** (six low): the count of round 3 (seventeen medium and
-     twenty-two low, as its items give), the cap comments of the suite of
-     `operations`, the second settlement in the exit report, the Python cap of
-     (bn) 2, four lines in the present tense, and the evidence wording of the
-     exit report. Closed by the commit that adds this text.
+  6. **The caps** (measurement, not a separate finding): `06dfa1b2` updated
+     three caps. The CI and record reviewers both flagged the operations
+     suite comments; point 7 counts them once.
+  7. **The record** (six low): the count of round 3, the operations suite
+     comments, the second settlement in the exit report, the Python cap of
+     (bn) 2, four lines in the present tense and the evidence wording of the
+     exit report. `06dfa1b2` corrected the comments and `800e45ed` updated
+     the record. The subsequent recount in (by) reconciles (bw) with the
+     six cluster reports rather than counting fixes as findings.
 
 ## 5. Runs
 

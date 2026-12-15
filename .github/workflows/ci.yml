@@ -193,8 +193,8 @@ jobs:
         # generated file counts against no cap and is listed apart (decision 53), where
         # its line names it with generated=<pattern> as a file that a parity check
         # writes again, as the lines of the module sdk/remote do. The note of 2026-12-07
-        # at decision 36 gives two rows: the operations library's internal package has
-        # 7,700 lines at the S2b exit (7,600 while provisional, 6,200 until 2026-12-07);
+        # at decision 36 gives two rows: the operations library's internal package
+        # had 7,600 lines while provisional (6,200 until 2026-12-07);
         # internal/container, the toolbox package that runs the container runtime, has
         # 2,100 lines at the S2b exit (2,000 at the first settlement, 1,600 while provisional, 1,700 from the note of
         # 2026-12-10 and 1,800 from the note of 2026-12-11); and
