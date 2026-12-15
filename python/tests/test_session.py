@@ -914,6 +914,58 @@ def test_a_callback_rounds_its_timeout_up_and_returns_the_payload():
     assert answers == [b"answer"]
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: a callback waits for its Result past its deadline")
+def test_a_callback_gives_up_at_its_deadline_while_it_waits_for_the_result():
+    session, activation = bare_session()
+    deadline = time.monotonic() + 0.2
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, deadline).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    frame = remote_v0_pb2.PluginFrame.FromString(session.out.get(timeout=5))
+    thread.join(timeout=2)
+    alive = thread.is_alive()
+    if alive:
+        session._end(None)
+        thread.join(timeout=5)
+    assert not alive, "the callback ignored its deadline while it waited for its Result"
+    assert len(answers) == 1 and isinstance(answers[0], errors.DeadlineExceeded), answers
+    assert frame.id not in session.pending
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a callback waits for its Result after its context ends")
+def test_a_callback_gives_up_when_its_context_ends_while_it_waits_for_the_result():
+    session, activation = bare_session()
+    cancelled = threading.Event()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, time.monotonic() + 5, cancelled.is_set).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    frame = remote_v0_pb2.PluginFrame.FromString(session.out.get(timeout=5))
+    cancelled.set()
+    thread.join(timeout=2)
+    alive = thread.is_alive()
+    if alive:
+        session._end(None)
+        thread.join(timeout=5)
+    assert not alive, "the callback ignored its ended context while it waited for its Result"
+    assert len(answers) == 1 and isinstance(answers[0], errors.Cancelled), answers
+    assert frame.id not in session.pending
+    assert session.out.empty()
+
+
 def test_a_callback_bound_is_measured_on_the_encoded_frame():
     # Decision 19 bounds the message as encoded: a payload of MESSAGE_BYTES-512 fits
     # its Callback frame, although len(payload)+1024 is over the bound.
