@@ -4,6 +4,7 @@ package remote
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
 )
 
@@ -96,6 +98,34 @@ func checkRunnerObligations(t *testing.T, x *exitenv.Exit, py *exitenv.Machine, 
 		len(rep.Definitions[0].Skipped) != 0 || len(rep.Definitions[0].Failed) != 3 {
 		t.Fatalf("the runner report: %+v, %v\n%s", rep, rerr, out)
 	}
+}
+
+// The host runs this copy of the runner, not the one shipped in the release.
+// Check the built binary, not just the flags of the outer test (ADR-063
+// decision 37, G5-D23).
+func TestExitHelperRunnerIsRaceBuilt(t *testing.T) {
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile(filepath.Join(repo, "test", "dist", "distribution.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), builder.RemoteBinary+".test")
+	compileRunner(t, &exitenv.Exit{Repo: repo, Manifest: manifest}, bin)
+	info, err := buildinfo.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectfail.Run(t, "compileRunner drops the race flag from the host-side P1 runner", func(t testing.TB) {
+		for _, setting := range info.Settings {
+			if setting.Key == "-race" && setting.Value == "true" {
+				return
+			}
+		}
+		t.Error("the host-side P1 runner was built without -race")
+	})
 }
 
 // compileRunner builds suites/runtime-remote.test from the repository of
