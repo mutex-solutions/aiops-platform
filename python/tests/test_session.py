@@ -914,7 +914,6 @@ def test_a_callback_rounds_its_timeout_up_and_returns_the_payload():
     assert answers == [b"answer"]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a callback waits for its Result past its deadline")
 def test_a_callback_gives_up_at_its_deadline_while_it_waits_for_the_result():
     session, activation = bare_session()
     deadline = time.monotonic() + 0.2
@@ -939,7 +938,6 @@ def test_a_callback_gives_up_at_its_deadline_while_it_waits_for_the_result():
     assert frame.id not in session.pending
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a callback waits for its Result after its context ends")
 def test_a_callback_gives_up_when_its_context_ends_while_it_waits_for_the_result():
     session, activation = bare_session()
     cancelled = threading.Event()

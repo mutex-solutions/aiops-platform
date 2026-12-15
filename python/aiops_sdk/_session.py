@@ -106,7 +106,7 @@ class Activation:
             waiter = session.put(frame)
         finally:
             session.sending.release()
-        answer = session.wait(frame.id, waiter)
+        answer = session.wait(frame.id, waiter, end, ended)
         if answer is None:
             raise errors.RemoteError(errors.UNAVAILABLE, "the session ended while the callback waited for its answer")
         status = read(answer.result.status)
@@ -389,16 +389,30 @@ class Session:
         self.out.put(encoded)
         return waiter
 
-    def wait(self, frame_id: int, waiter: queue.Queue):
-        """wait waits for the Result that answers frame_id, and returns None when the session ends first."""
+    def wait(self, frame_id: int, waiter: queue.Queue, end: float | None = None, ended=None):
+        """wait waits for the Result that answers frame_id, until end or an ended context when given,
+        and returns None when the session ends first."""
         while not self.done.is_set():
+            if end is not None:
+                left = end - time.monotonic()
+                if left <= 0:
+                    self._drop(frame_id)
+                    raise errors.DeadlineExceeded()
+            if ended is not None and ended():
+                self._drop(frame_id)
+                raise errors.Cancelled()
+            timeout = 0.05 if end is None else min(0.05, max(0.0, end - time.monotonic()))
             try:
-                return waiter.get(timeout=0.05)
+                return waiter.get(timeout=timeout)
             except queue.Empty:
                 continue
+        self._drop(frame_id)
+        return None
+
+    def _drop(self, frame_id: int) -> None:
+        """_drop removes the pending entry of frame_id, whose Result is dropped when it arrives."""
         with self.sending:
             self.pending.pop(frame_id, None)
-        return None
 
     def ask(self, frame):
         """ask sends frame, with the lock of the sends held, and waits for the Result that answers it."""
