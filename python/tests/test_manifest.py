@@ -347,6 +347,32 @@ def test_the_bytes_of_decision_27(tmp_path):
     assert all(line.count('"') % 2 == 0 for line in written.splitlines())
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: an integer outside int64 is written into plugin.yaml")
+def test_an_integer_outside_int64_is_refused_and_its_bounds_are_written(tmp_path):
+    """An integer of a configSchema default fits int64 (ADR-048 decision 27)."""
+    for name, value in (("over", 2**63), ("under", -2**63 - 1)):
+        directory = plugin(
+            tmp_path,
+            text=TOML.format(name="big-" + name),
+            source=MODULE.replace('    name: str = "plug"', f'    name: str = "plug"\n    big: int = {value}'),
+            name="big-" + name,
+        )
+        result = subprocess.run([str(console()), "manifest", str(directory)], capture_output=True, text=True)
+        assert result.returncode == 1, result.stderr
+        assert "configSchema.properties.big.default" in result.stderr
+        assert not (directory / "plugin.yaml").exists()
+    for name, value in (("max", 2**63 - 1), ("min", -(2**63))):
+        directory = plugin(
+            tmp_path,
+            text=TOML.format(name="edge-" + name),
+            source=MODULE.replace('    name: str = "plug"', f'    name: str = "plug"\n    big: int = {value}'),
+            name="edge-" + name,
+        )
+        result = subprocess.run([str(console()), "manifest", str(directory)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert f'"default": {value}' in (directory / "plugin.yaml").read_text()
+
+
 def test_the_keys_that_are_data_stand_sorted_and_quoted(tmp_path):
     """configSchema's keys stand in the order of their code points, inside a quoted shape."""
     directory = plugin(tmp_path, text=EVERY_KEY_TOML, source=EVERY_KEY_MODULE, name="sorted")
