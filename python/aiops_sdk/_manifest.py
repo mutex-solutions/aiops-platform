@@ -331,7 +331,7 @@ def _field(key: str, value: object) -> list[str]:
             return [f"{key}: {{}}\n"]
         out = [f"{key}:\n"]
         for name in sorted(value, key=_codes):
-            out.extend(_data(name, value[name], 1, path=f"{key}.{name}"))
+            out.extend(_data(name, value[name], "  ", path=f"{key}.{name}"))
         return out
     if key == "requires":
         out = [f"{key}:\n"]
@@ -408,18 +408,18 @@ def _table_entry(entry: dict, pad: str, path: str) -> list[str]:
 # points, and its examples are config trees of mappings, lists and scalars.
 
 
-def _data(name: str, value: object, level: int, leading: str = "", path: str = "") -> list[str]:
+def _data(name: str, value: object, pad: str, path: str) -> list[str]:
     """_data renders one key of a mapping inside configSchema, its key quoted."""
-    head = "  " * level + leading + _quoted(name)
+    head = pad + _quoted(name)
     if isinstance(value, dict) and value:
         out = [head + ":\n"]
         for key in sorted(value, key=_codes):
-            out.extend(_data(key, value[key], level + 1, path=f"{path}.{key}"))
+            out.extend(_data(key, value[key], pad + "  ", path=f"{path}.{key}"))
         return out
     if isinstance(value, list) and value:
         out = [head + ":\n"]
         for i, item in enumerate(value):
-            out.extend(_data_value(item, level + 1, path=f"{path}[{i}]"))
+            out.extend(_data_value(item, pad + "  ", path=f"{path}[{i}]"))
         return out
     if isinstance(value, dict):
         return [head + ": {}\n"]
@@ -428,27 +428,25 @@ def _data(name: str, value: object, level: int, leading: str = "", path: str = "
     return [head + ": " + _scalar(value, path) + "\n"]
 
 
-def _data_value(value: object, level: int, leading: str = "- ", path: str = "") -> list[str]:
-    """_data_value renders one entry of a list inside configSchema."""
-    pad = "  " * level
+def _data_value(value: object, pad: str, path: str) -> list[str]:
+    """_data_value renders one entry of a list inside configSchema at its dash indent."""
     if isinstance(value, dict) and value:
-        out = []
-        for i, key in enumerate(sorted(value, key=_codes)):
-            out.extend(_data(key, value[key], level, leading if i == 0 else "  ", f"{path}.{key}"))
-        return out
+        lines = []
+        for key in sorted(value, key=_codes):
+            lines.extend(_data(key, value[key], pad + "  ", f"{path}.{key}"))
+        lines[0] = pad + "- " + lines[0][len(pad) + 2 :]
+        return lines
     if isinstance(value, list) and value:
-        out = []
+        lines = []
         for i, item in enumerate(value):
-            if i == 0:
-                out.extend(_data_value(item, level, leading + "- ", f"{path}[{i}]"))
-            else:
-                out.extend(_data_value(item, level + 1, path=f"{path}[{i}]"))
-        return out
+            lines.extend(_data_value(item, pad + "  ", f"{path}[{i}]"))
+        lines[0] = pad + "- " + lines[0][len(pad) + 2 :]
+        return lines
     if isinstance(value, dict):
-        return [f"{pad}{leading}{{}}\n"]
+        return [f"{pad}- {{}}\n"]
     if isinstance(value, list):
-        return [f"{pad}{leading}[]\n"]
-    return [f"{pad}{leading}{_scalar(value, path)}\n"]
+        return [f"{pad}- []\n"]
+    return [f"{pad}- {_scalar(value, path)}\n"]
 
 
 def _scalar(value: object, path: str) -> str:

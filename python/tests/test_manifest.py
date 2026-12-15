@@ -562,7 +562,6 @@ def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     assert fields["configSchema"]["examples"] == [{"name": "earlier"}, {"name": "later"}]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: nested data of configSchema does not round-trip through a YAML reader")
 def test_nested_examples_and_defaults_round_trip_through_a_yaml_reader(tmp_path):
     """Nested maps and lists of configSchema at any depth read back as they were written."""
     example = {
