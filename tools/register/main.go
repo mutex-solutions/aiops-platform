@@ -743,6 +743,44 @@ type licenceParser struct {
 	pos  int
 }
 
+// licenceHasAlnum reports whether s holds an ASCII letter or digit.
+func licenceHasAlnum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+// validLicenceID reports whether tok is a lexical SPDX licence id: it holds at least
+// one alphanumeric character, and a single trailing plus is allowed only on a normal
+// licence id, not embedded, not on a LicenseRef id and not on NONE. A LicenseRef- id
+// names a non-empty suffix.
+func validLicenceID(tok string) bool {
+	if !licenceHasAlnum(tok) {
+		return false
+	}
+	if strings.Contains(tok, "+") {
+		if strings.Count(tok, "+") != 1 || !strings.HasSuffix(tok, "+") {
+			return false
+		}
+		base := strings.TrimSuffix(tok, "+")
+		return base != "NONE" && !strings.HasPrefix(base, "LicenseRef-")
+	}
+	if strings.HasPrefix(tok, "LicenseRef-") {
+		return len(tok) > len("LicenseRef-")
+	}
+	return true
+}
+
+// validLicenceException reports whether tok is a lexical SPDX exception id: it holds
+// at least one alphanumeric character and no plus suffix.
+func validLicenceException(tok string) bool {
+	return licenceHasAlnum(tok) && !strings.Contains(tok, "+")
+}
+
 func (p *licenceParser) peek() string {
 	if p.pos < len(p.toks) {
 		return p.toks[p.pos]
@@ -819,10 +857,13 @@ func (p *licenceParser) parsePrimary() (*licenceExpr, bool) {
 		return n, true
 	default:
 		id := p.next()
+		if !validLicenceID(id) {
+			return nil, false
+		}
 		if p.peek() == "WITH" {
 			p.next()
 			exc := p.next()
-			if exc == "" || exc == "(" || exc == ")" || exc == "AND" || exc == "OR" || exc == "WITH" {
+			if exc == "" || exc == "(" || exc == ")" || exc == "AND" || exc == "OR" || exc == "WITH" || !validLicenceException(exc) {
 				return nil, false
 			}
 			id += " WITH " + exc
