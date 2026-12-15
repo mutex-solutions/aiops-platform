@@ -4,14 +4,15 @@
 # (07-c4-plugin-sdk.md:463), so each has the one stage `default`. 0.2 adds the
 # optional EntrySpec.Origin, so a plugin built for 0.1 is admitted.
 # 0.3 adds the optional Entry.RemoteReason of a mounted proxy (ADR-063
-# decision 12). Suite revision 2 checks its lifetime on the entry.
+# decision 12). Suite revision 3 checks its lifetime on the entry, on a
+# FAILED row and on a PENDING one.
 key: loader
 version: "0.3"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 2
+suite: 3
 hooks:
   loader/patch-context: {stages: [default], access: sealed, remote: "no"}
   loader/entry-init: {stages: [default], access: sealed, remote: "no"}

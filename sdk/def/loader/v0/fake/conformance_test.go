@@ -18,7 +18,11 @@ func TestConformance(t *testing.T) {
 		f, p := fake.New()
 		f.Role, f.Volatile = s.Role, s.Volatile
 		if s.Remote != "" {
-			f.RemoteFailures = map[string]string{s.Remote: s.Reason}
+			if s.Pending {
+				f.RemotePending = map[string]string{s.Remote: s.Reason}
+			} else {
+				f.RemoteFailures = map[string]string{s.Remote: s.Reason}
+			}
 		}
 		root := kerneltest.New(t)
 		fiber := root.Plugin(p, nil)

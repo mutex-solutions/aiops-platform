@@ -1053,7 +1053,7 @@ plugins:
           composition: ["0.1"]
           launch: ["0.6"]
           loader: ["0.3"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.6"},"loader":{"version":"0.3","suite":2,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"830a2e83be7e59e6bbb9b3da726dc1f95b6c6f712db6654be3b1de9dabae87ba"},"name":"aiops/loader@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.6"},"loader":{"version":"0.3","suite":3,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"830a2e83be7e59e6bbb9b3da726dc1f95b6c6f712db6654be3b1de9dabae87ba"},"name":"aiops/loader@0.1.0"}]}'
   aiops/operations:
     package: github.com/mutex-solutions/aiops-platform/plugins/operations
     manifest: |
@@ -2554,7 +2554,7 @@ serves:
     loader:
       - version: "0.3"
         compatibleFrom: "0.1"
-        suite: 2
+        suite: 3
         remote: "no"
         classes:
           loader:

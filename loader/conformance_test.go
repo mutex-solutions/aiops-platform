@@ -22,6 +22,11 @@ func TestConformance(t *testing.T) {
 		o := fxOpt{role: s.Role, plugins: s.Plugins, modules: mods}
 		if s.Remote != "" {
 			o.remote = func(id string, report func(string)) (kernel.Plugin, error) {
+				if s.Pending {
+					report(s.Reason)
+					return kernel.Define(kernel.Plugin{ID: id, Inject: []kernel.Dep{kernel.Need(kernel.NewKey[int]("conformance/waiting", 0))},
+						Apply: func(*kernel.Context, any) error { return nil }}), nil
+				}
 				return kernel.Define(kernel.Plugin{ID: id, Apply: func(*kernel.Context, any) error {
 					report(s.Reason)
 					return errors.New("the underlying error is not the reason")
