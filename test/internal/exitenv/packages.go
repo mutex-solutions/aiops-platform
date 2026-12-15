@@ -24,16 +24,25 @@ func (x *Exit) Packages(t *testing.T, python, pyDir, version string) string {
 	if err := copyWheels(cache, dir, pins); err != nil {
 		t.Fatal(err)
 	}
+	want, err := sdkWheel(version)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), python, "-I", "-B", "-c",
 		`import sys; sys.path.insert(0, "python/_build"); import backend; print(backend.build_wheel(sys.argv[1]))`, dir)
 	cmd.Dir = x.Repo
 	cmd.Env = append(os.Environ(), "AIOPS_RELEASE="+version)
 	out, err := cmd.CombinedOutput()
 	checkOutput(t, x.CheckOutput, out)
-	if err != nil || strings.TrimSpace(string(out)) != "aiops_sdk-0.0.0rc1-py3-none-any.whl" {
+	if err != nil || strings.TrimSpace(string(out)) != want {
 		t.Fatalf("the SDK wheel of %s: %v\n%s", version, err, out)
 	}
 	return dir
+}
+
+// sdkWheel returns the file name of the SDK wheel that the release version names.
+func sdkWheel(version string) (string, error) {
+	return "aiops_sdk-0.0.0rc1-py3-none-any.whl", nil
 }
 
 // copyWheels accepts the repository's one-file-per-pin format only. Hash
