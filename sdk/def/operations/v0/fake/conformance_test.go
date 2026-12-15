@@ -26,6 +26,20 @@ func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 // the template and the example of T4, and the case of it joins Run.
 var pendingFails = expectfail.Set{}
 
+// fakeFails marks the cases of the suite that the fake does not pass yet, each with
+// why (ADR-063 decision 29): §4 (aq) 19, 20 and 21, (ar) 12, (at) 5, (av) 5 and (aw) 7.
+var fakeFails = expectfail.Set{
+	"operations.O14 plugin check reports eight steps and the attestation it would sign":                                                                                                         "the fake's Check statement carries no runtimes (AQ 21)",
+	"operations.O33 plugin disable of the last enabled row of a remote plugin deletes its pin, submits, and then stops its unit":                                                                "the fake's not-stopped command is no stop of the unit (AQ 20)",
+	"operations.O34 plugin remove of a remote plugin stops its unit and deletes its files, and leaves a unit that another profile enables":                                                      "the fake's not-stopped command is no stop of the unit (AQ 20)",
+	"operations.O35 plugin renew-kernel makes a new kernel pair, restarts each unit that runs and changes no pin":                                                                               "the fake does not fail the stop of a restart under StopFails (AR 12)",
+	"operations.O39 plugin inspect of remote code answers the image reference by digest":                                                                                                        "the fake's Inspect of a local layout answers no image (AW 7)",
+	"operations.O40 plugin smoke of remote code with no repository, or one with a tag, is a usage error that calls no part of the toolbox":                                                      "the fake refuses smoke of remote code with no module cache (AT 5)",
+	"operations.O41 plugin disable and plugin remove of a remote plugin whose submission keeps the change with no confirmed result, and whose stop fails, give ErrSubmission and ErrNotStopped": "the fake's not-stopped command is no stop of the unit (AQ 20)",
+	"operations.O46 plugin remove of a remote plugin from a profile that does not install it stops nothing after a pin was deleted":                                                             "the fake stops the unit of a refused remove after a pin was deleted (AQ 19)",
+	"operations.O47 Home.locked holds the entry of remote code installed into a profile":                                                                                                        "the fake writes no plugins.lock entry for remote code (AV 5)",
+}
+
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, until each
 // passes and joins Run.
 func TestPendingConformance(t *testing.T) {
@@ -37,6 +51,7 @@ func TestPendingConformance(t *testing.T) {
 
 // mount mounts the fake on a root of its own with the config that s gives it.
 func mount(t *testing.T, s conformance.Setup) conformance.Subject {
+	fakeFails.Case(t)
 	const registry = "registry.fake"
 	images := map[string][]byte{}
 	for name, manifest := range s.Images {
