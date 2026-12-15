@@ -567,21 +567,21 @@ func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, 
 		return f.report, err
 	}
 	f.report.Held = held
-	pulled := false
 	if !held {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"pull", s.image}}); err != nil {
 			return f.report, fmt.Errorf("docker pull %s: %w", s.image, err)
 		}
-		pulled = true
 	}
 	if ok, _, err := r.held(ctx, f.podman, s.image); err != nil || !ok {
 		after := fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
-		if pulled {
+		if !held {
+			cleanup, cancel := detached(ctx)
+			defer cancel()
 			prog := "docker"
 			if f.podman {
 				prog = "podman"
 			}
-			if _, rerr := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "rm", s.image}}); rerr != nil {
+			if _, rerr := r.run(cleanup, Cmd{Name: prog, Args: []string{"image", "rm", s.image}}); rerr != nil {
 				after = errors.Join(after, fmt.Errorf("%s image rm %s: %w", prog, s.image, rerr))
 			}
 		}
@@ -788,16 +788,19 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 				return f.report, fmt.Errorf("%s network connect %s %s: %w", prog, s.name, kname, err)
 			}
 			st.Kernel = "attached"
-			disconnect := func() {
-				_, _ = r.run(ctx, Cmd{Name: prog, Args: []string{"network", "disconnect", s.name, kname}})
+			disconnect := func(cause error) error {
+				cleanup, cancel := detached(ctx)
+				defer cancel()
+				if _, err := r.run(cleanup, Cmd{Name: prog, Args: []string{"network", "disconnect", s.name, kname}}); err != nil {
+					return errors.Join(cause, fmt.Errorf("%s network disconnect %s %s: %w", prog, s.name, kname, err))
+				}
+				return cause
 			}
 			if f, err = r.read(ctx, q.Home, s); err != nil {
-				disconnect()
-				return f.report, err
+				return f.report, disconnect(err)
 			}
 			if x := judgeNetwork(f, s.name); x != nil {
-				disconnect()
-				return f.report, x
+				return f.report, disconnect(x)
 			}
 		}
 	}
