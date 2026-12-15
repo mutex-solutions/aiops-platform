@@ -18,8 +18,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -58,7 +60,7 @@ func (e exited) ExitCode() int { return int(e) }
 
 // runner is the fake runtime of a case of Run or Boot.
 type runner struct {
-	t        *testing.T
+	t        testing.TB
 	podman   bool
 	rootful  bool
 	held     bool   // the runtime holds the image under the reference
@@ -82,7 +84,7 @@ type runner struct {
 // labelArg matches a field of the format of container inspect that reads a label.
 var labelArg = regexp.MustCompile(`\{\{index \.Config\.Labels "([^"]+)"\}\}`)
 
-func newRunner(t *testing.T) *runner {
+func newRunner(t testing.TB) *runner {
 	return &runner{t: t, held: true, platform: "linux/amd64", report: `{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"]}]}`}
 }
 
@@ -593,6 +595,29 @@ func TestBootStartsAgain(t *testing.T) {
 			t.Errorf("Boot start on Podman %t left the status of the stopped boot", podman)
 		}
 	}
+}
+
+// Boot start honours Bound: it waits for the boot to settle and answers the rows of
+// run/status.json, and fails when the boot does not settle within Bound
+// (s2b-report §4 (aw) 6; ADR-061 decision 55).
+func TestBootStartHonoursBound(t *testing.T) {
+	expectfail.Run(t, "container: Boot start returns before the boot settles and ignores Bound", func(t testing.TB) {
+		home := t.TempDir()
+		status := filepath.Join(home, "run", "status.json")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(status), 0o700), os.WriteFile(status,
+			[]byte(`{"phase":"running","rows":[{"id":"echoer:echoer","state":"ACTIVE"}]}`), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		st, err := (Runtime{Exec: newRunner(t).exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: time.Minute})
+		if err != nil || len(st.Rows) != 1 || st.Rows[0].ID != "echoer:echoer" || st.Rows[0].State != "ACTIVE" {
+			t.Errorf("Boot start with a settled status = %+v, %v; want the row of the status", st, err)
+		}
+		start := time.Now()
+		st, err = (Runtime{Exec: newRunner(t).exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke", Bound: 20 * time.Millisecond})
+		if err == nil || len(st.Rows) != 0 || time.Since(start) < 20*time.Millisecond || !strings.Contains(err.Error(), "20ms") {
+			t.Errorf("Boot start with no status within 20ms = %+v, %v after %s; want an error naming the bound after it passed", st, err, time.Since(start))
+		}
+	})
 }
 
 // The runtime holds an image under a reference of Docker Hub in whichever form its
