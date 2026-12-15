@@ -45,7 +45,7 @@ func put(t *testing.T, h Home, rel, data string) {
 
 // tree returns every regular file under the home but write.lock, by slash path, with
 // its content.
-func tree(t *testing.T, h Home) map[string]string {
+func tree(t testing.TB, h Home) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(h.Dir, func(p string, d fs.DirEntry, err error) error {

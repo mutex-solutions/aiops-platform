@@ -106,7 +106,7 @@ func (p *publisher) imageRef(t *testing.T, out string) string {
 }
 
 // fingerprint is the SHA-256 of the DER of the certificate in the PEM file p, "" for none.
-func fingerprint(t *testing.T, p string) string {
+func fingerprint(t testing.TB, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
 	if err != nil {

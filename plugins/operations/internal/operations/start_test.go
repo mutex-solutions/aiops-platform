@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -139,7 +140,7 @@ func site(t *testing.T, b *unitBox) (Library, string) {
 	return l, home
 }
 
-func start(t *testing.T, l Library, home string, progress *bytes.Buffer) (def.Started, error) {
+func start(t testing.TB, l Library, home string, progress *bytes.Buffer) (def.Started, error) {
 	c := caller()
 	if progress != nil {
 		c.Progress = progress
@@ -211,6 +212,39 @@ func TestStartWritesThenRuns(t *testing.T) {
 	if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "has the image sha256:dddd") || b.calls[len(b.calls)-1] != "stop acme/echo-remote" {
 		t.Errorf("a container of another digest: %v, calls %q; want a refusal naming both digests and a stop", err, b.calls)
 	}
+}
+
+// Start of a write that fails and is restored reports only the restore and the notes of
+// what happened before the write, never that a credential was made or the endpoint line
+// was written again (ADR-061 decisions 17, 45 and 70).
+func TestStartReportsOnlyTheRestoreOfAFailedWrite(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	instances := filepath.Join(home, "remote", "instances")
+	if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")),
+		os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600),
+		os.Chmod(instances, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "u:r:t:s0", nil }, setLabel: func(string, string) error { return errors.New("refused") }}
+	before := tree(t, Home{Dir: home})
+	expectfail.Run(t, "Start returns the credential and endpoint notes of a write that failed and was restored", func(t testing.TB) {
+		s, err := start(t, l, home, nil)
+		if err == nil || !strings.Contains(err.Error(), "the label container_file_t") || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("Start with a refused label: %+v, %v; want the error of the label", s, err)
+		}
+		closed := "set " + instances + " to mode 0700"
+		if len(s.Change.Written) != 0 || !slices.Contains(s.Change.Notes, "restored the home from its snapshot") ||
+			!slices.ContainsFunc(s.Change.Notes, func(n string) bool { return strings.Contains(n, closed) }) ||
+			slices.Contains(s.Change.Notes, "a new credential was made for acme/echo-remote") ||
+			slices.Contains(s.Change.Notes, "the endpoint of acme/echo-remote was written again") {
+			t.Errorf("Start of a restored write = %+v; want Written empty, the restore and closed-dirs notes, and no note of what it dropped", s.Change)
+		}
+		if after := tree(t, Home{Dir: home}); !equal(after, before) {
+			t.Errorf("the home after a restored write is %v; want %v", after, before)
+		}
+	})
 }
 
 // Start refuses, writing and starting nothing, an id that the home holds no unit of, an
