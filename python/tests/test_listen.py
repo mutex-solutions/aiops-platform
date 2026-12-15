@@ -136,6 +136,19 @@ def test_the_tls_form_reads_the_three_files_once(tmp_path):
     assert form.credentials.key == b"a key\n", "the three files are read once, at start"
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: an Identify field that is not valid UTF-8 is not refused naming the field")
+def test_a_field_of_identify_not_valid_utf8_is_refused_naming_the_field():
+    """An Identify field not valid UTF-8 is refused at start naming the field (ADR-041 decision 35; G4-D18)."""
+    for field, call in (
+        ("aiops.remote.v0.Identify.version", lambda: serve.identify_bounds("1\ud800", [])),
+        ("aiops.remote.v0.Identify.definitions", lambda: serve.identify_bounds("1.0.0", ["e\ud800"])),
+        ("aiops.remote.v0.Identify.plugin", lambda: serve.identify_bounds("1.0.0", ["echoers@0.2"], "p\ud800")),
+    ):
+        with pytest.raises(_listen.StartupError) as caught:
+            call()
+        assert field in str(caught.value)
+
+
 def test_a_version_over_its_bound_is_refused_at_start():
     with pytest.raises(_listen.StartupError) as caught:
         serve.identify_bounds("v" * 65, ["echoers@0.2"])
