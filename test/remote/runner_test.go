@@ -17,11 +17,10 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/test/internal/exitenv"
 )
 
-// checkRunnerObligations runs the release's remote runner on the unchanged
+// checkRunnerObligations runs a race-built copy of the remote runner on the unchanged
 // Python stub and reads its own stdout and report, apart from plugin check:
 // cancel and release passed, the three obligations the stubs fail failed,
 // no case skipped, and no attestation was made (ADR-041 decision 33;
@@ -118,14 +117,12 @@ func TestExitHelperRunnerIsRaceBuilt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "compileRunner drops the race flag from the host-side P1 runner", func(t testing.TB) {
-		for _, setting := range info.Settings {
-			if setting.Key == "-race" && setting.Value == "true" {
-				return
-			}
+	for _, setting := range info.Settings {
+		if setting.Key == "-race" && setting.Value == "true" {
+			return
 		}
-		t.Error("the host-side P1 runner was built without -race")
-	})
+	}
+	t.Error("the host-side P1 runner was built without -race")
 }
 
 // compileRunner builds suites/runtime-remote.test from the repository of
@@ -150,7 +147,7 @@ func compileRunner(t *testing.T, x *exitenv.Exit, out string) {
 	if err := errors.Join(os.WriteFile(file, src, 0o600), os.WriteFile(overlay, ovl, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-c", "-vet=off", "-tags=grpcnotrace", "-overlay", overlay,
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-c", "-race", "-vet=off", "-tags=grpcnotrace", "-overlay", overlay,
 		"-o", out, "./suites/"+builder.RemoteBinary)
 	cmd.Dir = x.Repo
 	cmd.Env = replaceEnv(os.Environ(), "GOFLAGS=-mod=readonly -tags=grpcnotrace", "GOWORK=off")
