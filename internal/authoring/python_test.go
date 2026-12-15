@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -280,6 +281,24 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 		}
 	}
 	do(t)
+}
+
+// A failed aiops-sdk manifest with several lines on its standard error stream is one
+// diagnostic of check 2 in the words of ADR-061 decision 51, not one per line: the later
+// lines keep the program and the remedy with it.
+func TestFailedManifestIsOneDiagnostic(t *testing.T) {
+	expectfail.Run(t, "a two-line manifest failure is two diagnostics of check 2", func(t testing.TB) {
+		dir := pythonPlugin(t)
+		t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
+		t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
+		t.Setenv("AIOPS_TEST_SDK_SAID", "first line\nsecond line")
+		t.Setenv("AIOPS_TEST_SDK_CODE", "1")
+		ds, err := (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir})
+		want := "aiops-sdk manifest: " + os.Getenv("AIOPS_SDK") + ": exit status 1: first line second line: install aiops-sdk, or set AIOPS_SDK to its command"
+		if err != nil || len(ds) != 1 || ds[0].Check != "2" || ds[0].Text != want {
+			t.Errorf("Generate with a two-line failure = %+v, %v; want one diagnostic of check 2: %s", ds, err, want)
+		}
+	})
 }
 
 // A failed write must put the original document back, not a temporary copy with
