@@ -828,6 +828,30 @@ def envelope(activation, deadline, ended=lambda: False, definition="probe@0.1"):
     return callctx.CallbackEnvelope(activation, definition, deadline, ended)
 
 
+class SignalledLock:
+    """A lock that sets entered when acquire is called, and delegates to the lock it wraps."""
+
+    def __init__(self, real, entered):
+        self.real = real
+        self.entered = entered
+
+    def acquire(self, timeout=None):
+        self.entered.set()
+        if timeout is None:
+            return self.real.acquire()
+        return self.real.acquire(timeout=timeout)
+
+    def release(self):
+        self.real.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
 def bare_session():
     session = _session.Session(Host(declarations()), FakeContext(), Requests())
     return session, _session.Activation(session, NAME, None)
@@ -961,6 +985,64 @@ def test_a_callback_gives_up_when_its_context_ends_while_it_waits_for_the_result
     assert not alive, "the callback ignored its ended context while it waited for its Result"
     assert len(answers) == 1 and isinstance(answers[0], errors.Cancelled), answers
     assert frame.id not in session.pending
+    assert session.out.empty()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a callback after Deactivate is still sent")
+def test_a_callback_after_deactivate_is_refused_inactive():
+    host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)))
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage)
+    answer(stage, stage.next())
+    assert stage.next().activated.status.code == errors.OK
+    activation = host.activations[NAME]
+    stage.push(id=6, deactivate=remote_v0_pb2.Deactivate(activation=IDENT))
+    assert stage.next().WhichOneof("message") == "deactivated"
+    with pytest.raises(errors.RemoteError) as caught:
+        envelope(activation, time.monotonic() + 0.2).call("Echo", b"x")
+    assert (caught.value.code, caught.value.reason) == (errors.FAILED_PRECONDITION, errors.INACTIVE)
+    assert stage.out.empty()
+    stage.close()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a callback of an inactive activation does not check it before the lock")
+def test_a_callback_of_an_inactive_activation_is_refused_before_the_send_lock():
+    session, activation = bare_session()
+    activation.active = False
+    session.sending.acquire()
+    try:
+        with pytest.raises(errors.RemoteError) as caught:
+            envelope(activation, time.monotonic() + 0.2).call("Echo", b"x")
+    finally:
+        session.sending.release()
+    assert (caught.value.code, caught.value.reason) == (errors.FAILED_PRECONDITION, errors.INACTIVE)
+    assert session.out.empty()
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a callback of an inactive activation does not check it after the lock")
+def test_a_callback_whose_activation_deactivates_at_the_send_lock_is_refused_inactive():
+    session, activation = bare_session()
+    real = session.sending
+    entered = threading.Event()
+    session.sending = SignalledLock(real, entered)
+    real.acquire()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, time.monotonic() + 0.5).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    assert entered.wait(timeout=5), "the callback did not reach the lock of the sends"
+    activation.active = False
+    real.release()
+    thread.join(timeout=5)
+    assert len(answers) == 1 and isinstance(answers[0], errors.RemoteError)
+    assert (answers[0].code, answers[0].reason) == (errors.FAILED_PRECONDITION, errors.INACTIVE)
     assert session.out.empty()
 
 
