@@ -178,7 +178,7 @@ class Host:
             refusal = None
             if conn is None or not conn.hello or not conn.major:
                 refusal = errors.protocol("a session that does not follow one Hello with a common major on its connection")
-            elif self.credentials is not None and conn.session:
+            elif conn.session:
                 refusal = errors.protocol("a second session on its connection")
             else:
                 conn.session = True

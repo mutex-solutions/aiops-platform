@@ -669,7 +669,6 @@ def test_a_hello_accepted_during_validation_keeps_its_connection(monkeypatch):
     assert accepted == [host.connections["peer"]]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a second session on a Unix socket is accepted")
 def test_a_second_session_on_a_unix_socket_is_refused():
     """One session per accepted Hello on a Unix socket too, while a fresh Hello reconnects and an old session's end keeps a newer entry (d4, d5, G4-D48)."""
     host = serve_host()
