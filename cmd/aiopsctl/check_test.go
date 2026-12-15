@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -263,44 +262,16 @@ func remoteOne(t testing.TB, dir string, outcomes map[int]string, rep checkRepor
 	}
 }
 
-// checkEach runs check on each plugin directory of dirs, each as a subtest of its own:
-// in parallel, but the check of plugins/reload-socket, which runs alone. Its step 4
-// runs the tests of the row, whose TestMain creates and removes testdata/run in the
-// tree (ADR-062 decision 18), while step 7 of every other check zips the module of the
-// repository. A subtest that is not parallel runs while the function of its parent
-// test runs, before any parallel subtest begins, and that function waits for its end.
+// checkEach runs check on each plugin directory of dirs, each as a subtest of its own,
+// in parallel. No check writes the tree of the repository: the tests of
+// plugins/reload-socket run in a temporary working directory of their own process
+// (§4 (ar) 17), and step 7 of every other check zips the module of the repository.
 func checkEach(t *testing.T, dirs []string, check func(t *testing.T, dir string)) {
 	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
-			if dir != "plugins/reload-socket" {
-				t.Parallel()
-			}
+			t.Parallel()
 			check(t, dir)
 		})
-	}
-}
-
-// The check of plugins/reload-socket runs alone in TestPluginCheckOnEveryPlugin: step 4
-// of that check runs the tests of the row, whose TestMain creates and removes
-// testdata/run in the tree (ADR-062 decision 18), and step 7 of every other check zips
-// the module of the repository, which then finds a file that it listed gone. A
-// parallel subtest begins only once the function of its parent test has returned, so
-// a check that runs while that function runs runs beside no other, and the function
-// waits for its end before it returns and the others begin.
-func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
-	var inParent atomic.Bool // the function of the parent test runs
-	alone := false
-	t.Run("checks", func(t *testing.T) {
-		inParent.Store(true)
-		checkEach(t, plugins(t, abs(t, filepath.Join("..", ".."))), func(t *testing.T, dir string) {
-			if dir == "plugins/reload-socket" {
-				alone = inParent.Load()
-			}
-		})
-		inParent.Store(false)
-	})
-	if !alone {
-		t.Error("the check of plugins/reload-socket runs beside the others, whose step 7 zips the tree that its tests write")
 	}
 }
 

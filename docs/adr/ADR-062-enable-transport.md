@@ -550,6 +550,9 @@
       boot of the row runs as for every plugin (ADR-060 decision 32, standing rule 2). On a
       system other than Linux, `TestMain` prints that the row serves on Linux only and
       runs no test; CI runs on Linux.
+      Note of 2026-12-15: `TestMain` makes that directory under a temporary working
+      directory of its own process, not in the tree, so two test binaries never share
+      it (§4 (ar) 17); the generated cycle config still sets `dir: testdata/run`.
     - Peer credentials, in a step of the `test` job of `ci.yml`, whose runner has
       passwordless `sudo`, mirrored by a Makefile target that `make check` does not run,
       since it needs that `sudo`: a client run as root enters the directory and is
