@@ -345,7 +345,7 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 			return s, refused, r.fail("handshake", s, err, r.said(s, err))
 		}
 		if code, ok := declined(err); ok {
-			return s, refused, r.fail("handshake", s, err, "the instance of "+r.m.ID+" refused the handshake with the code "+code+" and no reason that the kernel knows")
+			return s, refused, r.fail("handshake", s, err, r.codeReason("handshake", code))
 		}
 		return s, unanswered, err
 	}
@@ -365,6 +365,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	case std.Err() != nil:
 		return s, unloading, nil
 	case errors.Is(err, kernelside.ErrLost):
+		if code, ok := declined(err); ok {
+			return s, refused, r.fail("activate", s, err, r.codeReason("session", code))
+		}
 		return s, lost, err
 	case fails(err):
 		return s, refused, r.fail("activate", s, err, r.said(s, err))
@@ -686,6 +689,9 @@ func (r *row) run(std context.Context) error {
 		if fails(why) {
 			return r.fail("session", s, why, r.said(s, why))
 		}
+		if code, ok := declined(why); ok {
+			return r.fail("session", s, why, r.codeReason("session", code))
+		}
 		if err := r.lost(s, why); err != nil {
 			return err
 		}
@@ -835,6 +841,13 @@ func fails(err error) bool {
 	e, ok := errors.AsType[*remote.Error](err)
 	return ok && (e.Code == codes.Internal || slices.Contains([]string{remote.ReasonInactiveEffect, remote.ReasonInactive, remote.ReasonGateCheck9,
 		remote.ReasonGateCheck3, remote.ReasonBound, remote.ReasonUnknown, remote.ReasonProtocol, remote.ReasonRevoked}, e.Reason))
+}
+
+// codeReason is the reason of a refusal that names the code with which the instance
+// refused step, handshake or session, and no reason that the kernel side knows (ADR-041
+// decision 10, its note of 2026-12-07 under decision 35).
+func (r *row) codeReason(step, code string) string {
+	return "the instance of " + r.m.ID + " refused the " + step + " with the code " + code + " and no reason that the kernel knows"
 }
 
 // declined is the code of the status with which the instance refused the Hello or the
