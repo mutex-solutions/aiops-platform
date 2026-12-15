@@ -459,14 +459,32 @@ func TestEmptyNamesOnlyForAContract(t *testing.T) {
 	if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "tool: names") }) {
 		t.Errorf("U7 passes a process entry with an empty names list: %q", got)
 	}
+	contract := strings.Replace(base, "  - id: tool\n    names: [tool]\n    form: process\n    behind: none\n    pin: v8.0.0\n    licence: MIT\n    verdict: ok\n    modes: [tool]\n",
+		"  - id: contract\n    names: []\n    form: contract\n    behind: none\n    licence: MIT\n    verdict: ok\n    modes: [none]\n", 1)
+	contract = strings.Replace(contract, "exceptions:\n", "exceptions:\n  - {item: the contract, tokens: [contract], places: [sdk/], source: ADR-054 decision 3}\n", 1)
+	if contract == base || !strings.Contains(contract, "tokens: [contract]") {
+		t.Fatal("base holds no tool entry to make a contract of")
+	}
+	if got := run(t, contract, baseInputs()); len(got) != 0 {
+		t.Errorf("U7 fails a contract whose empty names list an item of exceptions lists:\n%s", strings.Join(got, "\n"))
+	}
 }
 
 func TestEmbeddedDataSetNeedsAContentEntry(t *testing.T) {
+	root := embedTree(t)
+	t.Setenv("GOWORK", "")
 	in := baseInputs()
-	in.embedded = []string{"internal/authoring/spdx.txt"}
+	embedded, err := readEmbedded(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(embedded, "cmd/aiops/data.txt") {
+		t.Fatalf("readEmbedded reads %v, want cmd/aiops/data.txt", embedded)
+	}
+	in.embedded = embedded
 	got := run(t, base, in)
-	if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "internal/authoring/spdx.txt") }) {
-		t.Errorf("U7 passes a register with no entry of form content for the embedded data set internal/authoring/spdx.txt: %q", got)
+	if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "cmd/aiops/data.txt") }) {
+		t.Errorf("U7 passes a register with no entry for the embedded data set cmd/aiops/data.txt: %q", got)
 	}
 }
 
