@@ -11,7 +11,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -246,69 +245,66 @@ func TestPackSuiteNotCarried(t *testing.T) {
 // of code that holds no Go source still fails the module resolution (S2b report §4
 // (bn) 4).
 func TestGenerateOfAPackResolvesNoModule(t *testing.T) {
-	expectfail.Run(t, "plugin check --write resolves a Go module in a connector pack with no code",
-		func(t testing.TB) {
-			tl := Tools{SDK: "v0.3.0"}
-			files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: templates.Connector, ID: "acme/pack-x"})
-			if err != nil {
+	tl := Tools{SDK: "v0.3.0"}
+	files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: templates.Connector, ID: "acme/pack-x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hand := string(files["plugin.yaml"])
+	requires := "\nrequires:\n  definitions: {}\n"
+	bundle := []byte("- insert:\n    - {id: example-echoer, plugin: aiops/example-echoer, roles: [api, worker], enabled: false}\n")
+	code, err := os.ReadFile("../../examples/echoer/plugin.yaml") // a checked-in plugin of code
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, manifest string
+		malformed      bool // the strict reader denies it: step 1's finding
+		bundle         bool // plugin new wrote the pack's bundle beside it
+		code           bool // the module resolution runs, and its go list fails
+	}{
+		{"pack, a syntax error", strings.Replace(hand, "runtimes: []", "runtimes: [inproc", 1) + requires, true, true, false},
+		{"pack, an invalid version", strings.Replace(hand, "version: 0.1.0", "version: 0.1", 1) + requires, true, true, false},
+		{"pack, no manifest", "", true, true, false},
+		{"pack, valid", hand + requires, false, true, false},
+		{"code, no source", string(code), false, false, true},
+		{"code, no source, with bundle", string(code), false, true, true},
+	} {
+		dir := t.TempDir()
+		for name := range files {
+			if name == "plugin.yaml" && c.manifest == "" {
+				continue
+			}
+			b := files[name]
+			if name == "plugin.yaml" {
+				b = []byte(c.manifest)
+			}
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			hand := string(files["plugin.yaml"])
-			requires := "\nrequires:\n  definitions: {}\n"
-			bundle := []byte("- insert:\n    - {id: example-echoer, plugin: aiops/example-echoer, roles: [api, worker], enabled: false}\n")
-			code, err := os.ReadFile("../../examples/echoer/plugin.yaml") // a checked-in plugin of code
-			if err != nil {
+			if err := os.WriteFile(p, b, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			for _, c := range []struct {
-				name, manifest string
-				malformed      bool // the strict reader denies it: step 1's finding
-				bundle         bool // plugin new wrote the pack's bundle beside it
-				code           bool // the module resolution runs, and its go list fails
-			}{
-				{"pack, a syntax error", strings.Replace(hand, "runtimes: []", "runtimes: [inproc", 1) + requires, true, true, false},
-				{"pack, an invalid version", strings.Replace(hand, "version: 0.1.0", "version: 0.1", 1) + requires, true, true, false},
-				{"pack, no manifest", "", true, true, false},
-				{"pack, valid", hand + requires, false, true, false},
-				{"code, no source", string(code), false, false, true},
-				{"code, no source, with bundle", string(code), false, true, true},
-			} {
-				dir := t.TempDir()
-				for name := range files {
-					if name == "plugin.yaml" && c.manifest == "" {
-						continue
-					}
-					b := files[name]
-					if name == "plugin.yaml" {
-						b = []byte(c.manifest)
-					}
-					p := filepath.Join(dir, filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(p, b, 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if c.bundle {
-					if err := os.WriteFile(filepath.Join(dir, "bundle.yaml"), bundle, 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if c.manifest != "" {
-					if _, err := boot.ReadManifest("plugin.yaml", []byte(c.manifest), boot.ManifestStrict); (err != nil) != c.malformed {
-						t.Fatalf("%s: the strict reader = %v; want malformed %t", c.name, err, c.malformed)
-					}
-				}
-				ds, err := (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir, Write: true})
-				switch {
-				case err != nil:
-					t.Errorf("%s: Generate --write: %v", c.name, err)
-				case c.code && (len(ds) == 0 || !strings.Contains(ds[0].Text, "go list")):
-					t.Errorf("%s: Generate --write = %+v; want the go list diagnostic", c.name, ds)
-				case !c.code && len(ds) > 0:
-					t.Errorf("%s: Generate --write = %+v; want no diagnostic", c.name, ds)
-				}
+		}
+		if c.bundle {
+			if err := os.WriteFile(filepath.Join(dir, "bundle.yaml"), bundle, 0o644); err != nil {
+				t.Fatal(err)
 			}
-		})
+		}
+		if c.manifest != "" {
+			if _, err := boot.ReadManifest("plugin.yaml", []byte(c.manifest), boot.ManifestStrict); (err != nil) != c.malformed {
+				t.Fatalf("%s: the strict reader = %v; want malformed %t", c.name, err, c.malformed)
+			}
+		}
+		ds, err := (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir, Write: true})
+		switch {
+		case err != nil:
+			t.Errorf("%s: Generate --write: %v", c.name, err)
+		case c.code && (len(ds) == 0 || !strings.Contains(ds[0].Text, "go list")):
+			t.Errorf("%s: Generate --write = %+v; want the go list diagnostic", c.name, ds)
+		case !c.code && len(ds) > 0:
+			t.Errorf("%s: Generate --write = %+v; want no diagnostic", c.name, ds)
+		}
+	}
 }

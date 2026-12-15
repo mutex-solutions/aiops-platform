@@ -257,6 +257,14 @@ func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.D
 		return pythonManifest(ctx, q), nil
 	}
 	if q.Write {
+		// A pack with no code resolves no module: plugin new writes its bundle.yaml,
+		// and its generated half, requires, comes from its rows at step 2 (packParity;
+		// ADR-048 decision 13; ADR-047 decision 12). A lost or malformed manifest is
+		// step 1's finding; a manifest that reads and claims a runtime is a plugin of
+		// code, whose failed resolution below still says so.
+		if !hasGo(q.Dir) && isPack(q.Dir) {
+			return nil, nil
+		}
 		cmd := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-deps", "./...")
 		cmd.Dir = q.Dir
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -287,6 +295,22 @@ func hasGo(dir string) bool {
 // plugin.toml, whose keys aiopsctl reads not and whose Python it parses not (ADR-048
 // decision 26; ADR-063 decision 17).
 func isPython(dir string) bool { return fileExists(filepath.Join(dir, "plugin.toml")) }
+
+// isPack reports whether dir is a connector pack with no code: a manifest that the
+// strict reader accepts lists no runtime (ADR-048 decision 13), and one that it denies
+// is a pack when plugin new wrote its bundle.yaml beside it (ADR-047 decision 12). A
+// manifest that reads and claims a runtime is a plugin of code, whatever bundle stands
+// beside it; a directory with no manifest and no bundle is no pack either.
+func isPack(dir string) bool {
+	path := filepath.Join(dir, "plugin.yaml")
+	src, err := os.ReadFile(path)
+	if err == nil {
+		if m, rerr := boot.ReadManifest(path, src, boot.ManifestStrict); rerr == nil {
+			return len(m.Runtimes) == 0
+		}
+	}
+	return fileExists(filepath.Join(dir, "bundle.yaml"))
+}
 
 // pythonManifest is Generate on a Python plugin, step 2 of plugin check and what
 // plugin check --write writes (ADR-061 decision 51; G4-D13): the command aiops-sdk
