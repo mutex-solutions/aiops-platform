@@ -775,15 +775,16 @@ func (r *row) reconnect(std context.Context) error {
 // report, so its check admits the proxy again. Either way the proxy looks the endpoint up
 // again every Timings.FirstWait while its activation lives, and reports a line whose
 // attempt it has not reported last, as it reports an instance that did not answer, since
-// its wait or its budget has ended. The check of sidecars then refuses the proxy, the
-// kernel ends the activation, and the next offer loads it again (ADR-041 decision 18;
+// its wait or its budget has ended, and it tells the no-answer text before that report,
+// since the report can end the activation. The check of sidecars then refuses the proxy,
+// the kernel ends the activation, and the next offer loads it again (ADR-041 decision 18;
 // answers G2-Q1 and G2-QE; decided under the owner's delegation of 2026-12-05).
 func (r *row) report(std context.Context, last *session, step string) {
 	var reported *string
+	said := fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID)
 	if last == nil {
 		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
 	} else {
-		said := fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID)
 		r.tell(said) // Report can end the activation before the log is written.
 		r.side.Report(r.m.ID, last.attempt)
 		reported = &last.attempt
@@ -798,6 +799,7 @@ func (r *row) report(std context.Context, last *session, step string) {
 		}
 		r.log.Info("the line of a remote instance came back, or took another attempt, after the last lookup: reported to sidecars, the row waits for its next offer",
 			"step", step, "endpoint", ep.Address, "attempt", ep.Attempt)
+		r.tell(said)
 		r.side.Report(r.m.ID, ep.Attempt)
 		reported = &ep.Attempt
 	}
