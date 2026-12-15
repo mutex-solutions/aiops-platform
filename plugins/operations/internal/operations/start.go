@@ -297,7 +297,7 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	}
 	running := ours(h, r.ID, st)
 	var made bool
-	var notes []string
+	var kept, notes []string
 	label := func() error {
 		n, err := l.system().label(h.path("remote/instances/" + r.ID))
 		notes = append(notes, n...)
@@ -316,7 +316,7 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 			if err != nil {
 				return nil, err
 			}
-			notes = append(notes, n...)
+			kept = append(kept, n...)
 			var changes []Change
 			if _, err := os.Stat(h.path("remote/pins/" + r.ID + "/cert.pem")); errors.Is(err, fs.ErrNotExist) {
 				if changes, err = h.pairs(r.ID); err != nil {
@@ -342,10 +342,11 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 		},
 		Applied: func(*Done) error { return label() },
 	})
-	out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, notes...)}
 	if err != nil {
+		out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, kept...)}
 		return out, err
 	}
+	out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, kept, notes)}
 	if made && running { // a stop that fails leaves the instance on the old key (decision 73)
 		if _, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: r.ID, Action: "stop"}); err != nil {
 			return out, fmt.Errorf("the new credential of %s is kept, and its instance was not stopped: %w: the instance holds the old key until it restarts: run %q",
