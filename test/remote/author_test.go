@@ -48,15 +48,23 @@ func goAuthor(t *testing.T, x *exitenv.Exit, author *exitenv.Machine) string {
 	}
 	m.Must(scratch, "aiopsctl", "plugin", "new", "echoers", "acme/echo", "--lang", "go")
 	other := filepath.Join(scratch, "echo")
-	writtenInproc := exitenv.Contents(t, filepath.Join(other, "internal", "echo"))
-	writtenRemote := exitenv.Contents(t, filepath.Join(dir, "internal", "echo"))
 	fixture := exitenv.Read(t, filepath.Join(x.Repo, "test", "authoring", "testdata", "echo.go"))
-	for _, root := range []string{dir, other} {
-		exitenv.Write(t, filepath.Join(root, "internal", "echo", "echo.go"), fixture)
-	}
+	writtenInproc, writtenRemote := fillEchoFixture(t, other, dir, fixture)
 	sameEcho(t, other, dir, writtenInproc, writtenRemote)
 	checkReport(t, m, dir, "g1", 0, operations.StepPass)
 	return dir
+}
+
+// fillEchoFixture writes fixture into internal/echo of inproc and remote and returns
+// the two trees as plugin new wrote them, snapshotted before the fixture is written.
+func fillEchoFixture(t *testing.T, inproc, remote, fixture string) (writtenInproc, writtenRemote map[string]string) {
+	t.Helper()
+	writtenInproc = exitenv.Contents(t, filepath.Join(inproc, "internal", "echo"))
+	writtenRemote = exitenv.Contents(t, filepath.Join(remote, "internal", "echo"))
+	for _, root := range []string{inproc, remote} {
+		exitenv.Write(t, filepath.Join(root, "internal", "echo", "echo.go"), fixture)
+	}
+	return writtenInproc, writtenRemote
 }
 
 // Keep the report even on failure. The exit checks the ordered outcomes,
