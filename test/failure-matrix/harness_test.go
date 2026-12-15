@@ -606,14 +606,11 @@ type unmountWatch struct {
 }
 
 // newUnmountWatch starts the watch for fiber id from before, the last snapshot
-// observed before the live generation, and submittedAt, when that generation
-// was submitted.
-func newUnmountWatch(id uint64, deadline time.Duration, before timedSnapshot, submittedAt time.Time) *unmountWatch {
+// observed before the live generation. Its observation time is the seed, so
+// the later submission of the generation never moves it.
+func newUnmountWatch(id uint64, deadline time.Duration, before timedSnapshot) *unmountWatch {
 	w := &unmountWatch{id: id, deadline: deadline}
 	w.observe(before)
-	if w.haveActive {
-		w.lastActive = submittedAt
-	}
 	return w
 }
 
@@ -636,7 +633,7 @@ func (w *unmountWatch) observe(s timedSnapshot) (done bool, elapsed time.Duratio
 // Check the observed unmount as well as the kernel's own deadline verdict.
 // Use the last ACTIVE sample and the first absence, even if no poll saw
 // UNLOADING. The archived verdict also catches overruns between samples.
-func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, submitted time.Time, left func() time.Duration) error {
+func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, left func() time.Duration) error {
 	limits, err := boot.ParseLimits("limits.yaml", []byte(harness.Limits))
 	if err != nil {
 		return err
@@ -644,7 +641,7 @@ func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, submitted
 	if id == 0 {
 		return fmt.Errorf("no unique active fiber before disable")
 	}
-	w := newUnmountWatch(id, limits.DisposeDeadline, before, submitted)
+	w := newUnmountWatch(id, limits.DisposeDeadline, before)
 	if !w.haveActive {
 		return fmt.Errorf("fiber %d is not ACTIVE in the last observation before disable", id)
 	}
@@ -673,16 +670,13 @@ func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, submitted
 func TestUnmountSeedsFromLastActiveObservation(t *testing.T) {
 	observed := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
 	before := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}}}, at: observed}
-	submitted := observed.Add(400 * time.Millisecond)
 	absent := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1200 * time.Millisecond)}
 	deadline := time.Second
-	expectfail.Run(t, "checkUnmount is seeded with the submission time after the live write, not the last ACTIVE observation", func(t testing.TB) {
-		w := newUnmountWatch(7, deadline, before, submitted)
-		gone, elapsed := w.observe(absent)
-		if !gone || elapsed != absent.at.Sub(observed) {
-			t.Fatalf("fiber 7 absent %v after its last ACTIVE observation: gone=%v elapsed=%v, want gone at the dispose deadline %v", absent.at.Sub(observed), gone, elapsed, deadline)
-		}
-	})
+	w := newUnmountWatch(7, deadline, before)
+	gone, elapsed := w.observe(absent)
+	if !gone || elapsed != absent.at.Sub(observed) {
+		t.Fatalf("fiber 7 absent %v after its last ACTIVE observation: gone=%v elapsed=%v, want gone at the dispose deadline %v", absent.at.Sub(observed), gone, elapsed, deadline)
+	}
 }
 
 // Controlled observations: an ACTIVE sample resets the clock to the time that
@@ -691,7 +685,7 @@ func TestUnmountWatchUsesObservationTimes(t *testing.T) {
 	observed := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
 	deadline := time.Second
 	before := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}}}, at: observed}
-	w := newUnmountWatch(7, deadline, before, before.at)
+	w := newUnmountWatch(7, deadline, before)
 	active := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}, {ID: 8, Plugin: "other", State: "ACTIVE"}}}, at: observed.Add(300 * time.Millisecond)}
 	gone, elapsed := w.observe(active)
 	if gone || elapsed != 0 {
@@ -837,12 +831,11 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 		if err := os.WriteFile(livePath, body, 0o644); err != nil {
 			return fail("%v", err)
 		}
-		submitted := time.Now()
 		if err := proc.Submit("1"); err != nil {
 			return fail("%v", err)
 		}
 		if p.remote != "" && !p.rolledBack {
-			if err := checkUnmount(proc, activeFiber(before.Snapshot, p.row("fault")), before, submitted, left); err != nil {
+			if err := checkUnmount(proc, activeFiber(before.Snapshot, p.row("fault")), before, left); err != nil {
 				return fail("%v", err)
 			}
 		}
