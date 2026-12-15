@@ -513,6 +513,24 @@ def test_an_integer_outside_int64_is_refused_and_its_bounds_are_written(tmp_path
         assert f'"default": {value}' in (directory / "plugin.yaml").read_text()
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: a lone surrogate is written into plugin.yaml")
+def test_a_lone_surrogate_is_refused_with_its_field_path(tmp_path):
+    """A string that holds a lone surrogate is refused with the path of its field (ADR-048 decision 27)."""
+    source = MODULE.replace('    name: str = "plug"', '    name: str = "a\\ud800b"')
+    directory = plugin(tmp_path, text=TOML.format(name="surrogate-default"), source=source, name="surrogate-default")
+    with pytest.raises(manifest().ManifestError) as refused:
+        document(directory)
+    assert "configSchema.properties.name.default" in str(refused.value)
+
+    directory = plugin(tmp_path, text=TOML.format(name="surrogate-example"), name="surrogate-example")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "10-example.json").write_text(json.dumps({"name": "a\ud800b"}))
+    with pytest.raises(manifest().ManifestError) as refused:
+        document(directory)
+    assert "configSchema.examples[0].name" in str(refused.value)
+
+
 def test_the_keys_that_are_data_stand_sorted_and_quoted(tmp_path):
     """configSchema's keys stand in the order of their code points, inside a quoted shape."""
     directory = plugin(tmp_path, text=EVERY_KEY_TOML, source=EVERY_KEY_MODULE, name="sorted")
