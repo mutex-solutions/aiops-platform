@@ -735,6 +735,13 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				} else {
 					ch.Notes = append(ch.Notes, cmp.Or(overridden, fmt.Sprintf("the bundle layers of %s give %s enabled %v, and the profile layer departs from none: nothing to write", r.Profile, r.Row, on)))
 				}
+				// A disable that writes nothing still leaves the unit while an enabled row of
+				// another profile or a later layer names the plugin (ADR-061 decision 49).
+				if remote != "" && !on {
+					var notes []string
+					left, notes = l.enabledElsewhere(ctx, h, r.Profile, remote, rd)
+					ch.Notes = append(ch.Notes, notes...)
+				}
 			}
 			if err != nil || patch == nil {
 				return nil, err
