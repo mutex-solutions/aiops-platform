@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The steps 2 to 4 of plugin check on a Python plugin, a directory that holds plugin.toml,
@@ -288,34 +287,32 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 // imports the plugin read 1 rather than an inherited value (ADR-061 decision 51, its
 // note of 2026-12-13).
 func TestManifestReplacesBytecodeSetting(t *testing.T) {
-	expectfail.Run(t, "the manifest environment appends a second PYTHONDONTWRITEBYTECODE", func(t testing.TB) {
-		dir := pythonPlugin(t)
-		t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
-		t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
-		t.Setenv("AIOPS_TEST_SDK_WRITES", "")
-		t.Setenv("PYTHONDONTWRITEBYTECODE", "0")
-		old := manifestCommand
-		t.Cleanup(func() { manifestCommand = old })
-		var got *exec.Cmd
-		manifestCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-			cmd := exec.CommandContext(ctx, name, args...)
-			got = cmd
-			return cmd
+	dir := pythonPlugin(t)
+	t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
+	t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
+	t.Setenv("AIOPS_TEST_SDK_WRITES", "")
+	t.Setenv("PYTHONDONTWRITEBYTECODE", "0")
+	old := manifestCommand
+	t.Cleanup(func() { manifestCommand = old })
+	var got *exec.Cmd
+	manifestCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, name, args...)
+		got = cmd
+		return cmd
+	}
+	_, _ = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir})
+	if got == nil {
+		t.Fatal("the step ran no command")
+	}
+	var entries []string
+	for _, e := range got.Env {
+		if strings.HasPrefix(e, "PYTHONDONTWRITEBYTECODE=") {
+			entries = append(entries, e)
 		}
-		_, _ = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir})
-		if got == nil {
-			t.Fatal("the step ran no command")
-		}
-		var entries []string
-		for _, e := range got.Env {
-			if strings.HasPrefix(e, "PYTHONDONTWRITEBYTECODE=") {
-				entries = append(entries, e)
-			}
-		}
-		if !slices.Equal(entries, []string{"PYTHONDONTWRITEBYTECODE=1"}) {
-			t.Errorf("the manifest command environment has PYTHONDONTWRITEBYTECODE entries %q, want one entry with value 1", entries)
-		}
-	})
+	}
+	if !slices.Equal(entries, []string{"PYTHONDONTWRITEBYTECODE=1"}) {
+		t.Errorf("the manifest command environment has PYTHONDONTWRITEBYTECODE entries %q, want one entry with value 1", entries)
+	}
 }
 
 // A failed aiops-sdk manifest with several lines on its standard error stream is one

@@ -267,16 +267,27 @@ func start(ctx context.Context, run, dir string, args []string) (stop func(), _ 
 // the author's plugin directory (ADR-061 decision 51, its second leaf; the second
 // confirmation round of group 4).
 func entrypointEnv(environ []string, sock string) []string {
-	out := make([]string, 0, len(environ)+2)
+	out := withoutEnv(environ, "AIOPS_REMOTE_LISTEN", "AIOPS_REMOTE_CREDENTIALS", "PYTHONDONTWRITEBYTECODE")
+	return append(out, "AIOPS_REMOTE_LISTEN="+sock, "PYTHONDONTWRITEBYTECODE=1")
+}
+
+// withoutEnv returns environ without the entries of the named variables, so that a
+// caller can give each of them the value that it fixes instead of keeping a duplicate.
+func withoutEnv(environ []string, keys ...string) []string {
+	out := make([]string, 0, len(environ))
 	for _, e := range environ {
-		switch {
-		case strings.HasPrefix(e, "AIOPS_REMOTE_LISTEN="), strings.HasPrefix(e, "AIOPS_REMOTE_CREDENTIALS="),
-			strings.HasPrefix(e, "PYTHONDONTWRITEBYTECODE="):
-		default:
+		keep := true
+		for _, k := range keys {
+			if strings.HasPrefix(e, k+"=") {
+				keep = false
+				break
+			}
+		}
+		if keep {
 			out = append(out, e)
 		}
 	}
-	return append(out, "AIOPS_REMOTE_LISTEN="+sock, "PYTHONDONTWRITEBYTECODE=1")
+	return out
 }
 
 // runBinary runs the binary bin once on the run directory run, its tests selected by
