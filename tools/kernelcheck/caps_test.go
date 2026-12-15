@@ -149,12 +149,14 @@ func capsOf(cmds []string, call string) []string {
 
 // caps are the line caps that make check and the test job of CI run, each the arguments
 // of its call. The caps fixed at the S2a exit are those of ADR-060 decision 35, and the
-// provisional caps of S2b those of ADR-063 decision 36: a package that S2b grows or adds
-// has the provisional cap of its row of the table, and every package that the table does
-// not name keeps the cap fixed at the S2a exit. The mark of a test that is expected to
-// fail is a package that S2b adds, with a provisional cap that the note of 2026-11-29
-// adds to the table. The kernel side of the protocol and the adapter generator, in the
-// directories that the addition of 2026-11-30 under ADR-041 decision 35 names, have
+// exit caps of S2b are those of ADR-063 decision 36, settled at the S2b exit on
+// 2026-12-15: each package that S2b grows or adds has the cap of its row of the table,
+// the measured count plus ten per cent rounded up to the next hundred (at least 100),
+// and every package that the table does not name keeps the cap fixed at the S2a exit.
+// The mark of a test that is expected to fail is a package that S2b adds, with a cap
+// that the note of 2026-11-29 adds to the table. The kernel side of the protocol and
+// the adapter generator, in the directories that the addition of 2026-11-30 under
+// ADR-041 decision 35 names, have
 // 2,000 and 1,600 lines by the notes of 2026-12-07 and 2026-12-05 (1,500 each until
 // 2026-12-05, and the kernel side 1,900 until 2026-12-07); the proxy plugin with its
 // internal package, which the note of 2026-12-05 and ADR-044 decision 39 name, has
@@ -165,14 +167,14 @@ func capsOf(cmds []string, call string) []string {
 // apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
 // suite. The note of 2026-12-07 gives the internal package of the operations library
 // 7,600 lines (6,200 until then), the suite of operations 1,900 (1,600 until then) and the
-// suite of launch 600, provisional (500, fixed, until then), and adds two rows: the
+// suite of launch 600 (500, fixed, until then), and adds two rows: the
 // toolbox package that runs the container runtime, internal/container, and the renderer
 // of the unit files, plugins/operations/internal/unit. The note of 2026-12-10 gives
 // internal/container 1,700 lines (1,600 until then), the note of 2026-12-11 1,800, and
 // the group 4 note of that day the adapter generator 2,100. The same note gives the
 // hand-written Python of the SDK its count, every .py under python/ except tests/ and the
 // generated files, at 2,500 provisional (G4-D1).
-// The cap of the hand-written Python now stands at 3,100 provisional
+// The cap of the hand-written Python now stands at 3,500 at the S2b exit
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
 // The note of 2026-12-11 of lane D4 gives the fake of the operations definition
 // 1,600 lines (1,500 until then).
@@ -186,26 +188,26 @@ var caps = []string{
 	"sdk/def/reload/v0/conformance 200", "sdk/def/commands/v0 700 fake conformance",
 	"sdk/def/commands/v0/fake 200", "sdk/def/commands/v0/conformance 800", "plugins/cli 200", "plugins/command-profile 300",
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
-	// ADR-063 decision 36, provisional during S2b.
-	"boot 11800 provisional", "sdk/plugin 1800 provisional", "internal/plugingen 1400 provisional",
-	"internal/builder 4400 provisional", "plugins/operations/internal/operations 7600 provisional",
-	"sdk/def/operations/v0 1100 provisional fake conformance", "sdk/def/operations/v0/fake 1600 provisional",
-	"sdk/def/operations/v0/conformance 1900 provisional", "plugins/command-plugin 800 provisional",
-	"internal/authoring 1600 provisional", "internal/packsuite 800 provisional", "templates 300 provisional",
-	"sdk/def/echoers/v0/fake 300 provisional", "sdk/def/echoers/v0/conformance 700 provisional",
-	"sdk/def/stampers/v0/fake 300 provisional", "sdk/def/stampers/v0/conformance 700 provisional",
-	"sdk/testkit/expectfail 150 provisional", "sdk/def/launch/v0/conformance 600 provisional",
-	// The packages that S2b adds, each under its cap from its first commit.
-	"internal/remotesuite 800 provisional", "internal/container 1800 provisional",
-	"plugins/operations/internal/unit 700 provisional", "sdk/remotehost 2000 provisional",
-	"sdk/def/sidecars/v0 800 provisional fake conformance", "sdk/def/sidecars/v0/fake 800 provisional",
-	"sdk/def/sidecars/v0/conformance 800 provisional", "plugins/sidecars-static 1000 provisional",
-	"plugins/remote:plugins/remote/internal/proxy 1500 provisional internal",
-	"sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'",
-	"sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go",
-	"sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2000 provisional",
-	"sdk/remote/def/*/v* 100 provisional generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2100 provisional",
-	"python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
+	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
+	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
+	"internal/builder 4500", "plugins/operations/internal/operations 7700",
+	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1800",
+	"sdk/def/operations/v0/conformance 2000", "plugins/command-plugin 700",
+	"internal/authoring 1800", "internal/packsuite 400", "templates 200",
+	"sdk/def/echoers/v0/fake 300", "sdk/def/echoers/v0/conformance 800",
+	"sdk/def/stampers/v0/fake 300", "sdk/def/stampers/v0/conformance 800",
+	"sdk/testkit/expectfail 200", "sdk/def/launch/v0/conformance 600",
+	// The packages that S2b adds, each under its exit cap from its first commit.
+	"internal/remotesuite 500", "internal/container 2000",
+	"plugins/operations/internal/unit 300", "sdk/remotehost 2000",
+	"sdk/def/sidecars/v0 100 fake conformance", "sdk/def/sidecars/v0/fake 200",
+	"sdk/def/sidecars/v0/conformance 300", "plugins/sidecars-static 700",
+	"plugins/remote:plugins/remote/internal/proxy 1300 internal",
+	"sdk/remote 500 handshake v0 kernelside 'def/*/v*'",
+	"sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go",
+	"sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2200",
+	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2400",
+	"python 3500 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
@@ -230,7 +232,7 @@ func TestLineCapsInStep(t *testing.T) {
 	// make python runs the same line of the hand-written Python as the check target, and
 	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
 	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
-	if pad := []string{"python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+	if pad := []string{"python 3500 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
 		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {

@@ -1497,35 +1497,48 @@ gaps:
     with the code of the fake compressed, or the fake's Python template left to T4 with
     the case of the template.
 
-| Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
-|---|---|---|---|
-| `sdk/kernel` | 8,175 | 8,200 | 8,200, unchanged (ADR-034) |
-| `loader` | 1,104 | 1,300 | 1,300, unchanged |
-| `boot` | 9,777 | 10,800 | 11,800, provisional |
-| `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional |
-| `internal/plugingen` | 970 | 1,100 | 1,400, provisional |
-| `internal/builder` | 3,497 | 3,900 | 4,400, provisional |
-| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) |
-| `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) |
-| the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional |
-| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) |
-| `plugins/command-plugin` | 466 | 600 | 800, provisional |
-| `internal/authoring` | 827 | 1,000 | 1,500, provisional |
-| `internal/packsuite` | 310 | 400 | 800, provisional |
-| `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional |
-| `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional |
-| `sdk/remote`, the root package (note of 2026-11-30) | new | | 400, provisional |
-| `sdk/remote/handshake` (note of 2026-11-30) | no production Go | | 100, provisional |
-| `sdk/remote/v0` (note of 2026-11-30) | new | | 100, provisional |
-| each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional |
-| `templates` | 121 | 200 | 300, provisional |
-| each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional |
-| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 |
-| `sdk/remotehost`, hand-written | new | | 2,000, provisional |
-| the proxy plugin, with its internal package | new | | 1,500, provisional |
-| the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) |
-| with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional |
+| Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b | S2b exit cap |
+|---|---|---|---|---|
+| `sdk/kernel` | 8,175 | 8,200 | 8,200, unchanged (ADR-034) | 8,200 (unchanged) |
+| `loader` | 1,104 | 1,300 | 1,300, unchanged | 1,300 (unchanged) |
+| `boot` | 9,777 | 10,800 | 11,800, provisional | 11,900 |
+| `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional | 1,600 |
+| `internal/plugingen` | 970 | 1,100 | 1,400, provisional | 1,300 |
+| `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,500 |
+| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,700 |
+| `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,800, 2,000 |
+| the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
+| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) | 2,000 |
+| `plugins/command-plugin` | 466 | 600 | 800, provisional | 700 |
+| `internal/authoring` | 827 | 1,000 | 1,500, provisional | 1,800 |
+| `internal/packsuite` | 310 | 400 | 800, provisional | 400 |
+| `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional | 500 |
+| `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional | 200 |
+| `sdk/remote`, the root package (note of 2026-11-30) | new | | 400, provisional | 500 |
+| `sdk/remote/handshake` (note of 2026-11-30) | no production Go | | 100, provisional | 100 |
+| `sdk/remote/v0` (note of 2026-11-30) | new | | 100, provisional | 100 |
+| each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional | 100 |
+| `templates` | 121 | 200 | 300, provisional | 200 |
+| each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional | 100 (unchanged); 300; 800 |
+| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 | 2,200 |
+| `sdk/remotehost`, hand-written | new | | 2,000, provisional | 2,000 |
+| the proxy plugin, with its internal package | new | | 1,500, provisional | 1,300 |
+| the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) | 2,400 |
+| with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional | 100; 200; 300; 700 |
+| hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,500 |
+
+    Note of 2026-12-15 (the S2b exit): the caps that S2b grows or adds are settled by
+    the rule of this decision: each cap is the larger of 100 and the measured count plus
+    ten per cent, rounded up to the next hundred (G5-D30). The counts were measured at
+    the S2b exit head
+    `95324ba1839020d99623abe9361cac99c2ee55e6` with the command that the Makefile runs
+    for each row, `go run ./tools/kernelcheck lines <dir> <anything>`, and a pattern row
+    takes the largest package it covers. The hand-written Python of `aiops-sdk` measures
+    3,099 and settles at 3,500. The Makefile, `ci.yml` and the caps list of
+    `tools/kernelcheck` change together in this settlement. No provisional cap remains;
+    the fixed caps of `sdk/kernel` (8,200), `loader` (1,300) and the S2a exit caps are
+    unchanged.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.
