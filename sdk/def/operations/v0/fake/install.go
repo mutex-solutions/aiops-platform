@@ -255,7 +255,11 @@ func (f *Fake) change(ctx context.Context, home, profile, command, target string
 		return nil
 	})
 	kept := err == nil
-	ch.Notes = append(append(written, notes...), ch.Notes...)
+	if kept {
+		ch.Notes = slices.Concat(written, notes, ch.Notes)
+	} else {
+		ch.Notes = written
+	}
 	if err == nil {
 		err = submit
 	}

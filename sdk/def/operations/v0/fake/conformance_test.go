@@ -26,12 +26,6 @@ func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 // the template and the example of T4, and the case of it joins Run.
 var pendingFails = expectfail.Set{}
 
-// fakeFails marks the cases of the suite that the fake does not pass yet, each with
-// why (ADR-063 decision 29): §4 (bw) N4.
-var fakeFails = expectfail.Set{
-	"operations.O48 the notes of a write that was not kept name no work the restore undid": "the fake returns the notes of a write it did not keep (§4 (bw) N4)",
-}
-
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, until each
 // passes and joins Run.
 func TestPendingConformance(t *testing.T) {
@@ -43,7 +37,6 @@ func TestPendingConformance(t *testing.T) {
 
 // mount mounts the fake on a root of its own with the config that s gives it.
 func mount(t *testing.T, s conformance.Setup) conformance.Subject {
-	fakeFails.Case(t)
 	const registry = "registry.fake"
 	images := map[string][]byte{}
 	for name, manifest := range s.Images {
