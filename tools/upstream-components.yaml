@@ -369,7 +369,8 @@ entries:
     importers:
       - {dir: plugins/operations, decision: "ADR-047 decision 4; ADR-060 decision 41"}
       - {dir: internal/builder, decision: "ADR-044 decisions 1 and 6: the OCI image layout of the image dist build writes, its distribution manifest a referrer"}
-      - {dir: test/authoring, tests: true, decision: "ADR-060 decision 30: the release pipeline of the S2a exit pushes the release layout, and the host the site's image, into the registry of the job"}
+      - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness pushes OCI layouts to the registry of the job"}
+      - {dir: test/remote, tests: true, decision: "ADR-063 decision 27: the S2b exit copies the pinned base image to a temporary OCI layout"}
     contains:
       - {module: github.com/opencontainers/go-digest, version: v1.0.0, licence: Apache-2.0}
       - {module: golang.org/x/sync, version: v0.24.0, licence: BSD-3-Clause}
@@ -398,6 +399,8 @@ entries:
       - {dir: plugins/operations, decision: "ADR-047 decisions 1 and 4: the types of the OCI client"}
       - {dir: internal/builder, decision: "ADR-044 decision 6: the manifest and the config of the image dist build writes"}
       - {dir: test/authoring, tests: true, decision: "ADR-060 decisions 30 and 31: the S2a exit reads the layouts of the artifacts it checks and writes the copies of D1, D2 and plugin verify"}
+      - {dir: test/internal/exitenv, decision: "ADR-060 decision 30 and ADR-063 decision 27: the shared exit harness reads and writes the manifests and descriptors of OCI layouts"}
+      - {dir: test/remote, tests: true, decision: "ADR-063 decision 27: the S2b exit checks the descriptors of the pinned Python image"}
     default: false
 
   # The module zip and its h1 sum that plugin pack takes for the module layer and the SBOM
@@ -691,8 +694,8 @@ entries:
     mark: needs-approval
     default: false
 
-  # The registry that the s2a-exit job runs (ADR-060 decisions 30 and 34; ADR-047
-  # decision 4): the Docker Official Image of the registry program of
+  # The registry of the S2a and S2b exit jobs (ADR-060 decisions 30 and 34;
+  # ADR-063 decision 27; ADR-047 decision 4): the Docker Official Image of
   # github.com/distribution/distribution/v3, pinned by the digest of its index. The
   # program is Apache-2.0; the image's layers are Alpine 3.24.4 packages, each licence
   # read in /lib/apk/db/installed of its linux/amd64 image: GPL-2.0-only (busybox,
@@ -707,7 +710,7 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c", key: the test registry of the s2a-exit job}
+      - {ref: "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c", key: the test registry of the S2a and S2b exit jobs}
     pin: v3.1.2
     licence: Apache-2.0 AND GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND MPL-2.0 AND Zlib
     verdict: ok-with-conditions
@@ -718,6 +721,31 @@ entries:
       - {source: "github.com/distribution/distribution/v3@v3.1.2 LICENSE, the Apache License 2.0 with its appendix left as the template, SHA-256 cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14, and no NOTICE; module h1:/Bv2YIqqSR00HiO49FT93hovy6r9IlrzwUDsJjCN5qg=", read: "2026-11-25", version: v3.1.2}
       - {source: "/lib/apk/db/installed of the linux/amd64 image sha256:52b489ad8e6f40d1a676702e3ce398ec796ce38f08fbb786e1f324baa12d84b8 of that index, on alpine:3.24, whose /bin/registry reports github.com/distribution/distribution/v3 3.1.2", read: "2026-11-25", version: v3.1.2}
     mark: needs-approval
+    default: false
+
+  # The resolver of the nested engine could not start without this program on the
+  # daemon image of the exit (ADR-047 decision 39, group 5 run of 2026-12-14).
+  # One pin for the probe and the exit, not whatever a host has installed.
+  - id: iptables
+    names: [iptables]
+    form: process
+    behind: none
+    pin: 1.8.10-3ubuntu2
+    licence: GPL-2.0-or-later AND LGPL-2.1-or-later AND LicenseRef-Ubuntu-noble-libc6-notices
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Use only the unmodified program, its extensions and shared libraries from the Ubuntu 24.04 amd64 packages at the hashes of licence record 11.4. Mount read-only in the disposable test daemons, never in a plugin or release image. No installation on the host, linking into project code, mirroring or distribution (08 §5.3; G5-D11)", row: L5}
+    evidence:
+      - {source: "https://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.xz and the seven packages in licence record 11.4. iptables_1.8.10-3ubuntu2_amd64.deb SHA-256 d341e8ffc42ca035f5aa0fd9a798c8d2b2edb019225dc11f4dac16edf9c57840; usr/share/doc/iptables/copyright SHA-256 1f222344466008db3d978986ddf49e088473c807073d5d36a0d0768c54effd95, identical for libxtables12. The other packages' copyright files and terms are listed with their pins in 11.4", read: "2026-12-14", version: 1.8.10-3ubuntu2}
+    mark: needs-approval
+    contains:
+      - {package: libxtables12, version: 1.8.10-3ubuntu2, licence: GPL-2.0-or-later}
+      - {package: libmnl0, version: 1.0.5-2build1, licence: LGPL-2.1-or-later}
+      - {package: libnftnl11, version: 1.2.6-2build1, licence: GPL-2.0-or-later}
+      - {package: libnetfilter-conntrack3, version: 1.0.9-6build1, licence: GPL-2.0-or-later}
+      - {package: libnfnetlink0, version: 1.0.2-2build1, licence: GPL-2.0-or-later}
+      - {package: libc6, version: 2.39-0ubuntu8, licence: LGPL-2.1-or-later AND LicenseRef-Ubuntu-noble-libc6-notices}
     default: false
 
   # The container runtime (ADR-054 decisions 34, 48 and 52, the note of 2026-12-07 at
@@ -1219,7 +1247,7 @@ entries:
     verdict: ok-with-conditions
     modes: [tool, pull]
     conditions:
-      - {condition: "Named by the digest of its linux/amd64 manifest, never mirrored and baked into no image that the project publishes; the image that a plugin builds on it is the author's (L5, L13)", row: L5}
+      - {condition: "Named by the digest of its linux/amd64 manifest and baked into no image that the project publishes; the image that a plugin builds on it is the author's (L5, L13). Note of 2026-12-14 (G5-D9): the exit copies this manifest, config and layers unchanged by digest into its job's private registry, deleted with the job. No copy is published or mirrored outside the job", row: L5}
       - {condition: "The template's THIRD_PARTY_LICENSES/ carries the package notices of the pinned layers, the expat and libmpdec texts, and the notices of pip's vendors from the matching pip source release. The headers name the image and layer digests and the pip notice also gives the source archive hash (licence record 12.6 and 12.6.1; G4-D32)", row: L7}
     evidence:
       - {source: "https://pypi.org/project/pip/25.0.1/#files: pip-25.0.1-py3-none-any.whl (SHA-256 c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f) in the third layer and pip-25.0.1.tar.gz (SHA-256 88f96547ea48b940a3a385494e181e29fb8637898f88d88737c5049780f196ea). The 280 files under pip/_vendor in the wheel match the installed files and the source release. The latter supplies the licence notices of all 18 vendors in pip-LICENSE.txt; packaging is taken under BSD-2-Clause, with both texts kept (licence record 12.6.1)", read: "2026-12-13", version: 25.0.1}

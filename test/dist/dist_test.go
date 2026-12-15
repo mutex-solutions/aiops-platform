@@ -182,10 +182,10 @@ func TestTheProxyOfTheTestDistributionServesProbe(t *testing.T) {
 	}
 	kept := []byte("manifestVersion: \"1.0\"\nid: acme/probe\nversion: 0.1.0\nruntimes: [remote]\nentrypoint: ./probe\n" +
 		"uses:\n  - {key: probe, major: 0, as: need}\nhooks:\n  - {hook: probe/seen, stage: late}\n  - {hook: probe/signed, stage: default}\n")
-	if v, err := d.Registry.Remote(kept); err != nil || v.ID != "acme/probe" {
+	if v, err := d.Registry.Remote(kept, d.Limits.LoadDeadline, nil); err != nil || v.ID != "acme/probe" {
 		t.Errorf("the value of a manifest that uses probe: %s, %v", v.ID, err)
 	}
-	if _, err := dist.Remote()(kept); err == nil {
+	if _, err := dist.Remote()(kept, d.Limits.LoadDeadline, nil); err == nil {
 		t.Error("the factory of the release built a value of a manifest that uses probe")
 	}
 }

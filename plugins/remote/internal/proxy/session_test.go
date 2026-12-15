@@ -351,6 +351,7 @@ func TestSession(t *testing.T) {
 				if said := w.failed(w.mount(nil)); !strings.Contains(said, "is not a host and a port") || in.accepted.Load() != 0 {
 					t.Errorf("the endpoint %s: %q after %d connections, want the rule and none", ep, said, in.accepted.Load())
 				}
+				w.wantReason("the dial of acme/echo was refused before the handshake")
 			}
 		}},
 		// A peer that presents another certificate than the pin, and one that listens in
@@ -364,6 +365,7 @@ func TestSession(t *testing.T) {
 			if said := w.failed(w.mount(nil)); said != want {
 				t.Errorf("the reason %q, want %q", said, want)
 			}
+			w.wantReason(want)
 			if l := w.logs.String(); !strings.Contains(l, "step=dial") || !strings.Contains(l, "handshake") {
 				t.Errorf("the log names no step of the handshake:\n%s", l)
 			}
@@ -372,6 +374,16 @@ func TestSession(t *testing.T) {
 			if said := w.failed(w.mount(nil)); said != "the peer at the endpoint of acme/echo did not complete the TLS handshake" {
 				t.Errorf("a listener in plaintext: the reason %q, want that it did not complete the TLS handshake", said)
 			}
+			w.wantReason("the peer at the endpoint of acme/echo did not complete the TLS handshake")
+		}},
+		{"the verdict of an incompatible instance names both lists", func(t testing.TB) {
+			w := newWorld(t)
+			in := w.serve(&instance{majors: []uint32{7}}, &w.instance, "a1")
+			const want = "gate check 3: no common major: the kernel speaks [0], the plugin [7]"
+			if got := w.failed(w.mount(nil)); got != want || in.opened.Load() != 0 {
+				t.Errorf("the proxy failed with %q after %d sessions", got, in.opened.Load())
+			}
+			w.wantReason(want)
 		}},
 		// A denial of the gate's verdict fails the proxy at once, with the denial, which
 		// names its check, as the reason; the instance gets Bye with gate-check-3 and no
@@ -402,6 +414,8 @@ func TestSession(t *testing.T) {
 			}}, &w.instance, "a1")
 			if said := w.failed(w.mount(nil)); strings.Contains(said, "aiopsctl") || !strings.Contains(said, "gate check 3") {
 				t.Errorf("a Hello refused with the words: the reason %q, want gate check 3 and no command", said)
+			} else {
+				w.wantReason(said)
 			}
 			w = newWorld(t)
 			w.serve(&instance{play: func(_ int, p *peer) error {
@@ -410,6 +424,8 @@ func TestSession(t *testing.T) {
 			}}, &w.instance, "a1")
 			if said := w.failed(w.mount(nil)); strings.Contains(said, "aiopsctl") || !strings.Contains(said, "FailedPrecondition") {
 				t.Errorf("an Activated with the words: the reason %q, want the code and no command", said)
+			} else {
+				w.wantReason(said)
 			}
 		}},
 		// An Activated with an error, or none by the bound of the activation, fails the proxy
@@ -424,6 +440,10 @@ func TestSession(t *testing.T) {
 				t.Errorf("an Activated with an error: the reason %q", said)
 			}
 			w = newWorld(t)
+			// Exercise the proxy's own timeout on the first Activate. Give it
+			// the original 1.5 s bound, inside the test kernel's 10 s, so the
+			// kernel cannot win the race and replace the proxy's diagnostic.
+			w.load = 1500 * time.Millisecond
 			w.serve(&instance{play: func(_ int, p *peer) error { p.activate(nil, func() bool { return false }); return p.hold() }}, &w.instance, "a1")
 			if said := w.failed(w.mount(nil)); said != "the instance of acme/echo sent no Activated by the bound of its activation" {
 				t.Errorf("no Activated: the reason %q", said)
@@ -467,10 +487,10 @@ func TestSession(t *testing.T) {
 		// addition of 2026-11-30 under decision 35).
 		{"the kernel's Hello carries the release", func(t testing.TB) {
 			bi, _ := debug.ReadBuildInfo()
-			for name, factory := range map[string]func([]byte) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
+			for name, factory := range map[string]func([]byte, time.Duration, func(string)) (kernel.Plugin, error){"Proxy": aiopsremote.Proxy, "Factory": aiopsremote.Factory(short, nil)} {
 				w := newWorld(t)
 				in := w.serve(&instance{}, &w.instance, "a1")
-				v, err := factory([]byte(kept))
+				v, err := factory([]byte(kept), w.load, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

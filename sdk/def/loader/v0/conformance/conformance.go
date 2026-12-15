@@ -30,6 +30,9 @@ type Setup struct {
 	Role     string
 	Plugins  map[string]kernel.Plugin
 	Volatile map[string][]string
+	// Remote names the plugin whose activation reports Reason and fails.
+	// It is absent from Plugins. An empty Remote asks for no such fixture.
+	Remote, Reason string
 }
 
 // Mount mounts a provider of loader.Key with no entry, set up as s says, on a root of
@@ -74,6 +77,39 @@ func Run(t *testing.T, mount Mount) {
 		s.is("h", loader.Mounted, kernel.Active)
 		s.is("h:c", loader.Mounted, kernel.Active)
 		s.heard([]string{"a", "g", "g:c", "h", "h:c"})
+	})
+
+	rec.Run(t, "the reason belongs to the mounted proxy alone", func(t *testing.T) {
+		const remote, reason = "conformance/remote", "gate check 3: no common major"
+		local := kernel.Define(kernel.Plugin{ID: p, Apply: func(*kernel.Context, any) error { return nil }})
+		root, _ := mount(t, Setup{Role: role, Remote: remote, Reason: reason, Plugins: map[string]kernel.Plugin{p: local}})
+		_, _, ld := deftest.Consume(t, root, loader.Key)
+		r := row("one", remote)
+		if err := ld.Create(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := ld.Await(t.Context(), r.ID); err != nil || st != kernel.Failed {
+			t.Fatalf("Await of the proxy: %s, %v", st, err)
+		}
+		if e, ok := ld.Locate(r.ID); !ok || e.State != kernel.Failed || e.RemoteReason != reason {
+			t.Errorf("the failed proxy: %+v, want %q", e, reason)
+		}
+		r.Enabled = false
+		if err := ld.Update(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if e, ok := ld.Locate(r.ID); !ok || e.Mount != loader.Disabled || e.RemoteReason != "" {
+			t.Errorf("the unmounted proxy kept a reason: %+v", e)
+		}
+		if err := ld.Update(t.Context(), row(r.ID, p)); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := ld.Await(t.Context(), r.ID); err != nil || st != kernel.Active {
+			t.Fatalf("Await of the replacement: %s, %v", st, err)
+		}
+		if e, ok := ld.Locate(r.ID); !ok || e.Spec.Plugin != p || e.State != kernel.Active || e.RemoteReason != "" {
+			t.Errorf("the new mount inherited the refusal: %+v", e)
+		}
 	})
 
 	rec.Run(t, "a refused plan changes nothing", func(t *testing.T) {

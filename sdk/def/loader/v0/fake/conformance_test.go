@@ -17,6 +17,9 @@ func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, *kernel.Fiber) {
 		f, p := fake.New()
 		f.Role, f.Volatile = s.Role, s.Volatile
+		if s.Remote != "" {
+			f.RemoteFailures = map[string]string{s.Remote: s.Reason}
+		}
 		root := kerneltest.New(t)
 		fiber := root.Plugin(p, nil)
 		deftest.Active(t, fiber)

@@ -276,18 +276,18 @@ func TestARowThatCannotBeBuiltFailsAloneAndSaysWhy(t *testing.T) {
 	}
 
 	spec := row("plugin", "t/missing")
-	_, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, spec)
+	_, _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, spec)
 	if !errors.Is(err, def.ErrUnknownPlugin) {
 		t.Errorf("resolve: %v", err)
 	}
 	spec = row("inject", "t/ok")
 	spec.Inject = []string{"nope"}
-	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, spec); !errors.Is(err, def.ErrUnknownKey) {
+	if _, _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, spec); !errors.Is(err, def.ErrUnknownKey) {
 		t.Errorf("resolve: %v", err)
 	}
 	spec = row("bound", "t/ok")
 	spec.Isolate = []string{"catalog"}
-	if _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, spec); !errors.Is(err, kernel.ErrIsolation) {
+	if _, _, _, _, err := x.tree.resolve(t.Context(), x.tree.lc, spec); !errors.Is(err, kernel.ErrIsolation) {
 		t.Errorf("resolve: %v", err)
 	}
 }

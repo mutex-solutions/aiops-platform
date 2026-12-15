@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,8 +188,10 @@ type world struct {
 	kernel    pair
 	instance  pair
 	timings   kernelside.Timings
+	load      time.Duration                                 // the proxy's load deadline, by default the kernel's
 	callbacks []proxy.Callback                              // the definitions marked callback that the value may serve
 	dialed    func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
+	reason    atomic.Pointer[string]                        // what the proxy reported to this mount
 }
 
 // newWorld makes the world, whose kernel takes opts, with the line of acme/echo unset.
@@ -208,9 +211,12 @@ func buildWith(t testing.TB, lines *lines, echo kernel.Plugin, opts []kerneltest
 	w := &world{t: t, gate: &gate{}, logs: &logs{}, home: t.TempDir(), timings: short,
 		kernel:   newPair(t, "aiops://kernel", x509.ExtKeyUsageClientAuth),
 		instance: newPair(t, "aiops://plugin/"+id, x509.ExtKeyUsageServerAuth)}
-	w.root = kerneltest.New(t, append([]kerneltest.Option{kerneltest.WithConfig(func(c *kernel.Config) {
+	log := kerneltest.WithConfig(func(c *kernel.Config) {
 		c.LogHandler = slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})
-	})}, opts...)...)
+	})
+	// Capture the deadline after the case's options have taken effect.
+	limits := kerneltest.WithConfig(func(c *kernel.Config) { w.load = c.LoadDeadline })
+	w.root = kerneltest.New(t, slices.Concat([]kerneltest.Option{log}, opts, []kerneltest.Option{limits})...)
 	var sp kernel.Plugin
 	if lines == nil {
 		w.side, sp = sidecarsfake.New()
@@ -281,7 +287,8 @@ func (w *world) value() kernel.Plugin {
 	w.t.Helper()
 	tm := w.timings
 	v, err := proxy.New(aiopsremote.Plugin, []byte("the kept plugin.yaml"), manifest(), plugin.ContributionSet{Registries: []kernel.AnyKey{echoers.Key}},
-		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, Callbacks: w.callbacks,
+		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, LoadDeadline: w.load, Callbacks: w.callbacks,
+			Report: func(text string) { w.reason.Store(&text) },
 			Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 				c, err := kernelside.Dial(ctx, endpoint, files, tm)
 				if err == nil && w.dialed != nil {
@@ -297,6 +304,17 @@ func (w *world) value() kernel.Plugin {
 
 // mount mounts the proxy value with the config cfg.
 func (w *world) mount(cfg any) *kernel.Fiber { return w.root.Plugin(w.value(), cfg) }
+
+func (w *world) wantReason(want string) {
+	w.t.Helper()
+	got := w.reason.Load()
+	if got == nil {
+		w.t.Fatal("no report from the proxy")
+	}
+	if *got != want {
+		w.t.Errorf("the mount received %q, want %q", *got, want)
+	}
+}
 
 // until polls cond until it holds, for up to 5 s.
 func until(t testing.TB, what string, cond func() bool) {
@@ -393,6 +411,7 @@ type instance struct {
 	// edits the Identify of each session. A nil play activates with OK and holds the
 	// session.
 	hello    func(ctx context.Context, n int) error
+	majors   []uint32 // nil for the majors of the test binary
 	refuse   func() error
 	play     func(n int, p *peer) error
 	identify func(*remotev0.Identify)
@@ -520,7 +539,11 @@ func (in *instance) Hello(ctx context.Context, h *handshake.Hello) (*handshake.H
 			return nil, err
 		}
 	}
-	return &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_PLUGIN, Diagnostics: map[string]string{"sdk": "scripted"}}, nil
+	majors := in.majors
+	if majors == nil {
+		majors = remote.Majors()
+	}
+	return &handshake.Hello{Majors: majors, Kind: handshake.Kind_PLUGIN, Diagnostics: map[string]string{"sdk": "scripted"}}, nil
 }
 
 func (in *instance) Session(s session) error {

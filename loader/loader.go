@@ -24,6 +24,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -50,11 +51,16 @@ type BatchFunc func(ctx context.Context, ops ...kernel.BatchOp) ([]*kernel.Fiber
 // loader alone holds it and every value it builds. Boot always hands its function, which
 // answers ErrUnknownPlugin with the reason where the module table carries none that
 // builds such a value; a loader with no Remote answers ErrUnknownPlugin itself.
+//
+// The function may report why the value is not usable yet, through report: the text
+// reaches Locate of the row while the fiber that this call mounts is PENDING or FAILED.
+// It is first-party text that the caller owns; an empty report takes the text back.
+// Each mount gets its own report, so a late report of a replaced mount is not read.
 type Config struct {
 	Rows    []def.EntrySpec
 	Batch   BatchFunc
 	Plugins map[string]kernel.Plugin
-	Remote  func(id string) (kernel.Plugin, error)
+	Remote  func(id string, report func(string)) (kernel.Plugin, error)
 }
 
 // New returns the loader plugin. Each call returns a new plugin value, a new entry:
@@ -106,13 +112,39 @@ func New() kernel.Plugin {
 // children from, set while the group's activation lives. claim is the group
 // activation that is mounting the entry, from mountUnder until adopt. rebuild says
 // that fiber is the stand-in of a row of an id that the module table does not hold
-// (build), which a restart mounts again (stage).
+// (build), which a restart mounts again (stage). reason is the cell of the remote
+// mount that built fiber, nil unless Config.Remote built it; it is adopted and
+// dropped with fiber and never read for another fiber.
 type entry struct {
 	spec    def.EntrySpec
 	fiber   *kernel.Fiber
 	kids    *kernel.Context
 	claim   *kernel.Context
 	rebuild bool
+	reason  *remoteReason
+}
+
+// remoteReason is the cell of one mount through Config.Remote. The function it is
+// handed writes the text Locate returns; the write is atomic because the function may
+// report from another goroutine, after its call returned. An empty report clears the
+// text. The text is immutable once stored, so a reader needs no lock.
+type remoteReason struct {
+	text atomic.Pointer[string]
+}
+
+func (r *remoteReason) report(s string) {
+	if s == "" {
+		r.text.Store(nil)
+		return
+	}
+	r.text.Store(&s)
+}
+
+func (r *remoteReason) load() string {
+	if p := r.text.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 type tree struct {
@@ -124,8 +156,9 @@ type tree struct {
 	// every mount of such a row: a create, a replacement of its fiber, a group activation
 	// that mounts its children, and a restart, or an update of the config, of a row whose
 	// value it did not build (entry.rebuild). A restart of a row's fiber, by def.OpRestart,
-	// a retry or a provider's epoch, reuses the value of its mount.
-	remote func(id string) (kernel.Plugin, error)
+	// a retry or a provider's epoch, reuses the value of its mount. Each call gets a fresh
+	// reason cell (remoteReason), which the entry adopts with the fiber it builds.
+	remote func(id string, report func(string)) (kernel.Plugin, error)
 	built  sync.Map
 	batch  BatchFunc
 	sem    chan struct{} // one Apply at a time; a channel so that a wait can end with its context
@@ -217,7 +250,11 @@ func (t *tree) one(ctx context.Context, op def.Op) error {
 	return err
 }
 
-// Locate returns the entry of id with the state of its fiber.
+// Locate returns the entry of id with the state of its fiber. RemoteReason is the
+// text that the remote mount of that same fiber reported, and only while the fiber is
+// PENDING or FAILED: an ACTIVE row has no reason to show, an ordinary plugin has no
+// cell, and a callback of a replaced mount writes to a cell that this entry no longer
+// reads (entry.reason).
 func (t *tree) Locate(id string) (def.Entry, bool) {
 	t.mu.Lock()
 	e := t.entries[id]
@@ -225,7 +262,7 @@ func (t *tree) Locate(id string) (def.Entry, bool) {
 		t.mu.Unlock()
 		return def.Entry{}, false
 	}
-	out, f := def.Entry{Spec: cloneSpec(e.spec), Mount: t.mount(e)}, e.fiber
+	out, f, reason := def.Entry{Spec: cloneSpec(e.spec), Mount: t.mount(e)}, e.fiber, e.reason
 	t.mu.Unlock()
 	if out.Mount == def.Mounted {
 		out.State = kernel.Pending
@@ -233,6 +270,16 @@ func (t *tree) Locate(id string) (def.Entry, bool) {
 			out.State, _ = f.State(context.Background())
 		}
 	}
+	if f == nil || reason == nil || out.State != kernel.Pending && out.State != kernel.Failed {
+		return out, true
+	}
+	// The state was read outside the lock: report the cell only if the entry still
+	// maps that fiber, so a remount that happened meanwhile is not given the old text.
+	t.mu.Lock()
+	if cur := t.entries[id]; cur != nil && cur.fiber == f && cur.reason == reason && t.mount(cur) == def.Mounted {
+		out.RemoteReason = reason.load()
+	}
+	t.mu.Unlock()
 	return out, true
 }
 
@@ -301,7 +348,7 @@ func (t *tree) forget(id string, c *kernel.Context) {
 		for _, k := range t.order {
 			if e := t.entries[k]; e.spec.Parent == id && e.fiber != nil {
 				t.addPrev(k, previous{e.fiber, t.provides(now, k)})
-				e.fiber = nil
+				e.fiber, e.reason = nil, nil
 			}
 		}
 	}
@@ -351,19 +398,21 @@ func (t *tree) mountUnder(c *kernel.Context, parent string) {
 	}
 	t.mu.Unlock()
 	for _, s := range specs {
-		p, cfg, mc, rebuild := t.build(c.Std(), c, s)
+		p, cfg, mc, rebuild, reason := t.build(c.Std(), c, s)
 		f := mc.Plugin(p, cfg)
-		t.adopt(c.Std(), mountItem{spec: s, pc: c, mc: mc, rebuild: rebuild}, f)
+		t.adopt(c.Std(), mountItem{spec: s, pc: c, mc: mc, rebuild: rebuild, reason: reason}, f)
 	}
 }
 
-// mountItem is an entry that is being mounted from pc, with the context made for it.
+// mountItem is an entry that is being mounted from pc, with the context made for it
+// and the reason cell of the mount, nil unless Config.Remote built the plugin.
 type mountItem struct {
 	spec    def.EntrySpec
 	pc      *kernel.Context
 	mc      *kernel.Context
 	op      kernel.BatchOp
 	rebuild bool // entry.rebuild
+	reason  *remoteReason
 }
 
 // adopt records f as the fiber of the entry, unless its group has restarted since
@@ -377,31 +426,33 @@ func (t *tree) adopt(ctx context.Context, m mountItem, f *kernel.Fiber) {
 			e.claim = nil
 		}
 		if t.parentCtx(e) == m.pc {
-			e.fiber, e.rebuild = f, m.rebuild
+			e.fiber, e.rebuild, e.reason = f, m.rebuild, m.reason
 		}
 	}
 	t.mu.Unlock()
 	_ = t.init.Emit(ctx, kernel.Unscoped, def.EntryInitArgs{Entry: m.spec, Context: m.mc})
 }
 
-// build makes what mounts e from pc: the plugin, its config and the context. A row
-// that cannot be built (an unknown plugin or key name, an isolate or intercept the
-// kernel refuses, a listener of loader/patch-context that fails or vetoes with
+// build makes what mounts e from pc: the plugin, its config, the context and the
+// reason cell of a remote mount. A row that cannot be built (an unknown plugin
+// or key name, an isolate or intercept the kernel refuses, a listener of
+// loader/patch-context that fails or vetoes with
 // def.ErrPatchVetoed, a value that the launcher's function did not build) is mounted
 // as a stand-in, a fiber whose Apply returns the reason: that row is FAILED, its plugin
 // never runs, and the loader and the other rows are not. For a row of an id that the
 // module table does not hold, rebuild is true: the function's refusals pass as the home
 // changes, so a restart mounts the row again rather than the stand-in (stage).
-func (t *tree) build(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, rebuild bool) {
-	p, cfg, mc, err := t.resolve(ctx, pc, e)
+// A stand-in never ran the proxy, so it has no report.
+func (t *tree) build(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, rebuild bool, reason *remoteReason) {
+	p, cfg, mc, reason, err := t.resolve(ctx, pc, e)
 	if err != nil {
 		_, held := t.plugins[e.Plugin]
-		return kernel.Plugin{ID: e.ID, Apply: func(*kernel.Context, any) error { return err }}, nil, pc, !held && !isGroup(e.Plugin)
+		return kernel.Plugin{ID: e.ID, Apply: func(*kernel.Context, any) error { return err }}, nil, pc, !held && !isGroup(e.Plugin), nil
 	}
-	return p, cfg, mc, false
+	return p, cfg, mc, false, reason
 }
 
-func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, err error) {
+func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, reason *remoteReason, err error) {
 	if isGroup(e.Plugin) {
 		p = t.group(e)
 	} else {
@@ -411,13 +462,16 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 			// whose value the launcher's function builds from what install kept, at every
 			// mount (tree.remote): the plugin may have been installed since the loader
 			// mounted. The function refuses an artifact that no generation admitted, so a
-			// mount builds no code that the gate did not read (ADR-063 decision 12).
+			// mount builds no code that the gate did not read (ADR-063 decision 12). The
+			// cell is per mount: the function reports into it, and only the entry that
+			// adopts this mount's fiber reads it.
 			err := def.ErrUnknownPlugin
 			if t.remote != nil {
-				p, err = t.remote(e.Plugin)
+				reason = &remoteReason{}
+				p, err = t.remote(e.Plugin, reason.report)
 			}
 			if err != nil {
-				return p, nil, nil, fmt.Errorf("row %q: plugin %q: %w", e.ID, e.Plugin, err)
+				return p, nil, nil, reason, fmt.Errorf("row %q: plugin %q: %w", e.ID, e.Plugin, err)
 			}
 			t.built.Store(e.Plugin, p)
 		}
@@ -459,7 +513,7 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 	for _, n := range e.Inject {
 		k, err := key("inject", n)
 		if err != nil {
-			return p, nil, nil, err
+			return p, nil, nil, reason, err
 		}
 		// The row's inject is a Need: it replaces a Want of the same key, which would
 		// otherwise be declared twice.
@@ -482,13 +536,13 @@ func (t *tree) resolve(ctx context.Context, pc *kernel.Context, e def.EntrySpec)
 		})
 	switch {
 	case berr != nil:
-		return p, nil, nil, berr
+		return p, nil, nil, reason, berr
 	case err != nil:
-		return p, nil, nil, fmt.Errorf("row %q: loader/patch-context: %w", e.ID, err)
+		return p, nil, nil, reason, fmt.Errorf("row %q: loader/patch-context: %w", e.ID, err)
 	case built == nil || patched == nil:
-		return p, nil, nil, fmt.Errorf("row %q: loader/patch-context: %w", e.ID, def.ErrPatchVetoed)
+		return p, nil, nil, reason, fmt.Errorf("row %q: loader/patch-context: %w", e.ID, def.ErrPatchVetoed)
 	}
-	return p, cfg, patched, nil
+	return p, cfg, patched, reason, nil
 }
 
 // held returns the plugin value of id: the module table's, or the one that the

@@ -491,6 +491,39 @@ func TestRetriedRowIsJudgedWhenItSettledWhateverAnotherRowTakes(t *testing.T) {
 	}
 }
 
+// A retry while the judge is settling the tree must not replace either
+// the first FAILED state or its reason with the retry's diagnostic.
+func TestRemoteVerdictKeepsTheFirstFailureAcrossARetry(t *testing.T) {
+	const first = "gate check 3: no common major: the kernel speaks [0], the plugin [7]"
+	s := newScript()
+	w := newScripted(t, s, nil)
+	w.next = launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("echo", "acme/echo", nil)}}
+	s.start["echo"] = kernel.Failed
+	setReason := func(text string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		en := s.rows["echo"]
+		en.RemoteReason = text
+		s.rows["echo"] = en
+	}
+	s.onApply = func(_ context.Context, n int, _ []loader.Op) error {
+		if n == 1 {
+			setReason(first)
+		}
+		return nil
+	}
+	var reads atomic.Int32
+	s.after["echo"] = func(context.Context) {
+		if reads.Add(1) == 2 {
+			setReason("the retry failed too")
+		}
+	}
+	r := await(t, w.svc)
+	if got := outcome(r.Report, "echo"); r.Status != def.RolledBack || got.Outcome != "fail" || got.State != kernel.Failed || got.Detail != first {
+		t.Errorf("the first failure must explain the rollback: %+v", r)
+	}
+}
+
 // A generation is judged by its own required set: one that removes a row the committed
 // composition marks required passes, and a rollback is judged by the required set of
 // the composition it restores.

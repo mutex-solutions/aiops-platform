@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"runtime/debug"
 	"slices"
@@ -35,10 +36,11 @@ const module = "github.com/mutex-solutions/aiops-platform/sdk/remotehost"
 // conn is the state of one connection of the transport, which carries one Hello
 // exchange and one session (ADR-041 decisions 2 and 5).
 type conn struct {
-	mu      sync.Mutex
-	hello   bool // a Hello came, accepted or refused
-	major   bool // it was accepted, and the two lists of majors hold one in common
-	session bool // the session was opened
+	mu           sync.Mutex
+	hello        bool // a Hello came, accepted or refused
+	major        bool // it was accepted, and the two lists of majors hold one in common
+	incompatible bool // an accepted Hello with disjoint lists, not a malformed one
+	session      bool // the session was opened
 }
 
 type connKey struct{}
@@ -52,12 +54,27 @@ func connOf(ctx context.Context) *conn {
 }
 
 // connStats gives each connection its state, in the context of every call on it.
-type connStats struct{}
+type connStats struct{ log *slog.Logger }
 
 func (connStats) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context {
 	return context.WithValue(ctx, connKey{}, &conn{})
 }
-func (connStats) HandleConn(context.Context, stats.ConnStats)                     {}
+
+// Log the transport's observation, not the decision to refuse the
+// handshake. No session is opened on this connection (ADR-041 decision 3).
+func (s connStats) HandleConn(ctx context.Context, event stats.ConnStats) {
+	if _, ended := event.(*stats.ConnEnd); !ended {
+		return
+	}
+	c := connOf(ctx)
+	c.mu.Lock()
+	incompatible := c.incompatible
+	c.mu.Unlock()
+	if incompatible {
+		s.log.Info("the connection ended after incompatible majors")
+	}
+}
+
 func (connStats) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context { return ctx }
 func (connStats) HandleRPC(context.Context, stats.RPCStats)                       {}
 
@@ -160,7 +177,7 @@ func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) 
 	}
 	c := connOf(ctx)
 	c.mu.Lock()
-	c.major = common
+	c.major, c.incompatible = common, !common
 	c.mu.Unlock()
 	return &handshake.Hello{Majors: remote.Majors(), Kind: handshake.Kind_PLUGIN, Diagnostics: diagnostics()}, nil
 }

@@ -1,0 +1,4 @@
+# Layer 4 patch, written by a live recomposition: the row
+# "stub-remote-ignore-deactivate:fault" is disabled, so it unloads. fault-disabled.yml
+# cannot serve, because it names the bare id "fault", which a grouped row does not carry.
+- {id: stub-remote-ignore-deactivate:fault, enabled: false}

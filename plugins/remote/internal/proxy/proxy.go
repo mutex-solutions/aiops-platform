@@ -9,15 +9,10 @@
 // ADR-041 decision 35).
 //
 // Where the texts leave the way open it reads them so:
-//   - The kernel gives no Apply its load deadline, so the proxy cannot reckon four fifths
-//     of what is left of it (ADR-041 decision 16). At load the handshake wait is
-//     Timings.Handshake from the start of Apply, so the Timings that a distribution
-//     passes fit its limits, as the test distribution passes shorter ones, and an
-//     attempt has the whole of what is left of it for its dial and its handshake, which
-//     the kernel side ends at four fifths of the deadline that it is given; Activate runs
-//     under the context of the activation, which the kernel ends at its load deadline,
-//     with the end of the reconnect budget as the deadline that the kernel side asks
-//     for. On a reconnect Activate has what is left of the reconnect budget.
+//   - At load, all attempts share the deadline reckoned from the start of Apply.
+//     The handshake takes at most four fifths of the time left, so the proxy can
+//     report an instance that does not answer. On reconnect, Activate gets the
+//     full load duration, cut short at the end of the budget (ADR-041 decision 16).
 //   - Each accepted registration is a child fiber of the proxy, an effect of its fiber
 //     that holds that one registration with the dispatcher, so that an Unregister, or an
 //     entry that a new activation does not take over, unwinds it alone. A dispatcher
@@ -96,11 +91,13 @@ type Callback struct {
 // table of the adapters, the callbacks that the values may serve and the release that
 // Hello.diagnostics carries.
 type Options struct {
-	Dial      func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
-	Timings   kernelside.Timings
-	Adapters  []Adapter
-	Callbacks []Callback
-	Release   string
+	Dial         func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error)
+	Timings      kernelside.Timings
+	LoadDeadline time.Duration // the kernel's positive load deadline; zero only for a value never mounted
+	Report       func(string)  // optional, one mount's first-party reason; empty clears it
+	Adapters     []Adapter
+	Callbacks    []Callback
+	Release      string
 }
 
 // replica is the first part of each activation id: 16 bytes that the process draws once,
@@ -200,6 +197,10 @@ func (e *entry) unwind(ctx context.Context) {
 }
 
 func (r *row) apply(c *kernel.Context) error {
+	start := time.Now()
+	if r.o.Report != nil {
+		r.o.Report("") // a retry reuses the value, not the last activation's reason
+	}
 	home, ok := launch.CmdlineKey.Of(c).Flag("home")
 	if !ok || home == "" {
 		return fmt.Errorf("%s: no home (--home or $AIOPS_HOME), so no files of a dial under <home>/remote (ADR-041 decision 23)", r.m.ID)
@@ -219,11 +220,12 @@ func (r *row) apply(c *kernel.Context) error {
 		}
 		return nil
 	})
-	std, start := c.Std(), time.Now()
-	until := start.Add(r.t.Handshake)
+	std := c.Std()
+	end := start.Add(r.o.LoadDeadline)
+	until := r.handshakeBound(start, end)
 	var last *session
 	for {
-		s, out, err := r.attempt(std, until, start.Add(r.t.Budget))
+		s, out, err := r.attempt(std, until, end)
 		switch out {
 		case activated:
 			c.Go("remote session", r.run)
@@ -238,11 +240,12 @@ func (r *row) apply(c *kernel.Context) error {
 			last = nil
 		case lost:
 			// A session lost before Activated was ACTIVE on the wire: it is a loss, and the
-			// dial after it has a handshake wait of its own (ADR-041 decisions 9 and 18).
+			// dial after it has a handshake wait of its own, under the same end of the load
+			// (ADR-041 decisions 9, 16 and 18).
 			if err := r.lost(s, err); err != nil {
 				return err
 			}
-			last, until = nil, time.Now().Add(r.t.Handshake)
+			last, until = nil, r.handshakeBound(time.Now(), end)
 		}
 		// A refused dial, and a lookup that finds no line, are tried again inside the
 		// handshake wait (ADR-041 decision 18; answer G2-QD).
@@ -255,6 +258,13 @@ func (r *row) apply(c *kernel.Context) error {
 	}
 	r.report(std, last, "load")
 	return nil
+}
+
+// handshakeBound limits one handshake wait, including its retries, to four
+// fifths of the remaining load. Subtract a fifth to avoid multiplying a duration.
+func (r *row) handshakeBound(start, end time.Time) time.Time {
+	left := end.Sub(start)
+	return start.Add(min(r.t.Handshake, left-left/5))
 }
 
 // outcome is the end of an attempt at an activation.
@@ -295,9 +305,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	}
 	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
 	// The kernel side ends the dial and the handshake at four fifths of what is left of the
-	// deadline of their context, so that deadline puts those four fifths at until.
+	// deadline of their context. Add a quarter of the wait to put those four fifths at until.
 	now := time.Now()
-	hctx, cancel := context.WithDeadline(std, now.Add(until.Sub(now)*5/4))
+	hctx, cancel := context.WithDeadline(std, until.Add(until.Sub(now)/4))
 	defer cancel()
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
 		switch {
@@ -310,12 +320,21 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		// file, a missing pin with the reason revoked, or an identity of row 4 of ADR-061
 		// decision 52, whose text is the whole reason.
 		said := err.Error()
+		// The diagnostic may name a local file or an invalid endpoint.
+		// Only the proxy's own words belong in the verdict.
+		reason := "the dial of " + r.m.ID + " was refused before the handshake"
 		if e, ok := errors.AsType[*remote.Error](err); ok {
 			said = e.Message
 			if e.Reason != "" {
 				said += " (" + e.Reason + ")"
+				if e.Reason == remote.ReasonRevoked {
+					reason = "the pin of " + r.m.ID + " is absent (revoked)"
+				}
+			} else if e.Code == codes.Unauthenticated && identityReason(r.m.ID, said) {
+				reason = said
 			}
 		}
+		r.tell(reason)
 		return s, refused, r.fail("dial", s, err, said)
 	}
 	if err := r.step(std, s, func() error { return s.conn.Handshake(hctx, r.peer(s)) }); err != nil {
@@ -329,6 +348,11 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 			return s, refused, r.fail("handshake", s, err, "the instance of "+r.m.ID+" refused the handshake with the code "+code+" and no reason that the kernel knows")
 		}
 		return s, unanswered, err
+	}
+	// At load, by already bounds the whole Apply. On reconnect it is the
+	// budget end, so cap Activate itself at one load duration (decision 16).
+	if limit := time.Now().Add(r.o.LoadDeadline); limit.Before(by) {
+		by = limit
 	}
 	actx, cancel := context.WithDeadline(std, by)
 	defer cancel()
@@ -574,6 +598,7 @@ func (r *row) unregister(s *session, effect uint64) error {
 // an earlier handover still unwinds are kept. An entry stays until a Register of its key
 // takes it, at most one for each name that the instance registered, and goes with the row.
 func (r *row) handover(s *session) {
+	r.tell("")
 	r.mu.Lock()
 	var stale []*entry
 	for k, e := range r.entries {
@@ -758,11 +783,13 @@ func (r *row) report(std context.Context, last *session, step string) {
 	if last == nil {
 		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
 	} else {
+		said := fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID)
+		r.tell(said) // Report can end the activation before the log is written.
 		r.side.Report(r.m.ID, last.attempt)
 		reported = &last.attempt
 		r.log.Warn("the handshake with a remote instance got no answer: reported to sidecars, the row waits for the next offer of its endpoint",
 			"step", step, "endpoint", last.endpoint, "attempt", last.attempt,
-			"reason", fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID))
+			"reason", said)
 	}
 	for sleep(std, r.t.FirstWait) {
 		ep, err := r.side.Endpoint(r.m.ID)
@@ -791,7 +818,11 @@ func (r *row) dispose(ctx context.Context) error {
 	case <-s.conn.Done():
 		return nil
 	default:
-		return s.conn.Deactivate(ctx)
+		err := s.conn.Deactivate(ctx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			r.log.Warn("the remote session closed at the Deactivate deadline", "error", err)
+		}
+		return err
 	}
 }
 
@@ -860,8 +891,26 @@ func (r *row) said(s *session, err error) string {
 	}[e.Reason]
 	if !ok {
 		f = "the session of %s ended with " + e.Code.String()
+		if e.Reason != remote.ReasonInactiveEffect && e.Reason != remote.ReasonInactive && e.Reason != remote.ReasonUnknown {
+			return fmt.Sprintf(f, r.m.ID) // never echo a reason outside the closed list
+		}
 	}
 	return fmt.Sprintf(f+" (%s)", r.m.ID, e.Reason)
+}
+
+// identityReason admits only the three forms the kernel side writes for
+// row 4 of ADR-061 decision 52. An arbitrary dial error is not a verdict.
+func identityReason(id, text string) bool {
+	tail, ok := strings.CutPrefix(text, "the peer at the endpoint of "+id+" ")
+	return ok && regexp.MustCompile(`^(did not complete the TLS handshake|refused the kernel's certificate [0-9a-f]{64}|is not the pinned instance: expected [0-9a-f]{64}, saw [0-9a-f]{64})$`).MatchString(tail)
+}
+
+// Only Apply and the tracked session it starts report to this mount. The
+// kernel ends both before another activation can reuse the value.
+func (r *row) tell(said string) {
+	if r.o.Report != nil && r.c.Std().Err() == nil {
+		r.o.Report(said)
+	}
 }
 
 // failure is the error of a failed proxy: the reason of the row, and why, which the log
@@ -877,6 +926,9 @@ func (f failure) Unwrap() error { return f.why }
 // fail logs the end of the proxy at step with the text of why quoted, and returns the
 // failure whose text is said, which names the step of the handshake (answer G2-QE).
 func (r *row) fail(step string, s *session, why error, said string) error {
+	if step != "dial" { // a dial reports separately, without local paths
+		r.tell(said)
+	}
 	r.log.Error("the handshake or the session with a remote instance failed: the proxy fails", "step", step, "endpoint", s.endpoint,
 		"reason", said, "error", strconv.Quote(why.Error()))
 	return failure{said, why}

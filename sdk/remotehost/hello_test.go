@@ -191,6 +191,16 @@ func TestHello(t *testing.T) {
 		if count(s.log.String(), "no common major", "[7 9]", "[0]") != 1 {
 			t.Errorf("the log does not hold both lists once:\n%s", s.log)
 		}
+		// A denial alone is not evidence that the kernel ended the
+		// connection. The host observes its end separately (ADR-041 decision 3).
+		const ended = "the connection ended after incompatible majors"
+		if strings.Contains(s.log.String(), ended) {
+			t.Fatal("the connection was reported closed before the client closed it")
+		}
+		if err := cc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, ended, func() bool { return count(s.log.String(), ended) == 1 })
 	})
 	session := func(t testing.TB, majors ...uint32) {
 		_, cc := unixHost(t, &host{})

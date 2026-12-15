@@ -584,18 +584,17 @@ func (w *unitWorld) active() {
 	w.until(time.Minute, w.row+" ACTIVE", func(s teststate.State, _ string) bool { return rowState(s, w.row) == "ACTIVE" })
 }
 
-// refused runs plugin enable of the row, which the server rolls back, and holds that the
-// reason of the proxy, want, is in the log of the kernel container: the reason that
-// rows 3 and 4 of ADR-061 decision 52 give the row (§3 of the S2b report: the final
-// result names the row and not that reason).
+// refused checks both copies of the first-party reason (ADR-061 decisions
+// 52 and 61): the failed row in the final result and the new log entry.
 func (w *unitWorld) refused(want string) {
 	w.t.Helper()
-	before := strings.Count(w.kernelLog(), want)
+	logged := strings.ReplaceAll(want, `"`, `\"`)
+	before := strings.Count(w.kernelLog(), logged)
 	if r := w.try(w.env["PWD"], "plugin", "enable", w.row, "--profile", "u"); r.code != 1 || !strings.Contains(r.errOut, "rolled back") ||
-		!strings.Contains(r.errOut, "row "+w.row+" fail") {
+		!strings.Contains(r.errOut, "row "+w.row+" fail: "+want) {
 		w.t.Errorf("enable: exit %d, stderr %q; want the row rolled back", r.code, r.errOut)
 	}
-	if after := strings.Count(w.kernelLog(), want); after <= before {
+	if after := strings.Count(w.kernelLog(), logged); after <= before {
 		w.t.Errorf("the kernel logs no more %q than it did (%d)", want, before)
 	}
 }
@@ -637,7 +636,7 @@ var unitCases = []struct {
 	// that passes leaves another.
 	{"enable before start, start, then enable", func(w *unitWorld) {
 		before := w.attempt()
-		w.refused(`the instance of ` + w.id + ` did not answer: run \"aiopsctl plugin start ` + w.id + `\"`)
+		w.refused(`the instance of ` + w.id + ` did not answer: run "aiopsctl plugin start ` + w.id + `"`)
 		if a := w.attempt(); a != before || a == "" {
 			w.t.Errorf("a rolled-back enable left the attempt %q; it was %q", a, before)
 		}

@@ -495,6 +495,15 @@ func changed(inv commands.Invocation) func(operations.Change, error) error {
 		switch r := ch.Result; {
 		case r != nil:
 			fmt.Fprintf(inv.Err, "result %s, generation %d, digest %s\n", r.Status, r.Generation, r.Digest)
+			// Keep the state separate: the text after "fail:" belongs to
+			// the server, down to the last word (ADR-061 decision 61).
+			if len(inv.Path) == 2 && inv.Path[1] == "enable" {
+				for _, row := range r.Report.Rows {
+					if row.ID == inv.Args[0] && row.Outcome == "fail" && row.State != "" && row.State != string(kernel.Active) {
+						fmt.Fprintf(inv.Err, "row %s: not ACTIVE (%s)\n", shown(row.ID), shown(row.State))
+					}
+				}
+			}
 		case len(ch.IDs) > 0:
 			ids := make([]string, len(ch.IDs))
 			for i, id := range ch.IDs {

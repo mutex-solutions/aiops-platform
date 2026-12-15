@@ -96,13 +96,13 @@ type Callback struct {
 	Fake       func() (kernel.Plugin, map[string]Dispatch)
 }
 
-// Binary is what the test file hands in: the root of sdk/testkit; the fakes of the
-// fixed needs of the proxy fiber, sidecars, whose line names the run's plugin id, and
-// launch, for cmdline and for the slot of the handshake entry, which the binary fills
-// with boot's entry on the signed manifest of the run (ADR-044 decisions 32 and 42); and
-// the served definitions marked contrib and callback.
+// Binary is what the test file hands in: the root of sdk/testkit with its load
+// deadline; the fakes of sidecars and launch for the proxy fiber's fixed needs;
+// and the served definitions marked contrib and callback. The sidecars line names
+// the run's plugin id, and the binary fills the launch fake's handshake entry with
+// boot's entry on the signed manifest of the run (ADR-044 decisions 32 and 42).
 type Binary struct {
-	Root      func(t testing.TB) *kernel.Root
+	Root      func(t testing.TB) (*kernel.Root, time.Duration)
 	Sidecars  func(id, address, attempt string) kernel.Plugin
 	Launch    func(home string, entry func(kept []byte) (launch.HandshakeEntry, error)) kernel.Plugin
 	Contribs  []Contrib
@@ -169,7 +169,7 @@ func (r run) dial(ctx context.Context, _ string, _ kernelside.Files) (*kernelsid
 // the dispatch of each hook of a callback definition.
 func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root, *kernel.Fiber, map[string]Dispatch) {
 	t.Helper()
-	root := b.Root(t)
+	root, load := b.Root(t)
 	ps := []kernel.Plugin{b.Sidecars(r.man.ID, cmp.Or(r.addr, r.sock), r.attempt), b.Launch(r.dir, func(kept []byte) (launch.HandshakeEntry, error) {
 		h, err := boot.NewHandshake(r.signed, kept)
 		if err != nil {
@@ -194,7 +194,7 @@ func (b Binary) mount(t *testing.T, r run, more ...kernel.Plugin) (*kernel.Root,
 			t.FailNow()
 		}
 	}
-	v, err := aiopsremote.Over(r.kept, r.dial, served)
+	v, err := aiopsremote.Over(r.kept, load, r.dial, served)
 	if err != nil {
 		fail(t, "the proxy value of %s: %v", r.man.ID, err)
 		t.FailNow()

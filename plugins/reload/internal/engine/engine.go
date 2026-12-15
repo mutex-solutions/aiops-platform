@@ -672,7 +672,10 @@ func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []l
 		case st == kernel.Active && (touched[row.ID] || required[row.ID] || before[row.ID]):
 			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "pass", State: st})
 		case touched[row.ID] || required[row.ID] || before[row.ID]:
-			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "fail", State: st, Detail: why(row.ID, touched, required)})
+			// Use the proxy's words whole, never infer a reason from a state
+			// or a plugin id (ADR-061 decisions 52 and 61).
+			detail := cmp.Or(reads[i].reason, why(row.ID, touched, required))
+			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "fail", State: st, Detail: detail})
 		case st != kernel.Active:
 			rep.Rows = append(rep.Rows, composition.RowReport{ID: row.ID, Outcome: "warning", State: st, Detail: untouched})
 		}
@@ -698,8 +701,9 @@ func (e *Engine) judge(ctx context.Context, cand launch.Composition, applied []l
 
 // reading is what loader.Await said of one row.
 type reading struct {
-	state kernel.State
-	err   error
+	state  kernel.State
+	err    error
+	reason string // the reason of a proxy in this state, if it reported one
 }
 
 func same(a, b reading) bool { return a.state == b.state && (a.err == nil) == (b.err == nil) }
@@ -715,7 +719,7 @@ func same(a, b reading) bool { return a.state == b.state && (a.err == nil) == (b
 // and ctx ends them at disposal.
 func (e *Engine) settle(ctx context.Context, rows []launch.Row) ([]reading, error) {
 	var last []reading
-	failed := make([]bool, len(rows))
+	failed := make([]reading, len(rows))
 	for {
 		reads := make([]reading, len(rows))
 		done := make(chan struct{}, len(rows))
@@ -725,7 +729,14 @@ func (e *Engine) settle(ctx context.Context, rows []launch.Row) ([]reading, erro
 			// A tracked goroutine of the row, joined below. Its read ends with the row's
 			// Std, so none outlives the row.
 			if err = e.Go("reload settle", func(ctx context.Context) error {
-				reads[i].state, reads[i].err = e.Loader.Await(ctx, row.ID)
+				r := &reads[i]
+				r.state, r.err = e.Loader.Await(ctx, row.ID)
+				if r.err == nil && (r.state == kernel.Pending || r.state == kernel.Failed) {
+					if en, ok := e.Loader.Locate(row.ID); ok && en.Spec.ID == row.ID && en.Spec.Plugin == row.Plugin &&
+						en.Mount == loader.Mounted && en.State == r.state {
+						r.reason = en.RemoteReason
+					}
+				}
 				done <- struct{}{}
 				return nil
 			}); err != nil {
@@ -740,16 +751,21 @@ func (e *Engine) settle(ctx context.Context, rows []launch.Row) ([]reading, erro
 			return nil, err
 		}
 		for i, rd := range reads {
-			failed[i] = failed[i] || rd.state == kernel.Failed
+			// Keep the first failure with its own reason, even if a retry
+			// has changed the entry by the time the other rows settle.
+			if rd.state == kernel.Failed && failed[i].state == "" {
+				failed[i] = rd
+			}
 		}
 		if slices.EqualFunc(reads, last, same) {
+			last = reads
 			break
 		}
 		last = reads
 	}
 	for i := range last {
-		if failed[i] {
-			last[i].state = kernel.Failed
+		if failed[i].state == kernel.Failed {
+			last[i].state, last[i].reason = kernel.Failed, failed[i].reason
 		}
 	}
 	return last, nil

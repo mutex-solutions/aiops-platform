@@ -321,9 +321,9 @@ plugins:
           clock: ["0.1"]
           composition: ["0.1"]
           launch: ["0.6"]
-          loader: ["0.2"]
+          loader: ["0.3"]
           reload: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"composition":{"version":"0.1"},"launch":{"version":"0.6"},"loader":{"version":"0.2"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"4acc38f4c117665afe26532af798ea4f0c3e4d7c9a561c72a8506c3060a1c7ca"},"name":"aiops-test/test-state@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"clock":{"version":"0.1"},"composition":{"version":"0.1"},"launch":{"version":"0.6"},"loader":{"version":"0.3"},"reload":{"version":"0.2"}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"d6abaa78f19b2e6bdc935a1624abe17993306e17f05bf50c38d75ce3685212cd"},"name":"aiops-test/test-state@0.1.0"}]}'
   aiops-test/test-submit:
     package: github.com/mutex-solutions/aiops-platform/test/dist/plugins/testsubmit
     manifest: |
@@ -1052,8 +1052,8 @@ plugins:
         definitions:
           composition: ["0.1"]
           launch: ["0.6"]
-          loader: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.6"},"loader":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"8080d7d288ddbbcaa3feb2801b39ef02c517a6e1b1e083ec6f09ebe498e00aa0"},"name":"aiops/loader@0.1.0"}]}'
+          loader: ["0.3"]
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"composition":{"version":"0.1","suite":1,"halves":["obligations","guard"]},"launch":{"version":"0.6"},"loader":{"version":"0.3","suite":2,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"830a2e83be7e59e6bbb9b3da726dc1f95b6c6f712db6654be3b1de9dabae87ba"},"name":"aiops/loader@0.1.0"}]}'
   aiops/operations:
     package: github.com/mutex-solutions/aiops-platform/plugins/operations
     manifest: |
@@ -1174,9 +1174,9 @@ plugins:
         pluginApi: "0.4"
         definitions:
           launch: ["0.6"]
-          loader: ["0.2"]
+          loader: ["0.3"]
           reload: ["0.2"]
-    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.6"},"loader":{"version":"0.2"},"reload":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"a5b2cfaaf4c0552e75c4889b5edef328a9eb8016a66b93f9a7951f9122ba794d"},"name":"aiops/reload@0.1.0"}]}'
+    attestation: '{"_type":"https://in-toto.io/Statement/v1","predicate":{"definitions":{"launch":{"version":"0.6"},"loader":{"version":"0.3"},"reload":{"version":"0.2","suite":1,"halves":["obligations","guard"]}},"notRun":["TestTwoTenants"],"runtimes":["inproc"]},"predicateType":"https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1","subject":[{"digest":{"sha256":"fbe2bc2b48c464f38df0c2344d95fb1e08d1a11b74425f36845452f8680ca7d8"},"name":"aiops/reload@0.1.0"}]}'
   aiops/reload-socket:
     package: github.com/mutex-solutions/aiops-platform/plugins/reload-socket
     manifest: |
@@ -2552,9 +2552,9 @@ serves:
             provider: bound
             consumer: bound
     loader:
-      - version: "0.2"
+      - version: "0.3"
         compatibleFrom: "0.1"
-        suite: 1
+        suite: 2
         remote: "no"
         classes:
           loader:

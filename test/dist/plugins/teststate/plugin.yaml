@@ -33,5 +33,5 @@ requires:
     clock: ["0.1"]
     composition: ["0.1"]
     launch: ["0.6"]
-    loader: ["0.2"]
+    loader: ["0.3"]
     reload: ["0.2"]

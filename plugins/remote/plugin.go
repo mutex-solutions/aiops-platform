@@ -11,15 +11,18 @@
 // own. Proxy, the factory of the module table, and Factory, which the test distribution
 // calls with shorter Timings, build the same value with kernelside.Dial and take no
 // connection (the owner answers of 2026-12-05 on group 2, answers G2-Q4, G2-Q12 and
-// G2-QA, under ADR-041 decision 35). The logic is in plugins/remote/internal/proxy, which
-// the three reach through one builder: Over with the Timings of a release, and Factory
-// with those it is given, which Over does not take.
+// G2-QA, under ADR-041 decision 35). Each takes the load deadline of the run beside the
+// manifest, which its caller reads after --limits takes effect (ADR-041 decision 16, its
+// addition of 2026-12-14). The logic is in plugins/remote/internal/proxy, which the three
+// reach through one builder: Over with the Timings of a release, and Factory with those it
+// is given, which Over does not take.
 package remote
 
 import (
 	"context"
 	"fmt"
 	"runtime/debug"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -72,35 +75,41 @@ type Dial = func(ctx context.Context, endpoint string, files kernelside.Files) (
 // Over is the seam of the proxy (ADR-044 decision 32; answers G2-Q4 and G2-QA): the
 // value of the remote plugin whose plugin.yaml install kept is manifest, which reaches
 // its instance through dial and may serve the callbacks and the hooks of served besides
-// the registries of the table of the generated adapters. Its proxy runs with the
-// Timings of a release.
-func Over(manifest []byte, dial Dial, served []Callback) (kernel.Plugin, error) {
-	return build(manifest, dial, served, kernelside.Timings{})
+// the registries of the table of the generated adapters. It takes the load deadline of
+// the run beside the manifest (ADR-041 decision 16, its addition of 2026-12-14), and its
+// proxy runs with the Timings of a release.
+func Over(manifest []byte, load time.Duration, dial Dial, served []Callback) (kernel.Plugin, error) {
+	return build(manifest, load, nil, dial, served, kernelside.Timings{})
 }
 
 // Factory returns a factory of the form that Registry.Remote takes, whose values dial
 // with kernelside.Dial and run with the Timings t, and may serve the callbacks and the
-// hooks of served (answers G2-Q12 and G2-QA). It takes no connection, so it is no seam:
-// the test distribution sets Registry.Remote to it with shorter Timings.
-func Factory(t kernelside.Timings, served []Callback) func(manifest []byte) (kernel.Plugin, error) {
-	return func(manifest []byte) (kernel.Plugin, error) {
-		return build(manifest, func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+// hooks of served (answers G2-Q12 and G2-QA). The function takes the load deadline of the
+// run beside the manifest (ADR-041 decision 16, its addition of 2026-12-14). Factory takes
+// no connection, so it is no seam: the test distribution sets Registry.Remote to it with
+// shorter Timings. The optional report function belongs to one mount: it
+// takes the proxy's reason, or the empty string to clear it (ADR-061 decision 61).
+func Factory(t kernelside.Timings, served []Callback) func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
+	return func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
+		return build(manifest, load, report, func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
 			return kernelside.Dial(ctx, endpoint, files, t)
 		}, served, t)
 	}
 }
 
 // Proxy is the factory of the module table: it turns the plugin.yaml that install kept
-// of a locked remote plugin into that plugin's value (ADR-044 decision 39). It is Factory
-// with the zero Timings, those of a release, and no callback.
-func Proxy(manifest []byte) (kernel.Plugin, error) {
-	return Factory(kernelside.Timings{}, nil)(manifest)
+// of a locked remote plugin into that plugin's value (ADR-044 decision 39). It takes the
+// load deadline of the run beside the manifest, as the module table's consumer gives it
+// (ADR-041 decision 16, its addition of 2026-12-14). It is Factory with the zero Timings,
+// those of a release, and no callback.
+func Proxy(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
+	return Factory(kernelside.Timings{}, nil)(manifest, load, report)
 }
 
 // build decodes manifest into the plugin.Manifest of FromManifest with go-yaml, as boot's
 // strict reader admitted it before the factory runs (answer G2-Q15), and makes the value
 // on the contribution set of the adapter table and of served.
-func build(manifest []byte, dial Dial, served []Callback, t kernelside.Timings) (kernel.Plugin, error) {
+func build(manifest []byte, load time.Duration, report func(string), dial Dial, served []Callback, t kernelside.Timings) (kernel.Plugin, error) {
 	var m plugin.Manifest
 	if err := yaml.Unmarshal(manifest, &m); err != nil {
 		return kernel.Plugin{}, fmt.Errorf("%s: the kept plugin.yaml: %w", ID, err)
@@ -114,7 +123,8 @@ func build(manifest []byte, dial Dial, served []Callback, t kernelside.Timings) 
 		set.Callbacks = append(set.Callbacks, k.Need, k.Want)
 		set.Hooks = append(set.Hooks, k.Hooks...)
 	}
-	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, Adapters: table, Callbacks: served, Release: release()})
+	return proxy.New(Plugin, manifest, m, set, proxy.Options{Dial: dial, Timings: t, LoadDeadline: load, Report: report,
+		Adapters: table, Callbacks: served, Release: release()})
 }
 
 // release is the release of the kernel, which the kernel's Hello carries in its

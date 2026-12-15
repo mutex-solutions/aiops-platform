@@ -101,6 +101,7 @@ package remote
 import (
 %[5]s	"os"
 	"testing"
+	"time"
 
 	"%[1]s/internal/remotesuite"
 	launch "%[1]s/sdk/def/launch/v0"
@@ -111,7 +112,11 @@ import (
 %[2]s)
 
 var binary = remotesuite.Binary{
-	Root: func(t testing.TB) *kernel.Root { return kerneltest.New(t) },
+	Root: func(t testing.TB) (*kernel.Root, time.Duration) {
+		var load time.Duration
+		root := kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { load = c.LoadDeadline }))
+		return root, load
+	},
 	Sidecars: func(id, address, attempt string) kernel.Plugin {
 		s, p := sidecarsfake.New()
 		s.Set(id, address, attempt)

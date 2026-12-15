@@ -91,7 +91,7 @@ type fxOpt struct {
 	role    string
 	rows    []def.EntrySpec
 	plugins map[string]kernel.Plugin
-	remote  func(id string) (kernel.Plugin, error) // Config.Remote
+	remote  func(id string, report func(string)) (kernel.Plugin, error) // Config.Remote
 	keys    map[string]kernel.AnyKey
 	modules []launch.CatalogEntry
 	pre     []kernel.Plugin // mounted before the loader

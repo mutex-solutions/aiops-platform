@@ -3,6 +3,7 @@
 package loader
 
 import (
+	"errors"
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -18,7 +19,16 @@ func TestConformance(t *testing.T) {
 		for id := range s.Plugins {
 			mods = append(mods, launch.CatalogEntry{ID: id, Volatile: s.Volatile[id]})
 		}
-		x := newFx(t, fxOpt{role: s.Role, plugins: s.Plugins, modules: mods})
+		o := fxOpt{role: s.Role, plugins: s.Plugins, modules: mods}
+		if s.Remote != "" {
+			o.remote = func(id string, report func(string)) (kernel.Plugin, error) {
+				return kernel.Define(kernel.Plugin{ID: id, Apply: func(*kernel.Context, any) error {
+					report(s.Reason)
+					return errors.New("the underlying error is not the reason")
+				}}), nil
+			}
+		}
+		x := newFx(t, o)
 		return x.root, x.fiber
 	})
 }

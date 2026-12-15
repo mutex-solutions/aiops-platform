@@ -329,6 +329,18 @@ gaps:
     of the second half of those two lines, the new instance handshaken before the old
     contributions are removed, is question Q32. The generation digest already covers the
     lock digests (`00:482`; `boot/digest.go`).
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D38; ADR-061 decisions 52 and 61). `loader` 0.3 adds the optional
+    `Entry.RemoteReason` returned by `Locate` for a PENDING or FAILED proxy.
+    It is empty without a report from that mount, on a local entry, and when
+    the entry is unmounted or ACTIVE. This is a reading, not part of a row's
+    spec. `compatibleFrom` stays 0.1; suite revision 2 checks the field on
+    the loader and its fake. The factory receives the writer at construction
+    (ADR-044 decision 39). There is no new method on a provided value (the
+    no-side-door rule of `07` section 4), no new key and no change to the
+    handshake entry of decision 57. Adding a method outside the definition
+    or giving the proxy access to `profileContext` would break those rules.
 13. **The adapter generator** writes, for each definition marked `contrib`, the remote
     adapter on both sides and the Python module of that definition and major (`08:697`;
     `07:1199`, `:1207`). Its output is committed, since `dist build` runs no `go generate`
@@ -486,7 +498,7 @@ gaps:
     hook marked remote, and `07:1203` and `07:1207` now say so (ADR-048 decision 31).
 19. **The templates.** `aiopsctl plugin new <registry> --lang python` writes a skeleton
     with its `plugin.toml`, a test and a row snippet, for each registry marked `contrib`,
-    and it fails conformance with one line per obligation until the obligations are
+    and it fails conformance with one line per failed obligation until the obligations are
     written (`07:1213`, `:1556`; ADR-061:934). The template job generates a plugin from
     every template, the Python ones included, and asserts that state (`07:1568`;
     `08:1269`). The documents know `plugin new <registry> --lang go|python` and no form
@@ -508,6 +520,60 @@ gaps:
     fast behind the breaker; an exhausted reconnect budget unloads the proxy and unwinds
     every registration; and a proxy disposer never waits on the remote beyond a bound
     shorter than the dispose deadline (`07:1196`; `03:493`).
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05 (G5-D2,
+    G5-D3, G5-D4 and G5-D37). The two stubs are the mains
+    `test/remotewire/cmd/stub-remote-hang` and
+    `test/remotewire/cmd/stub-remote-ignore-deactivate`, under the ids
+    `aiops-test/<fault>`, which follow `installFault`'s rule, so each row mounts as
+    `<fault>:fault`. Each declares `scope: [process]`, `runtimes: [remote]`, its
+    entrypoint, `requires.remoteProtocol` set to `[0]` and `echoers` 0.2.
+    After TLS readiness the harness sends SIGSTOP to `stub-remote-hang` before
+    boot for the boot and live columns, or at the trigger for the running column.
+    SIGCONT lets it recover. The disposer of `stub-remote-ignore-deactivate`
+    ignores its context for 5 s, past the 400 ms bound and 1 s dispose deadline
+    but not indefinitely.
+
+    **G5-D4.** `stub-remote.rows.yml` adds `sidecars-static`, dispatch and caller.
+    Without the provider the row would never reach the handshake. Install one
+    disabled row through `harness.Remote`; read `fault` in the expectations as
+    `<fault>:fault`, including the colon in state lines. The five procedures:
+
+    - 11.1: the optional hung row is PENDING with the handshake diagnostic;
+      in the reconnect variant it becomes ACTIVE on the next offer without
+      an operator command.
+    - 11.2: the required row is PENDING with that diagnostic and stops boot
+      with `boot.ExitRequired`.
+    - 11.3: the live verdict fails and rollback leaves the row disabled.
+    - 11.4: observe the lost session, open breaker and a fail-fast fallback
+      round while it is open, then unload and PENDING with the report after the
+      budget. Dispatch and caller keep their fibers. Change the counter in each
+      call file: the caller processes distinct contents only.
+    - 20.3: the report names the deadline, the row unmounts within the dispose
+      deadline and the same process remains ready (decision 65).
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D41). In 20.3 use the kernel's deadline verdict for the exact fiber
+    that was ACTIVE. Require its archived DISPOSED state with `Leaked` false,
+    the disabled row, no live fiber for it and the proxy's report of the
+    `Deactivate` deadline. The kernel starts its dispose clock after drain
+    and retains an overrun even after the disposer returns. Timing from the
+    submission file charges the disposer for polling, composition, admission
+    and planning. As an independent check, bound the time from the last
+    ACTIVE observation to the first absence by the same dispose deadline.
+    Starting at the first sample of UNLOADING could miss the start or the
+    whole transition. No cell budget or runtime bound changes.
+
+    **G5-D37.** Return the stub build error from `harness.Remote` through
+    `Options.Install`. `runScenario` precedes `expectedToFail.Run`, so a fatal
+    error there would bypass the mark. Keep each mark until the stub makes the
+    cell pass. Moving `runScenario` inside the mark would change reporting for
+    every cell. Adding the stubs first would break decision 29. A self-stop
+    would race readiness, blocking only `Echo` would leave the session live and
+    a relay would sit between the two peers. Keep the extra checks in the
+    harness: the expect fields alone miss outcomes, and new `boot.Expect` fields
+    would change boot and the parity check of `matrix.yaml`.
+
 21. **The remote-plugin container** is the plugin's own image, in any language, optional
     in the profiles S, A and D, one shared instance per plugin for the tenant `default`
     (`00:138`; `02:191`, `:336`). The S2a and S2b exits install into `dev` (`08:689`).
@@ -554,7 +620,8 @@ gaps:
       to a process that it started, and no row of a server profile reaches it.
     - No private key is in an artifact, in an image, in `plugins.lock`, in a dump or in a
       log, and a log names an identity and never key material. The kernel's key is in no
-      file that a unit gives an instance.
+      file that a unit gives an instance. The three public Go fixtures of decision 28
+      are not credentials of the project (owner answer of 2026-12-14).
     - The callbacks ride that stream and have no credential of their own (`00:417`).
     - `plugin disable` and `plugin remove` revoke the instance's credential first and
       then unload the proxy (`03:495`; `07:1195`). From that moment the kernel refuses a
@@ -709,12 +776,16 @@ gaps:
       serves that image.
     - **P1.** On the Python author's machine `aiopsctl plugin new stampers <id> --lang
       python` writes the skeleton and `aiops-sdk manifest` writes its `plugin.yaml`.
-      `plugin check` passes steps 1 to 4 and fails at step 5 with exactly one line per
-      obligation of the `stampers` suite.
+      `plugin check` passes steps 1 to 4 and fails at step 5. Run all five
+      obligations of `stampers`. Report `stampers/register`, `stampers/stamp`
+      and `stampers/stable` once each and no other failure. The kernel side
+      meets `stampers/cancel` and `stampers/release` even on the stub (owner
+      answer of 2026-12-15 for decisions 19 and 27; ADR-061 decision 51).
     - **P2.** On the same machine, with the stubs filled in from the test's fixture, the
       plugin's own test passes the suite through `aiops_sdk.testing.host()`, and the
-      `--json` report of `plugin check` shows steps 1 to 6 passed and step 7 not run,
-      naming the container runtime it lacks. In the author's repository the same
+      `--json` report of `plugin check` shows steps 1 to 5 passed, steps 6 and 8
+      `not applicable`, and step 7 alone `not run`, naming the missing container
+      runtime. There is no attestation. In the author's repository the same
       directory passes `plugin check` whole, and `plugin pack`, `sign` and `push`
       publish it as G2 does, its image built on the base image that the registry of the
       test serves by digest.
@@ -768,6 +839,90 @@ gaps:
 
     The exit texts of `08:623`, `08:697`, `00:573`, `01:290`, community:60 and plugin
     record §16 are edited to one text with the answer to question Q1.
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (group 5 of decision 30). The following choices govern the exit, not an
+    author's installation. The S2b report §4 records the alternatives.
+
+    - **G5-D5.** Move the shared environment and release helpers into
+      `test/internal/exitenv`. The two test packages import it rather than
+      copying the harness or merging the tests. Keep both S2a builder paths.
+    - **G5-D6.** Serve all six modules at `v0.0.0-rc.1` and build the SDK wheel
+      with `AIOPS_RELEASE` set to that version (`0.0.0rc1`). Serve all six again
+      at `v0.0.0-rc.2` for D1, checking that only the list of protocol majors
+      changed in the source. Both versions fit the grammar and precede the first
+      public release. The S2a suffix does not fit (ADR-041 decision 34).
+    - **G5-D7.** `exitnet serve` exposes the package directory at `http://packages`
+      to the two author environments only. Check the eight dependency wheels
+      against `python/constraints.txt` before copying from `$(WHEELHOUSE)`.
+      Generate the plugin first. In each venv install `constraints.txt` and
+      `constraints-test.txt` with `--require-hashes --no-deps`, then install
+      `requirements-test.txt` with `--no-deps` and run `pip check`. The wheel
+      built in this run has no hash in the template. For installs and downloads
+      into `wheels/` use `--no-index --find-links http://packages --trusted-host
+      packages --only-binary=:all:`. A bind would not prove network reach, and
+      an index or an extra release file is unnecessary.
+    - **G5-D8 and G5-D9.** Copy the pinned linux/amd64 manifest, config and
+      layers with `oras-go` v2.7.0 into a layout. The shared test helper
+      `exitenv.PushLayout` pushes it to the job's registry as `library/python`
+      by digest. Delete the copy with the job.
+      The author's daemon uses `--registry-mirror` and `--insecure-registry`
+      for that registry. Check the access log for the digest and layers, not
+      just a successful build. Neither pull and tag on the shared engine nor
+      rewrite the template's `FROM` (ADR-047 decision 24).
+    - **G5-D10, G5-D11 and G5-D36.** Fetch the pinned runtime files without
+      touching a developer's daemon (ADR-054 decision 34). On the clean machine
+      keep `--bridge none --iptables=false --ip6tables=false --userland-proxy=false`.
+      On the author's machine omit only `--bridge none`: otherwise `RUN` fails
+      with `network bridge not found`. Both nested engines need the resolver
+      program and its read-only files of licence record 11.4. The runs of ADR-047
+      decision 39 distinguish these two needs. Check reach from each environment
+      and its containers; add no option to a production build.
+    - **G5-D40.** The commands of each machine with a pinned runtime share
+      that runtime container's private pid namespace. `Unit` reads the host uid
+      at the pid the engine reports (`internal/container/unit.go`, `hostUID`).
+      A fresh pid namespace per command would hide that process, and the job's
+      host namespace would expose other processes and give the wrong pid.
+      Neither the kernel nor an instance joins it. The offline client's network
+      remains `none`. The outer check of `NSpid` in ADR-047 decision 39 is an
+      independent observation, not a substitute for the operator's check.
+    - **G5-D12 and G5-D22.** Bind the standalone CPython 3.12.16 from `$(PYDIR)`
+      read-only in the author's repository. Give the Python author the same
+      interpreter with its shared libraries, not the host system directories.
+      Check that each uses its own venv first on `PATH`. P2's instance and
+      smoke run the base image's CPython 3.12.16 instead. One read-write bind
+      gives both authors the same plugin directory at the same path, not two
+      copies that can diverge.
+    - **G5-D13 and G5-D20.** Keep `acme/echo`: even a suffix changes the id,
+      default name and import of the fixture. In the fresh S2a author environment
+      fill the remote and in-process forms from `test/authoring/testdata/echo.go`.
+      Compare the shared source in `plugin.go` and all of `internal/echo` byte
+      for byte. Check the remote-only text separately as specified below. P1 generates
+      `acme/stamper-remote` (`acme_stamper_remote`); P2 fills the stubs from
+      `test/remote/testdata/stamper`.
+    - **G5-D14.** On the clean machine `dist use` writes `image.yaml`, not the
+      test. Before C2 the test pulls and starts that image as the operator, on
+      `--network none` with the `run/` bind. Check the container id, start time
+      and pid through C4. No new start command or build is needed.
+    - **G5-D15.** Join the kernel's network namespace for the foreign dials;
+      join the instance's for the isolation checks with its user and volumes.
+      Add no network member or file to the instance. `exitnet` reports a connection
+      separately from refusal before a frame (`hello`, plain or a throwaway key
+      in memory), a file open (`open`) and a name lookup (`resolve`). Test these
+      standard-library probes in `exitenv`, since `go test ./...` skips `testdata`.
+    - **G5-D16 and G5-D34.** In C1 and C2 check both the registry's log for
+      requests for plugin image manifests or blobs and the clean runtime for
+      plugin images and containers. The lists alone would miss a client fetch.
+      For C2 and D2 run the enable command alone with `--network none`: the
+      local reload socket remains, but only the server can reach the instance.
+    - **G5-D21.** Build the G1 copy as `acme/echo-major7` (constant and manifest)
+      against the second serving. `plugin check --write` gives D1 major 7. Build
+      its image on the author's runtime and rewrite the unsigned G2 layout with
+      that manifest, image layer, SBOM and matching statement. D2 uses the same
+      image but declares major 0 without another check. Sign and push each as the
+      trusted author. The separate id allows installation alongside `acme/echo`;
+      no production switch disables the gate of `plugin pack`.
+
 28. **The other refusals and proofs are cases, not exit steps.** Each has a test that
     fails on its base.
     - The protocol and check 3. A first message whose digest differs from what question
@@ -816,6 +971,55 @@ gaps:
       (`07:1583`; `08:940`; ADR-060 decision 31). The fixture echoers of the S2a and S2b
       exits hold one `Plugin` value that passes the `echoers` suite in both runtimes
       (`07:1198`).
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05.
+    **G5-D17.** Scan every artifact layout, including decompressed and unpacked
+    layers, `plugins.lock`, dumps, container logs and command output for private
+    key headers and the base64 bodies of the author, release, kernel and instance
+    keys. Exclude the credential directories and kernel key file, not the outputs
+    of commands that read them. A header alone misses a key without its header;
+    a scan of compressed bytes misses the contents of a layer.
+
+    Owner answer of 2026-12-14 on G5-D17. ADR-044 decisions 4 and 16 require
+    the builder to carry the pinned Go toolchain unmodified. Its source holds
+    four example PEM blocks in three files. Only in the builder layer, at
+    `cache/aiopsctl/toolchain/<pinned version>/`, accept the following exact
+    files after comparing each byte with the corresponding entry of the module
+    zip verified against the release pin:
+
+    - `src/crypto/tls/example_test.go`;
+    - `src/crypto/tls/testdata/example-key.pem`;
+    - `src/crypto/x509/platform_root_key.pem`.
+
+    Each must occur once. Neither a path alone nor a matching file elsewhere
+    suffices. Check all six private key bodies even there, including the key of
+    the D2 instance. Removing files from Go would change the pinned tree;
+    skipping the builder or exempting a directory would hide changes.
+
+    **G5-D18.** The verify case runs between C2 and C3: the unit files exist but
+    neither instance has started. `plugin verify` checks the G2 and P2 specs and the
+    three copies of ADR-061 decision 54 made from G2. `plugin smoke` runs in the
+    author's repository, which has a runtime and Compose, for both plugin
+    directories. Group 3's runtime and systemd cases retain the refusal of old
+    credentials after disable and remove. The one-fixture case (G5-D20) reads
+    `test/authoring/testdata/echo.go`, the one file that both exits read: G1 writes
+    `acme/echo` in both forms in the same run. The shared implementation and
+    `internal/echo` must be byte-equal, so one `Plugin` value passes the
+    `echoers` suite in both runtimes. Waiting until
+    after D2 would leave running units that prevent verification (G3-D38);
+    changing the ids of the copies would change what the cases prove.
+
+    **Owner answers of 2026-12-14, G1 and P2 (decision 33).** Keep the S2a
+    template and the remote embed of ADR-061 decision 51. In `plugin.go` the
+    only permitted additions are the exact comment naming the main, the blank
+    import of `embed` and the documented `Manifest` declaration with its embed
+    directive and vet marker. Check those bytes and their positions, not just
+    the `Plugin` identifier. A separate root `manifest.go` would contradict
+    `07` §1.1 and step 3; adding the embed to both forms would change S2a.
+    In P2, require the eight actual outcomes of `operations.O37` in order.
+    An effects check that does not apply to a stamper is not a successful
+    effects run (ADR-060 decision 23). Do not relabel it or add an effects
+    check before S5.
 
 ### Working rules
 
@@ -995,6 +1199,15 @@ gaps:
     build plan's order as written, under which those commits would fail or rest
     on unread data. The decisions are recorded at the text each amends, under
     the same delegation, and listed in the working record.
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05 (G5-D1).
+    Phase A landed on `main` at `70a31b66`, before group 4 (`e1adb4ba`),
+    rather than moving the base during review or leaving every fix for phase B.
+    The proxy's load deadline (G5-D27, S2b report §4 (v)) changes boot and both
+    table generators, also changed by groups 3 and 4. It belongs on the group 5
+    line, not in phase A. After the records pass `make check` at I0, build V5
+    (deadline), M5 (matrix) and E5 (exit) in parallel. Integrate in that order
+    and repeat the load cases on the combined head before the round.
 
 31. **The standing rules of `08:678` apply as at S2a** (ADR-060 decision 32, items 1 to
     4). `make plugin-check` and CI run `plugin check` and a T3 boot on every plugin under
@@ -1558,6 +1771,25 @@ so it covers checks 3 and 9 and the resolution of remote rows.
     the same hash-checked download as a cold cache. Installed packages and other wheel
     sources cannot satisfy the check. Not chosen: counting files, which accepts an
     unrelated wheel in place of a pin, or downloading on every run (G4-D39).
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05 (G5-D10,
+    G5-D19 and G5-D23). One job and one target. The job `s2b-exit` runs `make
+    container-runtime`, appends the runtime's env to `$GITHUB_ENV`, then runs `make
+    s2b-exit`, with `timeout-minutes: 170` on `ubuntu-24.04`; it has no cache step,
+    since the builder job has none, and it pushes and publishes nothing outside the
+    job. The target `s2b-exit` depends on `runtime-files` and `python-env`, then
+    runs `go test -count=1 -v -timeout 150m -run '^TestS2bExit$' ./test/remote`
+    under the environment of `python-env`, with `-race` in `GOFLAGS` and `GORACE`
+    writing its report to a temporary directory that it removes. It fails on a
+    non-zero exit, on any `--- SKIP`, on a missing `^--- PASS: TestS2bExit` and on
+    any race report; `make check` runs none of it under `-short`. The race-built
+    binaries are the test binary and the host-side Go builds that the harness runs,
+    as at the S2a exit; the test release and the plugin images are built as a
+    release and an author build them. The 170 and 150 minute timeouts answer the 120
+    of the S2a exit, since S2b adds Python, the second serving and the images. Not
+    chosen: two jobs like `s2a-exit` and `s2a-exit-local`, since the clean machine
+    runs no `dist` build and has no builder path to vary; and a race-built test
+    release, which changes the artifact that the exit proves.
 
 ## Consequences
 
@@ -2650,6 +2882,13 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
 64. **The two stubs of the matrix are processes** (Q27 (b)): programs that the harness
     builds and starts as its own processes, each with the identity of decision 23.
     `08:463` says "stub remote plugins". The image path is proven by the exit.
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05 (G5-D2).
+    Build `test/remotewire/cmd/stub-remote-hang` and
+    `test/remotewire/cmd/stub-remote-ignore-deactivate` under the ids of decision
+    20. One main per fault keeps the matrix names and the existing wire-code
+    boundary (ADR-054 decision 56). Reusing `echo` under two ids would leave
+    neither stub built; shorter ids would mount different row names.
 
 65. **The disposer cell runs on a process-scope remote row at S2b** (Q28 (a)), a row
     whose instance ignores `Deactivate`: the proxy's disposer returns at its bound

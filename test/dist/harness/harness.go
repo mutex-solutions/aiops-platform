@@ -96,23 +96,24 @@ var remotes = struct {
 }{bins: map[string]string{}}
 
 // remoteBinary builds the main package of a remote plugin in the directory dir once per
-// test process, beside the test binary, and returns its path.
-func remoteBinary(tb testing.TB, dir string) string {
+// test process, beside the test binary, and returns its path, or the error of its build:
+// a fault of the plugin, not of the harness, which the caller reports.
+func remoteBinary(tb testing.TB, dir string) (string, error) {
 	tb.Helper()
 	Binary(tb)
 	remotes.Lock()
 	defer remotes.Unlock()
 	if p, ok := remotes.bins[dir]; ok {
-		return p
+		return p, nil
 	}
 	p := filepath.Join(buildDir, "remote-"+filepath.Base(dir))
 	cmd := exec.Command("go", slices.Concat([]string{"build"}, plugingen.BuildFlags, []string{"-o", p, "."})...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
-		tb.Fatalf("go build of the remote plugin of %s: %v\n%s", dir, err, out)
+		return "", fmt.Errorf("go build of the remote plugin of %s: %w\n%s", dir, err, out)
 	}
 	remotes.bins[dir] = p
-	return p
+	return p, nil
 }
 
 // Remote installs the remote test plugin of test/remotewire/cmd/<name> into home, a
@@ -124,15 +125,30 @@ func remoteBinary(tb testing.TB, dir string) string {
 // reads, at which the main runs as the test's own process in the TLS form, on a port of
 // the loopback. The process ends with tb, which logs its output when it fails. Call it
 // from Options.Install.
-func Remote(tb testing.TB, home, profile, name string, bundle []byte, definitions string) error {
+//
+// It returns the started instance, whose Stop and Continue signal that one process, and
+// the error of an install, a build of the plugin's main or a start that never listened.
+func Remote(tb testing.TB, home, profile, name string, bundle []byte, definitions string) (*Instance, error) {
 	tb.Helper()
-	bin := remoteBinary(tb, filepath.Join(filepath.Dir(distDir()), "remotewire", "cmd", name))
+	bin, err := remoteBinary(tb, filepath.Join(filepath.Dir(distDir()), "remotewire", "cmd", name))
+	if err != nil {
+		return nil, err
+	}
 	manifest, err := exec.Command(bin, "manifest").Output()
 	if err != nil {
-		return fmt.Errorf("the plugin.yaml of %s: %w", name, err)
+		return nil, fmt.Errorf("the plugin.yaml of %s: %w", name, err)
 	}
 	return remote(tb, home, profile, bin, manifest, bundle, definitions)
 }
+
+// Instance is the process of one remote test plugin started by Remote.
+type Instance struct{ process *os.Process }
+
+// Stop suspends the instance without closing its sockets.
+func (i *Instance) Stop() error { return i.process.Signal(syscall.SIGSTOP) }
+
+// Continue resumes a suspended instance.
+func (i *Instance) Continue() error { return i.process.Signal(syscall.SIGCONT) }
 
 // PythonRemote installs a Python plugin of the directory dir, whose plugin.yaml is
 // committed, and starts its instance as the pinned interpreter runs it: the module of the
@@ -246,39 +262,47 @@ func RemoteExample(tb testing.TB, home, profile, dir, definitions string) error 
 	if err != nil {
 		return err
 	}
-	return remote(tb, home, profile, remoteBinary(tb, filepath.Join(dir, "cmd", filepath.Base(dir))), manifest, bundle, definitions)
+	bin, err := remoteBinary(tb, filepath.Join(dir, "cmd", filepath.Base(dir)))
+	if err != nil {
+		return err
+	}
+	_, err = remote(tb, home, profile, bin, manifest, bundle, definitions)
+	return err
 }
 
 // remote writes the row of the remote plugin of manifest and bundle through
 // trusted.RemoteRow, makes the pairs of its id, starts its main bin and adds its line to
 // the endpoint table of home.
-func remote(tb testing.TB, home, profile, bin string, manifest, bundle []byte, definitions string) error {
+func remote(tb testing.TB, home, profile, bin string, manifest, bundle []byte, definitions string) (*Instance, error) {
 	tb.Helper()
 	m := struct{ ID string }{}
 	if err := yamlID(manifest, &m.ID); err != nil {
-		return err
+		return nil, err
 	}
 	// A Python plugin.yaml quotes each string value (ADR-048 decision 27), so the id of
 	// the line carries its quotes into the pairs and the endpoint table.
 	m.ID = strings.Trim(m.ID, `"`)
 	if err := trusted.RemoteRow(tb, home, profile, trusted.Artifact{Manifest: manifest, Bundle: bundle, Definitions: definitions}); err != nil {
-		return err
+		return nil, err
 	}
 	if err := operations.Pair(context.Background(), home, m.ID); err != nil {
-		return err
+		return nil, err
 	}
 	for try := 0; try < 3; try++ {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		addr := l.Addr().String()
 		l.Close()
-		if startRemote(tb, bin, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr) {
-			return withLine(filepath.Join(home, "sidecars.json"), m.ID, addr)
+		if inst := startRemote(tb, bin, filepath.Join(home, "remote", "instances", filepath.FromSlash(m.ID)), addr); inst != nil {
+			if err := withLine(filepath.Join(home, "sidecars.json"), m.ID, addr); err != nil {
+				return nil, err
+			}
+			return inst, nil
 		}
 	}
-	return fmt.Errorf("the instance of %s does not listen", m.ID)
+	return nil, fmt.Errorf("the instance of %s does not listen", m.ID)
 }
 
 // withLine writes the endpoint table at p with a line of the plugin id at addr, beside
@@ -330,7 +354,7 @@ func yamlField(manifest []byte, key string) (string, error) {
 // certificate, which no other process holds. One that ends first, as when another
 // process took the port, does not, and neither does a listener of another process at
 // addr.
-func startRemote(tb testing.TB, bin, creds, addr string) bool {
+func startRemote(tb testing.TB, bin, creds, addr string) *Instance {
 	cert, err := os.ReadFile(filepath.Join(creds, "cert.pem"))
 	if err != nil {
 		tb.Fatal(err)
@@ -346,6 +370,8 @@ func startRemote(tb testing.TB, bin, creds, addr string) bool {
 	listened := false
 	tb.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
+		// A suspended instance cannot act on SIGTERM until it resumes.
+		_ = cmd.Process.Signal(syscall.SIGCONT)
 		select {
 		case <-child.Done():
 			// One that listened ends with no error on SIGTERM: exit status 66 of the race
@@ -362,8 +388,9 @@ func startRemote(tb testing.TB, bin, creds, addr string) bool {
 	})
 	if listened = child.Listening(addr, cert, 20*time.Second); !listened {
 		child.Kill()
+		return nil
 	}
-	return listened
+	return &Instance{process: cmd.Process}
 }
 
 // Cleanup removes the built binary.
@@ -444,6 +471,7 @@ func Start(tb testing.TB, bin string, o Options) (*Proc, error) {
 	trusted.Write(tb, home, Signed)
 	if o.Install != nil {
 		if err := o.Install(home); err != nil {
+			_ = os.RemoveAll(home) // no process for the caller to release
 			return nil, err
 		}
 	}

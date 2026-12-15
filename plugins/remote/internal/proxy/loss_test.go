@@ -161,6 +161,7 @@ func TestLoss(t *testing.T) {
 					t.Errorf("under a load deadline of %v the report %v came after %v", c.load, w.side.Reports(), d)
 				}
 				w.want(f, kernel.Pending)
+				w.wantReason(`the instance of acme/echo did not answer: run "aiopsctl plugin start acme/echo"`)
 				if !w.never(f, kernel.Failed) || w.snapshot(f).Error != "" {
 					t.Errorf("the states %v and the error %q, want never FAILED", w.states(f), w.snapshot(f).Error)
 				}
@@ -422,6 +423,7 @@ func TestLoss(t *testing.T) {
 			if !strings.HasPrefix(said, "no pin of acme/echo at ") || !strings.HasSuffix(said, " (revoked)") || in.accepted.Load() != 0 || len(w.side.Reports()) != 0 {
 				t.Errorf("the reason %q after %d connections and the reports %v, want revoked, no connection and no report", said, in.accepted.Load(), w.side.Reports())
 			}
+			w.wantReason("the pin of acme/echo is absent (revoked)")
 		}},
 		// A pin that is deleted, or replaced, ends the session at a liveness check with Bye
 		// with revoked, and the proxy fails (ADR-041 decision 26). The bound of one liveness

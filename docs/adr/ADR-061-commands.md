@@ -1855,7 +1855,9 @@ otherwise, the decision here holds.
   container runtime in any language, and "Step 7 needs one when it packs an image"
   (`07:1570`). Without one the check "reports the step as not run and names what it
   lacks" (`ADR-063:382-384`), and step P2 of the exit reads a `--json` report that shows
-  steps 1 to 6 passed and step 7 not run (`ADR-063:660-663`). The gate at the entry
+  steps 1 to 5 passed, steps 6 and 8 `not applicable`, step 7 alone `not run`
+  and no attestation (owner answer of 2026-12-14, ADR-063 decision 27;
+  `operations.O37`). The gate at the entry
   point `plugin check` runs in step 7 (decision 16; `ADR-063:360`), and a remote
   manifest that declares a `provides` entry, an unmarked registry or an unmarked hook
   is "denied with check 9 at `plugin check`" (`ADR-063:731-735`).
@@ -2774,7 +2776,7 @@ such runs can be made; none was made for this text.
       and no `pluginApi` (ADR-063 decision 60; ADR-048 decision 12). The Python template
       holds its `plugin.yaml` after `aiops-sdk manifest` (step P1, `ADR-063:656-659`).
       Each then passes steps 1 to 4 of `plugin check` and fails at step 5 with exactly
-      one line per obligation of the suite (`07:1568`; `ADR-063:450-452`, `:658-659`),
+      one line per failed obligation of the suite (`07:1575`; ADR-063 decisions 19 and 27),
       step 5 run in the runtime `remote` (`ADR-063:368-374`). That state needs no
       container runtime.
     - **The template job** generates a plugin from every template and asserts that
@@ -2834,6 +2836,11 @@ such runs can be made; none was made for this text.
       form passes those two and fails each other one once. Not chosen: stubs that fail
       the two on purpose, which no plugin code can do through the remote protocol; and
       the sentence held as written, which no run can meet.
+    - Owner answer of 2026-12-15 (P1). The same rule applies to the Python
+      template. Keep all five `stampers` cases. Only `register`, `stamp`
+      and `stable` fail on the skeleton, once each. Neither `cancel` nor
+      `release` is skipped. Do not report a passing case as a failure or
+      change the CLI to print a line for every success.
     - Note of 2026-12-10, decided under the owner's delegation of 2026-12-05 (the fifth
       review round of group 3, S2b report §4 (au) 7). The Go package of a plugin is its
       name without its hyphens, so a name that is a keyword of Go, as `select`,
@@ -3945,6 +3952,25 @@ the same date, and each is recorded in its own ADR.
     character; and the peer case of decision 58 holds the rule. The wire of ADR-062 and
     the definitions `composition` and `reload` do not change, and ADR-062 decision 7 gains
     no note.
+
+    Note of 2026-12-14, decided under the owner's delegation of 2026-12-05
+    (G5-D38; the open verdict of lane U3). The proxy reports its first-party
+    reason to its mount (ADR-044 decision 39). It reports the no-answer text
+    before notifying `sidecars`, which can end the activation. A refusal reports
+    the reason, never the underlying error or a diagnostic sent by the peer.
+    A new activation clears the previous report, as does a successful handshake
+    and activation. A new mount has its own report. No report means no inference:
+    a pending row need not have dialled at all.
+
+    `reload` reads the reason with the state of that entry (ADR-063 decision 12).
+    Only the matching row, plugin and state of a failed verdict take that reason
+    as `Detail`, in place of the generic explanation. The sticky FAILED verdict
+    keeps the reason it saw, not a later retry's. The command prints the failed
+    row's non-ACTIVE state separately from the reason of decision 52, using the
+    state already on the wire. It does not parse the reason. Reading a log would
+    make a verdict depend on the logging policy. Returning an error from the
+    loader's `Await` would misreport a mounted row as unmounted and miss the
+    unanswered dial, which leaves the row PENDING, not FAILED.
 
 62. **`plugin check` exits 0 when step 7 did not run for want of a container runtime and
     no step failed, and `make check` needs no container runtime** (Q12 (a)). A step that
