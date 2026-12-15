@@ -21,7 +21,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Boot and the runner container of Suite (ADR-061 decisions 47, 55, 76 and 78 to 85;
@@ -548,18 +547,16 @@ func TestBootRemovesThePulledImageOnAFailure(t *testing.T) {
 // removes only the network that this start created (ADR-061 decision 55; s2b report
 // §4 (bv)).
 func TestBootNetworkCreateFailureRemovesNoNetwork(t *testing.T) {
-	expectfail.Run(t, "Boot undo removes the Podman network even when this start did not create it", func(t testing.TB) {
-		f := newRunner(t)
-		f.podman, f.held, f.failNet = true, false, true
-		home := t.TempDir()
-		name := kernelName(home)
-		_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"})
-		create := "podman network create --internal " + name
-		want := create + ": exit status 125: Error: netavark: no subnet left"
-		if err == nil || err.Error() != want || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "network rm") }) {
-			t.Errorf("Boot start with a failed network create = %v, calls %q; want %q and no network removal", err, f.calls, want)
-		}
-	})
+	f := newRunner(t)
+	f.podman, f.held, f.failNet = true, false, true
+	home := t.TempDir()
+	name := kernelName(home)
+	_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"})
+	create := "podman network create --internal " + name
+	want := create + ": exit status 125: Error: netavark: no subnet left"
+	if err == nil || err.Error() != want || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "network rm") }) {
+		t.Errorf("Boot start with a failed network create = %v, calls %q; want %q and no network removal", err, f.calls, want)
+	}
 }
 
 // pull reports whether the runtime held the image of the unit under its reference before

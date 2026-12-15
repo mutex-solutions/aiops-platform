@@ -240,14 +240,14 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 			return launch.BootState{}, fmt.Errorf("docker pull %s: %w", ref, err)
 		}
 	}
-	pulled, patch := "", ""
+	pulled, patch, madeNet := "", "", false
 	if !had {
 		pulled = ref
 	}
 	undo := func(err error) (launch.BootState, error) {
 		cctx, cancel := detached(ctx)
 		defer cancel()
-		return launch.BootState{}, errors.Join(err, r.unboot(cctx, s, name, pulled, patch))
+		return launch.BootState{}, errors.Join(err, r.unboot(cctx, s, name, pulled, patch, madeNet))
 	}
 	run := runfile.Dir(q.Home)
 	text := "# plugin smoke: reload-socket disabled, as nothing submits (ADR-062 decision 27).\n- {id: reload-socket, enabled: false}\n"
@@ -275,6 +275,7 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		if _, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "create", "--internal", name}}); err != nil {
 			return undo(fmt.Errorf("podman network create --internal %s: %w", name, err))
 		}
+		madeNet = true
 	}
 	// The variables of the container form (ADR-047 decision 15): AIOPS_HOME; every
 	// AIOPS_REF_* of the environment, which ${env:} reads and which an operator's profile
@@ -403,13 +404,14 @@ func (r Runtime) bootStop(ctx context.Context, name string) error {
 	if err != nil || pulled != "true" {
 		image = ""
 	}
-	return r.unboot(ctx, s, name, image, patch)
+	return r.unboot(ctx, s, name, image, patch, s.podman())
 }
 
-// unboot removes the kernel container name where it exists, its network on Podman, the
-// image where it is not "", and the directory patch where it is one that Boot start makes
-// for name: a directory of the temporary directory named by name and a random part.
-func (r Runtime) unboot(ctx context.Context, s server, name, image, patch string) error {
+// unboot removes the kernel container name where it exists, its network on Podman where
+// network, the image where it is not "", and the directory patch where it is one that
+// Boot start makes for name: a directory of the temporary directory named by name and a
+// random part.
+func (r Runtime) unboot(ctx context.Context, s server, name, image, patch string, network bool) error {
 	prog := "docker"
 	if s.podman() {
 		prog = "podman"
@@ -420,7 +422,7 @@ func (r Runtime) unboot(ctx context.Context, s server, name, image, patch string
 			errs = append(errs, fmt.Errorf("%s rm -f %s: %w", prog, name, err))
 		}
 	}
-	if s.podman() {
+	if network {
 		if _, err := r.run(ctx, Cmd{Name: "podman", Args: []string{"network", "rm", "-f", name}}); err != nil {
 			errs = append(errs, fmt.Errorf("podman network rm -f %s: %w", name, err))
 		}
