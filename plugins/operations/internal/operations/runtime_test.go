@@ -408,6 +408,48 @@ func TestSmokeSelectsTheProviderAtTheRegisteredMajor(t *testing.T) {
 	}
 }
 
+// The release has only a provider at major 1 of the key. A contribution that registers
+// at major 0 matches no provider, and smoke adds none of another major (ADR-048
+// decision 46; ADR-061 decisions 47 and 55).
+type onlyMajor1Box struct{ *runBox }
+
+func (b onlyMajor1Box) Release(ctx context.Context, against string) (launch.Release, error) {
+	r, err := b.unitBox.Release(ctx, against)
+	r.Manifest = []byte(`serves:
+  definitions:
+    echoers:
+      - version: "0.2"
+        classes:
+          echoers: {provider: open, consumer: open}
+plugins:
+  aiops/next-dispatch:
+    manifest: |
+      id: aiops/next-dispatch
+      provides:
+        - {key: echoers, major: 1}
+`)
+	return r, err
+}
+
+func TestSmokeLeavesOutAProviderOnlyAtAnotherMajor(t *testing.T) {
+	b := onlyMajor1Box{newRunBox()}
+	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
+		return strings.Replace(m, "./echo-remote", "python -m acme_echo_remote", 1) + "uses: []\nregisters: [{key: echoers, major: 0}]\n"
+	}))
+	b.packBox.sum.Entrypoint = "python -m acme_echo_remote"
+	repo, _, against := smokeRelease(t, ocitest.New(t, ocitest.Options{}))
+	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.homes["profiles/smoke/profile.yaml"]; strings.Contains(got, "smoke-providers") {
+		t.Errorf("smoke profile %q, want no smoke-providers for a provider only at major 1", got)
+	}
+	if got, ok := b.homes["bundles/smoke-providers/bundle.yaml"]; ok {
+		t.Errorf("smoke providers bundle unexpectedly written: %q", got)
+	}
+}
+
 // Smoke of remote code: a usage error with no repository or one with a tag or a digest,
 // with nothing pushed and no part of the toolbox called; then pack and a throwaway
 // signature, the push and its line, install of the spec that the push answered into the
