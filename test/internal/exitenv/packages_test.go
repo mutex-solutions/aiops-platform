@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The SDK wheel of a release follows the version that Packages is given, by the
@@ -36,19 +34,17 @@ func TestSDKWheelFollowsTheVersion(t *testing.T) {
 		Version string `json:"version"`
 		Refused bool   `json:"refused"`
 	}{Release: "v0.0.0-rc.1", Version: "0.0.0rc1"})
-	expectfail.Run(t, "the SDK wheel name follows the requested release as the Python build backend maps it", func(tb testing.TB) {
-		for _, c := range cases.Cases {
-			got, err := sdkWheel(c.Release)
-			if c.Refused {
-				if err == nil {
-					tb.Errorf("sdkWheel(%q) = %q, want a refusal", c.Release, got)
-				}
-				continue
+	for _, c := range cases.Cases {
+		got, err := sdkWheel(c.Release)
+		if c.Refused {
+			if err == nil {
+				t.Errorf("sdkWheel(%q) = %q, want a refusal", c.Release, got)
 			}
-			want := "aiops_sdk-" + c.Version + "-py3-none-any.whl"
-			if err != nil || got != want {
-				tb.Errorf("sdkWheel(%q) = %q, %v; want %s", c.Release, got, err, want)
-			}
+			continue
 		}
-	})
+		want := "aiops_sdk-" + c.Version + "-py3-none-any.whl"
+		if err != nil || got != want {
+			t.Errorf("sdkWheel(%q) = %q, %v; want %s", c.Release, got, err, want)
+		}
+	}
 }
