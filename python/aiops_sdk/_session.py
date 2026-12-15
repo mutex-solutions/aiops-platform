@@ -30,6 +30,15 @@ from ._wire import remote_v0_pb2
 END = object()
 
 
+def json_value(raw: bytes):
+    """json_value reads one JSON value in UTF-8 and refuses the constants that JSON does not have."""
+
+    def reject(name: str):
+        raise ValueError(f"{name} is not a JSON value")
+
+    return json.loads(_text.decode(raw), parse_constant=reject)
+
+
 class Target:
     """One registration of an activation, and the target of the calls that name its effect."""
 
@@ -239,7 +248,7 @@ class Session:
             self._activated(frame.id, message.activation, errors.protocol("an Activate before Open, after an Activate, or of another activation than Open's"))
             return
         try:
-            tree = json.loads(_text.decode(message.config))
+            tree = json_value(message.config)
         except (UnicodeDecodeError, ValueError) as exc:
             self._activated(frame.id, message.activation, errors.protocol(f"an Activate whose config is not one JSON value in UTF-8: {exc}"))
             return
@@ -333,7 +342,7 @@ class Session:
             )
             return
         try:
-            tree = json.loads(_text.decode(message.config))
+            tree = json_value(message.config)
         except (UnicodeDecodeError, ValueError) as exc:
             self._config_updated(frame.id, message.activation, errors.protocol(f"an UpdateConfig whose config is not one JSON value in UTF-8: {exc}"))
             return

@@ -872,7 +872,6 @@ def test_a_callback_bound_is_measured_on_the_encoded_frame():
 
 
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
-@pytest.mark.xfail(strict=True, reason="expectfail: json.loads accepts NaN, Infinity and -Infinity")
 def test_activate_refuses_a_non_json_constant(constant):
     host = Host(declarations())
     stage = Stage(host)
@@ -886,7 +885,6 @@ def test_activate_refuses_a_non_json_constant(constant):
 
 
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
-@pytest.mark.xfail(strict=True, reason="expectfail: json.loads accepts NaN, Infinity and -Infinity")
 def test_update_config_refuses_a_non_json_constant(monkeypatch, constant):
     host = Host(declarations(contributions=contributions(Echoer), config=Config, definitions=(echoers_v0.DEFINITION,)), volatile=True)
     monkeypatch.setattr(_session._schema, "decode", lambda cls, tree: Config())
