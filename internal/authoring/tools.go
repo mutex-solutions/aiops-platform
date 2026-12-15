@@ -626,8 +626,8 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 			r.Skipped = append(r.Skipped, e.Test)
 		case e.Test == "" && e.Action == "output":
 			build = append(build, strings.TrimSpace(e.Output))
-		case e.Test == "" && e.Action == "fail" && len(r.Failed) == 0:
-			r.Failed = append(r.Failed, "the package: "+strings.Join(build, "; "))
+		case e.Test == "" && e.Action == "fail" && len(r.OwnFailed) == 0:
+			r.OwnFailed = append(r.OwnFailed, "the package: "+strings.Join(build, "; "))
 		}
 	}
 	return launch.SuiteReport{Definitions: []launch.SuiteResult{r}}, nil
