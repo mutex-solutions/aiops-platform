@@ -171,14 +171,15 @@ func capsOf(cmds []string, call string) []string {
 // (was 1,600 while provisional, then 1,900) and the suite of launch 600 (was 500 while
 // provisional), and two rows: the toolbox package that runs the container runtime,
 // internal/container, and the renderer of the unit files,
-// plugins/operations/internal/unit. internal/container has 2,000 lines at the S2b exit
+// plugins/operations/internal/unit. internal/container has 2,100 lines at the S2b exit (2,000 at the first settlement)
 // (was 1,600 while provisional, 1,700 from the note of 2026-12-10 and 1,800 from the
 // note of 2026-12-11), the unit renderer 300 (was 700 while provisional), and the
 // adapter generator 2,400 at the S2b exit (was 2,100 from the group 4 note of
 // 2026-12-11). The same note gives the hand-written Python of the SDK its count, every
 // .py under python/ except tests/ and the generated files; it was 2,500 while
 // provisional (G4-D1).
-// The cap of the hand-written Python now stands at 3,500 at the S2b exit
+// The cap of the hand-written Python now stands at 3,600 at the S2b exit
+// (3,500 at the first settlement, measured again after the third whole-step round)
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
 // The fake of the operations definition has 1,800 lines at the S2b exit, by the note
 // of 2026-12-11 of lane D4 (was 1,600 while provisional, 1,500 until then).
@@ -196,13 +197,13 @@ var caps = []string{
 	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
 	"internal/builder 4500", "plugins/operations/internal/operations 7700",
 	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1800",
-	"sdk/def/operations/v0/conformance 2000", "plugins/command-plugin 700",
-	"internal/authoring 1800", "internal/packsuite 400", "templates 200",
+	"sdk/def/operations/v0/conformance 2100", "plugins/command-plugin 700",
+	"internal/authoring 1800", "internal/packsuite 400", "templates 300",
 	"sdk/def/echoers/v0/fake 300", "sdk/def/echoers/v0/conformance 800",
 	"sdk/def/stampers/v0/fake 300", "sdk/def/stampers/v0/conformance 800",
 	"sdk/testkit/expectfail 200", "sdk/def/launch/v0/conformance 600",
 	// The packages that S2b adds, each under its exit cap from its first commit.
-	"internal/remotesuite 500", "internal/container 2000",
+	"internal/remotesuite 500", "internal/container 2100",
 	"plugins/operations/internal/unit 300", "sdk/remotehost 2000",
 	"sdk/def/sidecars/v0 100 fake conformance", "sdk/def/sidecars/v0/fake 200",
 	"sdk/def/sidecars/v0/conformance 300", "plugins/sidecars-static 700",
@@ -211,7 +212,7 @@ var caps = []string{
 	"sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2200",
 	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2400",
-	"python 3500 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
+	"python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
@@ -236,7 +237,7 @@ func TestLineCapsInStep(t *testing.T) {
 	// make python runs the same line of the hand-written Python as the check target, and
 	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
 	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
-	if pad := []string{"python 3500 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+	if pad := []string{"python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
 		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {

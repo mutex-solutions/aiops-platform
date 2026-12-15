@@ -1508,9 +1508,9 @@ gaps:
 | `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,500 |
 | `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,700 |
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,800, 2,000 |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,800, 2,100 |
 | the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
-| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) | 2,000 |
+| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) | 2,100 |
 | `plugins/command-plugin` | 466 | 600 | 800, provisional | 700 |
 | `internal/authoring` | 827 | 1,000 | 1,500, provisional | 1,800 |
 | `internal/packsuite` | 310 | 400 | 800, provisional | 400 |
@@ -1520,14 +1520,14 @@ gaps:
 | `sdk/remote/handshake` (note of 2026-11-30) | no production Go | | 100, provisional | 100 |
 | `sdk/remote/v0` (note of 2026-11-30) | new | | 100, provisional | 100 |
 | each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional | 100 |
-| `templates` | 121 | 200 | 300, provisional | 200 |
+| `templates` | 121 | 200 | 300, provisional | 300 |
 | each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional | 100 (unchanged); 300; 800 |
 | the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 | 2,200 |
 | `sdk/remotehost`, hand-written | new | | 2,000, provisional | 2,000 |
 | the proxy plugin, with its internal package | new | | 1,500, provisional | 1,300 |
 | the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) | 2,400 |
 | with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional | 100; 200; 300; 700 |
-| hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,500 |
+| hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,600 |
 
     Note of 2026-12-15 (the S2b exit): the caps that S2b grows or adds are settled by
     the rule of this decision: each cap is the larger of 100 and the measured count plus
@@ -1540,6 +1540,13 @@ gaps:
     `tools/kernelcheck` change together in this settlement. No provisional cap remains;
     the fixed caps of `sdk/kernel` (8,200), `loader` (1,300) and the S2a exit caps are
     unchanged.
+
+    Note of 2026-12-15, after the third whole-step round (G5-D30: measure again after
+    each round): the fixes of the rounds grew four counts past the hundred of their
+    settled cap, and each settles again by the same rule: the hand-written Python
+    measures 3,232 and settles at 3,600; `templates` 183, at 300; `internal/container`
+    1,846, at 2,100; the suite of `operations` 1,826, at 2,100. Every other settled cap
+    still equals the rule for its count on the same tree.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.

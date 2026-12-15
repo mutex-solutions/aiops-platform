@@ -559,7 +559,7 @@ python: python-env
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
 	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
 	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
-	$(KC) lines python 3500 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
 	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
@@ -683,7 +683,7 @@ check:
 	$(KC) lines internal/authoring 1800
 	$(KC) lines plugins/reload-socket 400 internal
 	$(KC) lines plugins/reload-socket/internal/socket 200
-	$(KC) lines templates 200
+	$(KC) lines templates 300
 	$(KC) lines sdk/testkit/cycle 200
 	$(KC) lines sdk/testkit/ocitest 400
 	@# ADR-063 decision 29: the mark of a test that is expected to fail, a package that S2b
@@ -706,11 +706,11 @@ check:
 	@# sdk/remote/def/*/v* below. Their generated files are listed apart. The note of
 	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
 	@# that runs the container runtime, and plugins/operations/internal/unit, the renderer
-	@# of the unit files; internal/container has 2,000 lines at the S2b exit (1,600 while
+	@# of the unit files; internal/container has 2,100 lines at the S2b exit (2,000 at the first settlement, 1,600 while
 	@# provisional, 1,700 from the note of 2026-12-10 and 1,800 from the note of
 	@# 2026-12-11), and plugins/operations/internal/unit has 300 (700 while provisional).
 	$(KC) lines internal/remotesuite 500
-	$(KC) lines internal/container 2000
+	$(KC) lines internal/container 2100
 	$(KC) lines plugins/operations/internal/unit 300
 	$(KC) lines sdk/remotehost 2000
 	$(KC) lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
@@ -720,7 +720,7 @@ check:
 	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
 	@# python/ except tests/ and the generated files, _build/ included, counted from the
 	@# commit that creates the directory (G4-D1).
-	$(KC) lines python 3500 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(KC) lines tools/adaptergen 2400
 	$(KC) lines sdk/def/sidecars/v0 100 fake conformance
 	$(KC) lines sdk/def/sidecars/v0/fake 200
@@ -811,7 +811,7 @@ check:
 	@# decision 36 (their notes of 2026-12-07 and 2026-12-11 raised them while provisional).
 	$(KC) lines sdk/def/operations/v0 1000 fake conformance
 	$(KC) lines sdk/def/operations/v0/fake 1800
-	$(KC) lines sdk/def/operations/v0/conformance 2000
+	$(KC) lines sdk/def/operations/v0/conformance 2100
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race
