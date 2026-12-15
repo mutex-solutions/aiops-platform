@@ -1506,7 +1506,7 @@ gaps:
 | `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional | 1,600 |
 | `internal/plugingen` | 970 | 1,100 | 1,400, provisional | 1,300 |
 | `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,500 |
-| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,800 |
+| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,900 |
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
 | `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,900, 2,200 |
 | the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
@@ -1552,6 +1552,11 @@ gaps:
     operations definition and library passed the hundred of their cap and settle again
     by the rule: the library 7,006, at 7,800; the fake 1,642, at 1,900; the suite 1,921,
     at 2,200.
+
+    Note of 2026-12-16, after the fifth whole-step round (G5-D30): the operations
+    library measures 7,093 lines after the endpoint table and directory-note fixes.
+    With ten per cent added and the result rounded up, its cap is 7,900. The other
+    33 settled rows still match their measurements. The fixed caps do not change.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.

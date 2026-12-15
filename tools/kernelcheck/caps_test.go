@@ -166,9 +166,9 @@ func capsOf(cmds []string, call string) []string {
 // refused; the handshake; the messages of aiops.remote.v0; and each
 // sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
 // apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
-// suite. At the S2b exit the internal package of the operations library has 7,800 lines
-// (was 7,600 while provisional, 6,200 until 2026-12-07, and 7,700 at the first
-// settlement), the suite of operations 2,200
+// suite. The operations library's internal package was capped at 6,200 until
+// 2026-12-07, then 7,600 while provisional. The table below gives its exit cap
+// after each review's measurement (G5-D30). The operations suite has 2,200 lines
 // (was 1,600 while provisional, then 1,900, 2,000 at the first settlement and 2,100 after
 // the third round) and the suite of launch 600 (was 500 while
 // provisional), and two rows: the toolbox package that runs the container runtime,
@@ -198,7 +198,7 @@ var caps = []string{
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
-	"internal/builder 4500", "plugins/operations/internal/operations 7800",
+	"internal/builder 4500", "plugins/operations/internal/operations 7900",
 	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1900",
 	"sdk/def/operations/v0/conformance 2200", "plugins/command-plugin 700",
 	"internal/authoring 1800", "internal/packsuite 400", "templates 300",

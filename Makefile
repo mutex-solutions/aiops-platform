@@ -675,7 +675,7 @@ check:
 	@# decision 16), each. The exit cap follows ADR-063 decision 36. The internal
 	@# package had 7,600 lines while provisional (6,200 until 2026-12-07).
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 7800
+	$(KC) lines plugins/operations/internal/operations 7900
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300

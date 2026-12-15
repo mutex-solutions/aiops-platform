@@ -209,7 +209,7 @@ jobs:
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
           go run ./tools/kernelcheck lines internal/builder 4500
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7800
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7900
           go run ./tools/kernelcheck lines internal/vet 1300
           go run ./tools/kernelcheck lines internal/packsuite 400
           go run ./tools/kernelcheck lines internal/authoring 1800
