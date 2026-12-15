@@ -344,7 +344,7 @@ def _field(key: str, value: object) -> list[str]:
         else:
             out.append("  definitions:\n")
             for name, majors in value["definitions"].items():
-                out.append(f"    {_quoted(name)}:\n")
+                out.append(f"    {_quoted(name, f'{key}.definitions')}:\n")
                 out.extend(f"      - {_scalar(major, f'{key}.definitions.{name}[{i}]')}\n" for i, major in enumerate(majors))
         return out
     if isinstance(value, list):
@@ -410,7 +410,7 @@ def _table_entry(entry: dict, pad: str, path: str) -> list[str]:
 
 def _data(name: str, value: object, pad: str, path: str) -> list[str]:
     """_data renders one key of a mapping inside configSchema, its key quoted."""
-    head = pad + _quoted(name)
+    head = pad + _quoted(name, path)
     if isinstance(value, dict) and value:
         out = [head + ":\n"]
         for key in sorted(value, key=_codes):
@@ -463,14 +463,18 @@ def _scalar(value: object, path: str) -> str:
         text = repr(value)
         return text if "." in text or "e" in text else text + ".0"
     if isinstance(value, str):
-        return _quoted(value)
+        return _quoted(value, path)
     raise ManifestError(f"plugin.toml: {value!r}: no field of plugin.yaml takes this value")
 
 
-def _quoted(value: str) -> str:
+def _quoted(value: str, path: str) -> str:
     """_quoted renders a string double-quoted, with the escapes of ADR-048 decision 27."""
     out = ['"']
     for ch in value:
+        if 0xD800 <= ord(ch) <= 0xDFFF:
+            raise ManifestError(
+                f"plugin.toml: {path}: a string holds a lone surrogate, which plugin.yaml cannot write (ADR-048 decision 27)"
+            )
         if ch == '"':
             out.append('\\"')
         elif ch == "\\":
