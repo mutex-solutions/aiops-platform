@@ -271,8 +271,8 @@ type ReleasePlugin struct {
 }
 
 // BuildRequest is what the builder builds (ADR-044): dist.yaml, the module cache, the
-// mirrors by prefix, the modules whose version may be raised and the builder, "image"
-// or "local"; for smoke and verify the plugin directory, or the module path, version
+// mirrors by prefix, the modules whose version may be raised and which builder runs,
+// "image" or "local"; for smoke and verify the plugin directory, or the module path, version
 // and sum, with the release it runs against.
 type BuildRequest struct {
 	DistYAML, ModCache            string

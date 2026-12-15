@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -452,15 +450,13 @@ func TestEveryRecordedVersionIsHeld(t *testing.T) {
 // An entry's names may be empty only for a contract that an item of exceptions covers
 // (ADR-054 decision 3): an empty list elsewhere leaves U1 nothing to look for.
 func TestEmptyNamesOnlyForAContract(t *testing.T) {
-	expectfail.Run(t, "U7 reads only whether names is present, not whether an empty list belongs to a contract", func(t testing.TB) {
-		src := strings.Replace(base, "    names: [tool]\n", "    names: []\n", 1)
-		if src == base {
-			t.Fatal("base holds no names of tool")
-		}
-		if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "tool: names") }) {
-			t.Errorf("U7 passes a process entry with an empty names list: %q", got)
-		}
-	})
+	src := strings.Replace(base, "    names: [tool]\n", "    names: []\n", 1)
+	if src == base {
+		t.Fatal("base holds no names of tool")
+	}
+	if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "tool: names") }) {
+		t.Errorf("U7 passes a process entry with an empty names list: %q", got)
+	}
 }
 
 func TestEmbeddedDataSetNeedsAContentEntry(t *testing.T) {

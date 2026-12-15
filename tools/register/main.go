@@ -328,6 +328,11 @@ func check(r register, in inputs) []string {
 				fail(id, "%s is required", k)
 			}
 		}
+		// names is empty only for a contract whose tokens an item of exceptions lists
+		// (decision 3).
+		if e.Names != nil && len(e.Names) == 0 && (e.Form != "contract" || !slices.ContainsFunc(r.Exceptions, func(x exception) bool { return slices.Contains(x.Tokens, id) })) {
+			fail(id, "names is empty, which only a contract that an item of exceptions lists may be")
+		}
 		deployed := slices.ContainsFunc(e.Modes, func(m string) bool { return m != "tool" && m != "none" && m != "user-installs" })
 		switch {
 		case (e.Form == "process" || e.Form == "service") && deployed && e.Role == "":

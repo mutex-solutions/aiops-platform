@@ -64,14 +64,14 @@ entries:
   # The builder image itself, an entry of its own as ADR-044 decision 5 asks of a
   # shipped image (licence record §2.1, the builder row). The second phase of the
   # release build writes it from dist/builder/image.yaml as one layer on no base layer,
-  # so it holds no upstream layer and no upstream name: what it bakes in is the entry
+  # so it holds no upstream layer: what it bakes in is the entry
   # go-toolchain, and aiopsctl is first-party, its build list under the entries of its
   # modules. Its licence is that of the toolchain tree with aiopsctl's own Apache-2.0;
   # its digest is each release's, which the release artifact names (ADR-044 decision 1),
   # so the register pins none.
   - id: builder-image
     role: builder
-    names: []
+    names: [builder-image]
     form: process
     behind: none
     licence: BSD-3-Clause AND Apache-2.0 AND OpenSSL AND ISC
