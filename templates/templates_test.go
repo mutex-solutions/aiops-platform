@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -233,6 +235,53 @@ func TestConnectorTemplate(t *testing.T) {
 	}
 	if !strings.Contains(string(files["plugin.yaml"]), "runtimes: []") {
 		t.Errorf("plugin.yaml of a pack:\n%s", files["plugin.yaml"])
+	}
+}
+
+// The connector template reads neither the language nor the runtime: Render writes the
+// same bytes for a language or a runtime value as for the default, while a code registry
+// still refuses them (ADR-061 decision 50).
+func TestConnectorTemplateReadsNoLanguageOrRuntime(t *testing.T) {
+	base, err := templates.NewData("acme/connector-example", "v0.3.0", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := templates.Render(templates.Connector, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectfail.Run(t, "the connector template refuses a language or runtime value and renders different bytes", func(t testing.TB) {
+		for _, c := range []struct {
+			lang   string
+			remote bool
+		}{
+			{"python", false},
+			{"python", true},
+			{"rust", false},
+			{"go", true},
+		} {
+			d := base
+			d.Lang, d.Remote = c.lang, c.remote
+			files, err := templates.Render(templates.Connector, d)
+			if err != nil || !reflect.DeepEqual(files, want) {
+				t.Errorf("Render(connector, lang %q, remote %t) = %d files, %v; want the connector files of the default form", c.lang, c.remote, len(files), err)
+			}
+		}
+	})
+	for _, c := range []struct {
+		registry string
+		lang     string
+		remote   bool
+	}{
+		{"echoers", "rust", false},
+		{"commands", "python", false},
+		{"commands", "go", true},
+	} {
+		d := base
+		d.Lang, d.Remote = c.lang, c.remote
+		if _, err := templates.Render(c.registry, d); err == nil {
+			t.Errorf("Render(%s, lang %q, remote %t) = nil error; want a refusal", c.registry, c.lang, c.remote)
+		}
 	}
 }
 

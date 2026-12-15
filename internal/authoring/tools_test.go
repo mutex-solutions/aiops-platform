@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -61,6 +63,43 @@ func TestTemplateOfTheRemoteGoForm(t *testing.T) {
 	}
 	if files, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: "connector", ID: "acme/connector-x", Runtime: "remote"}); err != nil || !strings.Contains(string(files["plugin.yaml"]), "runtimes: []") {
 		t.Errorf("the connector template with a runtime: %v", err)
+	}
+}
+
+// A connector pack reads neither the language nor the runtime: Tools.Template writes the
+// same files for any language or runtime value, while a code registry refuses a language
+// or runtime outside its forms (ADR-061 decision 50).
+func TestTemplateConnectorReadsNoLanguageOrRuntime(t *testing.T) {
+	tl := Tools{SDK: "v0.3.0"}
+	want, err := tl.Template(t.Context(), launch.TemplateRequest{Registry: templates.Connector, ID: "acme/pack-x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectfail.Run(t, "the connector template refuses a language or runtime value and renders different bytes", func(t testing.TB) {
+		for _, q := range []launch.TemplateRequest{
+			{Lang: "python"},
+			{Lang: "python", Runtime: "inproc"},
+			{Lang: "python", Runtime: "remote"},
+			{Lang: "go", Runtime: "remote"},
+			{Lang: "rust"},
+			{Runtime: "wasm"},
+		} {
+			q.Registry, q.ID = templates.Connector, "acme/pack-x"
+			files, err := tl.Template(t.Context(), q)
+			if err != nil || !reflect.DeepEqual(files, want) {
+				t.Errorf("Template(%+v) = %d files, %v; want the connector files of the default form", q, len(files), err)
+			}
+		}
+	})
+	for _, q := range []launch.TemplateRequest{
+		{Registry: "echoers", ID: "acme/pack-x", Lang: "rust"},
+		{Registry: "commands", ID: "acme/pack-x", Lang: "python"},
+		{Registry: "echoers", ID: "acme/pack-x", Lang: "go", Runtime: "wasm"},
+		{Registry: "commands", ID: "acme/pack-x", Lang: "go", Runtime: "remote"},
+	} {
+		if _, err := tl.Template(t.Context(), q); err == nil {
+			t.Errorf("Template(%+v) = nil error; want a refusal", q)
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // connectorBox is the toolbox of a pack: a release with one instantiable echoer, the
@@ -126,6 +127,37 @@ func TestNewConnectorReadsNoRuntime(t *testing.T) {
 			t.Errorf("New of the pack acme/fixtures with the runtime %q = %v, %v; want its four files", runtime, w, err)
 		}
 	}
+}
+
+// recordingConnectorBox records each template request of a connector pack.
+type recordingConnectorBox struct {
+	connectorBox
+	asked []launch.TemplateRequest
+}
+
+func (b *recordingConnectorBox) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
+	b.asked = append(b.asked, q)
+	return b.connectorBox.Template(ctx, q)
+}
+
+// plugin new connector reads neither --lang nor --runtime: it asks the template for no
+// language and no runtime whatever flags it is given (ADR-061 decision 50).
+func TestNewConnectorReadsNoLanguage(t *testing.T) {
+	expectfail.Run(t, "plugin new connector forwards the language and runtime to the template", func(t testing.TB) {
+		for _, c := range []struct{ lang, runtime string }{
+			{"python", ""},
+			{"python", "inproc"},
+			{"rust", "wasm"},
+		} {
+			b := &recordingConnectorBox{}
+			dir := filepath.Join(t.TempDir(), "pack")
+			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: def.Connector, ID: "acme/pack", Lang: c.lang, Runtime: c.runtime, Dir: dir})
+			if err != nil || len(w.Paths) != 3 || len(b.asked) != 1 || b.asked[0].Lang != "" || b.asked[0].Runtime != "" {
+				t.Errorf("New of connector with lang %q runtime %q = %v, %v, template asked %+v; want three files and no language or runtime at the template",
+					c.lang, c.runtime, w, err, b.asked)
+			}
+		}
+	})
 }
 
 // templateBox answers the files of a template for any request and records each.
