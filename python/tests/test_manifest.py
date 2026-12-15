@@ -638,7 +638,6 @@ def test_the_command_line_forms_of_the_decision(tmp_path):
     assert _cli.main(["new"]) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: invalid UTF-8 in plugin.toml prints a traceback")
 def test_invalid_utf8_in_plugin_toml_is_refused_in_one_line(tmp_path, capsys):
     """Invalid UTF-8 in plugin.toml is a ManifestError naming plugin.toml (ADR-041 d35; G4-D13)."""
     from aiops_sdk import _cli
@@ -654,7 +653,6 @@ def test_invalid_utf8_in_plugin_toml_is_refused_in_one_line(tmp_path, capsys):
     assert not (directory / "plugin.yaml").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a module import that raises SystemExit is not refused")
 def test_a_module_whose_import_exits_zero_is_refused_in_one_line(tmp_path, capsys):
     """A BaseException other than KeyboardInterrupt in the import is one refusal line (G4-D13)."""
     from aiops_sdk import _cli

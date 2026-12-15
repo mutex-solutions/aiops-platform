@@ -86,6 +86,8 @@ def build(plugin_dir: Path | str) -> Document:
         raise ManifestError(f"plugin.toml: {e.strerror or e}") from e
     except tomllib.TOMLDecodeError as e:
         raise ManifestError(f"plugin.toml: {e}") from e
+    except UnicodeDecodeError as e:
+        raise ManifestError(f"plugin.toml: {e}") from e
     refusals, values = _read_toml(toml)
     if refusals:
         raise ManifestError(*refusals)
@@ -220,7 +222,9 @@ def _import(plugin_dir: Path, name: str) -> object:
     sys.dont_write_bytecode = True
     try:
         return importlib.import_module(name)
-    except Exception as e:  # the module is the plugin's, and any failure is its import
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # the module is the plugin's, and any failure is its import
         raise ManifestError(f"plugin.toml: python.module: {name} does not import: {e}") from e
     finally:
         sys.dont_write_bytecode = previous
