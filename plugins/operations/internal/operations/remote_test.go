@@ -22,7 +22,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 )
 
@@ -422,18 +421,16 @@ func TestInstallHoldsTheImageLayerToItsForm(t *testing.T) {
 // sidecars-static provider refuses trailing data after it: readTable refuses it too
 // (s2b report §4 (bx) O9).
 func TestReadTableRefusesTrailingData(t *testing.T) {
-	expectfail.Run(t, "readTable accepts trailing data after the JSON object", func(b testing.TB) {
-		for _, data := range []string{
-			`{"tableVersion":1,"endpoints":[]} trailing`,
-			`{"tableVersion":1,"endpoints":[]}{"tableVersion":1,"endpoints":[]}`,
-		} {
-			dir := b.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(data), 0o600); err != nil {
-				b.Fatal(err)
-			}
-			if _, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {
-				b.Errorf("readTable of %q: %v; want ErrRefused naming the endpoint table", data, err)
-			}
+	for _, data := range []string{
+		`{"tableVersion":1,"endpoints":[]} trailing`,
+		`{"tableVersion":1,"endpoints":[]}{"tableVersion":1,"endpoints":[]}`,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
 		}
-	})
+		if _, err := readTable(Home{Dir: dir}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "endpoint table") {
+			t.Errorf("readTable of %q: %v; want ErrRefused naming the endpoint table", data, err)
+		}
+	}
 }

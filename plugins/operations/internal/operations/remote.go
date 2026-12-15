@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -61,6 +62,16 @@ func readTable(h Home) (table, error) {
 	dec.DisallowUnknownFields()
 	if err == nil {
 		err = dec.Decode(&t)
+	}
+	if err == nil {
+		var extra json.RawMessage
+		switch derr := dec.Decode(&extra); {
+		case errors.Is(derr, io.EOF):
+		case derr == nil:
+			err = errors.New("a second JSON value follows the table object")
+		default:
+			err = derr
+		}
 	}
 	if err == nil && t.TableVersion != 1 {
 		err = fmt.Errorf("tableVersion %d", t.TableVersion)
