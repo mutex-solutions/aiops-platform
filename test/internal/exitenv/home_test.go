@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // HomeKeeps must not hide changes under run/ or write.lock: only the known
@@ -175,4 +177,35 @@ func TestHomeSocketMode(t *testing.T) {
 	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{sock}) {
 		t.Errorf("the mode of run/reload.sock changed: %v, want %v", diff, []string{sock})
 	}
+}
+
+// The example caller, a row that both exits enable, writes run/call.result.json through
+// a temporary file and a rename (examples/caller); a step that writes nothing in the
+// home leaves that result to the row, as it leaves status.json to the server (§4 (bt) 3).
+func TestHomeKeepsTheResultOfTheCaller(t *testing.T) {
+	expectfail.Run(t, "HomeKeeps omits the result file that the caller row writes under run/", func(t testing.TB) {
+		home := t.TempDir()
+		run := filepath.Join(home, "run")
+		result := filepath.Join(run, "call.result.json")
+		if err := os.MkdirAll(run, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(result, []byte(`{"reply":"a"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before := HomeTree(t, home)
+		tmp := filepath.Join(run, ".call.result.json.123")
+		if err := os.WriteFile(tmp, []byte(`{"reply":"b"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
+			t.Errorf("a temporary file of the caller's result shows as a change: %v", c)
+		}
+		if err := os.Rename(tmp, result); err != nil {
+			t.Fatal(err)
+		}
+		if c := Changed(before, HomeTree(t, home)); len(c) != 0 {
+			t.Errorf("a new result of the caller shows as a change: %v", c)
+		}
+	})
 }
