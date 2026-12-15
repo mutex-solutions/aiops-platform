@@ -388,8 +388,11 @@ func check(r register, in inputs) []string {
 		if needsImages(e) && len(e.Images) == 0 {
 			fail(id, "images is required when an image is pulled or shipped (ADR-054 decision 3)")
 		}
-		ids, badElected := licenceIDsForModes(e.Licence, e.Elected)
-		if badElected {
+		ids, badElected, badExpr := licenceIDsForModes(e.Licence, e.Elected)
+		if badExpr {
+			fail(id, "licence is not an SPDX expression: %q", e.Licence)
+			ids = nil
+		} else if badElected {
 			fail(id, "licence holds OR and elected names none of its sides")
 			ids = nil
 		}
@@ -697,14 +700,14 @@ func (p *licenceParser) next() string {
 }
 
 // parseLicenceExpr parses an SPDX licence expression, with AND binding tighter than OR
-// and parentheses grouping. A malformed expression falls back to its flat ids.
-func parseLicenceExpr(expr string) *licenceExpr {
+// and parentheses grouping. ok is false when the expression is malformed.
+func parseLicenceExpr(expr string) (n *licenceExpr, ok bool) {
 	p := &licenceParser{toks: licenceTokens(expr)}
-	n, ok := p.parseOr()
+	n, ok = p.parseOr()
 	if !ok || p.pos != len(p.toks) || n == nil {
-		return flatLicenceExpr(expr)
+		return nil, false
 	}
-	return n
+	return n, true
 }
 
 func (p *licenceParser) parseOr() (*licenceExpr, bool) {
@@ -763,22 +766,6 @@ func (p *licenceParser) parsePrimary() (*licenceExpr, bool) {
 		}
 		return &licenceExpr{id: id}, true
 	}
-}
-
-func flatLicenceExpr(expr string) *licenceExpr {
-	var n *licenceExpr
-	for _, id := range licenceIDs(expr) {
-		if id == "AND" || id == "OR" || id == "WITH" {
-			continue
-		}
-		leaf := &licenceExpr{id: id}
-		if n == nil {
-			n = leaf
-		} else {
-			n = &licenceExpr{op: "AND", left: n, right: leaf}
-		}
-	}
-	return n
 }
 
 func licenceContainsOr(n *licenceExpr) bool {
@@ -866,17 +853,20 @@ func evalLicenceIDs(n *licenceExpr, elected string) []string {
 
 // licenceIDsForModes returns the ids that U7 checks against the modes: all ids when the
 // expression holds no OR, and otherwise the AND terms with each OR group replaced by
-// its elected side. bad is true when the expression holds OR and elected is no side of
-// an OR group.
-func licenceIDsForModes(expr, elected string) (ids []string, bad bool) {
-	root := parseLicenceExpr(expr)
+// its elected side. badElected is true when the expression holds OR and elected is no
+// side of an OR group; badExpr is true when the expression is not an SPDX expression.
+func licenceIDsForModes(expr, elected string) (ids []string, badElected, badExpr bool) {
+	root, ok := parseLicenceExpr(expr)
+	if !ok {
+		return nil, false, true
+	}
 	if !licenceContainsOr(root) {
-		return evalLicenceIDs(root, ""), false
+		return evalLicenceIDs(root, ""), false, false
 	}
 	if elected == "" || !electedIsORSide(root, elected) {
-		return nil, true
+		return nil, true, false
 	}
-	return evalLicenceIDs(root, elected), false
+	return evalLicenceIDs(root, elected), false, false
 }
 
 // needsImages reports whether an entry must carry images (ADR-054 decision 3, table row
