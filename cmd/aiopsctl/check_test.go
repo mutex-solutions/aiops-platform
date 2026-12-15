@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,17 +26,20 @@ const standingRule = "builds aiopsctl and the test binary and runs go test insid
 
 // checkReport is the report that plugin check --json prints, as this package reads it:
 // a package under cmd/ imports no operations definition (ADR-061 decision 28).
-type checkReport struct {
-	Steps []struct {
-		N             int
-		Name, Outcome string
-		Diagnostics   []struct {
-			Text    string
-			Warning bool
-		}
+type checkStep struct {
+	N             int
+	Name, Outcome string
+	Diagnostics   []struct {
+		Text    string
+		Warning bool
 	}
+}
+
+type checkReport struct {
+	Steps       []checkStep
 	Attestation []byte
 	NotRun      []int
+	Manifest    json.RawMessage
 }
 
 // The outcomes of a step.
@@ -136,12 +140,10 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
 		t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
 	}
-	outcomes, required := map[int]string{}, os.Getenv(runtimeSwitch) == "required"
-	for _, s := range rep.Steps {
-		notRun := s.Outcome == stepNotRun && slices.Contains(rep.NotRun, s.N) && !required
-		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable && !notRun {
-			t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
-		}
+	required := os.Getenv(runtimeSwitch) == "required"
+	outcomes, failures := checkOutcomes(dir, rep, required)
+	for _, f := range failures {
+		t.Error(f)
 	}
 	if dir == "examples/echoer-remote" || dir == "examples/stamper-remote" {
 		remoteOne(t, dir, outcomes, rep)
@@ -188,6 +190,69 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	}
 	if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
 		t.Errorf("step A2: the kept --json report does not read back: %v", err)
+	}
+}
+
+// checkOutcomes holds the report of plugin check on dir to standing rule 2 and returns
+// the outcome of each step by number and the failures. Every step is pass or not
+// applicable, except that, unless required is set, step 7 of a plugin whose manifest
+// lists the runtime remote may be not run and named in NotRun (ADR-061 decision 53).
+func checkOutcomes(dir string, rep checkReport, required bool) (map[int]string, []string) {
+	var manifest struct{ Runtimes []string }
+	remote := json.Unmarshal(rep.Manifest, &manifest) == nil && slices.Contains(manifest.Runtimes, "remote")
+	outcomes := map[int]string{}
+	var failures []string
+	for _, s := range rep.Steps {
+		notRun := s.Outcome == stepNotRun && slices.Contains(rep.NotRun, s.N) && !required && s.N == 7 && remote
+		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable && !notRun {
+			failures = append(failures, fmt.Sprintf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome))
+		}
+	}
+	return outcomes, failures
+}
+
+// A not-run step passes standing rule 2 only for step 7 of a plugin whose manifest
+// lists remote, and only where the runtime switch is not required (ADR-061 decision 53).
+func TestCheckOutcomesNotRun(t *testing.T) {
+	steps := func(notRun int) []checkStep {
+		var out []checkStep
+		for n := 1; n <= 8; n++ {
+			outcome := stepPass
+			switch n {
+			case 6, 8:
+				outcome = stepNotApplicable
+			case 7:
+				outcome = stepPass
+			}
+			if n == notRun {
+				outcome = stepNotRun
+			}
+			out = append(out, checkStep{N: n, Name: "step", Outcome: outcome})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name     string
+		dir      string
+		manifest string
+		notRun   int
+		required bool
+		fail     bool
+	}{
+		{"step 6 not run of an in-process plugin", "plugins/clock", `{"runtimes":["inproc"]}`, 6, false, true},
+		{"step 7 not run of an in-process plugin", "plugins/clock", `{"runtimes":["inproc"]}`, 7, false, true},
+		{"step 6 not run of a remote plugin", "examples/echoer-remote", `{"runtimes":["remote"]}`, 6, false, true},
+		{"step 7 not run of a remote plugin", "examples/echoer-remote", `{"runtimes":["remote"]}`, 7, false, false},
+		{"step 7 not run of a remote plugin with the switch required", "examples/echoer-remote", `{"runtimes":["remote"]}`, 7, true, true},
+	} {
+		rep := checkReport{Steps: steps(c.notRun), NotRun: []int{c.notRun}, Manifest: json.RawMessage(c.manifest)}
+		outcomes, failures := checkOutcomes(c.dir, rep, c.required)
+		if got := len(failures) > 0; got != c.fail {
+			t.Errorf("%s: failures %v, want fail %v", c.name, failures, c.fail)
+		}
+		if outcomes[c.notRun] != stepNotRun {
+			t.Errorf("%s: outcome of step %d is %s, want %s", c.name, c.notRun, outcomes[c.notRun], stepNotRun)
+		}
 	}
 }
 
