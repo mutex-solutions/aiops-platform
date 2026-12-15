@@ -385,9 +385,10 @@ list against the code and the texts at `bbfd839` shows these facts:
    the addition of 2026-12-01 under decision 35). The entry is removed when its session
    ends, so a later `Hello` from that peer string is a new connection. The entries whose
    `Hello` was not followed by a `Session` are bounded to 64, and the oldest is evicted
-   when a new one passes the bound; a `Session` whose entry was evicted is refused with
-   `protocol` as a session that does not follow one `Hello`, and the kernel side
-   reconnects as after a dial that got no session (decision 18; decisions 61 and 65).
+   when a new one passes the bound. A `Session` whose entry was evicted is refused with
+   `protocol` as a session that does not follow one `Hello`. This fails the proxy at
+   once (decision 18). It is not the transport refusal of decisions 61 and 65, which
+   carries `RESOURCE_EXHAUSTED` without a known reason before the first frame.
    Not chosen: dropping the entry when the `Hello` RPC ends, which refuses no second
    `Hello` on a TLS connection because gRPC Python reports the end of that call, not the
    end of its connection; keeping every entry forever, which grows the map without
