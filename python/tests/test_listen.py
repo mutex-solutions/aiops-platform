@@ -136,7 +136,6 @@ def test_the_tls_form_reads_the_three_files_once(tmp_path):
     assert form.credentials.key == b"a key\n", "the three files are read once, at start"
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: an Identify field that is not valid UTF-8 is not refused naming the field")
 def test_a_field_of_identify_not_valid_utf8_is_refused_naming_the_field():
     """An Identify field not valid UTF-8 is refused at start naming the field (ADR-041 decision 35; G4-D18)."""
     for field, call in (

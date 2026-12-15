@@ -90,7 +90,7 @@ class Host:
             raise _listen.StartupError(f"the manifest beside the plugin's package: {exc}") from None
         declarations = _decl.declarations(module)
         host = cls(module, manifest, declarations, _listen.listen(environ), calls)
-        identify_bounds(host.version, host.definitions)
+        identify_bounds(host.version, host.definitions, host.plugin_id)
         return host
 
     def holds(self, ident: str) -> bool:
@@ -216,8 +216,20 @@ def kernel_name(grpc_ctx) -> str:
     return ""
 
 
-def identify_bounds(version: str, definitions: list) -> None:
-    """identify_bounds refuses, at start, an Identify that would pass a bound of decision 19 (G4-D19)."""
+def identify_bounds(version: str, definitions: list, plugin: str = "") -> None:
+    """identify_bounds refuses, at start, an Identify field not valid UTF-8 or over a bound of decision 19
+    (ADR-041 decisions 10 and 19, and their additions of 2026-12-02 and 2026-12-03; G4-D18 and G4-D19)."""
+
+    def checked(field: str, value: str) -> None:
+        try:
+            _text.check(field, value)
+        except _text.Utf8Error as exc:
+            raise _listen.StartupError(str(exc)) from None
+
+    checked("aiops.remote.v0.Identify.version", version)
+    checked("aiops.remote.v0.Identify.plugin", plugin)
+    for definition in definitions:
+        checked("aiops.remote.v0.Identify.definitions", definition)
     if len(version.encode("utf-8")) > errors.IDENTIFY_VERSION:
         raise _listen.StartupError(f"the version of {MANIFEST} is of {len(version.encode('utf-8'))} bytes, over the bound of {errors.IDENTIFY_VERSION}")
     if len(definitions) > errors.IDENTIFY_DEFINITIONS:
