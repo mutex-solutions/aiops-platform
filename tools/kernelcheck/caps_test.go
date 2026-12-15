@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -275,6 +277,41 @@ func TestOperationsRaceTestsHaveABound(t *testing.T) {
 			t.Errorf("%s gives %s no command of its own with the bound of its race tests", file, pkg)
 		}
 	}
+}
+
+// capAt matches the phrase of the commentary above caps that states the current cap of
+// the hand-written Python, with the figure that follows it, commas optional.
+var capAt = regexp.MustCompile(`The cap of the hand-written Python now stands at ([\d,]+)`)
+
+// TestCapsCommentStatesThePythonCap holds the commentary above caps to the cap that the
+// table enforces for the hand-written Python (ADR-063 decision 36): the commentary
+// states the figure of the entry python after that phrase, so a raise or a settlement
+// that moves the cap in the table, the Makefile and ci.yml without the commentary fails
+// here, and the history that the commentary keeps stands.
+func TestCapsCommentStatesThePythonCap(t *testing.T) {
+	expectfail.Run(t, "the commentary above caps does not state the figure of the hand-written Python that the caps table enforces", func(t testing.TB) {
+		b, err := os.ReadFile("caps_test.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := strings.Index(string(b), "var caps = []string{")
+		if end < 0 {
+			t.Fatal("the file holds no caps table")
+		}
+		m := capAt.FindStringSubmatch(string(b)[:end])
+		var want string
+		for _, c := range caps {
+			if e := strings.Fields(c); e[0] == "python" {
+				want = e[1]
+			}
+		}
+		if m == nil || want == "" {
+			t.Fatal("the commentary above caps states the cap of the hand-written Python in no phrase with a figure, or the table holds no entry for python")
+		}
+		if n := strings.ReplaceAll(m[1], ",", ""); n != strings.ReplaceAll(want, ",", "") {
+			t.Errorf("the commentary above caps caps the hand-written Python at %s, but the caps table enforces %s", n, strings.ReplaceAll(want, ",", ""))
+		}
+	})
 }
 
 // The in-step tests read the commands that the check target of the Makefile and the test
