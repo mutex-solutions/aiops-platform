@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package exitenv
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// HomeKeeps must not hide changes under run/ or write.lock: only the known
+// runtime files lose their content hash, and every other entry is compared.
+func TestHomeKeeps(t *testing.T) {
+	home := t.TempDir()
+	run := filepath.Join(home, "run")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"trust.yaml":          "trust1",
+		"write.lock":          "1000 plugin install\n",
+		"run/status.json":     `{"phase":"ready"}`,
+		"run/test-state.json": `{"generation":1}`,
+	} {
+		if err := os.WriteFile(filepath.Join(home, filepath.FromSlash(name)), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := HomeTree(t, home)
+	// Legitimate volatility: the runtime files and the lock holder record
+	// change, and an atomic write leaves a temporary file.
+	for name, data := range map[string]string{
+		"write.lock":           "2000 plugin enable\n",
+		"run/status.json":      `{"phase":"ready","rows":[]}`,
+		"run/test-state.json":  `{"generation":2}`,
+		"run/.status.json.123": "temp",
+	} {
+		if err := os.WriteFile(filepath.Join(home, filepath.FromSlash(name)), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if diff := Changed(before, HomeTree(t, home)); len(diff) != 0 {
+		t.Errorf("legitimate volatile changes differ: %v", diff)
+	}
+	// The recorded first-reproduction mutation added a new file under run/
+	// and changed the volatile files; only the new file is a violation.
+	if err := os.WriteFile(filepath.Join(run, "new.json"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{filepath.Join(run, "new.json")}) {
+		t.Errorf("a new file under run/: changed %v, want only run/new.json", diff)
+	}
+	if err := os.Remove(filepath.Join(run, "new.json")); err != nil {
+		t.Fatal(err)
+	}
+	// A non-volatile file still differs, and so do the existence and mode
+	// of write.lock and of run/ itself.
+	if err := os.WriteFile(filepath.Join(home, "trust.yaml"), []byte("trust2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{filepath.Join(home, "trust.yaml")}) {
+		t.Errorf("trust.yaml changed: %v", diff)
+	}
+	if err := os.WriteFile(filepath.Join(home, "trust.yaml"), []byte("trust1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(home, "write.lock"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{filepath.Join(home, "write.lock")}) {
+		t.Errorf("the mode of write.lock changed: %v", diff)
+	}
+	if err := os.Chmod(filepath.Join(home, "write.lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(run, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{run}) {
+		t.Errorf("the mode of run/ changed: %v", diff)
+	}
+	if err := os.Chmod(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, "write.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{filepath.Join(home, "write.lock")}) {
+		t.Errorf("write.lock removed: %v", diff)
+	}
+}

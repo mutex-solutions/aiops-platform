@@ -241,7 +241,7 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 // generation, its reason and the generation number must match the server.
 func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason string) {
 	t.Helper()
-	before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+	before := exitenv.HomeTree(t, home)
 	r := m.Offline("", "aiopsctl", "plugin", "enable", row, "--profile", "dev")
 	_, result, ok := strings.Cut(r.ErrOut, "result rolled back, generation ")
 	var generation uint64
@@ -256,7 +256,7 @@ func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason strin
 	if !slices.Contains(s.Reload.Verdict, want) || s.Reload.Rollback == nil || s.Reload.Rollback.Error != "" || active(s, row) {
 		t.Errorf("expected %v and a successful rollback: %+v", want, s.Reload)
 	}
-	if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
+	if diff := exitenv.Changed(before, exitenv.HomeTree(t, home)); len(diff) != 0 {
 		t.Errorf("rolled-back enable of %s changed %v", row, diff)
 	}
 }

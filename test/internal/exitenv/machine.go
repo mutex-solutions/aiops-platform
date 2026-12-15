@@ -538,13 +538,6 @@ func Tree(t *testing.T, skip []string, dirs ...string) map[string]string {
 	return out
 }
 
-// HomeKeeps are the paths of a home that a step which writes nothing leaves to others:
-// write.lock, in which each command that may write the home records itself while it
-// holds the lock (ADR-061 decision 19), and run/, which the kernel writes.
-func HomeKeeps(home string) []string {
-	return []string{filepath.Join(home, "write.lock"), filepath.Join(home, "run")}
-}
-
 // Contents returns the SHA-256 of each regular file under dir, by its slash path
 // relative to dir.
 func Contents(t *testing.T, dir string) map[string]string {

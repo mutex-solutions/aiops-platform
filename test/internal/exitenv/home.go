@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package exitenv
+
+import (
+	"maps"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// HomeKeeps are the paths of a home whose contents a step which writes
+// nothing in the home leaves to others: write.lock, in which each command
+// that may write the home records itself while it holds the lock (ADR-061
+// decision 19), and the runtime files under run/ that the server and its
+// rows write (ADR-047 decision 14). Their contents are legitimately
+// volatile; their existence and mode are not, and no other entry under run/
+// is left out.
+func HomeKeeps(home string) []string {
+	run := filepath.Join(home, "run")
+	return []string{
+		filepath.Join(home, "write.lock"),
+		filepath.Join(run, "status.json"),
+		filepath.Join(run, "test-state.json"),
+		filepath.Join(run, "kernel.json"),
+		filepath.Join(run, "disposed.json"),
+		filepath.Join(run, "process.lock"),
+		filepath.Join(run, "reload.sock"),
+		filepath.Join(run, "reload.lock"),
+	}
+}
+
+// VolatileHome replaces the content hash of each path of HomeKeeps with a
+// volatile marker while keeping its mode and existence, drops the transient
+// temporary files that an atomic write of one of its run/ files leaves,
+// and keeps every other entry as Tree recorded it.
+func VolatileHome(home string, entries map[string]string) map[string]string {
+	out := maps.Clone(entries)
+	run := filepath.Join(home, "run")
+	known := map[string]bool{}
+	for _, p := range HomeKeeps(home) {
+		if filepath.Dir(p) != run {
+			continue
+		}
+		known[filepath.Base(p)] = true
+		if v, ok := out[p]; ok && v != "socket" {
+			mode, _, _ := strings.Cut(v, " ")
+			out[p] = mode + " volatile"
+		}
+	}
+	if v, ok := out[filepath.Join(home, "write.lock")]; ok {
+		mode, _, _ := strings.Cut(v, " ")
+		out[filepath.Join(home, "write.lock")] = mode + " volatile"
+	}
+	for p := range out {
+		if filepath.Dir(p) != run {
+			continue
+		}
+		base := filepath.Base(p)
+		if !strings.HasPrefix(base, ".") {
+			continue
+		}
+		name := strings.TrimPrefix(base, ".")
+		for k := range known {
+			if strings.HasPrefix(name, k+".") {
+				delete(out, p)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// HomeTree returns the tree of home as Tree records it, with only the
+// legitimately volatile contents of HomeKeeps normalized.
+func HomeTree(t *testing.T, home string) map[string]string {
+	t.Helper()
+	return VolatileHome(home, Tree(t, nil, home))
+}

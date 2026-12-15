@@ -116,7 +116,7 @@ func reorderImage(t *testing.T, b []byte) []byte {
 func verifyCopies(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home, netd string, echo artifact) {
 	m := clean.With()
 	m.T = t
-	before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+	before := exitenv.HomeTree(t, home)
 	for _, kind := range []string{"manifest", "layer", "image"} {
 		c := copyOfEcho(t, filepath.Join(x.Root, "copies", kind), echo, kind)
 		addr, requests := m.Copies(netd, kind, c.dir)
@@ -135,7 +135,7 @@ func verifyCopies(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home, n
 				t.Errorf("the %s copy must fail the image digest check: %s%s", kind, r.Out, r.ErrOut)
 			}
 		}
-		if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
+		if diff := exitenv.Changed(before, exitenv.HomeTree(t, home)); len(diff) != 0 {
 			t.Errorf("verify %s changed %v", kind, diff)
 		}
 	}
