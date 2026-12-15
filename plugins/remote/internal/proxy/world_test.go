@@ -489,6 +489,7 @@ type lines struct {
 	line    sidecars.Endpoint
 	lookups int
 	reports int
+	slow    time.Duration // unless zero, each lookup takes this long
 	held    func()
 }
 
@@ -517,12 +518,16 @@ func (l *lines) plugin() kernel.Plugin {
 
 func (l *lines) Endpoint(string) (sidecars.Endpoint, error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.lookups++
-	if !l.ready(l.lookups) {
+	ready, line, slow := l.ready(l.lookups), l.line, l.slow
+	l.mu.Unlock()
+	if slow > 0 {
+		time.Sleep(slow)
+	}
+	if !ready {
 		return sidecars.Endpoint{}, sidecars.ErrNotReady
 	}
-	return l.line, nil
+	return line, nil
 }
 
 func (l *lines) Report(string, string) {
