@@ -252,11 +252,14 @@ class Session:
         except (UnicodeDecodeError, ValueError) as exc:
             self._activated(frame.id, message.activation, errors.protocol(f"an Activate whose config is not one JSON value in UTF-8: {exc}"))
             return
-        if self.host.holds(ident):
+        with self.host.lock:
+            held = ident in self.host.activations
+            if not held:
+                activation = Activation(self, ident, None)
+                self.host.activations[ident] = activation
+        if held:
             self._activated(frame.id, message.activation, errors.protocol(f"an Activate of the activation {ident}, which another session holds"))
             return
-        activation = Activation(self, ident, None)
-        self.host.activations[ident] = activation
         self.activation, self.activated = activation, True
         status = self._mount(activation, tree)
         if not status.ok():
@@ -368,7 +371,8 @@ class Session:
         if activation is None:
             return
         activation.active = False
-        self.host.activations.pop(activation.name, None)
+        with self.host.lock:
+            self.host.activations.pop(activation.name, None)
         self.activation = None
 
     # The frames out.

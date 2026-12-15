@@ -914,7 +914,6 @@ class BarrieredHost(Host):
         return False
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: the holds check and the insert of an activation are not atomic")
 def test_two_sessions_activating_the_same_id_leave_one_holder():
     host = BarrieredHost(declarations())
     first, second = Stage(host), Stage(host)
