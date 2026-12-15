@@ -5,6 +5,7 @@ package exitenv
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -158,5 +159,23 @@ func TestExitHelperPytestPassed(t *testing.T) {
 	}
 	if err := CheckPytestPassed("============================== 1 passed in 0.42s ==============================\n"); err == nil {
 		t.Error("a summary without the PASSED case line passed")
+	}
+}
+
+// A runtime that verify leaves as it found it has no added container,
+// network or image entry; one left behind or one wrongly removed differs.
+func TestExitHelperDiffLines(t *testing.T) {
+	before := []string{"c1 exit-kernel", "n1 none", "sha256:aa repo@sha256:bb"}
+	if added, removed := DiffLines(before, before); len(added) != 0 || len(removed) != 0 {
+		t.Errorf("unchanged runtime differs: added %v, removed %v", added, removed)
+	}
+	after := append([]string{"c2 unit-container", "n2 unit-network"}, before...)
+	added, removed := DiffLines(before, after)
+	if !slices.Equal(added, []string{"c2 unit-container", "n2 unit-network"}) || len(removed) != 0 {
+		t.Errorf("left objects: added %v, removed %v; want the container and network named", added, removed)
+	}
+	added, removed = DiffLines(before, before[1:])
+	if len(added) != 0 || !slices.Equal(removed, []string{"c1 exit-kernel"}) {
+		t.Errorf("a removed object: added %v, removed %v", added, removed)
 	}
 }

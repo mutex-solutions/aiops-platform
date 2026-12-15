@@ -5,6 +5,7 @@ package exitenv
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -88,4 +89,24 @@ func CheckPytestPassed(out string) error {
 		return fmt.Errorf("pytest -rA named no passed test: %q", out)
 	}
 	return nil
+}
+
+// DiffLines returns the entries added and removed between two sorted
+// listings of a runtime's objects. A verify of remote code leaves the
+// runtime as it found it: no container, network or unit image it pulled
+// (§4 (bs) 5; ADR-061 decision 54, "What it leaves").
+func DiffLines(before, after []string) (added, removed []string) {
+	for _, s := range after {
+		if !slices.Contains(before, s) {
+			added = append(added, s)
+		}
+	}
+	for _, s := range before {
+		if !slices.Contains(after, s) {
+			removed = append(removed, s)
+		}
+	}
+	slices.Sort(added)
+	slices.Sort(removed)
+	return added, removed
 }

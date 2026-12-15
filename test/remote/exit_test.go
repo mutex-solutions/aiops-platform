@@ -166,11 +166,15 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	if !t.Run("verify", func(t *testing.T) {
+		m := clean.With()
+		m.T = t
+		before := snapshotCleanRuntime(t, m, artifacts)
 		// The changed image must reach a cold store. A previous pull
 		// could answer by digest without fetching the changed bytes.
 		verifyCopies(t, x, clean, home, netd, echo)
 		verifyArtifacts(t, x, clean, home, artifacts)
 		server.unchanged(t, clean)
+		checkCleanRuntime(t, m, before, artifacts)
 	}) {
 		return
 	}
