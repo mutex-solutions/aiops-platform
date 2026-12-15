@@ -599,6 +599,7 @@ def test_an_error_of_config_updated_ends_with_its_status(monkeypatch):
     stage.close()
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: two Registrations can reach the wire out of effect-id order")
 def test_effect_ids_increase_under_concurrent_registration():
     host = Host(declarations(contributions=contributions(Echoer, Second), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)
@@ -610,22 +611,56 @@ def test_effect_ids_increase_under_concurrent_registration():
     answer(stage, second)
     stage.next()
     activation = host.activations[NAME]
-    seen = []
-    threads = [
-        threading.Thread(target=lambda: seen.append(stage.session._register(activation, _session.Target("contribution", "echoers@0.2", Echoer(), "x"))))
-        for _ in range(4)
-    ]
-    for thread in threads:
-        thread.start()
+    real = stage.session.sending
+    arrived = threading.Event()
+    release = threading.Event()
+    holder = {}
+
+    class PausedLock:
+        """A lock of the sends that holds the chosen thread until release."""
+
+        def acquire(self, timeout=None):
+            if threading.current_thread() is holder.get("first"):
+                arrived.set()
+                assert release.wait(timeout=5)
+            return real.acquire() if timeout is None else real.acquire(timeout=timeout)
+
+        def release(self):
+            real.release()
+
+        def __enter__(self):
+            self.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            self.release()
+
+    stage.session.sending = PausedLock()
+    seen = {}
+    first_thread = threading.Thread(
+        target=lambda: seen.__setitem__("first", stage.session._register(activation, _session.Target("contribution", "echoers@0.2", Echoer(), "x")))
+    )
+    holder["first"] = first_thread
+    second_thread = threading.Thread(
+        target=lambda: seen.__setitem__("second", stage.session._register(activation, _session.Target("contribution", "echoers@0.2", Second(), "x")))
+    )
+    first_thread.start()
+    assert arrived.wait(timeout=5), "the first registration did not reach the lock of the sends"
+    second_thread.start()
     registers = []
-    for _ in range(4):
-        frame = stage.next()
-        registers.append(frame.register.effect_id)
-        answer(stage, frame)
-    for thread in threads:
-        thread.join(timeout=5)
-    assert sorted(registers) == [3, 4, 5, 6]
-    assert all(status is not None and status.ok for status in seen)
+    frame = stage.next()
+    registers.append(frame.register.effect_id)
+    answer(stage, frame)
+    second_thread.join(timeout=5)
+    assert not second_thread.is_alive()
+    release.set()
+    frame = stage.next()
+    registers.append(frame.register.effect_id)
+    answer(stage, frame)
+    first_thread.join(timeout=5)
+    assert not first_thread.is_alive()
+    assert registers == [3, 4]
+    assert all(status is not None and status.ok for status in seen.values())
     stage.close()
 
 
