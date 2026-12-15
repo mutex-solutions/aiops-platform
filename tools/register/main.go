@@ -1061,7 +1061,9 @@ func isFirstPartyEmbedded(p string) bool {
 var embedLine = regexp.MustCompile(`(?m)^//go:embed[ \t]+(.+)$`)
 
 // readEmbedded returns every file that a //go:embed directive in a package of the aiops
-// or aiopsctl package graph embeds, relative to root in slash form.
+// or aiopsctl package graph embeds, relative to root in slash form. A package of any
+// module of the repository is read, the root module and its nested modules alike, since a
+// shipped binary may link them all (ADR-054 decisions 5 and 12).
 func readEmbedded(root string) ([]string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -1075,11 +1077,15 @@ func readEmbedded(root string) ([]string, error) {
 			continue
 		}
 		sawCmd = true
-		out, err := goCmd(root, "list", "-deps", "-f", "{{if .Module}}{{if eq .Module.Path \""+modPath+"\"}}{{.Dir}}{{end}}{{end}}", "./"+cmd)
+		out, err := goCmd(root, "list", "-deps", "-f", "{{if .Module}}{{.Module.Path}}\t{{.Dir}}{{end}}", "./"+cmd)
 		if err != nil {
 			return nil, err
 		}
-		for _, dir := range strings.Fields(out) {
+		for _, l := range strings.Split(out, "\n") {
+			mp, dir, ok := strings.Cut(l, "\t")
+			if !ok || !isRepositoryModule(mp) {
+				continue
+			}
 			files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 			for _, f := range files {
 				if strings.HasSuffix(f, "_test.go") {
@@ -1132,6 +1138,23 @@ func readEmbedded(root string) ([]string, error) {
 	}
 	slices.Sort(sets)
 	return sets, nil
+}
+
+// isRepositoryModule reports whether path is the path of the root module or of one of the
+// modules of the repository.
+func isRepositoryModule(path string) bool {
+	for _, m := range modules {
+		if m == "." {
+			if path == modPath {
+				return true
+			}
+			continue
+		}
+		if path == modPath+"/"+m {
+			return true
+		}
+	}
+	return false
 }
 
 // sameDir reports whether a and b name one directory.

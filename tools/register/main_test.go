@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -542,19 +540,17 @@ func nestedEmbedTree(t testing.TB) string {
 // U7 (ADR-054 decisions 5 and 12).
 func TestNestedModuleEmbeddedFileIsClassified(t *testing.T) {
 	t.Setenv("GOWORK", "")
-	expectfail.Run(t, "readEmbedded skips the packages of the nested modules of the repository", func(t testing.TB) {
-		root := nestedEmbedTree(t)
-		embedded, err := readEmbedded(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(embedded, "sdk/remote/data.txt") {
-			t.Errorf("readEmbedded returns %v, want sdk/remote/data.txt", embedded)
-		}
-		if err := runCheck(root); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
-			t.Errorf("U7 on a nested module that embeds an unclassified file: %v, want a finding naming sdk/remote/data.txt", err)
-		}
-	})
+	root := nestedEmbedTree(t)
+	embedded, err := readEmbedded(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(embedded, "sdk/remote/data.txt") {
+		t.Errorf("readEmbedded returns %v, want sdk/remote/data.txt", embedded)
+	}
+	if err := runCheck(root); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
+		t.Errorf("U7 on a nested module that embeds an unclassified file: %v, want a finding naming sdk/remote/data.txt", err)
+	}
 }
 
 // Every file that a //go:embed of the package graph of aiops or aiopsctl embeds is
