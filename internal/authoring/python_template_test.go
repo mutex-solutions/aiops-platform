@@ -262,8 +262,12 @@ func TestPythonPipNoticeNamesItsMember(t *testing.T) {
 // The image's wheel omits its vendors' licence files. The digest covers the
 // 21 texts from the matching source release with their version and path headings
 // (licence record 12.6.1). A missing or truncated text must fail the template job.
+// The digest stops at ## Additional notices, which heads the author files of pip and
+// Pygments. That tail has a digest of its own, because trimming it in the template and
+// the example together leaves both this digest and the example's comparison intact.
 func TestPythonPipNoticeCarriesTheVendorTexts(t *testing.T) {
 	const want = "81055ce48b1510d4afdf4bdf637a6d82903e45171a3204b798e4895448d5c378"
+	const authorsWant = "68c9bd875916ce9bb2f7341eacd5a2100433888dd64502460b1711563ac2c820"
 	notice := pythonTemplate(t, "stampers")["THIRD_PARTY_LICENSES/pip-LICENSE.txt"]
 	start := bytes.Index(notice, []byte("## CacheControl 0.14.1: cachecontrol/LICENSE.txt\n"))
 	end := bytes.Index(notice, []byte("## Additional notices\n"))
@@ -271,6 +275,16 @@ func TestPythonPipNoticeCarriesTheVendorTexts(t *testing.T) {
 		t.Error("pip notice lacks the vendor texts of pip 25.0.1")
 	} else if sum := sha256.Sum256(notice[start:end]); hex.EncodeToString(sum[:]) != want {
 		t.Errorf("pip vendor texts: SHA-256 %x, want %s", sum, want)
+	}
+	// Under that heading are pip's AUTHORS.txt from the wheel, SHA-256
+	// 1eace90552df4f5941b61a907e20e555e16483ae6127b650bef5a1a2af8102c0, and Pygments'
+	// AUTHORS from the matching source release, SHA-256
+	// 444102887ca434ca85baa124dfae803cdbd67ba8ab4943aaa24ebb13712fb73c, with the
+	// headings that name them (licence record 12.6.1).
+	if end < 0 || end+len("## Additional notices\n") >= len(notice) {
+		t.Error("pip notice lacks the author files of pip and Pygments")
+	} else if sum := sha256.Sum256(notice[end:]); hex.EncodeToString(sum[:]) != authorsWant {
+		t.Errorf("pip additional notices: SHA-256 %x, want %s", sum, authorsWant)
 	}
 	for _, c := range baseImage(t).Contains {
 		if c.Package != "pip 25.0.1" {
