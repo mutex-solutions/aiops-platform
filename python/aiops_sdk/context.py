@@ -71,8 +71,6 @@ class CallbackEnvelope:
         _text.check("aiops.remote.v0.Callback.method", method)
         if self._deadline is None:
             raise errors.NoDeadline("a callback needs a deadline: its timeout is what is left of the deadline of the plugin's call")
-        if len(payload) + len(handle or b"") + 1024 > errors.MESSAGE_BYTES:
-            raise errors.bound(f"a callback of {len(payload)} bytes of payload, over the bound of {errors.MESSAGE_BYTES}")
         return self._activation.callback(self._deadline, self._cancelled, self._definition, method, payload, handle)
 
 

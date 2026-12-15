@@ -835,7 +835,6 @@ def test_a_callback_rounds_its_timeout_up_and_returns_the_payload():
     assert answers == [b"answer"]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a callback is refused by payload plus overhead, not the encoded frame bound")
 def test_a_callback_bound_is_measured_on_the_encoded_frame():
     # Decision 19 bounds the message as encoded: a payload of MESSAGE_BYTES-512 fits
     # its Callback frame, although len(payload)+1024 is over the bound.
