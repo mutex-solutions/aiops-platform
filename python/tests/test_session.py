@@ -599,7 +599,6 @@ def test_an_error_of_config_updated_ends_with_its_status(monkeypatch):
     stage.close()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: two Registrations can reach the wire out of effect-id order")
 def test_effect_ids_increase_under_concurrent_registration():
     host = Host(declarations(contributions=contributions(Echoer, Second), definitions=(echoers_v0.DEFINITION,)))
     stage = Stage(host)

@@ -323,24 +323,36 @@ class Session:
             _text.check_message(register)
         except _text.Utf8Error as exc:
             return errors.status_of(exc)
-        with activation.lock:
-            if not activation.active:
-                return errors.status_of(errors.inactive(errors.INACTIVE_EFFECT))
-            activation.next_effect += 1
-            effect = activation.next_effect
-            activation.targets[effect] = target
-        register.effect_id = effect
-        try:
-            answer = self.ask(remote_v0_pb2.PluginFrame(register=register))
-        except errors.RemoteError as refusal:
-            # No frame left the SDK. Only a refusal in a peer's Result becomes UNKNOWN.
-            status = errors.status_of(refusal)
-        else:
-            if answer is None:
+        effect = 0
+        status = None
+        waiter = None
+        with self.sending:
+            if self.done.is_set():
                 return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
-            status = read(answer.result.status)
-            if not status.ok():
-                status = errors.Status(errors.UNKNOWN, "", status.message)
+            with activation.lock:
+                if not activation.active:
+                    return errors.status_of(errors.inactive(errors.INACTIVE_EFFECT))
+                activation.next_effect += 1
+                effect = activation.next_effect
+                activation.targets[effect] = target
+            register.effect_id = effect
+            frame = remote_v0_pb2.PluginFrame(register=register)
+            try:
+                waiter = self.put(frame)
+            except errors.RemoteError as refusal:
+                # No frame left the SDK. Only a refusal in a peer's Result becomes UNKNOWN.
+                status = errors.status_of(refusal)
+        if status is None:
+            try:
+                answer = self.wait(frame.id, waiter)
+            except errors.RemoteError as refusal:
+                status = errors.status_of(refusal)
+            else:
+                if answer is None:
+                    return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
+                status = read(answer.result.status)
+                if not status.ok():
+                    status = errors.Status(errors.UNKNOWN, "", status.message)
         if not status.ok():
             with activation.lock:
                 activation.targets.pop(effect, None)
