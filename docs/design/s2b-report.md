@@ -2774,9 +2774,50 @@ alternative of printing a line for each success would change the CLI.
 
   The archive failure of `d954548e` is recorded separately in §5.
 
+- (ca) **Seventh whole-step round on `1c9ae710`**, 2026-12-16. The six
+  reviews reported one low finding. Integration checks found one medium
+  and one further low issue, for a total of no high, one medium and two low.
+  1. **Starting a dial** (medium). The last check of the time was before
+     session and context setup, not just before the dial. `d2501494` pauses
+     context setup on a synthetic clock. `974b24bf` checks the original
+     bound again after setup. The extra quarter used to calculate the
+     handshake deadline does not extend the reconnect budget (ADR-041
+     decisions 16 and 18).
+  2. **An absent instance** (low). The test counted only immediate reports.
+     `11c6560a` checks for exactly one proxy report per load, whether the
+     last dial got no answer or the endpoint was reported on a recheck
+     (ADR-041 decisions 18 and 37). The offer schedule is unchanged.
+  3. **Python plugin names** (low). The Go binary path check rejected
+     `acme/tests` and `acme/fixtures` for Python, which writes no such
+     binary. `6b290724` limits the check to remote Go after the failing
+     cases in `c20b3da0` (ADR-048 decision 28; ADR-061 decisions 50 and 51).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round seven, 2026-12-16.** Local archive runs of `59b13721` and
+`8839c93e` failed the old reconnect test. They measured from the instance's
+return, before the proxy starts its budget (see `98da0072`). Those logs do
+not show whether a dial started after the actual budget end. A separate
+run on `1c9ae710` did: one of ten race-built repetitions observed a dial
+86.34 ms past the proxy's own budget end. This did not trace where the
+delay occurred. Pausing during context setup showed a reproducible gap:
+the proxy dialled at 60 and 61 ms with a 60 ms budget. With `974b24bf`,
+100 repetitions of the boundary test passed, including a dial one
+nanosecond before expiry, and ten real-time repetitions passed.
+
+Two retries of `59b13721` failed the absent-instance assertion. Both logs
+held six immediate reports and one on recheck. Delaying each lookup by
+520 ms reproduced the miscount. With `11c6560a` the test passed both
+normally and with the delay; suppressing a report still failed it. The
+proxy and echo packages passed under the race detector on the combined
+tree. These checks do not replace any required per-commit archive run.
+
+The Python names passed with the real templates on `6b290724`, as did
+the remote Go refusal and connector checks. At 7,095 lines for the
+operations library and 1,177 for the remote plugin including its proxy,
+the existing caps of 7,900 and 1,300 still follow G5-D30.
 
 **Nested operations tests, 2026-12-16.** On `d954548e` the operations
 package passed the direct race run in 564.111 s. Step 4 of the subsequent
