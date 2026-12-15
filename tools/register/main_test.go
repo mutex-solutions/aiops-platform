@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -62,7 +64,7 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "sha256:0000000000000000000000000000000000000000000000000000000000000000", key: store}
+      - {ref: "example.org/store@sha256:0000000000000000000000000000000000000000000000000000000000000000", key: store}
     licence: AGPL-3.0-only
     verdict: ok-with-conditions
     modes: [pull]
@@ -709,7 +711,7 @@ func TestLicenceLexicalErrorsAreRejected(t *testing.T) {
 // decision 3, table row images); the builder image, which the project builds itself and
 // whose evidence names dist/builder/image.yaml, is exempt.
 func TestImagesRequiredWhenPulledOrShipped(t *testing.T) {
-	const images = "    images:\n      - {ref: \"sha256:0000000000000000000000000000000000000000000000000000000000000000\", key: store}\n"
+	const images = "    images:\n      - {ref: \"example.org/store@sha256:0000000000000000000000000000000000000000000000000000000000000000\", key: store}\n"
 	pulled := strings.Replace(base, images, "", 1)
 	if pulled == base {
 		t.Fatal("base holds no images of store")
@@ -722,6 +724,51 @@ func TestImagesRequiredWhenPulledOrShipped(t *testing.T) {
 		t.Errorf("U7 passes a shipped upstream image with no images: %q", got)
 	}
 }
+
+// Each image of an entry is a reference by digest, with the role key that a chart,
+// compose file or template holds it under (ADR-054 decision 3): a bare digest is no
+// reference, a tag without a digest is not pinned, and the key may not be empty. The
+// existing tag-and-digest, qcow2-and-digest and repository-and-digest rows stay valid.
+func TestImagesAreReferencesByDigestWithAKey(t *testing.T) {
+	const (
+		zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+		row   = "    images:\n      - {ref: \"" + fullRefForTest + "\", key: store}\n"
+	)
+	with := func(t testing.TB, images string) string {
+		t.Helper()
+		src := strings.Replace(base, row, images, 1)
+		if src == base {
+			t.Fatal("base holds no images of store")
+		}
+		return src
+	}
+	expectfail.Run(t, "U7 accepts an image row without a digest reference or with an empty key", func(t testing.TB) {
+		for _, tc := range []struct{ name, images, want string }{
+			{"bare digest", "    images:\n      - {ref: \"sha256:" + zeros + "\", key: store}\n", "not a reference by digest"},
+			{"tag without a digest", "    images:\n      - {ref: \"example.org/store:latest\", key: store}\n", "not a reference by digest"},
+			{"short digest", "    images:\n      - {ref: \"example.org/store@sha256:abc\", key: store}\n", "not a reference by digest"},
+			{"empty key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\", key: \"\"}\n", "has no key"},
+			{"missing key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\"}\n", "has no key"},
+		} {
+			got := run(t, with(t, tc.images), baseInputs())
+			if !slices.ContainsFunc(got, func(s string) bool {
+				return strings.Contains(s, "store: image") && strings.Contains(s, tc.want)
+			}) {
+				t.Errorf("%s: want a finding with %q, got: %q", tc.name, tc.want, got)
+			}
+		}
+		valid := "    images:\n" +
+			"      - {ref: \"postgres:16.15-trixie@sha256:" + zeros + "\", key: one}\n" +
+			"      - {ref: \"Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:" + zeros + "\", key: two}\n" +
+			"      - {ref: \"docker.io/library/python@sha256:" + zeros + "\", key: three}\n"
+		if got := run(t, with(t, valid), baseInputs()); len(got) != 0 {
+			t.Errorf("U7 rejects tag, qcow2 or repository references by digest: %q", got)
+		}
+	})
+}
+
+// fullRefForTest is the valid image reference of base.
+const fullRefForTest = "example.org/store@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // The readers of 00 §3.2, of the AGPL boundary list and of the licence record find
 // what the documents hold.

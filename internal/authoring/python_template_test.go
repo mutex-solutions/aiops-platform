@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -189,16 +190,22 @@ func TestPythonTemplateDependencies(t *testing.T) {
 func TestPythonTemplateContainerfile(t *testing.T) {
 	e := baseImage(t)
 	file := string(pythonTemplate(t, "stampers")["Containerfile"])
-	for _, w := range []string{"FROM docker.io/library/python@" + e.Images[0].Ref, "COPY . /plugin", "WORKDIR /plugin",
+	for _, w := range []string{"COPY . /plugin", "WORKDIR /plugin",
 		"RUN pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt",
 		"RUN pip install --no-index --find-links wheels --no-deps -r requirements.txt", "RUN pip check"} {
 		if !strings.Contains(file, w) {
 			t.Errorf("the Containerfile lacks %q:\n%s", w, file)
 		}
 	}
-	if !strings.HasPrefix(e.Images[0].Ref, "sha256:") || e.Images[0].Key != "the base image of the Containerfile of the template" {
-		t.Errorf("the entry python-base-image names %+v, want the manifest digest under the name of the build file", e.Images)
-	}
+	expectfail.Run(t, "the register entry names a bare digest and not the full reference of the Containerfile", func(t testing.TB) {
+		if !strings.Contains(file, "FROM "+e.Images[0].Ref) {
+			t.Errorf("the Containerfile lacks %q:\n%s", "FROM "+e.Images[0].Ref, file)
+		}
+		repo, digest, ok := strings.Cut(e.Images[0].Ref, "@")
+		if !ok || repo != "docker.io/library/python" || !strings.HasPrefix(digest, "sha256:") || e.Images[0].Key != "the base image of the Containerfile of the template" {
+			t.Errorf("the entry python-base-image names %+v, want docker.io/library/python@sha256:<digest> under the name of the build file", e.Images)
+		}
+	})
 }
 
 // The notices: NOTICE is python/'s, byte for byte, and THIRD_PARTY_LICENSES holds one text
@@ -215,6 +222,16 @@ func TestPythonTemplateNotices(t *testing.T) {
 	if !bytes.Equal(files["NOTICE"], notice) {
 		t.Errorf("NOTICE is not python/NOTICE")
 	}
+	repo, digestPart, hasDigest := strings.Cut(e.Images[0].Ref, "@")
+	digest := e.Images[0].Ref
+	if hasDigest {
+		digest = digestPart
+	}
+	expectfail.Run(t, "the register entry names a bare digest and the notices do not carry the image reference", func(t testing.TB) {
+		if !hasDigest || repo != "docker.io/library/python" || !strings.HasPrefix(digest, "sha256:") {
+			t.Errorf("the entry python-base-image names %+v, want docker.io/library/python@sha256:<digest> for its notice headers", e.Images)
+		}
+	})
 	texts := map[string]string{}
 	for name, text := range files {
 		if strings.HasPrefix(name, "THIRD_PARTY_LICENSES/") {
@@ -232,7 +249,7 @@ func TestPythonTemplateNotices(t *testing.T) {
 				continue
 			}
 			found = true
-			for _, w := range []string{e.Images[0].Ref, "sha256:", "licence record 12.6"} {
+			for _, w := range []string{digest, "sha256:", "licence record 12.6"} {
 				if !strings.Contains(first, w) {
 					t.Errorf("%s begins %q, which names no %q", name, first, w)
 				}
