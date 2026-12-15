@@ -98,6 +98,8 @@ type Options struct {
 	Adapters     []Adapter
 	Callbacks    []Callback
 	Release      string
+
+	reconnectEnd func(time.Time) // a hook of the tests, called with the end of each reconnect budget
 }
 
 // replica is the first part of each activation id: 16 bytes that the process draws once,
@@ -753,7 +755,7 @@ func (r *row) lost(s *session, why error) error {
 // and no report names it (answer G2-Q1). A session lost before Activated is a loss, and
 // the budget runs again from it, since it was ACTIVE on the wire.
 func (r *row) reconnect(std context.Context) error {
-	end := time.Now().Add(r.t.Budget)
+	end := r.reconnectBudget()
 	var last *session
 	for time.Now().Before(end) {
 		if !sleep(std, min(jitter(r.wait, r.t.Jitter), time.Until(end))) {
@@ -777,11 +779,21 @@ func (r *row) reconnect(std context.Context) error {
 			if err := r.lost(s, err); err != nil {
 				return err
 			}
-			last, end = nil, time.Now().Add(r.t.Budget)
+			last, end = nil, r.reconnectBudget()
 		}
 	}
 	r.report(std, last, "reconnect")
 	return nil
+}
+
+// reconnectBudget starts a reconnect budget and returns its end, passing it to the test
+// hook of the options of r.
+func (r *row) reconnectBudget() time.Time {
+	end := time.Now().Add(r.t.Budget)
+	if r.o.reconnectEnd != nil {
+		r.o.reconnectEnd(end)
+	}
+	return end
 }
 
 // report reports the instance that last got no answer to sidecars, with its attempt value,
