@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The remote Go template requires all five SDK modules directly before
@@ -136,6 +134,8 @@ func TestExitHelperRunnerOutcomes(t *testing.T) {
 	}
 }
 
+const pytestNode = "tests/test_acme_stamper_remote.py::test_conformance"
+
 // P2 requires the generated case itself to pass; pytest exits zero with its
 // only case skipped.
 func TestExitHelperPytestPassed(t *testing.T) {
@@ -146,20 +146,20 @@ func TestExitHelperPytestPassed(t *testing.T) {
 		"=================================== short test summary info ===================================\n" +
 		"PASSED tests/test_acme_stamper_remote.py::test_conformance\n" +
 		"============================== 1 passed in 0.42s ==============================\n"
-	if err := CheckPytestPassed(good); err != nil {
+	if err := CheckPytestPassed(good, pytestNode); err != nil {
 		t.Fatalf("a passing generated test is refused: %v", err)
 	}
 	const skipped = "tests/test_acme_stamper_remote.py s                                      [100%]\n" +
 		"============================== 1 skipped in 0.01s ==============================\n"
-	if err := CheckPytestPassed(skipped); err == nil || !strings.Contains(err.Error(), "1 passed") {
+	if err := CheckPytestPassed(skipped, pytestNode); err == nil || !strings.Contains(err.Error(), "1 passed") {
 		t.Errorf("the recorded skipped run: %v, want a refusal naming the missing passed", err)
 	}
 	mixed := "PASSED tests/test_acme_stamper_remote.py::test_conformance\n" +
 		"============================== 1 passed, 1 skipped in 0.42s ==============================\n"
-	if err := CheckPytestPassed(mixed); err == nil || !strings.Contains(err.Error(), "skipped") {
+	if err := CheckPytestPassed(mixed, pytestNode); err == nil || !strings.Contains(err.Error(), "skipped") {
 		t.Errorf("a mixed run: %v, want a refusal naming skipped", err)
 	}
-	if err := CheckPytestPassed("============================== 1 passed in 0.42s ==============================\n"); err == nil {
+	if err := CheckPytestPassed("============================== 1 passed in 0.42s ==============================\n", pytestNode); err == nil {
 		t.Error("a summary without the PASSED case line passed")
 	}
 }
@@ -170,11 +170,19 @@ func TestExitHelperPytestPassedExactNode(t *testing.T) {
 	const wrongNode = "=================================== short test summary info ===================================\n" +
 		"PASSED tests/test_other.py::test_conformance\n" +
 		"============================== 1 passed in 0.42s ==============================\n"
-	expectfail.Run(t, "CheckPytestPassed accepts any passed test under tests/, not the fixed generated node id of acme/stamper-remote", func(t testing.TB) {
-		if err := CheckPytestPassed(wrongNode); err == nil {
-			t.Fatal("a pass of another test node was accepted")
-		}
-	})
+	if err := CheckPytestPassed(wrongNode, pytestNode); err == nil {
+		t.Fatal("a pass of another test node was accepted")
+	}
+	wrongName := "PASSED tests/test_acme_stamper_remote.py::test_other\n" +
+		"============================== 1 passed in 0.42s ==============================\n"
+	if err := CheckPytestPassed(wrongName, pytestNode); err == nil {
+		t.Fatal("a pass of another test function in the generated file was accepted")
+	}
+	suffixed := "PASSED tests/test_acme_stamper_remote.py::test_conformance extra\n" +
+		"============================== 1 passed in 0.42s ==============================\n"
+	if err := CheckPytestPassed(suffixed, pytestNode); err == nil {
+		t.Fatal("a PASSED line with extra text after the node id was accepted")
+	}
 }
 
 // A runtime that verify leaves as it found it has no added container,

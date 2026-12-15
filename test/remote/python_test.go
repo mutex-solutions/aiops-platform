@@ -88,7 +88,7 @@ func fillStamper(t *testing.T, x *exitenv.Exit, py, author *exitenv.Machine, dir
 	if r.Code != 0 {
 		t.Fatalf("pytest tests: exit %d\n%s%s", r.Code, r.Out, r.ErrOut)
 	}
-	if err := exitenv.CheckPytestPassed(r.Out + r.ErrOut); err != nil {
+	if err := exitenv.CheckPytestPassed(r.Out+r.ErrOut, "tests/test_acme_stamper_remote.py::test_conformance"); err != nil {
 		t.Fatalf("the generated pytest case did not pass: %v", err)
 	}
 	rep := checkReport(t, p, dir, "p2", 0, operations.StepNotRun)

@@ -73,9 +73,10 @@ func CheckRunnerOutcomes(out, definition string, pass, fail []string) error {
 var pytestSummary = regexp.MustCompile(`(?m)^=+ (\d+) passed in .* =+$`)
 
 // CheckPytestPassed holds the output of the generated Python test to one
-// passed test and no skipped, failed or errored one. A zero exit status
-// alone also admits a run whose only case was skipped (§4 (bs) 4).
-func CheckPytestPassed(out string) error {
+// passed test at the exact node id of the generated test, and no skipped,
+// failed or errored one. A zero exit status alone also admits a run whose only
+// case was skipped (§4 (bs) 4; §4 (by)).
+func CheckPytestPassed(out, node string) error {
 	m := pytestSummary.FindAllStringSubmatch(out, -1)
 	if len(m) != 1 || m[0][1] != "1" {
 		return fmt.Errorf("pytest summary does not say 1 passed: %q", out)
@@ -85,10 +86,16 @@ func CheckPytestPassed(out string) error {
 			return fmt.Errorf("pytest output holds %q: %q", word, out)
 		}
 	}
-	if !strings.Contains(out, "PASSED tests/") {
-		return fmt.Errorf("pytest -rA named no passed test: %q", out)
+	if node == "" {
+		return fmt.Errorf("no generated test node id given: %q", out)
 	}
-	return nil
+	want := "PASSED " + node
+	for line := range strings.Lines(out) {
+		if strings.TrimRight(line, "\r\n") == want {
+			return nil
+		}
+	}
+	return fmt.Errorf("pytest -rA named no passed test %q: %q", node, out)
 }
 
 // DiffLines returns the entries added and removed between two sorted
