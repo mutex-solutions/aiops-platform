@@ -1263,6 +1263,24 @@ func Run(t *testing.T, mount Mount) {
 				t.Errorf("remote home lock entry = %+v; want its digest", l)
 			}
 		})
+		rec.Run(t, "operations.O48 the notes of a write that was not kept name no work the restore undid", func(t *testing.T) {
+			rejected := func() Setup {
+				return Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}}
+			}
+			u := use(t, mount, rejected())
+			before := u.home()
+			ch, err := u.ops.Enable(t.Context(), u.row(Row))
+			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home(), before) || hasNote(ch, "copied") {
+				t.Errorf("Enable rolled back = %+v, %v; want ErrSubmission, the home restored and no note of a copied profile", ch, err)
+			}
+			u = use(t, mount, rejected())
+			spec := u.signedPack()
+			before = u.home()
+			ch, err = u.ops.Install(t.Context(), operations.InstallRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", Spec: spec})
+			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home(), before) || hasNote(ch, "copied") {
+				t.Errorf("Install rolled back = %+v, %v; want ErrSubmission, the home restored and no note of a copied profile", ch, err)
+			}
+		})
 		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
 
 		rec.Run(t, caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
