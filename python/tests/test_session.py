@@ -310,7 +310,6 @@ def kernel_hello():
     return handshake_pb2.Hello(majors=[0], kind=handshake_pb2.KERNEL).SerializeToString()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a stale connection entry refuses a new Hello from the same peer")
 def test_a_new_hello_from_the_same_peer_after_a_closed_connection_is_accepted():
     """A connection that ended before its Session does not refuse a new connection (ADR-041 d2, d5)."""
     host = serve_host(SimpleNamespace(kernel_der=None))
@@ -323,7 +322,6 @@ def test_a_new_hello_from_the_same_peer_after_a_closed_connection_is_accepted():
     assert list(hello.majors) == list(serve.MAJORS) and hello.kind == handshake_pb2.PLUGIN
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: Host.connections keeps an entry after its session ends")
 def test_the_connections_map_is_empty_after_the_sessions_end():
     """The connection entry is removed when its session ends (ADR-041 d5)."""
     host = serve_host()
@@ -358,7 +356,6 @@ class CallbackContext(FakeContext):
             callback()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a closed Hello call leaves its connection entry in the map")
 def test_the_connections_map_is_empty_after_a_closed_hello_call():
     """The connection entry is removed when its Hello call ends without a Session (ADR-041 d2, d5)."""
     host = serve_host(SimpleNamespace(kernel_der=None))
