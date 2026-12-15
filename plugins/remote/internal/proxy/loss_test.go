@@ -25,6 +25,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -589,6 +590,16 @@ func TestLoss(t *testing.T) {
 				}
 				back.Store(true)
 				until(t, "a report of the line that came back", func() bool { _, reports := l.count(); return reports == 1 })
+				expectfail.Run(t, "the mount has no row-3 reason after sidecars.Report of the line that came back", func(t testing.TB) {
+					const want = `the instance of acme/echo did not answer: run "aiopsctl plugin start acme/echo"`
+					got := ""
+					if p := w.reason.Load(); p != nil {
+						got = *p
+					}
+					if got != want {
+						t.Fatalf("on a reconnect %v: the mount reason %q after sidecars.Report of the line that came back, want %q", reconnect, got, want)
+					}
+				})
 				w.want(f, kernel.Pending)
 				l.set(true) // the next offer
 				if err := w.root.Notify(context.Background(), sidecars.Key); err != nil {
