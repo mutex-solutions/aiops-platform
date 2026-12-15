@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -634,14 +636,26 @@ func TestPythonTLS(t *testing.T) {
 			home, other := pair(tb, id), pair(tb, id)
 			address := "127.0.0.1:" + freePort(tb)
 			i := start(tb, "stamper_volatile", address, "AIOPS_REMOTE_CREDENTIALS="+credentials(home, id))
-			if _, err := kernelside.Dial(context.Background(), address, files(other, id), proxytest.Short); err == nil {
-				tb.Fatal("a dialler of another pair was accepted")
-			}
-			if log := i.logs.String(); strings.Contains(log, "accepted a Hello") {
-				tb.Fatalf("the plugin accepted a Hello over another pair:\n%s", log)
-			}
+			client := files(other, id)
+			client.Pin = files(home, id).Pin
+			wantClientRefusal(tb, i, client)
 		}(t)
 	})
+	for _, signer := range []string{"kernel", "instance"} {
+		t.Run("a different certificate signed by the "+signer+" is refused", func(t *testing.T) {
+			python(t)
+			id := "aiops-test/stamper-volatile"
+			home := pair(t, id)
+			dir := credentials(home, id)
+			signerDir := dir
+			if signer == "kernel" {
+				signerDir = filepath.Dir(files(home, id).Cert)
+			}
+			client := signedTestClient(t, home, id, signerDir)
+			i := start(t, "stamper_volatile", net.JoinHostPort(net.IPv4(127, 0, 0, 1).String(), freePort(t)), "AIOPS_REMOTE_CREDENTIALS="+dir)
+			wantClientRefusal(t, i, client)
+		})
+	}
 	t.Run("an older kernel pair is refused after the renewal", func(t *testing.T) {
 		python(t)
 		func(tb testing.TB) {
@@ -656,20 +670,60 @@ func TestPythonTLS(t *testing.T) {
 				tb.Fatalf("the handshake before the renewal: %v", err)
 			}
 			conn.Close()
-			// plugin renew-kernel writes the new kernel.pem into the instance's directory and
-			// restarts the unit; here the directory is replaced and the process started again.
+			// Renew only the kernel. The instance and its pin stay the same.
 			stop(tb, first)
-			copyDir(tb, credentials(renewed, id), credentials(old, id))
-			second := start(tb, "stamper_volatile", address, "AIOPS_REMOTE_CREDENTIALS="+credentials(old, id))
-			if _, err := kernelside.Dial(context.Background(), address, files(old, id), proxytest.Short); err == nil {
-				tb.Fatal("a dialler that holds the older kernel pair was accepted after the renewal")
+			cert, err := os.ReadFile(files(renewed, id).Cert)
+			if err != nil {
+				tb.Fatal(err)
 			}
-			conn = dial(tb, address, renewed, id)
+			if err := os.WriteFile(filepath.Join(credentials(old, id), "kernel.pem"), cert, 0o600); err != nil {
+				tb.Fatal(err)
+			}
+			second := start(tb, "stamper_volatile", address, "AIOPS_REMOTE_CREDENTIALS="+credentials(old, id))
+			wantClientRefusal(tb, second, files(old, id))
+			client := files(renewed, id)
+			client.Pin = files(old, id).Pin
+			conn, err = kernelside.Dial(ctx, address, client, proxytest.Short)
+			if err != nil {
+				tb.Fatalf("the new kernel pair: %v", err)
+			}
+			defer conn.Close()
 			if err := conn.Handshake(ctx, peer(tb, second.dir, activation(14, 1), nil)); err != nil {
 				tb.Fatalf("the handshake after the renewal: %v", err)
 			}
 		}(t)
 	})
+}
+
+// The client must recognize the instance. A bad server pin or an unavailable
+// process is not evidence of a refusal on the plugin side (ADR-041 decision 54).
+func wantClientRefusal(t testing.TB, i *instance, client kernelside.Files) {
+	t.Helper()
+	before := len(i.logs.String())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := kernelside.Dial(ctx, i.address(), client, proxytest.Short)
+	if err == nil {
+		conn.Close()
+		t.Fatal("the plugin accepted a different kernel pair")
+	}
+	if strings.Contains(err.Error(), "is not the pinned instance") {
+		t.Fatalf("the client refused the instance before the plugin could check the kernel: %v", err)
+	}
+	for {
+		log := i.logs.String()[before:]
+		if strings.Contains(log, "accepted a Hello") {
+			t.Fatal("the plugin accepted a Hello from a different kernel pair")
+		}
+		if strings.Contains(log, "CERTIFICATE_VERIFY_FAILED") {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no certificate refusal in the plugin log: %s (dial: %v)", log, err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // stamp makes a Stamp call and returns its reply.

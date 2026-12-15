@@ -11,6 +11,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -495,6 +496,31 @@ func credentials(home, id string) string {
 	return filepath.Join(home, "remote", "instances", filepath.FromSlash(id))
 }
 
+// signedTestClient makes an otherwise independent client in a throwaway home.
+// Its certificate has the signature of one of the test pairs but is not the
+// certificate pinned by the test instance (ADR-041 decisions 21 and 37).
+func signedTestClient(t testing.TB, home, id, signerDir string) kernelside.Files {
+	t.Helper()
+	issuer, err := tls.LoadX509KeyPair(filepath.Join(signerDir, "cert.pem"), filepath.Join(signerDir, "key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := files(pair(t, id), id)
+	client.Pin = files(home, id).Pin
+	leaf, err := tls.LoadX509KeyPair(client.Cert, client.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf.Leaf, issuer.Leaf, leaf.Leaf.PublicKey, issuer.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(client.Cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
 // dial is the TLS dial of decision 28 of the kernel side.
 func dial(t testing.TB, address, home, id string) *kernelside.Conn {
 	t.Helper()
@@ -504,27 +530,6 @@ func dial(t testing.TB, address, home, id string) *kernelside.Conn {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
-}
-
-// copyDir replaces the files of dst with those of src.
-func copyDir(t testing.TB, src, dst string) {
-	t.Helper()
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(src, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dst, e.Name()), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 // statusOf is the status that err crosses as, read as the kernel side reads one
