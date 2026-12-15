@@ -192,6 +192,9 @@ var (
 	idPattern   = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 	rowPattern  = regexp.MustCompile(`^[LT][0-9]+$`)
 	licenceID   = regexp.MustCompile(`[A-Za-z0-9.+-]+`)
+	// An image reference by digest: a nonempty repository or file name, optionally
+	// with a tag, then @ and a SHA-256 digest (ADR-054 decision 3).
+	imageRefPattern = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 )
 
 // byName is a licence that the owner's delegation recorded by name, with the entry it
@@ -390,6 +393,14 @@ func check(r register, in inputs) []string {
 		}
 		if needsImages(e) && len(e.Images) == 0 {
 			fail(id, "images is required when an image is pulled or shipped (ADR-054 decision 3)")
+		}
+		for _, im := range e.Images {
+			if !imageRefPattern.MatchString(im.Ref) {
+				fail(id, "image %q is not a reference by digest (ADR-054 decision 3)", im.Ref)
+			}
+			if im.Key == "" {
+				fail(id, "image %q has no key (ADR-054 decision 3)", im.Ref)
+			}
 		}
 		ids, badElected, badExpr := licenceIDsForModes(e.Licence, e.Elected)
 		if badExpr {

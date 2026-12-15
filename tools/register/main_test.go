@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -742,29 +740,27 @@ func TestImagesAreReferencesByDigestWithAKey(t *testing.T) {
 		}
 		return src
 	}
-	expectfail.Run(t, "U7 accepts an image row without a digest reference or with an empty key", func(t testing.TB) {
-		for _, tc := range []struct{ name, images, want string }{
-			{"bare digest", "    images:\n      - {ref: \"sha256:" + zeros + "\", key: store}\n", "not a reference by digest"},
-			{"tag without a digest", "    images:\n      - {ref: \"example.org/store:latest\", key: store}\n", "not a reference by digest"},
-			{"short digest", "    images:\n      - {ref: \"example.org/store@sha256:abc\", key: store}\n", "not a reference by digest"},
-			{"empty key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\", key: \"\"}\n", "has no key"},
-			{"missing key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\"}\n", "has no key"},
-		} {
-			got := run(t, with(t, tc.images), baseInputs())
-			if !slices.ContainsFunc(got, func(s string) bool {
-				return strings.Contains(s, "store: image") && strings.Contains(s, tc.want)
-			}) {
-				t.Errorf("%s: want a finding with %q, got: %q", tc.name, tc.want, got)
-			}
+	for _, tc := range []struct{ name, images, want string }{
+		{"bare digest", "    images:\n      - {ref: \"sha256:" + zeros + "\", key: store}\n", "not a reference by digest"},
+		{"tag without a digest", "    images:\n      - {ref: \"example.org/store:latest\", key: store}\n", "not a reference by digest"},
+		{"short digest", "    images:\n      - {ref: \"example.org/store@sha256:abc\", key: store}\n", "not a reference by digest"},
+		{"empty key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\", key: \"\"}\n", "has no key"},
+		{"missing key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\"}\n", "has no key"},
+	} {
+		got := run(t, with(t, tc.images), baseInputs())
+		if !slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "store: image") && strings.Contains(s, tc.want)
+		}) {
+			t.Errorf("%s: want a finding with %q, got: %q", tc.name, tc.want, got)
 		}
-		valid := "    images:\n" +
-			"      - {ref: \"postgres:16.15-trixie@sha256:" + zeros + "\", key: one}\n" +
-			"      - {ref: \"Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:" + zeros + "\", key: two}\n" +
-			"      - {ref: \"docker.io/library/python@sha256:" + zeros + "\", key: three}\n"
-		if got := run(t, with(t, valid), baseInputs()); len(got) != 0 {
-			t.Errorf("U7 rejects tag, qcow2 or repository references by digest: %q", got)
-		}
-	})
+	}
+	valid := "    images:\n" +
+		"      - {ref: \"postgres:16.15-trixie@sha256:" + zeros + "\", key: one}\n" +
+		"      - {ref: \"Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:" + zeros + "\", key: two}\n" +
+		"      - {ref: \"docker.io/library/python@sha256:" + zeros + "\", key: three}\n"
+	if got := run(t, with(t, valid), baseInputs()); len(got) != 0 {
+		t.Errorf("U7 rejects tag, qcow2 or repository references by digest: %q", got)
+	}
 }
 
 // fullRefForTest is the valid image reference of base.

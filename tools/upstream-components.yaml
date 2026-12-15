@@ -1243,7 +1243,7 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
+      - {ref: "docker.io/library/python@sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
     pin: 3.12.16-slim-trixie
     licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD AND Apache-2.0 AND BSD-3-Clause AND ISC AND MPL-2.0
     verdict: ok-with-conditions
