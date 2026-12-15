@@ -305,7 +305,23 @@ func TestAnAbsentInstanceCostsOneLoadAMinute(t *testing.T) {
 	tm := proxytest.Short
 	tm.Handshake = 500 * time.Millisecond // no dial is answered
 	k, f, _ := world(t, h, tm, nil)
-	pending(t, k, f, 1)
+	// The proxy reports either the unanswered dial or the line found on a
+	// recheck if the last lookup ran past the handshake wait. Count one
+	// report per load, not the separate provider notice for the first hold.
+	checkReport := func(load int) {
+		t.Helper()
+		pending(t, k, f, load)
+		n := 0
+		for line := range strings.Lines(k.Logs()) {
+			if strings.Contains(line, " reported to sidecars,") && strings.Contains(line, " plugin="+ID+" step=load ") {
+				n++
+			}
+		}
+		if n != load {
+			t.Fatalf("%d log lines report the instance after %d loads, want one per load", n, load)
+		}
+	}
+	checkReport(1)
 	for i, wait := range []time.Duration{5, 10, 20, 40, 60, 60} {
 		k.Clock.Advance(wait*time.Second - time.Second)
 		time.Sleep(200 * time.Millisecond)
@@ -313,10 +329,7 @@ func TestAnAbsentInstanceCostsOneLoadAMinute(t *testing.T) {
 			t.Fatalf("a second before the offer at %v the proxy has loaded %d times, want %d", wait*time.Second, n, i+1)
 		}
 		k.Clock.Advance(time.Second)
-		pending(t, k, f, i+2)
-	}
-	if n := strings.Count(k.Logs(), "the handshake with a remote instance got no answer"); n != 7 {
-		t.Errorf("%d log lines report the instance, want one for each of the 7 loads", n)
+		checkReport(i + 2)
 	}
 }
 
