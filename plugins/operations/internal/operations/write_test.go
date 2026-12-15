@@ -32,7 +32,7 @@ func newHome(t *testing.T) Home {
 	return h
 }
 
-func put(t *testing.T, h Home, rel, data string) {
+func put(t testing.TB, h Home, rel, data string) {
 	t.Helper()
 	p := filepath.Join(h.Dir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

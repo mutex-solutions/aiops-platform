@@ -58,13 +58,13 @@ type publisher struct {
 	runtimes []string
 }
 
-func newPublisher(t *testing.T, l Library, runtimes ...string) *publisher {
+func newPublisher(t testing.TB, l Library, runtimes ...string) *publisher {
 	t.Helper()
 	return &publisher{l: l, reg: ocitest.New(t, ocitest.Options{}), key: generate(t, l, t.TempDir(), "author"), runtimes: runtimes}
 }
 
 // trusts lists the key of p in trust.yaml of home for acme/* and its runtimes.
-func (p *publisher) trusts(t *testing.T, home string) {
+func (p *publisher) trusts(t testing.TB, home string) {
 	t.Helper()
 	if _, err := p.l.AddTrust(t.Context(), def.TrustRequest{Caller: caller(), Home: home, KeyFile: p.key + ".pub", IDs: []string{"acme/*"}, Runtimes: p.runtimes}); err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func (p *publisher) trusts(t *testing.T, home string) {
 
 // publish packs files, signs the artifact with the key of p where sign is true, pushes
 // it to the registry of p and returns the spec by digest and the layout.
-func (p *publisher) publish(t *testing.T, files map[string]string, sign bool) (string, string) {
+func (p *publisher) publish(t testing.TB, files map[string]string, sign bool) (string, string) {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "artifact")
 	if _, err := p.l.Pack(t.Context(), def.PackRequest{Caller: caller(), Dir: pluginDir(t, files), Out: out}); err != nil {
@@ -92,7 +92,7 @@ func (p *publisher) publish(t *testing.T, files map[string]string, sign bool) (s
 }
 
 // install installs spec into the profile of home.
-func (p *publisher) install(t *testing.T, home, profile, spec string) (def.Change, error) {
+func (p *publisher) install(t testing.TB, home, profile, spec string) (def.Change, error) {
 	t.Helper()
 	return p.l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: profile, Spec: spec})
 }
