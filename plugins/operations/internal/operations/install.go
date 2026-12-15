@@ -632,7 +632,11 @@ func describe(r *reload.WireResult) string {
 // the write, and the error of the write or, after one that kept the files, that of its
 // submission.
 func changed(done Done, ch def.Change, err, res error) (def.Change, error) {
-	ch.Written, ch.Notes = done.Written, append(done.Notes, ch.Notes...)
+	plan := ch.Notes
+	ch.Written, ch.Notes = done.Written, done.Notes
+	if err == nil { // the plan notes describe a write that kept its files
+		ch.Notes = slices.Concat(done.Notes, plan)
+	}
 	if err == nil {
 		err = res
 	}
