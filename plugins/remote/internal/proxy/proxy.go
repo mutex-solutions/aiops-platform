@@ -320,6 +320,11 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	now := time.Now()
 	hctx, cancel := context.WithDeadline(std, until.Add(until.Sub(now)/4))
 	defer cancel()
+	// Session and context setup can consume the rest of the wait. The
+	// padded deadline of hctx does not authorize a dial past until.
+	if !time.Now().Before(until) {
+		return nil, notReady, nil
+	}
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
 		switch {
 		case std.Err() != nil:

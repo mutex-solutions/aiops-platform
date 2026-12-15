@@ -11,7 +11,6 @@ import (
 	sidecars "github.com/mutex-solutions/aiops-platform/sdk/def/sidecars/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 type readyEndpoint struct{}
@@ -52,12 +51,8 @@ func TestAttemptChecksBudgetAtDial(t *testing.T) {
 				if !dialled || out != unanswered || s == nil || err != context.DeadlineExceeded {
 					t.Errorf("before the bound: dialled=%t, outcome=%v, error=%v; want a dial with no answer", dialled, out, err)
 				}
-			} else {
-				expectfail.Run(t, "attempt can exhaust its budget while preparing the dial context", func(t testing.TB) {
-					if dialled || out != notReady || s != nil || err != nil {
-						t.Errorf("after %v of %v: dialled=%t, outcome=%v, error=%v; want no dial or session", pause, budget, dialled, out, err)
-					}
-				})
+			} else if dialled || out != notReady || s != nil || err != nil {
+				t.Errorf("after %v of %v: dialled=%t, outcome=%v, error=%v; want no dial or session", pause, budget, dialled, out, err)
 			}
 		}
 	})
