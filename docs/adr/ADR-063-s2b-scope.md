@@ -159,7 +159,7 @@ gaps:
 - At the S2a exit the test starts the kernel on the job's container runtime with no
   network (`test/authoring/exit_test.go:1062`; s2a-report:472), and the runtime of each
   environment, the one `plugin start` would use, runs with no bridge and no packet
-  filter (`test/authoring/env_test.go:134-137`). A kernel that dials an instance needs a
+  filter (`test/internal/exitenv/machine.go:216-222`). A kernel that dials an instance needs a
   network that both are on.
 - The matrix cell "while running" expects a breaker (`matrix.yaml:381-386`), which is the
   dispatcher's (`07:783`, `:1153`), and the toy dispatcher has none.
@@ -746,7 +746,7 @@ gaps:
       that network. How `aiopsctl` names the kernel container, and what the same step
       does for a kernel that runs as a binary on the host, is the ADR-047 part of
       decision 34. The runtime of an S2a environment runs with no bridge and no packet
-      filter (`test/authoring/env_test.go:134-137`); at S2b it changes as far as such a
+      filter (`test/internal/exitenv/machine.go:216-222`); at S2b it changes as far as such a
       network needs, and the environment's own network still reaches the registry and
       nothing else. Note of 2026-11-29, with the owner answers of that date on the S2b
       part of ADR-047 (its decision 69): on Podman the kernel container starts on a

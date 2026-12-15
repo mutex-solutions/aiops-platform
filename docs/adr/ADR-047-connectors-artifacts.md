@@ -1163,7 +1163,7 @@ to 22 and the code at `bbfd839` leaves ten gaps:
   kernel container to it; how `aiopsctl` names that container, and what the same step
   does for a kernel that runs as a binary on the host, are left to this part (ADR-063
   decision 27). The runtime of an S2a environment runs with no bridge and no packet
-  filter (`test/authoring/env_test.go:134-137`).
+  filter (`test/internal/exitenv/machine.go:216-222`).
 - **No stop.** `plugin disable` stops a shared unit when no enabled row of the site
   names its plugin, and `remove` deletes what install rendered (ADR-063 decision 68;
   `07:1195`; `03:495`). No line says what becomes of the container, of the network and
@@ -1770,7 +1770,7 @@ to 22 and the code at `bbfd839` leaves ten gaps:
       shows that an instance cannot reach it, in the ADR of that step.
     - Decision 39 says what was read of points 1 to 3 and what a run has to show. The
       runtime of an S2a environment runs with no bridge and no packet filter
-      (`test/authoring/env_test.go:134-137`), and ADR-063 decision 27 changes it only
+      (`test/internal/exitenv/machine.go:216-222`), and ADR-063 decision 27 changes it only
       as far as this network needs, so the run is made on the settings that the clean
       machine of the exit then has. A point that the runtime of the exit does not give
       stops the work and goes to the owner (ADR-063 decision 33); it is never recorded
