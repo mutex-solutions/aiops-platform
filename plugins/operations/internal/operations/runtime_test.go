@@ -215,8 +215,14 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 			},
 				[]string{"image pass: ", "suites not-run: no kernel image: HOME/image.yaml: the field image is empty"}, []string{"Unit state", "Unit pull", "Unit stop"}},
 			"rootful Podman": {func(b *runBox, _ string) {
-				b.fails = map[string]error{"start": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
-			}, []string{"image pass: ", "suites not-run: no container runtime: podman: rootful Podman runs no unit of remote code"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Unit stop"}},
+				// Unit state reports the runtime rootful, and pull refuses it by name
+				// (ADR-047 decision 68, its note of 2026-12-10; §4 (at) 7).
+				b.engine, b.rootful = "Podman Engine", true
+				b.fails = map[string]error{"pull": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
+			}, []string{"image not-run: no container runtime: podman: rootful Podman runs no unit of remote code", "suites not-run: no container runtime: podman: rootful Podman runs no unit of remote code"}, []string{"Unit state", "Unit pull"}},
+			"runtime unavailable at start": {func(b *runBox, _ string) {
+				b.fails = map[string]error{"start": fmt.Errorf("%w: the runtime stopped", launch.ErrNoRuntime)}
+			}, []string{"image pass: ", "suites not-run: no container runtime: the runtime stopped"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Unit stop"}},
 			"no kernel image held": {func(b *runBox, _ string) {
 				b.suiteErr = fmt.Errorf("%w: registry.test/site/aiops: not held", launch.ErrNoImage)
 			},
