@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // HomeKeeps must not hide changes under run/ or write.lock: only the known
@@ -171,12 +169,10 @@ func TestHomeSocketMode(t *testing.T) {
 	if err := os.Chmod(sock, 0o660); err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "Tree records every socket as the literal socket, so a mode change of run/reload.sock is not seen", func(t testing.TB) {
-		if v := before[sock]; !strings.HasPrefix(v, "socket ") || strings.Contains(v, "volatile") {
-			t.Errorf("run/reload.sock is recorded as %q, want a socket mode and no content", v)
-		}
-		if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{sock}) {
-			t.Errorf("the mode of run/reload.sock changed: %v, want %v", diff, []string{sock})
-		}
-	})
+	if v := before[sock]; !strings.HasPrefix(v, "socket ") || strings.Contains(v, "volatile") {
+		t.Errorf("run/reload.sock is recorded as %q, want a socket mode and no content", v)
+	}
+	if diff := Changed(before, HomeTree(t, home)); !slices.Equal(diff, []string{sock}) {
+		t.Errorf("the mode of run/reload.sock changed: %v, want %v", diff, []string{sock})
+	}
 }

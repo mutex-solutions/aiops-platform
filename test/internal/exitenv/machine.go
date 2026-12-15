@@ -497,7 +497,8 @@ func CopyDir(t *testing.T, from, to string) {
 }
 
 // Tree returns the SHA-256 and the mode of each file under each of dirs, by path, but
-// under the directories of skip: what a step must leave unchanged.
+// under the directories of skip: what a step must leave unchanged. A socket is
+// recorded as "socket <mode>", without content.
 func Tree(t testing.TB, skip []string, dirs ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -521,7 +522,7 @@ func Tree(t testing.TB, skip []string, dirs ...string) map[string]string {
 			case e.IsDir():
 				out[p] = info.Mode().String()
 			case e.Type()&fs.ModeSocket != 0:
-				out[p] = "socket"
+				out[p] = "socket " + info.Mode().String()
 			default:
 				b, err := os.ReadFile(p)
 				if err != nil {
