@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -611,6 +612,32 @@ func TestRenewKernel(t *testing.T) {
 	if _, err := renew(); err == nil || err.Error() != "operations: refused: "+home+" holds no kernel pair: no remote artifact is installed" {
 		t.Errorf("no kernel pair: %v", err)
 	}
+}
+
+// RenewKernel of a write that fails and is restored keeps no fingerprint and says no new
+// kernel pair was made, since the old pair stands (ADR-061 decision 70).
+func TestRenewKernelReportsNoFingerprintOfARestoredWrite(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	if err := os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")); err != nil {
+		t.Fatal(err)
+	}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "u:r:t:s0", nil }, setLabel: func(string, string) error { return errors.New("refused") }}
+	before := tree(t, Home{Dir: home})
+	expectfail.Run(t, "RenewKernel returns the fingerprint and new-pair note of a write that failed and was restored", func(t testing.TB) {
+		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+		if err == nil || !strings.Contains(err.Error(), "the label container_file_t") || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("RenewKernel with a refused label: %+v, %v; want the error of the label", r, err)
+		}
+		if r.Fingerprint != "" || len(r.Change.Written) != 0 || !slices.Contains(r.Change.Notes, "restored the home from its snapshot") ||
+			slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.HasPrefix(n, "a new kernel pair was made") }) {
+			t.Errorf("RenewKernel of a restored write = %+v; want no fingerprint, Written empty, the restore note and no note of a new pair", r)
+		}
+		if after := tree(t, Home{Dir: home}); !equal(after, before) {
+			t.Errorf("the home after a restored write is %v; want %v", after, before)
+		}
+	})
 }
 
 // On rootful Podman, which the state of step 1 reports, Start refuses with the text of
