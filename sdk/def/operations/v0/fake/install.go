@@ -32,6 +32,9 @@ func (s served) Gate(_ context.Context, r operations.GateRequest) (launch.Verdic
 		if !filepath.IsAbs(r.Against) {
 			return launch.Verdict{}, usage("the signed manifest %q is not an absolute path", r.Against)
 		}
+		if err := layoutSpec(r.Spec); err != nil {
+			return launch.Verdict{}, err
+		}
 		_, err := s.f.artifactAt(r.Spec)
 		return s.f.cfg.Verdict, err
 	})

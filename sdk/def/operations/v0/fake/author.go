@@ -64,6 +64,11 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 		if !filepath.IsAbs(r.Dir) {
 			return operations.CheckReport{}, usage("the plugin directory %q is not an absolute path", r.Dir)
 		}
+		if r.Against != "" {
+			if err := absolute("the release of --against", r.Against); err != nil {
+				return operations.CheckReport{}, err
+			}
+		}
 		c := s.f.cfg
 		outcome := []string{operations.StepPass, operations.StepPass, operations.StepPass, operations.StepPass,
 			operations.StepPass, operations.StepNotApplicable, operations.StepPass, operations.StepNotApplicable}
@@ -115,8 +120,13 @@ func (s served) Check(_ context.Context, r operations.CheckRequest) (operations.
 // Build answers what the config says the builder built, and writes no home.
 func (s served) Build(_ context.Context, r operations.BuildRequest) (launch.Built, error) {
 	return do(s, "Build", func() (launch.Built, error) {
-		if !filepath.IsAbs(r.DistYAML) || r.ModCache != "" && !filepath.IsAbs(r.ModCache) {
-			return launch.Built{}, usage("dist.yaml %q and the module cache %q are absolute paths", r.DistYAML, r.ModCache)
+		if err := absolute("dist.yaml", r.DistYAML); err != nil {
+			return launch.Built{}, err
+		}
+		if r.ModCache != "" {
+			if err := absolute("the module cache", r.ModCache); err != nil {
+				return launch.Built{}, err
+			}
 		}
 		return s.f.cfg.Built, nil
 	})

@@ -26,14 +26,6 @@ func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 // the template and the example of T4, and the case of it joins Run.
 var pendingFails = expectfail.Set{}
 
-// fakeFails marks the cases of the suite that the fake does not pass yet, each with
-// why (ADR-063 decision 29): §4 (bx) O8.
-var fakeFails = expectfail.Set{
-	"operations.O50 trust add refuses a relative key file":                            "the fake reads a relative key file and refuses it by its contents, not as usage",
-	"operations.O51 trust add refuses a public key with trailing text or PEM headers": "the fake accepts a public key with trailing text or PEM headers",
-	"operations.O52 each request path refuses a relative path as the row does":        "the fake lacks the row's absolute-path checks of several request paths",
-}
-
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, until each
 // passes and joins Run.
 func TestPendingConformance(t *testing.T) {
@@ -45,7 +37,6 @@ func TestPendingConformance(t *testing.T) {
 
 // mount mounts the fake on a root of its own with the config that s gives it.
 func mount(t *testing.T, s conformance.Setup) conformance.Subject {
-	fakeFails.Case(t)
 	const registry = "registry.fake"
 	images := map[string][]byte{}
 	for name, manifest := range s.Images {

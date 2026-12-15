@@ -17,6 +17,7 @@
 package fake
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/ecdsa"
@@ -222,6 +223,23 @@ func homeOf(dir string) error {
 	return nil
 }
 
+// absolute refuses a request path that is not absolute, as the row does.
+func absolute(what, p string) error {
+	if !filepath.IsAbs(p) {
+		return usage("%s %q is not an absolute path", what, p)
+	}
+	return nil
+}
+
+// layoutSpec refuses a spec that names a layout by a relative path: a spec with
+// oci:// names a reference, and any other names the absolute path of a layout.
+func layoutSpec(spec string) error {
+	if strings.HasPrefix(spec, "oci://") {
+		return nil
+	}
+	return absolute("the layout", spec)
+}
+
 func password(c operations.Caller) (string, error) {
 	if c.Env != nil {
 		if v, ok := c.Env(operations.KeyPasswordVar); ok {
@@ -317,7 +335,13 @@ func (s served) Home(_ context.Context, r operations.HomeRequest) (operations.Ho
 
 func (s served) AddTrust(ctx context.Context, r operations.TrustRequest) (operations.Change, error) {
 	return do(s, "AddTrust", func() (operations.Change, error) {
-		if err := cmp.Or(homeOf(r.Home), operations.TrustForm(r)); err != nil {
+		if err := homeOf(r.Home); err != nil {
+			return operations.Change{}, err
+		}
+		if err := absolute("the key file", r.KeyFile); err != nil {
+			return operations.Change{}, err
+		}
+		if err := operations.TrustForm(r); err != nil {
 			return operations.Change{}, err
 		}
 		id, err := s.f.publicKey(r.KeyFile)
@@ -367,13 +391,13 @@ func (f *Fake) publicKey(p string) (string, error) {
 	if err != nil {
 		return "", refused("read the public key: %v", err)
 	}
-	blk, _ := pem.Decode(b)
-	if blk == nil || !strings.HasPrefix(strings.TrimSpace(string(b)), "-----BEGIN ") || blk.Type != "PUBLIC KEY" {
-		return "", refused("%s holds no PEM block PUBLIC KEY", p)
+	blk, rest := pem.Decode(b)
+	if blk == nil || !bytes.HasPrefix(bytes.TrimSpace(b), []byte("-----BEGIN ")) || blk.Type != "PUBLIC KEY" || len(blk.Headers) > 0 || len(bytes.TrimSpace(rest)) > 0 {
+		return "", refused("%s: not a public key file: one PEM block PUBLIC KEY and nothing else (ADR-020 decision 4)", p)
 	}
 	pk, err := x509.ParsePKIXPublicKey(blk.Bytes)
 	if ec, ok := pk.(*ecdsa.PublicKey); err != nil || !ok || ec.Curve != elliptic.P256() {
-		return "", refused("%s is not an ECDSA P-256 public key", p)
+		return "", refused("%s: the public key is not an ECDSA P-256 key, the one algorithm taken at S2a (ADR-020 decision 2)", p)
 	}
 	sum := sha256.Sum256(blk.Bytes)
 	return base64.StdEncoding.EncodeToString(sum[:]), nil

@@ -86,10 +86,14 @@
 # no work of the write that the restore undid (§4 (bw) N4; ADR-061 decisions 17 and 18).
 # Suite revision 23 adds the case of profile sanitize whose write fails, which returns
 # no note that no layer file stops the profile (§4 (bw) N5; ADR-061 decisions 17 and 18).
+# Suite revision 24 adds the cases of the fake keeping the row's refusals of a relative
+# key file, of a public key with trailing text or PEM headers, and the absolute-path
+# checks of every request path (§4 (bx) O8; ADR-061 decisions 16 to 18; ADR-020
+# decision 4).
 key: operations
 version: "0.6"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 23
+suite: 24
