@@ -27,10 +27,8 @@ func goAuthor(t *testing.T, x *exitenv.Exit, author *exitenv.Machine) string {
 	dir := filepath.Join(m.Work, "echo")
 	m.Must("", "aiopsctl", "plugin", "new", "echoers", "acme/echo", "--lang", "go", "--runtime", "remote")
 	mod := exitenv.Read(t, filepath.Join(dir, "go.mod"))
-	for _, suffix := range []string{"", "/remote", "/remotehost"} {
-		if strings.Contains(mod, "replace") || !strings.Contains(mod, "github.com/mutex-solutions/aiops-platform/sdk"+suffix+" "+version+"\n") {
-			t.Fatalf("the remote module must use the served SDK without replacements:\n%s", mod)
-		}
+	if err := exitenv.CheckRemoteGoMod(mod, version); err != nil {
+		t.Fatalf("the remote module must require all five served SDK modules without replacements: %v\n%s", err, mod)
 	}
 	// The stubs cannot yet pass the suite. As in A1, generate before tidy:
 	// the generated tests bring in the test kit.
