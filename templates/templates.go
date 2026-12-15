@@ -86,12 +86,14 @@ func NewData(id, sdk string, contrib bool) (Data, error) {
 	if owner == "aiops" || owner == "contrib" {
 		return Data{}, fmt.Errorf("the owner %s is reserved to the release pipeline; --contrib writes a plugin under contrib/", owner)
 	}
-	d := Data{ID: id, Owner: owner, Name: name, Package: strings.ReplaceAll(name, "-", ""),
-		PyPackage: strings.ReplaceAll(owner+"_"+name, "-", "_"), SDK: sdk,
+	d := Data{ID: id, Owner: owner, Name: name, Package: strings.ReplaceAll(name, "-", ""), SDK: sdk,
 		Module: "example.com/" + id, Contrib: contrib}
 	if contrib {
 		d.ID, d.Owner, d.Module = "contrib/"+name, "contrib", repo+"/contrib/"+name
 	}
+	// The Python package name is the owner and the name of the plugin id, so it is
+	// derived after the contrib rewrite (ADR-061 decision 51).
+	d.PyPackage = strings.ReplaceAll(d.Owner+"_"+d.Name, "-", "_")
 	return d, nil
 }
 

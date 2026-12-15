@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -113,23 +112,21 @@ func TestContrib(t *testing.T) {
 // owner becomes contrib, as the package name rule of ADR-061 decision 51 reads: the
 // id contrib/echo-loud gives contrib_echo_loud.
 func TestContribPythonPackage(t *testing.T) {
-	expectfail.Run(t, "the contrib Python package keeps the original owner", func(t testing.TB) {
-		d, err := templates.NewData("acme/echo-loud", "v0.3.0", true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if d.PyPackage != "contrib_echo_loud" {
-			t.Errorf("PyPackage = %q, want contrib_echo_loud", d.PyPackage)
-		}
-		d.Lang = "python"
-		files, err := templates.Render("echoers", d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := files["contrib_echo_loud/__main__.py"]; !ok {
-			t.Errorf("the Python template of contrib/echo-loud writes %v, want contrib_echo_loud/__main__.py", slices.Sorted(maps.Keys(files)))
-		}
-	})
+	d, err := templates.NewData("acme/echo-loud", "v0.3.0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.PyPackage != "contrib_echo_loud" {
+		t.Errorf("PyPackage = %q, want contrib_echo_loud", d.PyPackage)
+	}
+	d.Lang = "python"
+	files, err := templates.Render("echoers", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["contrib_echo_loud/__main__.py"]; !ok {
+		t.Errorf("the Python template of contrib/echo-loud writes %v, want contrib_echo_loud/__main__.py", slices.Sorted(maps.Keys(files)))
+	}
 }
 
 // remoteData returns the data of the remote Go form of the plugin id.
