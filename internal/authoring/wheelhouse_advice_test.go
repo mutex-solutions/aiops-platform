@@ -7,18 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wheels/ advice an author reads must name whole the two wheelhouse directories its
 // repository's Makefile copies from: stale or mutated names fail (S2b 4 bo 2).
 func TestWheelsAdviceNamesTheWheelSources(t *testing.T) {
-	expectfail.Run(t, "the Python READMEs name wheel sources their Makefile does not copy from",
-		func(t testing.TB) { wheelsAdviceNamesTheWheelSources(t) })
-}
-
-func wheelsAdviceNamesTheWheelSources(t testing.TB) {
 	mk, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
 	disk, diskErr := os.ReadFile(filepath.Join("..", "..", "examples", "stamper-remote", "README.md"))
 	if err != nil || diskErr != nil {
