@@ -213,14 +213,14 @@ func closed(h Home, id string, uid int) ([]string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			return nil, err
+			return notes, err
 		}
 		if s, ok := st.Sys().(*syscall.Stat_t); ok && int(s.Uid) != uid {
-			return nil, refused("the site user, uid %d, does not own %s, which uid %d owns, and it closes the credential of an instance (ADR-047 decision 30)", uid, p, s.Uid)
+			return notes, refused("the site user, uid %d, does not own %s, which uid %d owns, and it closes the credential of an instance (ADR-047 decision 30)", uid, p, s.Uid)
 		}
 		if st.Mode().Perm() != 0o700 {
 			if err := os.Chmod(p, 0o700); err != nil {
-				return nil, err
+				return notes, err
 			}
 			notes = append(notes, fmt.Sprintf("set %s to mode 0700, since it closes the credential of an instance (ADR-047 decision 30)", p))
 		}
@@ -256,15 +256,15 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 	}
 	notes, err := closed(h, a.ID, uid)
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	pairs, err := h.pairs(a.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	t, err := withLine(h, a.ID, name+":7443")
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	changes := append([]Change{{Path: "remote/units/" + a.ID, Files: files}}, pairs...)
 	return append(changes, Change{Path: tableFile, Data: t}), notes, nil

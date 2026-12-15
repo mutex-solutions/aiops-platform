@@ -209,20 +209,21 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			if remote && reused {
 				uid, _ := l.system().ids()
 				notes, err := closed(h, a.ID, uid)
+				closedNotes = append(closedNotes, notes...)
 				if err != nil {
 					return nil, err
 				}
-				closedNotes = append(closedNotes, notes...)
 			} else if remote {
 				repo, err := remoteRepo(r.Caller, r.Spec)
 				if err != nil {
 					return nil, err
 				}
 				rc, notes, err := l.remoteChanges(h, a, repo.Reference.Registry+"/"+repo.Reference.Repository)
+				closedNotes = append(closedNotes, notes...)
 				if err != nil {
 					return nil, err
 				}
-				closedNotes, changes = append(closedNotes, notes...), append(changes, rc...)
+				changes = append(changes, rc...)
 			}
 			if !slices.Contains(a.Runtimes, "inproc") { // a pack, and remote code, by digest
 				var lock []byte

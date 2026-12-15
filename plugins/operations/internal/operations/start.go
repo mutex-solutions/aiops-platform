@@ -313,10 +313,10 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 			}
 			uid, _ := l.system().ids()
 			n, err := closed(h, r.ID, uid)
+			kept = append(kept, n...)
 			if err != nil {
 				return nil, err
 			}
-			kept = append(kept, n...)
 			var changes []Change
 			if _, err := os.Stat(h.path("remote/pins/" + r.ID + "/cert.pem")); errors.Is(err, fs.ErrNotExist) {
 				if changes, err = h.pairs(r.ID); err != nil {
@@ -508,10 +508,10 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 			}
 			for _, id := range remoteIDs(h) {
 				n, err := closed(h, id, uid)
+				closedNotes = append(closedNotes, n...)
 				if err != nil {
 					return nil, err
 				}
-				closedNotes = append(closedNotes, n...)
 				dir := h.path("remote/instances/" + id)
 				files := map[string][]byte{"kernel.pem": cert}
 				for _, f := range []string{"key.pem", "cert.pem"} {
