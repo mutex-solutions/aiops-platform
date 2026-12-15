@@ -237,3 +237,35 @@ func TestExitHelperImageGraphReads(t *testing.T) {
 		}
 	}
 }
+
+// In D2 no session stream opens: the instance ends the incompatible
+// connection without ending a session, and the kernel fails the handshake
+// before any activation or session step.
+func TestExitHelperNoSessionOpened(t *testing.T) {
+	const instanceGood = "time=2026-12-15T00:00:00Z level=INFO msg=\"the kernel\" name=aiops-kernel fingerprint=abc\n" +
+		"time=2026-12-15T00:00:00Z level=INFO msg=\"accepted a Hello\" peer=abc majors=\"[0]\"\n" +
+		"time=2026-12-15T00:00:00Z level=WARN msg=\"no common major\" kernel=\"[0]\" plugin=\"[7]\"\n" +
+		"time=2026-12-15T00:00:00Z level=INFO msg=\"the connection ended after incompatible majors\"\n"
+	const kernelGood = "time=2026-12-15T00:00:00Z level=INFO msg=\"kernelside: the Hello of a plugin\" plugin=acme/echo-major7 majors=\"[7]\"\n" +
+		"time=2026-12-15T00:00:00Z level=WARN msg=\"kernelside: no common major\" plugin=acme/echo-major7 kernel=\"[0]\" peer=\"[7]\"\n" +
+		"time=2026-12-15T00:00:00Z level=ERROR msg=\"the handshake or the session with a remote instance failed: the proxy fails\" step=handshake endpoint=127.0.0.1:7443 reason=\"gate check 3: no common major: the kernel speaks [0], the plugin [7]\"\n"
+	if err := CheckNoSessionOpened(instanceGood, kernelGood); err != nil {
+		t.Fatalf("the D2 logs are refused: %v", err)
+	}
+	// A session that the host accepted and the kernel ended with Bye.
+	withSession := instanceGood + "time=2026-12-15T00:00:00Z level=INFO msg=\"the kernel ended the session\" code=FailedPrecondition reason=gate-check-3\n"
+	if err := CheckNoSessionOpened(withSession, kernelGood); err == nil || !strings.Contains(err.Error(), "session") {
+		t.Errorf("an instance session end: %v, want a refusal naming the session", err)
+	}
+	// A kernel log whose failure came at a session or activation step.
+	late := strings.Replace(kernelGood, "step=handshake", "step=session", 1)
+	if err := CheckNoSessionOpened(instanceGood, late); err == nil || !strings.Contains(err.Error(), "step=session") {
+		t.Errorf("a failure at step=session: %v", err)
+	}
+	// A handshake failure with another reason (the protocol refusal of a
+	// session stream opened early) is not the no-common-major handshake.
+	protocol := strings.ReplaceAll(kernelGood, "no common major", "the remote protocol")
+	if err := CheckNoSessionOpened(instanceGood, protocol); err == nil || !strings.Contains(err.Error(), "no common major") {
+		t.Errorf("a protocol refusal in the kernel log: %v", err)
+	}
+}

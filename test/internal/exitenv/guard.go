@@ -158,3 +158,29 @@ func ImageGraphReads(log string, paths []string) []string {
 	slices.Sort(got)
 	return got
 }
+
+// CheckNoSessionOpened holds the D2 logs to no session stream: the Go
+// host observed the end of the connection with incompatible majors and
+// logged no end of a session, and the kernel log records the proxy
+// failing the handshake for no common major with no activation or session
+// step and no lost session. ADR-041 decision 3, its note of 2026-12-14
+// (G5-D39); §4 (bt) 4.
+func CheckNoSessionOpened(instanceLog, kernelLog string) error {
+	if strings.Contains(instanceLog, "the kernel ended the session") {
+		return fmt.Errorf("the instance log records a session that the kernel ended")
+	}
+	for _, mark := range []string{"step=activate", "step=session", "step=update config",
+		"the session with a remote instance was lost", "the remote session closed"} {
+		if strings.Contains(kernelLog, mark) {
+			return fmt.Errorf("the kernel log holds %q, evidence of a session", mark)
+		}
+	}
+	const failed = "the handshake or the session with a remote instance failed: the proxy fails"
+	for line := range strings.Lines(kernelLog) {
+		if strings.Contains(line, failed) && strings.Contains(line, "step=handshake") &&
+			strings.Contains(line, "no common major") && strings.Contains(line, "[0]") && strings.Contains(line, "[7]") {
+			return nil
+		}
+	}
+	return fmt.Errorf("the kernel log shows no handshake failure at step=handshake for no common major")
+}

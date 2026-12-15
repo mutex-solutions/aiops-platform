@@ -213,9 +213,15 @@ func denyHandshake(t *testing.T, clean *exitenv.Machine, home string, server pro
 			t.Fatal("the incompatible connection was not observed to end")
 		}
 	}
+	var instanceLog, kernelLog string
 	for _, p := range []process{server, instance} {
 		p.unchanged(t, m)
 		r := m.Must("", "docker", "logs", p.ID)
+		if p == instance {
+			instanceLog = r.Out + r.ErrOut
+		} else {
+			kernelLog = r.Out + r.ErrOut
+		}
 		found := false
 		for line := range strings.Lines(r.Out + r.ErrOut) {
 			if strings.Contains(line, "no common major") && strings.Contains(line, "[0]") && strings.Contains(line, "[7]") &&
@@ -226,5 +232,8 @@ func denyHandshake(t *testing.T, clean *exitenv.Machine, home string, server pro
 		if !found {
 			t.Errorf("%s did not log the incompatible lists [0] and [7]", p.ID)
 		}
+	}
+	if err := exitenv.CheckNoSessionOpened(instanceLog, kernelLog); err != nil {
+		t.Errorf("D2 opened a session stream: %v", err)
 	}
 }
