@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -618,6 +620,23 @@ func TestElectedSideAndAndTerms(t *testing.T) {
 	if got := run(t, lgpl, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: linked licence LGPL-2.1-only is outside L7") }) {
 		t.Errorf("U7 drops the LGPL AND term beside an OR group: %q", got)
 	}
+}
+
+// The licence of an entry is an SPDX expression (ADR-054 decision 3), and an entry that
+// breaks decision 3 or holds OR with no elected fails U7 (decision 12): a malformed
+// expression is itself a failure that names the entry, with no fallback to its flat ids.
+func TestMalformedLicenceExpressionIsRejected(t *testing.T) {
+	expectfail.Run(t, "parseLicenceExpr falls back to the flat ids of a malformed expression", func(t testing.TB) {
+		for _, expr := range []string{"Apache-2.0 OR", "(MIT AND"} {
+			src := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+				"licence: "+expr+"\n    verdict: ok\n    modes: [link]", 1)
+			if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool {
+				return strings.Contains(s, "lib: licence is not an SPDX expression")
+			}) {
+				t.Errorf("U7 accepts the malformed licence %q of lib: %q", expr, got)
+			}
+		}
+	})
 }
 
 // An entry with mode pull, or a shipped upstream image, carries its images (ADR-054
