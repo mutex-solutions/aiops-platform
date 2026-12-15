@@ -750,6 +750,9 @@ func (r *row) reconnect(std context.Context) error {
 		if !sleep(std, min(jitter(r.wait, r.t.Jitter), time.Until(end))) {
 			return nil
 		}
+		if !time.Now().Before(end) {
+			break
+		}
 		r.wait = min(max(2*r.wait, r.t.FirstWait), r.t.LastWait)
 		s, out, err := r.attempt(std, end, end)
 		switch out {
