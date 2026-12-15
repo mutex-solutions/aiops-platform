@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -611,6 +612,24 @@ func TestRenewKernel(t *testing.T) {
 	if _, err := renew(); err == nil || err.Error() != "operations: refused: "+home+" holds no kernel pair: no remote artifact is installed" {
 		t.Errorf("no kernel pair: %v", err)
 	}
+}
+
+// On rootful Podman, which the state of step 1 reports, RenewKernel refuses with the text
+// of ErrNoRuntime before the write phase: no pair, instance kernel.pem or label is written,
+// nothing is restarted, and no fingerprint is reported (ADR-061 decision 70; ADR-047
+// decision 68).
+func TestRenewKernelRefusesRootfulPodmanFirst(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	before := tree(t, Home{Dir: home})
+	b.engine, b.rootful, b.calls = "Podman Engine", true, nil
+	expectfail.Run(t, "RenewKernel writes a new pair on rootful Podman instead of refusing with ErrNoRuntime", func(t testing.TB) {
+		r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+		if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+			!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) || r.Fingerprint != "" {
+			t.Errorf("RenewKernel on rootful Podman = %+v, %v, calls %q; want the refusal after the state read alone, with nothing written", r, err, b.calls)
+		}
+	})
 }
 
 // RenewKernel of a write that fails and is restored keeps no fingerprint and says no new
