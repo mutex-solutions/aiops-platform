@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import grpc
 import pytest
 
 try:  # the commit before serve() exists: every case is marked expected to fail
@@ -310,16 +311,136 @@ def kernel_hello():
     return handshake_pb2.Hello(majors=[0], kind=handshake_pb2.KERNEL).SerializeToString()
 
 
-def test_a_new_hello_from_the_same_peer_after_a_closed_connection_is_accepted():
-    """A connection that ended before its Session does not refuse a new connection (ADR-041 d2, d5)."""
-    host = serve_host(SimpleNamespace(kernel_der=None))
-    raw = kernel_hello()
-    host.hello(raw, hello_context("peer"))
-    answer = host.hello(raw, hello_context("peer"))
-    from aiops_sdk._wire import handshake_pb2
+class CallbackContext(FakeContext):
+    """A context that runs the callbacks that the SDK adds when its Hello call ends."""
 
-    hello = handshake_pb2.Hello.FromString(answer)
-    assert list(hello.majors) == list(serve.MAJORS) and hello.kind == handshake_pb2.PLUGIN
+    def __init__(self, peer):
+        super().__init__()
+        self.peer_name = peer
+        self.callbacks = []
+
+    def add_callback(self, callback):
+        self.callbacks.append(callback)
+        return True
+
+    def close(self):
+        for callback in self.callbacks:
+            callback()
+
+
+def tls_host():
+    """tls_host is a Host with credentials, whose peer string names one connection."""
+    return serve_host(SimpleNamespace(kernel_der=None))
+
+
+#: The bound of the entries whose Hello was not followed by a Session.
+PENDING = 64
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a second Hello on one TLS connection is accepted after its Hello call ends")
+def test_a_second_hello_on_one_tls_connection_is_refused():
+    """A second Hello on one TLS connection is refused, as the cross test wants (ADR-041 d2, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    ctx = CallbackContext("peer")
+    host.hello(raw, ctx)
+    ctx.close()
+    second = CallbackContext("peer")
+    with pytest.raises(Abort):
+        host.hello(raw, second)
+    assert second.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert second.details == "a second Hello on its connection"
+    assert second.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a second Hello on one TLS connection before its Session is accepted")
+def test_a_second_hello_on_one_tls_connection_before_its_session_is_refused():
+    """A second Hello is refused whether or not a Session opened on the connection (ADR-041 d2, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    host.hello(raw, CallbackContext("peer"))
+    second = CallbackContext("peer")
+    with pytest.raises(Abort):
+        host.hello(raw, second)
+    assert second.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert second.details == "a second Hello on its connection"
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a closed Hello call drops its connection entry on TLS")
+def test_a_closed_hello_call_leaves_its_connection_entry_for_its_session():
+    """The entry outlives the Hello call, and its session removes it at its end (ADR-041 d2, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    ctx = CallbackContext("peer")
+    host.hello(raw, ctx)
+    ctx.close()
+    assert "peer" in host.connections
+    requests = Requests()
+    iterator = host.session(requests, hello_context("peer"))
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    requests.end()
+    thread.join(timeout=5)
+    assert host.connections == {}
+
+
+def test_a_second_hello_on_a_unix_socket_replaces_the_entry():
+    """On a Unix socket one peer string names every connection, so a Hello is a new connection (G4-D48, reading 10)."""
+    host = serve_host()
+    raw = kernel_hello()
+    ctx = CallbackContext("unix:")
+    host.hello(raw, ctx)
+    entry = host.connections["unix:"]
+    ctx.close()
+    host.hello(raw, CallbackContext("unix:"))
+    assert "unix:" in host.connections and host.connections["unix:"] is not entry
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: entries whose Hello was not followed by a Session are not bounded or evicted")
+def test_the_pending_hello_entries_are_bounded_and_the_oldest_is_evicted():
+    """The entries without a Session are bounded, and the oldest is evicted first (ADR-041 d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    for i in range(PENDING):
+        host.hello(raw, hello_context(f"peer-{i}"))
+    assert len(host.connections) == PENDING
+    host.hello(raw, hello_context("peer-new"))
+    assert len(host.connections) == PENDING
+    assert "peer-0" not in host.connections
+    assert "peer-1" in host.connections and "peer-new" in host.connections
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a Session opens on an evicted Hello entry")
+def test_a_session_needs_its_own_hello_after_an_evicted_or_ended_entry_is_refused():
+    """No Session follows an ended or evicted entry without its own Hello (ADR-041 d2, d4, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    ctx = hello_context("ended")
+    host.hello(raw, ctx)
+    requests = Requests()
+    iterator = host.session(requests, ctx)
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    requests.end()
+    thread.join(timeout=5)
+    assert "ended" not in host.connections
+    after_end = hello_context("ended")
+    with pytest.raises(Abort):
+        host.session(Requests(), after_end)
+    assert after_end.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert after_end.details == "a session that does not follow one Hello with a common major on its connection"
+    for i in range(PENDING):
+        host.hello(raw, hello_context(f"peer-{i}"))
+    host.hello(raw, hello_context("evicts"))
+    evicted = hello_context("peer-0")
+    evicted_requests = Requests()
+    try:
+        with pytest.raises(Abort):
+            host.session(evicted_requests, evicted)
+    finally:
+        evicted_requests.end()
+    assert evicted.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert evicted.details == "a session that does not follow one Hello with a common major on its connection"
 
 
 def test_the_connections_map_is_empty_after_the_sessions_end():
@@ -336,35 +457,6 @@ def test_the_connections_map_is_empty_after_the_sessions_end():
         thread.start()
         requests.end()
         thread.join(timeout=5)
-        assert host.connections == {}
-
-
-class CallbackContext(FakeContext):
-    """A context that runs the callbacks that the SDK adds when its call ends."""
-
-    def __init__(self, peer):
-        super().__init__()
-        self.peer_name = peer
-        self.callbacks = []
-
-    def add_callback(self, callback):
-        self.callbacks.append(callback)
-        return True
-
-    def close(self):
-        for callback in self.callbacks:
-            callback()
-
-
-def test_the_connections_map_is_empty_after_a_closed_hello_call():
-    """The connection entry is removed when its Hello call ends without a Session (ADR-041 d2, d5)."""
-    host = serve_host(SimpleNamespace(kernel_der=None))
-    raw = kernel_hello()
-    for _ in range(2):
-        ctx = CallbackContext("peer")
-        host.hello(raw, ctx)
-        assert "peer" in host.connections
-        ctx.close()
         assert host.connections == {}
 
 
