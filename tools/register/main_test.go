@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -624,6 +626,38 @@ func TestEveryEmbeddedFileIsClassified(t *testing.T) {
 	if bad := check(repositoryRegister(t), inputs{embedded: embedded}); len(bad) > 0 {
 		t.Errorf("U7 fails the embedded files of the repository:\n%s", strings.Join(bad, "\n"))
 	}
+}
+
+// Quoted patterns and directory walks follow the build, not the source's
+// spelling. Files excluded by the build are not part of the shipped data set.
+func TestRegisterReadsOnlyTheFilesGoEmbeds(t *testing.T) {
+	root := embedTree(t)
+	dir := filepath.Join(root, "cmd", "aiops")
+	if err := os.Mkdir(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"main.go": `package main
+import "embed"
+//go:embed "release notes.txt" data
+var files embed.FS
+func main() { _ = files }
+`,
+		"release notes.txt": "notes",
+		"data/version":      "release",
+		"data/.draft":       "not shipped",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := runCheck(root)
+	expectfail.Run(t, "the source scanner misses a quoted name and includes a hidden file", func(t testing.TB) {
+		if err == nil || !strings.Contains(err.Error(), "cmd/aiops/release notes.txt") ||
+			!strings.Contains(err.Error(), "cmd/aiops/data/version") || strings.Contains(err.Error(), "cmd/aiops/data/.draft") {
+			t.Errorf("want findings for the two shipped files only, got %v", err)
+		}
+	})
 }
 
 // The modules build list of each signed distribution manifest, dist/distribution.yaml,
