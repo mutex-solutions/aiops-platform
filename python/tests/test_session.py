@@ -636,10 +636,10 @@ def test_one_pong_and_one_unknown_result_are_pending():
     real = stage.session.emit
     calls = []
 
-    def slow(frame, fit=False):
+    def slow(frame, fit=False, reply=None):
         calls.append(frame.WhichOneof("message"))
         blocked.wait(timeout=5)
-        real(frame, fit=fit)
+        real(frame, fit=fit, reply=reply)
 
     stage.session.emit = slow
     for i in range(5):
@@ -672,7 +672,6 @@ class HeldRequests(Requests):
         yield from super().__iter__()
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: pending Pong and Result unknown are cleared when queued, not when sent")
 def test_a_pong_and_an_unknown_result_stay_pending_while_the_sender_does_not_drain():
     requests = HeldRequests(10)
     session = _session.Session(Host(declarations()), FakeContext(), requests)

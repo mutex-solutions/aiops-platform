@@ -127,6 +127,7 @@ class Session:
         self.grpc = grpc_ctx
         self.requests = requests
         self.out: queue.Queue = queue.Queue()
+        self.marks: queue.Queue = queue.Queue()
         self.work: queue.Queue = queue.Queue()
         self.sending = threading.Lock()
         self.reply_lock = threading.Lock()
@@ -154,7 +155,11 @@ class Session:
                 item = self.out.get()
                 if item is END:
                     break
+                mark = self.marks.get()
                 yield item
+                if mark is not None:
+                    with self.reply_lock:
+                        self.waiting.discard(mark)
         finally:
             self._finish()
 
@@ -201,8 +206,12 @@ class Session:
 
         def send():
             try:
-                self.emit(frame)
-            finally:
+                self.emit(frame, reply=kind)
+            except BaseException:
+                with self.reply_lock:
+                    self.waiting.discard(kind)
+                raise
+            if self.done.is_set():
                 with self.reply_lock:
                     self.waiting.discard(kind)
 
@@ -391,6 +400,7 @@ class Session:
         waiter: queue.Queue = queue.Queue(maxsize=1)
         self.pending[frame.id] = waiter
         self.out.put(encoded)
+        self.marks.put(None)
         return waiter
 
     def wait(self, frame_id: int, waiter: queue.Queue, end: float | None = None, ended=None):
@@ -426,7 +436,7 @@ class Session:
             waiter = self.put(frame)
         return self.wait(frame.id, waiter)
 
-    def emit(self, frame, fit: bool = False) -> None:
+    def emit(self, frame, fit: bool = False, reply: str | None = None) -> None:
         """emit gives frame the next id and queues it, unless the session has ended."""
         with self.sending:
             if self.done.is_set():
@@ -436,6 +446,7 @@ class Session:
             if fit:
                 fit_status(frame)
             self.out.put(frame.SerializeToString())
+            self.marks.put(reply)
 
     def _result(self, re: int, status: errors.Status) -> None:
         self.emit(answer(re, status))
