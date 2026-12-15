@@ -77,7 +77,10 @@ func readTable(h Home) (table, error) {
 // parseTable reads the closed form of the endpoint table into t.
 func parseTable(b []byte, t *table) error {
 	var top map[string]json.RawMessage
-	if err := strictTable(b, &top); err != nil {
+	if err := json.Unmarshal(b, &top); err != nil {
+		return fmt.Errorf("not JSON of the closed form: %w", err)
+	}
+	if err := onceTable(b); err != nil {
 		return err
 	}
 	if len(top) != 2 || top["tableVersion"] == nil || top["endpoints"] == nil {
@@ -90,7 +93,7 @@ func parseTable(b []byte, t *table) error {
 		return errors.New("endpoints is not a list")
 	}
 	var es []map[string]string
-	if err := strictTable(top["endpoints"], &es); err != nil {
+	if err := json.Unmarshal(top["endpoints"], &es); err != nil {
 		return fmt.Errorf("endpoints: %w", err)
 	}
 	seen := map[string]bool{}
@@ -127,19 +130,6 @@ func tableHostPort(address string) bool {
 	_, notIP := netip.ParseAddr(host)
 	name := host != "" && strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
 	return err == nil && perr == nil && n != 0 && (notIP == nil || name)
-}
-
-// strictTable decodes one JSON value of b into v, with nothing but white space after it,
-// and refuses an object of b that names a member twice, whose last value v would hold.
-func strictTable(b []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(b))
-	if err := d.Decode(v); err != nil {
-		return fmt.Errorf("not JSON of the closed form: %w", err)
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return errors.New("bytes after the JSON value")
-	}
-	return onceTable(b)
 }
 
 // onceTable refuses a member name given twice in one object of b, a JSON value: it walks

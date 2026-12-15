@@ -622,7 +622,10 @@ func TestClosedNotesSurviveLaterFailures(t *testing.T) {
 	}
 	ch, err := p.install(t, home, "dev", spec)
 	st, serr := os.Stat(instances)
-	if !errors.Is(err, def.ErrRefused) || serr != nil || st.Mode().Perm() != 0o700 || len(ch.Written) != 0 || !hasNote(ch.Notes, instances) {
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	if !errors.Is(err, def.ErrRefused) || st.Mode().Perm() != 0o700 || len(ch.Written) != 0 || !hasNote(ch.Notes, instances) {
 		t.Errorf("Install over a malformed endpoint table = %+v, %v, mode %v; want ErrRefused, nothing written and the closed note of %s", ch, err, st.Mode().Perm(), instances)
 	}
 
@@ -636,7 +639,10 @@ func TestClosedNotesSurviveLaterFailures(t *testing.T) {
 	}
 	ch, err = p.install(t, home2, "dev", spec)
 	st, serr = os.Stat(instances2)
-	if !errors.Is(err, def.ErrRefused) || serr != nil || st.Mode().Perm() != 0o700 || len(ch.Written) != 0 || !hasNote(ch.Notes, instances2) {
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	if !errors.Is(err, def.ErrRefused) || st.Mode().Perm() != 0o700 || len(ch.Written) != 0 || !hasNote(ch.Notes, instances2) {
 		t.Errorf("Install over a kernel pair that is not whole = %+v, %v, mode %v; want ErrRefused, nothing written and the closed note of %s", ch, err, st.Mode().Perm(), instances2)
 	}
 
