@@ -599,9 +599,12 @@ func (s served) SanitizeProfile(ctx context.Context, r operations.ProfileRequest
 			return nil
 		})
 		ch := operations.Change{Notes: notes, Written: written}
-		if err != nil || len(written) == 0 {
+		if err != nil {
+			return operations.Change{Notes: notes}, err
+		}
+		if len(written) == 0 {
 			ch.Notes = append(ch.Notes, "no layer file of the home stops the composition of "+p)
-			return operations.Change{Notes: ch.Notes}, err
+			return operations.Change{Notes: ch.Notes}, nil
 		}
 		ch.Outcome = operations.NotRunning
 		if s.f.cfg.Running {

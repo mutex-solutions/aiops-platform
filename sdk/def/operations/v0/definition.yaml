@@ -84,10 +84,12 @@
 # ADR-047 decision 25).
 # Suite revision 22 adds the case of the notes of a write that was not kept, which name
 # no work of the write that the restore undid (§4 (bw) N4; ADR-061 decisions 17 and 18).
+# Suite revision 23 adds the case of profile sanitize whose write fails, which returns
+# no note that no layer file stops the profile (§4 (bw) N5; ADR-061 decisions 17 and 18).
 key: operations
 version: "0.6"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 22
+suite: 23
