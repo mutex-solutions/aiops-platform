@@ -1193,16 +1193,28 @@ def test_update_config_refuses_a_non_json_constant(monkeypatch, constant):
     stage.close()
 
 
+class BarrierActivations(dict):
+    """Activations whose membership check lets both sessions pass before either inserts when
+    the host lock is not held."""
+
+    def __init__(self, lock):
+        super().__init__()
+        self.lock = lock
+        self.barrier = threading.Barrier(2)
+
+    def __contains__(self, ident):
+        present = super().__contains__(ident)
+        if not self.lock.locked():
+            self.barrier.wait(timeout=5)
+        return present
+
+
 class BarrieredHost(Host):
-    """A host whose holds waits for both sessions, so both pass it before either inserts."""
+    """A host whose activations wait for both sessions when the membership check is unlocked."""
 
     def __init__(self, declarations):
         super().__init__(declarations)
-        self.holders = threading.Barrier(2)
-
-    def holds(self, ident):
-        self.holders.wait(timeout=5)
-        return False
+        self.activations = BarrierActivations(self.lock)
 
 
 def test_two_sessions_activating_the_same_id_leave_one_holder():
