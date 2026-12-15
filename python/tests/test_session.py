@@ -869,3 +869,35 @@ def test_a_callback_bound_is_measured_on_the_encoded_frame():
         envelope(activation, time.monotonic() + 5).call("Echo", b"x" * (errors.MESSAGE_BYTES - 8))
     assert caught.value.reason == "bound"
     assert session.out.empty()
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.xfail(strict=True, reason="expectfail: json.loads accepts NaN, Infinity and -Infinity")
+def test_activate_refuses_a_non_json_constant(constant):
+    host = Host(declarations())
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage, constant.encode())
+    activated = stage.next().activated
+    assert (activated.status.code, activated.status.reason) == (errors.INVALID_ARGUMENT, "protocol")
+    assert "one JSON value" in activated.status.message
+    assert host.activations == {}
+    stage.close()
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.xfail(strict=True, reason="expectfail: json.loads accepts NaN, Infinity and -Infinity")
+def test_update_config_refuses_a_non_json_constant(monkeypatch, constant):
+    host = Host(declarations(contributions=contributions(Echoer), config=Config, definitions=(echoers_v0.DEFINITION,)), volatile=True)
+    monkeypatch.setattr(_session._schema, "decode", lambda cls, tree: Config())
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage)
+    answer(stage, stage.next())
+    assert stage.next().activated.status.code == errors.OK
+    stage.push(id=11, update_config=remote_v0_pb2.UpdateConfig(activation=IDENT, config=constant.encode()))
+    updated = stage.next().config_updated
+    assert (updated.status.code, updated.status.reason) == (errors.INVALID_ARGUMENT, "protocol")
+    assert "one JSON value" in updated.status.message
+    assert host.activations[NAME].config == Config()
+    stage.close()
