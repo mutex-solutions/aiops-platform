@@ -397,8 +397,11 @@ def _table_entry(entry: dict, pad: str, path: str) -> list[str]:
     for i, (name, value) in enumerate(entry.items()):
         lead = "- " if i == 0 else "  "
         if isinstance(value, list):
-            out.append(f"{pad}{lead}{name}:\n")
-            out.extend(f"{pad}    - {_scalar(item, f'{path}.{name}[{j}]')}\n" for j, item in enumerate(value))
+            if not value:
+                out.append(f"{pad}{lead}{name}: []\n")
+            else:
+                out.append(f"{pad}{lead}{name}:\n")
+                out.extend(f"{pad}    - {_scalar(item, f'{path}.{name}[{j}]')}\n" for j, item in enumerate(value))
         else:
             out.append(f"{pad}{lead}{name}: {_scalar(value, f'{path}.{name}')}\n")
     return out

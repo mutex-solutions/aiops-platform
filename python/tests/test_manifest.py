@@ -451,7 +451,6 @@ def test_every_key_of_decision_25_round_trips(tmp_path):
     assert "instantiable" not in fields
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: an empty tested list is written as null")
 def test_an_empty_list_in_a_table_entry_is_written_as_brackets(tmp_path):
     """An empty list of a table entry is [] (ADR-048 decision 27)."""
     text = EVERY_KEY_TOML.replace('tested = ["9.4"]', "tested = []")
