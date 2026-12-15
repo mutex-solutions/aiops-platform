@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -486,6 +488,56 @@ func TestEmbeddedDataSetNeedsAContentEntry(t *testing.T) {
 	if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "cmd/aiops/data.txt") }) {
 		t.Errorf("U7 passes a register with no entry for the embedded data set cmd/aiops/data.txt: %q", got)
 	}
+}
+
+// A content set has an entry when an entry of form content names its directory or its
+// embedded file (ADR-054 decisions 5 and 12). Evidence of a library, or any entry of
+// another form, does not cover an embedded data set; and a field names a path as a whole
+// path or a directory that holds it, never as a substring of another path.
+func TestEmbeddedDataSetNamedByAContentEntry(t *testing.T) {
+	expectfail.Run(t, "entryNames accepts a data set named in library evidence and paths by substring", func(t testing.TB) {
+		in := baseInputs()
+		in.embedded = []string{"cmd/aiops/data.txt"}
+		library := strings.Replace(base, "example.org/lib@v1.0.0 LICENSE", "cmd/aiops/data.txt and example.org/lib@v1.0.0 LICENSE", 1)
+		if library == base {
+			t.Fatal("base holds no library evidence")
+		}
+		if got := run(t, library, in); !slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "cmd/aiops/data.txt: no entry names this embedded data set")
+		}) {
+			t.Errorf("U7 accepts cmd/aiops/data.txt named only in the evidence of a library: %q", got)
+		}
+		for _, tc := range []struct {
+			evidence string
+			want     bool
+		}{
+			{"cmd/aiops/data.txt", true},
+			{"cmd/aiops", true},
+			{"cmd/aiops/", true},
+			{"xcmd/aiops/data.txt", false},
+			{"other/cmd/aiops/data.txt", false},
+			{"cmd/aiops/data.txt.bak", false},
+		} {
+			got := run(t, contentRegister(tc.evidence), in)
+			if found := slices.ContainsFunc(got, func(s string) bool {
+				return strings.Contains(s, "cmd/aiops/data.txt: no entry names this embedded data set")
+			}); found == tc.want {
+				t.Errorf("content entry with evidence %q: finding %v, want found=%v (all: %q)", tc.evidence, found, !tc.want, got)
+			}
+		}
+	})
+}
+
+// contentRegister adds a form content entry whose evidence names the given path text to
+// base, which names no embedded file.
+func contentRegister(evidence string) string {
+	entry := "  - id: content\n    names: [content]\n    form: content\n    behind: none\n    licence: MIT\n    verdict: ok\n    modes: [copy]\n" +
+		"    evidence:\n      - {source: \"" + evidence + "\", read: 2026-12-15, version: v1}\n    mark: needs-approval\n    default: false\n"
+	src := strings.Replace(base, "exceptions:\n", entry+"exceptions:\n", 1)
+	if src == base {
+		panic("base holds no exceptions list")
+	}
+	return src
 }
 
 // embedTree writes a repository that embeds one data set of another project: cmd/aiops
