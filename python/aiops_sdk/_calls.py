@@ -55,11 +55,7 @@ class Calls:
         conn = host.connections.get(grpc_ctx.peer())
         if conn is None or not conn.hello or not conn.major:
             abort(grpc_ctx, errors.protocol("a call before a Hello with a common major on its connection"))
-        if host.credentials is not None:
-            der = certificate(grpc_ctx)
-            if der != host.credentials.kernel_der:
-                host.log.warning("refused a call of a dialler that is not the kernel: %s", fingerprint(der))
-                abort(grpc_ctx, errors.Status(errors.UNAUTHENTICATED, "", "the dialler's certificate is not the kernel's"))
+        check_identity(host, grpc_ctx, "call")
         metadata: dict[str, list] = {}
         for key, value in grpc_ctx.invocation_metadata() or ():
             metadata.setdefault(key if isinstance(key, str) else key.decode("ascii", "replace"), []).append(value)
@@ -135,6 +131,17 @@ def abort(grpc_ctx, status) -> None:
         grpc_ctx.set_trailing_metadata(((errors.METADATA_REASON, _text.status(status.reason)),))
     code = CODES.get(status.code, grpc.StatusCode.UNKNOWN)
     grpc_ctx.abort(code, _text.status(status.message))
+
+
+def check_identity(host, grpc_ctx, what: str) -> None:
+    """check_identity refuses a dialler whose presented certificate is not the kernel's
+    (ADR-041 decisions 21, 54 and 55; G4-D48); a Unix socket has no credentials and no check."""
+    if host.credentials is None:
+        return
+    der = certificate(grpc_ctx)
+    if der != host.credentials.kernel_der:
+        host.log.warning("refused a %s of a dialler that is not the kernel: %s", what, fingerprint(der))
+        abort(grpc_ctx, errors.Status(errors.UNAUTHENTICATED, "", "the dialler's certificate is not the kernel's"))
 
 
 def _effect_id(values) -> int | None:

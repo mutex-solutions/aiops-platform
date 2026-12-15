@@ -111,6 +111,7 @@ class Host:
 
     def hello(self, raw: bytes, grpc_ctx) -> bytes:
         """hello answers the call of the handshake (decisions 2, 3 and 19)."""
+        _calls.check_identity(self, grpc_ctx, "Hello")
         peer = grpc_ctx.peer()
         with self.lock:
             existing = self.connections.get(peer)
@@ -135,7 +136,8 @@ class Host:
         # under decision 35): a Hello there replaces the entry, and the kernel side's
         # reconnect is a new Hello. Entries whose Hello was not followed by a Session are
         # bounded to PENDING_HELLOS, the oldest evicted; a Session whose entry was evicted
-        # is refused protocol, and the kernel side reconnects.
+        # is refused protocol as a session that does not follow one Hello, and the proxy
+        # fails as decision 18 has it (a denial is not "not ready").
         name, size = hello_bound(raw)
         if name:
             self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
@@ -160,6 +162,7 @@ class Host:
 
     def session(self, requests, grpc_ctx):
         """session serves the one session of a connection (decisions 4 and 5)."""
+        _calls.check_identity(self, grpc_ctx, "Session")
         peer = grpc_ctx.peer()
         with self.lock:
             conn = self.connections.get(peer)

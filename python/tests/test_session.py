@@ -403,7 +403,6 @@ def test_a_closed_hello_call_leaves_its_connection_entry_for_its_session():
         pytest.param(None, id="no certificate"),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="expectfail: Hello accepts a dialler whose certificate is not the kernel's")
 def test_a_hello_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
     """Hello refuses a dialler that fails decision 21 before touching the connection map (d21, d54, d55, G4-D48)."""
     host = tls_host()
@@ -420,7 +419,6 @@ def test_a_hello_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
         assert hashlib.sha256(OTHER_DER).hexdigest() in caplog.text
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: Hello overwrites an existing connection entry from a peer that is not the kernel")
 def test_a_refused_hello_leaves_the_connection_entry_of_its_peer_as_it_was():
     """The identity comparison runs before the connection state changes (d21, d55, G4-D48)."""
     host = tls_host()
@@ -442,7 +440,6 @@ def test_a_refused_hello_leaves_the_connection_entry_of_its_peer_as_it_was():
         pytest.param(None, id="no certificate"),
     ],
 )
-@pytest.mark.xfail(strict=True, reason="expectfail: Session accepts a dialler whose certificate is not the kernel's")
 def test_a_session_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
     """Session refuses a dialler that fails decision 21 before marking the connection's session (d21, d54, d55, G4-D48)."""
     host = tls_host()
