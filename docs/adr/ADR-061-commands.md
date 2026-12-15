@@ -3375,6 +3375,13 @@ such runs can be made; none was made for this text.
       which needs the unit files that install renders from the pushed repository; and no
       refusal, under which the start of the throwaway home runs a site's unit through the
       service manager with the site's home and credentials and then removes its container.
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+      §4 (aw) 6). `BootRequest.Bound` is read at `launch` 0.6, preview (not 0.5 as the
+      report had it): `Boot` start waits within `Bound` for `run/status.json` to report
+      the boot settled, and answers the rows that it reads; a boot that does not settle
+      within `Bound` fails naming the bound, and a zero `Bound` waits not. No definition
+      change is made and a T1 case holds it. Not chosen: dropping the field and the
+      promise of the doc, a definition change that weakens a written requirement.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`

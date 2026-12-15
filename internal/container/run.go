@@ -210,7 +210,7 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 		if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"start", name}}); err != nil {
 			return launch.BootState{}, fmt.Errorf("%s start %s: %w", prog, name, err)
 		}
-		return launch.BootState{Container: name}, nil
+		return r.booted(ctx, q, name)
 	}
 	ref := strings.TrimPrefix(q.Image, "oci://")
 	// The kernel container starts from a reference of a registry by digest alone, the one
@@ -288,7 +288,31 @@ func (r Runtime) Boot(ctx context.Context, q launch.BootRequest) (launch.BootSta
 	if _, err := r.run(ctx, Cmd{Name: prog, Args: args}); err != nil {
 		return undo(fmt.Errorf("%s run of %s: %w", prog, ref, err))
 	}
-	return launch.BootState{Container: name}, nil
+	return r.booted(ctx, q, name)
+}
+
+// booted waits within Bound for the boot to settle and returns its rows; with none it does not wait.
+func (r Runtime) booted(ctx context.Context, q launch.BootRequest, name string) (launch.BootState, error) {
+	st := launch.BootState{Container: name}
+	if q.Bound <= 0 {
+		return st, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, q.Bound)
+	defer cancel()
+	for {
+		var s serve.Status
+		if b, err := os.ReadFile(filepath.Join(runfile.Dir(q.Home), serve.StatusFile)); err == nil && json.Unmarshal(b, &s) == nil && s.Phase == "running" {
+			for _, row := range s.Rows {
+				st.Rows = append(st.Rows, launch.RowWait{ID: row.ID, State: kernel.State(row.State), WaitsFor: row.WaitsFor})
+			}
+			return st, nil
+		}
+		select {
+		case <-ctx.Done():
+			return st, fmt.Errorf("the kernel container %s did not boot within %s: %w", name, q.Bound, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // formVar reports whether k is one of the variables of the container form of ADR-047
