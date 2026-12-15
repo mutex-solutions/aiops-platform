@@ -8,7 +8,7 @@ contribution is a stub that raises `NotImplementedError` until it is written.
 ## Writing it
 
 1. Run `aiops-sdk manifest ./`, which writes the whole of `plugin.yaml` from `plugin.toml`
-   and the decorators of the package `{{.PyPackage}}`. Fill in the methods there: one per call
+   and the decorators of the package's `{{.PyPackage}}.__main__`. Fill in the methods there: one per call
    of the registry, with the call's context and then one argument per request field.
 2. Run `make python-env` in the repository. Copy the dependency wheels from the
    `WHEELHOUSE` and the `aiops-sdk` wheel from the `$(PYLOCAL)/wheelhouse` of its

@@ -81,7 +81,7 @@ func checkStamperFailures(t *testing.T, got []launch.Diagnostic, stderr string) 
 func fillStamper(t *testing.T, x *exitenv.Exit, py, author *exitenv.Machine, dir string) {
 	p, a := py.With("AIOPSCTL=/bin/aiopsctl"), author.With()
 	p.T, a.T = t, t
-	file := filepath.Join("acme_stamper_remote", "__init__.py")
+	file := filepath.Join("acme_stamper_remote", "__main__.py")
 	fixture := filepath.Join(x.Repo, "test", "remote", "testdata", "stamper", file)
 	exitenv.Write(t, filepath.Join(dir, file), exitenv.Read(t, fixture))
 	p.Must(dir, "pytest", "tests")

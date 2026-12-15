@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -104,11 +103,9 @@ func TestPythonTemplateManifest(t *testing.T) {
 				t.Errorf("%s: plugin.toml lacks %q:\n%s", reg, w, manifest)
 			}
 		}
-		expectfail.Run(t, "the template names the package's __main__ in [python] module (S2b report §4 (bn) 3)", func(t testing.TB) {
-			if !strings.Contains(manifest, "[python]\nmodule = \"acme_stamper_utc.__main__\"\n") {
-				t.Errorf("%s: plugin.toml does not name the package's __main__:\n%s", reg, manifest)
-			}
-		})
+		if !strings.Contains(manifest, "[python]\nmodule = \"acme_stamper_utc.__main__\"\n") {
+			t.Errorf("%s: plugin.toml does not name the package's __main__:\n%s", reg, manifest)
+		}
 	}
 }
 
@@ -118,44 +115,42 @@ func TestPythonTemplateManifest(t *testing.T) {
 // its guard; the package's __init__ declares nothing (ADR-041 decision 29; ADR-048
 // decisions 31 and 47; ADR-061 decision 51; G4-D11).
 func TestPythonTemplatePackage(t *testing.T) {
-	expectfail.Run(t, "the template declares in __main__, which [python] module names (S2b report §4 (bn) 3)", func(t testing.TB) {
-		for _, reg := range pyRegistries(t) {
-			files := pythonTemplate(t, reg)
-			module := string(files["acme_stamper_utc/__main__.py"])
-			for _, w := range []string{
-				"from dataclasses import dataclass", "from aiops_sdk import contributes",
-				"from aiops_sdk.defs import " + reg + "_v0", "@dataclass", "class Config:",
-				`name: str = "stamper-utc"`, "@contributes(" + reg + "_v0.DEFINITION, config=Config)",
-				"def registration_name(self, config):", "return config.name",
-				`raise NotImplementedError("not implemented")`,
-				"if __name__ == \"__main__\":\n    from aiops_sdk import serve\n\n    serve()",
-			} {
-				if !strings.Contains(module, w) {
-					t.Errorf("%s: __main__ lacks %q:\n%s", reg, w, module)
-				}
-			}
-			src, err := os.ReadFile(filepath.Join("..", "..", "sdk", "def", reg, "v0", reg+".proto"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, line := range strings.Split(string(src), "\n") {
-				if rpc, ok := strings.CutPrefix(line, "  rpc "); ok {
-					method := strings.ToLower(rpc[:strings.Index(rpc, "(")])
-					if !strings.Contains(module, "\n    def "+method+"(self, ctx, ") {
-						t.Errorf("%s: __main__ has no stub for the call %s:\n%s", reg, method, module)
-					}
-				}
-			}
-			if init := string(files["acme_stamper_utc/__init__.py"]); strings.Contains(init, "@contributes(") {
-				t.Errorf("%s: __init__ declares the contribution, which ADR-061 decision 51 puts in __main__:\n%s", reg, init)
-			}
-			test := string(files["tests/test_acme_stamper_utc.py"])
-			if !strings.Contains(test, "from aiops_sdk.testing import host") || !strings.Contains(test, `with host(plugin=".") as h:`) ||
-				!strings.Contains(test, "h.run_conformance()") {
-				t.Errorf("%s: the test does not run the suite through host():\n%s", reg, test)
+	for _, reg := range pyRegistries(t) {
+		files := pythonTemplate(t, reg)
+		module := string(files["acme_stamper_utc/__main__.py"])
+		for _, w := range []string{
+			"from dataclasses import dataclass", "from aiops_sdk import contributes",
+			"from aiops_sdk.defs import " + reg + "_v0", "@dataclass", "class Config:",
+			`name: str = "stamper-utc"`, "@contributes(" + reg + "_v0.DEFINITION, config=Config)",
+			"def registration_name(self, config):", "return config.name",
+			`raise NotImplementedError("not implemented")`,
+			"if __name__ == \"__main__\":\n    from aiops_sdk import serve\n\n    serve()",
+		} {
+			if !strings.Contains(module, w) {
+				t.Errorf("%s: __main__ lacks %q:\n%s", reg, w, module)
 			}
 		}
-	})
+		src, err := os.ReadFile(filepath.Join("..", "..", "sdk", "def", reg, "v0", reg+".proto"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(src), "\n") {
+			if rpc, ok := strings.CutPrefix(line, "  rpc "); ok {
+				method := strings.ToLower(rpc[:strings.Index(rpc, "(")])
+				if !strings.Contains(module, "\n    def "+method+"(self, ctx, ") {
+					t.Errorf("%s: __main__ has no stub for the call %s:\n%s", reg, method, module)
+				}
+			}
+		}
+		if init := string(files["acme_stamper_utc/__init__.py"]); strings.Contains(init, "@contributes(") {
+			t.Errorf("%s: __init__ declares the contribution, which ADR-061 decision 51 puts in __main__:\n%s", reg, init)
+		}
+		test := string(files["tests/test_acme_stamper_utc.py"])
+		if !strings.Contains(test, "from aiops_sdk.testing import host") || !strings.Contains(test, `with host(plugin=".") as h:`) ||
+			!strings.Contains(test, "h.run_conformance()") {
+			t.Errorf("%s: the test does not run the suite through host():\n%s", reg, test)
+		}
+	}
 }
 
 // The dependency files (G4-D26): requirements.txt names aiops-sdk at the version of the

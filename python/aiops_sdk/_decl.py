@@ -232,12 +232,16 @@ def listeners(module: types.ModuleType) -> tuple[Listener, ...]:
     return declarations(module).listeners
 
 
-def plugin_module() -> types.ModuleType:
-    """plugin_module returns the top-level package of the program, which serve() runs in.
+def _marked(module: types.ModuleType) -> bool:
+    """_marked reports whether a module holds a marked class or function."""
+    return any(isinstance(vars(v).get(MARK), _Pending) for v in vars(module).values() if hasattr(v, "__dict__"))
 
-    ``python -m <package>`` runs ``<package>.__main__``, so the plugin's declarations are
-    those of the package that the ``__main__`` module belongs to, and its ``plugin.yaml``
-    stands beside it (G4-D19).
+
+def plugin_module() -> types.ModuleType:
+    """plugin_module returns the module that holds the program's declarations.
+
+    The program's ``__main__`` may hold them, as the template writes it, or the package
+    may, as an older plugin writes it, every one of them; neither is imported twice (G4-D19).
     """
     main = sys.modules.get("__main__")
     package = getattr(main, "__package__", "") or ""
@@ -246,7 +250,10 @@ def plugin_module() -> types.ModuleType:
             "the program is no package: a Python plugin is started as `python -m <package>`, "
             "and its declarations stand in the package's module"
         )
-    return importlib.import_module(package)
+    module = importlib.import_module(package)
+    if _marked(module) or main is None or not _marked(main):
+        return module
+    return main
 
 
 def definition_of(obj: object) -> Definition:

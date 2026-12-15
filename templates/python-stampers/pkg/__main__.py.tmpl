@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The declarations and the program of {{.ID}}: one stamper of the registry stampers
+(ADR-048 decisions 31 and 47; ADR-061 decision 51).
+
+`python -m {{.PyPackage}}` runs this module, and `aiops-sdk manifest` imports it without
+starting the plugin. Every method of the contribution is a stub that raises
+NotImplementedError until it is written. The obligations of the stampers suite name what
+each one must do, and plugin check prints them one to a line, which is the work list.
+"""
+
+from dataclasses import dataclass
+
+from aiops_sdk import contributes
+from aiops_sdk.defs import stampers_v0
+
+
+@dataclass
+class Config:
+    """Config is the row config: the name the stamper registers under."""
+
+    name: str = "{{.Name}}"
+
+
+@contributes(stampers_v0.DEFINITION, config=Config)
+class Stamper(stampers_v0.Stamper):
+    """Stamper stamps bodies during the activation of the plugin that registered it."""
+
+    def registration_name(self, config):
+        """registration_name returns the name that the stamper registers under."""
+        return config.name
+
+    def stamp(self, ctx, body):
+        """Stamp returns the stamp it puts on body: one line, not empty, the same each time."""
+        raise NotImplementedError("not implemented")
+
+
+if __name__ == "__main__":
+    from aiops_sdk import serve
+
+    serve()

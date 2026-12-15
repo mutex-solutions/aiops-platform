@@ -363,13 +363,6 @@ def test_two_keys_that_name_one_context_attribute_are_refused(monkeypatch):
     assert use.key == key
 
 
-#: The reason of the mark below, which make check lists and counts (ADR-063 decision 29).
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="expectfail: the program reads the package, and not the __main__ that holds the declarations (S2b report §4 (bn) 3)",
-)
 def test_the_program_reads_the_declarations_main_holds(tmp_path, monkeypatch):
     """The program reads the declarations that its __main__ holds (ADR-061 decision 51)."""
     package = tmp_path / "acme_probe"
