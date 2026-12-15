@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -89,8 +90,9 @@ type world struct {
 	// classic: Docker keeps the classic image store, whose container inspect reports the
 	// id of the image and not its manifest digest
 	classic bool
-	// breakAfterUp: every read of a network fails once the fragment has run
-	breakAfterUp, broken bool
+	// breakAfterUp: every read of a network fails once the fragment has run;
+	// breakAfterConnect: it fails once the kernel container is connected
+	breakAfterUp, breakAfterConnect, broken bool
 	// badFragment: docker compose config refuses the fragment, as it refuses a key that
 	// its schema lacks
 	badFragment bool
@@ -310,6 +312,8 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		}
 		return json.Marshal([]any{map[string]any{"Name": a[2], "Driver": n.driver, "Internal": n.internal, "EnableIPv6": n.ipv6, "Options": n.options,
 			"IPAM": map[string]any{"Config": []any{map[string]string{"Subnet": n.subnet}}}, "Containers": w.members(a[2])}})
+	case c.Name == "podman" && a[0] == "network" && a[1] == "inspect" && w.broken:
+		return nil, errors.New("exit status 1: permission denied while trying to connect to the Docker daemon socket")
 	case c.Name == "podman" && a[0] == "network" && a[1] == "inspect":
 		n := w.nets[a[2]]
 		if n == nil {
@@ -319,8 +323,11 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 			"subnets": []any{map[string]string{"subnet": n.subnet}}, "options": n.options}})
 	case a[0] == "network" && a[1] == "connect":
 		w.box(a[3]).networks = append(w.box(a[3]).networks, a[2])
+		if w.breakAfterConnect {
+			w.broken = true
+		}
 		return nil, nil
-	case c.Name == "docker" && a[0] == "network" && a[1] == "disconnect":
+	case a[0] == "network" && a[1] == "disconnect":
 		b := w.box(a[3])
 		b.networks = slices.DeleteFunc(b.networks, func(n string) bool { return n == a[2] })
 		return nil, nil
@@ -740,6 +747,32 @@ func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
 		!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
 		t.Errorf("start with a read that fails after the fragment: %v, ran %q; want the error and the instance stopped", err, w.calls)
 	}
+}
+
+// An error of a read after the kernel container is connected stops the instance that
+// this run started and disconnects the kernel container from the network of the unit,
+// with the program of the runtime, as a refusal after the attach does (ADR-047 decision
+// 36; s2b report §4 (bx) O6).
+func TestUnitStartDisconnectsTheKernelOnAReadErrorAfterAttach(t *testing.T) {
+	expectfail.Run(t, "a read error after the attach returns without the disconnect of the kernel container", func(t testing.TB) {
+		for _, podman := range []bool{false, true} {
+			w := newWorld(t)
+			w.podman = podman
+			w.kernel("aiops-kernel")
+			w.breakAfterConnect = true
+			_, err := w.unit("start")
+			prog := "docker"
+			if podman {
+				prog = "podman"
+			}
+			conn := slices.Index(w.calls, prog+" network connect "+caseUnit+" aiops-kernel")
+			disc := slices.Index(w.calls, prog+" network disconnect "+caseUnit+" aiops-kernel")
+			k := w.box("aiops-kernel")
+			if err == nil || !strings.Contains(err.Error(), "permission denied") || conn < 0 || disc < conn || k == nil || slices.Contains(k.networks, caseUnit) {
+				t.Errorf("start on Podman %t with a read that fails after the attach: %v, ran %q, the kernel on %v; want the error and the kernel detached with %s", podman, err, w.calls, k.networks, prog)
+			}
+		}
+	})
 }
 
 // An error of the fragment after it created the instance stops what this run started,
