@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -534,29 +533,27 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 // admits with an enabled remote row of a locked artifact (§4 (cb); ADR-061 decision 49;
 // ADR-063 decision 68; ADR-047 decision 7).
 func TestRemoveLeavesTheUnitWhenCliEnablesTheRemoteRow(t *testing.T) {
-	expectfail.Run(t, "enabledElsewhere skips the cli profile, so an enabled remote row there revokes the pin and stops the unit", func(t testing.TB) {
-		b := newUnitBox()
-		l, home := site(t, b)
-		lock, err := os.ReadFile(filepath.Join(home, "profiles", "dev", "plugins.lock"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		put(t, Home{Dir: home}, "profiles/cli/profile.yaml", "bundles: [acme/echo-remote]\n")
-		put(t, Home{Dir: home}, "profiles/cli/plugins.lock", string(lock))
-		row := launch.Row{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}
-		enabled := row
-		enabled.Enabled = true
-		l.Box = &profileBox{unitBox: b, full: map[string][]launch.Row{"dev": {row}, "cli": {enabled}}}
-		b.running, b.calls = true, nil
-		pin := filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")
-		before, berr := os.ReadFile(pin)
-		ch, err := l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
-		after, aerr := os.ReadFile(pin)
-		if berr != nil || aerr != nil || !bytes.Equal(before, after) || err != nil ||
-			ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitLeft}) || len(b.calls) != 0 || !b.running {
-			t.Errorf("Remove with an enabled remote row in cli = %+v, %v, calls %q; want left, the pin kept and no stop", ch, err, b.calls)
-		}
-	})
+	b := newUnitBox()
+	l, home := site(t, b)
+	lock, err := os.ReadFile(filepath.Join(home, "profiles", "dev", "plugins.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, Home{Dir: home}, "profiles/cli/profile.yaml", "bundles: [acme/echo-remote]\n")
+	put(t, Home{Dir: home}, "profiles/cli/plugins.lock", string(lock))
+	row := launch.Row{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}
+	enabled := row
+	enabled.Enabled = true
+	l.Box = &profileBox{unitBox: b, full: map[string][]launch.Row{"dev": {row}, "cli": {enabled}}}
+	b.running, b.calls = true, nil
+	pin := filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")
+	before, berr := os.ReadFile(pin)
+	ch, err := l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
+	after, aerr := os.ReadFile(pin)
+	if berr != nil || aerr != nil || !bytes.Equal(before, after) || err != nil ||
+		ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitLeft}) || len(b.calls) != 0 || !b.running {
+		t.Errorf("Remove with an enabled remote row in cli = %+v, %v, calls %q; want left, the pin kept and no stop", ch, err, b.calls)
+	}
 }
 
 // A Disable or a Remove whose submission keeps the change with no confirmed result, here

@@ -810,7 +810,7 @@ func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd 
 	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
 	for _, f := range files {
 		q := filepath.Base(filepath.Dir(f))
-		if q == p || q == "cli" {
+		if q == p {
 			continue
 		}
 		other, err := l.composes(ctx, h, q)
