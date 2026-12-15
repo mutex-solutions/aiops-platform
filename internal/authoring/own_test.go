@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Step 4 names a test of the plugin that failed by its first subtest that failed and the
@@ -72,12 +70,10 @@ func TestStep4NamesEachPackageThatDoesNotBuild(t *testing.T) {
 		"the package: a/a_test.go:5:28: undefined: missingA",
 		"the package: b/b_test.go:5:28: undefined: missingB",
 	}
-	expectfail.Run(t, "own keeps only one build failure line and drops the compile diagnostic", func(t testing.TB) {
-		rep, err := own(ctx, t.TempDir())
-		if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
-			t.Errorf("own = %+v, %v; want the build failures %q", rep, err, want)
-		}
-	})
+	rep, err := own(ctx, t.TempDir())
+	if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
+		t.Errorf("own = %+v, %v; want the build failures %q", rep, err, want)
+	}
 }
 
 // A package that does not build is named with its diagnostic beside a failed test of
@@ -89,10 +85,8 @@ func TestStep4NamesABuildFailureBesideAFailedTest(t *testing.T) {
 		"the package: b/b_test.go:5:28: undefined: missingB",
 		"TestA (a_test.go:5: the reason)",
 	}
-	expectfail.Run(t, "a package build failure has no compile diagnostic and is dropped once a test failed", func(t testing.TB) {
-		rep, err := own(ctx, t.TempDir())
-		if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
-			t.Errorf("own = %+v, %v; want the build failure and the test failure %q", rep, err, want)
-		}
-	})
+	rep, err := own(ctx, t.TempDir())
+	if err != nil || len(rep.Definitions) != 1 || !slices.Equal(rep.Definitions[0].OwnFailed, want) {
+		t.Errorf("own = %+v, %v; want the build failure and the test failure %q", rep, err, want)
+	}
 }

@@ -558,9 +558,18 @@ func examples(dir string, compile bool) []launch.Diagnostic {
 	return out
 }
 
-// event is one line of go test -json.
+// event is one line of go test -json: Package names the package of a test event,
+// ImportPath the package of a build-output event, and FailedBuild on a package fail
+// the ImportPath that did not build (cmd/test2json).
 type event struct {
-	Action, Test, Output string
+	Action, Package, Test, Output, ImportPath, FailedBuild string
+}
+
+// buildPackage returns the package of an ImportPath of a build-output event or a
+// FailedBuild, which carries the test variant in brackets ("pkg [pkg.test]").
+func buildPackage(path string) string {
+	p, _, _ := strings.Cut(path, " ")
+	return p
 }
 
 // goTest runs go test with args in dir, with env added to the environment, and returns
@@ -602,7 +611,10 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 		return launch.SuiteReport{}, err
 	}
 	var r launch.SuiteResult
-	var build []string
+	diag := map[string]string{}                           // the first compile diagnostic of a package's build output
+	pkgOut := map[string][]string{}                       // the package-level output of a failed package
+	named := map[string]bool{}                            // packages with a failed test named in OwnFailed
+	reported := map[string]bool{}                         // failed packages already named as a package
 	said, sub := map[string]string{}, map[string]string{} // the first line logged under a top-level test; its first failed subtest
 	for _, e := range evs {
 		top, _, nested := strings.Cut(e.Test, "/")
@@ -611,6 +623,9 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 		}
 		if nested && e.Action == "fail" && sub[top] == "" {
 			sub[top] = e.Test
+		}
+		if top != "" && e.Action == "fail" {
+			named[e.Package] = true
 		}
 	}
 	for _, e := range evs {
@@ -624,10 +639,19 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 			r.OwnFailed = append(r.OwnFailed, name)
 		case top && e.Action == "skip":
 			r.Skipped = append(r.Skipped, e.Test)
+		case e.Test == "" && e.Action == "build-output":
+			if pkg := buildPackage(e.ImportPath); pkg != "" && diag[pkg] == "" {
+				if line := strings.TrimSpace(e.Output); line != "" && !strings.HasPrefix(line, "# ") {
+					diag[pkg] = line
+				}
+			}
 		case e.Test == "" && e.Action == "output":
-			build = append(build, strings.TrimSpace(e.Output))
-		case e.Test == "" && e.Action == "fail" && len(r.OwnFailed) == 0:
-			r.OwnFailed = append(r.OwnFailed, "the package: "+strings.Join(build, "; "))
+			pkgOut[e.Package] = append(pkgOut[e.Package], strings.TrimSpace(e.Output))
+		case e.Test == "" && e.Action == "fail" && !named[e.Package] && !reported[e.Package]:
+			reported[e.Package] = true
+			pkg := cmp.Or(buildPackage(e.FailedBuild), e.Package)
+			line := cmp.Or(diag[pkg], diag[e.Package], strings.Join(pkgOut[e.Package], "; "), e.Package)
+			r.OwnFailed = append(r.OwnFailed, "the package: "+line)
 		}
 	}
 	return launch.SuiteReport{Definitions: []launch.SuiteResult{r}}, nil
