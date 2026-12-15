@@ -85,6 +85,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/examples/caller"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
@@ -663,6 +664,61 @@ func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, left func
 	return nil
 }
 
+// checkReconnectEnd holds the log of the stopped remote instance to a lost
+// session, a sidecars report and the proxy's step=reconnect.
+func checkReconnectEnd(out, instance string, budget time.Duration) error {
+	_, _ = instance, budget
+	if !strings.Contains(out, "the session with a remote instance was lost") ||
+		!strings.Contains(out, "step=reconnect") ||
+		!strings.Contains(out, "a report holds the instance as not ready") {
+		return fmt.Errorf("no loss and report at the end of the reconnect budget")
+	}
+	return nil
+}
+
+const reconnectInstance = "aiops-test/stub-remote-hang"
+
+// logTime formats a fixed observation time in the millisecond form of slog.
+func logTime(t time.Time) string {
+	return t.Format("2006-01-02T15:04:05.000Z07:00")
+}
+
+func lossLine(at time.Time, budget string) string {
+	return fmt.Sprintf(`time=%s level=WARN msg="the session with a remote instance was lost: its calls fail at once with UNAVAILABLE behind the dispatcher's breaker while the proxy dials again within the reconnect budget" plugin=aiops-test/stub-remote-hang endpoint=stub-remote-hang.invalid:7443 budget=%s error="kernelside: the session was lost: no Pong within 1s"
+`, logTime(at), budget)
+}
+
+func reportLine(at time.Time) string {
+	return fmt.Sprintf(`time=%s level=INFO msg="sidecars-static: a report holds the instance as not ready" plugin=aiops/sidecars-static instance=aiops-test/stub-remote-hang attempt=1
+`, logTime(at))
+}
+
+func reconnectLine(at time.Time) string {
+	return fmt.Sprintf(`time=%s level=WARN msg="the handshake with a remote instance got no answer: reported to sidecars, the row waits for the next offer of its endpoint" plugin=aiops-test/stub-remote-hang step=reconnect endpoint=stub-remote-hang.invalid:7443 attempt=1 reason="the instance of aiops-test/stub-remote-hang did not answer"
+`, logTime(at))
+}
+
+// reconnectLog builds the process output of a lost session, a sidecars report
+// and the proxy line of step=reconnect at fixed observation times.
+func reconnectLog(loss, report, reconnect time.Time, loggedBudget string) string {
+	return lossLine(loss, loggedBudget) + reportLine(report) + reconnectLine(reconnect)
+}
+
+// The harness must hold the sidecars report to the configured reconnect
+// budget measured from the loss, not only to the presence of the log strings
+// and not to a shorter budget the log line itself claims. The observation
+// times are fixed, so the case uses no wall clock.
+func TestReconnectBudgetBeforeReport(t *testing.T) {
+	loss := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	early := loss.Add(4 * time.Second)
+	out := reconnectLog(loss, early, early, "3s")
+	expectfail.Run(t, "the harness checks only the loss and report strings, not that the configured reconnect budget passed before the report", func(t testing.TB) {
+		if err := checkReconnectEnd(out, reconnectInstance, testdist.ReconnectBudget); err == nil {
+			t.Fatal("a report 4s after the loss with a configured 5s budget was accepted")
+		}
+	})
+}
+
 // The seeding of checkUnmount must be the actual time the last ACTIVE sample
 // was observed, not the later time the live generation was submitted: a delay
 // between the observation and the submission must not hide a disposal past the
@@ -874,9 +930,10 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 			if p.rejected { // also when the diagnostic is missing: what reload did says why
 				last = append(last, rejectedProblems(before.Snapshot, s)...)
 			}
-			if p.stop == "trigger" && (!strings.Contains(s.Output, "the session with a remote instance was lost") ||
-				!strings.Contains(s.Output, "step=reconnect") || !strings.Contains(s.Output, "a report holds the instance as not ready")) {
-				last = append(last, "no loss and report at the end of the reconnect budget")
+			if p.stop == "trigger" {
+				if err := checkReconnectEnd(s.Output, "aiops-test/"+p.remote, testdist.ReconnectBudget); err != nil {
+					last = append(last, err.Error())
+				}
 			}
 			if p.remote != "" && p.live != "" && !p.rolledBack {
 				// 20.3: the kernel measures disposal, not the time to notice
