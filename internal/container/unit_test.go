@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -838,7 +837,7 @@ func TestUnitStartOnTheSystemdTargetRefusesAStoppedContainerItDidNotMake(t *test
 	w.ctx = ctx
 	_, err := w.unit("start")
 	var x *launch.UnitRefusal
-	if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running"}) || w.ran("docker rm") || w.ran("systemctl start") || w.box(caseUnit) == nil {
+	if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running", "exit status 0"}) || w.ran("docker rm") || w.ran("systemctl start") || w.box(caseUnit) == nil {
 		t.Errorf("start on the systemd target beside a stopped container that the fragment did not make: %v, ran %q; want the refusal of the container with nothing started or removed", err, w.calls)
 	}
 }
@@ -846,16 +845,14 @@ func TestUnitStartOnTheSystemdTargetRefusesAStoppedContainerItDidNotMake(t *test
 // An instance that exits at once is refused with its exit status as a number, before
 // the container is removed (s2b-report §4 (aq) 7).
 func TestUnitStartRefusesAnInstanceThatExitsAtOnceWithItsExitStatus(t *testing.T) {
-	expectfail.Run(t, "container: the refusal of an exited instance carries no exit status", func(t testing.TB) {
-		w := newWorld(t)
-		w.exitAfterUp = 7
-		_, err := w.unit("start")
-		var x *launch.UnitRefusal
-		if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running", "exit status 7"}) ||
-			!x.Stopped || w.box(caseUnit) != nil {
-			t.Errorf("start of an instance that exits at once: %v, %+v, ran %q; want the refusal with the exit status, stopped, and the container removed", err, x, w.calls)
-		}
-	})
+	w := newWorld(t)
+	w.exitAfterUp = 7
+	_, err := w.unit("start")
+	var x *launch.UnitRefusal
+	if !errors.As(err, &x) || x.Point != launch.PointNotUnit || !slices.Equal(x.Found, []string{"not running", "exit status 7"}) ||
+		!x.Stopped || w.box(caseUnit) != nil {
+		t.Errorf("start of an instance that exits at once: %v, %+v, ran %q; want the refusal with the exit status, stopped, and the container removed", err, x, w.calls)
+	}
 }
 
 // A state read that fails still reports the target, from the unit file that install

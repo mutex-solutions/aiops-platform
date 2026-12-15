@@ -96,8 +96,9 @@ type inspected struct {
 	Name  string
 	Image string
 	State struct {
-		Running bool
-		Pid     int
+		Running  bool
+		Pid      int
+		ExitCode int
 	}
 	Config struct {
 		Image, User string
@@ -641,8 +642,11 @@ func judgeNetwork(f facts, name string) *launch.UnitRefusal {
 // image under the reference of the unit.
 func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 	c := f.report.Container
-	if c == nil || !c.Running {
+	if c == nil {
 		return refusal(launch.PointNotUnit, s.name, "not running")
+	}
+	if !c.Running {
+		return refusal(launch.PointNotUnit, s.name, "not running", "exit status "+strconv.Itoa(f.c.State.ExitCode))
 	}
 	switch {
 	case f.podman && (c.Digest != s.digest || !slices.Contains(c.Digests, s.image)):

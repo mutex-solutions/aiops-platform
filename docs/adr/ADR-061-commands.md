@@ -2226,6 +2226,17 @@ such runs can be made; none was made for this text.
       run, `docker restart <unit name>` or `systemctl restart <unit name>`. Not chosen: a
       later `plugin start` that finds an instance older than its pin, which needs a start
       time that the report of `Unit` does not carry, and so a change of `launch` 0.5.
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+      §4 (aq) 7). An instance that exits at once is refused with the point `not-unit` and
+      `Found` `["not running", "exit status <N>"]`, the exit status read from the
+      inspect of the container before the `rm -f` that removes it. The library words it
+      `a container named <unit> is not the unit of <id> of <home>: not running, exit
+      status <N>: <what the run did>`, and no longer says that the container runs. The
+      last lines of the container's log are not carried: `UnitRefusal` holds no text,
+      and the log is third-party text (the note of 2026-12-07 at this decision). Not
+      chosen: a point of its own in `launch` 0.6 (`UnitRefusal`), a new constant where
+      the library words the point; and the log tail, which widens the type against its
+      contract.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
     the version that `main` holds when the change merges, with `compatibleFrom: "0.1"`

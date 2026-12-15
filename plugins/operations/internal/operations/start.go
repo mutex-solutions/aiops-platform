@@ -207,6 +207,9 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 	found := strings.Join(x.Found, ", ")
 	of := fmt.Sprintf("a network named %s exists and is not the network of the unit of %s of %s: ", x.Object, id, home)
 	notUnit := fmt.Sprintf("a container named %s runs and is not the unit of %s of %s: ", x.Object, id, home)
+	if x.Point == launch.PointNotUnit && slices.Contains(x.Found, "not running") {
+		notUnit = fmt.Sprintf("a container named %s is not the unit of %s of %s: ", x.Object, id, home)
+	}
 	what := map[string]string{
 		launch.PointInternal:    of + "it is not internal",
 		launch.PointHostAddress: of + "the host holds the address " + found + " in it",
