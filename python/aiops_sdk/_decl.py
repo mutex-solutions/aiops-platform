@@ -135,7 +135,7 @@ def contributes(
     callbacks that the contribution calls, and ``config`` is the plugin's config class
     (ADR-048 decisions 33, 35 and 47).
     """
-    if not isinstance(definition, Definition) or not isinstance(definition, Definition):
+    if not isinstance(definition, Definition):
         raise NotGenerated(
             "@contributes takes the definition of a generated module, such as echoers_v0.DEFINITION, "
             f"not {definition!r} (ADR-048 decision 31)"
