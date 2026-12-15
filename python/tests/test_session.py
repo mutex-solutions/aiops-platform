@@ -967,30 +967,82 @@ def test_a_callback_whose_deadline_has_passed_is_refused_locally():
     assert session.out.empty()
 
 
-@pytest.mark.parametrize("busy", [False, True])
-def test_an_expired_callback_is_not_a_cancellation(busy):
+def test_an_expired_callback_is_not_a_cancellation(monkeypatch):
     session, activation = bare_session()
+    clock = {"now": 100.0}
+
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return clock["now"]
+
+    monkeypatch.setattr(_session, "time", Clock)
     # The context reports ended for both cancellation and deadline expiry.
-    end = time.monotonic() - 1.0
-    if busy:
-        session.sending.acquire()
+    end = 105.0
+    real = session.sending
+    entered = threading.Event()
+    session.sending = SignalledLock(real, entered)
+    real.acquire()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, end, ended=lambda: clock["now"] >= end).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    released = False
     try:
-        with pytest.raises(errors.DeadlineExceeded):
-            envelope(activation, end, ended=lambda: time.monotonic() >= end).call("Echo", b"x")
+        assert entered.wait(timeout=5), "the callback did not reach the lock of the sends"
+        clock["now"] = end + 1
+        real.release()
+        released = True
+        thread.join(timeout=5)
     finally:
-        if busy:
-            session.sending.release()
+        if not released:
+            real.release()
+        if thread.is_alive():
+            session._end(None)
+            thread.join(timeout=5)
+    assert len(answers) == 1 and isinstance(answers[0], errors.DeadlineExceeded), answers
     assert session.out.empty()
 
 
 def test_a_callback_cancelled_at_the_send_lock_is_refused_locally():
     session, activation = bare_session()
-    session.sending.acquire()
+    real = session.sending
+    entered = threading.Event()
+    session.sending = SignalledLock(real, entered)
+    real.acquire()
+    cancelled = threading.Event()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, time.monotonic() + 5, cancelled.is_set).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    released = False
     try:
-        with pytest.raises(errors.Cancelled):
-            envelope(activation, time.monotonic() + 0.2, ended=lambda: True).call("Echo", b"x")
+        assert entered.wait(timeout=5), "the callback did not reach the lock of the sends"
+        cancelled.set()
+        real.release()
+        released = True
+        thread.join(timeout=2)
+        alive = thread.is_alive()
     finally:
-        session.sending.release()
+        if not released:
+            real.release()
+        if thread.is_alive():
+            session._end(None)
+            thread.join(timeout=5)
+    assert not alive, "the callback did not read its ended context after the lock"
+    assert len(answers) == 1 and isinstance(answers[0], errors.Cancelled), answers
     assert session.out.empty()
 
 
