@@ -26,7 +26,6 @@ import (
 	opsfake "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -950,23 +949,21 @@ func (notStopped) Is(err error) bool { return err == operations.ErrNotStopped }
 // A restart wait belongs to the run phase, after the files and the note
 // of the write phase, even if a later unit fails (ADR-061 decision 70).
 func TestRenewKernelHoldsProgressUntilAfterTheWritePhase(t *testing.T) {
-	expectfail.Run(t, "command-plugin: progress of a restart precedes the files written by renew-kernel", func(t testing.TB) {
-		const wait = "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"
-		s := &stub{prog: wait, rk: operations.Renewed{
-			Change: operations.Change{Written: []string{"/site/remote/instances/acme/a", "/site/remote/kernel"}, Notes: []string{"a new kernel pair was made for /site: <fp>"}},
-			Units:  []operations.UnitDone{{ID: "acme/a", Outcome: operations.UnitRestarted, Image: "registry.example/acme/a@sha256:ab"}},
-		}}
-		const first = "wrote /site/remote/instances/acme/a\nwrote /site/remote/kernel\na new kernel pair was made for /site: <fp>\n" + wait + "restarted acme/a: registry.example/acme/a@sha256:ab\n"
-		for _, code := range []int{0, 1} {
-			want := first
-			if code == 1 {
-				s.err = operations.ErrNotRestarted
-				s.rk.Units = append(s.rk.Units, operations.UnitDone{ID: "acme/b", Outcome: operations.UnitNotRestarted, Reason: "start failed", Command: "aiopsctl plugin start acme/b"})
-				want += "not restarted acme/b: start failed: run \"aiopsctl plugin start acme/b\"\naiopsctl: plugin renew-kernel: the new kernel pair of /site is kept, and these units were not restarted: acme/b\n"
-			}
-			if got, out, stderr := dispatch(t, world(t, s), "plugin", "renew-kernel"); got != code || out != "" || stderr != want {
-				t.Errorf("exit %d, stdout %q, stderr %q; want exit %d and stderr %q", got, out, stderr, code, want)
-			}
+	const wait = "waiting 5 s after the first attach of the kernel container aiops-kernel: its resolver reads the new network within that time\n"
+	s := &stub{prog: wait, rk: operations.Renewed{
+		Change: operations.Change{Written: []string{"/site/remote/instances/acme/a", "/site/remote/kernel"}, Notes: []string{"a new kernel pair was made for /site: <fp>"}},
+		Units:  []operations.UnitDone{{ID: "acme/a", Outcome: operations.UnitRestarted, Image: "registry.example/acme/a@sha256:ab"}},
+	}}
+	const first = "wrote /site/remote/instances/acme/a\nwrote /site/remote/kernel\na new kernel pair was made for /site: <fp>\n" + wait + "restarted acme/a: registry.example/acme/a@sha256:ab\n"
+	for _, code := range []int{0, 1} {
+		want := first
+		if code == 1 {
+			s.err = operations.ErrNotRestarted
+			s.rk.Units = append(s.rk.Units, operations.UnitDone{ID: "acme/b", Outcome: operations.UnitNotRestarted, Reason: "start failed", Command: "aiopsctl plugin start acme/b"})
+			want += "not restarted acme/b: start failed: run \"aiopsctl plugin start acme/b\"\naiopsctl: plugin renew-kernel: the new kernel pair of /site is kept, and these units were not restarted: acme/b\n"
 		}
-	})
+		if got, out, stderr := dispatch(t, world(t, s), "plugin", "renew-kernel"); got != code || out != "" || stderr != want {
+			t.Errorf("exit %d, stdout %q, stderr %q; want exit %d and stderr %q", got, out, stderr, code, want)
+		}
+	}
 }

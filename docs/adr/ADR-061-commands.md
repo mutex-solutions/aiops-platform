@@ -4772,6 +4772,16 @@ ADR-041 decision 27 is written by the record of ADR-041.
     - **Licences.** The command runs no program that decision 57 does not list.
     - Note of 2026-11-28, the second set of answers of that date: accepted, with the
       owner's answers (a) to questions Q20 and Q21 (decisions 72 and 73).
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+      §4 (aq) 17). The **Output** bullet above lists the write lines, the note and then
+      the unit lines, and names no progress line. `RenewKernel` writes the waits of its
+      restarts through the writer of progress lines of its request, as `Start` does (the
+      note of 2026-12-08 at decision 45); the command holds what it writes and prints it
+      after the lines and the note of the write phase and before the lines of the units,
+      so a refusal of the write phase prints no wait line and the exit-1 path prints the
+      waits of the units that ran. Not chosen: (b) the waits printed as they begin, before
+      the lines of the write phase, which the finding names; (c) after the lines of the
+      units, which would put a wait of the run phase after the lines of the units.
 
 71. **Proposed: `plugin smoke` of remote code names its repository with the flag
     `--repository`.** ADR-047 decision 42 has remote code run from a registry only.

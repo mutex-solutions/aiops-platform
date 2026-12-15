@@ -548,13 +548,17 @@ func start(ctx context.Context, ops operations.Operations, inv commands.Invocati
 }
 
 // renewKernel is plugin renew-kernel, on stderr alone: the paths and the note of the
-// write phase, then one line per installed remote plugin id; where a unit that ran was
+// write phase, then the restart waits and one line per id. Where a unit that ran was
 // not restarted, the new pair stays and the command exits 1, naming the home and those
 // units (ADR-061 decisions 70 and 73). A line names the command that restarts a unit,
 // and, where its container was not stopped, that it trusts the old certificate till then.
 func renewKernel(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
-	r, err := ops.RenewKernel(ctx, operations.RenewKernelRequest{Caller: caller(inv), Home: inv.Home})
+	var progress bytes.Buffer
+	c := caller(inv)
+	c.Progress = &progress
+	r, err := ops.RenewKernel(ctx, operations.RenewKernelRequest{Caller: c, Home: inv.Home})
 	changed(inv)(r.Change, nil)
+	_, _ = inv.Err.Write(progress.Bytes())
 	var failed []string
 	for _, u := range r.Units {
 		id := shown(u.ID)
