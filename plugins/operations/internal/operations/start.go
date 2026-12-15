@@ -470,8 +470,8 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change
 
 // RenewKernel is plugin renew-kernel (ADR-061 decisions 70 and 73; ADR-041 decision 43).
 // It reads the state of the unit of every installed remote plugin id, ending with
-// nothing written on a host with no container runtime, and keeping another error of a
-// read for the report of its id; under the lock it refuses a home
+// nothing written on a host with no container runtime or on rootful Podman, and keeping
+// another error of a read for the report of its id; under the lock it refuses a home
 // with no remote/kernel/, checks the closed directories, makes a new pair of the kernel
 // with the function of install, writes its certificate as kernel.pem into the directory
 // of every instance, which it labels, and replaces remote/kernel/; then with no lock it
@@ -489,6 +489,9 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 		states[id], err = l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: id, Action: "state"})
 		if errors.Is(err, launch.ErrNoRuntime) || errors.Is(err, launch.ErrNotCarried) {
 			return def.Renewed{}, err
+		}
+		if err == nil && podman(states[id]) && !states[id].Runtime.Rootless {
+			return def.Renewed{}, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
 		}
 		unread[id] = err
 	}
