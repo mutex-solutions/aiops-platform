@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -507,6 +509,52 @@ func embedTree(t testing.TB) string {
 		}
 	}
 	return root
+}
+
+// nestedEmbedTree writes a repository whose cmd/aiops imports a package of the nested
+// module sdk/remote, which embeds a data set of another project. The register is base,
+// which names no embedded file.
+func nestedEmbedTree(t testing.TB) string {
+	t.Helper()
+	root := depsRepo(t, base, "", depsRecord)
+	files := map[string]string{
+		"go.mod": "module " + modPath + "\n\ngo 1.26.0\n\nrequire " + modPath + "/sdk/remote v0.0.0\n\nreplace " + modPath + "/sdk/remote => ./sdk/remote\n",
+		"cmd/aiops/main.go": "package main\n\nimport (\n\t_ \"embed\"\n\t_ \"" + modPath + "/sdk/remote\"\n)\n\n" +
+			"//go:embed data.txt\nvar data string\n\nfunc main() { _ = data }\n",
+		"cmd/aiops/data.txt":  "a data set of another project\n",
+		"sdk/remote/x.go":     "package x\n\nimport _ \"embed\"\n\n//go:embed data.txt\nvar data string\n",
+		"sdk/remote/data.txt": "a data set of another project\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// A //go:embed of a package of a nested module of the repository is embedded in the
+// shipped binary as much as one of the root module, and an unclassified file there fails
+// U7 (ADR-054 decisions 5 and 12).
+func TestNestedModuleEmbeddedFileIsClassified(t *testing.T) {
+	t.Setenv("GOWORK", "")
+	expectfail.Run(t, "readEmbedded skips the packages of the nested modules of the repository", func(t testing.TB) {
+		root := nestedEmbedTree(t)
+		embedded, err := readEmbedded(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(embedded, "sdk/remote/data.txt") {
+			t.Errorf("readEmbedded returns %v, want sdk/remote/data.txt", embedded)
+		}
+		if err := runCheck(root); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
+			t.Errorf("U7 on a nested module that embeds an unclassified file: %v, want a finding naming sdk/remote/data.txt", err)
+		}
+	})
 }
 
 // Every file that a //go:embed of the package graph of aiops or aiopsctl embeds is
