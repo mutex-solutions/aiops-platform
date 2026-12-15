@@ -244,6 +244,147 @@ def top_level(text: str) -> list[str]:
     return out
 
 
+def yaml_scalar(text: str) -> object:
+    """yaml_scalar reads one scalar of the closed shape of the manifest."""
+    if text == "{}":
+        return {}
+    if text == "[]":
+        return []
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    if text == "null":
+        return None
+    if text.startswith('"'):
+        assert text.endswith('"') and len(text) >= 2, text
+        out = []
+        i = 1
+        while i < len(text) - 1:
+            ch = text[i]
+            if ch != "\\":
+                out.append(ch)
+                i += 1
+                continue
+            esc = text[i + 1]
+            i += 2
+            if esc in '"\\/':
+                out.append(esc)
+            elif esc in "ntrbf":
+                out.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}[esc])
+            elif esc == "u":
+                out.append(chr(int(text[i : i + 4], 16)))
+                i += 4
+            elif esc == "U":
+                out.append(chr(int(text[i : i + 8], 16)))
+                i += 8
+            else:
+                raise AssertionError(f"unknown escape \\{esc}")
+        return "".join(out)
+    try:
+        return int(text)
+    except ValueError:
+        return float(text)
+
+
+def yaml_split(line: str) -> tuple[object, str] | None:
+    """yaml_split reads one key of a mapping line, or None when the line is no mapping."""
+    if line.startswith('"'):
+        i = 1
+        while i < len(line):
+            if line[i] == "\\":
+                i += 2
+                continue
+            if line[i] == '"':
+                break
+            i += 1
+        if i + 1 < len(line) and line[i + 1] == ":":
+            return yaml_scalar(line[: i + 1]), line[i + 2 :].strip()
+        return None
+    if ":" not in line:
+        return None
+    key, rest = line.split(":", 1)
+    return key, rest.strip()
+
+
+def yaml_block(lines: list[tuple[int, str]], at: int, indent: int) -> tuple[object, int]:
+    """yaml_block reads a mapping or a sequence at one indent."""
+    if lines[at][1].startswith("- "):
+        return yaml_sequence(lines, at, indent)
+    return yaml_mapping(lines, at, indent)
+
+
+def yaml_value(lines: list[tuple[int, str]], at: int, indent: int, tail: str) -> tuple[object, int]:
+    """yaml_value reads what follows the colon of a mapping line."""
+    if tail:
+        return yaml_scalar(tail), at
+    if at < len(lines) and lines[at][0] > indent:
+        return yaml_block(lines, at, lines[at][0])
+    return None, at
+
+
+def yaml_mapping(
+    lines: list[tuple[int, str]], at: int, indent: int, head: str | None = None
+) -> tuple[dict, int]:
+    """yaml_mapping reads the keys of a mapping at one indent, one head key or more."""
+    out = {}
+
+    def entry(text: str, at: int) -> int:
+        split = yaml_split(text)
+        assert split is not None, text
+        key, tail = split
+        value, at = yaml_value(lines, at, indent, tail)
+        out[key] = value
+        return at
+
+    if head is not None:
+        at = entry(head, at)
+    while at < len(lines) and lines[at][0] == indent and not lines[at][1].startswith("- "):
+        text = lines[at][1]
+        at += 1
+        at = entry(text, at)
+    return out, at
+
+
+def yaml_sequence(
+    lines: list[tuple[int, str]], at: int, indent: int, head: str | None = None
+) -> tuple[list, int]:
+    """yaml_sequence reads the entries of a sequence at one indent."""
+    out = []
+
+    def item(rest: str, at: int) -> int:
+        if rest.startswith("- "):
+            value, at = yaml_sequence(lines, at, indent + 2, head=rest)
+        elif yaml_split(rest) is not None:
+            value, at = yaml_mapping(lines, at, indent + 2, head=rest)
+        else:
+            value, at = yaml_scalar(rest), at
+        out.append(value)
+        return at
+
+    if head is not None:
+        at = item(head[2:], at)
+    while at < len(lines) and lines[at][0] == indent and lines[at][1].startswith("- "):
+        rest = lines[at][1][2:]
+        at += 1
+        at = item(rest, at)
+    return out, at
+
+
+def yaml_read(text: str) -> object:
+    """yaml_read reads the block-style manifest back as the values it stands for."""
+    lines = []
+    for raw in text.splitlines():
+        stripped = raw.lstrip(" ")
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert "\t" not in raw
+        lines.append((len(raw) - len(stripped), stripped))
+    value, at = yaml_block(lines, 0, 0)
+    assert at == len(lines), f"unread lines of the manifest: {lines[at:]}"
+    return value
+
+
 def refusals() -> dict:
     """refusals returns one plugin.toml that the command refuses, by the name of the fault."""
     base = TOML.format(name="case")
@@ -419,6 +560,30 @@ def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     (configs / "10-earlier.json").write_text('{"name": "earlier"}')
     fields = dict(manifest().build(directory).fields)
     assert fields["configSchema"]["examples"] == [{"name": "earlier"}, {"name": "later"}]
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: nested data of configSchema does not round-trip through a YAML reader")
+def test_nested_examples_and_defaults_round_trip_through_a_yaml_reader(tmp_path):
+    """Nested maps and lists of configSchema at any depth read back as they were written."""
+    example = {
+        "obj": {"a": {"b": {"c": "d"}}},
+        "list": [
+            {"obj": {"a": "y"}},
+            {"deep": [[{"x": {"y": [1, {"z": True}]}}]]},
+        ],
+    }
+    directory = plugin(tmp_path, text=TOML.format(name="nested"), name="nested")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "10-nested.json").write_text(json.dumps(example))
+    parsed = yaml_read(document(directory))
+    assert parsed["configSchema"]["examples"] == [example]
+    assert parsed["configSchema"]["properties"]["name"]["default"] == "plug"
+
+    nested = {"a": {"b": [{"c": {"d": [1, 2, {"e": "f"}]}}]}}
+    schema = {"examples": [nested], "properties": {"value": {"default": nested}}}
+    read = yaml_read(manifest().Document((("configSchema", schema),)).document())
+    assert read["configSchema"] == schema
 
 
 def test_the_command_line_forms_of_the_decision(tmp_path):
