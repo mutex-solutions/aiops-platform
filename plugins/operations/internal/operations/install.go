@@ -115,7 +115,8 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	var res error
 	var a trusted
 	var copied string
-	var remote bool // remote code
+	var remote bool          // remote code
+	var closedNotes []string // the mode changes before the snapshot, kept on a restore
 	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
 		Plan: func() ([]Change, error) {
 			if a, err = verified(ctx, h, src, d); err == nil {
@@ -211,7 +212,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 				if err != nil {
 					return nil, err
 				}
-				ch.Notes = append(ch.Notes, notes...)
+				closedNotes = append(closedNotes, notes...)
 			} else if remote {
 				repo, err := remoteRepo(r.Caller, r.Spec)
 				if err != nil {
@@ -221,7 +222,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 				if err != nil {
 					return nil, err
 				}
-				ch.Notes, changes = append(ch.Notes, notes...), append(changes, rc...)
+				closedNotes, changes = append(closedNotes, notes...), append(changes, rc...)
 			}
 			if !slices.Contains(a.Runtimes, "inproc") { // a pack, and remote code, by digest
 				var lock []byte
@@ -246,7 +247,9 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			d.Notes = append(d.Notes, slices.DeleteFunc([]string{copied}, func(n string) bool { return n == "" })...)
 		},
 	})
-	return changed(done, ch, err, res)
+	out, err := changed(done, ch, err, res)
+	out.Notes = slices.Concat(out.Notes, closedNotes)
+	return out, err
 }
 
 // holders returns the digest of the kept artifact.json of id, "" for none, and each

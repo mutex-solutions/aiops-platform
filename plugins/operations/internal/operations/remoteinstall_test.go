@@ -25,7 +25,6 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
@@ -588,17 +587,15 @@ func TestInstallKeepsClosedDirNotesOfARestoredWrite(t *testing.T) {
 			}
 			return nil
 		}}
-	expectfail.Run(t, "install drops the closed-directory notes when a refusal restores the write", func(b testing.TB) {
-		ch, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: spec})
-		if err == nil || !strings.Contains(err.Error(), "operation not permitted") {
-			b.Fatalf("Install with a refused label: %+v, %v; want the refusal of the label", ch, err)
-		}
-		closed := "set " + instances + " to mode 0700"
-		st, serr := os.Stat(instances)
-		if serr != nil || st.Mode().Perm() != 0o700 || !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, closed) }) {
-			b.Errorf("%s is %v, %v with the notes %q; want it at mode 0700 and the note %q once the write is restored", instances, st.Mode().Perm(), serr, ch.Notes, closed)
-		}
-	})
+	ch, err := l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: home, Profile: "dev", Spec: spec})
+	if err == nil || !strings.Contains(err.Error(), "operation not permitted") {
+		t.Fatalf("Install with a refused label: %+v, %v; want the refusal of the label", ch, err)
+	}
+	closed := "set " + instances + " to mode 0700"
+	st, serr := os.Stat(instances)
+	if serr != nil || st.Mode().Perm() != 0o700 || !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, closed) }) {
+		t.Errorf("%s is %v, %v with the notes %q; want it at mode 0700 and the note %q once the write is restored", instances, st.Mode().Perm(), serr, ch.Notes, closed)
+	}
 }
 
 // handSpec pushes an artifact of acme/echo-remote packed by hand, whose statement names
