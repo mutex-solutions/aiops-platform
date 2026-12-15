@@ -101,3 +101,34 @@ func TestExitHelperRemoteGoModRecordedMutants(t *testing.T) {
 		}
 	}
 }
+
+// The runner prints a PASS line for each case it selected and passed. The
+// three failing cases alone, as a filtered run leaves them, are not evidence
+// that cancel ran and passed.
+func TestExitHelperRunnerOutcomes(t *testing.T) {
+	const good = "\x16=== RUN   TestSuites/stampers/cancel\n" +
+		"\x16--- PASS: TestSuites/stampers/cancel (0.01s)\n" +
+		"\x16--- PASS: TestSuites/stampers/release (0.01s)\n" +
+		"\x16--- FAIL: TestSuites/stampers/register (0.01s)\n" +
+		"\x16--- FAIL: TestSuites/stampers/stable (0.01s)\n" +
+		"\x16--- FAIL: TestSuites/stampers/stamp (0.01s)\n"
+	pass := []string{"cancel", "release"}
+	fail := []string{"register", "stable", "stamp"}
+	if err := CheckRunnerOutcomes(good, "stampers", pass, fail); err != nil {
+		t.Fatalf("the five runner outcomes are refused: %v", err)
+	}
+	// A filtered run that ran only the three failing cases: the old report
+	// was identical, and only the positive outcomes show the difference.
+	const filtered = "=== RUN   TestSuites/stampers/register\n" +
+		"--- FAIL: TestSuites/stampers/register (0.01s)\n" +
+		"--- FAIL: TestSuites/stampers/stable (0.01s)\n" +
+		"--- FAIL: TestSuites/stampers/stamp (0.01s)\n"
+	if err := CheckRunnerOutcomes(filtered, "stampers", pass, fail); err == nil || !strings.Contains(err.Error(), "stampers/cancel") {
+		t.Errorf("the filtered run: %v, want a refusal naming stampers/cancel", err)
+	}
+	// A skipped case is neither PASS nor FAIL, even with the same report.
+	skipped := strings.Replace(good, "--- PASS: TestSuites/stampers/cancel", "--- SKIP: TestSuites/stampers/cancel", 1)
+	if err := CheckRunnerOutcomes(skipped, "stampers", pass, fail); err == nil || !strings.Contains(err.Error(), "stampers/cancel") {
+		t.Errorf("a skipped cancel: %v, want a refusal naming it", err)
+	}
+}

@@ -132,7 +132,10 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	var pyDirPlugin string
-	if !t.Run("P1", func(t *testing.T) { pyDirPlugin = pythonSkeleton(t, py) }) {
+	if !t.Run("P1", func(t *testing.T) {
+		pyDirPlugin = pythonSkeleton(t, py)
+		checkRunnerObligations(t, x, py, pyDirPlugin)
+	}) {
 		return
 	}
 	if !t.Run("P2", func(t *testing.T) {
