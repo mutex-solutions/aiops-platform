@@ -732,15 +732,17 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 	if instance == "started" {
 		var err error
 		if f.report.Target == "systemd" {
-			err = r.systemdStart(ctx, s, f.podman, replace)
-		} else if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
-			err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
+			started, err = r.systemdStart(ctx, s, f.podman, replace)
+		} else {
+			started = true
+			if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
+				err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
+			}
 		}
 		if err != nil {
 			return f.report, err
 		}
 	}
-	started = instance == "started"
 	if f, err = r.read(ctx, q.Home, s); err != nil {
 		return f.report, err
 	}
@@ -817,29 +819,30 @@ func (r Runtime) loaded(ctx context.Context, s spec, podman bool, what string) e
 // removes the container of the unit name that a run of the fragment of this home made,
 // in the compose form or in the form of that file: the docker run of the unit fails on
 // its name once systemctl start has returned. Then it waits for its container to run,
-// within unitBound.
-func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) error {
+// within unitBound. It reports whether it started the unit, from the systemctl start on.
+func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) (started bool, err error) {
 	if err := r.loaded(ctx, s, podman, "started"); err != nil {
-		return err
+		return false, err
 	}
 	if replace {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil {
-			return fmt.Errorf("docker rm -f %s, the container that the fragment made: %w", s.name, err)
+			return false, fmt.Errorf("docker rm -f %s, the container that the fragment made: %w", s.name, err)
 		}
 	}
+	started = true
 	if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"start", s.name + ".service"}}); err != nil {
-		return fmt.Errorf("systemctl start %s.service: %w", s.name, err)
+		return true, fmt.Errorf("systemctl start %s.service: %w", s.name, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, unitBound)
 	defer cancel()
 	for {
 		cs, err := r.inspect(ctx, s.name)
 		if err == nil && len(cs) == 1 && cs[0].State.Running {
-			return nil
+			return true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the service manager started %s.service, and no container %s ran within %v", s.name, s.name, unitBound)
+			return true, fmt.Errorf("the service manager started %s.service, and no container %s ran within %v", s.name, s.name, unitBound)
 		case <-time.After(time.Second):
 		}
 	}

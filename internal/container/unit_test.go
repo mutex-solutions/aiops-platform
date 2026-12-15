@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -748,23 +747,21 @@ func TestUnitStartStopsWhatItStartedOnAnyError(t *testing.T) {
 // runs and the error says the instance was stopped (ADR-047 decision 36; s2b report
 // §4 (bv)).
 func TestUnitStartStopsTheInstanceWhenTheFragmentFailsAfterCreatingIt(t *testing.T) {
-	expectfail.Run(t, "start does not stop the instance that the fragment created when compose up or systemd start fails after creating it", func(t testing.TB) {
-		for _, c := range []struct {
-			name                     string
-			systemd, failUp, failStr bool
-		}{
-			{"docker compose up", false, true, false},
-			{"the systemd target", true, false, true},
-		} {
-			w := newWorld(t)
-			w.systemd, w.failUp, w.failStart = c.systemd, c.failUp, c.failStr
-			_, err := w.unit("start")
-			if err == nil || !strings.Contains(err.Error(), "the instance that this run started was stopped") ||
-				!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
-				t.Errorf("%s: start = %v, ran %q; want the error saying the instance that this run started was stopped and the container removed", c.name, err, w.calls)
-			}
+	for _, c := range []struct {
+		name                     string
+		systemd, failUp, failStr bool
+	}{
+		{"docker compose up", false, true, false},
+		{"the systemd target", true, false, true},
+	} {
+		w := newWorld(t)
+		w.systemd, w.failUp, w.failStart = c.systemd, c.failUp, c.failStr
+		_, err := w.unit("start")
+		if err == nil || !strings.Contains(err.Error(), "the instance that this run started was stopped") ||
+			!w.ran("docker rm -f "+caseUnit) || w.box(caseUnit) != nil {
+			t.Errorf("%s: start = %v, ran %q; want the error saying the instance that this run started was stopped and the container removed", c.name, err, w.calls)
 		}
-	})
+	}
 }
 
 // On the classic image store of Docker, container inspect reports the id of the image and
