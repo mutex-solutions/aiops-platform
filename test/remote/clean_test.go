@@ -246,8 +246,11 @@ func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason strin
 	_, result, ok := strings.Cut(r.ErrOut, "result rolled back, generation ")
 	var generation uint64
 	if _, err := fmt.Sscanf(result, "%d,", &generation); !ok || err != nil || r.Code != 1 || r.Out != "" || generation == 0 ||
-		!strings.Contains(r.ErrOut, "row "+row+": not ACTIVE ("+state+")\n") || !strings.Contains(r.ErrOut, "row "+row+" fail: "+reason) {
+		!strings.Contains(r.ErrOut, "row "+row+": not ACTIVE ("+state+")\n") {
 		t.Fatalf("enable %s: exit %d, %s%s", row, r.Code, r.Out, r.ErrOut)
+	}
+	if err := exitenv.CheckRollbackRow(r.ErrOut, row, reason); err != nil {
+		t.Fatalf("enable %s: %v\n%s%s", row, err, r.Out, r.ErrOut)
 	}
 	s := waitState(t, home, func(s teststate.State) bool {
 		return s.Reload != nil && s.Reload.Generation == generation && s.Reload.Status == "rolled back"

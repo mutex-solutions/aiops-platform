@@ -110,3 +110,30 @@ func DiffLines(before, after []string) (added, removed []string) {
 	slices.Sort(removed)
 	return added, removed
 }
+
+// CheckRollbackRow holds the failed-generation line of row to the exact
+// reason and, where the reason itself names no command, refuses any start
+// command in the line. Row 5 of ADR-061 decision 52 holds no command for
+// an instance that runs (§4 (bt) 5); row 3 keeps its command.
+func CheckRollbackRow(errOut, row, reason string) error {
+	marker := "row " + row + " fail: "
+	for line := range strings.Lines(errOut) {
+		i := strings.Index(line, marker)
+		if i < 0 {
+			continue
+		}
+		rest := line[i+len(marker):]
+		if j := strings.Index(rest, "; rolled back to generation "); j >= 0 {
+			rest = rest[:j]
+		}
+		rest = strings.TrimRight(rest, "\r\n")
+		if rest != reason {
+			return fmt.Errorf("row %s fail reason is %q, want %q", row, rest, reason)
+		}
+		if !strings.Contains(reason, `run "aiopsctl`) && strings.Contains(line, `run "aiopsctl`) {
+			return fmt.Errorf("row %s fail line carries a start command: %q", row, line)
+		}
+		return nil
+	}
+	return fmt.Errorf("no failed row line for %s in %q", row, errOut)
+}

@@ -179,3 +179,30 @@ func TestExitHelperDiffLines(t *testing.T) {
 		t.Errorf("a removed object: added %v, removed %v", added, removed)
 	}
 }
+
+// The D2 rollback line is held to the exact denial reason of row 5 and no
+// start command; a command appended inside or after the reason is refused.
+func TestExitHelperRollbackRow(t *testing.T) {
+	const row = "echo-major7:echo"
+	const reason = "gate check 3: no common major: the kernel speaks [0], the plugin [7]"
+	const good = "aiopsctl: plugin enable: operations: the submission does not show the change: rolled back at generation 12: " +
+		"row " + row + " fail: " + reason + "; rolled back to generation 11\n"
+	if err := CheckRollbackRow(good, row, reason); err != nil {
+		t.Fatalf("the row 5 line is refused: %v", err)
+	}
+	inside := strings.Replace(good, reason, reason+`: run "aiopsctl plugin start acme/echo-major7"`, 1)
+	if err := CheckRollbackRow(inside, row, reason); err == nil || !strings.Contains(err.Error(), "want") {
+		t.Errorf("a command inside the reason: %v, want a refusal of the reason", err)
+	}
+	after := strings.Replace(good, "rolled back to generation 11", `rolled back to generation 11: run "aiopsctl plugin start acme/echo-major7"`, 1)
+	if err := CheckRollbackRow(after, row, reason); err == nil || !strings.Contains(err.Error(), "start command") {
+		t.Errorf("a command after the reason: %v, want a refusal naming the command", err)
+	}
+	// Row 3 keeps its exact command in the reason.
+	const row3 = `the instance of acme/echo did not answer: run "aiopsctl plugin start acme/echo"`
+	line3 := "aiopsctl: plugin enable: operations: the submission does not show the change: rolled back at generation 3: " +
+		"row echo:echo fail: " + row3 + "; rolled back to generation 2\n"
+	if err := CheckRollbackRow(line3, "echo:echo", row3); err != nil {
+		t.Errorf("the row 3 line with its start command: %v", err)
+	}
+}
