@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // base is a register that passes U7 against the inputs of baseInputs.
@@ -633,6 +635,30 @@ func TestMalformedLicenceExpressionIsRejected(t *testing.T) {
 			t.Errorf("U7 accepts the malformed licence %q of lib: %q", expr, got)
 		}
 	}
+}
+
+// The licence of an entry is an SPDX expression (ADR-054 decision 3), and decision 12
+// fails an entry that breaks decision 3: a character outside an SPDX id, an operator or
+// a parenthesis is a lexical error, not something licenceTokens skips, so neither MIT/
+// nor MIT, nor MIT!AND Apache-2.0 becomes a valid expression.
+func TestLicenceLexicalErrorsAreRejected(t *testing.T) {
+	expectfail.Run(t, "licenceTokens silently drops characters outside an SPDX expression", func(t testing.TB) {
+		for _, expr := range []string{"MIT/", "MIT,", "MIT!AND Apache-2.0", "Apache-2.0 OR, MIT"} {
+			if _, ok := parseLicenceExpr(expr); ok {
+				t.Errorf("parseLicenceExpr accepts the malformed licence %q", expr)
+			}
+			src := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+				"licence: "+expr+"\n    elected: MIT\n    verdict: ok\n    modes: [link]", 1)
+			if src == base {
+				t.Fatal("base holds no lib licence")
+			}
+			if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool {
+				return strings.Contains(s, "lib: licence is not an SPDX expression")
+			}) {
+				t.Errorf("U7 accepts the malformed licence %q of lib: %q", expr, got)
+			}
+		}
+	})
 }
 
 // An entry with mode pull, or a shipped upstream image, carries its images (ADR-054
