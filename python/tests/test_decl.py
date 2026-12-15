@@ -148,6 +148,31 @@ def test_contributes_refuses_a_name_that_is_no_object_of_a_module():
         _decl.contributes(generated.DEFINITION, needs=[Key(name="probe", major=0, attribute="probe")])(Echoer)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="expectfail: contributes reads the type of its definition twice (S2b report §4 (bn) 1)",
+)
+def test_contributes_inspects_the_definition_once():
+    """contributes reads the type of its definition once, and returns the decorator."""
+    _decl = decl()
+    from aiops_sdk._defs import Definition
+
+    class DefinitionProxy:
+        """DefinitionProxy reports Definition once, and refuses a second inspection."""
+
+        inspected = False
+
+        @property
+        def __class__(self):
+            if self.inspected:
+                raise AssertionError("contributes read the type of the definition twice")
+            self.inspected = True
+            return Definition
+
+    decorate = _decl.contributes(DefinitionProxy())
+    assert callable(decorate)
+
+
 def test_needs_and_wants_stand_on_both_decorators():
     """Both decorators name the callbacks that the plugin calls, and a need wins."""
     _decl = decl()
