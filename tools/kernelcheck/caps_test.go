@@ -166,9 +166,11 @@ func capsOf(cmds []string, call string) []string {
 // refused; the handshake; the messages of aiops.remote.v0; and each
 // sdk/remote/def/<name>/v<N>, which a loop over the tree caps, each generated file listed
 // apart (ADR-063 decision 53). Each toy definition has its package, its fake and its
-// suite. At the S2b exit the internal package of the operations library has 7,700 lines
-// (was 7,600 while provisional, 6,200 until 2026-12-07), the suite of operations 2,000
-// (was 1,600 while provisional, then 1,900) and the suite of launch 600 (was 500 while
+// suite. At the S2b exit the internal package of the operations library has 7,800 lines
+// (was 7,600 while provisional, 6,200 until 2026-12-07, and 7,700 at the first
+// settlement), the suite of operations 2,200
+// (was 1,600 while provisional, then 1,900, 2,000 at the first settlement and 2,100 after
+// the third round) and the suite of launch 600 (was 500 while
 // provisional), and two rows: the toolbox package that runs the container runtime,
 // internal/container, and the renderer of the unit files,
 // plugins/operations/internal/unit. internal/container has 2,100 lines at the S2b exit (2,000 at the first settlement)
@@ -181,7 +183,8 @@ func capsOf(cmds []string, call string) []string {
 // The cap of the hand-written Python now stands at 3,600 at the S2b exit
 // (3,500 at the first settlement, measured again after the third whole-step round)
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
-// The fake of the operations definition has 1,800 lines at the S2b exit, by the note
+// The fake of the operations definition has 1,900 lines at the S2b exit (1,800 at the
+// first settlement), by the note
 // of 2026-12-11 of lane D4 (was 1,600 while provisional, 1,500 until then).
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
@@ -195,9 +198,9 @@ var caps = []string{
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
-	"internal/builder 4500", "plugins/operations/internal/operations 7700",
-	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1800",
-	"sdk/def/operations/v0/conformance 2100", "plugins/command-plugin 700",
+	"internal/builder 4500", "plugins/operations/internal/operations 7800",
+	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1900",
+	"sdk/def/operations/v0/conformance 2200", "plugins/command-plugin 700",
 	"internal/authoring 1800", "internal/packsuite 400", "templates 300",
 	"sdk/def/echoers/v0/fake 300", "sdk/def/echoers/v0/conformance 800",
 	"sdk/def/stampers/v0/fake 300", "sdk/def/stampers/v0/conformance 800",

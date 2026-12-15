@@ -209,7 +209,7 @@ jobs:
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
           go run ./tools/kernelcheck lines internal/builder 4500
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7700
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7800
           go run ./tools/kernelcheck lines internal/vet 1300
           go run ./tools/kernelcheck lines internal/packsuite 400
           go run ./tools/kernelcheck lines internal/authoring 1800
@@ -354,12 +354,12 @@ jobs:
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, with their exit caps of S2b (ADR-063 decision
-        # 36): the suite 2,000 and the fake 1,800 by the rule (their notes of 2026-12-07
+        # 36): the suite 2,200 and the fake 1,900 by the rule (their notes of 2026-12-07
         # and 2026-12-11 raised them while provisional).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1000 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1800
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2100
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1900
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2200
       - name: Pinned container runtime
         # ADR-061 decision 62: the step below runs plugin check on remote code, whose step
         # 7 packs its image on a container runtime, so the job holds the pinned one of the

@@ -1506,9 +1506,9 @@ gaps:
 | `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional | 1,600 |
 | `internal/plugingen` | 970 | 1,100 | 1,400, provisional | 1,300 |
 | `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,500 |
-| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,700 |
+| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,800 |
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,800, 2,100 |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) | 1,000, 1,900, 2,200 |
 | the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
 | `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) | 2,100 |
 | `plugins/command-plugin` | 466 | 600 | 800, provisional | 700 |
@@ -1547,6 +1547,11 @@ gaps:
     measures 3,232 and settles at 3,600; `templates` 183, at 300; `internal/container`
     1,846, at 2,100; the suite of `operations` 1,826, at 2,100. Every other settled cap
     still equals the rule for its count on the same tree.
+
+    Note of 2026-12-15, after the fourth whole-step round (G5-D30): three counts of the
+    operations definition and library passed the hundred of their cap and settle again
+    by the rule: the library 7,006, at 7,800; the fake 1,642, at 1,900; the suite 1,921,
+    at 2,200.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.
