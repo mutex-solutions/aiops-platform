@@ -290,8 +290,22 @@ func (f *Fake) copyProfile(st *state, profile string) (bool, error) {
 	}
 	st.profiles = append(st.profiles, profile)
 	slices.Sort(st.profiles)
-	list := strings.Trim(strings.TrimSpace(strings.TrimPrefix(string(b), "bundles:")), "[]")
-	st.layers[profile] = layer{bundles: strings.Split(list, ", ")}
+	// Shipped profiles use a single inline bundle list after any comments.
+	var l layer
+	for line := range strings.Lines(string(b)) {
+		list, ok := strings.CutPrefix(strings.TrimSpace(line), "bundles:")
+		if !ok {
+			continue
+		}
+		list, _, _ = strings.Cut(list, "#")
+		for item := range strings.SplitSeq(strings.Trim(strings.TrimSpace(list), "[]"), ",") {
+			if name := strings.TrimSpace(item); name != "" {
+				l.bundles = append(l.bundles, name)
+			}
+		}
+		break
+	}
+	st.layers[profile] = l
 	return true, nil
 }
 

@@ -13,7 +13,6 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -82,11 +81,9 @@ func TestInitProfileReadsTheShippedBundleList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expectfail.Run(t, "profile comments and empty lists become bundle names in the fake", func(t testing.TB) {
-			if !slices.Equal(got.Bundles, want) {
-				t.Errorf("%s bundles %q; want %q", profile, got.Bundles, want)
-			}
-		})
+		if !slices.Equal(got.Bundles, want) {
+			t.Errorf("%s bundles %q; want %q", profile, got.Bundles, want)
+		}
 	}
 }
 
