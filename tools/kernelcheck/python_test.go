@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -248,6 +250,25 @@ func TestPythonLines(t *testing.T) {
 	if _, err := lines("8"); err != nil {
 		t.Errorf("a count of 8 under the cap 8: %v", err)
 	}
+}
+
+// Only the distribution's tests tree is excluded. The wheel still ships
+// modules in an identically named subdirectory of aiops_sdk (G4-D1).
+func TestPythonLinesIncludeShippedTestsDirectory(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "python/tests/test_serve.py", "test = 1\n")
+	write(t, root, "python/aiops_sdk/tests/helper.py", "first = 1\nsecond = 2\n")
+	out, err := capture(t, func() error {
+		return run([]string{"lines", filepath.Join(root, "python"), "1", "lang=python", "tests"})
+	})
+	if strings.Contains(out, "test_serve.py") {
+		t.Fatalf("included the top-level test tree: %s", out)
+	}
+	expectfail.Run(t, "the line cap skips nested tests directories in the Python package", func(t testing.TB) {
+		if err == nil || !strings.Contains(err.Error(), "total 2 lines exceeds cap 1") || !strings.Contains(out, "helper.py") {
+			t.Errorf("expected both shipped lines to count, got %q, %v", out, err)
+		}
+	})
 }
 
 // expectfail reads the mark of a Python test (ADR-063 decision 29; G4-D21): each decorator
