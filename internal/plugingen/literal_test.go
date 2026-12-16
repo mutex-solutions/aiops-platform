@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire version belongs to the selected module directory, not a sibling
@@ -54,4 +56,24 @@ func TestConfigExamplesUseTheLiteralDirectory(t *testing.T) {
 	if got := g.ConfigSchema["examples"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("examples = %v; want %v", got, want)
 	}
+}
+
+// A config example must also be readable by the Python manifest writer.
+// A YAML-only mapping is a valid layer, but not a JSON example (ADR-048
+// decision 35).
+func TestConfigExamplesRequireJSON(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "testdata", "config")
+	if err := os.MkdirAll(config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "sample.json"), []byte("name: loud\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := configExamples(dir, &plugin.Generated{})
+	expectfail.Run(t, "plugingen reads a YAML-only mapping as a JSON example", func(t testing.TB) {
+		if err == nil || !strings.Contains(err.Error(), "sample.json") || !strings.Contains(err.Error(), "JSON") {
+			t.Errorf("got %v; want a JSON diagnostic naming sample.json", err)
+		}
+	})
 }

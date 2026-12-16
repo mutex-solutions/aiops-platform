@@ -5,7 +5,10 @@ package authoring
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The argument of plugin check is a directory, not part of a glob. A
@@ -37,4 +40,23 @@ func TestCheckUsesTheLiteralDirectory(t *testing.T) {
 	if got := recorded(dir, "echoers"); !slices.Equal(got, []string{"obligations"}) {
 		t.Errorf("recorded halves = %q; want obligations alone", got)
 	}
+}
+
+// Step 3 and both manifest writers agree on the syntax of *.json examples.
+func TestVetRequiresJSONExamples(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"plugin.toml":                 "id = \"acme/pyprobe\"\n",
+		"plugin.yaml":                 pyManifest,
+		"testdata/config/sample.json": "name: loud\n",
+	})
+	ds, err := (Tools{}).Vet(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectfail.Run(t, "step 3 accepts a YAML-only mapping as a JSON example", func(t testing.TB) {
+		if len(ds) != 1 || ds[0].File != "testdata/config/sample.json" || ds[0].Check != "3" || !strings.Contains(ds[0].Text, "JSON") {
+			t.Errorf("step 3: %v; want a JSON diagnostic for sample.json", ds)
+		}
+	})
 }
