@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -173,6 +175,22 @@ entries:
 		}
 	}
 	do(t)
+}
+
+// The wheel includes every module below aiops_sdk, even one whose name
+// resembles a test. Tests live separately under python/tests.
+func TestPythonTestOnlyImportsExcludeShippedModules(t *testing.T) {
+	reg := strings.Replace(pyRegister, "dir: python,", "dir: python, tests: true,", 1)
+	for _, file := range []string{"python/aiops_sdk/test_feature.py", "python/aiops_sdk/feature_test.py", "python/aiops_sdk/tests/helper.py"} {
+		root := pyRoot(t, file, "import google.protobuf\n", "os")
+		write(t, root, "register.yaml", reg)
+		_, err := pyImports(t, root)
+		expectfail.Run(t, "U2 admits a shipped Python module by its test-like name", func(t testing.TB) {
+			if err == nil || !strings.Contains(err.Error(), file+":1: imports google.protobuf") {
+				t.Errorf("%s: want a test-only import violation, got %v", file, err)
+			}
+		})
+	}
 }
 
 // A star or opening parenthesis delimits import without a separating space.
