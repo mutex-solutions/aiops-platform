@@ -51,7 +51,7 @@ type locked struct {
 // id and the runtime remote. It returns the reason of a denial, "" where it passes.
 func (l Library) check5(ctx context.Context, h Home, id string) (locked, string) {
 	in := locked{id: id}
-	locks, _ := filepath.Glob(h.path("profiles/*/plugins.lock"))
+	locks := h.glob("profiles/*/plugins.lock")
 	digest := ""
 	for _, p := range locks {
 		var lock struct{ Artifacts []def.Locked }
@@ -410,7 +410,7 @@ func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out d
 
 // remoteIDs are the remote plugin ids whose unit files the home holds, sorted.
 func remoteIDs(h Home) []string {
-	dirs, _ := filepath.Glob(h.path("remote/units/*/*"))
+	dirs := h.glob("remote/units/*/*")
 	var ids []string
 	for _, d := range dirs {
 		if id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d); okID(id) {

@@ -161,6 +161,18 @@ func (h Home) drop() error {
 
 func (h Home) path(rel string) string { return filepath.Join(h.Dir, filepath.FromSlash(rel)) }
 
+// glob returns the paths under h.Dir that the slash pattern rel names, as h.path makes
+// them. It matches rel against os.DirFS(h.Dir), so a metacharacter in h.Dir is literal
+// and never expands to another home (§4 (cc); ADR-047; ADR-061 decision 49; ADR-063
+// decision 68).
+func (h Home) glob(rel string) []string {
+	matches, _ := fs.Glob(os.DirFS(h.Dir), rel)
+	for i, m := range matches {
+		matches[i] = h.path(m)
+	}
+	return matches
+}
+
 func (h Home) step(stage string) {
 	if h.hook != nil {
 		h.hook(stage)

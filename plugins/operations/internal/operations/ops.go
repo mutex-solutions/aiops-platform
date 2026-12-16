@@ -84,14 +84,14 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 		return def.Home{}, err
 	}
 	out := def.Home{Signers: t.signers, Distributions: t.dists, AllowUnsigned: t.allow}
-	profiles, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	profiles := h.glob("profiles/*/profile.yaml")
 	for _, p := range profiles {
 		out.Profiles = append(out.Profiles, filepath.Base(filepath.Dir(p)))
 	}
 	if out.Distributions == nil {
 		out.Distributions = []string{def.Release}
 	}
-	files, _ := filepath.Glob(h.path("verified/sha256-*/record.yaml"))
+	files := h.glob("verified/sha256-*/record.yaml")
 	for _, f := range files {
 		var rec struct{ Kind, Digest, Signer, ID string }
 		if err := readYAML(f, &rec); err != nil {

@@ -326,7 +326,7 @@ func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string
 // the directory of its instance with its key, its pin and its line of the endpoint
 // table, and remote/kernel/ with the last remote plugin of the site.
 func removedRemote(h Home, id string) ([]Change, error) {
-	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	files := h.glob("profiles/*/profile.yaml")
 	for _, p := range files {
 		var f struct{ Bundles []string }
 		if readYAML(p, &f) != nil || slices.Contains(f.Bundles, id) {
@@ -384,7 +384,7 @@ func remoteOf(h Home) (def.Remote, error) {
 	}
 	ids := map[string]bool{}
 	for _, pattern := range []string{"remote/units/*/*", "remote/instances/*/*", "remote/pins/*/*"} {
-		dirs, _ := filepath.Glob(h.path(pattern))
+		dirs := h.glob(pattern)
 		for _, d := range dirs {
 			id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d)
 			ids[id] = okID(id) // not what a cut-off write left

@@ -264,7 +264,7 @@ func holders(h Home, p, id string) (string, map[string]string, []string) {
 		kept = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 	}
 	held, unread := map[string]string{}, []string(nil)
-	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	files := h.glob("profiles/*/profile.yaml")
 	for _, f := range files {
 		q := filepath.Base(filepath.Dir(f))
 		if q == p {
@@ -814,7 +814,7 @@ func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd 
 		return true, nil
 	}
 	var notes []string
-	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	files := h.glob("profiles/*/profile.yaml")
 	for _, f := range files {
 		q := filepath.Base(filepath.Dir(f))
 		if q == p {
@@ -1107,7 +1107,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 		// restores a lock entry without its files; one that stays names no profile, and a
 		// later install removes it (ADR-047 decision 10).
 		After: func(d *Done) {
-			profiles, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+			profiles := h.glob("profiles/*/profile.yaml")
 			for _, p := range profiles {
 				var f struct{ Bundles []string }
 				if readYAML(p, &f) != nil || slices.Contains(f.Bundles, r.ID) {
