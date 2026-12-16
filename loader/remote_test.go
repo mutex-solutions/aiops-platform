@@ -61,6 +61,31 @@ func TestRemoteReasonFollowsTheMount(t *testing.T) {
 	want("")
 }
 
+// Locate reports the reason for a pending proxy, never for an active
+// observation of the same mount, even if the reporter leaves its old text
+// in place (ADR-063 decision 12, G5-D38).
+func TestRemoteReasonAfterActivation(t *testing.T) {
+	gate := kernel.NewKey[int]("gate", 0)
+	far := row("far", "acme/far")
+	x := newFx(t, fxOpt{
+		plugins: plugins(provider(newProbe(), "t/provider", gate)),
+		rows:    []def.EntrySpec{far},
+		remote: func(id string, report func(string)) (kernel.Plugin, error) {
+			report("waiting for gate")
+			return kernel.Define(kernel.Plugin{ID: id, Inject: []kernel.Dep{kernel.Need(gate)},
+				Apply: func(*kernel.Context, any) error { return nil }}), nil
+		},
+	})
+	if e, ok := x.ld.Locate(far.ID); !ok || e.State != kernel.Pending || e.RemoteReason != "waiting for gate" {
+		t.Fatalf("before provider: %+v, want PENDING with a reason", e)
+	}
+	x.apply(create(row("provider", "t/provider")))
+	x.want(far.ID, kernel.Active)
+	if e, ok := x.ld.Locate(far.ID); !ok || e.State != kernel.Active || e.RemoteReason != "" {
+		t.Fatalf("after provider: %+v, want ACTIVE without a reason", e)
+	}
+}
+
 // builder is the function of a test: the values it builds by plugin id, which a test
 // may add to while the loader runs, and the ids it was asked for.
 type builder struct {
