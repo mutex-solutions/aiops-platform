@@ -27,6 +27,13 @@ type layer struct {
 	locked  []operations.Locked
 }
 
+// rowResult says what row did: whether the change was kept, whether it wrote a
+// departure of the row, and whether an enabled row of another profile or of the
+// changed profile still names the plugin.
+type rowResult struct {
+	kept, wrote, left bool
+}
+
 func (s served) Gate(_ context.Context, r operations.GateRequest) (launch.Verdict, error) {
 	return do(s, "Gate", func() (launch.Verdict, error) {
 		if !filepath.IsAbs(r.Against) {
@@ -101,17 +108,17 @@ func (s served) Enable(ctx context.Context, r operations.RowRequest) (operations
 
 func (s served) Disable(ctx context.Context, r operations.RowRequest) (operations.Change, error) {
 	return do(s, "Disable", func() (operations.Change, error) {
-		ch, kept, err := s.f.row(ctx, r, false)
-		if !kept {
+		ch, res, err := s.f.row(ctx, r, false)
+		if !res.kept || !res.wrote && !res.left {
 			return ch, err
 		}
-		return s.f.stop(r.Home, s.f.originOf(r.Profile, r.Row), ch, err)
+		return s.f.stop(r.Home, s.f.originOf(r.Profile, r.Row), res.left, ch, err)
 	})
 }
 
 // row writes the enabled departure of r.Row from the Rendered of the config, or drops
 // the one the profile holds, after the rules of that Rendered.
-func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (operations.Change, bool, error) {
+func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (operations.Change, rowResult, error) {
 	rd, command := f.cfg.Rendered[r.Profile], reload.CommandEnable
 	err := cmp.Or(homeOf(r.Home), f.composes(r.Profile))
 	switch {
@@ -122,26 +129,85 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 		err = refused("%s composes no row %q", r.Profile, r.Row)
 	}
 	if err != nil {
-		return operations.Change{}, false, err
+		return operations.Change{}, rowResult{}, err
 	}
 	var ch operations.Change
+	var res rowResult
 	id := f.originOf(r.Profile, r.Row)
-	return f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
+	ch, res.kept, err = f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
 		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
 		if x, ok := st.remote[id]; on && ok && (x.endpoint == "" || x.pin == "") {
 			return refused("%s holds no endpoint or no pin of %s: run \"aiopsctl plugin start %s\"", r.Home, id, id)
 		}
 		// A value that the bundle layers give the row is no departure (08:375).
+		old, held := l.enabled[r.Row]
 		if i := slices.IndexFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == r.Row }); rd.Composition.Rows[i].Enabled == on {
-			delete(l.enabled, r.Row)
-		} else {
+			if held {
+				delete(l.enabled, r.Row)
+				res.wrote = true
+			}
+		} else if !held || old != on {
 			l.enabled[r.Row] = on
+			res.wrote = true
 		}
 		if !on {
-			st.revoke(id, r.Profile, r.Row)
+			res.left = f.stillEnabled(l, r.Profile, id, r.Row) || f.enabledElsewhere(st, r.Profile, id, r.Row)
+			if res.wrote && !res.left {
+				st.revoke(id)
+			}
 		}
 		return nil
 	})
+	return ch, res, err
+}
+
+// stillEnabled reports whether an enabled row other than row names id in the changed
+// profile profile under its layer l (ADR-061 decision 49).
+func (f *Fake) stillEnabled(l *layer, profile, id, row string) bool {
+	for _, r := range f.cfg.Rendered[profile].Composition.Rows {
+		if r.Plugin != id || r.ID == row {
+			continue
+		}
+		on := r.Enabled
+		if v, ok := l.enabled[r.ID]; ok {
+			on = v
+		}
+		if on {
+			return true
+		}
+	}
+	return false
+}
+
+// enabledElsewhere reports whether an enabled row of a profile other than profile
+// names id, from the Rendered of the config and the departures of the home's layers
+// (ADR-061 decision 49; ADR-063 decision 68).
+func (f *Fake) enabledElsewhere(st *state, profile, id, row string) bool {
+	for p, l := range st.layers {
+		if p == profile {
+			continue
+		}
+		named := false
+		for _, r := range f.cfg.Rendered[p].Composition.Rows {
+			if r.Plugin != id {
+				continue
+			}
+			named = true
+			on := r.Enabled
+			if v, ok := l.enabled[r.ID]; ok {
+				on = v
+			}
+			if on {
+				return true
+			}
+		}
+		if !named {
+			if on, ok := l.enabled[row]; ok && on {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Remove takes an installed artifact only (ADR-047 decision 10; ADR-062 decision 12),
@@ -151,6 +217,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operations.Change, error) {
 	return do(s, "Remove", func() (operations.Change, error) {
 		var ch operations.Change
+		var left bool
 		ch, kept, err := s.f.change(ctx, r.Home, r.Profile, reload.CommandRemove, r.ID, &ch, func(l *layer, st *state) error {
 			i, err := slices.Index(l.bundles, r.ID), cmp.Or(operations.CannotRemove(s.f.cfg.Rendered[r.Profile], r.Profile, r.ID), s.f.composes(r.Profile))
 			switch _, kept := st.kept[r.ID]; {
@@ -167,13 +234,15 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 			if len(st.holders(r.Profile, r.ID)) == 0 && (s.f.cfg.Result == nil || operations.Shows(s.f.cfg.Result, reload.CommandRemove, r.ID)) {
 				delete(st.kept, r.ID)
 			}
-			st.revoke(r.ID, r.Profile, s.f.rowOf(r.ID))
+			if left = s.f.enabledElsewhere(st, r.Profile, r.ID, s.f.rowOf(r.ID)); !left {
+				st.revoke(r.ID)
+			}
 			return nil
 		})
 		if !kept {
 			return ch, err
 		}
-		ch, err = s.f.stop(r.Home, r.ID, ch, err)
+		ch, err = s.f.stop(r.Home, r.ID, left, ch, err)
 		return ch, errors.Join(err, s.f.unrender(ctx, r.Home, r.ID, ch))
 	})
 }

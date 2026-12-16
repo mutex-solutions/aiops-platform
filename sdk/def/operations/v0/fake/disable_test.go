@@ -12,7 +12,6 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -70,31 +69,29 @@ func TestDisableWithoutWriteKeepsPinLikeLibrary(t *testing.T) {
 			wantPin:  true,
 		},
 	}
-	expectfail.Run(t, "the fake revokes the pin and stops the unit on a disable that writes nothing, and ignores another profile that renders the row enabled", func(t testing.TB) {
-		for _, tc := range cases {
-			f, p := fake.NewWith(fake.Config{
-				Shipped:  conformance.Shipped,
-				Rendered: tc.rendered,
-				Remote:   map[string]fake.Remote{id: {Profiles: tc.profiles, Enabled: tc.enabled}},
-				Runtime:  fake.Runtime{Kernel: "k", Running: []string{id}},
-			})
-			root := kerneltest.New(t)
-			fb := root.Plugin(p, nil)
-			deftest.Active(t, fb)
-			_, _, ops := deftest.Consume(t, root, operations.Key)
-			home := filepath.Join(t.TempDir(), "home")
-			before, err := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: home, Profile: "dev", Row: conformance.RemoteRow})
-			after, _ := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
-			kept := before.Remote.IDs[id].Pin != "" && after.Remote.IDs[id].Pin != ""
-			if err != nil || ch.Unit != tc.wantUnit || kept != tc.wantPin || before.Remote.IDs[id].Pin == "" ||
-				slices.Contains(f.Units(), "stop "+id) != tc.wantStop {
-				t.Errorf("%s: Disable = %+v, %v, units %q, pin kept %v; want unit %+v, pin kept %v, stop %v",
-					tc.name, ch, err, f.Units(), kept, tc.wantUnit, tc.wantPin, tc.wantStop)
-			}
+	for _, tc := range cases {
+		f, p := fake.NewWith(fake.Config{
+			Shipped:  conformance.Shipped,
+			Rendered: tc.rendered,
+			Remote:   map[string]fake.Remote{id: {Profiles: tc.profiles, Enabled: tc.enabled}},
+			Runtime:  fake.Runtime{Kernel: "k", Running: []string{id}},
+		})
+		root := kerneltest.New(t)
+		fb := root.Plugin(p, nil)
+		deftest.Active(t, fb)
+		_, _, ops := deftest.Consume(t, root, operations.Key)
+		home := filepath.Join(t.TempDir(), "home")
+		before, err := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: home, Profile: "dev", Row: conformance.RemoteRow})
+		after, _ := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
+		kept := before.Remote.IDs[id].Pin != "" && after.Remote.IDs[id].Pin != ""
+		if err != nil || ch.Unit != tc.wantUnit || kept != tc.wantPin || before.Remote.IDs[id].Pin == "" ||
+			slices.Contains(f.Units(), "stop "+id) != tc.wantStop {
+			t.Errorf("%s: Disable = %+v, %v, units %q, pin kept %v; want unit %+v, pin kept %v, stop %v",
+				tc.name, ch, err, f.Units(), kept, tc.wantUnit, tc.wantPin, tc.wantStop)
+		}
+	}
 }

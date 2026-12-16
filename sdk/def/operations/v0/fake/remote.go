@@ -189,31 +189,28 @@ func (f *Fake) originOf(profile, row string) string {
 	return ""
 }
 
-// revoke deletes the pin of the remote plugin id, whose row the change of profile
-// disables or removes, unless another profile enables that row (ADR-063 decision 68).
-func (st *state) revoke(id, profile, row string) {
-	x, ok := st.remote[id]
-	for p, l := range st.layers {
-		ok = ok && (p == profile || !l.enabled[row])
-	}
-	if ok {
+// revoke deletes the pin of the remote plugin id whose row the change of profile
+// disables or removes (ADR-061 decision 49).
+func (st *state) revoke(id string) {
+	if x, ok := st.remote[id]; ok {
 		x.pin = ""
 		st.remote[id] = x
 	}
 }
 
 // stop stops the unit of the remote plugin id after a Disable or a Remove that kept its
-// change with the pin deleted, and says what it did to it: an enabled row of another
-// profile leaves it, and a stop that fails gives ErrNotStopped with command (ADR-061
+// change, and says what it did to it: an enabled row of another profile or a later
+// layer leaves it, and a stop that fails gives ErrNotStopped with command (ADR-061
 // decision 49). A change that was restored stops nothing.
-func (f *Fake) stop(home, id string, ch operations.Change, err error) (operations.Change, error) {
+func (f *Fake) stop(home, id string, left bool, ch operations.Change, err error) (operations.Change, error) {
 	f.mu.Lock()
-	x, ok := f.home(home).state.remote[id]
+	_, ok := f.home(home).state.remote[id]
 	f.mu.Unlock()
-	if !ok || x.pin != "" { // other code, a change restored, or a pin that another profile keeps
-		if ok && err == nil {
-			ch.Unit = operations.UnitDone{ID: id, Outcome: operations.UnitLeft, Target: f.target(id)}
-		}
+	if !ok {
+		return ch, err
+	}
+	if left {
+		ch.Unit = operations.UnitDone{ID: id, Outcome: operations.UnitLeft}
 		return ch, err
 	}
 	target := f.target(id)
