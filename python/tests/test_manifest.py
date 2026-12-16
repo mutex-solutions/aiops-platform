@@ -588,7 +588,6 @@ def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     assert fields["configSchema"]["examples"] == [{"name": "earlier"}, {"name": "later"}]
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a duplicate key in a config example is accepted")
 def test_duplicate_keys_in_config_examples_are_refused(tmp_path):
     """A duplicate key anywhere in an example is refused, as boot.ParseConfig refuses it."""
     cases = [
@@ -608,7 +607,6 @@ def test_duplicate_keys_in_config_examples_are_refused(tmp_path):
         assert f'key "{key}" appears twice in a config mapping' in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: a config example whose root is not an object is accepted")
 def test_a_config_example_that_is_not_a_json_object_is_refused(tmp_path):
     """An example whose root is not an object is refused, as boot.ParseConfig requires a mapping."""
     cases = [
@@ -629,7 +627,6 @@ def test_a_config_example_that_is_not_a_json_object_is_refused(tmp_path):
         assert "config must be a mapping" in str(refused.value)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: NaN and Infinity are accepted in a config example")
 def test_a_config_example_outside_json_grammar_is_refused(tmp_path):
     """A constant that JSON does not hold is a parsing error, not a config value."""
     for label, constant in (("nan", "NaN"), ("infinity", "Infinity"), ("negative-infinity", "-Infinity")):

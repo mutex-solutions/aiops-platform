@@ -234,18 +234,37 @@ def _examples(plugin_dir: Path) -> list | None:
     """_examples reads testdata/config/*.json, in the byte order of their names.
 
     They are the root examples of the configSchema, as plugingen writes them for a Go
-    plugin (ADR-048 decision 35; ADR-047 decision 12).
+    plugin (ADR-048 decision 35; ADR-047 decision 12). Each file is one JSON object:
+    boot.ParseConfig refuses a duplicate key at any depth and a root that is not a
+    mapping, and JSON holds no NaN or Infinity.
     """
     found = sorted((plugin_dir / "testdata" / "config").glob("*.json"), key=lambda p: p.name.encode())
     if not found:
         return None
-    out = []
-    for path in found:
-        try:
-            out.append(json.loads(path.read_bytes()))
-        except (OSError, ValueError) as e:
-            raise ManifestError(f"{path.name}: the config example does not read: {e}") from e
-    return out
+    return [_example(path) for path in found]
+
+
+def _example(path: Path) -> dict:
+    """_example reads one config example as one JSON object without duplicate keys."""
+
+    def pairs(items: list[tuple[str, object]]) -> dict:
+        out = {}
+        for key, value in items:
+            if key in out:
+                raise ValueError(f"key {json.dumps(key)} appears twice in a config mapping")
+            out[key] = value
+        return out
+
+    def reject(name: str):
+        raise ValueError(f"{name} is not a JSON value")
+
+    try:
+        value = json.loads(path.read_bytes(), object_pairs_hook=pairs, parse_constant=reject)
+    except (OSError, ValueError) as e:
+        raise ManifestError(f"{path.name}: the config example does not read: {e}") from e
+    if not isinstance(value, dict):
+        raise ManifestError(f"{path.name}: the config example does not read: config must be a mapping")
+    return value
 
 
 def _fields(values: dict, declared: _decl.Declarations, schema: dict) -> list[tuple[str, object]]:
