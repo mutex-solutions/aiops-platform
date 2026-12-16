@@ -183,8 +183,8 @@ func capsOf(cmds []string, call string) []string {
 // The cap of the hand-written Python now stands at 3,700 at the S2b exit
 // (3,500 at the first settlement, 3,600 after the third whole-step round)
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
-// The fake of the operations definition has 1,900 lines at the S2b exit (1,800 at the
-// first settlement), by the note
+// The fake of the operations definition has 2,000 lines at the S2b exit (1,800 at the
+// first settlement and 1,900 after round four), by the note
 // of 2026-12-11 of lane D4 (was 1,600 while provisional, 1,500 until then).
 var caps = []string{
 	// ADR-060 decision 35, fixed at the S2a exit.
@@ -199,7 +199,7 @@ var caps = []string{
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
 	"internal/builder 4600", "plugins/operations/internal/operations 7900",
-	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1900",
+	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 2000",
 	"sdk/def/operations/v0/conformance 2200", "plugins/command-plugin 700",
 	"internal/authoring 1800", "internal/packsuite 400", "templates 300",
 	"sdk/def/echoers/v0/fake 300", "sdk/def/echoers/v0/conformance 800",

@@ -353,11 +353,11 @@ jobs:
       - name: Operations definition line caps
         # ADR-060 decision 35 and ADR-061: the operations definition, its fake and its
         # suite are packages of their own, with their exit caps of S2b (ADR-063 decision
-        # 36): the suite 2,200 and the fake 1,900 by the rule (their notes of 2026-12-07
+        # 36): the suite 2,200 and the fake 2,000 by the rule (their notes of 2026-12-07
         # and 2026-12-11 raised them while provisional).
         run: |
           go run ./tools/kernelcheck lines sdk/def/operations/v0 1000 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 1900
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2000
           go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2200
       - name: Pinned container runtime
         # ADR-061 decision 62: the step below runs plugin check on remote code, whose step

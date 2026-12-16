@@ -806,10 +806,10 @@ check:
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
-	@# at their exit caps of S2b; the suite has 2,200 and the fake 1,900 by the rule of
+	@# at their exit caps of S2b; the suite has 2,200 and the fake 2,000 by the rule of
 	@# decision 36 (their notes of 2026-12-07 and 2026-12-11 raised them while provisional).
 	$(KC) lines sdk/def/operations/v0 1000 fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 1900
+	$(KC) lines sdk/def/operations/v0/fake 2000
 	$(KC) lines sdk/def/operations/v0/conformance 2200
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check

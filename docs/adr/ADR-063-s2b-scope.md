@@ -1508,7 +1508,7 @@ gaps:
 | `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,600 |
 | `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,900 |
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,600, 1,900, provisional (suite raised on 2026-12-07, fake on 2026-12-11) | 1,000, 1,900, 2,200 |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,600, 1,900, provisional (suite raised on 2026-12-07, fake on 2026-12-11) | 1,000, 2,000, 2,200 |
 | the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
 | `internal/container` (note of 2026-12-07) | new | | 1,800, provisional (notes of 2026-12-10 and 2026-12-11) | 2,100 |
 | `plugins/command-plugin` | 466 | 600 | 800, provisional | 700 |
@@ -1567,6 +1567,8 @@ gaps:
     Note of 2026-12-16, eleventh whole-step round (G5-D30). The encoded
     `Hello` checks bring the hand-written Python to 3,279 lines on
     `fde71578`. Adding ten per cent gives 3,606.9, rounded up to 3,700.
+    The operations fake measures 1,739 lines on `426b06ed` after the
+    profile fixes. The same calculation gives 1,912.9, rounded up to 2,000.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.
