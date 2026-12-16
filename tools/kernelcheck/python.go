@@ -369,7 +369,9 @@ func pyPrefixOK(entries []pyEntry, rel, mod string) bool {
 	dir := path.Dir(rel)
 	for _, e := range entries {
 		if !slices.ContainsFunc(e.Importers, func(i pyImporter) bool {
-			return within(i.Dir, dir) && (!i.Tests || pyTestFile(rel))
+			// pythonFiles selects .py files. Only python/tests is the test
+			// tree in pyproject.toml; aiops_sdk ships in the wheel.
+			return within(i.Dir, dir) && (!i.Tests || strings.HasPrefix(rel, "python/tests/"))
 		}) {
 			continue
 		}
@@ -380,19 +382,6 @@ func pyPrefixOK(entries []pyEntry, rel, mod string) bool {
 		}
 	}
 	return false
-}
-
-// pyTestFile reports whether rel is a test file of a Python importer: a file under a
-// tests/ directory, the pytest tree that python/pyproject.toml names and python/README.md
-// gives, or a file named as pytest collects a test, test_*.py or *_test.py.
-func pyTestFile(rel string) bool {
-	for _, seg := range strings.Split(path.Dir(rel), "/") {
-		if seg == "tests" {
-			return true
-		}
-	}
-	base := path.Base(rel)
-	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")
 }
 
 // pyCode returns src with every comment and string literal blanked, so that the words

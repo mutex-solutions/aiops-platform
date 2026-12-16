@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonRegister reads the register of the repository, whose entry river carries a name
@@ -106,14 +104,6 @@ func TestPythonTestOnlyNames(t *testing.T) {
 		{"python/aiops_sdk/tests/helper.py", false},
 	} {
 		bad := lint(r, []place{{tc.file, tc.file, "sample"}})
-		if tc.wantAllowed {
-			expectfail.Run(t, "U1 does not recognize Python test sources", func(t testing.TB) {
-				if len(bad) != 0 {
-					t.Errorf("%s: unexpected findings %q", tc.file, bad)
-				}
-			})
-			continue
-		}
 		if (len(bad) == 0) != tc.wantAllowed {
 			t.Errorf("%s: findings %q, want allowed=%t", tc.file, bad, tc.wantAllowed)
 		}
