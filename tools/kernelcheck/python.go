@@ -61,8 +61,8 @@ func pyLines(src []byte) int {
 }
 
 // checkPythonLines holds every .py file under dirs to one cap (ADR-063 decisions 36 and
-// 53). It counts recursively and skips each directory whose name is in skipped, the
-// tests/ of the distribution among them. A file whose name matches a generated= pattern
+// 53). It counts recursively and skips the named directories directly under each
+// root, including the distribution's tests/. A file matching a generated= pattern
 // and whose leading comment lines carry the header of the compiler or of the adapter
 // generator is listed apart and counts against no cap; one with a header and no pattern
 // is counted, and the output says so.
@@ -79,7 +79,7 @@ func checkPythonLines(dirs string, limit int, provisional bool, generated []stri
 				return err
 			}
 			if d.IsDir() {
-				if p != clean && slices.Contains(skipped, d.Name()) {
+				if p != clean && filepath.Dir(p) == clean && slices.Contains(skipped, d.Name()) {
 					return filepath.SkipDir
 				}
 				return nil

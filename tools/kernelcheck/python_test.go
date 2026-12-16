@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -264,11 +262,9 @@ func TestPythonLinesIncludeShippedTestsDirectory(t *testing.T) {
 	if strings.Contains(out, "test_serve.py") {
 		t.Fatalf("included the top-level test tree: %s", out)
 	}
-	expectfail.Run(t, "the line cap skips nested tests directories in the Python package", func(t testing.TB) {
-		if err == nil || !strings.Contains(err.Error(), "total 2 lines exceeds cap 1") || !strings.Contains(out, "helper.py") {
-			t.Errorf("expected both shipped lines to count, got %q, %v", out, err)
-		}
-	})
+	if err == nil || !strings.Contains(err.Error(), "total 2 lines exceeds cap 1") || !strings.Contains(out, "helper.py") {
+		t.Errorf("expected both shipped lines to count, got %q, %v", out, err)
+	}
 }
 
 // expectfail reads the mark of a Python test (ADR-063 decision 29; G4-D21): each decorator
