@@ -10,7 +10,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Without a confirmed result the profile edit and stop stand, but the
@@ -40,10 +39,8 @@ func TestRemoveKeepsRemoteFilesWithoutAConfirmedResult(t *testing.T) {
 			t.Fatalf("%s: expected the profile edit and revocation to stand: %v", socket, err)
 		}
 		want.Pin = ""
-		expectfail.Run(t, "the fake deletes the remote files before the submission is confirmed", func(t testing.TB) {
-			if after.Remote.IDs[id] != want || after.Remote.Kernel != before.Remote.Kernel {
-				t.Errorf("%s: the unit, endpoint and kernel identity must survive an unconfirmed removal", socket)
-			}
-		})
+		if after.Remote.IDs[id] != want || after.Remote.Kernel != before.Remote.Kernel {
+			t.Errorf("%s: the unit, endpoint and kernel identity must survive an unconfirmed removal", socket)
+		}
 	}
 }

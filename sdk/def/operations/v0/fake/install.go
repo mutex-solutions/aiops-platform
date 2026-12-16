@@ -229,8 +229,8 @@ func (f *Fake) enabledElsewhere(st *state, profile, id, row string, notes *[]str
 
 // Remove takes an installed artifact only (ADR-047 decision 10; ADR-062 decision 12),
 // from a profile that composes, drops the enabled departures of its rows, so a later
-// install leaves them disabled, and the kept files once the change is kept and no
-// profile names the id.
+// install leaves them disabled, and deletes the files only when no profile names
+// the id and the submission succeeded or no process was running.
 func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operations.Change, error) {
 	return do(s, "Remove", func() (operations.Change, error) {
 		var ch operations.Change
@@ -248,7 +248,11 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 			l.bundles = slices.Delete(l.bundles, i, i+1)
 			l.locked = slices.DeleteFunc(l.locked, func(e operations.Locked) bool { return e.ID == r.ID })
 			maps.DeleteFunc(l.enabled, func(id string, _ bool) bool { return strings.HasPrefix(id, operations.Group(r.ID)+":") })
-			if len(st.holders(r.Profile, r.ID)) == 0 && (s.f.cfg.Result == nil || operations.Shows(s.f.cfg.Result, reload.CommandRemove, r.ID)) {
+			// A socket outcome takes precedence over Result. The edit and
+			// stop may stand without a verdict, but the files must stay.
+			cfg := &s.f.cfg
+			if cfg.Socket == "" && len(st.holders(r.Profile, r.ID)) == 0 &&
+				(cfg.Result == nil || operations.Shows(cfg.Result, reload.CommandRemove, r.ID)) {
 				delete(st.kept, r.ID)
 			}
 			if _, remote := st.remote[r.ID]; remote {
