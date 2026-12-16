@@ -218,9 +218,11 @@ func readPythonStdlib(file string) (map[string]bool, error) {
 	return out, nil
 }
 
-// pyImporter is a directory that an entry of the register lists among its importers.
+// pyImporter is a directory that an entry of the register lists among its importers:
+// the directory whole, or with Tests its test files only (ADR-054 decision 17).
 type pyImporter struct {
-	Dir string `yaml:"dir"`
+	Dir   string `yaml:"dir"`
+	Tests bool   `yaml:"tests"`
 }
 
 // pyEntry is what the Python clause of U2 reads of an entry of the upstream register
@@ -359,13 +361,16 @@ func pyModuleAt(root, mod string) bool {
 }
 
 // pyPrefixOK reports whether mod sits under a prefix of imports.python of an entry that
-// lists the directory of the file at rel among its importers. A prefix matches on whole
-// segments, so google.protobuf covers google.protobuf.message and covers neither google
-// nor google.protobuf_x (ADR-054 decision 29).
+// lists the directory of the file at rel among its importers, whole or, with tests: true,
+// for the test files of that directory only (ADR-054 decision 17). A prefix matches on
+// whole segments, so google.protobuf covers google.protobuf.message and covers neither
+// google nor google.protobuf_x (ADR-054 decision 29).
 func pyPrefixOK(entries []pyEntry, rel, mod string) bool {
 	dir := path.Dir(rel)
 	for _, e := range entries {
-		if !slices.ContainsFunc(e.Importers, func(i pyImporter) bool { return within(i.Dir, dir) }) {
+		if !slices.ContainsFunc(e.Importers, func(i pyImporter) bool {
+			return within(i.Dir, dir) && (!i.Tests || pyTestFile(rel))
+		}) {
 			continue
 		}
 		for _, pre := range e.Imports.Python {
@@ -375,6 +380,19 @@ func pyPrefixOK(entries []pyEntry, rel, mod string) bool {
 		}
 	}
 	return false
+}
+
+// pyTestFile reports whether rel is a test file of a Python importer: a file under a
+// tests/ directory, the pytest tree that python/pyproject.toml names and python/README.md
+// gives, or a file named as pytest collects a test, test_*.py or *_test.py.
+func pyTestFile(rel string) bool {
+	for _, seg := range strings.Split(path.Dir(rel), "/") {
+		if seg == "tests" {
+			return true
+		}
+	}
+	base := path.Base(rel)
+	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")
 }
 
 // pyCode returns src with every comment and string literal blanked, so that the words

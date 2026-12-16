@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -174,7 +172,7 @@ entries:
 			t.Errorf("an importer with tests: true refuses a test file: %v", err)
 		}
 	}
-	expectfail.Run(t, "an importer with tests: true admits a production file", do)
+	do(t)
 }
 
 // A star or opening parenthesis delimits import without a separating space.
