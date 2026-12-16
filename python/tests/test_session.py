@@ -336,6 +336,54 @@ def test_the_hello_bounds_count_fields_as_encoded_even_duplicates():
     assert serve.hello_bound(truncated_packed) == ("16 majors", 17)
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: hello_bound forgets complete records before a malformed one")
+def test_the_hello_bound_keeps_complete_records_before_a_malformed_one():
+    def varint(n):
+        out = b""
+        while n > 127:
+            out += bytes([(n & 127) | 128])
+            n >>= 7
+        return out + bytes([n])
+
+    def field(number, data):
+        return varint((number << 3) | 2) + varint(len(data)) + data
+
+    assert serve.hello_bound(b"\x08\x00" * 17 + b"\x80") == ("16 majors", 17)
+    malformed = field(3, field(1, b"k" * 65) + b"\x80")
+    assert serve.hello_bound(malformed) == ("a key of 64 bytes", 65)
+    assert serve.hello_bound(b"\xff") == ("", 0)
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a Hello with a malformed diagnostic loses its exceeded bound")
+def test_a_malformed_hello_refuses_its_bound_only_inside_a_decodable_message():
+    def varint(n):
+        out = b""
+        while n > 127:
+            out += bytes([(n & 127) | 128])
+            n >>= 7
+        return out + bytes([n])
+
+    def field(number, data):
+        return varint((number << 3) | 2) + varint(len(data)) + data
+
+    host = serve_host()
+    malformed_diagnostic = field(3, field(1, b"k" * 65) + b"\x80")
+    ctx = hello_context("peer")
+    with pytest.raises(Abort):
+        host.hello(malformed_diagnostic, ctx)
+    assert ctx.code == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert ctx.details == "a Hello over the bound of a key of 64 bytes"
+    assert ctx.trailers == ((errors.METADATA_REASON, errors.BOUND),)
+    assert host.connections == {}
+    malformed_outer = b"\x08\x00" * 17 + b"\x80"
+    ctx = hello_context("peer-outer")
+    with pytest.raises(Abort):
+        host.hello(malformed_outer, ctx)
+    assert ctx.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert ctx.details == "a Hello that does not decode"
+    assert ctx.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+
+
 def serve_host(credentials=None):
     """serve_host is a real Host for the handshake and connection map cases."""
     module = type(sys)("pkg")
