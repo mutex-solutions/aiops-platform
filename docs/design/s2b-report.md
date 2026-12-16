@@ -2977,9 +2977,33 @@ alternative of printing a line for each success would change the CLI.
      top-level tests but counts modules in a nested directory named
      `tests` inside the shipped package (ADR-063 decisions 36 and 53).
 
+- (cg) **Thirteenth whole-step round on `13db81f5`**, 2026-12-16.
+  Six reviews found one low issue and no high or medium issues. The Go
+  host tried to decode the envelope of the first `Hello` before checking
+  its byte length. An oversized malformed request therefore gave `protocol`
+  instead of `bound`, although both implementations rejected it. `e22d1e8b`
+  checks the decompressed byte count before decoding that request. Within
+  the limit, an undecodable envelope still gives `protocol`. A second
+  `Hello` on the same connection still fails before its content is read
+  (ADR-041 decisions 2, 10 and 19).
+
+  The codec is local to the Go host's server and delegates other messages
+  to the protobuf codec. Lowering the server-wide limit to 4,096 bytes
+  would incorrectly restrict other messages and would prevent the handler
+  from returning the reason in the trailer. The transport's separate
+  4 MiB ceiling is unchanged (decision 19, note of 2026-12-01).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round thirteen, 2026-12-16.** The new Unix-socket regression in
+`5f2d0a77` reproduced the wrong reason at 4,097 bytes. The malformed
+4,096-byte control already returned `protocol`. After `e22d1e8b`, the
+boundary test, `TestHello` and `TestOneHelloOnAConnection` passed ten
+race-built repetitions. The full Go host module passed under the race
+detector and cross-built for Windows and Darwin. The temporary testkit
+dependency and its two build checks returned to their previous form.
 
 **Round twelve, 2026-12-16.** The operations fake and kernelcheck passed
 under the race detector. The removal checks covered three non-final socket
