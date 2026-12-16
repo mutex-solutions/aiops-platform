@@ -3,11 +3,14 @@
 package remote
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -35,7 +38,7 @@ func checkUnit(t *testing.T, home string, a artifact) string {
 	}
 	s := doc.Services["instance"]
 	entry := []string{"./" + strings.TrimPrefix(a.id, "acme/")}
-	var cmd any
+	var cmd []string
 	if a.id == "acme/stamper-remote" {
 		entry, cmd = []string{"python"}, []string{"-m", "acme_stamper_remote"}
 	} else if a.id == majorID {
@@ -61,6 +64,7 @@ func checkUnit(t *testing.T, home string, a artifact) string {
 	if !exitenv.JSONEqual(s["volumes"], []any{vol}) {
 		t.Errorf("%s must mount only the instance directory, read-only", file)
 	}
+	checkUnitServices(t, dir, doc.Name, a, instance, slices.Concat(entry, cmd), os.Getuid(), os.Getgid())
 	n := doc.Networks["unit"]
 	opts := map[string]string{"com.docker.network.bridge.gateway_mode_ipv4": "isolated", "com.docker.network.bridge.gateway_mode_ipv6": "isolated"}
 	if n["name"] != doc.Name || n["driver"] != "bridge" || n["internal"] != true || n["enable_ipv6"] != false || !exitenv.JSONEqual(n["driver_opts"], opts) {
@@ -86,4 +90,47 @@ func checkUnit(t *testing.T, home string, a artifact) string {
 		t.Errorf("no endpoint for %s at %s:7443: %v", a.id, doc.Name, err)
 	}
 	return doc.Name
+}
+
+// Compare both installed files with the reviewed service fixtures, changing
+// only the identity of the example, the site and the signed command. In
+// particular, the network setup, user and number of binds are not inputs
+// from the installed file (ADR-063 decision 27, C2).
+func checkUnitServices(t *testing.T, dir, name string, a artifact, instance string, entry []string, user, group int) {
+	t.Helper()
+	const example = "remote-plugin-acme--echo-remote-1076b3611030feea"
+	const image = "registry.test/acme/echo-remote@sha256:abababababababababababababababababababababababababababababababab"
+	uid, gid := strconv.Itoa(user), strconv.Itoa(group)
+	var mount strings.Builder
+	w := csv.NewWriter(&mount)
+	if err := w.WriteAll([][]string{{"type=bind", "src=" + instance, "dst=/aiops/identity", "readonly"}}); err != nil {
+		t.Fatal(err)
+	}
+	bind := strings.TrimSuffix(mount.String(), "\n")
+	if !regexp.MustCompile(`^[a-zA-Z0-9_./:=@,+-]+$`).MatchString(bind) {
+		bind = strconv.Quote(strings.NewReplacer("$", "$$", "%", "%%").Replace(bind))
+	}
+	replace := strings.NewReplacer(
+		example, name, "plugin acme/echo-remote", "plugin "+a.id,
+		"user@1001.service", "user@"+uid+".service", "User=1001", "User="+uid, "Group=1001", "Group="+gid,
+		"/run/user/1001", "/run/user/"+uid,
+		"type=bind,src=/site/aiops/remote/instances/acme/echo-remote,dst=/aiops/identity,readonly", bind,
+		"./echo-remote "+image, strings.Join(slices.Concat(entry[:1], []string{a.image}, entry[1:]), " "),
+	)
+	for _, sub := range []string{"", "podman"} {
+		fixture := filepath.Join("..", "..", "plugins", "operations", "internal", "unit", "testdata", "echo-remote", sub, example+".service")
+		file := filepath.Join(dir, sub, name+".service")
+		if got, want := exitenv.Read(t, file), replace.Replace(exitenv.Read(t, fixture)); got != want {
+			t.Errorf("%s: service differs from the expected unit for %s", file, a.id)
+		}
+	}
+}
+
+// Use a different golden pair as the installed files, with a quoted
+// instance directory and arguments following the image.
+func TestCheckUnitServices(t *testing.T) {
+	dir := filepath.Join("..", "..", "plugins", "operations", "internal", "unit", "testdata", "a-home-of-every-character")
+	a := artifact{id: "acme/echo-remote", image: "registry.test/acme/echo-remote@sha256:" + strings.Repeat("ab", 32)}
+	checkUnitServices(t, dir, "remote-plugin-acme--echo-remote-1076b3611030feea", a,
+		`/site/a b,c"d$e%f\g'h;i#j/remote/instances/acme/echo-remote`, []string{"./echo-remote", "serve", "--port=7443"}, 1001, 1001)
 }
