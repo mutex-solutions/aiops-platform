@@ -10,6 +10,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Without a confirmed result the profile edit and stop stand, but the
@@ -42,5 +43,28 @@ func TestRemoveKeepsRemoteFilesWithoutAConfirmedResult(t *testing.T) {
 		if after.Remote.IDs[id] != want || after.Remote.Kernel != before.Remote.Kernel {
 			t.Errorf("%s: the unit, endpoint and kernel identity must survive an unconfirmed removal", socket)
 		}
+	}
+}
+
+// Socket replaces Result. A socket outcome is not a final response, even
+// when the default setup would otherwise return a passed generation.
+func TestRemoveSocketOverridesTheConfiguredResult(t *testing.T) {
+	id := conformance.EchoRemote.ID
+	for _, socket := range []string{operations.NoFinalResult, operations.VerdictUnknown, operations.ReasonNoAnswer, operations.SubmitRefused} {
+		s := mount(t, conformance.Setup{
+			Shipped: conformance.Shipped, Rendered: conformance.Rendered,
+			Socket: socket, Result: conformance.Passed,
+			Remote: map[string]conformance.Remote{id: {Profiles: []string{"dev"}}},
+		})
+		_, _, ops := deftest.Consume(t, s.Root, operations.Key)
+		ch, err := ops.Remove(t.Context(), operations.RemoveRequest{Home: s.Home, Profile: "dev", ID: id})
+		if !errors.Is(err, operations.ErrSubmission) {
+			t.Fatalf("%s: expected a submission error, got %v", socket, err)
+		}
+		expectfail.Run(t, "the socket outcome also returns the configured final result", func(t testing.TB) {
+			if ch.Result != nil {
+				t.Errorf("%s: returned an unrelated final result with the socket outcome", socket)
+			}
+		})
 	}
 }
