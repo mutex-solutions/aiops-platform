@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -80,6 +81,9 @@ type world struct {
 	failStop bool
 	held     bool // the runtime holds the image of the unit under its reference
 	extra    bool // the fragment holds a second volume, which install does not render
+	// wrongName: the fragment names another unit for both its project and its container;
+	// extraService: the fragment holds a second service, which install does not render
+	wrongName, extraService bool
 	// elsewhere: the unit that the service manager loads is another file than the one
 	// that install rendered in the home, a site's of the same id
 	elsewhere bool
@@ -199,8 +203,17 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		// docker compose config writes every $ of the fragment as $$, the form that the
 		// renderer escaped it to (ADR-048 decision 41).
 		esc := func(v string) string { return strings.ReplaceAll(v, "$", "$$") }
-		return fmt.Appendf(nil, `{"name":%q,"services":{"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}%s]}}}`,
-			caseUnit, caseUnit, esc(caseRef), esc(w.instance()), extra), nil
+		name, container := caseUnit, caseUnit
+		if w.wrongName {
+			name, container = "remote-plugin-acme--echo-remote-0000000000000000", "remote-plugin-acme--echo-remote-0000000000000000"
+		}
+		services := fmt.Sprintf(`"instance":{"container_name":%q,"image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/identity","read_only":true}%s]}`,
+			container, esc(caseRef), esc(w.instance()), extra)
+		if w.extraService {
+			services += fmt.Sprintf(`,"extra":{"container_name":"extra","image":%q,"user":"65532:65532","volumes":[{"type":"bind","source":%q,"target":"/aiops/other","read_only":true}]}`,
+				esc(caseRef), esc(w.instance()))
+		}
+		return fmt.Appendf(nil, `{"name":%q,"services":{%s}}`, name, services), nil
 	case c.Name == "docker" && a[0] == "compose" && a[3] == "up":
 		w.broken = w.breakAfterUp
 		if w.nets[caseUnit] == nil {
@@ -598,6 +611,53 @@ func TestUnitStateJudgesNoFragment(t *testing.T) {
 			t.Errorf("%s of a fragment with an added mount: %v, ran %q; want it refused with nothing run", action, err, w.calls)
 		}
 	}
+}
+
+// A refusal may read the service target to name the operator's command.
+func onlyComposeConfig(calls []string) bool {
+	if len(calls) == 2 && calls[1] == "systemctl show "+caseUnit+".service --property LoadState --value" {
+		calls = calls[:1]
+	}
+	return len(calls) == 1 && strings.HasPrefix(calls[0], "docker compose -f ") && strings.HasSuffix(calls[0], " config --format json")
+}
+
+// A fragment whose unit name is another unit's, even where its project and its container
+// both carry that name, is not the fragment that install renders: start, stop and pull
+// refuse it with nothing run, while state reports the facts and judges nothing (ADR-047
+// decision 38; S2b report §4 (ch)).
+func TestUnitRefusesAFragmentOfAnotherUnitName(t *testing.T) {
+	expectfail.Run(t, "Unit accepts a fragment of another unit name when project and container both carry it", func(t testing.TB) {
+		w := newWorld(t)
+		w.wrongName = true
+		if r, err := w.unit("state"); err != nil || r.Target != "compose" {
+			t.Errorf("state of a fragment of another unit name: %+v, %v; want the facts and no error", r, err)
+		}
+		for _, action := range []string{"start", "stop", "pull"} {
+			w.calls = nil
+			if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
+				t.Errorf("%s of a fragment of another unit name: %v, ran %q; want it refused with nothing run", action, err, w.calls)
+			}
+		}
+	})
+}
+
+// A fragment with a second service is not the fragment that install renders: start, stop
+// and pull refuse it with nothing run, while state reports the facts and judges nothing
+// (ADR-047 decision 38; S2b report §4 (ch)).
+func TestUnitRefusesAFragmentWithASecondService(t *testing.T) {
+	expectfail.Run(t, "Unit accepts a fragment with a second service", func(t testing.TB) {
+		w := newWorld(t)
+		w.extraService = true
+		if r, err := w.unit("state"); err != nil || r.Target != "compose" {
+			t.Errorf("state of a fragment with a second service: %+v, %v; want the facts and no error", r, err)
+		}
+		for _, action := range []string{"start", "stop", "pull"} {
+			w.calls = nil
+			if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
+				t.Errorf("%s of a fragment with a second service: %v, ran %q; want it refused with nothing run", action, err, w.calls)
+			}
+		}
+	})
 }
 
 // On the systemd target start asks the service manager to start the unit of the name only
