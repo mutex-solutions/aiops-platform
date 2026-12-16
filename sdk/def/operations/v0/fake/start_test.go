@@ -11,7 +11,6 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -52,13 +51,11 @@ func TestStartDoesNotReportAFailedRestartAsSuccessful(t *testing.T) {
 		if !slices.Equal(f.Units(), want) {
 			t.Fatalf("%s: actions %q, want %q", tc.stage, f.Units(), want)
 		}
-		expectfail.Run(t, "the fake reports a failed restart as successful", func(t testing.TB) {
-			if got.ID != id || got.Target != tc.target || got.Outcome != "" || got.Image != "" || got.Kernel != "" || got.KernelContainer != "" {
-				t.Errorf("%s on %s: outcome %q, image %q, kernel %q, container %q; want no successful start", tc.stage, tc.target, got.Outcome, got.Image, got.Kernel, got.KernelContainer)
-			}
-			if tc.stage == "stop" && (!strings.Contains(err.Error(), "its instance was not stopped") || !strings.Contains(err.Error(), tc.command)) {
-				t.Errorf("%s: %v; want the stop failure and %q", tc.target, err, tc.command)
-			}
-		})
+		if got.ID != id || got.Target != tc.target || got.Outcome != "" || got.Image != "" || got.Kernel != "" || got.KernelContainer != "" {
+			t.Errorf("%s on %s: outcome %q, image %q, kernel %q, container %q; want no successful start", tc.stage, tc.target, got.Outcome, got.Image, got.Kernel, got.KernelContainer)
+		}
+		if tc.stage == "stop" && (!strings.Contains(err.Error(), "its instance was not stopped") || !strings.Contains(err.Error(), tc.command)) {
+			t.Errorf("%s: %v; want the stop failure and %q", tc.target, err, tc.command)
+		}
 	}
 }

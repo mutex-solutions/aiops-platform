@@ -47,6 +47,10 @@ func (f *Fake) Units() []string {
 	return slices.Clone(f.run.units)
 }
 
+// A failed stop leaves the original instance running. Record the stage
+// with the error rather than consulting the mutable runtime a second time.
+type restartStopError struct{ error }
+
 // unit is one action of Unit on the unit of id, or a restart, its stop and its start:
 // the instance and the kernel outcome of a start, the failures that Runtime names, and
 // ErrNoRuntime where it is none.
@@ -57,7 +61,7 @@ func (f *Fake) unit(action, id string) (instance, kernel string, err error) {
 	if restart {
 		rt.units = append(rt.units, "stop "+id)
 		if !rt.None && rt.StopFails {
-			return "", "", fmt.Errorf("the stop of %s fails", id)
+			return "", "", restartStopError{fmt.Errorf("the stop of %s fails", id)}
 		}
 		action = "start"
 	}
@@ -281,7 +285,7 @@ func (s served) Start(ctx context.Context, r operations.StartRequest) (operation
 			st.remote[r.ID] = x
 			return nil
 		})
-		out := operations.Started{ID: r.ID, Image: image(r.ID), Target: f.target(r.ID), Change: operations.Change{Written: written, Notes: append(restored, notes...)}}
+		out := operations.Started{ID: r.ID, Target: f.target(r.ID), Change: operations.Change{Written: written, Notes: append(restored, notes...)}}
 		if err != nil {
 			return operations.Started{Change: out.Change}, err
 		}
@@ -290,13 +294,21 @@ func (s served) Start(ctx context.Context, r operations.StartRequest) (operation
 			action = "restart"
 		}
 		instance, kernel, err := f.unit(action, r.ID)
-		if out.Outcome, out.Kernel = instance, kernel; action == "restart" {
+		if _, failedStop := err.(restartStopError); failedStop {
+			return out, fmt.Errorf("the new credential of %s is kept, and its instance was not stopped: %w: the instance holds the old key until it restarts: run %q",
+				r.ID, err, f.restartCommand(out.Target, r.ID))
+		}
+		if err != nil {
+			return out, err
+		}
+		out.Outcome, out.Kernel, out.Image = instance, kernel, image(r.ID)
+		if action == "restart" {
 			out.Outcome = "restarted"
 		}
 		if kernel != "none" {
 			out.KernelContainer = f.runtime().Kernel
 		}
-		return out, err
+		return out, nil
 	})
 }
 
@@ -339,7 +351,7 @@ func (s served) RenewKernel(ctx context.Context, r operations.RenewKernelRequest
 				u.Outcome, u.Image = operations.UnitRestarted, image(id)
 				if _, _, err := f.unit("restart", id); err != nil {
 					command := "aiopsctl plugin start " + id
-					if rt.StopFails {
+					if _, failedStop := err.(restartStopError); failedStop {
 						command = f.restartCommand(u.Target, id)
 					}
 					u.Outcome, u.Reason, u.Command, u.Image = operations.UnitNotRestarted, err.Error(), command, ""
