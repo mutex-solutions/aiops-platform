@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -296,17 +295,15 @@ func TestEmittedImportsAreNamesOfTheModule(t *testing.T) {
 // shadows that attribute and is refused. A callback definition and a hook definition
 // emit no base class, so a call named Key stays accepted there (ADR-048 decision 31).
 func TestContribMethodKeyShadowsBaseKey(t *testing.T) {
-	expectfail.Run(t, "the rule accepts a contrib call Key whose method shadows the base class key", func(t testing.TB) {
-		for _, call := range []string{"Key", "key"} {
-			err := pynames.Check(pynames.Definition{
-				Module: "x_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"echoers"},
-				Calls: []pynames.Call{{Name: call}},
-			})
-			if err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
-				t.Errorf("a contrib call %s: %v; want a refusal that names the base class key", call, err)
-			}
+	for _, call := range []string{"Key", "key"} {
+		err := pynames.Check(pynames.Definition{
+			Module: "x_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"echoers"},
+			Calls: []pynames.Call{{Name: call}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
+			t.Errorf("a contrib call %s: %v; want a refusal that names the base class key", call, err)
 		}
-	})
+	}
 	for _, d := range []pynames.Definition{
 		{Module: "x_v0", Mark: "callback", Service: "Echoer", Keys: []string{"probe"}, Calls: []pynames.Call{{Name: "Key"}}},
 		{Module: "x_v0", Mark: "no", Service: "Echoer", Hooks: []string{"probe/seen"}, Calls: []pynames.Call{{Name: "Key"}}},

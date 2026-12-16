@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -248,14 +246,12 @@ func TestPythonContribMethodKeyIsRefused(t *testing.T) {
 			"x.proto": pythonProto("Key"),
 		})
 	}
-	expectfail.Run(t, "the lint accepts a contrib call Key whose method shadows the base class key", func(t testing.TB) {
-		problems := pythonNames(definition("contrib"))
-		if !slices.ContainsFunc(problems, func(p string) bool {
-			return strings.Contains(p, "key") && strings.Contains(p, "base class")
-		}) {
-			t.Errorf("pythonNames of a contrib definition with a call Key: %q; want the refusal of the base class key", problems)
-		}
-	})
+	problems := pythonNames(definition("contrib"))
+	if !slices.ContainsFunc(problems, func(p string) bool {
+		return strings.Contains(p, "key") && strings.Contains(p, "base class")
+	}) {
+		t.Errorf("pythonNames of a contrib definition with a call Key: %q; want the refusal of the base class key", problems)
+	}
 	if problems := pythonNames(definition("callback")); len(problems) > 0 {
 		t.Errorf("pythonNames of a callback definition with a call Key: %q; want no problem", problems)
 	}

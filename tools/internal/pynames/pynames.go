@@ -111,9 +111,15 @@ func ModuleName(name string, major int) string { return fmt.Sprintf("%s_v%d", na
 // (ADR-048 decision 31; G4-D10).
 var fixed = []string{"DEFINITION", "METHODS", "handler"}
 
-// reserved are the methods that the base class of a registry gives a default of, which a
-// call may not name (G4-D11).
-var reserved = []string{"registration_name", "config_updated"}
+// reserved are the names that a method of the base class of a contrib definition may
+// not take: the methods that the base class gives a default of (G4-D11), and the
+// attribute key that names its registry key, which a method of that name shadows
+// (ADR-048 decision 31).
+var reserved = map[string]string{
+	"registration_name": "reserved, and the base class gives it a default (G4-D11)",
+	"config_updated":    "reserved, and the base class gives it a default (G4-D11)",
+	"key":               "the attribute of the base class that names its registry key, which a method of that name shadows (ADR-048 decision 31)",
+}
 
 // attributes are the names that the call context holds, which a callback key's attribute
 // may not take (G4-D12).
@@ -222,8 +228,8 @@ func (m *Module) Add(kind, name string) error { return m.add(kind, name) }
 // through Method, and returns the refusal of the rule, or nil.
 func (m *Module) Call(kind, proto string) error {
 	name := Method(proto)
-	if slices.Contains(reserved, name) {
-		return m.refuse(fmt.Errorf("%s: %s is reserved, and the base class gives it a default (G4-D11)", kind, name))
+	if why, ok := reserved[name]; ok {
+		return m.refuse(fmt.Errorf("%s: %s is %s", kind, name, why))
 	}
 	return m.add(kind, name)
 }

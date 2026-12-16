@@ -11,8 +11,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -184,12 +182,10 @@ func TestPythonContribMethodKeyIsRefused(t *testing.T) {
 	}
 	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
 	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
-	expectfail.Run(t, "the generator accepts a contrib call Key whose method shadows the base class key", func(t testing.TB) {
-		writeYAML(contrib)
-		if _, err := pythonDefinition(root, f, "x_v0"); err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
-			t.Errorf("pythonDefinition of a contrib definition with a call Key: %v; want a refusal of the base class key", err)
-		}
-	})
+	writeYAML(contrib)
+	if _, err := pythonDefinition(root, f, "x_v0"); err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
+		t.Errorf("pythonDefinition of a contrib definition with a call Key: %v; want a refusal of the base class key", err)
+	}
 	writeYAML(callback)
 	src, err := pythonDefinition(root, f, "x_v0")
 	if err != nil {
