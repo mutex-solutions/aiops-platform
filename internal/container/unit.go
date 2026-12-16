@@ -154,16 +154,14 @@ type facts struct {
 	unitMade  bool
 }
 
-// read reads the runtime, the target and the unit of s in home, as facts (ADR-047
-// decision 38, its note of 2026-12-07).
-func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
+// engine reads the runtime facts that do not require a unit fragment.
+func (r Runtime) engine(ctx context.Context) (facts, error) {
 	srv, err := r.server(ctx)
 	if err != nil {
 		return facts{}, err
 	}
 	f := facts{podman: srv.podman()}
 	rep := &f.report
-	rep.Target = r.target(ctx, s.name)
 	if len(srv.Components) > 0 {
 		rep.Runtime.Engine = srv.Components[0].Name
 	}
@@ -178,11 +176,23 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 			return f, err
 		}
 		rep.Runtime.Rootless, rep.Runtime.Backend = rootless == "true" && sock, backend
-		if !rep.Runtime.Rootless { // podman reads no fact of the engine at the socket then
-			return f, nil
-		}
 	} else {
 		rep.Runtime.Rootless = slices.ContainsFunc(srv.Components, func(c struct{ Name string }) bool { return c.Name == "rootlesskit" })
+	}
+	return f, nil
+}
+
+// read reads the runtime, the target and the unit of s in home, as facts (ADR-047
+// decision 38, its note of 2026-12-07).
+func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
+	f, err := r.engine(ctx)
+	if err != nil {
+		return f, err
+	}
+	rep := &f.report
+	rep.Target = r.target(ctx, s.name)
+	if f.podman && !rep.Runtime.Rootless {
+		return f, nil
 	}
 	// The kernel containers: the running containers with a read-write bind of <home>/run
 	// at the same path (ADR-047 decision 33).
@@ -440,6 +450,19 @@ func (r Runtime) addrs() ([]netip.Addr, error) {
 // that target (decisions 48, 49 and 73).
 func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
 	s, err := r.spec(ctx, q.Home, q.ID)
+	// Start reads state before checking that a unit exists. Preserve a
+	// missing runtime's refusal even when there is no fragment to parse.
+	if errors.Is(err, os.ErrNotExist) {
+		if _, e := r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "version"}}); e != nil {
+			err = fmt.Errorf("%w: docker compose: %v", launch.ErrNoRuntime, e)
+		} else if f, e := r.engine(ctx); e != nil {
+			err = e
+		} else if q.Action == "state" {
+			return f.report, nil
+		} else if f.podman && !f.report.Runtime.Rootless {
+			err = fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+		}
+	}
 	if err == nil && q.Action != "state" {
 		err = s.odd
 	}
