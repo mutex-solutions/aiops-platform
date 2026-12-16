@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
@@ -51,6 +53,31 @@ func TestSeam(t *testing.T) {
 		write(t, d, tc.file, tc.src)
 		if err := checkSeams(d); (err != nil) != tc.fail {
 			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
+	}
+}
+
+// A violation must identify where that particular seam can be used. Only
+// the kernel-side seam admits the cross tests (ADR-044 decision 37).
+func TestSeamDiagnosticNamesTheAllowedDirectories(t *testing.T) {
+	for _, pkg := range []string{"sdk/remote/kernelside", "plugins/remote"} {
+		root := t.TempDir()
+		write(t, root, "test/dist/bad.go", "package dist\nimport remote \""+mp+"/"+pkg+"\"\nvar _ = remote.Over\n")
+		err := checkSeams(root)
+		if err == nil || !strings.Contains(err.Error(), "test/dist/bad.go: references Over") {
+			t.Fatalf("%s: want the offending reference, got %v", pkg, err)
+		}
+		if pkg == "sdk/remote/kernelside" {
+			expectfail.Run(t, "the kernel-side seam diagnostic omits the cross tests", func(t testing.TB) {
+				if !strings.Contains(err.Error(), "test/remotewire") {
+					t.Errorf("%s: missing cross-test exception: %v", pkg, err)
+				}
+			})
+		} else if strings.Contains(err.Error(), "test/remotewire") {
+			t.Errorf("%s: unexpected cross-test exception: %v", pkg, err)
+		}
+		if !strings.Contains(err.Error(), "internal/remotesuite") {
+			t.Errorf("%s: missing check runner: %v", pkg, err)
 		}
 	}
 }
