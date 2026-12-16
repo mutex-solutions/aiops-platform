@@ -12,7 +12,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -220,7 +219,7 @@ func TestVetCompilesSchemaWithoutExamples(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "step 3 drops a configSchema that does not compile when a Go plugin has no config example", func(t testing.TB) { do(t) })
+	do(t)
 }
 
 // An instantiable plugin has a config example, the first of which plugin new connector

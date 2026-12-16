@@ -511,7 +511,7 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 		}
 	}
 	if hasGo(dir) || python {
-		out = append(out, examples(dir, python)...)
+		out = append(out, examples(dir)...)
 	}
 	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && !e.IsDir() && e.Name() == "plugin.json" {
@@ -539,10 +539,9 @@ func matchingFiles(dir, pattern string) []string {
 // of sdk/plugin on the tree of boot.ParseConfig (07-c4-plugin-sdk.md:1569). An
 // instantiable plugin has at least one, and none holds a reference, so that the row
 // that plugin new connector writes from the first passes check 8 (ADR-047 decision 12).
-// A manifest that does not read is step 1's to report. compile reports a schema that does
-// not compile even where the plugin has no example: a Python plugin's step 3 compiles it
-// (ADR-048 decision 35; G4-D15).
-func examples(dir string, compile bool) []launch.Diagnostic {
+// A manifest that does not read is step 1's to report. Step 3 compiles the schema in
+// any language, even where the plugin has no example (ADR-048 decision 35; G4-D15).
+func examples(dir string) []launch.Diagnostic {
 	files := matchingFiles(dir, "testdata/config/*.json")
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
 	if err != nil {
@@ -555,9 +554,6 @@ func examples(dir string, compile bool) []launch.Diagnostic {
 	schema, _ := json.Marshal(m.ConfigSchema)
 	v, err := plugin.NewValidator(schema)
 	if err != nil {
-		if len(files) == 0 && !compile {
-			return nil
-		}
 		return []launch.Diagnostic{{Check: "3", File: "plugin.yaml", Text: err.Error()}}
 	}
 	if m.Instantiable && len(files) == 0 {
