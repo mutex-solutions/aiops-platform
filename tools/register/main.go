@@ -230,6 +230,20 @@ func recorded(l, id, p string) bool {
 	return slices.ContainsFunc(pythonByName, func(r byName) bool { return r.licence == l && r.entry == id && r.item == p })
 }
 
+// pythonLicenceScope reports whether entry id carries the packages scope that the
+// owner's by-name record for Python-2.0.1 permits: typing-extensions with that one
+// package, and cpython-stdlib with no package at all, since the standard library is no
+// Python package of a pin file (ADR-054 decisions 29, 42 and 54).
+func pythonLicenceScope(id string, packages []string) bool {
+	switch id {
+	case "typing-extensions":
+		return slices.Equal(packages, []string{"typing-extensions"})
+	case "cpython-stdlib":
+		return len(packages) == 0
+	}
+	return false
+}
+
 // pinFile is a pin file of python/, in the requirements form of ADR-054 decision 41: each
 // package with the version that the file selects and the SHA-256 of each file it names.
 type pinFile struct {
@@ -436,10 +450,16 @@ func check(r register, in inputs) []string {
 				}
 			}
 			// The licence that the owner recorded for typing-extensions, Python-2.0.1,
-			// stands on that entry and on the entry of the standard library alone
-			// (ADR-054 decision 42, widened by G4-D31).
-			if slices.Contains(ids, "Python-2.0.1") && !recorded("Python-2.0.1", id, "") {
-				fail(id, "Python-2.0.1 is a licence that the owner recorded by name for typing-extensions and for the standard library of CPython 3.12 alone (ADR-054 decision 42)")
+			// stands on that entry with packages typing-extensions alone and on the
+			// entry of the standard library with no packages (ADR-054 decisions 29, 42
+			// and 54).
+			if slices.Contains(ids, "Python-2.0.1") {
+				switch {
+				case !recorded("Python-2.0.1", id, ""):
+					fail(id, "Python-2.0.1 is a licence that the owner recorded by name for typing-extensions and for the standard library of CPython 3.12 alone (ADR-054 decision 42)")
+				case !pythonLicenceScope(id, e.Packages):
+					fail(id, "Python-2.0.1 is recorded by name for typing-extensions with packages typing-extensions alone and for cpython-stdlib with no packages (ADR-054 decisions 42 and 54)")
+				}
 			}
 		}
 		// A Python package of an entry names what U2 matches for it (ADR-054 decision 29).

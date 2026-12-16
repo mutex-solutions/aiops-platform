@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonLicenceEntry returns base with the entry lib renamed to id and its licence line
@@ -55,5 +53,5 @@ func TestTheRecordedPythonLicenceStandsOnItsPackages(t *testing.T) {
 			}
 		}
 	}
-	expectfail.Run(t, "a link entry with Python-2.0.1 accepts missing or extra packages", assert)
+	assert(t)
 }
