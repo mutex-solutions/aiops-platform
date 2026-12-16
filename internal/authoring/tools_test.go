@@ -12,6 +12,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -170,6 +171,56 @@ func TestVetConfigExamples(t *testing.T) {
 			t.Errorf("finding %d: %+v, want one of %s", i, ds[i], f)
 		}
 	}
+}
+
+// Step 3 compiles the written configSchema in any language, even where the plugin has
+// no config example (ADR-048 decision 35), and a Go plugin with a valid schema needs no
+// example; the Python rule keeps holding.
+func TestVetCompilesSchemaWithoutExamples(t *testing.T) {
+	const (
+		header = "manifestVersion: \"1.0\"\nid: acme/echo\nversion: 0.1.0\ntitle: Echo\nlicense: Apache-2.0\npublisher: {id: acme}\n" +
+			"stability: experimental\nscope: [process]\nruntimes: [inproc]\nuses: []\nprovides: []\nregisters: []\nhooks: []\n"
+		tail = "durable: []\nrequires: {pluginApi: \"0.4\", definitions: {}}\n"
+		bad  = "configSchema:\n  $schema: https://json-schema.org/draft/2020-12/schema\n  type: nonsense\n"
+		good = "configSchema:\n  $schema: https://json-schema.org/draft/2020-12/schema\n  additionalProperties: false\n  properties:\n    name: {type: string}\n  type: object\n"
+	)
+	do := func(t testing.TB) {
+		pyBad := strings.Replace(pyManifest, "configSchema: {}", `configSchema: {$schema: "https://json-schema.org/draft/2020-12/schema", type: nonsense}`, 1)
+		for _, c := range []struct {
+			name  string
+			files map[string]string
+			text  string
+		}{
+			{"Go, an invalid schema and no example", map[string]string{
+				"go.mod": "module example.com/acme/echo\n\ngo 1.26.0\n", "plugin.go": "package echo\n",
+				"plugin.yaml": header + bad + tail,
+			}, `type "nonsense" is not one of object, array, string, integer, number, boolean`},
+			{"Go, a valid schema and no example", map[string]string{
+				"go.mod": "module example.com/acme/echo\n\ngo 1.26.0\n", "plugin.go": "package echo\n",
+				"plugin.yaml": header + good + tail,
+			}, ""},
+			{"Python, an invalid schema and no example", map[string]string{
+				"plugin.toml": "id = \"acme/pyprobe\"\n", "plugin.yaml": pyBad,
+			}, `type "nonsense" is not one of object, array, string, integer, number, boolean`},
+		} {
+			dir := t.TempDir()
+			writeTree(t, dir, c.files)
+			ds, err := (Tools{}).Vet(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("Vet of %s: %v", c.name, err)
+			}
+			if c.text == "" {
+				if len(ds) != 0 {
+					t.Errorf("Vet of %s = %+v; want no finding", c.name, ds)
+				}
+				continue
+			}
+			if len(ds) != 1 || ds[0].Check != "3" || ds[0].File != "plugin.yaml" || !strings.Contains(ds[0].Text, c.text) {
+				t.Errorf("Vet of %s = %+v; want one finding of step 3 on plugin.yaml holding %q", c.name, ds, c.text)
+			}
+		}
+	}
+	expectfail.Run(t, "step 3 drops a configSchema that does not compile when a Go plugin has no config example", func(t testing.TB) { do(t) })
 }
 
 // An instantiable plugin has a config example, the first of which plugin new connector
