@@ -148,8 +148,8 @@ type Definition struct {
 
 // Check returns the refusals that the rule makes of the names of the module that d
 // declares, joined: a keyword of Python, two names of one module that are equal, a name
-// that the module's fixed names already hold, a method named registration_name or
-// config_updated, a request field named self or ctx, and a key whose context attribute
+// that the module's fixed names or imports already hold, a method named key,
+// registration_name or config_updated, a request field named self or ctx, and a key whose context attribute
 // the call context holds, for every definition whose module declares keys (ADR-048
 // decision 31; G4-D8, G4-D10 to G4-D12).
 func Check(d Definition) error {

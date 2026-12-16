@@ -1278,6 +1278,12 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     tool; and leaving the fixed names out of the duplicate check, which leaves
     "two names of one module are equal" untrue of the whole module.
 
+    Clarification of 2026-12-16 (S2b working record §4 (ch)). A module's
+    names include the imports it actually emits: `grpc`, `Definition` and
+    `Method`, plus `Key`, `Hook` and `Contribution` where used. A method
+    of a contribution may not replace the base class's `key` attribute.
+    A callback with no base class has no such restriction on its RPCs.
+
     The fixture, which this decision has drive the listener and the callback
     through step 4, is decided too (G4-D44). Under `--against test/dist`, step 4
     of `internal/remotesuite` dispatches each hook that the judged `serves`
@@ -1420,6 +1426,12 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       reading 6). `aiops-sdk manifest` writes them, in the byte order of their names, as
       the root `examples` of the schema, as `plugingen` does (ADR-047 decision 12), so one
       config has one manifest form in both languages.
+      Clarification of 2026-12-16 (S2b working record §4 (ch)). Each `.json`
+      example is one JSON object, with no duplicate key at any depth.
+      The Go writer and step 3 check JSON syntax before applying the layer
+      reader. This rule does not change YAML layers or `testdata/cycle.yaml`.
+      Accepting YAML-only examples in Python would require another parser
+      or an additional dependency for files specified as JSON.
     - **Decoding.** `aiops-sdk` decodes the tree of a row's config into the class by the
       same map. It refuses a key that the class does not hold and a value of another type,
       with one widening: a `float` field takes an integer, as `number` admits one

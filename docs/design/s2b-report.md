@@ -2993,9 +2993,50 @@ alternative of printing a line for each success would change the CLI.
   from returning the reason in the trailer. The transport's separate
   4 MiB ceiling is unchanged (decision 19, note of 2026-12-01).
 
+- (ch) **Fourteenth whole-step round on `f1c4add3`**, 2026-12-16.
+  Six reviews found no high, one medium and four low issues. Integration
+  exposed one more low issue in the timing of a cross-test assertion.
+  1. **Unit fragments** (medium). `008a28dc` checks the project and
+     container name against the plugin id and requires a single service
+     named `instance`. Start, stop and pull refuse a mismatched fragment
+     even if the two names were changed together. State still reports
+     facts without judging the fragment (ADR-047 decisions 38 and 46).
+  2. **Failed restarts** (low). `83461788` keeps the fake's write but
+     no longer reports a successful restart, image or attachment after a
+     failed stop or start. A failed stop names the restart command for
+     the target on which the old instance still runs (ADR-061 decision 45).
+  3. **Generated names** (two low). `699907f2` checks for collisions
+     with the imports that the generated module actually uses. `7437fcc4`
+     rejects a contribution method named `key`, which would hide its
+     registry key. Both rules apply in the generator and the definition
+     lint (ADR-048 decision 31).
+  4. **Configuration examples** (low). `029debad` checks JSON syntax
+     in the Go writer and step 3. `6705f468` rejects duplicate keys,
+     non-object roots and non-JSON constants in Python. A YAML-only
+     mapping is not a `.json` example (ADR-048 decision 35).
+  5. **Cross-test logs** (additional low). `4ac37689` waits for the
+     child process and its output before making final log assertions.
+     The call could finish before the test copied the traceback, which
+     was present by cleanup (ADR-041 decisions 10 and 37).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round fourteen, 2026-12-16.** The operations fake, container package,
+unit renderer, authoring, plugingen, Python name checks, adapter generator
+and definition lint passed under the race detector. Five operations
+library cases covered start, refusal, stop and renewal. The container
+package used simulated commands. The definition lint checked 11 definitions
+and the register checked 52 entries. The first restart fixture named a
+specific runtime in the fake; U3 refused it, and the integrated test uses
+an example program name instead.
+
+The Python suite passed 239 tests. The first cross run failed the `badstr`
+log assertion. An overlay withholding the log until the process was reaped
+reproduced the failure before the change and passed afterwards. The final
+race-built Go cross runs passed 39 cases including subtests in
+`test/remotewire` and the stamper case in `test/recomposition`.
 
 **Round thirteen, 2026-12-16.** The new Unix-socket regression in
 `5f2d0a77` reproduced the wrong reason at 4,097 bytes. The malformed
