@@ -2792,9 +2792,84 @@ alternative of printing a line for each success would change the CLI.
      binary. `6b290724` limits the check to remote Go after the failing
      cases in `c20b3da0` (ADR-048 decision 28; ADR-061 decisions 50 and 51).
 
+- (cb) **Eighth whole-step round on `bbd59a0f`**, 2026-12-16. Six reviews
+  and the integration checks found no high, four medium and nine low
+  issues. The kernel and CI reviews found none. The integration finding
+  was the missing note in item 4.
+  1. **Records** (two low). `eaa72dd1` separates the S2b exit from the
+     Fedora systemd job and corrects four provisional limits in ADR-063
+     decision 36 against the Makefile just before `50e201f0`. Neither
+     the exit caps nor the checks that enforce them changed.
+  2. **Host-side runner** (low). `b4732860` found the P1 runner lacked
+     race instrumentation. `f1527ec9` passes `-race` to the build of
+     that copy, independently of the outer test (G5-D23).
+  3. **Rootful Podman** (one medium, two low). The state read now stops
+     `renew-kernel` before it writes (`24c78a3d`) and `plugin start`
+     before it reports a missing unit (`aaf57912`). The third issue was
+     in the verification test, not the implementation: `Unit` already
+     refuses the pull. `49c24ee9` checks both steps as `not-run` in that
+     case and separately checks loss of the runtime at start, after the
+     image passed (ADR-047 decision 68; ADR-061 decisions 45, 54 and 70).
+  4. **Removal and diagnostics** (two low). `3c765d4e` appends the notes
+     from checking other profiles instead of overwriting the list of
+     retained items (ADR-047 decision 10). `5082f07d` associates step 4's
+     diagnostic with the failing subtest and package, not an earlier
+     passing sibling or a test of the same name in another package.
+  5. **Python connection state** (two medium). `6715248f` validates a
+     `Hello` before it can evict or replace an accepted entry. It publishes
+     the common-major result with the entry and checks again for a second
+     TLS `Hello` under the lock. `70a0edc5` refuses a second `Session`
+     on one accepted Unix `Hello`. A fresh Unix `Hello` still reconnects
+     (ADR-041 decisions 2, 4 and 5; G4-D48).
+  6. **Python adapter names** (low). Each registry key needs a base class,
+     but the one service gives each the same name. `94cdd31b` makes the
+     generator and lint refuse that collision instead of using the first
+     key. Callback keys need no base classes. This applies ADR-048
+     decisions 31 and 44 without inventing new names for the classes.
+  7. **Shared units** (one medium, one low). `5a111cac` includes `cli`
+     when checking which profiles still enable a remote row. Install
+     refuses remote code in `cli`, but a profile edited on disk can still
+     render such a row. `15aa28c5` reports the unit as `left` even when
+     disabling a row requires no write, if another profile or the site
+     layer keeps it enabled. It also keeps notes about profiles that did
+     not render (ADR-061 decisions 17 and 49; ADR-063 decision 68).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Shared units, 2026-12-16.** An independent boot check admitted a `cli`
+profile with an enabled row from a locked remote bundle. The operations
+tests use the toolbox's `Render` interface, not an import of `boot`.
+The import check passed on each of `43989979`, `5a111cac`, `a7760ed4`
+and `15aa28c5`. The first and third commits each carried one mark, removed
+by the next commit. The operations library now measures 7,110 lines and
+the existing 7,900 cap still follows G5-D30.
+
+**Python SDK and generator, 2026-12-16.** On `70a0edc5`, 231 Python tests
+passed, including 67 session tests. The race-built Go cross tests passed
+seven remote wire cases and 32 subtests plus the volatile recomposition
+case. The interpreter imported the SDK from that tree. On `94cdd31b`,
+the naming, adapter generator and definition lint tests passed under the
+race detector. The generator's parity check passed and the lint checked
+11 definitions. The generated files did not change.
+
+**Host-side runner, 2026-12-16.** The P1 check compiles a separate runner
+on the host. Reading its Go build settings showed that the outer test's
+`-race` flag did not reach that binary. With `f1527ec9`, the runner's
+build settings include `-race=true` even when the outer test runs without
+`-race`. All six top-level `TestExit*` helpers in `test/remote` passed
+under the race detector without a skip. These checks do not run the
+container exit or change the shipped runner.
+
+**Operations and authoring.** The removal case reproduced a kept profile
+item missing from the notes. With `3c765d4e` the four focused removal
+tests passed under the race detector. The six `TestStep4*` cases passed
+on `5082f07d`, including a passing sibling that logged first and tests
+of the same name in different packages. On `49c24ee9` the runtime stubs
+covered both a refusal at pull and a runtime lost after the image passed.
+Changing the former to an image pass or the latter to a suite failure
+failed the corresponding assertion. These checks used no live Podman.
 
 **Round seven, 2026-12-16.** Local archive runs of `59b13721` and
 `8839c93e` failed the old reconnect test. They measured from the instance's
