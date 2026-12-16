@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -311,8 +312,9 @@ func suitesRan(ctx context.Context, g Go, w io.Writer, why string, pkgs []Packag
 			out[e.Package][""] = append(out[e.Package][""], e.Test)
 		}
 	}
-	files, err := filepath.Glob(filepath.Join(rec, "*.json"))
-	for _, f := range files {
+	files, err := fs.Glob(os.DirFS(rec), "*.json")
+	for _, name := range files {
+		f := filepath.Join(rec, name)
 		var r []string // the package's directory, the definition and the halves
 		data, rerr := os.ReadFile(f)
 		if err = errors.Join(err, rerr, json.Unmarshal(data, &r)); err != nil || len(r) < 2 {

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire version belongs to the selected module directory, not a sibling
@@ -29,11 +28,9 @@ func TestMajorsUseTheLiteralModuleDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "the protocol version reader matches a sibling module directory", func(t testing.TB) {
-		if !reflect.DeepEqual(got, []int{0}) {
-			t.Errorf("Majors = %v; want [0] from remote[1]", got)
-		}
-	})
+	if !reflect.DeepEqual(got, []int{0}) {
+		t.Errorf("Majors = %v; want [0] from remote[1]", got)
+	}
 }
 
 // ADR-047 decision 12: the ordered examples come from the plugin directory

@@ -10,7 +10,9 @@ import (
 	"go/ast"
 	goparser "go/parser"
 	"go/token"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -180,12 +182,12 @@ func Serves(defs []Definition, majors ...int) ServesData {
 // code of the graph (ADR-044 decision 35; ADR-048 decision 37). A declaration that is
 // not one return of a list of majors, ascending with none twice, is refused.
 func Majors(dir string) ([]int, error) {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
+	files, _ := fs.Glob(os.DirFS(dir), "*.go")
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		file, err := goparser.ParseFile(token.NewFileSet(), f, nil, goparser.SkipObjectResolution)
+		file, err := goparser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, goparser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}

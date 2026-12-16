@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The temporary parent is literal. A record that the test command wrote
@@ -36,9 +34,7 @@ printf '["%s","echoers","obligations"]\n' "$PWD" > "$AIOPS_SUITE_RECORD/ran.json
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "the builder treats the temporary directory as a pattern and misses the suite record", func(t testing.TB) {
-		if got := ran[pkg.ImportPath]["echoers"]; !slices.Equal(got, []string{"obligations"}) {
-			t.Errorf("recorded halves = %q; want obligations", got)
-		}
-	})
+	if got := ran[pkg.ImportPath]["echoers"]; !slices.Equal(got, []string{"obligations"}) {
+		t.Errorf("recorded halves = %q; want obligations", got)
+	}
 }
