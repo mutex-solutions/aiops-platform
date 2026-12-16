@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The argument of plugin check is a directory, not part of a glob. A
@@ -30,19 +28,13 @@ func TestCheckUsesTheLiteralDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "step 3 interprets the plugin directory as a pattern", func(t testing.TB) {
-		if len(ds) != 1 || ds[0].File != "testdata/config/bad.json" || ds[0].Check != "3" {
-			t.Errorf("step 3: %v; want the invalid example in plugin[1]", ds)
-		}
-	})
-	expectfail.Run(t, "the mount lookup interprets the plugin directory as a pattern", func(t testing.TB) {
-		if got := mountOf(dir, "echo", "echoers"); got != "MountEchoers" {
-			t.Errorf("mount = %q; want MountEchoers", got)
-		}
-	})
-	expectfail.Run(t, "the suite reader interprets the record directory as a pattern", func(t testing.TB) {
-		if got := recorded(dir, "echoers"); !slices.Equal(got, []string{"obligations"}) {
-			t.Errorf("recorded halves = %q; want obligations alone", got)
-		}
-	})
+	if len(ds) != 1 || ds[0].File != "testdata/config/bad.json" || ds[0].Check != "3" {
+		t.Errorf("step 3: %v; want the invalid example in plugin[1]", ds)
+	}
+	if got := mountOf(dir, "echo", "echoers"); got != "MountEchoers" {
+		t.Errorf("mount = %q; want MountEchoers", got)
+	}
+	if got := recorded(dir, "echoers"); !slices.Equal(got, []string{"obligations"}) {
+		t.Errorf("recorded halves = %q; want obligations alone", got)
+	}
 }

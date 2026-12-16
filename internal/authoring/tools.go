@@ -524,6 +524,16 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 	return out, err
 }
 
+// matchingFiles treats only the relative pattern as a glob. The directory
+// supplied by an author or the temporary directory is a literal path.
+func matchingFiles(dir, pattern string) []string {
+	files, _ := fs.Glob(os.DirFS(dir), pattern)
+	for i, name := range files {
+		files[i] = filepath.Join(dir, filepath.FromSlash(name))
+	}
+	return files
+}
+
 // examples holds each config example testdata/config/*.json of the plugin in dir to the
 // configSchema of its manifest, read as the launcher reads a row config: the validator
 // of sdk/plugin on the tree of boot.ParseConfig (07-c4-plugin-sdk.md:1569). An
@@ -533,7 +543,7 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 // not compile even where the plugin has no example: a Python plugin's step 3 compiles it
 // (ADR-048 decision 35; G4-D15).
 func examples(dir string, compile bool) []launch.Diagnostic {
-	files, _ := filepath.Glob(filepath.Join(dir, "testdata", "config", "*.json"))
+	files := matchingFiles(dir, "testdata/config/*.json")
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
 	if err != nil {
 		return nil
@@ -765,8 +775,7 @@ func conformance(ctx context.Context, dir, name, version string) (launch.SuiteRe
 // ponytail: a definition's name of one word, as every definition of S2a has.
 func mountOf(dir, pkg, name string) string {
 	want := "Mount" + strings.ToUpper(name[:1]) + name[1:]
-	files, _ := filepath.Glob(filepath.Join(dir, "*_test.go"))
-	for _, f := range files {
+	for _, f := range matchingFiles(dir, "*_test.go") {
 		file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
 		for i := 0; err == nil && file.Name.Name == pkg+"_test" && i < len(file.Decls); i++ {
 			if fd, ok := file.Decls[i].(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == want {
@@ -780,8 +789,7 @@ func mountOf(dir, pkg, name string) string {
 // recorded returns the halves of the suite of name that the records in dir say ran.
 func recorded(dir, name string) []string {
 	var have []string
-	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	for _, f := range files {
+	for _, f := range matchingFiles(dir, "*.json") {
 		var r []string // the package's directory, the definition and the halves
 		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &r) == nil && len(r) > 1 && r[1] == name {
 			have = append(have, r[2:]...)

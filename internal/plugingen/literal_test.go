@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // ADR-047 decision 12: the ordered examples come from the plugin directory
@@ -30,9 +29,7 @@ func TestConfigExamplesUseTheLiteralDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []any{map[string]any{"name": "a"}, map[string]any{"name": "b"}}
-	expectfail.Run(t, "plugingen interprets the plugin directory as a pattern", func(t testing.TB) {
-		if got := g.ConfigSchema["examples"]; !reflect.DeepEqual(got, want) {
-			t.Errorf("examples = %v; want %v", got, want)
-		}
-	})
+	if got := g.ConfigSchema["examples"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("examples = %v; want %v", got, want)
+	}
 }
