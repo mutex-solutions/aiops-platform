@@ -8,6 +8,7 @@ package main
 // which the generator reads on the compiler's descriptor set.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,7 +36,7 @@ type protoCall struct {
 // protoDecls are the names that the Python module of a definition derives from its proto:
 // its service, its calls, and the fields of its messages.
 type protoDecls struct {
-	service  string
+	services []string
 	calls    []protoCall
 	messages map[string][]protoField
 }
@@ -73,10 +74,14 @@ func pythonNames(d *definition) []string {
 		return nil // the generator writes no Python module for it
 	}
 	p := readProto(string(src))
-	if p.service == "" && f.Remote == "contrib" {
-		return []string{"the proto declares no service, whose name the base class of its Python module takes (ADR-048 decision 31)"}
+	switch len(p.services) {
+	case 0:
+		return []string{"the proto declares no service, whose name the Python module of its definition takes (ADR-048 decision 31; ADR-041 decision 35)"}
+	case 1:
+	default:
+		return []string{fmt.Sprintf("the proto declares %d services, and the Python module of a definition serves one (ADR-048 decision 31; ADR-041 decision 35)", len(p.services))}
 	}
-	decl := pynames.Definition{Module: pynames.ModuleName(d.name, d.major), Mark: f.Remote, Service: p.service, Keys: keys, Hooks: hooks}
+	decl := pynames.Definition{Module: pynames.ModuleName(d.name, d.major), Mark: f.Remote, Service: p.services[0], Keys: keys, Hooks: hooks}
 	for _, m := range sortedKeys(p.messages) {
 		decl.Messages = append(decl.Messages, m)
 	}
@@ -102,8 +107,8 @@ func fieldNamesOf(fields []protoField) []string {
 	return names
 }
 
-// readProto reads the declarations of a .proto file of a definition: the one service, the
-// calls of that service, and the top-level messages with their fields.
+// readProto reads the declarations of a .proto file of a definition: its services, the
+// calls of each service, and the top-level messages with their fields.
 func readProto(src string) protoDecls {
 	toks := protoTokens(src)
 	out := protoDecls{messages: map[string][]protoField{}}
@@ -115,9 +120,7 @@ func readProto(src string) protoDecls {
 		var body []string
 		switch toks[i] {
 		case "service":
-			if out.service == "" {
-				out.service = name
-			}
+			out.services = append(out.services, name)
 			body, i = protoBody(toks, i+2)
 			out.calls = append(out.calls, protoCalls(body)...)
 		case "message":

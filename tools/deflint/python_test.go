@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -123,35 +121,33 @@ func TestPythonNamesQualifiedRequestType(t *testing.T) {
 // the adapter generator requires (ADR-048 decision 31; ADR-041 decision 35). A definition
 // for which the generator writes no Python module is no problem of this rule.
 func TestPythonNamesRequiresOneService(t *testing.T) {
-	expectfail.Run(t, "the lint requires no one service for a definition's Python module", func(t testing.TB) {
-		two := "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n" +
-			"service One {\n  rpc Echo(EchoRequest) returns (EchoReply);\n}\n\n" +
-			"service Two {\n  rpc Ping(PingRequest) returns (PingReply);\n}\n\n" +
-			"message EchoRequest {\n  string msg = 1;\n}\n\nmessage EchoReply {\n  string result = 1;\n}\n\n" +
-			"message PingRequest {\n  string msg = 1;\n}\n\nmessage PingReply {\n  string result = 1;\n}\n"
-		none := "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n" +
-			"message EchoRequest {\n  string msg = 1;\n}\n"
-		definition := func(remote, hooks, proto string) *definition {
-			return fixture(t, "x", map[string]string{
-				"definition.yaml": "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\n" +
-					"remote: " + remote + "\n" + hooks + "suite: 1\n",
-				"x.proto": proto,
-			})
+	two := "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n" +
+		"service One {\n  rpc Echo(EchoRequest) returns (EchoReply);\n}\n\n" +
+		"service Two {\n  rpc Ping(PingRequest) returns (PingReply);\n}\n\n" +
+		"message EchoRequest {\n  string msg = 1;\n}\n\nmessage EchoReply {\n  string result = 1;\n}\n\n" +
+		"message PingRequest {\n  string msg = 1;\n}\n\nmessage PingReply {\n  string result = 1;\n}\n"
+	none := "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n" +
+		"message EchoRequest {\n  string msg = 1;\n}\n"
+	definition := func(remote, hooks, proto string) *definition {
+		return fixture(t, "x", map[string]string{
+			"definition.yaml": "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\n" +
+				"remote: " + remote + "\n" + hooks + "suite: 1\n",
+			"x.proto": proto,
+		})
+	}
+	for _, tc := range []struct {
+		name, remote, hooks, proto, want string
+	}{
+		{"a contrib definition with two services", "contrib", "", two, "declares 2 services"},
+		{"a callback definition with no service", "callback", "", none, "declares no service"},
+		{"a hook definition with two services", "\"no\"", "hooks:\n  x/y: {stages: [default], access: open, remote: \"yes\"}\n", two, "declares 2 services"},
+	} {
+		problems := pythonNames(definition(tc.remote, tc.hooks, tc.proto))
+		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, tc.want) }) {
+			t.Errorf("%s: %q; want a problem that says %q", tc.name, problems, tc.want)
 		}
-		for _, tc := range []struct {
-			name, remote, hooks, proto, want string
-		}{
-			{"a contrib definition with two services", "contrib", "", two, "declares 2 services"},
-			{"a callback definition with no service", "callback", "", none, "declares no service"},
-			{"a hook definition with two services", "\"no\"", "hooks:\n  x/y: {stages: [default], access: open, remote: \"yes\"}\n", two, "declares 2 services"},
-		} {
-			problems := pythonNames(definition(tc.remote, tc.hooks, tc.proto))
-			if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, tc.want) }) {
-				t.Errorf("%s: %q; want a problem that says %q", tc.name, problems, tc.want)
-			}
-		}
-		if problems := pythonNames(definition("\"no\"", "", two)); len(problems) > 0 {
-			t.Errorf("a definition with no Python module: %q; want no problem", problems)
-		}
-	})
+	}
+	if problems := pythonNames(definition("\"no\"", "", two)); len(problems) > 0 {
+		t.Errorf("a definition with no Python module: %q; want no problem", problems)
+	}
 }
