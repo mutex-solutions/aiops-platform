@@ -163,6 +163,9 @@ func NewWith(cfg Config) (*Fake, kernel.Plugin) {
 	if cfg.LockWait == 0 {
 		cfg.LockWait = 2 * time.Minute
 	}
+	if cfg.Socket != "" {
+		cfg.Result = nil // a socket outcome replaces the default result
+	}
 	f := &Fake{cfg: cfg, homes: map[string]*home{}, keys: map[string]key{}, images: map[string]signature{},
 		artifacts: map[string]*artifact{}, news: map[string]bool{}}
 	f.SetRuntime(cfg.Runtime)

@@ -10,7 +10,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // Without a confirmed result the profile edit and stop stand, but the
@@ -61,10 +60,8 @@ func TestRemoveSocketOverridesTheConfiguredResult(t *testing.T) {
 		if !errors.Is(err, operations.ErrSubmission) {
 			t.Fatalf("%s: expected a submission error, got %v", socket, err)
 		}
-		expectfail.Run(t, "the socket outcome also returns the configured final result", func(t testing.TB) {
-			if ch.Result != nil {
-				t.Errorf("%s: returned an unrelated final result with the socket outcome", socket)
-			}
-		})
+		if ch.Result != nil {
+			t.Errorf("%s: returned an unrelated final result with the socket outcome", socket)
+		}
 	}
 }
