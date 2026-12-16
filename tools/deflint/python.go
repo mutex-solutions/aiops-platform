@@ -45,10 +45,6 @@ type protoDecls struct {
 // decision 31; G4-D10), or nil. A definition that the generator writes no Python module
 // for is no problem of this rule.
 func pythonNames(d *definition) []string {
-	src, err := os.ReadFile(filepath.Join(d.dir, d.name+".proto"))
-	if err != nil {
-		return nil // a definition marked contrib with no proto is the report of contrib
-	}
 	cfg, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
 	if err != nil {
 		return nil // layout reports it
@@ -72,6 +68,13 @@ func pythonNames(d *definition) []string {
 	}
 	if f.Remote != "contrib" && f.Remote != "callback" && len(hooks) == 0 {
 		return nil // the generator writes no Python module for it
+	}
+	src, err := os.ReadFile(filepath.Join(d.dir, d.name+".proto"))
+	if err != nil {
+		if f.Remote == "contrib" {
+			return nil // contrib reports the missing proto of a contrib definition
+		}
+		return []string{"no proto beside the definition, " + d.name + ".proto, whose service names the Python module of its definition (ADR-048 decision 31; ADR-041 decision 35)"}
 	}
 	p := readProto(string(src))
 	switch len(p.services) {
