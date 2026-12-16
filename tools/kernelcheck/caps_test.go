@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -162,7 +160,7 @@ func capsOf(cmds []string, call string) []string {
 // 2,000 and 1,600 while provisional (1,500 each until 2026-12-05, the kernel side 1,900
 // until 2026-12-07, and the adapter generator 2,100 from the group 4 note of
 // 2026-12-11). The proxy plugin with its internal package, which the note of 2026-12-05
-// and ADR-044 decision 39 name, has 1,300 lines at the S2b exit (1,500 while
+// and ADR-044 decision 39 name, has 1,400 lines at the S2b exit (1,500 while
 // provisional, from its first commit). The module sdk/remote has the four rows of the note of
 // 2026-11-30: the root package, with every package of its own skipped and any other
 // refused; the handshake; the messages of aiops.remote.v0; and each
@@ -345,11 +343,9 @@ func TestProxyCapCommentsMatchTheTable(t *testing.T) {
 			t.Fatal(err)
 		}
 		matches := current.FindAllStringSubmatch(string(data), -1)
-		expectfail.Run(t, "the exit cap comments still give the earlier proxy limit", func(t testing.TB) {
-			if len(matches) != 1 || strings.ReplaceAll(matches[0][1], ",", "") != want {
-				t.Errorf("%s: proxy cap comment %v; want %s", path, matches, want)
-			}
-		})
+		if len(matches) != 1 || strings.ReplaceAll(matches[0][1], ",", "") != want {
+			t.Errorf("%s: proxy cap comment %v; want %s", path, matches, want)
+		}
 	}
 }
 

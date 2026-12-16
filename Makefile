@@ -697,7 +697,7 @@ check:
 	@# 2026-12-05, the kernel side 1,900 until 2026-12-07, and the adapter generator 2,100
 	@# from the group 4 note of 2026-12-11). The proxy plugin with its internal package,
 	@# plugins/remote and plugins/remote/internal/proxy, which the note of 2026-12-05 and
-	@# ADR-044 decision 39 name, has 1,300 lines at the S2b exit, its internal package
+	@# ADR-044 decision 39 name, has 1,400 lines at the S2b exit, its internal package
 	@# counted with it (1,500 while provisional, from its first commit). The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
