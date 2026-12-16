@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -154,6 +156,49 @@ func TestPythonEmittedImportsAreRefused(t *testing.T) {
 		"from aiops_sdk._defs import Definition, Key, Method",
 		"from ._x_v0_pb2 import Contribution, Hook, Reply, Req",
 	)
+}
+
+// The base class of a contrib definition carries the attribute key that names its
+// registry key, so a call whose proto name maps to the method key, Key among them,
+// shadows that attribute and the generator refuses the definition. A callback definition
+// emits no base class and accepts it (ADR-048 decision 31).
+func TestPythonContribMethodKeyIsRefused(t *testing.T) {
+	root := t.TempDir()
+	writeYAML := func(yaml string) {
+		writeFile(t, root, "sdk/def/x/v0/definition.yaml", yaml)
+	}
+	str := func(name string, number int32) *descriptorpb.FieldDescriptorProto {
+		return &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(number),
+			Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			JsonName: proto.String(name)}
+	}
+	f := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("sdk/def/x/v0/x.proto"), Package: proto.String("aiops.def.x.v0"), Syntax: proto.String("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{
+			{Name: proto.String("Req"), Field: []*descriptorpb.FieldDescriptorProto{str("msg", 1)}},
+			{Name: proto.String("Reply"), Field: []*descriptorpb.FieldDescriptorProto{str("result", 1)}},
+		},
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Echoer"),
+			Method: []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Key"),
+				InputType: proto.String(".aiops.def.x.v0.Req"), OutputType: proto.String(".aiops.def.x.v0.Reply")}}}},
+	}
+	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
+	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
+	expectfail.Run(t, "the generator accepts a contrib call Key whose method shadows the base class key", func(t testing.TB) {
+		writeYAML(contrib)
+		if _, err := pythonDefinition(root, f, "x_v0"); err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
+			t.Errorf("pythonDefinition of a contrib definition with a call Key: %v; want a refusal of the base class key", err)
+		}
+	})
+	writeYAML(callback)
+	src, err := pythonDefinition(root, f, "x_v0")
+	if err != nil {
+		t.Fatalf("pythonDefinition of a callback definition with a call Key: %v", err)
+	}
+	pyHolds(t, "x_v0.py", string(src), `Method(name="Key"`, `method="key"`)
+	if strings.Contains(string(src), "def key(") {
+		t.Errorf("a callback definition module declares a base class method key:\n%s", src)
+	}
 }
 
 // grpcCalls returns the names of the grpcio functions that src names, by the public API

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -231,5 +233,30 @@ func TestPythonEmittedImportsAreRefused(t *testing.T) {
 		if problems := pythonNames(definition(callback, protoOf("Echoer", extra...))); len(problems) > 0 {
 			t.Errorf("a callback definition with the messages %v: %q; want no problem", extra, problems)
 		}
+	}
+}
+
+// The base class of a contrib definition carries the attribute key that names its
+// registry key, so a call whose proto name maps to the method key, Key among them,
+// shadows that attribute and the lint refuses the definition. A callback definition emits
+// no base class and accepts it (ADR-048 decision 31).
+func TestPythonContribMethodKeyIsRefused(t *testing.T) {
+	definition := func(mark string) *definition {
+		return fixture(t, "x", map[string]string{
+			"definition.yaml": "key: x\nversion: \"0.1\"\nstability: experimental\n" +
+				"class: {provider: open, consumer: open}\nremote: " + mark + "\nsuite: 1\n",
+			"x.proto": pythonProto("Key"),
+		})
+	}
+	expectfail.Run(t, "the lint accepts a contrib call Key whose method shadows the base class key", func(t testing.TB) {
+		problems := pythonNames(definition("contrib"))
+		if !slices.ContainsFunc(problems, func(p string) bool {
+			return strings.Contains(p, "key") && strings.Contains(p, "base class")
+		}) {
+			t.Errorf("pythonNames of a contrib definition with a call Key: %q; want the refusal of the base class key", problems)
+		}
+	})
+	if problems := pythonNames(definition("callback")); len(problems) > 0 {
+		t.Errorf("pythonNames of a callback definition with a call Key: %q; want no problem", problems)
 	}
 }
