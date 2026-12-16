@@ -1108,10 +1108,15 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       holds a path of that name has no place for it: `go build` would write the binary
       inside a directory, and the image would run a directory. `Image` refuses such a
       directory before any build, naming the path, and `plugin new` refuses, before its
-      first write, the remote form of a name that a path of the form begins with, `cmd`,
+      first write, the remote Go form of a name that a path of the form begins with, `cmd`,
       `internal` or `fixtures`; the in-process form, which builds no binary, writes it.
       Not chosen: the binary under a fixed name, as `/aiops-entrypoint`, which changes the
       grammar of the entrypoint of the form.
+    - Clarification of 2026-12-16 (S2b working record §4 (ca) 3). This conflict
+      is specific to the remote Go binary. The Python form starts with
+      `python -m <package>` and writes no binary at `./<name>`. A template
+      directory named `tests` or `fixtures` does not preclude a Python plugin
+      of that name (ADR-061 decisions 50 and 51).
 29. **The id as a unit takes it** is the `id` of decision 4: exactly one `/` between two
     kebab-case segments (`boot/manifest.go:580-590`), so it holds lowercase ASCII letters,
     digits, single hyphens inside a segment and the one slash, and nothing else. That
