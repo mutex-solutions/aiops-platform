@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire version belongs to the selected module directory, not a sibling
@@ -71,9 +70,7 @@ func TestConfigExamplesRequireJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := configExamples(dir, &plugin.Generated{})
-	expectfail.Run(t, "plugingen reads a YAML-only mapping as a JSON example", func(t testing.TB) {
-		if err == nil || !strings.Contains(err.Error(), "sample.json") || !strings.Contains(err.Error(), "JSON") {
-			t.Errorf("got %v; want a JSON diagnostic naming sample.json", err)
-		}
-	})
+	if err == nil || !strings.Contains(err.Error(), "sample.json") || !strings.Contains(err.Error(), "JSON") {
+		t.Errorf("got %v; want a JSON diagnostic naming sample.json", err)
+	}
 }

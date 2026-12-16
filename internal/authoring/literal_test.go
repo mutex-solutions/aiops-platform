@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The argument of plugin check is a directory, not part of a glob. A
@@ -54,9 +52,7 @@ func TestVetRequiresJSONExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "step 3 accepts a YAML-only mapping as a JSON example", func(t testing.TB) {
-		if len(ds) != 1 || ds[0].File != "testdata/config/sample.json" || ds[0].Check != "3" || !strings.Contains(ds[0].Text, "JSON") {
-			t.Errorf("step 3: %v; want a JSON diagnostic for sample.json", ds)
-		}
-	})
+	if len(ds) != 1 || ds[0].File != "testdata/config/sample.json" || ds[0].Check != "3" || !strings.Contains(ds[0].Text, "JSON") {
+		t.Errorf("step 3: %v; want a JSON diagnostic for sample.json", ds)
+	}
 }

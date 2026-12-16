@@ -196,6 +196,15 @@ func Check(dir string) error {
 	return nil
 }
 
+// ParseExample checks the JSON syntax common to both manifest writers,
+// then applies the launcher's mapping, duplicate-key and layer rules.
+func ParseExample(file string, src []byte) (any, error) {
+	if !json.Valid(src) {
+		return nil, fmt.Errorf("%s: a config example must be JSON", file)
+	}
+	return boot.ParseConfig(file, src)
+}
+
 // configExamples sets the root examples of the configSchema of g to the config examples
 // testdata/config/*.json of the plugin in dir, in the byte order of their names, each
 // read as a layer reads a row config: the first is the config of the row that plugin
@@ -212,7 +221,7 @@ func configExamples(dir string, g *plugin.Generated) error {
 		if err != nil {
 			return err
 		}
-		tree, err := boot.ParseConfig(f, src)
+		tree, err := ParseExample(f, src)
 		if err != nil {
 			return err
 		}
