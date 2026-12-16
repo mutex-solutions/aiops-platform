@@ -572,20 +572,17 @@ func (s served) InitProfile(ctx context.Context, r operations.ProfileRequest) (o
 		if _, ok := s.f.cfg.Shipped[rel]; !ok {
 			return operations.Change{}, refused("no shipped profile %s", r.Profile)
 		}
-		kept := false
+		var copied bool
 		notes, err := s.f.write(ctx, r.Home, func(st *state) error {
-			kept = slices.Contains(st.profiles, r.Profile)
-			if !kept {
-				st.profiles = append(st.profiles, r.Profile)
-				slices.Sort(st.profiles)
-			}
-			return nil
+			var err error
+			copied, err = s.f.copyProfile(st, r.Profile)
+			return err
 		})
 		ch := operations.Change{Notes: notes}
 		switch {
 		case err != nil:
 			return ch, err
-		case kept:
+		case !copied:
 			ch.Notes = append(ch.Notes, "the home holds "+rel+", which is kept")
 			return ch, nil
 		}

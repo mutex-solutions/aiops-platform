@@ -12,7 +12,6 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -54,12 +53,11 @@ func TestInitProfileKeepsBundlesAndSharedUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectfail.Run(t, "the fake initializes only the profile name, not its layer", func(t testing.TB) {
-		if !slices.Equal(before.Bundles, []string{"aiops-core"}) || !slices.Equal(after.Bundles, before.Bundles) {
-			t.Errorf("ops bundles before and after disabling dev: %q, %q; want [aiops-core]", before.Bundles, after.Bundles)
-		}
-		if ch.Unit.Outcome != operations.UnitLeft || before.Remote.IDs[id].Pin != after.Remote.IDs[id].Pin || len(f.Units()) != 0 {
-			t.Errorf("disable dev: unit %+v, actions %q; want the unit and pin left for ops", ch.Unit, f.Units())
-		}
-	})
+	if !slices.Equal(before.Bundles, []string{"aiops-core"}) || !slices.Equal(after.Bundles, before.Bundles) {
+		t.Errorf("ops bundles before and after disabling dev: %q, %q; want [aiops-core]", before.Bundles, after.Bundles)
+	}
+	if ch.Unit.Outcome != operations.UnitLeft || before.Remote.IDs[id].Pin != after.Remote.IDs[id].Pin || len(f.Units()) != 0 {
+		t.Errorf("disable dev: unit %+v, actions %q; want the unit and pin left for ops", ch.Unit, f.Units())
+	}
+
 }
