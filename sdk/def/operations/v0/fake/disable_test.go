@@ -12,6 +12,7 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -86,12 +87,37 @@ func TestDisableWithoutWriteKeepsPinLikeLibrary(t *testing.T) {
 			t.Fatal(err)
 		}
 		ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: home, Profile: "dev", Row: conformance.RemoteRow})
-		after, _ := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
-		kept := before.Remote.IDs[id].Pin != "" && after.Remote.IDs[id].Pin != ""
+		after, homeErr := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
+		if homeErr != nil {
+			t.Fatal(homeErr)
+		}
+		kept := before.Remote.IDs[id].Pin == after.Remote.IDs[id].Pin
 		if err != nil || ch.Unit != tc.wantUnit || kept != tc.wantPin || before.Remote.IDs[id].Pin == "" ||
 			slices.Contains(f.Units(), "stop "+id) != tc.wantStop {
 			t.Errorf("%s: Disable = %+v, %v, units %q, pin kept %v; want unit %+v, pin kept %v, stop %v",
 				tc.name, ch, err, f.Units(), kept, tc.wantUnit, tc.wantPin, tc.wantStop)
 		}
 	}
+}
+
+// A remote disable with nothing to write does not submit a generation
+// (ADR-061 decision 17), so a refusal of the socket cannot affect it.
+func TestDisableWithoutWriteDoesNotSubmit(t *testing.T) {
+	id := conformance.EchoRemote.ID
+	row := launch.Row{ID: conformance.RemoteRow, Plugin: id, Origin: id}
+	f, p := fake.NewWith(fake.Config{
+		Shipped:  conformance.Shipped,
+		Rendered: map[string]launch.Rendered{"dev": {Composition: launch.Composition{Rows: []launch.Row{row}}}},
+		Remote:   map[string]fake.Remote{id: {Profiles: []string{"dev"}}},
+		Socket:   operations.SubmitRefused,
+	})
+	root := kerneltest.New(t)
+	deftest.Active(t, root.Plugin(p, nil))
+	_, _, ops := deftest.Consume(t, root, operations.Key)
+	ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: filepath.Join(t.TempDir(), "home"), Profile: "dev", Row: row.ID})
+	expectfail.Run(t, "the fake still submits a remote disable without a write", func(t testing.TB) {
+		if err != nil || ch.Error != nil || ch.Result != nil || ch.Outcome != "" || len(ch.Written) != 0 || len(f.Units()) != 0 {
+			t.Errorf("Disable without a departure: %+v, %v; want no write, submission or unit action", ch, err)
+		}
+	})
 }
