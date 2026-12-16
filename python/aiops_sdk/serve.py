@@ -25,7 +25,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import grpc
-from google.protobuf import empty_pb2, unknown_fields
+from google.protobuf import empty_pb2
 from google.protobuf.message import DecodeError
 
 from . import _calls, _decl, _defs, _listen, _schema, _session, _text, errors
@@ -137,11 +137,15 @@ class Host:
         # to PENDING_HELLOS, the oldest evicted; a Session whose entry was evicted is
         # refused protocol as a session that does not follow one Hello, and the proxy
         # fails as decision 18 has it (a denial is not "not ready").
+        # Check the byte limit before any decode. For a smaller message,
+        # remotehost decodes the envelope as Empty before checking its fields.
         name, size = hello_bound(raw)
-        if name:
-            self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
-            _calls.abort(grpc_ctx, errors.bound(f"a Hello over the bound of {name}"))
         try:
+            if name and len(raw) <= errors.HELLO_BYTES:
+                empty_pb2.Empty.FromString(raw)
+            if name:
+                self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
+                _calls.abort(grpc_ctx, errors.bound(f"a Hello over the bound of {name}"))
             message = handshake_pb2.Hello.FromString(raw)
         except DecodeError:
             self.log.warning("refused a Hello that does not decode: peer %s", grpc_ctx.peer())
@@ -217,32 +221,28 @@ def diagnostics() -> dict:
 
 
 def hello_bound(raw: bytes) -> tuple[str, int]:
-    """hello_bound is the bound of decision 19 that a Hello passes, and the size it passed, or ("", 0)."""
+    """hello_bound is the bound of decision 19 that a Hello passes, and the size it passed, or ("", 0).
+
+    It reads the fields as encoded until a record does not parse, as remote.HelloBound does:
+    complete records before a malformed one still reach the bounds.
+    """
     if len(raw) > errors.HELLO_BYTES:
         return f"{errors.HELLO_BYTES} bytes", len(raw)
-    try:
-        fields = unknown_fields.UnknownFieldSet(empty_pb2.Empty.FromString(raw))
-    except DecodeError:
-        return "", 0
     majors = entries = key = value = 0
-    for field in fields:
-        if field.field_number == 1 and field.wire_type == 0:
+
+    for field_number, wire_type, data in _records(raw):
+        if field_number == 1 and wire_type == 0:
             majors += 1
-        elif field.field_number == 1 and field.wire_type == 2:
-            majors += _packed_majors(field.data)
-        elif field.field_number == 3 and field.wire_type == 2:
+        elif field_number == 1 and wire_type == 2:
+            majors += _packed_majors(data)
+        elif field_number == 3 and wire_type == 2:
             entries += 1
-            try:
-                entry = unknown_fields.UnknownFieldSet(empty_pb2.Empty.FromString(field.data))
-            except DecodeError:
-                continue
-            for item in entry:
-                if item.wire_type != 2:
-                    continue
-                if item.field_number == 1:
-                    key = max(key, len(item.data))
-                elif item.field_number == 2:
-                    value = max(value, len(item.data))
+            for number, kind, part in _records(data):
+                if kind == 2 and number == 1:
+                    key = max(key, len(part))
+                elif kind == 2 and number == 2:
+                    value = max(value, len(part))
+
     if majors > errors.HELLO_MAJORS:
         return f"{errors.HELLO_MAJORS} majors", majors
     if entries > errors.HELLO_DIAGNOSTICS:
@@ -254,21 +254,66 @@ def hello_bound(raw: bytes) -> tuple[str, int]:
     return "", 0
 
 
+def _records(data: bytes):
+    """Yield complete fields until the first malformed record, skipping nested groups."""
+    groups: list[int] = []
+    i, end = 0, len(data)
+    while i < end:
+        tag, i = _varint(data, i)
+        if i < 0:
+            return
+        number, wire_type = tag >> 3, tag & 7
+        if number < 1 or number > 0x7FFFFFFF:
+            return
+        if wire_type == 0:
+            _, next_i = _varint(data, i)
+            if next_i < 0:
+                return
+            value, i = data[i:next_i], next_i
+        elif wire_type in (1, 5):  # fixed-width fields are not used by Hello
+            i += 8 if wire_type == 1 else 4
+            continue
+        elif wire_type == 2:
+            length, next_i = _varint(data, i)
+            if next_i < 0 or length > end - next_i:
+                return
+            value, i = data[next_i : next_i + length], next_i + length
+        elif wire_type == 3:
+            groups.append(number)
+            continue
+        elif wire_type == 4:
+            if not groups or groups[-1] != number:
+                return
+            groups.pop()
+            continue
+        else:
+            return
+        if not groups:
+            yield number, wire_type, value
+
+
+def _varint(data: bytes, i: int) -> tuple[int, int]:
+    """_varint reads the varint of data at i and returns it with the next index, or (0, -1)."""
+    value = 0
+    for n in range(10):
+        if i + n >= len(data):
+            return 0, -1
+        byte = data[i + n]
+        if n == 9:
+            return (value | (byte << 63), i + 10) if byte <= 1 else (0, -1)
+        if byte < 0x80:
+            return value | (byte << (7 * n)), i + n + 1
+        value |= (byte & 0x7F) << (7 * n)
+    return 0, -1
+
+
 def _packed_majors(data: bytes) -> int:
     """_packed_majors counts the varints of a packed majors field until its bytes end or one does not parse."""
     count = i = 0
     while i < len(data):
-        for n in range(10):
-            if i >= len(data):
-                return count
-            byte = data[i]
-            i += 1
-            if n == 9:
-                if byte > 1:
-                    return count
-                break
-            if byte < 0x80:
-                break
+        _, i = _varint(data, i)
+        if i < 0:
+            break
         count += 1
     return count
 
