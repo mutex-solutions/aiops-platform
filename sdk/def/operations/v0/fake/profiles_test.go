@@ -5,6 +5,7 @@ package fake_test
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
@@ -12,6 +13,7 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -59,5 +61,64 @@ func TestInitProfileKeepsBundlesAndSharedUnits(t *testing.T) {
 	if ch.Unit.Outcome != operations.UnitLeft || before.Remote.IDs[id].Pin != after.Remote.IDs[id].Pin || len(f.Units()) != 0 {
 		t.Errorf("disable dev: unit %+v, actions %q; want the unit and pin left for ops", ch.Unit, f.Units())
 	}
+}
 
+// A profile that cannot render names no plugin. Warn about that profile
+// even on a no-op disable; a mere warning does not invalidate its rows.
+func TestSharedUnitRequiresARenderableProfile(t *testing.T) {
+	id := conformance.EchoRemote.ID
+	for _, tc := range []struct {
+		name                     string
+		remove, noWrite, warning bool
+		want                     string
+	}{
+		{"disable", false, false, false, operations.UnitStopped},
+		{"no-op disable", false, true, false, ""},
+		{"remove", true, false, false, operations.UnitStopped},
+		{"warning only", false, false, true, operations.UnitLeft},
+	} {
+		row := launch.Row{ID: conformance.RemoteRow, Plugin: id, Origin: id, Enabled: true}
+		dev := row
+		dev.Enabled = !tc.noWrite
+		f, p := fake.NewWith(fake.Config{
+			Shipped: conformance.Shipped,
+			Rendered: map[string]launch.Rendered{
+				"dev": {Composition: launch.Composition{Rows: []launch.Row{dev}}},
+				"ops": {Composition: launch.Composition{Rows: []launch.Row{row}}, Diagnostics: []launch.Diagnostic{{Text: "bad layer", Warning: tc.warning}}},
+			},
+			Remote:  map[string]fake.Remote{id: {Profiles: []string{"dev", "ops"}}},
+			Runtime: fake.Runtime{Kernel: "k", Running: []string{id}},
+		})
+		root := kerneltest.New(t)
+		deftest.Active(t, root.Plugin(p, nil))
+		_, _, ops := deftest.Consume(t, root, operations.Key)
+		home := t.TempDir()
+		var ch operations.Change
+		var err error
+		if tc.remove {
+			ch, err = ops.Remove(t.Context(), operations.RemoveRequest{Home: home, Profile: "dev", ID: id})
+		} else {
+			ch, err = ops.Disable(t.Context(), operations.RowRequest{Home: home, Profile: "dev", Row: row.ID})
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		after, err := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: "dev"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		noted := strings.Contains(strings.Join(ch.Notes, "\n"), "ops does not render, so no row of it is read as naming "+id)
+		stopped := slices.Contains(f.Units(), "stop "+id)
+		pinned := after.Remote.IDs[id].Pin != ""
+		check := func(t testing.TB) {
+			if ch.Unit.Outcome != tc.want || noted == tc.warning || stopped != (tc.want == operations.UnitStopped) || pinned != (tc.warning || tc.noWrite) {
+				t.Errorf("%s: got unit %+v, notes %q, stopped=%t, pinned=%t; want outcome %q", tc.name, ch.Unit, ch.Notes, stopped, pinned, tc.want)
+			}
+		}
+		if tc.warning {
+			check(t)
+		} else {
+			expectfail.Run(t, "the fake counts enabled rows from a profile that failed to render", check)
+		}
+	}
 }
