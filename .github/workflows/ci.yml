@@ -207,7 +207,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/plugin 1600
           go run ./tools/kernelcheck lines internal/plugingen 1300
           go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
-          go run ./tools/kernelcheck lines internal/builder 4500
+          go run ./tools/kernelcheck lines internal/builder 4600
           go run ./tools/kernelcheck lines plugins/operations 200 internal
           go run ./tools/kernelcheck lines plugins/operations/internal/operations 7900
           go run ./tools/kernelcheck lines internal/vet 1300
@@ -233,7 +233,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 300
           go run ./tools/kernelcheck lines plugins/sidecars-static 700
-          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 1300 internal
+          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 1400 internal
           go run ./tools/kernelcheck lines . 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
       - name: pluginApi check
         # ADR-060 decision 8: fails when the exported API of sdk/kernel or sdk/plugin

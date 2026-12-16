@@ -669,7 +669,7 @@ check:
 	@# cmd/aiopsctl and its launcher, internal/aiopsctl, which the aiopsctl that dist build
 	@# writes runs too, share one budget (ADR-060 decision 35, second note of 2026-11-25).
 	$(KC) lines cmd/aiopsctl:internal/aiopsctl 300
-	$(KC) lines internal/builder 4500
+	$(KC) lines internal/builder 4600
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
 	@# decision 16), each. The exit cap follows ADR-063 decision 36. The internal
@@ -726,7 +726,7 @@ check:
 	$(KC) lines sdk/def/sidecars/v0/fake 200
 	$(KC) lines sdk/def/sidecars/v0/conformance 300
 	$(KC) lines plugins/sidecars-static 700
-	$(KC) lines plugins/remote:plugins/remote/internal/proxy 1300 internal
+	$(KC) lines plugins/remote:plugins/remote/internal/proxy 1400 internal
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt

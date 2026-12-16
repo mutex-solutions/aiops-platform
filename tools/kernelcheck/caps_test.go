@@ -198,7 +198,7 @@ var caps = []string{
 	"plugins/command-trust 100", "plugins/command-dist 200", "plugins/command-key 100",
 	// ADR-063 decision 36, settled at the S2b exit on 2026-12-15.
 	"boot 11900", "sdk/plugin 1600", "internal/plugingen 1300",
-	"internal/builder 4500", "plugins/operations/internal/operations 7900",
+	"internal/builder 4600", "plugins/operations/internal/operations 7900",
 	"sdk/def/operations/v0 1000 fake conformance", "sdk/def/operations/v0/fake 1900",
 	"sdk/def/operations/v0/conformance 2200", "plugins/command-plugin 700",
 	"internal/authoring 1800", "internal/packsuite 400", "templates 300",
@@ -210,7 +210,7 @@ var caps = []string{
 	"plugins/operations/internal/unit 300", "sdk/remotehost 2000",
 	"sdk/def/sidecars/v0 100 fake conformance", "sdk/def/sidecars/v0/fake 200",
 	"sdk/def/sidecars/v0/conformance 300", "plugins/sidecars-static 700",
-	"plugins/remote:plugins/remote/internal/proxy 1300 internal",
+	"plugins/remote:plugins/remote/internal/proxy 1400 internal",
 	"sdk/remote 500 handshake v0 kernelside 'def/*/v*'",
 	"sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2200",

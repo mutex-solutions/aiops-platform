@@ -1505,7 +1505,7 @@ gaps:
 | `boot` | 9,777 | 10,800 | 11,800, provisional | 11,900 |
 | `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional | 1,600 |
 | `internal/plugingen` | 970 | 1,100 | 1,400, provisional | 1,300 |
-| `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,500 |
+| `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,600 |
 | `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,900 |
 | `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
 | `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,600, 1,900, provisional (suite raised on 2026-12-07, fake on 2026-12-11) | 1,000, 1,900, 2,200 |
@@ -1524,7 +1524,7 @@ gaps:
 | each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional | 100 (unchanged); 300; 800 |
 | the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 | 2,200 |
 | `sdk/remotehost`, hand-written | new | | 2,000, provisional | 2,000 |
-| the proxy plugin, with its internal package | new | | 1,500, provisional | 1,300 |
+| the proxy plugin, with its internal package | new | | 1,500, provisional | 1,400 |
 | the adapter generator | new | | 2,100, provisional (notes of 2026-12-05 and 2026-12-11) | 2,400 |
 | with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional | 100; 200; 300; 700 |
 | hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,600 |
@@ -1557,6 +1557,12 @@ gaps:
     library measures 7,093 lines after the endpoint table and directory-note fixes.
     With ten per cent added and the result rounded up, its cap is 7,900. The other
     33 settled rows still match their measurements. The fixed caps do not change.
+
+    Note of 2026-12-16, after the ninth whole-step round (G5-D30). On
+    `6c74d5cb`, the builder measures 4,091 lines and the remote plugin with
+    its proxy measures 1,199. Adding ten per cent and rounding up to a whole
+    hundred gives 4,600 and 1,400 respectively. The other 32 settled caps
+    and all fixed caps are unchanged.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.
