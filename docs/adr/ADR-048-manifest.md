@@ -1427,7 +1427,9 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       the root `examples` of the schema, as `plugingen` does (ADR-047 decision 12), so one
       config has one manifest form in both languages.
       Clarification of 2026-12-16 (S2b working record §4 (ch)). Each `.json`
-      example is one JSON object, with no duplicate key at any depth.
+      example is one UTF-8 JSON object without a byte order mark, with no
+      duplicate key at any depth. Escaped slashes and valid UTF-16 surrogate
+      pairs in JSON strings have their JSON meaning (see also §4 (ci)).
       The Go writer and step 3 check JSON syntax before applying the layer
       reader. This rule does not change YAML layers or `testdata/cycle.yaml`.
       Accepting YAML-only examples in Python would require another parser

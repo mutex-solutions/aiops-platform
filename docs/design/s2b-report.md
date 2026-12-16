@@ -3019,9 +3019,31 @@ alternative of printing a line for each success would change the CLI.
      The call could finish before the test copied the traceback, which
      was present by cleanup (ADR-041 decisions 10 and 37).
 
+- (ci) **Fifteenth whole-step round on `508e64fa`**, 2026-12-16.
+  Six reviews found two low issues and no high or medium issues.
+  1. **JSON string forms and file encoding.** `6c69e45d` preserves escaped
+     slashes, paired surrogate escapes and Unicode line separators when
+     handing a JSON example to the Go layer reader. The conversion leaves
+     duplicate keys visible to that reader. Python now decodes the file as
+     UTF-8 rather than inferring an encoding from its bytes. Neither writer
+     accepts a byte order mark (ADR-048 decision 35).
+  2. **A key called `provider`.** `9e16435a` distinguishes the scalar
+     provider side of a class from a mapping for a key of that name.
+     Both layout and Python name checks now read all keys of the latter
+     form, as the generator does (ADR-060 decision 7; ADR-048 decision 31).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round fifteen, 2026-12-16.** The Go example test reproduced the two
+escape failures and a changed string containing a Unicode line break.
+The Python test reproduced automatic acceptance of four encodings or
+byte order marks outside the agreed format. After the fixes the Python
+suite passed 243 tests. The Go cross runs passed 39 cases including
+subtests and the stamper recomposition case. The generator, authoring,
+definition lint and Python name checks passed under the race detector.
+The lint checked all 11 definitions.
 
 **Round fourteen, 2026-12-16.** The operations fake, container package,
 unit renderer, authoring, plugingen, Python name checks, adapter generator
