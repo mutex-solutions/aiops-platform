@@ -226,7 +226,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/kernelside 2200
-          go run ./tools/kernelcheck lines python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+          go run ./tools/kernelcheck lines python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
           go run ./tools/kernelcheck lines tools/adaptergen 2400
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 200

@@ -1527,7 +1527,7 @@ gaps:
 | the proxy plugin, with its internal package | new | | 1,500, provisional | 1,400 |
 | the adapter generator | new | | 2,100, provisional (notes of 2026-12-05 and 2026-12-11) | 2,400 |
 | with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional | 100; 200; 300; 700 |
-| hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,600 |
+| hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,700 |
 
     Note of 2026-12-15 (the S2b exit): the caps that S2b grows or adds are settled by
     the rule of this decision: each cap is the larger of 100 and the measured count plus
@@ -1563,6 +1563,10 @@ gaps:
     its proxy measures 1,199. Adding ten per cent and rounding up to a whole
     hundred gives 4,600 and 1,400 respectively. The other 32 settled caps
     and all fixed caps are unchanged.
+
+    Note of 2026-12-16, eleventh whole-step round (G5-D30). The encoded
+    `Hello` checks bring the hand-written Python to 3,279 lines on
+    `fde71578`. Adding ten per cent gives 3,606.9, rounded up to 3,700.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.

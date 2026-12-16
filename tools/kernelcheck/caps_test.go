@@ -180,8 +180,8 @@ func capsOf(cmds []string, call string) []string {
 // 2026-12-11). The same note gives the hand-written Python of the SDK its count, every
 // .py under python/ except tests/ and the generated files; it was 2,500 while
 // provisional (G4-D1).
-// The cap of the hand-written Python now stands at 3,600 at the S2b exit
-// (3,500 at the first settlement, measured again after the third whole-step round)
+// The cap of the hand-written Python now stands at 3,700 at the S2b exit
+// (3,500 at the first settlement, 3,600 after the third whole-step round)
 // (2,900 for serve() and 3,000 for the fixture of the tests on the way from 2,500).
 // The fake of the operations definition has 1,900 lines at the S2b exit (1,800 at the
 // first settlement), by the note
@@ -215,7 +215,7 @@ var caps = []string{
 	"sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go",
 	"sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go", "sdk/remote/kernelside 2200",
 	"sdk/remote/def/*/v* 100 generated=*.pb.go generated=zz_*.go", "tools/adaptergen 2400",
-	"python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
+	"python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests",
 }
 
 // added are the packages that S2b adds and that are not in the tree yet. A cap whose
@@ -240,7 +240,7 @@ func TestLineCapsInStep(t *testing.T) {
 	// make python runs the same line of the hand-written Python as the check target, and
 	// the python job of CI runs make python (ADR-063 decisions 36 and 37; G4-D1).
 	py := capsOf(commandsOf(t, "../../Makefile", "python:"), "$(KC)")
-	if pad := []string{"python 3600 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
+	if pad := []string{"python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests"}; !slices.Equal(py, pad) {
 		t.Errorf("the line caps of the python target are %q, want %q", py, pad)
 	}
 	for _, c := range mk {
