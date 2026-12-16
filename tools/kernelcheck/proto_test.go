@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The compiler roots describe a namespace of relative slash paths. A file
@@ -21,11 +19,9 @@ func TestProtoImportsStayUnderTheirDeclaredRoot(t *testing.T) {
 	if err != nil && strings.Contains(err.Error(), `imports "local.proto"`) {
 		t.Fatalf("a valid local import was refused: %v", err)
 	}
-	expectfail.Run(t, "proto imports may name a file beside a declared root", func(t testing.TB) {
-		if err == nil || !strings.Contains(err.Error(), `test/use.proto:1: imports "../shared.proto"`) {
-			t.Errorf("import outside the declared root: %v; want an import diagnostic", err)
-		}
-	})
+	if err == nil || !strings.Contains(err.Error(), `test/use.proto:1: imports "../shared.proto"`) {
+		t.Errorf("import outside the declared root: %v; want an import diagnostic", err)
+	}
 }
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under

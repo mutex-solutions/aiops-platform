@@ -175,6 +175,8 @@ func protoReason(root string, roots []string, entries []protoEntry, rel, imp str
 		return "a .proto file under sdk/def imports nothing (ADR-063 decision 44)"
 	case rel == "sdk/remote/handshake/handshake.proto":
 		return "the handshake file imports nothing (ADR-063 decision 6)"
+	case !fs.ValidPath(imp) || imp == "." || strings.Contains(imp, `\`):
+		return "an import must be a clean slash path relative to a proto root (ADR-054 decision 39)"
 	}
 	for _, r := range roots {
 		target := path.Join(r, imp)
