@@ -132,11 +132,19 @@ func readProto(src string) protoDecls {
 // segment of the name of its request, which a fully qualified name writes.
 func protoCalls(body []string) []protoCall {
 	var out []protoCall
-	for i := 0; i+4 < len(body); i++ {
+	for i := 0; i+2 < len(body); i++ {
 		if body[i] != "rpc" || body[i+2] != "(" {
 			continue
 		}
-		out = append(out, protoCall{name: body[i+1], request: protoType(body[i+3])})
+		close := i + 3
+		for close < len(body) && body[close] != ")" {
+			close++
+		}
+		if close == len(body) {
+			break
+		}
+		out = append(out, protoCall{name: body[i+1], request: protoType(strings.Join(body[i+3:close], ""))})
+		i = close
 	}
 	return out
 }

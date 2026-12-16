@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -109,14 +107,12 @@ func TestPythonNamesWithOptionsAndOneof(t *testing.T) {
 // does, and the lint reads its fields under the same rule as the generator
 // (ADR-048 decision 31; G4-D8, G4-D10).
 func TestPythonNamesQualifiedRequestType(t *testing.T) {
-	expectfail.Run(t, "the lint reads no fields of a fully qualified request type", func(t testing.TB) {
-		d := pythonFixture(t, "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n"+
-			"service Echo {\n  rpc Echo(.aiops.def.x.v0.EchoRequest) returns (.aiops.def.x.v0.EchoReply);\n}\n\n"+
-			"message EchoRequest {\n  string ctx = 1;\n}\n\n"+
-			"message EchoReply {\n  string result = 1;\n}\n")
-		problems := pythonProblems(filepath.Join(d.dir, "..", "..", "..", ".."))
-		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, "ctx is the call context") }) {
-			t.Errorf("the fields of a fully qualified request: %q; want a problem that says %q", problems, "ctx is the call context")
-		}
-	})
+	d := pythonFixture(t, "syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\n"+
+		"service Echo {\n  rpc Echo(.aiops.def.x.v0.EchoRequest) returns (.aiops.def.x.v0.EchoReply);\n}\n\n"+
+		"message EchoRequest {\n  string ctx = 1;\n}\n\n"+
+		"message EchoReply {\n  string result = 1;\n}\n")
+	problems := pythonProblems(filepath.Join(d.dir, "..", "..", "..", ".."))
+	if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, "ctx is the call context") }) {
+		t.Errorf("the fields of a fully qualified request: %q; want a problem that says %q", problems, "ctx is the call context")
+	}
 }
