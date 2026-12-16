@@ -13,6 +13,7 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -59,6 +60,33 @@ func TestInitProfileKeepsBundlesAndSharedUnits(t *testing.T) {
 	}
 	if ch.Unit.Outcome != operations.UnitLeft || before.Remote.IDs[id].Pin != after.Remote.IDs[id].Pin || len(f.Units()) != 0 {
 		t.Errorf("disable dev: unit %+v, actions %q; want the unit and pin left for ops", ch.Unit, f.Units())
+	}
+}
+
+// The shipped dev and cli profiles start with comments. Only their
+// bundle lists belong in the Home reading, not the comment or brackets.
+func TestInitProfileReadsTheShippedBundleList(t *testing.T) {
+	_, p := fake.NewWith(fake.Config{Shipped: map[string][]byte{
+		"profiles/dev/profile.yaml": []byte("# Developer profile\nbundles: [aiops-core, aiops-selfhost]\n"),
+		"profiles/ops/profile.yaml": []byte("bundles: []\n"),
+	}})
+	root := kerneltest.New(t)
+	deftest.Active(t, root.Plugin(p, nil))
+	_, _, ops := deftest.Consume(t, root, operations.Key)
+	home := t.TempDir()
+	for profile, want := range map[string][]string{"dev": {"aiops-core", "aiops-selfhost"}, "ops": nil} {
+		if _, err := ops.InitProfile(t.Context(), operations.ProfileRequest{Home: home, Profile: profile}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ops.Home(t.Context(), operations.HomeRequest{Home: home, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectfail.Run(t, "profile comments and empty lists become bundle names in the fake", func(t testing.TB) {
+			if !slices.Equal(got.Bundles, want) {
+				t.Errorf("%s bundles %q; want %q", profile, got.Bundles, want)
+			}
+		})
 	}
 }
 
