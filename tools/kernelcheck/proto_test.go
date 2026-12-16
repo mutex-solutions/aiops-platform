@@ -4,7 +4,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
+
+// The compiler roots describe a namespace of relative slash paths. A file
+// beside one of those roots is not an import within it (ADR-054 decision 39).
+func TestProtoImportsStayUnderTheirDeclaredRoot(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, rootsFile, "definitions\n")
+	write(t, root, "register.yaml", "entries: []\n")
+	write(t, root, "definitions/local.proto", `syntax = "proto3";`)
+	write(t, root, "shared.proto", `syntax = "proto3";`)
+	write(t, root, "test/use.proto", `import "../shared.proto"; import "local.proto";`)
+	err := run([]string{"imports", root, filepath.Join(root, "register.yaml")})
+	if err != nil && strings.Contains(err.Error(), `imports "local.proto"`) {
+		t.Fatalf("a valid local import was refused: %v", err)
+	}
+	expectfail.Run(t, "proto imports may name a file beside a declared root", func(t testing.TB) {
+		if err == nil || !strings.Contains(err.Error(), `test/use.proto:1: imports "../shared.proto"`) {
+			t.Errorf("import outside the declared root: %v; want an import diagnostic", err)
+		}
+	})
+}
 
 // U2 over the imports of .proto files (ADR-054 decisions 39 and 44): a .proto file under
 // sdk/def and the frozen handshake file import nothing; a file of the repository is
