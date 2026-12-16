@@ -149,11 +149,11 @@ func InterpreterBinds(t *testing.T, root, python string) []string {
 	inputs := map[string]string{"python": filepath.Join(root, "bin", "python3.12")}
 	site := filepath.Join(filepath.Dir(filepath.Dir(python)), "lib", "python3.12", "site-packages")
 	for _, pattern := range []string{"grpc/_cython/cygrpc.*.so", "google/_upb/_message.*.so"} {
-		matches, err := filepath.Glob(filepath.Join(site, pattern))
+		matches, err := fs.Glob(os.DirFS(site), pattern)
 		if err != nil || len(matches) != 1 {
 			t.Fatalf("expected one %s in the pinned environment: %v, %v", pattern, matches, err)
 		}
-		inputs[pattern] = matches[0]
+		inputs[pattern] = filepath.Join(site, filepath.FromSlash(matches[0]))
 	}
 	deps := libraries(t, inputs)
 	for key := range inputs {

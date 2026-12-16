@@ -10,49 +10,44 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // TestInterpreterBindsLiteralRoot checks that a bracket in the interpreter root is a
 // literal path, not a glob: the pinned modules resolve, a dependency outside the root
 // is bound, and the site directory of the pinned wheels is not (G5-D12).
 func TestInterpreterBindsLiteralRoot(t *testing.T) {
-	do := func(t *testing.T) {
-		base := t.TempDir()
-		root := filepath.Join(base, "py[1]")
-		site := filepath.Join(root, "lib", "python3.12", "site-packages")
-		python := filepath.Join(root, "bin", "python3.12")
-		writeDynamicELF(t, python, "libfixture.so")
-		for _, p := range []string{
-			filepath.Join(site, "grpc", "_cython", "cygrpc.abc.so"),
-			filepath.Join(site, "google", "_upb", "_message.xyz.so"),
-		} {
-			writeDynamicELF(t, p, "libfixture.so")
-		}
-		bin := filepath.Join(base, "bin")
-		if err := os.MkdirAll(bin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		const stub = "#!/bin/sh\nprintf '\\t/lib/x86_64-linux-gnu/libfixture.so (0x0000000000000000)\\n'\n"
-		if err := os.WriteFile(filepath.Join(bin, "ldd"), []byte(stub), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		const lib = "/lib/x86_64-linux-gnu/libfixture.so"
-		wantPaths := []string{root, lib}
-		slices.Sort(wantPaths)
-		got := InterpreterBinds(t, root, python)
-		if want := Bound(wantPaths...); !slices.Equal(got, want) {
-			t.Errorf("InterpreterBinds = %q; want %q", got, want)
-		}
-		for _, arg := range got {
-			if strings.Contains(arg, site) {
-				t.Errorf("InterpreterBinds bound the development site directory: %s", arg)
-			}
+	base := t.TempDir()
+	root := filepath.Join(base, "py[1]")
+	site := filepath.Join(root, "lib", "python3.12", "site-packages")
+	python := filepath.Join(root, "bin", "python3.12")
+	writeDynamicELF(t, python, "libfixture.so")
+	for _, p := range []string{
+		filepath.Join(site, "grpc", "_cython", "cygrpc.abc.so"),
+		filepath.Join(site, "google", "_upb", "_message.xyz.so"),
+	} {
+		writeDynamicELF(t, p, "libfixture.so")
+	}
+	bin := filepath.Join(base, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const stub = "#!/bin/sh\nprintf '\\t/lib/x86_64-linux-gnu/libfixture.so (0x0000000000000000)\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "ldd"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const lib = "/lib/x86_64-linux-gnu/libfixture.so"
+	wantPaths := []string{root, lib}
+	slices.Sort(wantPaths)
+	got := InterpreterBinds(t, root, python)
+	if want := Bound(wantPaths...); !slices.Equal(got, want) {
+		t.Errorf("InterpreterBinds = %q; want %q", got, want)
+	}
+	for _, arg := range got {
+		if strings.Contains(arg, site) {
+			t.Errorf("InterpreterBinds bound the development site directory: %s", arg)
 		}
 	}
-	expectfail.Test(t, "InterpreterBinds treats the interpreter site path as a glob", do)
 }
 
 // writeDynamicELF writes a minimal 64-bit little-endian ELF with one DT_NEEDED entry,
