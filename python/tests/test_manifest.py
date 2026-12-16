@@ -659,6 +659,17 @@ def test_a_config_example_that_does_not_parse_is_refused(tmp_path):
         assert "does not read" in str(refused.value)
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-le", "utf-32"])
+@pytest.mark.xfail(strict=True, reason="expectfail: the Python writer auto-detects non-UTF-8 or BOM-prefixed JSON examples")
+def test_config_example_requires_utf8_without_a_bom(tmp_path, encoding):
+    directory = plugin(tmp_path, text=TOML.format(name="encoding"), name="encoding")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "sample.json").write_bytes('{"name":"é"}'.encode(encoding))
+    with pytest.raises(manifest().ManifestError, match="sample.json"):
+        manifest().build(directory)
+
+
 def test_a_valid_json_object_example_is_kept(tmp_path):
     """A JSON object example, with nested data and every JSON scalar, is a root example."""
     example = {
