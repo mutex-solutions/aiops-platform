@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -150,4 +152,36 @@ func TestPythonNamesRequiresOneService(t *testing.T) {
 	if problems := pythonNames(definition("\"no\"", "", two)); len(problems) > 0 {
 		t.Errorf("a definition with no Python module: %q; want no problem", problems)
 	}
+}
+
+// A definition that the generator writes a Python module for needs its proto beside it
+// (ADR-048 decision 31; ADR-041 decision 35): the proto names the service of the module.
+// The contrib rule reports the missing proto of a contrib definition, so this rule adds
+// no second problem for it, and a definition with no Python module stays outside the rule.
+func TestPythonNamesRequiresProto(t *testing.T) {
+	expectfail.Run(t, "the lint accepts a definition module with no proto beside it", func(t testing.TB) {
+		definition := func(remote, hooks string) *definition {
+			return fixture(t, "x", map[string]string{
+				"definition.yaml": "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\n" +
+					"remote: " + remote + "\n" + hooks + "suite: 1\n",
+			})
+		}
+		for _, tc := range []struct {
+			name, remote, hooks string
+		}{
+			{"a callback definition", "callback", ""},
+			{"a hook definition", "\"no\"", "hooks:\n  x/y: {stages: [default], access: open, remote: \"yes\"}\n"},
+		} {
+			problems := pythonNames(definition(tc.remote, tc.hooks))
+			if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, "no proto beside the definition") }) {
+				t.Errorf("%s without a proto: %q; want a problem that says no proto beside the definition", tc.name, problems)
+			}
+		}
+		if problems := pythonNames(definition("contrib", "")); len(problems) > 0 {
+			t.Errorf("a contrib definition without a proto: %q; want no problem from pythonNames, which contrib already reports", problems)
+		}
+		if problems := pythonNames(definition("\"no\"", "")); len(problems) > 0 {
+			t.Errorf("a definition with no Python module and no proto: %q; want no problem", problems)
+		}
+	})
 }
