@@ -269,6 +269,17 @@ func (r *row) handshakeBound(start, end time.Time) time.Time {
 	return start.Add(min(r.t.Handshake, left-left/5))
 }
 
+// dialContext carries the hard stop of the handshake in Context.Done.
+// The kernel side takes four fifths of the advertised time left; give it
+// back the quarter reserved for reporting, once, after setup. Even a late
+// dial or a slow handshake cannot move the underlying timer.
+type dialContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c dialContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
 // outcome is the end of an attempt at an activation.
 type outcome int
 
@@ -315,16 +326,17 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		return nil, notReady, nil
 	}
 	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
-	// The kernel side ends the dial and the handshake at four fifths of what is left of the
-	// deadline of their context. Add a quarter of the wait to put those four fifths at until.
-	now := time.Now()
-	hctx, cancel := context.WithDeadline(std, until.Add(until.Sub(now)/4))
+	stop, cancel := context.WithDeadline(std, until)
 	defer cancel()
-	// Session and context setup can consume the rest of the wait. The
-	// padded deadline of hctx does not authorize a dial past until.
-	if !time.Now().Before(until) {
+	// Session and context setup can consume the rest of the wait.
+	if std.Err() != nil {
+		return nil, unloading, nil
+	}
+	left := time.Until(until)
+	if left <= 0 {
 		return nil, notReady, nil
 	}
+	hctx := dialContext{Context: stop, deadline: until.Add(left / 4)}
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
 		switch {
 		case std.Err() != nil:
@@ -353,6 +365,10 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		r.tell(reason)
 		return s, refused, r.fail("dial", s, err, said)
 	}
+	if !time.Now().Before(until) {
+		s.conn.Close()
+		return s, unanswered, context.DeadlineExceeded
+	}
 	if err := r.step(std, s, func() error { return s.conn.Handshake(hctx, r.peer(s)) }); err != nil {
 		switch {
 		case std.Err() != nil:
@@ -364,6 +380,12 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 			return s, refused, r.fail("handshake", s, err, r.codeReason("handshake", code))
 		}
 		return s, unanswered, err
+	}
+	// A successful return can race the deadline. Never start an activation
+	// for a handshake which did not finish within the wait.
+	if !time.Now().Before(until) {
+		s.conn.Close()
+		return s, unanswered, context.DeadlineExceeded
 	}
 	// At load, by already bounds the whole Apply. On reconnect it is the
 	// budget end, so cap Activate itself at one load duration (decision 16).
