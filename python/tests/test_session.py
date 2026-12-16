@@ -308,7 +308,6 @@ def test_the_hello_bounds_are_measured_on_the_raw_bytes():
     assert serve.hello_bound(b"\x08\x00" * 17) == ("16 majors", 17)
 
 
-@pytest.mark.xfail(strict=True, reason="expectfail: hello_bound decodes the Hello and loses duplicate diagnostic entries and repeated fields")
 def test_the_hello_bounds_count_fields_as_encoded_even_duplicates():
     def varint(n):
         out = b""

@@ -25,6 +25,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import grpc
+from google.protobuf import empty_pb2, unknown_fields
 from google.protobuf.message import DecodeError
 
 from . import _calls, _decl, _defs, _listen, _schema, _session, _text, errors
@@ -220,19 +221,56 @@ def hello_bound(raw: bytes) -> tuple[str, int]:
     if len(raw) > errors.HELLO_BYTES:
         return f"{errors.HELLO_BYTES} bytes", len(raw)
     try:
-        message = handshake_pb2.Hello.FromString(raw)
+        fields = unknown_fields.UnknownFieldSet(empty_pb2.Empty.FromString(raw))
     except DecodeError:
         return "", 0
-    if len(message.majors) > errors.HELLO_MAJORS:
-        return f"{errors.HELLO_MAJORS} majors", len(message.majors)
-    if len(message.diagnostics) > errors.HELLO_DIAGNOSTICS:
-        return f"{errors.HELLO_DIAGNOSTICS} diagnostics", len(message.diagnostics)
-    for key, value in message.diagnostics.items():
-        if len(key.encode("utf-8")) > errors.DIAGNOSTIC_KEY:
-            return f"a key of {errors.DIAGNOSTIC_KEY} bytes", len(key.encode("utf-8"))
-        if len(value.encode("utf-8")) > errors.DIAGNOSTIC_VALUE:
-            return f"a value of {errors.DIAGNOSTIC_VALUE} bytes", len(value.encode("utf-8"))
+    majors = entries = key = value = 0
+    for field in fields:
+        if field.field_number == 1 and field.wire_type == 0:
+            majors += 1
+        elif field.field_number == 1 and field.wire_type == 2:
+            majors += _packed_majors(field.data)
+        elif field.field_number == 3 and field.wire_type == 2:
+            entries += 1
+            try:
+                entry = unknown_fields.UnknownFieldSet(empty_pb2.Empty.FromString(field.data))
+            except DecodeError:
+                continue
+            for item in entry:
+                if item.wire_type != 2:
+                    continue
+                if item.field_number == 1:
+                    key = max(key, len(item.data))
+                elif item.field_number == 2:
+                    value = max(value, len(item.data))
+    if majors > errors.HELLO_MAJORS:
+        return f"{errors.HELLO_MAJORS} majors", majors
+    if entries > errors.HELLO_DIAGNOSTICS:
+        return f"{errors.HELLO_DIAGNOSTICS} diagnostics", entries
+    if key > errors.DIAGNOSTIC_KEY:
+        return f"a key of {errors.DIAGNOSTIC_KEY} bytes", key
+    if value > errors.DIAGNOSTIC_VALUE:
+        return f"a value of {errors.DIAGNOSTIC_VALUE} bytes", value
     return "", 0
+
+
+def _packed_majors(data: bytes) -> int:
+    """_packed_majors counts the varints of a packed majors field until its bytes end or one does not parse."""
+    count = i = 0
+    while i < len(data):
+        for n in range(10):
+            if i >= len(data):
+                return count
+            byte = data[i]
+            i += 1
+            if n == 9:
+                if byte > 1:
+                    return count
+                break
+            if byte < 0x80:
+                break
+        count += 1
+    return count
 
 
 def kernel_name(grpc_ctx) -> str:
