@@ -4,13 +4,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
 // side, Over, is referenced by the directory of its own package, its tests included, and
-// by internal/remotesuite, and by nothing else, tests included (ADR-044 decision 37).
+// by internal/remotesuite and test/remotewire only (ADR-044 decision 37).
 // The name is the file's own import name, so an alias or a dot import does not hide a
 // use. A //go:linkname directive that names a symbol of the kernel side's package
 // reaches it with no import, and is refused outside the fence as a reference is.
@@ -67,17 +65,8 @@ func TestSeamDiagnosticNamesTheAllowedDirectories(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "test/dist/bad.go: references Over") {
 			t.Fatalf("%s: want the offending reference, got %v", pkg, err)
 		}
-		if pkg == "sdk/remote/kernelside" {
-			expectfail.Run(t, "the kernel-side seam diagnostic omits the cross tests", func(t testing.TB) {
-				if !strings.Contains(err.Error(), "test/remotewire") {
-					t.Errorf("%s: missing cross-test exception: %v", pkg, err)
-				}
-			})
-		} else if strings.Contains(err.Error(), "test/remotewire") {
-			t.Errorf("%s: unexpected cross-test exception: %v", pkg, err)
-		}
-		if !strings.Contains(err.Error(), "internal/remotesuite") {
-			t.Errorf("%s: missing check runner: %v", pkg, err)
+		if !strings.Contains(err.Error(), "internal/remotesuite") || strings.Contains(err.Error(), "test/remotewire") != (pkg == "sdk/remote/kernelside") {
+			t.Errorf("%s: incorrect list of allowed directories: %v", pkg, err)
 		}
 	}
 }
