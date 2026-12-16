@@ -654,7 +654,7 @@ check:
 	@# ADR-063 decisions 7 and 43: the closed require list of each remote module, which
 	@# gains a line only with the code that needs it.
 	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
-	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote $(MOD)/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
 	@# ADR-063 decision 36: the caps that S2b grows or adds were settled at the S2b exit
 	@# on 2026-12-15, each the measured count plus ten per cent, rounded up to the next
 	@# hundred (at least 100), here, in ci.yml and in the ADR together; every other package

@@ -20,7 +20,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -41,9 +40,9 @@ func refusedWith(err error, md metadata.MD, code codes.Code, reason string) bool
 // release, the last empty from a plugin. A Hello of the wrong kind is answered protocol,
 // and one over a bound bound, with the peer, the bound and the sizes in the log and
 // nothing of its content; each bound is measured on the Hello as received, where a field
-// that the decoder keeps once counts each time it was sent (the bounds as encoded). Bytes
-// that do not decode as a Hello, as a string that is not valid UTF-8 or bytes that parse
-// as no message, break the form of a Hello and are answered protocol, with the peer in the
+// that the decoder keeps once counts each time it was sent (the bounds as encoded).
+// Within the byte limit, a malformed envelope is refused as protocol. When no
+// field exceeds a bound, invalid UTF-8 also gives protocol, with the peer in the
 // log and nothing of the content (decision 10), as the kernel side reads them. An
 // accepted Hello is logged with its majors and diagnostics,
 // each value quoted with its control characters escaped. With no common major the host
@@ -230,7 +229,7 @@ func TestHello(t *testing.T) {
 }
 
 // The byte limit precedes decoding (ADR-041 decisions 10 and 19). The
-// same incomplete field at the limit is a protocol error, not a bound.
+// same malformed envelope at the limit is a protocol error, not a bound.
 func TestHelloByteLimitBeforeDecode(t *testing.T) {
 	for _, n := range []int{remote.HelloBytes, remote.HelloBytes + 1} {
 		s, cc := unixHost(t, &host{})
@@ -246,12 +245,10 @@ func TestHelloByteLimitBeforeDecode(t *testing.T) {
 			}
 			continue
 		}
-		expectfail.Run(t, "the Go host decodes an oversized Hello before checking its byte limit", func(t testing.TB) {
-			if !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) ||
-				count(s.log.String(), "refused a Hello over a bound", `bound="4096 bytes"`, "size=4097", "bytes=4097") != 1 {
-				t.Errorf("malformed Hello over the limit: %v, %v; want bound and a size of %d", err, md, n)
-			}
-		})
+		if !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) ||
+			count(s.log.String(), "refused a Hello over a bound", `bound="4096 bytes"`, "size=4097", "bytes=4097") != 1 {
+			t.Errorf("malformed Hello over the limit: %v, %v; want bound and a size of %d", err, md, n)
+		}
 	}
 }
 
