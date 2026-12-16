@@ -2834,17 +2834,82 @@ alternative of printing a line for each success would change the CLI.
      layer keeps it enabled. It also keeps notes about profiles that did
      not render (ADR-061 decisions 17 and 49; ADR-063 decision 68).
 
+- (cc) **Ninth whole-step round on `11b7d791`**, 2026-12-16. Six reviews
+  identified three medium and six low issues. Integration checks found
+  two more medium issues in authoring and release builds and one low
+  issue in unit target selection. Total: no high, five medium, seven low.
+  1. **Home paths** (medium). A bracket or other wildcard in the home
+     could select a sibling directory or hide profiles, records, locks
+     and units. `06e5baf7` matches only relative patterns below the
+     selected home. The checks include shared units and the files kept
+     after removal (ADR-047 decision 10; ADR-061 decision 49).
+  2. **Unit state and target** (two low). The runtime stub in round eight
+     returned facts for a missing fragment, but the real reader returned
+     the file error first. `5cd0c9ce` checks the engine and Compose even
+     in that case. `4cf60da3` reads the service name in the literal unit
+     directory when the fragment cannot be read (ADR-061 decisions 45,
+     47 and 48).
+  3. **Operations fake** (low). A disable that writes nothing now leaves
+     the pin and unit alone and does not submit a generation. An enabled
+     row in another profile still gives `left` (`2b9a221c`, `6c74d5cb`;
+     ADR-061 decisions 17 and 49). No suite or interface changed.
+  4. **Handshake deadline** (medium). The proxy checked the start of the
+     dial, but setup could extend the handshake itself. `f1b3e873` arms
+     the timer at the original deadline and accounts for the time spent
+     in setup before applying the kernel-side fraction. A late connection
+     is closed instead of activated (ADR-041 decisions 16 and 18).
+  5. **Register** (medium). `99b40713` restricts the named Python licence
+     exception to the `typing-extensions` entry with that package alone
+     and to the CPython standard library entry with no distribution
+     packages. No licence approval was added (ADR-054 decisions 42 and 54).
+  6. **Definition lint** (two low). `4869704c` checks fields of a request
+     named by its fully qualified type. `98b1e916` requires exactly one
+     service for each definition that generates a Python module, including
+     callbacks and remote hooks (ADR-048 decision 31).
+  7. **Authoring and release paths** (two medium). `50e40672` keeps the
+     config examples, suite mount and recorded halves in their intended
+     directories. `48652f73` prevents a sibling module supplying the
+     protocol major or a bracket in the temporary path hiding a suite
+     record (ADR-044 decision 35; ADR-048 decision 35; ADR-060 decision 50).
+  8. **Records** (two low). `177ac4d2` clarifies the remote Go name rule
+     in ADR-048 decision 28 and cites the hosted I1 exit run once, without
+     implying a separate local container run on that commit.
+
+  The measurement on `6c74d5cb` changed two exit caps (`264d6b08`): the
+  builder at 4,091 lines and the remote plugin including its proxy at
+  1,199 now have caps of 4,600 and 1,400 respectively. All 34 settled
+  caps match G5-D30. The fixed caps did not change.
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round nine, 2026-12-16.** With a 50 ms setup pause on a synthetic clock,
+the former calculation gave a 110 ms bound for a 100 ms budget. With the
+fix, the dial and handshake together ended at 100 ms. The three boundary
+tests passed 100 race-built repetitions each and the proxy package passed
+under the race detector. The container tests used simulated commands, not
+a live engine. The operations fake passed its race tests, including a
+socket set to refuse a submission that a no-op disable must never make.
+
+The directory tests reproduced missing examples and records and the wrong
+module major. The first authoring package run lacked `aiops-sdk` on the
+path. With the Python environment loaded and the SDK imported from the
+checkout, the authoring and manifest generator packages passed under the
+race detector. The definition lint checked 11 definitions and the register
+checked 52 entries. These tests do not replace the hosted exit jobs.
+
+The archives of `59b13721` and `8839c93e` that failed locally in round
+seven passed on separate workers in 1,783 and 1,779 s, with zero and one
+expected failures respectively. The original failing logs were retained.
 
 **Shared units, 2026-12-16.** An independent boot check admitted a `cli`
 profile with an enabled row from a locked remote bundle. The operations
 tests use the toolbox's `Render` interface, not an import of `boot`.
 The import check passed on each of `43989979`, `5a111cac`, `a7760ed4`
 and `15aa28c5`. The first and third commits each carried one mark, removed
-by the next commit. The operations library now measures 7,110 lines and
-the existing 7,900 cap still follows G5-D30.
+by the next commit. At `15aa28c5` the operations library measured 7,110
+lines and the existing 7,900 cap still followed G5-D30.
 
 **Python SDK and generator, 2026-12-16.** On `70a0edc5`, 231 Python tests
 passed, including 67 session tests. The race-built Go cross tests passed
