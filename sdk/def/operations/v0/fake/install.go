@@ -134,6 +134,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	var ch operations.Change
 	var res rowResult
 	id := f.originOf(r.Profile, r.Row)
+	noWrite := errors.New("no remote departure to write")
 	ch, res.kept, err = f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
 		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
 		if x, ok := st.remote[id]; on && ok && (x.endpoint == "" || x.pin == "") {
@@ -150,19 +151,26 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 			l.enabled[r.Row] = on
 			res.wrote = true
 		}
-		if !on {
+		if _, remote := st.remote[id]; !on && remote {
 			res.left = f.stillEnabled(l, r.Profile, id, r.Row) || f.enabledElsewhere(st, r.Profile, id, r.Row)
-			if res.wrote && !res.left {
+			if !res.wrote {
+				// Return before change commits a copied profile or consults the socket.
+				return noWrite
+			}
+			if !res.left {
 				st.revoke(id)
 			}
 		}
 		return nil
 	})
+	if err == noWrite {
+		res.kept, err = true, nil
+	}
 	return ch, res, err
 }
 
-// stillEnabled reports whether an enabled row other than row names id in the changed
-// profile profile under its layer l (ADR-061 decision 49).
+// stillEnabled checks the other rows of the changed profile under layer l
+// (ADR-061 decision 49).
 func (f *Fake) stillEnabled(l *layer, profile, id, row string) bool {
 	for _, r := range f.cfg.Rendered[profile].Composition.Rows {
 		if r.Plugin != id || r.ID == row {

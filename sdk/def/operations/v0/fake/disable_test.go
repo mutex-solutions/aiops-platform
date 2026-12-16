@@ -12,7 +12,6 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -115,9 +114,7 @@ func TestDisableWithoutWriteDoesNotSubmit(t *testing.T) {
 	deftest.Active(t, root.Plugin(p, nil))
 	_, _, ops := deftest.Consume(t, root, operations.Key)
 	ch, err := ops.Disable(t.Context(), operations.RowRequest{Home: filepath.Join(t.TempDir(), "home"), Profile: "dev", Row: row.ID})
-	expectfail.Run(t, "the fake still submits a remote disable without a write", func(t testing.TB) {
-		if err != nil || ch.Error != nil || ch.Result != nil || ch.Outcome != "" || len(ch.Written) != 0 || len(f.Units()) != 0 {
-			t.Errorf("Disable without a departure: %+v, %v; want no write, submission or unit action", ch, err)
-		}
-	})
+	if err != nil || ch.Error != nil || ch.Result != nil || ch.Outcome != "" || len(ch.Written) != 0 || len(f.Units()) != 0 {
+		t.Errorf("Disable without a departure: %+v, %v; want no write, submission or unit action", ch, err)
+	}
 }
