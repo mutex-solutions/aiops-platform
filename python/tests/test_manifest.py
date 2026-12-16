@@ -588,6 +588,95 @@ def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     assert fields["configSchema"]["examples"] == [{"name": "earlier"}, {"name": "later"}]
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: a duplicate key in a config example is accepted")
+def test_duplicate_keys_in_config_examples_are_refused(tmp_path):
+    """A duplicate key anywhere in an example is refused, as boot.ParseConfig refuses it."""
+    cases = [
+        ("root", '{"name": "a", "name": "b"}', "name"),
+        ("object", '{"nested": {"name": "a", "name": "b"}}', "name"),
+        ("list", '{"items": [{"name": "a", "name": "b"}]}', "name"),
+        ("deep", '{"a": [{"b": {"c": 1, "c": 2}}]}', "c"),
+    ]
+    for label, text, key in cases:
+        directory = plugin(tmp_path, text=TOML.format(name=f"duplicate-{label}"), name=f"duplicate-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / "10-example.json").write_text(text)
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert "10-example.json" in str(refused.value)
+        assert f'key "{key}" appears twice in a config mapping' in str(refused.value)
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: a config example whose root is not an object is accepted")
+def test_a_config_example_that_is_not_a_json_object_is_refused(tmp_path):
+    """An example whose root is not an object is refused, as boot.ParseConfig requires a mapping."""
+    cases = [
+        ("list", '[{"name": "a"}]'),
+        ("string", '"a"'),
+        ("number", "1"),
+        ("boolean", "true"),
+        ("null", "null"),
+    ]
+    for label, text in cases:
+        directory = plugin(tmp_path, text=TOML.format(name=f"nonobject-{label}"), name=f"nonobject-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / "10-example.json").write_text(text)
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert "10-example.json" in str(refused.value)
+        assert "config must be a mapping" in str(refused.value)
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: NaN and Infinity are accepted in a config example")
+def test_a_config_example_outside_json_grammar_is_refused(tmp_path):
+    """A constant that JSON does not hold is a parsing error, not a config value."""
+    for label, constant in (("nan", "NaN"), ("infinity", "Infinity"), ("negative-infinity", "-Infinity")):
+        directory = plugin(tmp_path, text=TOML.format(name=f"constant-{label}"), name=f"constant-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / "10-example.json").write_text(f'{{"name": {constant}}}')
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert "10-example.json" in str(refused.value)
+        assert "does not read" in str(refused.value)
+        assert constant in str(refused.value)
+
+
+def test_a_config_example_that_does_not_parse_is_refused(tmp_path):
+    """Malformed or undecodable example bytes are one refusal naming the file."""
+    cases = [
+        ("malformed", b'{"name": '),
+        ("empty", b""),
+        ("invalid-utf8", b'{"name": "\xff"}'),
+    ]
+    for label, raw in cases:
+        directory = plugin(tmp_path, text=TOML.format(name=f"unreadable-{label}"), name=f"unreadable-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / f"10-{label}.json").write_bytes(raw)
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert f"10-{label}.json" in str(refused.value)
+        assert "does not read" in str(refused.value)
+
+
+def test_a_valid_json_object_example_is_kept(tmp_path):
+    """A JSON object example, with nested data and every JSON scalar, is a root example."""
+    example = {
+        "name": "plug",
+        "nested": {"list": [1, 2.5, True, False, None, "ascii"], "empty": {}},
+        "unicode": "é",
+    }
+    directory = plugin(tmp_path, text=TOML.format(name="valid-example"), name="valid-example")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "10-valid.json").write_text(json.dumps(example))
+    fields = dict(manifest().build(directory).fields)
+    assert fields["configSchema"]["examples"] == [example]
+
+
 def test_nested_examples_and_defaults_round_trip_through_a_yaml_reader(tmp_path):
     """Nested maps and lists of configSchema at any depth read back as they were written."""
     example = {
