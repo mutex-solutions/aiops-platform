@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -179,5 +181,59 @@ func TestPythonNamesRequiresProto(t *testing.T) {
 	}
 	if problems := pythonNames(definition("\"no\"", "")); len(problems) > 0 {
 		t.Errorf("a definition with no Python module and no proto: %q; want no problem", problems)
+	}
+}
+
+// The generated module imports grpc, Definition and Method always, Key when the
+// definition declares keys, Hook when it declares remote hooks, and Contribution for a
+// contrib definition. A message class or a base class of one of those names shadows the
+// import, so the definition lint refuses it through pynames.Check; a name whose import
+// the module does not emit is no problem (ADR-048 decision 31; ADR-063 decision 13).
+func TestPythonEmittedImportsAreRefused(t *testing.T) {
+	protoOf := func(service string, extra ...string) string {
+		var b strings.Builder
+		b.WriteString("syntax = \"proto3\";\n\npackage aiops.def.x.v0;\n\nservice " + service + " {\n")
+		b.WriteString("  rpc Echo(Req) returns (Reply);\n}\n\n")
+		for _, name := range append([]string{"Req", "Reply"}, extra...) {
+			fmt.Fprintf(&b, "message %s {\n  string msg = 1;\n}\n\n", name)
+		}
+		return b.String()
+	}
+	definition := func(yaml, src string) *definition {
+		return fixture(t, "x", map[string]string{"definition.yaml": yaml, "x.proto": src})
+	}
+	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
+	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
+	callbackHook := callback + "hooks:\n  x/seen: {stages: [default], access: open, remote: \"yes\"}\n"
+	expectfail.Run(t, "the lint accepts a message or base class that shadows an emitted import", func(t testing.TB) {
+		for _, tc := range []struct {
+			name    string
+			yaml    string
+			service string
+			extra   []string
+			want    string
+		}{
+			{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
+			{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
+			{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
+			{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
+			{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
+			{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
+			{"a base class named Definition", contrib, "Definition", nil, "Definition"},
+			{"a base class named grpc", contrib, "grpc", nil, "grpc"},
+		} {
+			problems := pythonNames(definition(tc.yaml, protoOf(tc.service, tc.extra...)))
+			if !slices.ContainsFunc(problems, func(p string) bool {
+				return strings.Contains(p, tc.want) && strings.Contains(p, "import")
+			}) {
+				t.Errorf("%s: %q; want a problem that names the import %s", tc.name, problems, tc.want)
+			}
+		}
+	})
+	// A callback definition imports no Contribution and, with no remote hook, no Hook.
+	for _, extra := range [][]string{{"Contribution", "Hook"}, {"Contribution"}} {
+		if problems := pythonNames(definition(callback, protoOf("Echoer", extra...))); len(problems) > 0 {
+			t.Errorf("a callback definition with the messages %v: %q; want no problem", extra, problems)
+		}
 	}
 }

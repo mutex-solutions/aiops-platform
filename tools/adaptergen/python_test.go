@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -86,6 +88,76 @@ func pyHolds(t testing.TB, name, src string, want ...string) {
 			t.Errorf("%s does not hold %q", name, w)
 		}
 	}
+}
+
+// The generated module imports grpc, Definition and Method always, Key when the
+// definition declares keys, Hook when it declares remote hooks, and Contribution for a
+// contrib definition. A message class or a base class of one of those names shadows the
+// import, so the generator refuses the definition through pynames.Check; a name whose
+// import the module does not emit is no collision (ADR-048 decision 31; ADR-063
+// decision 13).
+func TestPythonEmittedImportsAreRefused(t *testing.T) {
+	root := t.TempDir()
+	writeYAML := func(yaml string) {
+		writeFile(t, root, "sdk/def/x/v0/definition.yaml", yaml)
+	}
+	protoOf := func(service string, extra ...string) *descriptorpb.FileDescriptorProto {
+		str := func(name string, number int32) *descriptorpb.FieldDescriptorProto {
+			return &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(number),
+				Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				JsonName: proto.String(name)}
+		}
+		var messages []*descriptorpb.DescriptorProto
+		for _, name := range append([]string{"Req", "Reply"}, extra...) {
+			messages = append(messages, &descriptorpb.DescriptorProto{Name: proto.String(name),
+				Field: []*descriptorpb.FieldDescriptorProto{str("msg", 1)}})
+		}
+		return &descriptorpb.FileDescriptorProto{
+			Name: proto.String("sdk/def/x/v0/x.proto"), Package: proto.String("aiops.def.x.v0"), Syntax: proto.String("proto3"),
+			MessageType: messages,
+			Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String(service),
+				Method: []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Echo"),
+					InputType: proto.String(".aiops.def.x.v0.Req"), OutputType: proto.String(".aiops.def.x.v0.Reply")}}}},
+		}
+	}
+	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
+	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
+	callbackHook := callback + "hooks:\n  x/seen: {stages: [default], access: open, remote: \"yes\"}\n"
+	expectfail.Run(t, "the generator accepts a message or base class that shadows an emitted import", func(t testing.TB) {
+		for _, tc := range []struct {
+			name    string
+			yaml    string
+			service string
+			extra   []string
+			want    string
+		}{
+			{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
+			{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
+			{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
+			{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
+			{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
+			{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
+			{"a base class named Definition", contrib, "Definition", nil, "Definition"},
+			{"a base class named grpc", contrib, "grpc", nil, "grpc"},
+		} {
+			writeYAML(tc.yaml)
+			_, err := pythonDefinition(root, protoOf(tc.service, tc.extra...), "x_v0")
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
+				t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
+			}
+		}
+	})
+	// A callback definition imports no Contribution and, with no remote hook, no Hook.
+	// Its module keeps the imports and messages exactly as the rule scopes them.
+	writeYAML(callback)
+	src, err := pythonDefinition(root, protoOf("Echoer", "Contribution", "Hook"), "x_v0")
+	if err != nil {
+		t.Fatalf("pythonDefinition of a callback definition with messages Contribution and Hook: %v", err)
+	}
+	pyHolds(t, "x_v0.py", string(src),
+		"from aiops_sdk._defs import Definition, Key, Method",
+		"from ._x_v0_pb2 import Contribution, Hook, Reply, Req",
+	)
 }
 
 // grpcCalls returns the names of the grpcio functions that src names, by the public API
