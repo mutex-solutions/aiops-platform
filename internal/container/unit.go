@@ -5,6 +5,8 @@ package container
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +76,7 @@ func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 		return s, fmt.Errorf("docker compose config of %s: %w", s.file, err)
 	}
 	in, ok := c.Services["instance"]
-	if !ok || len(in.Volumes) != 1 || in.ContainerName != c.Name {
+	if !ok || len(c.Services) != 1 || len(in.Volumes) != 1 || in.ContainerName != c.Name || c.Name != unitName(id) {
 		s.odd = fmt.Errorf("%s is not the fragment that install renders", s.file)
 	}
 	s.name, s.image, s.user = c.Name, unescape(in.Image), in.User
@@ -83,6 +85,19 @@ func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 	}
 	_, s.digest, _ = strings.Cut(s.image, "@")
 	return s, nil
+}
+
+// unitName is the unit name of a plugin id (ADR-047 decision 46): remote-plugin-, then
+// <owner>--<name> cut to its first 32 bytes with any hyphen at its end removed, then -
+// and the first 16 hexadecimal digits of the SHA-256 of the id. It reads the convention
+// that the renderer of install writes without importing the internal package of a plugin.
+func unitName(id string) string {
+	base := strings.Replace(id, "/", "--", 1)
+	if len(base) > 32 {
+		base = base[:32]
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "remote-plugin-" + strings.TrimRight(base, "-") + "-" + hex.EncodeToString(sum[:])[:16]
 }
 
 // unescape is a value of the fragment as the runtime reads it: docker compose config

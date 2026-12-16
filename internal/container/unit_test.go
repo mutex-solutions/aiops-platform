@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -626,38 +625,34 @@ func onlyComposeConfig(calls []string) bool {
 // refuse it with nothing run, while state reports the facts and judges nothing (ADR-047
 // decision 38; S2b report §4 (ch)).
 func TestUnitRefusesAFragmentOfAnotherUnitName(t *testing.T) {
-	expectfail.Run(t, "Unit accepts a fragment of another unit name when project and container both carry it", func(t testing.TB) {
-		w := newWorld(t)
-		w.wrongName = true
-		if r, err := w.unit("state"); err != nil || r.Target != "compose" {
-			t.Errorf("state of a fragment of another unit name: %+v, %v; want the facts and no error", r, err)
+	w := newWorld(t)
+	w.wrongName = true
+	if r, err := w.unit("state"); err != nil || r.Target != "compose" {
+		t.Errorf("state of a fragment of another unit name: %+v, %v; want the facts and no error", r, err)
+	}
+	for _, action := range []string{"start", "stop", "pull"} {
+		w.calls = nil
+		if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
+			t.Errorf("%s of a fragment of another unit name: %v, ran %q; want it refused with nothing run", action, err, w.calls)
 		}
-		for _, action := range []string{"start", "stop", "pull"} {
-			w.calls = nil
-			if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
-				t.Errorf("%s of a fragment of another unit name: %v, ran %q; want it refused with nothing run", action, err, w.calls)
-			}
-		}
-	})
+	}
 }
 
 // A fragment with a second service is not the fragment that install renders: start, stop
 // and pull refuse it with nothing run, while state reports the facts and judges nothing
 // (ADR-047 decision 38; S2b report §4 (ch)).
 func TestUnitRefusesAFragmentWithASecondService(t *testing.T) {
-	expectfail.Run(t, "Unit accepts a fragment with a second service", func(t testing.TB) {
-		w := newWorld(t)
-		w.extraService = true
-		if r, err := w.unit("state"); err != nil || r.Target != "compose" {
-			t.Errorf("state of a fragment with a second service: %+v, %v; want the facts and no error", r, err)
+	w := newWorld(t)
+	w.extraService = true
+	if r, err := w.unit("state"); err != nil || r.Target != "compose" {
+		t.Errorf("state of a fragment with a second service: %+v, %v; want the facts and no error", r, err)
+	}
+	for _, action := range []string{"start", "stop", "pull"} {
+		w.calls = nil
+		if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
+			t.Errorf("%s of a fragment with a second service: %v, ran %q; want it refused with nothing run", action, err, w.calls)
 		}
-		for _, action := range []string{"start", "stop", "pull"} {
-			w.calls = nil
-			if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
-				t.Errorf("%s of a fragment with a second service: %v, ran %q; want it refused with nothing run", action, err, w.calls)
-			}
-		}
-	})
+	}
 }
 
 // On the systemd target start asks the service manager to start the unit of the name only
