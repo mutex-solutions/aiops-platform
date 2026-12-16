@@ -13,7 +13,6 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/conformance"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0/fake"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -110,15 +109,8 @@ func TestSharedUnitRequiresARenderableProfile(t *testing.T) {
 		noted := strings.Contains(strings.Join(ch.Notes, "\n"), "ops does not render, so no row of it is read as naming "+id)
 		stopped := slices.Contains(f.Units(), "stop "+id)
 		pinned := after.Remote.IDs[id].Pin != ""
-		check := func(t testing.TB) {
-			if ch.Unit.Outcome != tc.want || noted == tc.warning || stopped != (tc.want == operations.UnitStopped) || pinned != (tc.warning || tc.noWrite) {
-				t.Errorf("%s: got unit %+v, notes %q, stopped=%t, pinned=%t; want outcome %q", tc.name, ch.Unit, ch.Notes, stopped, pinned, tc.want)
-			}
-		}
-		if tc.warning {
-			check(t)
-		} else {
-			expectfail.Run(t, "the fake counts enabled rows from a profile that failed to render", check)
+		if ch.Unit.Outcome != tc.want || noted == tc.warning || stopped != (tc.want == operations.UnitStopped) || pinned != (tc.warning || tc.noWrite) {
+			t.Errorf("%s: got unit %+v, notes %q, stopped=%t, pinned=%t; want outcome %q", tc.name, ch.Unit, ch.Notes, stopped, pinned, tc.want)
 		}
 	}
 }

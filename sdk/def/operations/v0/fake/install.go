@@ -134,6 +134,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	var ch operations.Change
 	var res rowResult
 	id := f.originOf(r.Profile, r.Row)
+	var renderNotes []string
 	noWrite := errors.New("no departure to write")
 	ch, res.kept, err = f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
 		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
@@ -152,7 +153,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 			res.wrote = true
 		}
 		if _, remote := st.remote[id]; !on && remote {
-			res.left = f.stillEnabled(l, r.Profile, id, r.Row) || f.enabledElsewhere(st, r.Profile, id, r.Row)
+			res.left = f.stillEnabled(l, r.Profile, id, r.Row) || f.enabledElsewhere(st, r.Profile, id, r.Row, &renderNotes)
 			if res.wrote && !res.left {
 				st.revoke(id)
 			}
@@ -165,6 +166,9 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	})
 	if err == noWrite {
 		res.kept, err = true, nil
+	}
+	if res.kept {
+		ch.Notes = append(ch.Notes, renderNotes...)
 	}
 	return ch, res, err
 }
@@ -190,11 +194,16 @@ func (f *Fake) stillEnabled(l *layer, profile, id, row string) bool {
 // enabledElsewhere reports whether an enabled row of a profile other than profile
 // names id, from the Rendered of the config and the departures of the home's layers
 // (ADR-061 decision 49; ADR-063 decision 68).
-func (f *Fake) enabledElsewhere(st *state, profile, id, row string) bool {
-	for p, l := range st.layers {
+func (f *Fake) enabledElsewhere(st *state, profile, id, row string, notes *[]string) bool {
+	for _, p := range slices.Sorted(maps.Keys(st.layers)) {
 		if p == profile {
 			continue
 		}
+		if err := f.composes(p); err != nil {
+			*notes = append(*notes, fmt.Sprintf("%s does not render, so no row of it is read as naming %s: %v", p, id, err))
+			continue
+		}
+		l := st.layers[p]
 		named := false
 		for _, r := range f.cfg.Rendered[p].Composition.Rows {
 			if r.Plugin != id {
@@ -242,8 +251,11 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 			if len(st.holders(r.Profile, r.ID)) == 0 && (s.f.cfg.Result == nil || operations.Shows(s.f.cfg.Result, reload.CommandRemove, r.ID)) {
 				delete(st.kept, r.ID)
 			}
-			if left = s.f.enabledElsewhere(st, r.Profile, r.ID, s.f.rowOf(r.ID)); !left {
-				st.revoke(r.ID)
+			if _, remote := st.remote[r.ID]; remote {
+				left = s.f.enabledElsewhere(st, r.Profile, r.ID, s.f.rowOf(r.ID), &ch.Notes)
+				if !left {
+					st.revoke(r.ID)
+				}
 			}
 			return nil
 		})
