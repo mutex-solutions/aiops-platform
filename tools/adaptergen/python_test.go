@@ -11,8 +11,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -123,30 +121,28 @@ func TestPythonEmittedImportsAreRefused(t *testing.T) {
 	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
 	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
 	callbackHook := callback + "hooks:\n  x/seen: {stages: [default], access: open, remote: \"yes\"}\n"
-	expectfail.Run(t, "the generator accepts a message or base class that shadows an emitted import", func(t testing.TB) {
-		for _, tc := range []struct {
-			name    string
-			yaml    string
-			service string
-			extra   []string
-			want    string
-		}{
-			{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
-			{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
-			{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
-			{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
-			{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
-			{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
-			{"a base class named Definition", contrib, "Definition", nil, "Definition"},
-			{"a base class named grpc", contrib, "grpc", nil, "grpc"},
-		} {
-			writeYAML(tc.yaml)
-			_, err := pythonDefinition(root, protoOf(tc.service, tc.extra...), "x_v0")
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
-				t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
-			}
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		service string
+		extra   []string
+		want    string
+	}{
+		{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
+		{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
+		{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
+		{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
+		{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
+		{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
+		{"a base class named Definition", contrib, "Definition", nil, "Definition"},
+		{"a base class named grpc", contrib, "grpc", nil, "grpc"},
+	} {
+		writeYAML(tc.yaml)
+		_, err := pythonDefinition(root, protoOf(tc.service, tc.extra...), "x_v0")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
+			t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
 		}
-	})
+	}
 	// A callback definition imports no Contribution and, with no remote hook, no Hook.
 	// Its module keeps the imports and messages exactly as the rule scopes them.
 	writeYAML(callback)

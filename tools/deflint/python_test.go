@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -205,31 +203,29 @@ func TestPythonEmittedImportsAreRefused(t *testing.T) {
 	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
 	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
 	callbackHook := callback + "hooks:\n  x/seen: {stages: [default], access: open, remote: \"yes\"}\n"
-	expectfail.Run(t, "the lint accepts a message or base class that shadows an emitted import", func(t testing.TB) {
-		for _, tc := range []struct {
-			name    string
-			yaml    string
-			service string
-			extra   []string
-			want    string
-		}{
-			{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
-			{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
-			{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
-			{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
-			{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
-			{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
-			{"a base class named Definition", contrib, "Definition", nil, "Definition"},
-			{"a base class named grpc", contrib, "grpc", nil, "grpc"},
-		} {
-			problems := pythonNames(definition(tc.yaml, protoOf(tc.service, tc.extra...)))
-			if !slices.ContainsFunc(problems, func(p string) bool {
-				return strings.Contains(p, tc.want) && strings.Contains(p, "import")
-			}) {
-				t.Errorf("%s: %q; want a problem that names the import %s", tc.name, problems, tc.want)
-			}
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		service string
+		extra   []string
+		want    string
+	}{
+		{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
+		{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
+		{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
+		{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
+		{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
+		{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
+		{"a base class named Definition", contrib, "Definition", nil, "Definition"},
+		{"a base class named grpc", contrib, "grpc", nil, "grpc"},
+	} {
+		problems := pythonNames(definition(tc.yaml, protoOf(tc.service, tc.extra...)))
+		if !slices.ContainsFunc(problems, func(p string) bool {
+			return strings.Contains(p, tc.want) && strings.Contains(p, "import")
+		}) {
+			t.Errorf("%s: %q; want a problem that names the import %s", tc.name, problems, tc.want)
 		}
-	})
+	}
 	// A callback definition imports no Contribution and, with no remote hook, no Hook.
 	for _, extra := range [][]string{{"Contribution", "Hook"}, {"Contribution"}} {
 		if problems := pythonNames(definition(callback, protoOf("Echoer", extra...))); len(problems) > 0 {

@@ -148,6 +148,23 @@ type Definition struct {
 // decision 31; G4-D8, G4-D10 to G4-D12).
 func Check(d Definition) error {
 	m := New(d.Module)
+	// The generated module imports these names into its own namespace: grpc, Definition
+	// and Method always, Key when it declares keys, Hook when it declares remote hooks,
+	// and Contribution for a contrib definition. A message class or a base class of one
+	// of those names shadows the import (ADR-048 decision 31; ADR-063 decision 13).
+	imported := []string{"Definition", "Method", "grpc"}
+	if len(d.Keys) > 0 {
+		imported = append(imported, "Key")
+	}
+	if len(d.Hooks) > 0 {
+		imported = append(imported, "Hook")
+	}
+	if d.Mark == "contrib" {
+		imported = append(imported, "Contribution")
+	}
+	for _, name := range imported {
+		_ = m.add("the import "+name, name)
+	}
 	for _, msg := range d.Messages {
 		_ = m.Add("the message "+msg, msg)
 	}

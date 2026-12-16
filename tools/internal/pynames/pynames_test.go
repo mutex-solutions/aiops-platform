@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/tools/internal/pynames"
 )
 
@@ -245,31 +244,29 @@ func TestEmittedImportsAreNamesOfTheModule(t *testing.T) {
 			Keys: keys, Hooks: hooks, Messages: messages,
 		})
 	}
-	expectfail.Run(t, "the rule accepts a message or base class that shadows an emitted import", func(t testing.TB) {
-		for _, tc := range []struct {
-			name     string
-			mark     string
-			service  string
-			keys     []string
-			hooks    []string
-			messages []string
-			want     string
-		}{
-			{"a message named Method", "contrib", "Echoer", []string{"echoers"}, nil, []string{"Method"}, "Method"},
-			{"a message named Definition", "callback", "Echoer", []string{"probe"}, nil, []string{"Definition"}, "Definition"},
-			{"a message named grpc", "contrib", "Echoer", []string{"echoers"}, nil, []string{"grpc"}, "grpc"},
-			{"a message named Key beside a key", "callback", "Echoer", []string{"probe"}, nil, []string{"Key"}, "Key"},
-			{"a message named Hook beside a remote hook", "callback", "Echoer", []string{"probe"}, []string{"probe/seen"}, []string{"Hook"}, "Hook"},
-			{"a message named Contribution in a contrib definition", "contrib", "Echoer", []string{"echoers"}, nil, []string{"Contribution"}, "Contribution"},
-			{"a base class named Definition", "contrib", "Definition", []string{"echoers"}, nil, nil, "Definition"},
-			{"a base class named grpc", "contrib", "grpc", []string{"echoers"}, nil, nil, "grpc"},
-		} {
-			err := check(tc.mark, tc.service, tc.keys, tc.hooks, tc.messages)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
-				t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
-			}
+	for _, tc := range []struct {
+		name     string
+		mark     string
+		service  string
+		keys     []string
+		hooks    []string
+		messages []string
+		want     string
+	}{
+		{"a message named Method", "contrib", "Echoer", []string{"echoers"}, nil, []string{"Method"}, "Method"},
+		{"a message named Definition", "callback", "Echoer", []string{"probe"}, nil, []string{"Definition"}, "Definition"},
+		{"a message named grpc", "contrib", "Echoer", []string{"echoers"}, nil, []string{"grpc"}, "grpc"},
+		{"a message named Key beside a key", "callback", "Echoer", []string{"probe"}, nil, []string{"Key"}, "Key"},
+		{"a message named Hook beside a remote hook", "callback", "Echoer", []string{"probe"}, []string{"probe/seen"}, []string{"Hook"}, "Hook"},
+		{"a message named Contribution in a contrib definition", "contrib", "Echoer", []string{"echoers"}, nil, []string{"Contribution"}, "Contribution"},
+		{"a base class named Definition", "contrib", "Definition", []string{"echoers"}, nil, nil, "Definition"},
+		{"a base class named grpc", "contrib", "grpc", []string{"echoers"}, nil, nil, "grpc"},
+	} {
+		err := check(tc.mark, tc.service, tc.keys, tc.hooks, tc.messages)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
+			t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
 		}
-	})
+	}
 	// A name whose import the module does not emit is no collision: a callback definition
 	// imports no Contribution and, with no remote hook, no Hook; one with no keys imports
 	// no Key; a hook definition with no keys imports no Key and no Contribution; and a
