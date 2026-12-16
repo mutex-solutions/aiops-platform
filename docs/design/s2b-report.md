@@ -2954,9 +2954,44 @@ alternative of printing a line for each success would change the CLI.
      `2c200db9` checks the same mount before and after activation, with
      the old report still in its cell. No loader code changed.
 
+- (cf) **Twelfth whole-step round on `c168117e`**, 2026-12-16. Six reviews
+  found no high or medium issues and four low issues. Integration found
+  one further low in the fake's submission result.
+  1. **Unconfirmed removal** (two low, including the integration finding).
+     `6c5adf92` retains the remote files when the socket gives no final
+     verdict, even after a successful stop. The profile edit and revocation
+     still stand. `f45215f3` prevents the fake from also returning a
+     configured final result when a socket outcome replaces it (ADR-061
+     decisions 17, 18 and 49).
+  2. **Python `Hello` diagnostics** (low). `c06c5afb` counts complete
+     records before a malformed one, including fields within a diagnostic
+     entry. The byte limit comes first. Within it, an undecodable envelope
+     still gives `protocol`, while an oversized complete key in an otherwise
+     malformed entry of a valid envelope gives `bound`. Both cases were
+     already refused (ADR-041 decisions 10 and 19).
+  3. **Proto imports** (low). `97a46cb4` checks that each import is a
+     relative slash path before resolving it against a compiler root.
+     A file beside that root is not a definition inside it (ADR-054
+     decision 39).
+  4. **Python line count** (low). `fea037d0` excludes the distribution's
+     top-level tests but counts modules in a nested directory named
+     `tests` inside the shipped package (ADR-063 decisions 36 and 53).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round twelve, 2026-12-16.** The operations fake and kernelcheck passed
+under the race detector. The removal checks covered three non-final socket
+outcomes and the result precedence check also covered a refused submission.
+All 58 caps still matched their measurements or fixed values.
+
+Both protobuf implementations passed the 70 Python session tests. The
+Python `hello_bound` helper agreed with the recorded Go `HelloBound`
+results on all 5,684 inputs with each implementation. This comparison
+checks the helpers, not the transport. The full Python suite passed 234
+tests, and the race-built Go cross runs passed 39 cases including subtests
+in `test/remotewire` and the stamper case in `test/recomposition`.
 
 **Round eleven, 2026-12-16.** The operations fake, loader, kernel side
 and proxy passed their race runs. The loader retained 100% statement
