@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -1034,6 +1035,7 @@ func TestUnitMissingFragmentChecksRuntime(t *testing.T) {
 			t.Errorf("%s of no unit on Docker: %v; want the missing fragment error", action, err)
 		}
 	}
+
 	w = newWorld(t)
 	w.podman, w.rootful, w.badFragment = true, true, true
 	if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "false schema") {
@@ -1044,4 +1046,22 @@ func TestUnitMissingFragmentChecksRuntime(t *testing.T) {
 	if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") {
 		t.Errorf("start of a fragment that install does not render on rootful Podman: %v; want the fragment refusal before the rootful refusal", err)
 	}
+}
+
+// A home whose path holds a character of a glob pattern still reports the target from
+// the unit file beside a fragment that does not read, read from the literal directory
+// (ADR-061 decision 48).
+func TestUnitTargetOfAHomeThatHoldsAGlobCharacter(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "h[1]")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldIn(t, home)
+	w.systemd, w.badFragment = true, true
+	expectfail.Run(t, "Unit globs the parent of compose.yaml, so a home path with a glob character loses the target", func(t testing.TB) {
+		r, err := w.unit("state")
+		if err == nil || r.Target != "systemd" {
+			t.Errorf("state of a fragment that does not read in home %s: %+v, %v; want the error and target systemd", home, r, err)
+		}
+	})
 }
