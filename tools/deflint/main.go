@@ -486,8 +486,9 @@ func roles(defs []*definition, plugins []plugin) []string {
 // definition.yaml marks remote: contrib (ADR-063 decisions 13 and 44): its proto is
 // beside the definition, sdk/def/<name>/v<N>/<name>.proto, and its generated remote
 // adapter is a Go file of sdk/remote/def/<name>/v<N> under root, which the adapter
-// generator writes. A definition marked callback or no needs neither. A definition.yaml
-// that is missing or does not read is the report of files and layout.
+// generator writes. This rule checks only contrib. For callbacks and remote hooks,
+// pythonNames checks the proto needed by the Python module (ADR-048 decision 31).
+// The files and layout checks report missing or unreadable definitions.
 func contrib(root string, d *definition) []string {
 	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
 	var f struct {
