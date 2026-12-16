@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pyRegister is the register that the cases over the Python imports read: the entry of
@@ -145,6 +147,34 @@ func TestPythonImports(t *testing.T) {
 			t.Errorf("the header of a generated file exempts an import: %v", err)
 		}
 	})
+}
+
+// An importer with tests: true names the test files of its directory only
+// (ADR-054 decision 17): a prefix of its imports.python passes in a test under
+// python/tests and fails in a production file under python/aiops_sdk.
+func TestPythonImporterOfTestsOnly(t *testing.T) {
+	do := func(t testing.TB) {
+		const reg = `
+entries:
+  - id: protobuf
+    packages: [protobuf]
+    imports:
+      python: [google.protobuf]
+    importers:
+      - {dir: python, tests: true, decision: an accepted decision}
+`
+		root := pyRoot(t, "python/aiops_sdk/serve.py", "import google.protobuf\n", "os")
+		write(t, root, "register.yaml", reg)
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python/aiops_sdk/serve.py:1: imports google.protobuf") {
+			t.Errorf("an importer with tests: true admits a production file: %v", err)
+		}
+		root = pyRoot(t, "python/tests/test_serve.py", "import google.protobuf\n", "os")
+		write(t, root, "register.yaml", reg)
+		if _, err := pyImports(t, root); err != nil {
+			t.Errorf("an importer with tests: true refuses a test file: %v", err)
+		}
+	}
+	expectfail.Run(t, "an importer with tests: true admits a production file", do)
 }
 
 // A star or opening parenthesis delimits import without a separating space.
