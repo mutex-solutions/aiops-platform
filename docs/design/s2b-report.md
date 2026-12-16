@@ -2918,9 +2918,66 @@ alternative of printing a line for each success would change the CLI.
      `bb90ebdd` adds the missing ADR-048 clarification to the exit index
      and includes the related dated notes for ADR-041 and ADR-054.
 
+- (ce) **Eleventh whole-step round on `13a473ca`**, 2026-12-16. Six
+  reviews reported no high, two medium and four low issues. One low was
+  set aside after checking the contract of `Locate`. Integration found
+  one further low in the fake's handling of shipped profiles.
+  1. **Initialized profiles** (medium and one additional low). `004cbaca`
+     makes the operations fake copy the shipped layer on `InitProfile`,
+     as on a first edit. Previously `Home` showed no bundles and a disable
+     in another profile could stop a unit still in use. `fe368c57` reads
+     the inline bundle list after the comments in the shipped profiles
+     and no longer treats an empty list as one empty name (ADR-061
+     decisions 17, 18 and 49).
+  2. **Profiles that do not render** (low). `f5ca5611` makes the fake
+     ignore their rows when deciding whether to leave a unit. It reports
+     those profiles even on a no-op disable. A warning alone does not
+     invalidate a profile (ADR-061 decision 49; ADR-063 decision 68).
+  3. **Python `Hello`** (medium). `fde71578` counts diagnostic entries and
+     measures each encoded key and value before map decoding can discard
+     duplicates. The order of the bounds is the same as in Go (ADR-041
+     decision 19). `76c5258a` and `d2760eb8` apply G5-D30 to the Python
+     SDK and the operations fake respectively (ADR-063 decision 36).
+  4. **Installed services** (low). C2 checked the Compose fragment but
+     only the names of the two systemd files. `0f08bf3d` compares the
+     installed Docker and Podman services with the reviewed fixtures,
+     accounting for the site, command and signed image (ADR-063 decision 27).
+  5. **Handshake timeout** (low). The proxy's hard stop could expire
+     before the computed deadline and suppress the `Bye` of an open
+     handshake. `44f31778` sends `DEADLINE_EXCEEDED` asynchronously in
+     that case. Cancellation and a handshake with no session still send
+     none (ADR-041 decisions 10 and 16, note of 2026-12-07).
+  6. **`Locate`** (low, set aside). The reported interleaving returns a
+     PENDING observation taken before activation, not an ACTIVE entry
+     with a reason. ADR-063 decision 12 applies to the returned state;
+     it does not promise that the fiber cannot change after the read.
+     `2c200db9` checks the same mount before and after activation, with
+     the old report still in its cell. No loader code changed.
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round eleven, 2026-12-16.** The operations fake, loader, kernel side
+and proxy passed their race runs. The loader retained 100% statement
+coverage and its new test rejected a mutant that exposed the pending
+reason on an active entry. The proxy handshake test passed 20 race-built
+repetitions. A separate overlay checked the deadline of an open session,
+caller cancellation and a timeout before the session opened.
+
+The checkout's Python SDK passed 232 tests. The Go cross runs passed
+39 cases including subtests in `test/remotewire` and the Python stamper
+case in `test/recomposition`. The two `Hello` bound tests also passed
+with both the default and pure Python protobuf implementations.
+
+The C2 service check passed with a quoted instance path. Seven changes
+to the fixture each failed the check for both engines: a different image,
+user, mount or network, an extra bind, a missing start command and missing
+internal network setup. These were file checks, not a run of the hosted exit.
+
+The two failed archives recorded in round ten passed on retry without
+changing their commits: `adc8f39f` in 1,876 s with three expected failures
+and `3663f3da` in 2,109 s with four. The earlier logs were retained.
 
 **Round ten, 2026-12-16.** The integrated changes passed race tests for
 authoring, kernelcheck, register, deflint, templates, the exit environment,

@@ -150,7 +150,7 @@ The “S2b exit cap” column of [ADR-063 decision 36](../adr/ADR-063-s2b-scope.
 
 After round nine, `264d6b08` updated the builder cap to 4,600 and the remote plugin cap, including its proxy, to 1,400. The measurements on `6c74d5cb` were 4,091 and 1,199 lines respectively.
 
-In round eleven, the Python SDK measured 3,279 hand-written lines on `fde71578`. Applying G5-D30 gave a cap of 3,700 (`76c5258a`).
+In round eleven, the Python SDK measured 3,279 hand-written lines on `fde71578`. Applying G5-D30 gave a cap of 3,700 (`76c5258a`). The operations fake measured 1,739 lines on `426b06ed`, giving a cap of 2,000 (`d2760eb8`).
 
 ## 4. Decisions and additions
 
