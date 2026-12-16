@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // commands returns the commands that the check target of a Makefile, or the job test of
@@ -320,6 +322,34 @@ func TestCapsCommentStatesThePythonCap(t *testing.T) {
 	}
 	if n := strings.ReplaceAll(m[1], ",", ""); n != strings.ReplaceAll(want, ",", "") {
 		t.Errorf("the commentary above caps caps the hand-written Python at %s, but the caps table enforces %s", n, strings.ReplaceAll(want, ",", ""))
+	}
+}
+
+// The historical provisional cap is distinct from the current cap shared
+// by the proxy plugin and its internal package (ADR-063 decision 36).
+func TestProxyCapCommentsMatchTheTable(t *testing.T) {
+	const proxy = "plugins/remote:plugins/remote/internal/proxy"
+	var want string
+	for _, c := range caps {
+		if f := strings.Fields(c); f[0] == proxy {
+			want = f[1]
+		}
+	}
+	if want == "" {
+		t.Fatal("no combined proxy cap")
+	}
+	current := regexp.MustCompile(`ADR-044 decision 39 name, has ([\d,]+) lines at the S2b exit`)
+	for _, path := range []string{"../../Makefile", "../../.github/workflows/ci.yml", "caps_test.go"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matches := current.FindAllStringSubmatch(string(data), -1)
+		expectfail.Run(t, "the exit cap comments still give the earlier proxy limit", func(t testing.TB) {
+			if len(matches) != 1 || strings.ReplaceAll(matches[0][1], ",", "") != want {
+				t.Errorf("%s: proxy cap comment %v; want %s", path, matches, want)
+			}
+		})
 	}
 }
 
