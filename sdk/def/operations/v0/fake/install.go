@@ -134,7 +134,7 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 	var ch operations.Change
 	var res rowResult
 	id := f.originOf(r.Profile, r.Row)
-	noWrite := errors.New("no remote departure to write")
+	noWrite := errors.New("no departure to write")
 	ch, res.kept, err = f.change(ctx, r.Home, r.Profile, command, r.Row, &ch, func(l *layer, st *state) error {
 		// A remote row is enabled only with its endpoint and its pin (ADR-061 decision 52).
 		if x, ok := st.remote[id]; on && ok && (x.endpoint == "" || x.pin == "") {
@@ -153,13 +153,13 @@ func (f *Fake) row(ctx context.Context, r operations.RowRequest, on bool) (opera
 		}
 		if _, remote := st.remote[id]; !on && remote {
 			res.left = f.stillEnabled(l, r.Profile, id, r.Row) || f.enabledElsewhere(st, r.Profile, id, r.Row)
-			if !res.wrote {
-				// Return before change commits a copied profile or consults the socket.
-				return noWrite
-			}
-			if !res.left {
+			if res.wrote && !res.left {
 				st.revoke(id)
 			}
+		}
+		if !res.wrote {
+			// Return before change commits a copied profile or consults the socket.
+			return noWrite
 		}
 		return nil
 	})
