@@ -20,6 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/handshake"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // unixHost starts h on a Unix socket, the form of the check runner, and dials it.
@@ -226,6 +227,32 @@ func TestHello(t *testing.T) {
 	t.Run("a session with no common major", func(t *testing.T) {
 		session(t, 7)
 	})
+}
+
+// The byte limit precedes decoding (ADR-041 decisions 10 and 19). The
+// same incomplete field at the limit is a protocol error, not a bound.
+func TestHelloByteLimitBeforeDecode(t *testing.T) {
+	for _, n := range []int{remote.HelloBytes, remote.HelloBytes + 1} {
+		s, cc := unixHost(t, &host{})
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		in := new(emptypb.Empty)
+		in.ProtoReflect().SetUnknown([]byte(strings.Repeat("\x80", n)))
+		var md metadata.MD
+		err := cc.Invoke(ctx, handshake.Handshake_Hello_FullMethodName, in, new(handshake.Hello), grpc.Trailer(&md))
+		if n == remote.HelloBytes {
+			if !refusedWith(err, md, codes.InvalidArgument, remote.ReasonProtocol) {
+				t.Errorf("malformed Hello at the limit: %v, %v; want protocol", err, md)
+			}
+			continue
+		}
+		expectfail.Run(t, "the Go host decodes an oversized Hello before checking its byte limit", func(t testing.TB) {
+			if !refusedWith(err, md, codes.ResourceExhausted, remote.ReasonBound) ||
+				count(s.log.String(), "refused a Hello over a bound", `bound="4096 bytes"`, "size=4097", "bytes=4097") != 1 {
+				t.Errorf("malformed Hello over the limit: %v, %v; want bound and a size of %d", err, md, n)
+			}
+		})
+	}
 }
 
 // One connection carries one Hello exchange (ADR-041 decisions 2 and 5), so a second
