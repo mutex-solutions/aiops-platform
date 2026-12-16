@@ -305,6 +305,36 @@ def test_the_hello_bounds_are_measured_on_the_raw_bytes():
     long_value = handshake_pb2.Hello(majors=[0], diagnostics={"k": "v" * 257}).SerializeToString()
     assert serve.hello_bound(long_value)[0] == "a value of 256 bytes"
     assert serve.hello_bound(handshake_pb2.Hello(majors=[0, 1]).SerializeToString()) == ("", 0)
+    assert serve.hello_bound(b"\x08\x00" * 17) == ("16 majors", 17)
+
+
+@pytest.mark.xfail(strict=True, reason="expectfail: hello_bound decodes the Hello and loses duplicate diagnostic entries and repeated fields")
+def test_the_hello_bounds_count_fields_as_encoded_even_duplicates():
+    def varint(n):
+        out = b""
+        while n > 127:
+            out += bytes([(n & 127) | 128])
+            n >>= 7
+        return out + bytes([n])
+
+    def field(number, data):
+        return varint((number << 3) | 2) + varint(len(data)) + data
+
+    def diagnostic(key=b"k", value=b"v"):
+        return field(1, key) + field(2, value)
+
+    repeated_key = field(1, b"k" * 65) + field(1, b"k") + field(2, b"v" * 257) + field(2, b"v")
+    assert serve.hello_bound(field(3, repeated_key)) == ("a key of 64 bytes", 65)
+    repeated_value = field(1, b"k") + field(2, b"v" * 257) + field(2, b"v")
+    assert serve.hello_bound(field(3, repeated_value)) == ("a value of 256 bytes", 257)
+    duplicate_long = field(3, diagnostic(b"release", b"v" * 257)) + field(3, diagnostic(b"release", b"v"))
+    assert serve.hello_bound(duplicate_long) == ("a value of 256 bytes", 257)
+    same_key = b"".join(field(3, diagnostic()) for _ in range(9))
+    assert serve.hello_bound(same_key) == ("8 diagnostics", 9)
+    invalid_utf8 = field(3, diagnostic(b"\xff" * 65))
+    assert serve.hello_bound(invalid_utf8) == ("a key of 64 bytes", 65)
+    truncated_packed = field(1, b"\x00" * 17 + b"\x80")
+    assert serve.hello_bound(truncated_packed) == ("16 majors", 17)
 
 
 def serve_host(credentials=None):
