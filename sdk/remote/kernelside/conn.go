@@ -230,15 +230,18 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 			err, bye = st.Err(), &st
 		}
 	}
-	switch {
+	switch cause := ctx.Err(); {
 	case err == nil:
 		go c.ping()
 		return nil
-	case ctx.Err() != nil:
-		err, bye = fmt.Errorf("kernelside: the handshake: %w", ctx.Err()), nil
-	case hctx.Err() != nil:
+	case cause == context.Canceled:
+		err, bye = fmt.Errorf("kernelside: the handshake: %w", cause), nil
+	case cause == context.DeadlineExceeded || hctx.Err() == context.DeadlineExceeded:
+		// The proxy's hard stop can fire before the computed limit. Pass
+		// the elapsed deadline to stop so it sends Bye asynchronously.
 		err = errBound
 		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
+		limit = time.Now()
 	case errors.Is(c.Err(), ErrClosed): // the close of the connection cut a call: no CANCELLED
 		err = ErrClosed
 	}
