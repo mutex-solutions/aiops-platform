@@ -61,6 +61,7 @@ func serveHandshake(tb testing.TB) {
 	if err := conn.Deactivate(ctx); err != nil {
 		tb.Fatalf("the deactivation: %v", err)
 	}
+	stop(tb, i)
 	if log := i.logs.String(); !strings.Contains(log, "accepted a Hello") {
 		tb.Fatalf("the log of the plugin does not name the Hello:\n%s", log)
 	}
@@ -128,6 +129,7 @@ func TestPythonHandshake(t *testing.T) {
 			if status.Code(err) != codes.ResourceExhausted || r.reason() != "bound" {
 				tb.Fatalf("a Hello over the bound: %v (%q), want RESOURCE_EXHAUSTED bound", err, r.reason())
 			}
+			stop(tb, i)
 			if log := i.logs.String(); strings.Contains(log, marker[:64]) {
 				tb.Fatalf("the log of the plugin holds the content of the Hello:\n%s", log)
 			}
@@ -154,6 +156,7 @@ func TestPythonHandshake(t *testing.T) {
 			if len(answer.GetMajors()) != 1 || answer.GetMajors()[0] != 0 || answer.GetKind() != handshake.Kind_PLUGIN {
 				tb.Fatalf("the answer: %v, want the majors [0] and kind PLUGIN", answer)
 			}
+			stop(tb, i)
 			if log := i.logs.String(); !strings.Contains(log, "no common major") {
 				tb.Fatalf("the log does not name the two lists:\n%s", log)
 			}
@@ -587,6 +590,10 @@ func TestPythonExceptions(t *testing.T) {
 					if (st.Code != codes.Unknown && st.Code != codes.Internal) || st.Reason != "" || st.Message == "" {
 						tb.Fatalf("a panic: %v (%v), want INTERNAL or UNKNOWN with no reason and a text", err, st)
 					}
+					// The RPC can finish before os/exec copies the child's output.
+					// Reap it first so the assertion sees the complete log.
+					conn.Close()
+					stop(tb, i)
 					if log := i.logs.String(); !strings.Contains(log, "outside its contract") && !strings.Contains(log, "panicked") {
 						tb.Fatalf("the log of the plugin does not hold the traceback of the panic:\n%s", log)
 					}
@@ -624,6 +631,8 @@ func TestPythonTLS(t *testing.T) {
 			if got := stamp(tb, conn, ctx, "x"); got != "a t 1 x" {
 				tb.Fatalf("the call over TLS answered %q", got)
 			}
+			conn.Close()
+			stop(tb, i)
 			if log := i.logs.String(); !strings.Contains(log, "the kernel: name") || !strings.Contains(log, "fingerprint") {
 				tb.Fatalf("the log of the plugin does not name the kernel it verified:\n%s", log)
 			}
