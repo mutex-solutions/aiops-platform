@@ -2880,9 +2880,62 @@ alternative of printing a line for each success would change the CLI.
   1,199 now have caps of 4,600 and 1,400 respectively. All 34 settled
   caps match G5-D30. The fixed caps did not change.
 
+- (cd) **Tenth whole-step round on `8d2aa098`**, 2026-12-16. Six reviews
+  found no high, two medium and seven low issues. Two reviewers reported
+  the same outdated proxy cap, counted once.
+  1. **No-op row edits** (medium). `54da9519` extends the fake's no-write
+     handling to both enable and disable, not just remote disable. If no
+     departure needs to change, a refusing socket has no effect. Actual
+     edits still submit, and the remote checks and shared-unit outcome
+     still apply (ADR-061 decisions 17 and 49).
+  2. **Config schema** (medium). `ef288e2c` makes step 3 compile a Go
+     plugin's schema even without examples. A malformed schema now fails
+     there just as it does for Python. An ordinary non-instantiable plugin
+     with a valid schema still needs no example (ADR-048 decision 35).
+  3. **Interpreter paths** (low). `d8b6faa0` searches the selected Python
+     environment for extension modules without expanding a bracket in
+     its path. The test uses a synthetic library dependency, not a live
+     container (G5-D12).
+  4. **Template bounds** (low). `bb820d47` checks both id segments and
+     the actual entrypoint word: `./<name>` for remote Go and the package
+     name after any `contrib` rewrite for Python. Neither the in-process
+     Go form nor a connector writes an entrypoint (ADR-048 decisions 28
+     and 29).
+  5. **Definition lint** (low). `e74ba963` requires the proto for a
+     callback or remote hook that generates a Python module. The existing
+     contrib check reports a missing proto only once. `589a63dc` clarifies
+     which check applies (ADR-048 decision 31).
+  6. **Test-only Python importers** (low). `8c8e47d0` applies `tests: true`
+     to imports. Integration checks found that the name check denied
+     Python tests and that a test-like module name could admit a shipped
+     module. `93d88c58` aligns U1 and U2 on Python source under the
+     configured `python/tests` tree. A golden file there is not test
+     source (ADR-054 decisions 17 and 38).
+  7. **Checks and records** (three low). `3fca5e66` reports the permitted
+     directories for each seam separately: only `kernelside.Over` admits
+     `test/remotewire` (ADR-044 decision 37). `bc974070` corrects three
+     comments to the enforced 1,400-line proxy cap (ADR-063 decision 36).
+     `bb90ebdd` adds the missing ADR-048 clarification to the exit index
+     and includes the related dated notes for ADR-041 and ADR-054.
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round ten, 2026-12-16.** The integrated changes passed race tests for
+authoring, kernelcheck, register, deflint, templates, the exit environment,
+the operations definition and its fake. The importer tests used synthetic
+register entries. The template tests covered 128 and 129 bytes; an overlay
+that wrongly checked entrypoint lengths on forms without entrypoints made
+the guard fail. All 58 cap checks, including the 34 settlements, agreed
+with the measurements on `93d88c58`.
+
+Two earlier archives still required retries at this point. On `adc8f39f`
+the operations package passed its separate race run in 560.179 s but
+failed inside plugin check after 600.131 s. That diagnostic did not name
+the failing test. On `3663f3da`, the absent-instance test counted six log
+lines for seven loads. That archive predates the per-load check in
+`11c6560a`. Neither failed attempt counts as a pass.
 
 **Round nine, 2026-12-16.** With a 50 ms setup pause on a synthetic clock,
 the former calculation gave a 110 ms bound for a 100 ms budget. With the
