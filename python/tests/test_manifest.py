@@ -660,7 +660,6 @@ def test_a_config_example_that_does_not_parse_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-le", "utf-32"])
-@pytest.mark.xfail(strict=True, reason="expectfail: the Python writer auto-detects non-UTF-8 or BOM-prefixed JSON examples")
 def test_config_example_requires_utf8_without_a_bom(tmp_path, encoding):
     directory = plugin(tmp_path, text=TOML.format(name="encoding"), name="encoding")
     configs = directory / "testdata" / "config"

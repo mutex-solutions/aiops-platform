@@ -259,7 +259,7 @@ def _example(path: Path) -> dict:
         raise ValueError(f"{name} is not a JSON value")
 
     try:
-        value = json.loads(path.read_bytes(), object_pairs_hook=pairs, parse_constant=reject)
+        value = json.loads(path.read_bytes().decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject)
     except (OSError, ValueError) as e:
         raise ManifestError(f"{path.name}: the config example does not read: {e}") from e
     if not isinstance(value, dict):
