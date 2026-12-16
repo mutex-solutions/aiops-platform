@@ -16,6 +16,7 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -981,4 +982,69 @@ func TestUnitStopOfAnotherHomesUnit(t *testing.T) {
 	if err != nil || w.ran("systemctl stop") || rm < 0 || disc < rm || nrm < disc || r.Container != nil || r.Network != nil {
 		t.Errorf("stop on the systemd target beside a unit of another home: %+v, %v, ran %q; want this home's instance, attachment and network removed and no unit stopped", r, err, w.calls)
 	}
+}
+
+// missingUnitWorld is a world whose home holds no unit of the case.
+func missingUnitWorld(t testing.TB) *world {
+	w := newWorld(t)
+	if err := os.RemoveAll(filepath.Join(w.home, "remote", "units")); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// A unit whose fragment is not in home still reads the runtime first: state reports the
+// facts of the runtime and judges nothing, while start, stop and pull refuse a host
+// with no runtime, no Compose or rootful Podman before the error of the missing
+// fragment, and hand back that error where the runtime answers; for a fragment that
+// exists, the precedence of its own errors stands (ADR-061 decisions 45 and 47; ADR-047
+// decision 68; S2b report §4 (cc) round 9).
+func TestUnitMissingFragmentChecksRuntime(t *testing.T) {
+	expectfail.Run(t, "Unit reads compose.yaml before the runtime, so a missing unit hides ErrNoRuntime and rootful Podman", func(t testing.TB) {
+		w := missingUnitWorld(t)
+		w.none = true
+		if _, err := w.unit("state"); !errors.Is(err, launch.ErrNoRuntime) {
+			t.Errorf("state of no unit with no runtime: %v; want ErrNoRuntime", err)
+		}
+		w = missingUnitWorld(t)
+		w.compose = false
+		if _, err := w.unit("state"); !errors.Is(err, launch.ErrNoRuntime) || !strings.HasPrefix(err.Error(), "no container runtime: docker compose: ") {
+			t.Errorf("state of no unit with no Compose: %v; want ErrNoRuntime naming docker compose", err)
+		}
+		w = missingUnitWorld(t)
+		w.podman, w.rootful = true, true
+		if r, err := w.unit("state"); err != nil || r.Runtime.Engine != "Podman Engine" || r.Runtime.Rootless || r.Runtime.Backend != "netavark" {
+			t.Errorf("state of no unit on rootful Podman = %+v, %v; want the runtime rootful and no error", r.Runtime, err)
+		}
+		w = missingUnitWorld(t)
+		if r, err := w.unit("state"); err != nil || r.Runtime.Engine != "Engine" || r.Runtime.Rootless || r.Container != nil || r.Network != nil {
+			t.Errorf("state of no unit on Docker = %+v, %v; want the engine facts and no error", r, err)
+		}
+		for _, action := range []string{"start", "stop", "pull"} {
+			w = missingUnitWorld(t)
+			w.none = true
+			if _, err := w.unit(action); !errors.Is(err, launch.ErrNoRuntime) {
+				t.Errorf("%s of no unit with no runtime: %v; want ErrNoRuntime", action, err)
+			}
+			w = missingUnitWorld(t)
+			w.podman, w.rootful = true, true
+			if _, err := w.unit(action); !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" {
+				t.Errorf("%s of no unit on rootful Podman: %v; want the rootful Podman refusal", action, err)
+			}
+			w = missingUnitWorld(t)
+			if _, err := w.unit(action); !errors.Is(err, os.ErrNotExist) || errors.Is(err, launch.ErrNoRuntime) {
+				t.Errorf("%s of no unit on Docker: %v; want the missing fragment error", action, err)
+			}
+		}
+		w = newWorld(t)
+		w.podman, w.rootful, w.badFragment = true, true, true
+		if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "false schema") {
+			t.Errorf("start of a fragment that does not read on rootful Podman: %v; want the fragment error before the rootful refusal", err)
+		}
+		w = newWorld(t)
+		w.podman, w.rootful, w.extra = true, true, true
+		if _, err := w.unit("start"); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") {
+			t.Errorf("start of a fragment that install does not render on rootful Podman: %v; want the fragment refusal before the rootful refusal", err)
+		}
+	})
 }
