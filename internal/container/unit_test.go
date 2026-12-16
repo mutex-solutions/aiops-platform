@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -1058,10 +1057,8 @@ func TestUnitTargetOfAHomeThatHoldsAGlobCharacter(t *testing.T) {
 	}
 	w := newWorldIn(t, home)
 	w.systemd, w.badFragment = true, true
-	expectfail.Run(t, "Unit globs the parent of compose.yaml, so a home path with a glob character loses the target", func(t testing.TB) {
-		r, err := w.unit("state")
-		if err == nil || r.Target != "systemd" {
-			t.Errorf("state of a fragment that does not read in home %s: %+v, %v; want the error and target systemd", home, r, err)
-		}
-	})
+	r, err := w.unit("state")
+	if err == nil || r.Target != "systemd" {
+		t.Errorf("state of a fragment that does not read in home %s: %+v, %v; want the error and target systemd", home, r, err)
+	}
 }

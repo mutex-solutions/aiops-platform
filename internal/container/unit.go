@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -468,8 +469,8 @@ func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitRep
 	}
 	if err != nil {
 		var target string
-		if files, _ := filepath.Glob(filepath.Join(filepath.Dir(s.file), "*.service")); len(files) == 1 {
-			target = r.target(ctx, strings.TrimSuffix(filepath.Base(files[0]), ".service"))
+		if files, _ := fs.Glob(os.DirFS(filepath.Dir(s.file)), "*.service"); len(files) == 1 {
+			target = r.target(ctx, strings.TrimSuffix(files[0], ".service"))
 		}
 		return launch.UnitReport{Target: target}, err
 	}
