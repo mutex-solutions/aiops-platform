@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -42,18 +40,14 @@ func TestPerKeyClassNamedProvider(t *testing.T) {
 			"  provider: {provider: open, consumer: open}\n  other: {provider: bound, consumer: open}\nremote: callback\nsuite: 1\n",
 		"x.proto": pythonProto("Echo") + "message OTHER {}\n",
 	})
-	expectfail.Run(t, "the layout check takes a key named provider for a single class", func(t testing.TB) {
-		if problems := layout(d); len(problems) != 0 || !slices.Equal(d.keys, []string{"other", "provider"}) {
-			t.Errorf("layout: %q, keys %q; want both classes", problems, d.keys)
-		}
-	})
-	expectfail.Run(t, "the Python name check misses keys beside a key named provider", func(t testing.TB) {
-		if problems := pythonNames(d); !slices.ContainsFunc(problems, func(p string) bool {
-			return strings.Contains(p, "the key OTHER") && strings.Contains(p, "the message OTHER")
-		}) {
-			t.Errorf("Python names: %q; want a collision between OTHER and the key other", problems)
-		}
-	})
+	if problems := layout(d); len(problems) != 0 || !slices.Equal(d.keys, []string{"other", "provider"}) {
+		t.Errorf("layout: %q, keys %q; want both classes", problems, d.keys)
+	}
+	if problems := pythonNames(d); !slices.ContainsFunc(problems, func(p string) bool {
+		return strings.Contains(p, "the key OTHER") && strings.Contains(p, "the message OTHER")
+	}) {
+		t.Errorf("Python names: %q; want a collision between OTHER and the key other", problems)
+	}
 }
 
 // The Python name rule of the definition lint (ADR-048 decision 31; ADR-063 decision 13;

@@ -54,7 +54,7 @@ func pythonNames(d *definition) []string {
 		return nil // layout reports it
 	}
 	var keys, hooks []string
-	if _, single := f.Class["provider"]; single {
+	if f.singleClass() {
 		if f.Key != "" {
 			keys = append(keys, f.Key)
 		}

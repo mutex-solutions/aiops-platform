@@ -305,6 +305,10 @@ var (
 
 func oneOf(v string, allowed ...string) bool { return slices.Contains(allowed, v) }
 
+// A mapping under provider is a class for a key of that name; only a
+// scalar provider names one side of a single class.
+func (f file) singleClass() bool { return f.Class["provider"].Kind == yaml.ScalarNode }
+
 // layout reads definition.yaml strictly, checks its fixed layout and sets d.keys.
 func layout(d *definition) []string {
 	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
@@ -345,7 +349,7 @@ func layout(d *definition) []string {
 		bad("no key")
 	}
 	classes := map[string]map[string]string{}
-	if _, single := f.Class["provider"]; single {
+	if f.singleClass() {
 		classes[f.Key] = map[string]string{}
 		for side, n := range f.Class {
 			classes[f.Key][side] = n.Value
