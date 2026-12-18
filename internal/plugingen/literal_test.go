@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire version belongs to the selected module directory, not a sibling
@@ -73,6 +75,26 @@ func TestConfigExamplesRequireJSON(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "sample.json") || !strings.Contains(err.Error(), "JSON") {
 		t.Errorf("got %v; want a JSON diagnostic naming sample.json", err)
 	}
+}
+
+// MaxFileBytes bounds the example file, not the intermediate representation
+// of its strings. The byte after the limit still counts, even as whitespace.
+func TestExampleFileLimit(t *testing.T) {
+	const prefix, suffix = `{"name": "`, `"}`
+	name := strings.Repeat("\u0085", (boot.MaxFileBytes-len(prefix)-len(suffix))/2)
+	src := []byte(prefix + name + suffix)
+	if len(src) != boot.MaxFileBytes {
+		t.Fatal("the fixture must be exactly at the byte limit")
+	}
+	if _, err := ParseExample("large.json", append(src, ' ')); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("one byte over the limit: %v; want a size refusal", err)
+	}
+	got, err := ParseExample("large.json", src)
+	expectfail.Run(t, "the layer reader measures the expanded JSON escapes instead of the example file", func(t testing.TB) {
+		if err != nil || !reflect.DeepEqual(got, map[string]any{"name": name}) {
+			t.Errorf("at the byte limit: %v; want the original string", err)
+		}
+	})
 }
 
 // Valid JSON escapes must reach the layer reader with their JSON meaning,
