@@ -16,7 +16,6 @@ import (
 	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The part Unit of the toolbox (ADR-061 decisions 47 and 48; ADR-047 decisions 30, 33,
@@ -679,40 +678,38 @@ func TestUnitRefusesAFragmentWithASecondService(t *testing.T) {
 // not make the container of that home this home's (ADR-047 decisions 30 and 36 to 38;
 // S2b report §4 (cj) 1).
 func TestUnitRefusesAFragmentWithAWrongUserOrIdentityMount(t *testing.T) {
-	expectfail.Run(t, "Unit accepts a fragment with a wrong user or identity mount", func(t testing.TB) {
-		for _, c := range []struct {
-			name, bad string
-			foreign   bool
-		}{
-			{"another user", "user", false},
-			{"a mount that is not a bind", "type", false},
-			{"a source of another home", "source", true},
-			{"another target", "target", false},
-			{"a read-write mount", "readonly", false},
-		} {
-			w := newWorld(t)
-			w.fragBad = c.bad
-			other := filepath.Join(filepath.Dir(w.home), "another-home", "remote", "instances", "acme", "echo-remote")
-			if c.foreign {
-				w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", project: caseUnit, running: true, pid: 3,
-					mounts: []mount{{"bind", other, "/aiops/identity", false}}, networks: []string{caseUnit}})
+	for _, c := range []struct {
+		name, bad string
+		foreign   bool
+	}{
+		{"another user", "user", false},
+		{"a mount that is not a bind", "type", false},
+		{"a source of another home", "source", true},
+		{"another target", "target", false},
+		{"a read-write mount", "readonly", false},
+	} {
+		w := newWorld(t)
+		w.fragBad = c.bad
+		other := filepath.Join(filepath.Dir(w.home), "another-home", "remote", "instances", "acme", "echo-remote")
+		if c.foreign {
+			w.boxes = append(w.boxes, &box{name: caseUnit, image: caseRef, digest: caseDigest, user: "65532:65532", project: caseUnit, running: true, pid: 3,
+				mounts: []mount{{"bind", other, "/aiops/identity", false}}, networks: []string{caseUnit}})
+		}
+		r, err := w.unit("state")
+		if err != nil || r.Target != "compose" ||
+			c.foreign && (r.Container == nil || len(r.Container.Binds) != 1 || r.Container.Binds[0].Source != other) {
+			t.Errorf("state of a fragment with %s: %+v, %v; want the facts and no error", c.name, r, err)
+		}
+		for _, action := range []string{"start", "stop", "pull"} {
+			w.calls = nil
+			if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
+				t.Errorf("%s of a fragment with %s: %v, ran %q; want it refused with nothing run", action, c.name, err, w.calls)
 			}
-			r, err := w.unit("state")
-			if err != nil || r.Target != "compose" ||
-				c.foreign && (r.Container == nil || len(r.Container.Binds) != 1 || r.Container.Binds[0].Source != other) {
-				t.Errorf("state of a fragment with %s: %+v, %v; want the facts and no error", c.name, r, err)
-			}
-			for _, action := range []string{"start", "stop", "pull"} {
-				w.calls = nil
-				if _, err := w.unit(action); err == nil || !strings.Contains(err.Error(), "is not the fragment that install renders") || !onlyComposeConfig(w.calls) {
-					t.Errorf("%s of a fragment with %s: %v, ran %q; want it refused with nothing run", action, c.name, err, w.calls)
-				}
-				if c.foreign && (w.box(caseUnit) == nil || !w.box(caseUnit).running) {
-					t.Errorf("%s of a fragment with %s changed the instance of another home", action, c.name)
-				}
+			if c.foreign && (w.box(caseUnit) == nil || !w.box(caseUnit).running) {
+				t.Errorf("%s of a fragment with %s changed the instance of another home", action, c.name)
 			}
 		}
-	})
+	}
 }
 
 // On the systemd target start asks the service manager to start the unit of the name only

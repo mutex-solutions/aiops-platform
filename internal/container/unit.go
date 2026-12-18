@@ -53,7 +53,10 @@ type spec struct {
 // shape than install renders is read as far as it goes and noted in odd, which the
 // actions that run the fragment refuse and state, which judges nothing, does not.
 func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
-	s := spec{file: filepath.Join(home, "remote", "units", filepath.FromSlash(id), "compose.yaml")}
+	s := spec{
+		file:   filepath.Join(home, "remote", "units", filepath.FromSlash(id), "compose.yaml"),
+		source: filepath.Join(home, filepath.FromSlash("remote/instances/"+id)),
+	}
 	if _, err := os.Stat(s.file); err != nil {
 		return s, err
 	}
@@ -69,20 +72,22 @@ func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 		Services map[string]struct {
 			ContainerName string `json:"container_name"`
 			Image, User   string
-			Volumes       []struct{ Type, Source, Target string }
+			Volumes       []struct {
+				Type, Source, Target string
+				ReadOnly             bool `json:"read_only"`
+			}
 		}
 	}
 	if err := json.Unmarshal(out, &c); err != nil {
 		return s, fmt.Errorf("docker compose config of %s: %w", s.file, err)
 	}
 	in, ok := c.Services["instance"]
-	if !ok || len(c.Services) != 1 || len(in.Volumes) != 1 || in.ContainerName != c.Name || c.Name != unitName(id) {
+	if !ok || len(c.Services) != 1 || len(in.Volumes) != 1 || in.ContainerName != c.Name || c.Name != unitName(id) ||
+		in.User != unitUser || in.Volumes[0].Type != "bind" || unescape(in.Volumes[0].Source) != s.source ||
+		unescape(in.Volumes[0].Target) != identity || !in.Volumes[0].ReadOnly {
 		s.odd = fmt.Errorf("%s is not the fragment that install renders", s.file)
 	}
 	s.name, s.image, s.user = c.Name, unescape(in.Image), in.User
-	if len(in.Volumes) > 0 {
-		s.source = unescape(in.Volumes[0].Source)
-	}
 	_, s.digest, _ = strings.Cut(s.image, "@")
 	return s, nil
 }
