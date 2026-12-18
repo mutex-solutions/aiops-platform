@@ -15,7 +15,7 @@
 
 Decision 29 has the acceptance test of each deliverable committed, failing, before the code that makes it pass, marked as expected to fail "in a way that `make check` reports and counts", with the mark removed by the commit that makes the test pass, "so no commit on the branch fails `make check`". It names the S2a history as the failing it is meant to prevent (s2a-report, rows 32b and §6.2).
 
-Every commit of this line passes `make check` (§5), and no test of a deliverable lands with its code. The line was written again on `62675bd` after the owner's answers of 2026-11-29, so that no exception to the decision remains, and once more after the second check of the line, which found that `make check` neither listed nor counted the eight marks of the stand-ins in `fbb1e73`.
+Every commit of this line must pass `make check` (§5), and no test of a deliverable lands with its code. The line was written again on `62675bd` after the owner's answers of 2026-11-29, so that no exception to the decision remains, and once more after the second check of the line, which found that `make check` neither listed nor counted the eight marks of the stand-ins in `fbb1e73`.
 
 The mark, `sdk/testkit/expectfail`, and the report that reads it come first, before the first commit that marks a test of other code:
 
@@ -3032,9 +3032,66 @@ alternative of printing a line for each success would change the CLI.
      Both layout and Python name checks now read all keys of the latter
      form, as the generator does (ADR-060 decision 7; ADR-048 decision 31).
 
+- (cj) **Sixteenth whole-step round on `a0ca2e08`**, 2026-12-16.
+  Six reviews found one medium and four low issues. The archive runs
+  exposed a further low issue in the log of a proxy report. The following
+  fixes were made on 2026-12-18.
+  1. **Identity mount and user** (medium). `093302f7` requires the
+     rendered user and one read-only bind of this home's instance directory
+     at `/aiops/identity`. Start, stop and pull refuse a mismatched fragment;
+     state still returns facts. A different home's container is left alone
+     (ADR-047 decisions 30 and 36 to 38).
+  2. **References in examples** (low). `7bcb5d7e` checks the decoded
+     tree of an instantiable plugin's example for environment or file
+     references, including nested values and JSON escapes. A literal
+     backslash is not decoded twice (ADR-047 decision 12).
+  3. **Example size** (low). `b4b35e0f` checks the original file against
+     `MaxFileBytes` before translating JSON strings for the layer reader.
+     The separate bound on the generated manifest stands (ADR-048 decision 35).
+  4. **Example encoding** (low). `6e2ed2ee` exercises the UTF-8 requirement
+     at both the Go writer and step 3, including a byte order mark, UTF-16,
+     UTF-32 and invalid UTF-8 (ADR-048 decision 35).
+  5. **Adapter selection** (low). `029ef044` keeps the Python output for
+     callback definitions and definitions that own a remote hook without
+     asking for a Go contribution adapter. Only `contrib` gets that adapter
+     (ADR-063 decision 13; ADR-048 decision 31).
+  6. **A report on recheck** (additional low). `de3c00c4` includes the
+     recovery reason in the existing log line when the endpoint reappears
+     after the last lookup. The mount already had this reason. There is
+     still one log line per report (ADR-041 decision 18; ADR-061 decision 52).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round sixteen and the archive runs, 2026-12-18.** The original test
+commit `315751ee` failed `make check` on two workers: the marked assertion
+sometimes passed. In ten race-built runs the instance received no `Bye`
+five times and the assertion passed five times. The two timers could
+expire together. A passing retry would not resolve this failure.
+
+Before publication the line was rebuilt from `0f08bf3d`. `b861c6fb` uses
+the existing dial hook to put 200 ms between deadline setup and the dial,
+separating the hard stop from the computed deadline by about 40 ms.
+Only the missing `Bye` is marked. On the old implementation the unmarked
+assertion failed in 20 of 20 runs and the strict mark observed the failure
+in 40 of 40 runs. `44f31778` removes the mark and applies the same runtime
+fix as the earlier `e0314abc`; the test passed 40 race-built runs.
+The remaining 34 commits were replayed. The review headings in §4 (cf)
+to (cj) identify the original checkouts. Their counterparts on this line
+are `dee3ee2b`, `4167dbd6`, `1b79a341`, `ac6e528f` and `5e0169d9`,
+respectively. Per-commit checks must cover the new hashes, not the old ones.
+
+The race-built container tests used simulated commands. The unit renderer,
+authoring, plugingen, boot, adapter generator, definition lint and Python
+name tests passed under the race detector. Boot retained 100% statement
+coverage. The example at the byte limit passed and one extra byte failed.
+Both encoding guards detected a reader that stripped a byte order mark and
+one that replaced invalid bytes. On `3fdac96f` a reconnect report lacked
+its reason. The recheck case reproduced the omission at both load and
+reconnect. Both that case and the lost-session case passed five race-built
+repetitions after the fix, as did the proxy and echo test packages in a
+separate run.
 
 **Round fifteen, 2026-12-16.** The Go example test reproduced the two
 escape failures and a changed string containing a Unicode line break.
