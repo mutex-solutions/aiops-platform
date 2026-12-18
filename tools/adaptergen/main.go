@@ -211,6 +211,12 @@ func generate(ctx context.Context, root, tmp string) (map[string][]byte, error) 
 		if err != nil {
 			return nil, err
 		}
+		// ADR-048 decision 31: a definition marked callback, or owning a hook marked
+		// remote, has its Python module, which pythonFiles writes. The remote adapter
+		// stays that of a definition marked contrib (ADR-063 decision 13).
+		if d.Remote != "contrib" {
+			continue
+		}
 		b, err := adapter(f, d, files)
 		if err != nil {
 			return nil, err
