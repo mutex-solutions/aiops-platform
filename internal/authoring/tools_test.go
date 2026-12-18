@@ -12,7 +12,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -294,44 +293,42 @@ func TestVetExampleReferencesInJSONStrings(t *testing.T) {
 		{"literal backslash", `{"name":"loud","token":"\\u0024{env:TOKEN}"}`, ""},
 		{"secret reference", `{"name":"loud","token":"${secret:token}"}`, ""},
 	}
-	expectfail.Run(t, "step 3 searches example bytes, missing escaped and nested references", func(t testing.TB) {
-		for _, c := range cases {
-			dir := t.TempDir()
-			files := map[string]string{
-				"go.mod":                 "module example.com/acme/echo\n\ngo 1.26.0\n",
-				"plugin.go":              "package echo\n",
-				"plugin.yaml":            manifest,
-				"testdata/config/a.json": `{"name": "loud"}`,
+	for _, c := range cases {
+		dir := t.TempDir()
+		files := map[string]string{
+			"go.mod":                 "module example.com/acme/echo\n\ngo 1.26.0\n",
+			"plugin.go":              "package echo\n",
+			"plugin.yaml":            manifest,
+			"testdata/config/a.json": `{"name": "loud"}`,
+		}
+		if c.file == "" {
+			files["testdata/config/a.json"] = c.body
+		} else {
+			files[c.file] = c.body
+		}
+		for name, body := range files {
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
 			}
-			if c.file == "" {
-				files["testdata/config/a.json"] = c.body
-			} else {
-				files[c.file] = c.body
-			}
-			for name, body := range files {
-				p := filepath.Join(dir, filepath.FromSlash(name))
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			ds, err := Tools{}.Vet(ctx, dir)
-			if err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-			if c.file == "" {
-				if len(ds) != 0 {
-					t.Errorf("%s: Vet = %+v; want no finding", c.name, ds)
-				}
-				continue
-			}
-			if len(ds) != 1 || ds[0].Check != "3" || ds[0].File != c.file || !strings.Contains(ds[0].Text, "a config example of an instantiable plugin holds a reference") {
-				t.Errorf("%s: Vet = %+v; want one finding of step 3 on %s holding a reference", c.name, ds, c.file)
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
 			}
 		}
-	})
+		ds, err := Tools{}.Vet(ctx, dir)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if c.file == "" {
+			if len(ds) != 0 {
+				t.Errorf("%s: Vet = %+v; want no finding", c.name, ds)
+			}
+			continue
+		}
+		if len(ds) != 1 || ds[0].Check != "3" || ds[0].File != c.file || !strings.Contains(ds[0].Text, "a config example of an instantiable plugin holds a reference") {
+			t.Errorf("%s: Vet = %+v; want one finding of step 3 on %s holding a reference", c.name, ds, c.file)
+		}
+	}
 }
 
 // The lint data that aiopsctl hands to boot: the SPDX license list it embeds, licenses

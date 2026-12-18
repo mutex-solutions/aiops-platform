@@ -575,11 +575,27 @@ func examples(dir string) []launch.Diagnostic {
 		}
 		if err != nil {
 			out = append(out, launch.Diagnostic{Check: "3", File: rel, Text: "a config example that does not validate against the derived schema: " + err.Error()})
-		} else if m.Instantiable && (bytes.Contains(src, []byte("${env:")) || bytes.Contains(src, []byte("${file:"))) {
+		} else if m.Instantiable && exampleRef(tree) {
 			out = append(out, launch.Diagnostic{Check: "3", File: rel, Text: "a config example of an instantiable plugin holds a reference, which the bundle of an installed artifact may not (check 8; ADR-047 decision 12)"})
 		}
 	}
 	return out
+}
+
+// exampleRef reports whether v, the parsed config tree of a config example, holds a
+// reference that the bundle of an installed artifact may not: ${env:} or ${file:}
+// (ADR-047 decision 12; ADR-060 decision 57). The tree is read rather than the bytes,
+// so a reference written with a JSON escape is found as well as a nested one.
+func exampleRef(v any) bool {
+	switch x := v.(type) {
+	case launch.Ref:
+		return x.Scheme == "env" || x.Scheme == "file"
+	case map[string]any:
+		return slices.ContainsFunc(slices.Collect(maps.Values(x)), exampleRef)
+	case []any:
+		return slices.ContainsFunc(x, exampleRef)
+	}
+	return false
 }
 
 // event is one line of go test -json: Package names the package of a test event,
