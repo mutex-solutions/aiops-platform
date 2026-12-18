@@ -618,6 +618,18 @@ func TestScalarTyping(t *testing.T) {
 	}
 }
 
+func TestParseConfigExample(t *testing.T) {
+	got, err := ParseConfigExample("case.json", []byte(`{"name":"\\\/\ud83d\ude00`+"\u0085"+`"}`))
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"name": "\\/😀\u0085"}) {
+		t.Errorf("JSON strings: %#v, %v", got, err)
+	}
+	for _, bad := range []string{"k: 1", `{"a":1,"\u0061":2}`, "\ufeff{}", "{\"k\":\"\xff\"}"} {
+		if _, err := ParseConfigExample("case.json", []byte(bad)); err == nil {
+			t.Errorf("accepted %q as an example", bad)
+		}
+	}
+}
+
 // ParseConfig reads one row config as a layer does and returns the tree the launcher
 // hands the row; every rule of the layer parser holds.
 func TestParseConfig(t *testing.T) {

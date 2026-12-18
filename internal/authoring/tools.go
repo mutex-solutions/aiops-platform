@@ -568,7 +568,7 @@ func examples(dir string) []launch.Diagnostic {
 		src, err := os.ReadFile(f)
 		var tree any
 		if err == nil {
-			tree, err = plugingen.ParseExample(rel, src)
+			tree, err = boot.ParseConfigExample(rel, src)
 		}
 		if err == nil {
 			err = v.Validate(tree)

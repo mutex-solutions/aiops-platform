@@ -11,7 +11,6 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The wire version belongs to the selected module directory, not a sibling
@@ -86,15 +85,13 @@ func TestExampleFileLimit(t *testing.T) {
 	if len(src) != boot.MaxFileBytes {
 		t.Fatal("the fixture must be exactly at the byte limit")
 	}
-	if _, err := ParseExample("large.json", append(src, ' ')); err == nil || !strings.Contains(err.Error(), "limit") {
+	if _, err := boot.ParseConfigExample("large.json", append(src, ' ')); err == nil || !strings.Contains(err.Error(), "limit") {
 		t.Fatalf("one byte over the limit: %v; want a size refusal", err)
 	}
-	got, err := ParseExample("large.json", src)
-	expectfail.Run(t, "the layer reader measures the expanded JSON escapes instead of the example file", func(t testing.TB) {
-		if err != nil || !reflect.DeepEqual(got, map[string]any{"name": name}) {
-			t.Errorf("at the byte limit: %v; want the original string", err)
-		}
-	})
+	got, err := boot.ParseConfigExample("large.json", src)
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"name": name}) {
+		t.Errorf("at the byte limit: %v; want the original string", err)
+	}
 }
 
 // Valid JSON escapes must reach the layer reader with their JSON meaning,
@@ -106,13 +103,13 @@ func TestParseExampleJSONStrings(t *testing.T) {
 		{`{"name":"\\/\\ud83d\\uDE00"}`, `\/\ud83d\uDE00`},
 		{`{"name":"a` + "\u0085\u2028\u2029" + `b"}`, "a\u0085\u2028\u2029b"},
 	} {
-		got, err := ParseExample("example.json", []byte(tc.src))
+		got, err := boot.ParseConfigExample("example.json", []byte(tc.src))
 		if err != nil || !reflect.DeepEqual(got, map[string]any{"name": tc.want}) {
 			t.Errorf("ParseExample(%q) = %v, %v; want name %q", tc.src, got, err, tc.want)
 		}
 	}
 	for _, bad := range []string{`{"name":"\ud800"}`, `{"name":"\udc00"}`, `{"a/b":1,"a\/b":2}`, `{"😀":1,"\ud83d\ude00":2}`} {
-		if _, err := ParseExample("example.json", []byte(bad)); err == nil {
+		if _, err := boot.ParseConfigExample("example.json", []byte(bad)); err == nil {
 			t.Errorf("accepted an unpaired surrogate or a duplicate key in %s", bad)
 		}
 	}

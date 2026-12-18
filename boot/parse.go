@@ -2,13 +2,16 @@ package boot
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -716,8 +719,25 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 // string, launch.Ref, []any and map[string]any. plugingen reads the row config of a
 // generated cycle test with it.
 func ParseConfig(file string, data []byte) (any, error) {
+	return parseConfig(file, data, false)
+}
+
+// ParseConfigExample reads a UTF-8 JSON example under the rules of ParseConfig
+// (ADR-048 decision 35). MaxFileBytes bounds the input, not the YAML escapes
+// used internally to preserve the meanings of JSON strings.
+func ParseConfigExample(file string, data []byte) (any, error) {
+	return parseConfig(file, data, true)
+}
+
+func parseConfig(file string, data []byte, example bool) (any, error) {
 	if len(data) > MaxFileBytes {
 		return nil, &Error{File: file, Rule: RuleLimit, Msg: "a config is larger than " + strconv.Itoa(MaxFileBytes) + " bytes"}
+	}
+	if example {
+		if !utf8.Valid(data) || !json.Valid(data) {
+			return nil, &Error{File: file, Rule: RuleSyntax, Msg: "a config example must be UTF-8 JSON"}
+		}
+		data = regexp.MustCompile(exampleEscapes).ReplaceAllFunc(data, layerEscape)
 	}
 	root, err := parseDocument(file, data)
 	if err != nil {
@@ -732,6 +752,28 @@ func ParseConfig(file string, data []byte) (any, error) {
 		return nil, p.err(root, RuleType, "", "config must be a mapping")
 	}
 	return plain(v), nil
+}
+
+// Match escaped backslashes first, so a literal backslash followed by u
+// or / is not interpreted a second time. JSON syntax is checked first.
+const exampleEscapes = `\\\\|\\/|\\u[dD][89aAbB][[:xdigit:]]{2}\\u[dD][c-fC-F][[:xdigit:]]{2}|[\x{7f}-\x{9f}\x{2028}\x{2029}]`
+
+// Translate only the string forms the YAML reader interprets differently.
+// Decoding a whole object into a map would lose duplicate keys.
+func layerEscape(token []byte) []byte {
+	switch string(token) {
+	case `\\`:
+		return token
+	case `\/`:
+		return []byte("/")
+	}
+	if token[0] == '\\' { // a complete UTF-16 surrogate pair
+		var text string
+		_ = json.Unmarshal([]byte(`"`+string(token)+`"`), &text)
+		return []byte(text)
+	}
+	r, _ := utf8.DecodeRune(token)
+	return fmt.Appendf(nil, `\u%04x`, r)
 }
 
 // parseProfile reads profile.yaml: {bundles: [name, ...], minStability: <stability>},

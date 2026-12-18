@@ -31,10 +31,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -198,39 +196,6 @@ func Check(dir string) error {
 	return nil
 }
 
-// Match escaped backslashes first, so a literal backslash followed by u
-// or / is not interpreted a second time. JSON syntax is checked first.
-var exampleEscapes = regexp.MustCompile(`\\\\|\\/|\\u[dD][89aAbB][[:xdigit:]]{2}\\u[dD][c-fC-F][[:xdigit:]]{2}|[\x{7f}-\x{9f}\x{2028}\x{2029}]`)
-
-// ParseExample checks the JSON syntax common to both manifest writers,
-// then applies the launcher's mapping, duplicate-key and layer rules.
-func ParseExample(file string, src []byte) (any, error) {
-	if len(src) > boot.MaxFileBytes {
-		return boot.ParseConfig(file, src) // report the original size before normalization
-	}
-	if !utf8.Valid(src) || !json.Valid(src) {
-		return nil, fmt.Errorf("%s: a config example must be UTF-8 JSON", file)
-	}
-	// Translate only the string forms the YAML layer reader interprets
-	// differently. Decoding a whole object into a map would lose duplicates.
-	src = exampleEscapes.ReplaceAllFunc(src, func(token []byte) []byte {
-		switch string(token) {
-		case `\\`:
-			return token
-		case `\/`:
-			return []byte("/")
-		}
-		if token[0] == '\\' { // a complete UTF-16 surrogate pair
-			var text string
-			_ = json.Unmarshal([]byte(`"`+string(token)+`"`), &text)
-			return []byte(text)
-		}
-		r, _ := utf8.DecodeRune(token)
-		return fmt.Appendf(nil, `\u%04x`, r)
-	})
-	return boot.ParseConfig(file, src)
-}
-
 // configExamples sets the root examples of the configSchema of g to the config examples
 // testdata/config/*.json of the plugin in dir, in the byte order of their names, each
 // read as a layer reads a row config: the first is the config of the row that plugin
@@ -247,7 +212,7 @@ func configExamples(dir string, g *plugin.Generated) error {
 		if err != nil {
 			return err
 		}
-		tree, err := ParseExample(f, src)
+		tree, err := boot.ParseConfigExample(f, src)
 		if err != nil {
 			return err
 		}
