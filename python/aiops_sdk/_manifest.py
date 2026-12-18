@@ -235,7 +235,7 @@ def _examples(plugin_dir: Path) -> list | None:
 
     They are the root examples of the configSchema, as plugingen writes them for a Go
     plugin (ADR-048 decision 35; ADR-047 decision 12). Each file is one JSON object:
-    boot.ParseConfig refuses a duplicate key at any depth and a root that is not a
+    boot.ParseConfigExample refuses a duplicate key at any depth and a root that is not a
     mapping, and JSON holds no NaN or Infinity.
     """
     found = sorted((plugin_dir / "testdata" / "config").glob("*.json"), key=lambda p: p.name.encode())
@@ -258,8 +258,24 @@ def _example(path: Path) -> dict:
     def reject(name: str):
         raise ValueError(f"{name} is not a JSON value")
 
+    # Match boot.MaxDepth: count the root and every value, but not map keys.
+    def check_depth(node: object, depth: int = 1) -> None:
+        if depth > 32:
+            raise ValueError("nesting deeper than 32")
+        if isinstance(node, (list, dict)):
+            for child in node.values() if isinstance(node, dict) else node:
+                check_depth(child, depth + 1)
+
     try:
-        value = json.loads(path.read_bytes().decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject)
+        limit = 1 << 20  # boot.MaxFileBytes, before UTF-8 decoding
+        with path.open("rb") as source:
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(f"a config is larger than {limit} bytes")
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject)
+        check_depth(value)
+    except RecursionError as e:
+        raise ManifestError(f"{path.name}: the config example does not read: nesting deeper than 32") from e
     except (OSError, ValueError) as e:
         raise ManifestError(f"{path.name}: the config example does not read: {e}") from e
     if not isinstance(value, dict):
