@@ -5,7 +5,7 @@
   condition; the section "Owner answers of 2026-11-27" records them as decisions 38 to
   69. S2a is merged into `main` (`d124a40`), and on the owner's word S2b code starts on
   the branch `s2b/integration` in parallel with the call-path gate that runs on that
-  merge commit (decision 70).
+  merge commit (decision 70). The closing [exit report](../design/s2b-exit-report.md), added by a separate documentation-only commit on top of `07708714`, records the clean review and passing CI on `07708714` under G5-D31 (2026-12-19).
 - Scope: roadmap step S2b (`08-profiles-roadmap-adrs.md` §2.1). It turns the S2b text of
   the roadmap into decidable work and working rules, as ADR-060 did for S2a. It changes no
   decision of `00-decisions.md` by itself: every point where an answer would change one
@@ -166,7 +166,7 @@ gaps:
 - The deployment unit is a compose fragment, a systemd unit or a Helm values entry
   (`08:1292`), and `deploy/compose` and `deploy/helm` arrive at S7 (ADR-060 decision 22).
 - Nothing is published outside the private repository (`08:1348` L14; ADR-057 decision
-  5), and the Python SDK is a package that an author installs. The gRPC runtime of the
+  5), and the Python SDK is a package that an author installs. Note of 2026-12-18: the repository is public; the owner's S2b-only confirmation is recorded after decision 32, and the general L14 gate remains open. The gRPC runtime of the
   Python SDK is an unread entry that blocks until read (`08:1347` L13; licence:68). The
   line caps count Go only. The name lint and suite neutrality (U1, U3) read every file
   under `sdk/`, `boot/` and `loader/`, a proto included, and nothing at the repository
@@ -1264,6 +1264,14 @@ gaps:
     approval of an exit report, `docs/design/s2b-exit-report.md` (the working record
     `docs/design/s2b-report.md` holds its evidence), in the form of the S2a
     report: every decision of this ADR with its status and its evidence.
+    Note of 2026-12-18. The project repository is now public. The owner
+    confirmed the required written publication and Apache-2.0 contribution
+    authorization for S2b only. The test registry, images, packages and keys
+     remain local to the tests. For S2b the earlier sentence 'Nothing is
+     published outside the private repository' is superseded as to visibility:
+     the repository is public. No permission for other stages (including S8a
+     content) or for the public 0.1.0 release follows, and the exclusions of
+     ADR-056 stay in place.
 33. **A written requirement is never weakened.** Where the work finds that a line of the
     documents cannot be built as written, the work stops on that point and the owner is
     asked, with the lines the answer would edit; a note "as built" never stands in for
