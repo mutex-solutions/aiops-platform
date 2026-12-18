@@ -11,8 +11,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -370,11 +368,9 @@ func TestPythonObjectStartingWithDigit(t *testing.T) {
 			}
 			continue
 		}
-		expectfail.Run(t, "the generator emits Python objects starting with digits", func(t testing.TB) {
-			if err == nil || !strings.Contains(err.Error(), tc.bad) || !strings.Contains(err.Error(), "digit") {
-				t.Errorf("%s: got %v; want a leading digit refusal", tc.bad, err)
-			}
-		})
+		if err == nil || !strings.Contains(err.Error(), tc.bad) || !strings.Contains(err.Error(), "digit") {
+			t.Errorf("%s: got %v; want a leading digit refusal", tc.bad, err)
+		}
 	}
 }
 

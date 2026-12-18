@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -42,11 +40,9 @@ func TestPythonObjectStartingWithDigit(t *testing.T) {
 	})
 	problems := pythonNames(d)
 	for _, bad := range []string{"1ABC", "2X_SEEN"} {
-		expectfail.Run(t, "the definition lint accepts Python objects starting with digits", func(t testing.TB) {
-			if !slices.ContainsFunc(problems, func(s string) bool { return strings.Contains(s, bad) && strings.Contains(s, "digit") }) {
-				t.Errorf("%s: got %q; want a leading digit refusal", bad, problems)
-			}
-		})
+		if !slices.ContainsFunc(problems, func(s string) bool { return strings.Contains(s, bad) && strings.Contains(s, "digit") }) {
+			t.Errorf("%s: got %q; want a leading digit refusal", bad, problems)
+		}
 	}
 }
 

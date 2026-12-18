@@ -275,12 +275,14 @@ func (m *Module) Attribute(kind, key string) error {
 	return nil
 }
 
-// add records a name of the module, refusing a keyword of Python and a name that the
-// module already holds.
+// add records a module name. Object maps separators to underscores, but a
+// leading digit still cannot start a Python identifier.
 func (m *Module) add(kind, name string) error {
 	switch {
 	case name == "":
 		return m.refuse(fmt.Errorf("%s: no name", kind))
+	case digit(name[0]):
+		return m.refuse(fmt.Errorf("%s: %s starts with a digit and is not a Python identifier (ADR-048 decision 31)", kind, name))
 	case Keyword(name):
 		return m.refuse(fmt.Errorf("%s: %s is a keyword of Python 3.12.16 (ADR-048 decision 31)", kind, name))
 	case m.seen[name] != "":
