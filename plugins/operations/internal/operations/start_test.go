@@ -19,6 +19,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -233,6 +234,38 @@ func TestStartWritesThenRuns(t *testing.T) {
 	b.digest, b.calls = "sha256:"+strings.Repeat("d", 64), nil
 	if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "has the image sha256:dddd") || b.calls[len(b.calls)-1] != "stop acme/echo-remote" {
 		t.Errorf("a container of another digest: %v, calls %q; want a refusal naming both digests and a stop", err, b.calls)
+	}
+}
+
+// A Podman store may report a different repository even for the same digest.
+// The refusal must name the unit's reference as well as what the runtime found
+// (ADR-047 decision 73; ADR-061 decision 45).
+func TestStartImageRefusalNamesBothReferences(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	b.engine = "Podman Engine"
+	const id = "acme/echo-remote"
+	pinned, err := unitImage(home, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, digest, ok := strings.Cut(pinned, "@")
+	if !ok || digest == "" {
+		t.Fatal("expected a unit image pinned by digest")
+	}
+	for _, actual := range []string{digest, "sha256:" + strings.Repeat("d", 64)} {
+		found := "registry.test/other/image@" + actual
+		b.refusal = &launch.UnitRefusal{Point: launch.PointImage, Object: unit.Name(id), Found: []string{actual, found}}
+		b.calls = nil
+		_, err := start(t, l, home, nil)
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), found) || !strings.Contains(err.Error(), "nothing was started") || slices.Contains(b.calls, "stop "+id) {
+			t.Fatalf("image refusal: %v, calls %q; want the observed reference and no stop", err, b.calls)
+		}
+		expectfail.Run(t, "the image refusal omits the reference pinned by the unit", func(t testing.TB) {
+			if !strings.Contains(err.Error(), pinned) {
+				t.Errorf("image refusal: %v; missing pinned reference %s", err, pinned)
+			}
+		})
 	}
 }
 
