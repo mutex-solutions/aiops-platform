@@ -12,6 +12,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/boot"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/templates"
 )
 
@@ -269,6 +270,68 @@ func TestVetExamplesOfAnInstantiablePlugin(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Step 3 reads the reference rule of an instantiable plugin's example from the
+// parsed config tree, so a reference written with a JSON escape or nested below
+// the root is still denied, while text that only resembles one is not (ADR-047
+// decision 12; ADR-048 decision 35).
+func TestVetExampleReferencesInJSONStrings(t *testing.T) {
+	manifest := "manifestVersion: \"1.0\"\nid: aiops/echo\nversion: 0.1.0\ntitle: Echo\nlicense: Apache-2.0\npublisher: {id: aiops}\n" +
+		"stability: experimental\nscope: [process]\nruntimes: [inproc]\ninstantiable: true\nuses:\n  - {key: echoers, major: 0, as: need}\nprovides: []\n" +
+		"registers:\n  - {key: echoers, major: 0}\nhooks: []\n" +
+		"configSchema:\n  $schema: https://json-schema.org/draft/2020-12/schema\n  properties:\n    name: {type: string}\n  type: object\n" +
+		"durable: []\nrequires: {pluginApi: \"0.4\", definitions: {echoers: [\"0.2\"]}}\n"
+	ctx := t.Context()
+	cases := []struct {
+		name, body, file string
+	}{
+		{"escaped env", `{"name":"loud","token":"\u0024{env:TOKEN}"}`, "testdata/config/env.json"},
+		{"escaped file", `{"name":"loud","token":"\u0024{file:token.txt}"}`, "testdata/config/file.json"},
+		{"escaped brace", `{"name":"loud","token":"$\u007benv:TOKEN}"}`, "testdata/config/brace.json"},
+		{"nested env", `{"name":"loud","nested":{"list":["ok","\u0024{env:TOKEN}"]}}`, "testdata/config/nested.json"},
+		{"plain string", `{"name":"loud","token":"env:TOKEN"}`, ""},
+		{"literal backslash", `{"name":"loud","token":"\\u0024{env:TOKEN}"}`, ""},
+		{"secret reference", `{"name":"loud","token":"${secret:token}"}`, ""},
+	}
+	expectfail.Run(t, "step 3 searches example bytes, missing escaped and nested references", func(t testing.TB) {
+		for _, c := range cases {
+			dir := t.TempDir()
+			files := map[string]string{
+				"go.mod":                 "module example.com/acme/echo\n\ngo 1.26.0\n",
+				"plugin.go":              "package echo\n",
+				"plugin.yaml":            manifest,
+				"testdata/config/a.json": `{"name": "loud"}`,
+			}
+			if c.file == "" {
+				files["testdata/config/a.json"] = c.body
+			} else {
+				files[c.file] = c.body
+			}
+			for name, body := range files {
+				p := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ds, err := Tools{}.Vet(ctx, dir)
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if c.file == "" {
+				if len(ds) != 0 {
+					t.Errorf("%s: Vet = %+v; want no finding", c.name, ds)
+				}
+				continue
+			}
+			if len(ds) != 1 || ds[0].Check != "3" || ds[0].File != c.file || !strings.Contains(ds[0].Text, "a config example of an instantiable plugin holds a reference") {
+				t.Errorf("%s: Vet = %+v; want one finding of step 3 on %s holding a reference", c.name, ds, c.file)
+			}
+		}
+	})
 }
 
 // The lint data that aiopsctl hands to boot: the SPDX license list it embeds, licenses
