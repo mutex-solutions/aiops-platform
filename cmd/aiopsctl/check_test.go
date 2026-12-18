@@ -5,12 +5,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,17 +26,20 @@ const standingRule = "builds aiopsctl and the test binary and runs go test insid
 
 // checkReport is the report that plugin check --json prints, as this package reads it:
 // a package under cmd/ imports no operations definition (ADR-061 decision 28).
-type checkReport struct {
-	Steps []struct {
-		N             int
-		Name, Outcome string
-		Diagnostics   []struct {
-			Text    string
-			Warning bool
-		}
+type checkStep struct {
+	N             int
+	Name, Outcome string
+	Diagnostics   []struct {
+		Text    string
+		Warning bool
 	}
+}
+
+type checkReport struct {
+	Steps       []checkStep
 	Attestation []byte
 	NotRun      []int
+	Manifest    json.RawMessage
 }
 
 // The outcomes of a step.
@@ -123,26 +126,59 @@ func TestPluginCheckOnEveryPlugin(t *testing.T) {
 	})
 }
 
-// checkOne runs plugin check in the plugin directory dir and holds it to standing rule 2.
-func checkOne(t testing.TB, bin, home, repo, against, dir string) {
+func pluginCheckCommand(t testing.TB, bin, home, repo, against, dir string) *exec.Cmd {
 	args := []string{"plugin", "check", "--json"}
 	if strings.HasPrefix(dir, "examples/") {
 		args = append(args, "--against", against)
 	}
 	cmd := exec.CommandContext(t.Context(), bin, args...)
+	cmd.Dir = filepath.Join(repo, filepath.FromSlash(dir))
+	cmd.Env = append(os.Environ(), "AIOPS_HOME="+home)
+	if dir == "plugins/operations" {
+		// The package can take more than ten minutes under -race. Leave five
+		// minutes of the outer 20-minute bound for the other steps and T3.
+		cmd.Env = append(cmd.Env, "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -timeout=15m"))
+	}
+	return cmd
+}
+
+// Step 4 runs go test a second time, inside aiopsctl. Exercise the Go tool
+// with the child's environment rather than timing a ten-minute test (§4 (as)).
+func TestOperationsPluginCheckBoundsNestedRaceTests(t *testing.T) {
+	t.Setenv("GOFLAGS", "-mod=readonly -tags=grpcnotrace")
+	repo := abs(t, filepath.Join("..", ".."))
+	for _, dir := range []string{"plugins/operations", "plugins/clock"} {
+		check := pluginCheckCommand(t, "aiopsctl", t.TempDir(), repo, "", dir)
+		probe := exec.CommandContext(t.Context(), "go", "test", "-n", "-count=1", "-race", "-skip", "^TestConformance$", "./...")
+		probe.Dir, probe.Env = check.Dir, check.Env
+		out, err := probe.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go test -n in %s: %v: %s", dir, err, out)
+		}
+		want := "-test.timeout=10m0s"
+		if dir == "plugins/operations" {
+			want = "-test.timeout=15m0s"
+		}
+		if !slices.Contains(strings.Fields(string(out)), want) {
+			t.Errorf("%s: step 4 did not pass %s to the race-built tests", dir, want)
+		}
+	}
+}
+
+// checkOne runs plugin check in the plugin directory dir and holds it to standing rule 2.
+func checkOne(t testing.TB, bin, home, repo, against, dir string) {
+	cmd := pluginCheckCommand(t, bin, home, repo, against, dir)
 	var out, errOut bytes.Buffer
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = filepath.Join(repo, filepath.FromSlash(dir)), append(os.Environ(), "AIOPS_HOME="+home), &out, &errOut
+	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	var rep checkReport
 	if jerr := json.Unmarshal(out.Bytes(), &rep); err != nil || jerr != nil || len(rep.Steps) != 8 {
 		t.Fatalf("aiopsctl plugin check in %s: %v, %v; report %s\nstderr:\n%s", dir, err, jerr, out.Bytes(), errOut.Bytes())
 	}
-	outcomes, required := map[int]string{}, os.Getenv(runtimeSwitch) == "required"
-	for _, s := range rep.Steps {
-		notRun := s.Outcome == stepNotRun && slices.Contains(rep.NotRun, s.N) && !required
-		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable && !notRun {
-			t.Errorf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome)
-		}
+	required := os.Getenv(runtimeSwitch) == "required"
+	outcomes, failures := checkOutcomes(dir, rep, required)
+	for _, f := range failures {
+		t.Error(f)
 	}
 	if dir == "examples/echoer-remote" || dir == "examples/stamper-remote" {
 		remoteOne(t, dir, outcomes, rep)
@@ -189,6 +225,69 @@ func checkOne(t testing.TB, bin, home, repo, against, dir string) {
 	}
 	if b, err := os.ReadFile(kept); err != nil || json.Unmarshal(b, &again) != nil || !bytes.Equal(again.Attestation, rep.Attestation) {
 		t.Errorf("step A2: the kept --json report does not read back: %v", err)
+	}
+}
+
+// checkOutcomes holds the report of plugin check on dir to standing rule 2 and returns
+// the outcome of each step by number and the failures. Every step is pass or not
+// applicable, except that, unless required is set, step 7 of a plugin whose manifest
+// lists the runtime remote may be not run and named in NotRun (ADR-061 decision 53).
+func checkOutcomes(dir string, rep checkReport, required bool) (map[int]string, []string) {
+	var manifest struct{ Runtimes []string }
+	remote := json.Unmarshal(rep.Manifest, &manifest) == nil && slices.Contains(manifest.Runtimes, "remote")
+	outcomes := map[int]string{}
+	var failures []string
+	for _, s := range rep.Steps {
+		notRun := s.Outcome == stepNotRun && slices.Contains(rep.NotRun, s.N) && !required && s.N == 7 && remote
+		if outcomes[s.N] = s.Outcome; s.Outcome != stepPass && s.Outcome != stepNotApplicable && !notRun {
+			failures = append(failures, fmt.Sprintf("%s: step %d %s: %s", dir, s.N, s.Name, s.Outcome))
+		}
+	}
+	return outcomes, failures
+}
+
+// A not-run step passes standing rule 2 only for step 7 of a plugin whose manifest
+// lists remote, and only where the runtime switch is not required (ADR-061 decision 53).
+func TestCheckOutcomesNotRun(t *testing.T) {
+	steps := func(notRun int) []checkStep {
+		var out []checkStep
+		for n := 1; n <= 8; n++ {
+			outcome := stepPass
+			switch n {
+			case 6, 8:
+				outcome = stepNotApplicable
+			case 7:
+				outcome = stepPass
+			}
+			if n == notRun {
+				outcome = stepNotRun
+			}
+			out = append(out, checkStep{N: n, Name: "step", Outcome: outcome})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name     string
+		dir      string
+		manifest string
+		notRun   int
+		required bool
+		fail     bool
+	}{
+		{"step 6 not run of an in-process plugin", "plugins/clock", `{"runtimes":["inproc"]}`, 6, false, true},
+		{"step 7 not run of an in-process plugin", "plugins/clock", `{"runtimes":["inproc"]}`, 7, false, true},
+		{"step 6 not run of a remote plugin", "examples/echoer-remote", `{"runtimes":["remote"]}`, 6, false, true},
+		{"step 7 not run of a remote plugin", "examples/echoer-remote", `{"runtimes":["remote"]}`, 7, false, false},
+		{"step 7 not run of a remote plugin with the switch required", "examples/echoer-remote", `{"runtimes":["remote"]}`, 7, true, true},
+	} {
+		rep := checkReport{Steps: steps(c.notRun), NotRun: []int{c.notRun}, Manifest: json.RawMessage(c.manifest)}
+		outcomes, failures := checkOutcomes(c.dir, rep, c.required)
+		if got := len(failures) > 0; got != c.fail {
+			t.Errorf("%s: failures %v, want fail %v", c.name, failures, c.fail)
+		}
+		if outcomes[c.notRun] != stepNotRun {
+			t.Errorf("%s: outcome of step %d is %s, want %s", c.name, c.notRun, outcomes[c.notRun], stepNotRun)
+		}
 	}
 }
 
@@ -263,44 +362,16 @@ func remoteOne(t testing.TB, dir string, outcomes map[int]string, rep checkRepor
 	}
 }
 
-// checkEach runs check on each plugin directory of dirs, each as a subtest of its own:
-// in parallel, but the check of plugins/reload-socket, which runs alone. Its step 4
-// runs the tests of the row, whose TestMain creates and removes testdata/run in the
-// tree (ADR-062 decision 18), while step 7 of every other check zips the module of the
-// repository. A subtest that is not parallel runs while the function of its parent
-// test runs, before any parallel subtest begins, and that function waits for its end.
+// checkEach runs check on each plugin directory of dirs, each as a subtest of its own,
+// in parallel. No check writes the tree of the repository: the tests of
+// plugins/reload-socket run in a temporary working directory of their own process
+// (§4 (ar) 17), and step 7 of every other check zips the module of the repository.
 func checkEach(t *testing.T, dirs []string, check func(t *testing.T, dir string)) {
 	for _, dir := range dirs {
 		t.Run(dir, func(t *testing.T) {
-			if dir != "plugins/reload-socket" {
-				t.Parallel()
-			}
+			t.Parallel()
 			check(t, dir)
 		})
-	}
-}
-
-// The check of plugins/reload-socket runs alone in TestPluginCheckOnEveryPlugin: step 4
-// of that check runs the tests of the row, whose TestMain creates and removes
-// testdata/run in the tree (ADR-062 decision 18), and step 7 of every other check zips
-// the module of the repository, which then finds a file that it listed gone. A
-// parallel subtest begins only once the function of its parent test has returned, so
-// a check that runs while that function runs runs beside no other, and the function
-// waits for its end before it returns and the others begin.
-func TestTheCheckOfReloadSocketRunsAlone(t *testing.T) {
-	var inParent atomic.Bool // the function of the parent test runs
-	alone := false
-	t.Run("checks", func(t *testing.T) {
-		inParent.Store(true)
-		checkEach(t, plugins(t, abs(t, filepath.Join("..", ".."))), func(t *testing.T, dir string) {
-			if dir == "plugins/reload-socket" {
-				alone = inParent.Load()
-			}
-		})
-		inParent.Store(false)
-	})
-	if !alone {
-		t.Error("the check of plugins/reload-socket runs beside the others, whose step 7 zips the tree that its tests write")
 	}
 }
 

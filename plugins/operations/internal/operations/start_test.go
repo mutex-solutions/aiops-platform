@@ -60,6 +60,29 @@ func newUnitBox() *unitBox {
 	return &unitBox{remoteBox: newRemoteBox(), carried: true, target: "compose", engine: "Engine", started: launch.UnitStarted{Instance: "started", Kernel: "attached", FromNone: true}}
 }
 
+// profileBox is unitBox whose Render answers per profile and aside: full rows for a
+// render with no Aside, aside rows for a render that sets aside the profile and site
+// layers, and an error for a profile that does not render.
+type profileBox struct {
+	*unitBox
+	full  map[string][]launch.Row
+	aside map[string][]launch.Row
+	fails map[string]error
+}
+
+func (b *profileBox) Render(_ context.Context, q launch.RenderRequest) (launch.Rendered, error) {
+	if err := b.fails[q.Profile]; err != nil {
+		return launch.Rendered{}, err
+	}
+	rows := b.full[q.Profile]
+	if len(q.Aside) > 0 {
+		if a, ok := b.aside[q.Profile]; ok {
+			rows = a
+		}
+	}
+	return launch.Rendered{Composition: launch.Composition{Rows: rows}}, nil
+}
+
 // lockHeld reports whether another holder could take write.lock of home now.
 func lockHeld(home string) bool {
 	f, err := os.OpenFile(filepath.Join(home, lockFile), os.O_RDWR, 0)
@@ -126,7 +149,7 @@ func unitImage(home, id string) (string, error) {
 
 // site is a home with acme/echo-remote installed into dev with its row enabled, on a
 // Library whose toolbox is b.
-func site(t *testing.T, b *unitBox) (Library, string) {
+func site(t testing.TB, b *unitBox) (Library, string) {
 	t.Helper()
 	l := Library{Box: b, LockWait: time.Second}
 	p := newPublisher(t, l, "remote")
@@ -139,7 +162,7 @@ func site(t *testing.T, b *unitBox) (Library, string) {
 	return l, home
 }
 
-func start(t *testing.T, l Library, home string, progress *bytes.Buffer) (def.Started, error) {
+func start(t testing.TB, l Library, home string, progress *bytes.Buffer) (def.Started, error) {
 	c := caller()
 	if progress != nil {
 		c.Progress = progress
@@ -210,6 +233,67 @@ func TestStartWritesThenRuns(t *testing.T) {
 	b.digest, b.calls = "sha256:"+strings.Repeat("d", 64), nil
 	if _, err := start(t, l, home, nil); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "has the image sha256:dddd") || b.calls[len(b.calls)-1] != "stop acme/echo-remote" {
 		t.Errorf("a container of another digest: %v, calls %q; want a refusal naming both digests and a stop", err, b.calls)
+	}
+}
+
+// A Podman store may report a different repository even for the same digest.
+// The refusal must name the unit's reference as well as what the runtime found
+// (ADR-047 decision 73; ADR-061 decision 45).
+func TestStartImageRefusalNamesBothReferences(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	b.engine = "Podman Engine"
+	const id = "acme/echo-remote"
+	pinned, err := unitImage(home, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, digest, ok := strings.Cut(pinned, "@")
+	if !ok || digest == "" {
+		t.Fatal("expected a unit image pinned by digest")
+	}
+	for _, actual := range []string{digest, "sha256:" + strings.Repeat("d", 64)} {
+		found := "registry.test/other/image@" + actual
+		b.refusal = &launch.UnitRefusal{Point: launch.PointImage, Object: unit.Name(id), Found: []string{actual, found}}
+		b.calls = nil
+		_, err := start(t, l, home, nil)
+		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), found) || !strings.Contains(err.Error(), "nothing was started") || slices.Contains(b.calls, "stop "+id) {
+			t.Fatalf("image refusal: %v, calls %q; want the observed reference and no stop", err, b.calls)
+		}
+		if !strings.Contains(err.Error(), pinned) {
+			t.Errorf("image refusal: %v; missing pinned reference %s", err, pinned)
+		}
+	}
+}
+
+// Start of a write that fails and is restored reports only the restore and the notes of
+// what happened before the write, never that a credential was made or the endpoint line
+// was written again (ADR-061 decisions 17, 45 and 70).
+func TestStartReportsOnlyTheRestoreOfAFailedWrite(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	instances := filepath.Join(home, "remote", "instances")
+	if err := errors.Join(os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")),
+		os.WriteFile(filepath.Join(home, "sidecars.json"), []byte(`{"tableVersion":1,"endpoints":[]}`), 0o600),
+		os.Chmod(instances, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "u:r:t:s0", nil }, setLabel: func(string, string) error { return errors.New("refused") }}
+	before := tree(t, Home{Dir: home})
+	s, err := start(t, l, home, nil)
+	if err == nil || !strings.Contains(err.Error(), "the label container_file_t") || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("Start with a refused label: %+v, %v; want the error of the label", s, err)
+	}
+	closed := "set " + instances + " to mode 0700"
+	if len(s.Change.Written) != 0 || !slices.Contains(s.Change.Notes, "restored the home from its snapshot") ||
+		!slices.ContainsFunc(s.Change.Notes, func(n string) bool { return strings.Contains(n, closed) }) ||
+		slices.Contains(s.Change.Notes, "a new credential was made for acme/echo-remote") ||
+		slices.Contains(s.Change.Notes, "the endpoint of acme/echo-remote was written again") {
+		t.Errorf("Start of a restored write = %+v; want Written empty, the restore and closed-dirs notes, and no note of what it dropped", s.Change)
+	}
+	if after := tree(t, Home{Dir: home}); !equal(after, before) {
+		t.Errorf("the home after a restored write is %v; want %v", after, before)
 	}
 }
 
@@ -474,6 +558,101 @@ func TestDisableAndRemoveStopTheUnit(t *testing.T) {
 	}
 }
 
+// Remove of a remote plugin from dev leaves the pin and the unit while an enabled row
+// of the cli profile names the plugin: cli is another profile of the home, which boot
+// admits with an enabled remote row of a locked artifact (§4 (cb); ADR-061 decision 49;
+// ADR-063 decision 68; ADR-047 decision 7).
+func TestRemoveLeavesTheUnitWhenCliEnablesTheRemoteRow(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	lock, err := os.ReadFile(filepath.Join(home, "profiles", "dev", "plugins.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, Home{Dir: home}, "profiles/cli/profile.yaml", "bundles: [acme/echo-remote]\n")
+	put(t, Home{Dir: home}, "profiles/cli/plugins.lock", string(lock))
+	row := launch.Row{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}
+	enabled := row
+	enabled.Enabled = true
+	l.Box = &profileBox{unitBox: b, full: map[string][]launch.Row{"dev": {row}, "cli": {enabled}}}
+	b.running, b.calls = true, nil
+	pin := filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")
+	before, berr := os.ReadFile(pin)
+	ch, err := l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
+	after, aerr := os.ReadFile(pin)
+	if berr != nil || aerr != nil || !bytes.Equal(before, after) || err != nil ||
+		ch.Unit != (def.UnitDone{ID: "acme/echo-remote", Outcome: def.UnitLeft}) || len(b.calls) != 0 || !b.running {
+		t.Errorf("Remove with an enabled remote row in cli = %+v, %v, calls %q; want left, the pin kept and no stop", ch, err, b.calls)
+	}
+}
+
+// A Disable of a remote row that the bundle layers already disable writes nothing, and
+// still leaves the unit while another profile or the site layer keeps the plugin
+// enabled; the render error of another profile is named as well (§4 (cb); ADR-061
+// decision 49; ADR-063 decision 68).
+func TestDisableWithoutAWriteLeavesTheUnit(t *testing.T) {
+	disabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote"}}
+	enabled := []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	cases := []struct {
+		name     string
+		full     map[string][]launch.Row
+		aside    map[string][]launch.Row
+		fails    map[string]error
+		profiles []string
+		wantUnit string
+		wantNote string
+	}{
+		{
+			name:     "another profile enables the remote row",
+			full:     map[string][]launch.Row{"dev": disabled, "ops": enabled},
+			aside:    map[string][]launch.Row{"dev": disabled},
+			profiles: []string{"ops"},
+			wantUnit: def.UnitLeft,
+		},
+		{
+			name:     "the site layer enables the remote row",
+			full:     map[string][]launch.Row{"dev": enabled},
+			aside:    map[string][]launch.Row{"dev": disabled},
+			wantUnit: def.UnitLeft,
+			wantNote: "overrides the change",
+		},
+		{
+			name:     "a profile that does not render is named",
+			full:     map[string][]launch.Row{"dev": disabled},
+			aside:    map[string][]launch.Row{"dev": disabled},
+			fails:    map[string]error{"ops": errors.New("ops does not compose")},
+			profiles: []string{"ops"},
+			wantNote: "ops does not render, so no row of it is read as naming acme/echo-remote: ops does not compose",
+		},
+	}
+	for _, tc := range cases {
+		b := newUnitBox()
+		l, home := site(t, b)
+		for _, p := range tc.profiles {
+			put(t, Home{Dir: home}, "profiles/"+p+"/profile.yaml", "bundles: []\n")
+		}
+		l.Box = &profileBox{unitBox: b, full: tc.full, aside: tc.aside, fails: tc.fails}
+		b.running, b.calls = true, nil
+		before := tree(t, Home{Dir: home})
+		ch, err := l.Disable(t.Context(), def.RowRequest{Caller: caller(), Home: home, Profile: "dev", Row: "echo-remote:echo"})
+		after := tree(t, Home{Dir: home})
+		wantUnit := def.UnitDone{}
+		if tc.wantUnit != "" {
+			wantUnit = def.UnitDone{ID: "acme/echo-remote", Outcome: tc.wantUnit}
+		}
+		if err != nil || ch.Unit != wantUnit || len(b.calls) != 0 || !b.running ||
+			!equal(after, before) || len(ch.Written) != 0 {
+			t.Errorf("%s: %+v, %v, calls %q; want unit %+v, nothing written, the pin kept and no stop", tc.name, ch, err, b.calls, wantUnit)
+		}
+		if _, serr := os.Stat(filepath.Join(home, "remote", "pins", "acme", "echo-remote", "cert.pem")); serr != nil {
+			t.Errorf("%s removed the pin: %v", tc.name, serr)
+		}
+		if tc.wantNote != "" && !slices.ContainsFunc(ch.Notes, func(n string) bool { return strings.Contains(n, tc.wantNote) }) {
+			t.Errorf("%s: notes %q; want a note with %q", tc.name, ch.Notes, tc.wantNote)
+		}
+	}
+}
+
 // A Disable or a Remove whose submission keeps the change with no confirmed result, here
 // a process that runs the profile and does not answer, and whose stop then fails, returns
 // both errors: the one of the submission, and the not-stopped one in the words of ADR-061
@@ -582,6 +761,46 @@ func TestRenewKernel(t *testing.T) {
 	}
 }
 
+// On rootful Podman, which the state of step 1 reports, RenewKernel refuses with the text
+// of ErrNoRuntime before the write phase: no pair, instance kernel.pem or label is written,
+// nothing is restarted, and no fingerprint is reported (ADR-061 decision 70; ADR-047
+// decision 68).
+func TestRenewKernelRefusesRootfulPodmanFirst(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	before := tree(t, Home{Dir: home})
+	b.engine, b.rootful, b.calls = "Podman Engine", true, nil
+	r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+		!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/echo-remote"}) || r.Fingerprint != "" {
+		t.Errorf("RenewKernel on rootful Podman = %+v, %v, calls %q; want the refusal after the state read alone, with nothing written", r, err, b.calls)
+	}
+}
+
+// RenewKernel of a write that fails and is restored keeps no fingerprint and says no new
+// kernel pair was made, since the old pair stands (ADR-061 decision 70).
+func TestRenewKernelReportsNoFingerprintOfARestoredWrite(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	if err := os.RemoveAll(filepath.Join(home, "remote", "pins", "acme", "echo-remote")); err != nil {
+		t.Fatal(err)
+	}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(string) (string, error) { return "u:r:t:s0", nil }, setLabel: func(string, string) error { return errors.New("refused") }}
+	before := tree(t, Home{Dir: home})
+	r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	if err == nil || !strings.Contains(err.Error(), "the label container_file_t") || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("RenewKernel with a refused label: %+v, %v; want the error of the label", r, err)
+	}
+	if r.Fingerprint != "" || len(r.Change.Written) != 0 || !slices.Contains(r.Change.Notes, "restored the home from its snapshot") ||
+		slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.HasPrefix(n, "a new kernel pair was made") }) {
+		t.Errorf("RenewKernel of a restored write = %+v; want no fingerprint, Written empty, the restore note and no note of a new pair", r)
+	}
+	if after := tree(t, Home{Dir: home}); !equal(after, before) {
+		t.Errorf("the home after a restored write is %v; want %v", after, before)
+	}
+}
+
 // On rootful Podman, which the state of step 1 reports, Start refuses with the text of
 // ErrNoRuntime before the write phase: no pair, pin, line or label is written and nothing
 // starts (ADR-061 decision 45, its note of 2026-12-07).
@@ -643,6 +862,16 @@ func TestTheInstanceOfAnotherHomeIsNoUnitOfThisHome(t *testing.T) {
 		if err != nil || u.Outcome != def.UnitNotRunning || u.Command != "" || !b.running {
 			t.Errorf("%s beside the instance of another home: %+v, %v; want not-running, no command and that instance left", method, u, err)
 		}
+	}
+}
+
+// A stopped container is worded as not the unit, with its exit status, and not as one
+// that runs (s2b-report §4 (aq) 7; ADR-061 decision 45).
+func TestWordedStoppedInstanceNamesItsExitStatus(t *testing.T) {
+	x := launch.UnitRefusal{Point: launch.PointNotUnit, Object: "remote-plugin-x", Found: []string{"not running", "exit status 7"}, Stopped: true}
+	want := "operations: refused: a container named remote-plugin-x is not the unit of acme/echo-remote of /site: not running, exit status 7: the instance that this run started was stopped"
+	if got := worded(&x, "acme/echo-remote", "/site", "").Error(); got != want {
+		t.Errorf("worded = %q; want %q", got, want)
 	}
 }
 
@@ -708,6 +937,21 @@ func TestRenewKernelStopsAUnitThatCheck5Denies(t *testing.T) {
 	}
 }
 
+// On rootful Podman, which the state of step 1 reports, Start refuses with the text of
+// ErrNoRuntime before the refusal of an id with no unit, as it does with no container
+// runtime (ADR-061 decision 45, its notes of 2026-11-28 and 2026-12-07; ADR-047 decision 68).
+func TestStartRefusesRootfulPodmanBeforeNoUnit(t *testing.T) {
+	b := newUnitBox()
+	l, home := site(t, b)
+	before := tree(t, Home{Dir: home})
+	b.engine, b.rootful, b.calls = "Podman Engine", true, nil
+	_, err := l.Start(t.Context(), def.StartRequest{Caller: caller(), Home: home, ID: "acme/none"})
+	if !errors.Is(err, launch.ErrNoRuntime) || err.Error() != "no container runtime: podman: rootful Podman runs no unit of remote code" ||
+		!equal(tree(t, Home{Dir: home}), before) || !slices.Equal(b.calls, []string{"state acme/none"}) {
+		t.Errorf("Start of no unit on rootful Podman: %v, calls %q; want the rootful Podman refusal after the state read alone, and nothing written", err, b.calls)
+	}
+}
+
 // With no container runtime, Start of an id with no unit ends at the state read of step 1
 // with ErrNoRuntime, as the fake does (ADR-061 decision 45, its note of 2026-12-07).
 func TestStartWithNoRuntimeEndsBeforeTheNoUnitRefusal(t *testing.T) {
@@ -767,5 +1011,45 @@ func TestStartWhoseStopFailsAfterANewPair(t *testing.T) {
 			!strings.Contains(err.Error(), "the instance holds the old key until it restarts: run \""+again+"\"") {
 			t.Errorf("Start whose stop fails after a new pair, on the %s target: %v; want the kept credential, the old key and %q", target, err, again)
 		}
+	}
+}
+
+// RenewKernel of a write that fails and is restored keeps no label note of an instance
+// whose new kernel.pem the restore replaced, since only the closed directories and the
+// restore stand (§4 (bw) N3; ADR-061 decision 17; ADR-061 decision 70).
+func TestRenewKernelDropsAppliedLabelNotesOfARestoredWrite(t *testing.T) {
+	l := Library{Box: newUnitBox(), LockWait: time.Second}
+	p := newPublisher(t, l, "remote")
+	home := filepath.Join(t.TempDir(), "home")
+	p.trusts(t, home)
+	for _, id := range []string{"acme/echo-remote", "acme/other-remote"} {
+		spec, _ := p.publish(t, remoteFiles(id, nil), true)
+		if _, err := p.install(t, home, "dev", spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	labels := map[string]string{}
+	l.host = &host{ids: func() (int, int) { return os.Geteuid(), os.Getegid() }, selinux: func() bool { return true },
+		getLabel: func(p string) (string, error) { return cmp.Or(labels[p], "unconfined_u:object_r:user_home_t:s0"), nil },
+		setLabel: func(p string, v string) error {
+			if filepath.Base(p) == "other-remote" {
+				return errors.New("refused")
+			}
+			labels[p] = v
+			return nil
+		}}
+	before := tree(t, Home{Dir: home})
+	r, err := l.RenewKernel(t.Context(), def.RenewKernelRequest{Caller: caller(), Home: home})
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("RenewKernel with a refused label: %+v, %v; want the refusal of the label", r, err)
+	}
+	if slices.ContainsFunc(r.Change.Notes, func(n string) bool { return strings.Contains(n, "labelled container_file_t") }) {
+		t.Errorf("notes %q; want no label note of an instance once the write is restored", r.Change.Notes)
+	}
+	if !slices.Contains(r.Change.Notes, "restored the home from its snapshot") {
+		t.Errorf("notes %q; want the note that says the snapshot was restored", r.Change.Notes)
+	}
+	if after := tree(t, Home{Dir: home}); !equal(before, after) {
+		t.Errorf("the refused label left %v; the home held %v, which the snapshot restores", after, before)
 	}
 }

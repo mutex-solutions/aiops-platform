@@ -25,13 +25,9 @@ import (
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
-// These tests run the launcher in this process, with the real loader, the real kernel
-// and the plugins of the test distribution, on short limits. The same plugins run in
-// the built binary in test/loader-smoke.
-
-// fastLimits makes every deadline a tenth of a second, so that a fault that passes
-// one is seen at once.
-const fastLimits = "loadDeadline: 200ms\ndrainDeadline: 200ms\ndisposeDeadline: 200ms\nshutdownBound: 5s\nleakGrace: 100ms\n"
+// Run the in-process launcher on the limits embedded in the test distribution,
+// just like the built binary (ADR-059 decision 39). The fault rows outlast
+// these limits, while a bounded delay on the spine does not.
 
 type buf struct {
 	mu    sync.Mutex
@@ -84,11 +80,7 @@ func startDist(t *testing.T, d serve.Distribution, environ map[string]string, pr
 	t.Helper()
 	home := t.TempDir()
 	trusted.Write(t, home, d.Signed)
-	limits := filepath.Join(t.TempDir(), "limits.yaml")
-	if err := os.WriteFile(limits, []byte(fastLimits), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"--profile", profile, "--home", home, "--limits", limits}
+	args := []string{"--profile", profile, "--home", home}
 	for _, p := range patches {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join("patches", p+".yml")
@@ -383,15 +375,11 @@ func TestSpineHasASlowButBoundedUnload(t *testing.T) {
 	}
 	home := t.TempDir()
 	trusted.Write(t, home, d.Signed)
-	limits := filepath.Join(dir, "limits.yaml")
-	if err := os.WriteFile(limits, []byte(fastLimits), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	out, errb, sig := &buf{ready: make(chan struct{})}, &buf{}, make(chan os.Signal, 1)
 	done := make(chan int, 1)
 	go func() {
 		done <- serve.Run(context.Background(), "aiops-test", serve.Env{
-			Args:   []string{"--profile", "smoke", "--home", home, "--limits", limits, "--patch", patch},
+			Args:   []string{"--profile", "smoke", "--home", home, "--patch", patch},
 			Getenv: func(string) string { return "" }, Stdout: out, Stderr: errb, Signals: sig}, d)
 	}()
 	select {

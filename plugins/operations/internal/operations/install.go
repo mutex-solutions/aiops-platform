@@ -115,7 +115,8 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	var res error
 	var a trusted
 	var copied string
-	var remote bool // remote code
+	var remote bool          // remote code
+	var closedNotes []string // the mode changes before the snapshot, kept on a restore
 	done, err := h.Write(ctx, Write{Command: "plugin install " + r.Spec,
 		Plan: func() ([]Change, error) {
 			if a, err = verified(ctx, h, src, d); err == nil {
@@ -208,20 +209,21 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			if remote && reused {
 				uid, _ := l.system().ids()
 				notes, err := closed(h, a.ID, uid)
+				closedNotes = append(closedNotes, notes...)
 				if err != nil {
 					return nil, err
 				}
-				ch.Notes = append(ch.Notes, notes...)
 			} else if remote {
 				repo, err := remoteRepo(r.Caller, r.Spec)
 				if err != nil {
 					return nil, err
 				}
 				rc, notes, err := l.remoteChanges(h, a, repo.Reference.Registry+"/"+repo.Reference.Repository)
+				closedNotes = append(closedNotes, notes...)
 				if err != nil {
 					return nil, err
 				}
-				ch.Notes, changes = append(ch.Notes, notes...), append(changes, rc...)
+				changes = append(changes, rc...)
 			}
 			if !slices.Contains(a.Runtimes, "inproc") { // a pack, and remote code, by digest
 				var lock []byte
@@ -246,7 +248,9 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			d.Notes = append(d.Notes, slices.DeleteFunc([]string{copied}, func(n string) bool { return n == "" })...)
 		},
 	})
-	return changed(done, ch, err, res)
+	out, err := changed(done, ch, err, res)
+	out.Notes = slices.Concat(out.Notes, closedNotes)
+	return out, err
 }
 
 // holders returns the digest of the kept artifact.json of id, "" for none, and each
@@ -260,7 +264,7 @@ func holders(h Home, p, id string) (string, map[string]string, []string) {
 		kept = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 	}
 	held, unread := map[string]string{}, []string(nil)
-	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	files := h.glob("profiles/*/profile.yaml")
 	for _, f := range files {
 		q := filepath.Base(filepath.Dir(f))
 		if q == p {
@@ -619,7 +623,7 @@ func describe(r *reload.WireResult) string {
 			out = append(out, fmt.Sprintf("row %s %s: %s", row.ID, row.Outcome, row.Detail))
 		}
 	}
-	if r.Error != nil {
+	if r.Error != nil && !(r.Status == reload.RolledBack && r.Error.Text == reload.ErrVerdict.Error() && r.Error.Has(reload.CauseVerdict)) {
 		out = append(out, r.Error.Text)
 	}
 	if r.Rollback != nil {
@@ -632,7 +636,11 @@ func describe(r *reload.WireResult) string {
 // the write, and the error of the write or, after one that kept the files, that of its
 // submission.
 func changed(done Done, ch def.Change, err, res error) (def.Change, error) {
-	ch.Written, ch.Notes = done.Written, append(done.Notes, ch.Notes...)
+	plan := ch.Notes
+	ch.Written, ch.Notes = done.Written, done.Notes
+	if err == nil { // the plan notes describe a write that kept its files
+		ch.Notes = slices.Concat(done.Notes, plan)
+	}
 	if err == nil {
 		err = res
 	}
@@ -727,6 +735,13 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				} else {
 					ch.Notes = append(ch.Notes, cmp.Or(overridden, fmt.Sprintf("the bundle layers of %s give %s enabled %v, and the profile layer departs from none: nothing to write", r.Profile, r.Row, on)))
 				}
+				// A disable that writes nothing still leaves the unit while an enabled row of
+				// another profile or a later layer names the plugin (ADR-061 decision 49).
+				if remote != "" && !on {
+					var notes []string
+					left, notes = l.enabledElsewhere(ctx, h, r.Profile, remote, rd)
+					ch.Notes = append(ch.Notes, notes...)
+				}
 			}
 			if err != nil || patch == nil {
 				return nil, err
@@ -799,10 +814,10 @@ func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd 
 		return true, nil
 	}
 	var notes []string
-	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	files := h.glob("profiles/*/profile.yaml")
 	for _, f := range files {
 		q := filepath.Base(filepath.Dir(f))
-		if q == p || q == "cli" {
+		if q == p {
 			continue
 		}
 		other, err := l.composes(ctx, h, q)
@@ -1073,7 +1088,10 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 				changes = append(changes, Change{Path: layer, Data: patch})
 			}
 			if remote = remoteCode(h, r.ID); remote {
-				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, r.ID, launch.Rendered{}); !left {
+				var notes []string
+				left, notes = l.enabledElsewhere(ctx, h, r.Profile, r.ID, launch.Rendered{})
+				ch.Notes = append(ch.Notes, notes...)
+				if !left {
 					revoke, changes = true, append(changes, revoked(h, r.ID)...)
 				}
 			}
@@ -1089,7 +1107,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 		// restores a lock entry without its files; one that stays names no profile, and a
 		// later install removes it (ADR-047 decision 10).
 		After: func(d *Done) {
-			profiles, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+			profiles := h.glob("profiles/*/profile.yaml")
 			for _, p := range profiles {
 				var f struct{ Bundles []string }
 				if readYAML(p, &f) != nil || slices.Contains(f.Bundles, r.ID) {

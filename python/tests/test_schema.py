@@ -222,3 +222,15 @@ def test_the_map_refuses_what_it_does_not_name(name):
     with pytest.raises(schema().SchemaError) as refused_error:
         schema().derive(refused(name))
     assert "config.value" in str(refused_error.value)
+
+
+def test_an_annotation_that_raises_is_a_schema_error_naming_class_and_path():
+    """An annotation string that raises while resolving is a SchemaError naming class and path."""
+    for annotation in ("1/0", "1 +"):
+        Broken = dataclasses.make_dataclass(
+            "Broken", [("value", annotation, dataclasses.field(default=None))]
+        )
+        with pytest.raises(schema().SchemaError) as refused:
+            schema().derive(Broken)
+        assert "config" in str(refused.value)
+        assert "Broken" in str(refused.value)

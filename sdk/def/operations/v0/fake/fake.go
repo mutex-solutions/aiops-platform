@@ -17,6 +17,7 @@
 package fake
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/ecdsa"
@@ -106,6 +107,9 @@ type Runtime struct {
 	Kernel                  string
 	Running, Systemd        []string
 	StopFails, RestartFails bool
+	// Program is the program of the container runtime that stops and restarts a unit of
+	// the compose target; the fake words its commands with it, "runtime" when empty.
+	Program string
 }
 
 // Fake is the in-memory engine.
@@ -158,6 +162,9 @@ func New() (*Fake, kernel.Plugin) { return NewWith(Config{}) }
 func NewWith(cfg Config) (*Fake, kernel.Plugin) {
 	if cfg.LockWait == 0 {
 		cfg.LockWait = 2 * time.Minute
+	}
+	if cfg.Socket != "" {
+		cfg.Result = nil // a socket outcome replaces the default result
 	}
 	f := &Fake{cfg: cfg, homes: map[string]*home{}, keys: map[string]key{}, images: map[string]signature{},
 		artifacts: map[string]*artifact{}, news: map[string]bool{}}
@@ -217,6 +224,23 @@ func homeOf(dir string) error {
 		return usage("the home %s is not an absolute path", dir)
 	}
 	return nil
+}
+
+// absolute refuses a request path that is not absolute, as the row does.
+func absolute(what, p string) error {
+	if !filepath.IsAbs(p) {
+		return usage("%s %q is not an absolute path", what, p)
+	}
+	return nil
+}
+
+// layoutSpec refuses a spec that names a layout by a relative path: a spec with
+// oci:// names a reference, and any other names the absolute path of a layout.
+func layoutSpec(spec string) error {
+	if strings.HasPrefix(spec, "oci://") {
+		return nil
+	}
+	return absolute("the layout", spec)
 }
 
 func password(c operations.Caller) (string, error) {
@@ -314,7 +338,13 @@ func (s served) Home(_ context.Context, r operations.HomeRequest) (operations.Ho
 
 func (s served) AddTrust(ctx context.Context, r operations.TrustRequest) (operations.Change, error) {
 	return do(s, "AddTrust", func() (operations.Change, error) {
-		if err := cmp.Or(homeOf(r.Home), operations.TrustForm(r)); err != nil {
+		if err := homeOf(r.Home); err != nil {
+			return operations.Change{}, err
+		}
+		if err := absolute("the key file", r.KeyFile); err != nil {
+			return operations.Change{}, err
+		}
+		if err := operations.TrustForm(r); err != nil {
 			return operations.Change{}, err
 		}
 		id, err := s.f.publicKey(r.KeyFile)
@@ -364,13 +394,13 @@ func (f *Fake) publicKey(p string) (string, error) {
 	if err != nil {
 		return "", refused("read the public key: %v", err)
 	}
-	blk, _ := pem.Decode(b)
-	if blk == nil || !strings.HasPrefix(strings.TrimSpace(string(b)), "-----BEGIN ") || blk.Type != "PUBLIC KEY" {
-		return "", refused("%s holds no PEM block PUBLIC KEY", p)
+	blk, rest := pem.Decode(b)
+	if blk == nil || !bytes.HasPrefix(bytes.TrimSpace(b), []byte("-----BEGIN ")) || blk.Type != "PUBLIC KEY" || len(blk.Headers) > 0 || len(bytes.TrimSpace(rest)) > 0 {
+		return "", refused("%s: not a public key file: one PEM block PUBLIC KEY and nothing else (ADR-020 decision 4)", p)
 	}
 	pk, err := x509.ParsePKIXPublicKey(blk.Bytes)
 	if ec, ok := pk.(*ecdsa.PublicKey); err != nil || !ok || ec.Curve != elliptic.P256() {
-		return "", refused("%s is not an ECDSA P-256 public key", p)
+		return "", refused("%s: the public key is not an ECDSA P-256 key, the one algorithm taken at S2a (ADR-020 decision 2)", p)
 	}
 	sum := sha256.Sum256(blk.Bytes)
 	return base64.StdEncoding.EncodeToString(sum[:]), nil
@@ -451,6 +481,16 @@ func repository(ref string) string {
 func digestOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// unitName is the name of the unit of the remote plugin id (ADR-047 decision 46).
+func unitName(id string) string {
+	base := strings.Replace(id, "/", "--", 1)
+	if len(base) > 32 {
+		base = base[:32]
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "remote-plugin-" + strings.TrimRight(base, "-") + "-" + hex.EncodeToString(sum[:])[:16]
 }
 
 func (s served) UseDist(ctx context.Context, r operations.UseRequest) (operations.Change, error) {
@@ -535,20 +575,17 @@ func (s served) InitProfile(ctx context.Context, r operations.ProfileRequest) (o
 		if _, ok := s.f.cfg.Shipped[rel]; !ok {
 			return operations.Change{}, refused("no shipped profile %s", r.Profile)
 		}
-		kept := false
+		var copied bool
 		notes, err := s.f.write(ctx, r.Home, func(st *state) error {
-			kept = slices.Contains(st.profiles, r.Profile)
-			if !kept {
-				st.profiles = append(st.profiles, r.Profile)
-				slices.Sort(st.profiles)
-			}
-			return nil
+			var err error
+			copied, err = s.f.copyProfile(st, r.Profile)
+			return err
 		})
 		ch := operations.Change{Notes: notes}
 		switch {
 		case err != nil:
 			return ch, err
-		case kept:
+		case !copied:
 			ch.Notes = append(ch.Notes, "the home holds "+rel+", which is kept")
 			return ch, nil
 		}
@@ -586,9 +623,12 @@ func (s served) SanitizeProfile(ctx context.Context, r operations.ProfileRequest
 			return nil
 		})
 		ch := operations.Change{Notes: notes, Written: written}
-		if err != nil || len(written) == 0 {
+		if err != nil {
+			return operations.Change{Notes: notes}, err
+		}
+		if len(written) == 0 {
 			ch.Notes = append(ch.Notes, "no layer file of the home stops the composition of "+p)
-			return operations.Change{Notes: ch.Notes}, err
+			return operations.Change{Notes: ch.Notes}, nil
 		}
 		ch.Outcome = operations.NotRunning
 		if s.f.cfg.Running {

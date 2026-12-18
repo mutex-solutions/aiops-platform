@@ -57,13 +57,13 @@ var pack = map[string]string{
 }
 
 // pluginDir writes files under a new directory and returns it.
-func pluginDir(t *testing.T, files map[string]string) string {
+func pluginDir(t testing.TB, files map[string]string) string {
 	t.Helper()
 	return writeTree(t, t.TempDir(), files)
 }
 
 // writeTree writes files under dir and returns it.
-func writeTree(t *testing.T, dir string, files map[string]string) string {
+func writeTree(t testing.TB, dir string, files map[string]string) string {
 	t.Helper()
 	for name, data := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))

@@ -149,11 +149,11 @@ func InterpreterBinds(t *testing.T, root, python string) []string {
 	inputs := map[string]string{"python": filepath.Join(root, "bin", "python3.12")}
 	site := filepath.Join(filepath.Dir(filepath.Dir(python)), "lib", "python3.12", "site-packages")
 	for _, pattern := range []string{"grpc/_cython/cygrpc.*.so", "google/_upb/_message.*.so"} {
-		matches, err := filepath.Glob(filepath.Join(site, pattern))
+		matches, err := fs.Glob(os.DirFS(site), pattern)
 		if err != nil || len(matches) != 1 {
 			t.Fatalf("expected one %s in the pinned environment: %v, %v", pattern, matches, err)
 		}
-		inputs[pattern] = matches[0]
+		inputs[pattern] = filepath.Join(site, filepath.FromSlash(matches[0]))
 	}
 	deps := libraries(t, inputs)
 	for key := range inputs {
@@ -497,8 +497,9 @@ func CopyDir(t *testing.T, from, to string) {
 }
 
 // Tree returns the SHA-256 and the mode of each file under each of dirs, by path, but
-// under the directories of skip: what a step must leave unchanged.
-func Tree(t *testing.T, skip []string, dirs ...string) map[string]string {
+// under the directories of skip: what a step must leave unchanged. A socket is
+// recorded as "socket <mode>", without content.
+func Tree(t testing.TB, skip []string, dirs ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, dir := range dirs {
@@ -521,7 +522,7 @@ func Tree(t *testing.T, skip []string, dirs ...string) map[string]string {
 			case e.IsDir():
 				out[p] = info.Mode().String()
 			case e.Type()&fs.ModeSocket != 0:
-				out[p] = "socket"
+				out[p] = "socket " + info.Mode().String()
 			default:
 				b, err := os.ReadFile(p)
 				if err != nil {
@@ -536,13 +537,6 @@ func Tree(t *testing.T, skip []string, dirs ...string) map[string]string {
 		}
 	}
 	return out
-}
-
-// HomeKeeps are the paths of a home that a step which writes nothing leaves to others:
-// write.lock, in which each command that may write the home records itself while it
-// holds the lock (ADR-061 decision 19), and run/, which the kernel writes.
-func HomeKeeps(home string) []string {
-	return []string{filepath.Join(home, "write.lock"), filepath.Join(home, "run")}
 }
 
 // Contents returns the SHA-256 of each regular file under dir, by its slash path

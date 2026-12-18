@@ -1108,10 +1108,15 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       holds a path of that name has no place for it: `go build` would write the binary
       inside a directory, and the image would run a directory. `Image` refuses such a
       directory before any build, naming the path, and `plugin new` refuses, before its
-      first write, the remote form of a name that a path of the form begins with, `cmd`,
+      first write, the remote Go form of a name that a path of the form begins with, `cmd`,
       `internal` or `fixtures`; the in-process form, which builds no binary, writes it.
       Not chosen: the binary under a fixed name, as `/aiops-entrypoint`, which changes the
       grammar of the entrypoint of the form.
+    - Clarification of 2026-12-16 (S2b working record §4 (ca) 3). This conflict
+      is specific to the remote Go binary. The Python form starts with
+      `python -m <package>` and writes no binary at `./<name>`. A template
+      directory named `tests` or `fixtures` does not preclude a Python plugin
+      of that name (ADR-061 decisions 50 and 51).
 29. **The id as a unit takes it** is the `id` of decision 4: exactly one `/` between two
     kebab-case segments (`boot/manifest.go:580-590`), so it holds lowercase ASCII letters,
     digits, single hyphens inside a segment and the one slash, and nothing else. That
@@ -1273,6 +1278,12 @@ Reading the sources against each other and against the code at `bbfd839` shows:
     tool; and leaving the fixed names out of the duplicate check, which leaves
     "two names of one module are equal" untrue of the whole module.
 
+    Clarification of 2026-12-16 (S2b working record §4 (ch)). A module's
+    names include the imports it actually emits: `grpc`, `Definition` and
+    `Method`, plus `Key`, `Hook` and `Contribution` where used. A method
+    of a contribution may not replace the base class's `key` attribute.
+    A callback with no base class has no such restriction on its RPCs.
+
     The fixture, which this decision has drive the listener and the callback
     through step 4, is decided too (G4-D44). Under `--against test/dist`, step 4
     of `internal/remotesuite` dispatches each hook that the judged `serves`
@@ -1415,6 +1426,14 @@ Reading the sources against each other and against the code at `bbfd839` shows:
       reading 6). `aiops-sdk manifest` writes them, in the byte order of their names, as
       the root `examples` of the schema, as `plugingen` does (ADR-047 decision 12), so one
       config has one manifest form in both languages.
+      Clarification of 2026-12-16 (S2b working record §4 (ch)). Each `.json`
+      example is one UTF-8 JSON object without a byte order mark, with no
+      duplicate key at any depth. Escaped slashes and valid UTF-16 surrogate
+      pairs in JSON strings have their JSON meaning (see also §4 (ci)).
+      The Go writer and step 3 check JSON syntax before applying the layer
+      reader. This rule does not change YAML layers or `testdata/cycle.yaml`.
+      Accepting YAML-only examples in Python would require another parser
+      or an additional dependency for files specified as JSON.
     - **Decoding.** `aiops-sdk` decodes the tree of a row's config into the class by the
       same map. It refuses a key that the class does not hold and a value of another type,
       with one widening: a `float` field takes an integer, as `number` admits one

@@ -9,7 +9,8 @@ import (
 // The contrib rule of the definition lint (08-profiles-roadmap-adrs.md:645; ADR-063
 // decisions 13 and 44): a definition marked contrib has its proto beside it, in
 // sdk/def/<name>/v<N>, and its generated remote adapter in sdk/remote/def/<name>/v<N>,
-// the homes that ADR-063 fixes. A definition marked callback or no needs neither.
+// the homes that ADR-063 fixes. Other marks do not trigger this rule; the
+// separate Python rule checks the proto of callbacks and remote hooks.
 func TestContribDefinitionHasItsProtoAndItsAdapter(t *testing.T) {
 	const adapter = "../../../remote/def/x/v0/adapter.go" // sdk/remote/def/x/v0, from sdk/def/x/v0
 	lint := func(remote string, files map[string]string) []string {

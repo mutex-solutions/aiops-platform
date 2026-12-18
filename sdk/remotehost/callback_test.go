@@ -146,6 +146,50 @@ func TestCallbacks(t *testing.T) {
 	})
 }
 
+// A callback that waits for the lock of the stream's sends when its activation stops being
+// ACTIVE is refused inactive and sends no Callback frame (ADR-041 decisions 9 and 10).
+func TestCallbackWhileWaitingForSends(t *testing.T) {
+	u := &user{}
+	k := openSession(t, &host{plugin: u.plugin(), version: "1.2.3", manifest: manifest, adapters: []remote.Adapter{testAdapter{}}})
+	k.activateUser(`{"register":[],"listen":[]}`, ok)
+	id, _ := idOf(actID)
+	k.s.h.mu.Lock()
+	a := k.s.h.acts[id]
+	k.s.h.mu.Unlock()
+	if a == nil {
+		t.Fatal("the activation is not held")
+	}
+	a.s.sending <- struct{}{}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			<-a.s.sending
+		}
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := u.echo(ctx, []byte("ping"))
+	eventually(t, "the callback that waits for the lock of the stream's sends", func() bool {
+		return goroutines("remotehost.(*session).call(") > 0
+	})
+	// dispose clears active under a.mu before it ends the fibers.
+	a.mu.Lock()
+	a.active = false
+	a.mu.Unlock()
+	release()
+	select {
+	case err := <-done:
+		if !errors.Is(err, kernel.ErrInactive) {
+			t.Errorf("the callback returns %v, want inactive", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the callback that waited for the lock of the stream's sends was not refused inactive; its Callback frame reached the scripted kernel")
+	}
+	k.ping()
+}
+
 // The reader of a session goes on reading while a call of the plugin waits in a Send for
 // the window of the transport, which the kernel opens only as it reads: it answers a
 // Ping and hands a Result to the callback that waits for it, and a callback whose context

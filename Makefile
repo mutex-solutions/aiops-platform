@@ -559,7 +559,7 @@ python: python-env
 	sed '/^#/d' tools/python-stdlib.txt | diff -u - $(PYLOCAL)/stdlib.txt
 	$(PY) -I -c 'import keyword; print("\n".join(sorted(keyword.kwlist)))' > $(PYLOCAL)/keywords.txt
 	sed '/^#/d' tools/internal/pynames/keywords.txt | diff -u - $(PYLOCAL)/keywords.txt
-	$(KC) lines python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
 	$(PY) -I -m pip check
 	$(MAKE) --no-print-directory python-dist
 	@# ADR-048 decisions 26 and 27, and G4-D46: the command writes the whole of plugin.yaml,
@@ -622,7 +622,12 @@ check:
 	test -z "$$(gofmt -l . | tee /dev/stderr)"
 	go build ./...
 	go vet ./...
-	go test -race -short -count=1 ./...
+	@# The race-built tests of the operations library take 465 to 590 s beside two
+	@# other copies and nine runs of the line passed go test's default bound of ten
+	@# minutes under load (§4 (as), its closing paragraph). The package runs with
+	@# a bound of its own; every other package of the root module runs as before.
+	go test -race -short -count=1 $$(go list ./... | grep -v '/plugins/operations/internal/operations$$')
+	go test -race -short -count=1 -timeout 30m ./plugins/operations/internal/operations
 	cd sdk/kernel && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk/testkit && go build ./... && go vet ./... && go test -race -count=1 ./...
 	cd sdk && go build ./... && go vet ./... && go test -race -count=1 ./...
@@ -650,85 +655,85 @@ check:
 	@# gains a line only with the code that needs it.
 	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
 	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
-	@# ADR-063 decision 36: during S2b a package that S2b grows or adds is under the
-	@# provisional cap of its row of the table, which growth passes only on the owner's
-	@# word, and every other package keeps the cap fixed at the S2a exit. At the S2b exit
-	@# each provisional cap becomes the measured count plus ten per cent, rounded up to the
-	@# next hundred, here, in ci.yml and in the ADR together. A generated file counts
-	@# against no cap and is listed apart (decision 53), where its line names it with
+	@# ADR-063 decision 36: the caps that S2b grows or adds were settled at the S2b exit
+	@# on 2026-12-15, each the measured count plus ten per cent, rounded up to the next
+	@# hundred (at least 100), here, in ci.yml and in the ADR together; every other package
+	@# keeps the cap fixed at the S2a exit. No provisional cap remains. A generated file
+	@# counts against no cap and is listed apart (decision 53), where its line names it with
 	@# generated=<pattern> as a file that a parity check writes again, as the lines of the
 	@# module sdk/remote do.
 	@# ADR-060 decision 35: the caps fixed at the S2a exit, each the count measured on the
 	@# commit that closes S2a plus ten per cent, rounded up to the next hundred.
-	$(KC) lines sdk/plugin 1800 provisional
-	$(KC) lines internal/plugingen 1400 provisional
+	$(KC) lines sdk/plugin 1600
+	$(KC) lines internal/plugingen 1300
 	@# cmd/aiopsctl and its launcher, internal/aiopsctl, which the aiopsctl that dist build
 	@# writes runs too, share one budget (ADR-060 decision 35, second note of 2026-11-25).
 	$(KC) lines cmd/aiopsctl:internal/aiopsctl 300
-	$(KC) lines internal/builder 4400 provisional
+	$(KC) lines internal/builder 4600
 	@# ADR-061: the operations library, plugins/operations: the row package, internal/
 	@# skipped, and its internal package, with the client of reload-socket (ADR-062
-	@# decision 16), each. The internal package has 7,600 lines by the note of 2026-12-07
-	@# at ADR-063 decision 36 (6,200 until then).
+	@# decision 16), each. The exit cap follows ADR-063 decision 36. The internal
+	@# package had 7,600 lines while provisional (6,200 until 2026-12-07).
 	$(KC) lines plugins/operations 200 internal
-	$(KC) lines plugins/operations/internal/operations 7600 provisional
+	$(KC) lines plugins/operations/internal/operations 7900
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
 	$(KC) lines internal/vet 1300
-	$(KC) lines internal/packsuite 800 provisional
-	$(KC) lines internal/authoring 1600 provisional
+	$(KC) lines internal/packsuite 400
+	$(KC) lines internal/authoring 1800
 	$(KC) lines plugins/reload-socket 400 internal
 	$(KC) lines plugins/reload-socket/internal/socket 200
-	$(KC) lines templates 300 provisional
+	$(KC) lines templates 300
 	$(KC) lines sdk/testkit/cycle 200
 	$(KC) lines sdk/testkit/ocitest 400
 	@# ADR-063 decision 29: the mark of a test that is expected to fail, a package that S2b
-	@# adds, under a provisional cap as decision 36 has it for each.
-	$(KC) lines sdk/testkit/expectfail 150 provisional
-	@# ADR-063 decision 36: the packages that S2b adds, each under its provisional cap
+	@# adds, at its exit cap under decision 36.
+	$(KC) lines sdk/testkit/expectfail 200
+	@# ADR-063 decision 36: the packages that S2b adds, each at its exit cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
 	@# kernel side of the protocol and the adapter generator, whose directories the
-	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 2,000 and 1,600 lines
-	@# by the notes of 2026-12-07 and 2026-12-05 at decision 36 (1,500 each until
-	@# 2026-12-05, and the kernel side 1,900 until 2026-12-07). The proxy plugin with its
-	@# internal package, plugins/remote and plugins/remote/internal/proxy, which the note
-	@# of 2026-12-05 and ADR-044 decision 39 name, has 1,500 from its first commit, its
-	@# internal package counted with it. The note of
+	@# addition of 2026-11-30 under ADR-041 decision 35 names, have 2,200 and 2,400 lines
+	@# at the S2b exit; they were 2,000 and 1,600 while provisional (1,500 each until
+	@# 2026-12-05, the kernel side 1,900 until 2026-12-07, and the adapter generator 2,100
+	@# from the group 4 note of 2026-12-11). The proxy plugin with its internal package,
+	@# plugins/remote and plugins/remote/internal/proxy, which the note of 2026-12-05 and
+	@# ADR-044 decision 39 name, has 1,400 lines at the S2b exit, its internal package
+	@# counted with it (1,500 while provisional, from its first commit). The note of
 	@# 2026-11-30 at decision 36 gives the module sdk/remote its rows: the root package,
 	@# its subpackages skipped, each sdk/remote/def/<name>/v<N> by the pattern def/*/v*, and
 	@# a Go file anywhere else below it refused; the generated handshake; the messages of
 	@# aiops.remote.v0; and the generated Go of each contrib definition, in the loop over
 	@# sdk/remote/def/*/v* below. Their generated files are listed apart. The note of
 	@# 2026-12-07 at decision 36 gives two rows: internal/container, the toolbox package
-	@# that runs the container runtime, 1,600 lines, and plugins/operations/internal/unit,
-	@# the renderer of the unit files, 700; internal/container has 1,800 by the note of
-	@# 2026-12-11, and the adapter generator 2,100 by the group 4 note of that day.
-	$(KC) lines internal/remotesuite 800 provisional
-	$(KC) lines internal/container 1800 provisional
-	$(KC) lines plugins/operations/internal/unit 700 provisional
-	$(KC) lines sdk/remotehost 2000 provisional
-	$(KC) lines sdk/remote 400 provisional handshake v0 kernelside 'def/*/v*'
-	$(KC) lines sdk/remote/handshake 100 provisional generated=*.pb.go generated=zz_*.go
-	$(KC) lines sdk/remote/v0 100 provisional generated=*.pb.go generated=zz_*.go
-	$(KC) lines sdk/remote/kernelside 2000 provisional
+	@# that runs the container runtime, and plugins/operations/internal/unit, the renderer
+	@# of the unit files; internal/container has 2,100 lines at the S2b exit (2,000 at the first settlement, 1,600 while
+	@# provisional, 1,700 from the note of 2026-12-10 and 1,800 from the note of
+	@# 2026-12-11), and plugins/operations/internal/unit has 300 (700 while provisional).
+	$(KC) lines internal/remotesuite 500
+	$(KC) lines internal/container 2100
+	$(KC) lines plugins/operations/internal/unit 300
+	$(KC) lines sdk/remotehost 2000
+	$(KC) lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
+	$(KC) lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
+	$(KC) lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
+	$(KC) lines sdk/remote/kernelside 2200
 	@# ADR-063 decisions 36 and 53: the hand-written Python of the SDK, every .py under
 	@# python/ except tests/ and the generated files, _build/ included, counted from the
 	@# commit that creates the directory (G4-D1).
-	$(KC) lines python 3100 provisional lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-	$(KC) lines tools/adaptergen 2100 provisional
-	$(KC) lines sdk/def/sidecars/v0 800 provisional fake conformance
-	$(KC) lines sdk/def/sidecars/v0/fake 800 provisional
-	$(KC) lines sdk/def/sidecars/v0/conformance 800 provisional
-	$(KC) lines plugins/sidecars-static 1000 provisional
-	$(KC) lines plugins/remote:plugins/remote/internal/proxy 1500 provisional internal
+	$(KC) lines python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+	$(KC) lines tools/adaptergen 2400
+	$(KC) lines sdk/def/sidecars/v0 100 fake conformance
+	$(KC) lines sdk/def/sidecars/v0/fake 200
+	$(KC) lines sdk/def/sidecars/v0/conformance 300
+	$(KC) lines plugins/sidecars-static 700
+	$(KC) lines plugins/remote:plugins/remote/internal/proxy 1400 internal
 	$(KC) lines . 100 $$(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
 	go run ./tools/pluginapi .
 	$(KC) vocab sdk/kernel tools/kernelcheck/vocabulary.txt
 	$(KC) lines sdk/kernel 8200
 	$(KC) testctor .
-	@# ADR-044 decisions 32 and 37: each seam of the remote protocol, Over of the kernel
-	@# side and Over of the proxy plugin plugins/remote (its note of 2026-12-05), is
-	@# referenced by its own package and internal/remotesuite alone, tests included.
+	@# ADR-044 decisions 32 and 37: each Over is limited to its package and
+	@# internal/remotesuite. Only kernelside.Over also admits test/remotewire.
 	$(KC) seam .
 	$(KC) coverage sdk/kernel/cover.out $(MOD)/sdk/kernel
 	@# ADR-054 decision 13: the import boundary U2 reads the upstream register, and from
@@ -760,54 +765,52 @@ check:
 	go run ./tools/register .
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader
-	@# ADR-063 decision 36: boot's provisional cap during S2b, above the 10,900 fixed at the
-	@# S2a exit (ADR-060 decision 35).
-	$(KC) lines boot 11800 provisional
+	@# ADR-063 decision 36: boot's exit cap settled at the S2b exit, above the 10,900 fixed
+	@# at the S2a exit (ADR-060 decision 35).
+	$(KC) lines boot 11900
 	$(KC) vocab boot tools/kernelcheck/vocabulary-boot.txt
 	$(KC) coverage cover-boot.out $(MOD)/boot
 	$(KC) lines loader 1300
 	$(KC) vocab loader tools/kernelcheck/vocabulary-loader.txt
 	$(KC) coverage cover-loader.out $(MOD)/loader
 	@# ADR-060 decision 35 and ADR-063 decision 36: each toy definition package, at the cap
-	@# fixed at the S2a exit, and its fake and its suite, at their provisional caps of S2b;
+	@# fixed at the S2a exit, and its fake and its suite, at their exit caps of S2b;
 	@# and the generated Go of each contrib definition in the module sdk/remote, every
-	@# sdk/remote/def/<name>/v<N> in the tree, at the provisional cap of the note of
-	@# 2026-11-30 (decision 44).
+	@# sdk/remote/def/<name>/v<N> in the tree, at its exit cap (decision 44).
 	for d in echoers stampers; do \
 		$(KC) lines sdk/def/$$d/v0 100 fake conformance && \
-		$(KC) lines sdk/def/$$d/v0/fake 300 provisional && \
-		$(KC) lines sdk/def/$$d/v0/conformance 700 provisional || exit 1; \
+		$(KC) lines sdk/def/$$d/v0/fake 300 && \
+		$(KC) lines sdk/def/$$d/v0/conformance 800 || exit 1; \
 	done
 	for p in sdk/remote/def/*/v*; do \
-		$(KC) lines $$p 100 provisional generated=*.pb.go generated=zz_*.go || exit 1; \
+		$(KC) lines $$p 100 generated=*.pb.go generated=zz_*.go || exit 1; \
 	done
 	@# ADR-060 decision 35: the suite of each other definition, a package of its own, at
-	@# the cap fixed at the S2a exit; the suite of launch has 600 lines, provisional, by
-	@# the note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
+	@# the cap fixed at the S2a exit; the suite of launch has its exit cap of 600, by the
+	@# note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
 	$(KC) lines sdk/def/clock/v0/conformance 200
 	$(KC) lines sdk/def/composition/v0/conformance 200
 	$(KC) lines sdk/def/configrefs/v0/conformance 300
 	$(KC) lines sdk/def/reload/v0/conformance 200
-	$(KC) lines sdk/def/launch/v0/conformance 600 provisional
+	$(KC) lines sdk/def/launch/v0/conformance 600
 	@# ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake and its
-	@# suite; the cli row and each command row. command-plugin has its provisional cap of
-	@# S2b (ADR-063 decision 36).
+	@# suite; the cli row and each command row. command-plugin has its exit cap of S2b
+	@# (ADR-063 decision 36).
 	$(KC) lines sdk/def/commands/v0 700 fake conformance
 	$(KC) lines sdk/def/commands/v0/fake 200
 	$(KC) lines sdk/def/commands/v0/conformance 800
 	$(KC) lines plugins/cli 200
 	$(KC) lines plugins/command-profile 300
-	$(KC) lines plugins/command-plugin 800 provisional
+	$(KC) lines plugins/command-plugin 700
 	$(KC) lines plugins/command-trust 100
 	$(KC) lines plugins/command-dist 200
 	$(KC) lines plugins/command-key 100
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
-	@# at their provisional caps of S2b; the suite has 1,900 lines by the note of
-	@# 2026-12-07 at decision 36 (1,600 until then), and the fake has 1,600 by the note of
-	@# 2026-12-11 (1,500 until then).
-	$(KC) lines sdk/def/operations/v0 1100 provisional fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 1600 provisional
-	$(KC) lines sdk/def/operations/v0/conformance 1900 provisional
+	@# at their exit caps of S2b; the suite has 2,200 and the fake 2,000 by the rule of
+	@# decision 36 (their notes of 2026-12-07 and 2026-12-11 raised them while provisional).
+	$(KC) lines sdk/def/operations/v0 1000 fake conformance
+	$(KC) lines sdk/def/operations/v0/fake 2000
+	$(KC) lines sdk/def/operations/v0/conformance 2200
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race

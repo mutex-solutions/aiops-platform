@@ -71,22 +71,30 @@ func Method(proto string) string {
 
 // Object returns the Python name of the object of a key or of a hook: that mapping in
 // upper case, with each run of characters other than letters and digits as one
-// underscore. So stampers gives STAMPERS, probe/seen PROBE_SEEN and toy.spine TOY_SPINE.
+// underscore, a run of underscores among them, at either end of the name too. So
+// stampers gives STAMPERS, probe/seen PROBE_SEEN, toy.spine TOY_SPINE and run__once
+// RUN_ONCE. A name that begins with a separator keeps one underscore, so the attribute
+// of a key that names a private attribute of the context still begins with one and the
+// refusal of a private attribute stands (G4-D12).
 func Object(name string) string {
+	s := strings.ToUpper(Method(name))
 	var b strings.Builder
 	run := false
-	for i := 0; i < len(name); i++ {
-		if c := name[i]; ident(c) {
-			if run && b.Len() > 0 {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; lower(c) || digit(c) || 'A' <= c && c <= 'Z' {
+			if run {
+				run = false
 				b.WriteByte('_')
 			}
-			run = false
 			b.WriteByte(c)
 			continue
 		}
 		run = true
 	}
-	return strings.ToUpper(Method(b.String()))
+	if run {
+		b.WriteByte('_')
+	}
+	return b.String()
 }
 
 // Attribute returns the name of the attribute that the call context gives a callback key:
@@ -103,9 +111,15 @@ func ModuleName(name string, major int) string { return fmt.Sprintf("%s_v%d", na
 // (ADR-048 decision 31; G4-D10).
 var fixed = []string{"DEFINITION", "METHODS", "handler"}
 
-// reserved are the methods that the base class of a registry gives a default of, which a
-// call may not name (G4-D11).
-var reserved = []string{"registration_name", "config_updated"}
+// reserved are the names that a method of the base class of a contrib definition may
+// not take: the methods that the base class gives a default of (G4-D11), and the
+// attribute key that names its registry key, which a method of that name shadows
+// (ADR-048 decision 31).
+var reserved = map[string]string{
+	"registration_name": "reserved, and the base class gives it a default (G4-D11)",
+	"config_updated":    "reserved, and the base class gives it a default (G4-D11)",
+	"key":               "the attribute of the base class that names its registry key, which a method of that name shadows (ADR-048 decision 31)",
+}
 
 // attributes are the names that the call context holds, which a callback key's attribute
 // may not take (G4-D12).
@@ -134,17 +148,39 @@ type Definition struct {
 
 // Check returns the refusals that the rule makes of the names of the module that d
 // declares, joined: a keyword of Python, two names of one module that are equal, a name
-// that the module's fixed names already hold, a method named registration_name or
-// config_updated, a request field named self or ctx, and a key whose context attribute
+// that the module's fixed names or imports already hold, a method named key,
+// registration_name or config_updated, a request field named self or ctx, and a key whose context attribute
 // the call context holds, for every definition whose module declares keys (ADR-048
 // decision 31; G4-D8, G4-D10 to G4-D12).
 func Check(d Definition) error {
 	m := New(d.Module)
+	// The generated module imports these names into its own namespace: grpc, Definition
+	// and Method always, Key when it declares keys, Hook when it declares remote hooks,
+	// and Contribution for a contrib definition. A message class or a base class of one
+	// of those names shadows the import (ADR-048 decision 31; ADR-063 decision 13).
+	imported := []string{"Definition", "Method", "grpc"}
+	if len(d.Keys) > 0 {
+		imported = append(imported, "Key")
+	}
+	if len(d.Hooks) > 0 {
+		imported = append(imported, "Hook")
+	}
+	if d.Mark == "contrib" {
+		imported = append(imported, "Contribution")
+	}
+	for _, name := range imported {
+		_ = m.add("the import "+name, name)
+	}
 	for _, msg := range d.Messages {
 		_ = m.Add("the message "+msg, msg)
 	}
 	if d.Mark == "contrib" {
+		// All registry keys would use the one service name unchanged for
+		// their base classes (ADR-048 decisions 31 and 44).
 		_ = m.Add("the base class "+d.Service, d.Service)
+		if len(d.Keys) > 1 {
+			_ = m.refuse(fmt.Errorf("the base class names for keys %s are equal: the definition has one service %s (ADR-048 decisions 31 and 44)", strings.Join(d.Keys, ", "), d.Service))
+		}
 		for _, c := range d.Calls {
 			_ = m.Call("the method "+c.Name, c.Name)
 		}
@@ -192,8 +228,8 @@ func (m *Module) Add(kind, name string) error { return m.add(kind, name) }
 // through Method, and returns the refusal of the rule, or nil.
 func (m *Module) Call(kind, proto string) error {
 	name := Method(proto)
-	if slices.Contains(reserved, name) {
-		return m.refuse(fmt.Errorf("%s: %s is reserved, and the base class gives it a default (G4-D11)", kind, name))
+	if why, ok := reserved[name]; ok {
+		return m.refuse(fmt.Errorf("%s: %s is %s", kind, name, why))
 	}
 	return m.add(kind, name)
 }
@@ -239,12 +275,14 @@ func (m *Module) Attribute(kind, key string) error {
 	return nil
 }
 
-// add records a name of the module, refusing a keyword of Python and a name that the
-// module already holds.
+// add records a module name. Object maps separators to underscores, but a
+// leading digit still cannot start a Python identifier.
 func (m *Module) add(kind, name string) error {
 	switch {
 	case name == "":
 		return m.refuse(fmt.Errorf("%s: no name", kind))
+	case digit(name[0]):
+		return m.refuse(fmt.Errorf("%s: %s starts with a digit and is not a Python identifier (ADR-048 decision 31)", kind, name))
 	case Keyword(name):
 		return m.refuse(fmt.Errorf("%s: %s is a keyword of Python 3.12.16 (ADR-048 decision 31)", kind, name))
 	case m.seen[name] != "":
@@ -268,7 +306,3 @@ func lower(c byte) bool { return 'a' <= c && c <= 'z' }
 
 // digit reports whether c is a digit of ASCII.
 func digit(c byte) bool { return '0' <= c && c <= '9' }
-
-// ident reports whether c may stand in a name of Python: a letter, a digit or the
-// underscore of ASCII.
-func ident(c byte) bool { return lower(c) || digit(c) || 'A' <= c && c <= 'Z' || c == '_' }

@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	specs "github.com/opencontainers/image-spec/specs-go"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+
 	"github.com/mutex-solutions/aiops-platform/boot"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
@@ -74,34 +77,66 @@ func withoutImages(t *testing.T, m *exitenv.Machine, registry string, arts []art
 		if strings.Count(after, path) <= strings.Count(log, path) {
 			t.Errorf("no request for the artifact of %s in the registry log", a.id)
 		}
-		_, image, _ := strings.Cut(a.image, "@")
-		paths := []string{prefix + "manifests/" + image, prefix + "manifests/image-" + strings.TrimPrefix(image, "sha256:")}
-		for _, d := range exitenv.ReadIndex(t, a.signed) {
-			if d.Digest.String() == image {
-				doc := exitenv.ManifestOf(t, a.signed, d)
-				paths = append(paths, prefix+"blobs/"+doc.Config.Digest.String())
-				for _, layer := range doc.Layers {
-					paths = append(paths, prefix+"blobs/"+layer.Digest.String())
-				}
-			}
+		unchanged, required := registryRequestPaths(t, a, inspect)
+		for _, msg := range requestFailures(log, after, unchanged, required) {
+			t.Error(msg)
 		}
-		if len(paths) <= 2 {
-			t.Fatalf("no image graph for %s", a.id)
-		}
-		if inspect { // inspect reads only the annotation; install must read the descriptor too
-			d, _ := exitenv.ArtifactOf(t, a.signed)
-			for _, l := range exitenv.ManifestOf(t, a.signed, d).Layers {
-				if l.MediaType == imageLayer {
-					paths = append(paths, prefix+"blobs/"+l.Digest.String())
-				}
-			}
-		}
-		for _, p := range paths {
-			if strings.Count(after, p) != strings.Count(log, p) {
-				t.Errorf("unexpected request for %s", p)
+	}
+}
+
+// registryRequestPaths returns the registry paths that a step must not request during
+// it and the paths that it must request at least once beyond the log before it: each
+// artifact's manifests and image graph, and the layer image.json itself. Inspect reads
+// only the annotation and must not fetch image.json; install must read the descriptor
+// too (ADR-047 decision 25; ADR-063 decision 27).
+func registryRequestPaths(t *testing.T, a artifact, inspect bool) (unchanged, required []string) {
+	t.Helper()
+	prefix := "/v2/" + a.id + "/"
+	_, image, _ := strings.Cut(a.image, "@")
+	unchanged = []string{prefix + "manifests/" + image, prefix + "manifests/image-" + strings.TrimPrefix(image, "sha256:")}
+	for _, d := range exitenv.ReadIndex(t, a.signed) {
+		if d.Digest.String() == image {
+			doc := exitenv.ManifestOf(t, a.signed, d)
+			unchanged = append(unchanged, prefix+"blobs/"+doc.Config.Digest.String())
+			for _, layer := range doc.Layers {
+				unchanged = append(unchanged, prefix+"blobs/"+layer.Digest.String())
 			}
 		}
 	}
+	if len(unchanged) <= 2 {
+		t.Fatalf("no image graph for %s", a.id)
+	}
+	d, _ := exitenv.ArtifactOf(t, a.signed)
+	for _, l := range exitenv.ManifestOf(t, a.signed, d).Layers {
+		if l.MediaType != imageLayer {
+			continue
+		}
+		p := prefix + "blobs/" + l.Digest.String()
+		if inspect {
+			unchanged = append(unchanged, p)
+		} else {
+			required = append(required, p)
+		}
+	}
+	return unchanged, required
+}
+
+// requestFailures returns the standing rule failures over the registry log of a step:
+// each unchanged path was requested as often as before, and each required path was
+// requested at least once more than before.
+func requestFailures(log, after string, unchanged, required []string) []string {
+	var out []string
+	for _, p := range unchanged {
+		if strings.Count(after, p) != strings.Count(log, p) {
+			out = append(out, "unexpected request for "+p)
+		}
+	}
+	for _, p := range required {
+		if strings.Count(after, p) <= strings.Count(log, p) {
+			out = append(out, "no request for "+p+" in the registry log")
+		}
+	}
+	return out
 }
 
 // The released image is the subject of the distribution artifact. Only
@@ -241,13 +276,16 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 // generation, its reason and the generation number must match the server.
 func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason string) {
 	t.Helper()
-	before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+	before := exitenv.HomeAndDirs(t, home)
 	r := m.Offline("", "aiopsctl", "plugin", "enable", row, "--profile", "dev")
 	_, result, ok := strings.Cut(r.ErrOut, "result rolled back, generation ")
 	var generation uint64
 	if _, err := fmt.Sscanf(result, "%d,", &generation); !ok || err != nil || r.Code != 1 || r.Out != "" || generation == 0 ||
-		!strings.Contains(r.ErrOut, "row "+row+": not ACTIVE ("+state+")\n") || !strings.Contains(r.ErrOut, "row "+row+" fail: "+reason) {
+		!strings.Contains(r.ErrOut, "row "+row+": not ACTIVE ("+state+")\n") {
 		t.Fatalf("enable %s: exit %d, %s%s", row, r.Code, r.Out, r.ErrOut)
+	}
+	if err := exitenv.CheckRollbackRow(r.ErrOut, row, reason); err != nil {
+		t.Fatalf("enable %s: %v\n%s%s", row, err, r.Out, r.ErrOut)
 	}
 	s := waitState(t, home, func(s teststate.State) bool {
 		return s.Reload != nil && s.Reload.Generation == generation && s.Reload.Status == "rolled back"
@@ -256,7 +294,7 @@ func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason strin
 	if !slices.Contains(s.Reload.Verdict, want) || s.Reload.Rollback == nil || s.Reload.Rollback.Error != "" || active(s, row) {
 		t.Errorf("expected %v and a successful rollback: %+v", want, s.Reload)
 	}
-	if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
+	if diff := exitenv.Changed(before, exitenv.HomeAndDirs(t, home)); len(diff) != 0 {
 		t.Errorf("rolled-back enable of %s changed %v", row, diff)
 	}
 }
@@ -264,4 +302,51 @@ func rolledBack(t *testing.T, m *exitenv.Machine, home, row, state, reason strin
 func (a artifact) row() string {
 	name := operations.Group(a.id)
 	return name + ":" + name
+}
+
+// The registry paths of an artifact hold the layer image.json unchanged for inspect,
+// while install must request it beyond the log; requestFailures holds both counts.
+func TestExitCleanRegistryRequestPaths(t *testing.T) {
+	const imageLayerType = "application/vnd.aiops.plugin.image.v1+json"
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "blobs", "sha256"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := exitenv.Put(t, dir, ocispec.MediaTypeImageConfig, []byte(`{}`))
+	layer := exitenv.Put(t, dir, ocispec.MediaTypeImageLayer, []byte("layer"))
+	img := exitenv.PutManifest(t, dir, ocispec.Manifest{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageManifest,
+		Config:    cfg,
+		Layers:    []ocispec.Descriptor{layer},
+	}, nil)
+	imageJSON := exitenv.Put(t, dir, imageLayerType, []byte(`{"mediaType":"application/vnd.oci.image.manifest.v1+json"}`))
+	art := exitenv.PutManifest(t, dir, ocispec.Manifest{
+		Versioned:    specs.Versioned{SchemaVersion: 2},
+		MediaType:    ocispec.MediaTypeImageManifest,
+		ArtifactType: "application/vnd.aiops.plugin.v1",
+		Layers:       []ocispec.Descriptor{imageJSON},
+	}, nil)
+	exitenv.WriteIndex(t, dir, []ocispec.Descriptor{img, art})
+	repo := "registry.test/acme/echo"
+	a := artifact{id: "acme/echo", signed: dir, image: repo + "@" + img.Digest.String(), spec: "oci://" + repo + "@" + art.Digest.String()}
+	prefix := "/v2/" + a.id + "/"
+	want := prefix + "blobs/" + imageJSON.Digest.String()
+	unchanged, required := registryRequestPaths(t, a, true)
+	if !slices.Contains(unchanged, want) || slices.Contains(required, want) {
+		t.Errorf("inspect: unchanged %v, required %v; want %s unchanged only", unchanged, required, want)
+	}
+	unchanged, required = registryRequestPaths(t, a, false)
+	if !slices.Contains(required, want) || slices.Contains(unchanged, want) {
+		t.Errorf("install: unchanged %v, required %v; want %s required only", unchanged, required, want)
+	}
+	if got := requestFailures(want+"\n", want+"\n", nil, []string{want}); !slices.Equal(got, []string{"no request for " + want + " in the registry log"}) {
+		t.Errorf("an absent request: %v", got)
+	}
+	if got := requestFailures(want+"\n", want+"\n"+want+"\n", nil, []string{want}); len(got) != 0 {
+		t.Errorf("a present request: %v", got)
+	}
+	if got := requestFailures("", want+"\n", []string{want}, nil); !slices.Equal(got, []string{"unexpected request for " + want}) {
+		t.Errorf("an unexpected request: %v", got)
+	}
 }

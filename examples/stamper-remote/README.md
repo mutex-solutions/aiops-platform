@@ -13,15 +13,14 @@ template, and its stubs are filled.
 1. Run `aiops-sdk manifest ./`, which writes the whole of `plugin.yaml` from `plugin.toml`
    and the decorators of the package `example_stamper_remote`. Fill in the methods there: one per call
    of the registry, with the call's context and then one argument per request field.
-2. Fill `wheels/`: the wheels that `constraints.txt`, `requirements.txt` and
-   `requirements-test.txt` install, which for this repository are the shared wheelhouse of
-   the interpreter and the `aiops-sdk` wheel of the checkout (the `WHEELS` and `SDK_WHEEL`
-   variables of its `Makefile`). They are not committed: `.gitignore` keeps the directory
-   out of the tree.
+2. Run `make python-env` in the repository. Copy the dependency wheels from the
+   `WHEELHOUSE` and the `aiops-sdk` wheel from the `$(PYLOCAL)/wheelhouse` of its
+   `Makefile` into `wheels/`. They are not committed: `.gitignore` keeps `wheels/` out
+   of the tree.
 3. Record the responses of the external system in `fixtures/`: the tests replay them, so
    they pass with the network off.
-4. Run `aiopsctl plugin check ./` until it passes. It prints one line per obligation of the
-   `stampers` suite, with the obligation id, and that list is the work list.
+4. Run `aiopsctl plugin check ./` until it passes. It prints one line per failed obligation
+   of the `stampers` suite, with the obligation id, and that list is the work list.
 5. Run the plugin's own test, which runs the same suite through the fixture:
    `pytest tests`, with `AIOPSCTL` naming the aiopsctl it checks against.
 

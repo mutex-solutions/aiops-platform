@@ -128,6 +128,35 @@ func TestNewConnectorReadsNoRuntime(t *testing.T) {
 	}
 }
 
+// recordingConnectorBox records each template request of a connector pack.
+type recordingConnectorBox struct {
+	connectorBox
+	asked []launch.TemplateRequest
+}
+
+func (b *recordingConnectorBox) Template(ctx context.Context, q launch.TemplateRequest) (map[string][]byte, error) {
+	b.asked = append(b.asked, q)
+	return b.connectorBox.Template(ctx, q)
+}
+
+// plugin new connector reads neither --lang nor --runtime: it asks the template for no
+// language and no runtime whatever flags it is given (ADR-061 decision 50).
+func TestNewConnectorReadsNoLanguage(t *testing.T) {
+	for _, c := range []struct{ lang, runtime string }{
+		{"python", ""},
+		{"python", "inproc"},
+		{"rust", "wasm"},
+	} {
+		b := &recordingConnectorBox{}
+		dir := filepath.Join(t.TempDir(), "pack")
+		w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: def.Connector, ID: "acme/pack", Lang: c.lang, Runtime: c.runtime, Dir: dir})
+		if err != nil || len(w.Paths) != 3 || len(b.asked) != 1 || b.asked[0].Lang != "" || b.asked[0].Runtime != "" {
+			t.Errorf("New of connector with lang %q runtime %q = %v, %v, template asked %+v; want three files and no language or runtime at the template",
+				c.lang, c.runtime, w, err, b.asked)
+		}
+	}
+}
+
 // templateBox answers the files of a template for any request and records each.
 type templateBox struct {
 	box
@@ -156,6 +185,36 @@ func TestNewRefusesARemoteNameOfItsOwnDirectory(t *testing.T) {
 		}
 		if _, err := (Library{Box: b}).New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Runtime: "inproc", Dir: filepath.Join(t.TempDir(), name)}); err != nil {
 			t.Errorf("New of the in-process form of acme/%s: %v", name, err)
+		}
+	}
+}
+
+// The Python form builds no binary at ./<name> of the build context, so a name that
+// begins a path of its template, tests or fixtures, is written as any other; only the
+// remote Go form, whose binary of ./cmd/<name> goes at ./<name> of the build context, is
+// refused for such a name (ADR-048 decision 28; ADR-061 decisions 50 and 51). The Go
+// form with no runtime, which is in process and builds no binary, writes it too.
+func TestNewDoesNotRefuseThePythonFormOfANameOfItsOwnDirectory(t *testing.T) {
+	files := map[string][]byte{
+		"tests/test_acme_tests.py":   nil,
+		"fixtures/echoers/README.md": nil,
+		"cmd/fixtures/main.go":       nil,
+		"internal/echo/echo.go":      nil,
+	}
+	for _, name := range []string{"tests", "fixtures"} {
+		for _, runtime := range []string{"", "remote"} {
+			b := &templateBox{files: files}
+			dir := filepath.Join(t.TempDir(), name+"-"+cmp.Or(runtime, "default"))
+			w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "python", Runtime: runtime, Dir: dir})
+			if err != nil || len(w.Paths) != 5 {
+				t.Errorf("New of the Python form of acme/%s at the runtime %q = %v, %v; want its five files", name, runtime, w.Paths, err)
+			}
+		}
+		b := &templateBox{files: files}
+		dir := filepath.Join(t.TempDir(), name+"-go-default")
+		w, err := Library{Box: b}.New(t.Context(), def.NewRequest{Registry: "echoers", ID: "acme/" + name, Lang: "go", Dir: dir})
+		if err != nil || len(w.Paths) != 5 {
+			t.Errorf("New of the Go form of acme/%s with no runtime = %v, %v; want its five files", name, w.Paths, err)
 		}
 	}
 }

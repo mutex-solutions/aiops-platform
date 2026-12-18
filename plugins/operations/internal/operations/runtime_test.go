@@ -215,8 +215,14 @@ func TestVerifyOfRemoteCode(t *testing.T) {
 			},
 				[]string{"image pass: ", "suites not-run: no kernel image: HOME/image.yaml: the field image is empty"}, []string{"Unit state", "Unit pull", "Unit stop"}},
 			"rootful Podman": {func(b *runBox, _ string) {
-				b.fails = map[string]error{"start": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
-			}, []string{"image pass: ", "suites not-run: no container runtime: podman: rootful Podman runs no unit of remote code"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Unit stop"}},
+				// Unit state reports the runtime rootful, and pull refuses it by name
+				// (ADR-047 decision 68, its note of 2026-12-10; §4 (at) 7).
+				b.engine, b.rootful = "Podman Engine", true
+				b.fails = map[string]error{"pull": fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)}
+			}, []string{"image not-run: no container runtime: podman: rootful Podman runs no unit of remote code", "suites not-run: no container runtime: podman: rootful Podman runs no unit of remote code"}, []string{"Unit state", "Unit pull"}},
+			"runtime unavailable at start": {func(b *runBox, _ string) {
+				b.fails = map[string]error{"start": fmt.Errorf("%w: the runtime stopped", launch.ErrNoRuntime)}
+			}, []string{"image pass: ", "suites not-run: no container runtime: the runtime stopped"}, []string{"Unit state", "Unit pull", "Suite preflight", "Unit start", "Unit stop"}},
 			"no kernel image held": {func(b *runBox, _ string) {
 				b.suiteErr = fmt.Errorf("%w: registry.test/site/aiops: not held", launch.ErrNoImage)
 			},
@@ -405,6 +411,48 @@ func TestSmokeSelectsTheProviderAtTheRegisteredMajor(t *testing.T) {
 	}
 	if got := b.homes["bundles/smoke-providers/bundle.yaml"]; got != "- insert:\n    - {id: next-dispatch, plugin: aiops/next-dispatch, roles: [edge, api, worker]}\n" {
 		t.Errorf("smoke providers %q, want just the dispatcher of echoers at major 1", got)
+	}
+}
+
+// The release has only a provider at major 1 of the key. A contribution that registers
+// at major 0 matches no provider, and smoke adds none of another major (ADR-048
+// decision 46; ADR-061 decisions 47 and 55).
+type onlyMajor1Box struct{ *runBox }
+
+func (b onlyMajor1Box) Release(ctx context.Context, against string) (launch.Release, error) {
+	r, err := b.unitBox.Release(ctx, against)
+	r.Manifest = []byte(`serves:
+  definitions:
+    echoers:
+      - version: "0.2"
+        classes:
+          echoers: {provider: open, consumer: open}
+plugins:
+  aiops/next-dispatch:
+    manifest: |
+      id: aiops/next-dispatch
+      provides:
+        - {key: echoers, major: 1}
+`)
+	return r, err
+}
+
+func TestSmokeLeavesOutAProviderOnlyAtAnotherMajor(t *testing.T) {
+	b := onlyMajor1Box{newRunBox()}
+	b.unitBox.rows = []launch.Row{{ID: "echo-remote:echo", Plugin: "acme/echo-remote", Origin: "acme/echo-remote", Enabled: true}}
+	dir := pluginDir(t, remoteFiles("acme/echo-remote", func(m string) string {
+		return strings.Replace(m, "./echo-remote", "python -m acme_echo_remote", 1) + "uses: []\nregisters: [{key: echoers, major: 0}]\n"
+	}))
+	b.packBox.sum.Entrypoint = "python -m acme_echo_remote"
+	repo, _, against := smokeRelease(t, ocitest.New(t, ocitest.Options{}))
+	if _, _, err := smokeOf(t, Library{Box: b, LockWait: time.Second}, dir, repo, against); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.homes["profiles/smoke/profile.yaml"]; strings.Contains(got, "smoke-providers") {
+		t.Errorf("smoke profile %q, want no smoke-providers for a provider only at major 1", got)
+	}
+	if got, ok := b.homes["bundles/smoke-providers/bundle.yaml"]; ok {
+		t.Errorf("smoke providers bundle unexpectedly written: %q", got)
 	}
 }
 

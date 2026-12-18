@@ -557,7 +557,8 @@ func Run(t *testing.T, mount Mount) {
 						Suite   int
 						Halves  []string
 					}
-					NotRun []string
+					NotRun   []string
+					Runtimes []string
 				} `json:"predicate"`
 			}
 			if err := json.Unmarshal(r.Attestation, &st); err != nil {
@@ -566,8 +567,8 @@ func Run(t *testing.T, mount Mount) {
 			echo := st.Pred.Definitions["echoers"]
 			if st.Type != "https://in-toto.io/Statement/v1" || len(st.Subject) != 1 || st.Subject[0].Name != "acme/echo@0.1.0" ||
 				echo.Version != "0.2" || echo.Suite != 1 || !slices.Equal(echo.Halves, []string{"obligations"}) ||
-				!slices.Equal(st.Pred.NotRun, []string{"TestTwoTenants"}) {
-				t.Errorf("the attestation %s; want acme/echo@0.1.0 with echoers 0.2, suite 1, the obligations, and TestTwoTenants not run", r.Attestation)
+				!slices.Equal(st.Pred.NotRun, []string{"TestTwoTenants"}) || !slices.Equal(st.Pred.Runtimes, []string{"inproc"}) {
+				t.Errorf("the attestation %s; want acme/echo@0.1.0 with echoers 0.2, suite 1, the obligations, TestTwoTenants not run and the runtimes inproc", r.Attestation)
 			}
 		})
 
@@ -849,6 +850,12 @@ func Run(t *testing.T, mount Mount) {
 			if repo := u.s.Registry + "/echo-remote"; err != nil || in.ID != EchoRemote.ID || !slices.Equal(in.Runtimes, []string{"remote"}) || !strings.HasPrefix(in.Image, repo+"@sha256:") {
 				t.Errorf("inspect %s = %+v, %v; want the image %s@sha256:<digest>", spec, in, err, repo)
 			}
+			layout := filepath.Join(u.s.Dir, "remote-artifact")
+			local, err := u.ops.Inspect(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: layout})
+			_, image, _ := strings.Cut(in.Image, "@")
+			if err != nil || local.ID != EchoRemote.ID || !slices.Equal(local.Runtimes, []string{"remote"}) || !strings.HasPrefix(image, "sha256:") || local.Image != image {
+				t.Errorf("inspect %s = %+v, %v; want the image %s alone, as image.json names it for a local path", layout, local, err, image)
+			}
 		})
 
 		rec.Run(t, "operations.O28 Home reads what the home holds of each remote plugin and the fingerprint of the kernel", func(t *testing.T) {
@@ -879,6 +886,7 @@ func Run(t *testing.T, mount Mount) {
 				"no unit":                             {Remote{Profiles: dev, NoUnit: true, NoPin: true}, Runtime{Kernel: "kernel"}, operations.ErrRefused},
 				"a unit that install does not render": {Remote{Profiles: dev, Tampered: true, NoPin: true}, Runtime{Kernel: "kernel"}, operations.ErrRefused},
 				"no container runtime":                {Remote{Profiles: dev, NoPin: true}, Runtime{None: true}, launch.ErrNoRuntime},
+				"no unit and no container runtime":    {Remote{Profiles: dev, NoUnit: true, NoPin: true}, Runtime{None: true}, launch.ErrNoRuntime},
 			} {
 				u := use(t, mount, Setup{Remote: installed(c.r)})
 				u.s.Runtime(c.rt)
@@ -986,9 +994,15 @@ func Run(t *testing.T, mount Mount) {
 				u.s.Runtime(rt)
 				ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow))
 				if _, on := u.homeOf("dev").Enabled[RemoteRow]; !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped ||
-					ch.Unit.Reason == "" || ch.Unit.Command == "" || on || u.home().Remote.IDs[id].Pin != "" {
-					t.Errorf("%s: %+v, %v; want ErrNotStopped with a reason and a command, the change kept and the pin deleted", why, ch.Unit, err)
+					ch.Unit.Reason == "" || !unitCommand(ch.Unit.Command, "stop", ch.Unit.Target) || on || u.home().Remote.IDs[id].Pin != "" {
+					t.Errorf("%s: %+v, %v; want ErrNotStopped with a reason and the stop of the unit, the change kept and the pin deleted", why, ch.Unit, err)
 				}
+			}
+			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
+			u.s.Runtime(Runtime{Running: []string{id}, StopFails: true, Systemd: []string{id}})
+			if ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); !errors.Is(err, operations.ErrNotStopped) ||
+				ch.Unit.Outcome != operations.UnitNotStopped || ch.Unit.Target != "systemd" || !unitCommand(ch.Unit.Command, "stop", "systemd") {
+				t.Errorf("Disable on the systemd target with a stop that fails = %+v, %v; want not-stopped with the stop of the unit on systemd", ch.Unit, err)
 			}
 			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
 			u.s.Runtime(Runtime{})
@@ -1024,8 +1038,9 @@ func Run(t *testing.T, mount Mount) {
 			}
 			u = use(t, mount, Setup{Result: Passed, Remote: installed(Remote{Profiles: dev, Enabled: dev})})
 			u.s.Runtime(Runtime{Running: running.Running, StopFails: true})
-			if ch, err := remove(u); !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped || slices.Contains(u.homeOf("dev").Bundles, id) {
-				t.Errorf("Remove with a stop that fails = %+v, %v; want ErrNotStopped with the change kept", ch.Unit, err)
+			if ch, err := remove(u); !errors.Is(err, operations.ErrNotStopped) || ch.Unit.Outcome != operations.UnitNotStopped ||
+				ch.Unit.Reason == "" || !unitCommand(ch.Unit.Command, "stop", ch.Unit.Target) || slices.Contains(u.homeOf("dev").Bundles, id) {
+				t.Errorf("Remove with a stop that fails = %+v, %v; want ErrNotStopped with the stop of the unit and the change kept", ch.Unit, err)
 			}
 			u = use(t, mount, Setup{Result: Passed, Rendered: opsEnabled, Remote: installed(Remote{Profiles: both, Enabled: both})})
 			u.s.Runtime(running)
@@ -1066,6 +1081,15 @@ func Run(t *testing.T, mount Mount) {
 			if !errors.Is(err, operations.ErrNotRestarted) || len(r.Units) == 0 || r.Units[0].Outcome != operations.UnitNotRestarted ||
 				r.Units[0].Reason == "" || r.Units[0].Command == "" || u.home().Remote.Kernel == before.Kernel {
 				t.Errorf("RenewKernel with a restart that fails = %+v, %v; want ErrNotRestarted, the unit not-restarted with a reason and a command, and the new pair kept", r, err)
+			}
+			u = use(t, mount, Setup{Remote: two})
+			u.s.Runtime(Runtime{Running: []string{id}, StopFails: true})
+			before = u.home().Remote
+			r, err = renew(u)
+			if !errors.Is(err, operations.ErrNotRestarted) || len(r.Units) == 0 || r.Units[0].Outcome != operations.UnitNotRestarted ||
+				r.Units[0].Reason == "" || !unitCommand(r.Units[0].Command, "restart", r.Units[0].Target) || u.home().Remote.Kernel == before.Kernel ||
+				slices.Contains(u.s.Units(), "start "+id) || !slices.Contains(u.s.Units(), "stop "+id) {
+				t.Errorf("RenewKernel with a stop of the restart that fails = %+v, %v, the runtime called %q; want ErrNotRestarted, the unit not-restarted with the restart to run, the new pair kept and no start", r, err, u.s.Units())
 			}
 			for why, c := range map[string]struct {
 				s    Setup
@@ -1159,6 +1183,11 @@ func Run(t *testing.T, mount Mount) {
 			if _, err := u.ops.Smoke(t.Context(), q); !errors.Is(err, operations.ErrUsage) {
 				t.Errorf("smoke with a repository that holds a tag: %v; want ErrUsage", err)
 			}
+			q.Repository, q.ModCache = u.s.Registry+"/echo-remote", ""
+			q.Against = "oci://" + u.s.Registry + "/smoke-release@sha256:" + strings.Repeat("ab", 32)
+			if _, err := u.ops.Smoke(t.Context(), q); errors.Is(err, operations.ErrUsage) {
+				t.Errorf("smoke of remote code with no module cache: %v; want no usage error", err)
+			}
 			if units := u.s.Units(); len(units) != 0 {
 				t.Errorf("smoke with a usage error called the runtime: %q", units)
 			}
@@ -1180,8 +1209,8 @@ func Run(t *testing.T, mount Mount) {
 					ch, err = u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", ID: id, ConnectWait: time.Second, Wait: time.Second})
 				}
 				if !errors.Is(err, operations.ErrSubmission) || !errors.Is(err, operations.ErrNotStopped) || ch.Outcome != operations.RestartRequired ||
-					ch.Unit.Outcome != operations.UnitNotStopped || ch.Unit.Command == "" || u.home().Remote.IDs[id].Pin != "" {
-					t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped, not-stopped with its command, and the pin deleted", method, ch, err)
+					ch.Unit.Outcome != operations.UnitNotStopped || !unitCommand(ch.Unit.Command, "stop", ch.Unit.Target) || u.home().Remote.IDs[id].Pin != "" {
+					t.Errorf("%s with no answer and a stop that fails: %+v, %v; want ErrSubmission and ErrNotStopped, not-stopped with the stop of the unit, and the pin deleted", method, ch, err)
 				}
 			}
 		})
@@ -1196,6 +1225,164 @@ func Run(t *testing.T, mount Mount) {
 			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home().Remote, before) || slices.Contains(u.s.Units(), "stop "+id) ||
 				!strings.Contains(err.Error(), "rolled back") {
 				t.Errorf("Remove rolled back: %v, the runtime called %q; want ErrSubmission, the files and the pin kept and no stop", err, u.s.Units())
+			}
+		})
+		rec.Run(t, "operations.O46 plugin remove of a remote plugin from a profile that does not install it stops nothing after a pin was deleted", func(t *testing.T) {
+			id, dev := EchoRemote.ID, []string{"dev"}
+			u := use(t, mount, Setup{Result: Passed, Remote: map[string]Remote{id: {Profiles: dev, Enabled: dev}}})
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			if ch, err := u.ops.Disable(t.Context(), u.row(RemoteRow)); err != nil || ch.Unit.Outcome != operations.UnitStopped || u.home().Remote.IDs[id].Pin != "" {
+				t.Fatalf("Disable = %+v, %v; want the pin deleted and the unit stopped", ch.Unit, err)
+			}
+			u.s.Runtime(Runtime{Kernel: "kernel", Running: []string{id}})
+			before, units := u.home(), slices.Clone(u.s.Units())
+			ch, err := u.ops.Remove(t.Context(), operations.RemoveRequest{Caller: u.caller(), Home: u.s.Home, Profile: "ops", ID: id})
+			if !errors.Is(err, operations.ErrRefused) || ch.Unit != (operations.UnitDone{}) || !reflect.DeepEqual(u.s.Units(), units) || !reflect.DeepEqual(u.home(), before) {
+				t.Errorf("Remove from ops after the pin was deleted = %+v, %v, the runtime called %q; want ErrRefused, no unit action and no stop", ch, err, u.s.Units())
+			}
+		})
+		rec.Run(t, "operations.O47 Home.locked holds the entry of remote code installed into a profile", func(t *testing.T) {
+			id := EchoRemote.ID
+			locked := func(h operations.Home) operations.Locked {
+				t.Helper()
+				i := slices.IndexFunc(h.Locked, func(l operations.Locked) bool { return l.ID == id })
+				if i < 0 {
+					t.Fatalf("Locked %+v; want the entry of %s", h.Locked, id)
+				}
+				return h.Locked[i]
+			}
+			u := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}})
+			if err := u.install(u.remote(true), "dev"); err != nil {
+				t.Fatalf("install remote code: %v", err)
+			}
+			if l := locked(u.homeOf("dev")); !strings.HasPrefix(l.Digest, "sha256:") {
+				t.Errorf("installed remote code lock entry = %+v; want its digest", l)
+			}
+			v := use(t, mount, Setup{Plugin: Plugin{Summary: EchoRemote}, Remote: map[string]Remote{id: {Profiles: []string{"dev"}}}})
+			if l := locked(v.homeOf("dev")); !strings.HasPrefix(l.Digest, "sha256:") {
+				t.Errorf("remote home lock entry = %+v; want its digest", l)
+			}
+		})
+		rec.Run(t, "operations.O48 the notes of a write that was not kept name no work the restore undid", func(t *testing.T) {
+			rejected := func() Setup {
+				return Setup{Result: &reload.WireResult{ID: 8, Status: reload.RolledBack, Generation: 3}}
+			}
+			u := use(t, mount, rejected())
+			before := u.home()
+			ch, err := u.ops.Enable(t.Context(), u.row(Row))
+			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home(), before) || hasNote(ch, "copied") {
+				t.Errorf("Enable rolled back = %+v, %v; want ErrSubmission, the home restored and no note of a copied profile", ch, err)
+			}
+			u = use(t, mount, rejected())
+			spec := u.signedPack()
+			before = u.home()
+			ch, err = u.ops.Install(t.Context(), operations.InstallRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", Spec: spec})
+			if !errors.Is(err, operations.ErrSubmission) || !reflect.DeepEqual(u.home(), before) || hasNote(ch, "copied") {
+				t.Errorf("Install rolled back = %+v, %v; want ErrSubmission, the home restored and no note of a copied profile", ch, err)
+			}
+		})
+		rec.Run(t, "operations.O49 profile sanitize returns no note that no layer stops the profile when its write fails", func(t *testing.T) {
+			const holder = "a holder of the suite"
+			u := use(t, mount, Setup{Held: holder, LockWait: 50 * time.Millisecond})
+			before := u.home()
+			ch, err := u.ops.SanitizeProfile(t.Context(), operations.ProfileRequest{Caller: u.caller(), Home: u.s.Home})
+			if !errors.Is(err, operations.ErrLocked) || !strings.Contains(err.Error(), holder) || !reflect.DeepEqual(u.home(), before) || hasNote(ch, "no layer file") {
+				t.Errorf("SanitizeProfile while the lock is held = %+v, %v; want ErrLocked naming %q, nothing written and no note that no layer stops the profile", ch, err, holder)
+			}
+		})
+		rec.Run(t, "operations.O50 trust add refuses a relative key file", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			before := u.home()
+			_, err := u.ops.AddTrust(t.Context(), operations.TrustRequest{Caller: u.caller(), Home: u.s.Home, KeyFile: "relative", IDs: []string{"acme/*"}})
+			if !errors.Is(err, operations.ErrUsage) || !reflect.DeepEqual(u.home(), before) {
+				t.Errorf("trust add of a relative key file: %v; want ErrUsage and nothing written", err)
+			}
+		})
+		rec.Run(t, "operations.O51 trust add refuses a public key with trailing text or PEM headers", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			const pub = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDPUA/g3IPqH6QTcfQ0jRwcMFM0tN\n7yQPBey7pje6bz/JcApeDVyUU/8pRp2KZLPoQlYINAMey7QYvuqN7/5CSg==\n-----END PUBLIC KEY-----\n"
+			lines := strings.Split(strings.TrimSpace(pub), "\n")
+			for i, c := range []struct {
+				why  string
+				data string
+			}{
+				{"trailing text", pub + "trailing text\n"},
+				{"PEM headers", lines[0] + "\nComment: acme\n\n" + strings.Join(lines[1:], "\n") + "\n"},
+			} {
+				f := filepath.Join(u.s.Dir, fmt.Sprintf("bad-key-%d.pub", i))
+				if err := os.WriteFile(f, []byte(c.data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				before := u.home()
+				_, err := u.ops.AddTrust(t.Context(), operations.TrustRequest{Caller: u.caller(), Home: u.s.Home, KeyFile: f, IDs: []string{"acme/*"}})
+				if !errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "one PEM block") || !reflect.DeepEqual(u.home(), before) {
+					t.Errorf("trust add of a public key with %s: %v; want ErrRefused naming one PEM block and nothing written", c.why, err)
+				}
+			}
+		})
+		rec.Run(t, "operations.O52 each request path refuses a relative path as the row does", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			against := filepath.Join(u.s.Dir, "against.yaml")
+			if err := os.WriteFile(against, []byte("distVersion: 1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			abs := filepath.Join(u.s.Dir, "out")
+			for _, c := range []struct {
+				what string
+				call func() error
+			}{
+				{"sign layout", func() error {
+					_, err := u.ops.Sign(t.Context(), operations.SignRequest{Caller: u.caller(), Out: "relative", Key: filepath.Join(u.s.Dir, "key")})
+					return err
+				}},
+				{"sign key file", func() error {
+					_, err := u.ops.Sign(t.Context(), operations.SignRequest{Caller: u.caller(), Out: abs, Key: "relative"})
+					return err
+				}},
+				{"pack plugin directory", func() error {
+					_, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: "relative", Out: abs})
+					return err
+				}},
+				{"pushes layout", func() error {
+					_, err := u.ops.Push(t.Context(), operations.PushRequest{Caller: u.caller(), Out: "relative", Registry: u.s.Registry + "/x"})
+					return err
+				}},
+				{"inspect spec", func() error {
+					_, err := u.ops.Inspect(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: "relative"})
+					return err
+				}},
+				{"verify spec", func() error {
+					_, err := u.ops.Verify(t.Context(), operations.SpecRequest{Caller: u.caller(), Spec: "relative", Home: u.s.Home})
+					return err
+				}},
+				{"install spec", func() error {
+					_, err := u.ops.Install(t.Context(), operations.InstallRequest{Caller: u.caller(), Home: u.s.Home, Profile: "dev", Spec: "relative"})
+					return err
+				}},
+				{"gate spec", func() error {
+					_, err := u.ops.Gate(t.Context(), operations.GateRequest{Caller: u.caller(), Spec: "relative", Against: against})
+					return err
+				}},
+				{"gate against", func() error {
+					_, err := u.ops.Gate(t.Context(), operations.GateRequest{Caller: u.caller(), Spec: "oci://" + u.s.Registry + "/x@sha256:" + strings.Repeat("ab", 32), Against: "relative"})
+					return err
+				}},
+				{"check against", func() error {
+					_, err := u.ops.Check(t.Context(), operations.CheckRequest{Caller: u.caller(), Dir: u.s.Dir, Against: "relative"})
+					return err
+				}},
+				{"build module cache", func() error {
+					_, err := u.ops.Build(t.Context(), operations.BuildRequest{Caller: u.caller(), BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), ModCache: "relative"}})
+					return err
+				}},
+				{"dist sign key file", func() error {
+					_, err := u.ops.SignDist(t.Context(), operations.SignDistRequest{Caller: u.caller(), Image: u.image("site"), Key: "relative"})
+					return err
+				}},
+			} {
+				if err := c.call(); !errors.Is(err, operations.ErrUsage) {
+					t.Errorf("%s of a relative path: %v; want ErrUsage", c.what, err)
+				}
 			}
 		})
 		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
@@ -1336,6 +1523,27 @@ func use(t *testing.T, mount Mount, s Setup) *user {
 }
 
 const password = "the suite's password"
+
+// unitCommand holds a command to the stop or restart of the unit of a remote plugin id
+// on its target (ADR-061 decisions 49 and 73; ADR-054 decision 15): the verb, the unit
+// name, and the program of the target, without naming a runtime of its own.
+func unitCommand(cmd, verb, target string) bool {
+	f := strings.Fields(cmd)
+	if len(f) != 3 || f[1] != verb || !strings.HasPrefix(f[2], "remote-plugin-") {
+		return false
+	}
+	hash := f[2][strings.LastIndex(f[2], "-")+1:]
+	if len(hash) != 16 || strings.Trim(hash, "0123456789abcdef") != "" {
+		return false
+	}
+	switch target {
+	case "systemd":
+		return f[0] == "systemctl"
+	case "compose":
+		return f[0] != "aiopsctl" && f[0] != "systemctl"
+	}
+	return false
+}
 
 // restarted reports whether the actions of the runtime stop the unit of id and start it
 // after that stop, which a restart is: an instance that was never stopped keeps the key

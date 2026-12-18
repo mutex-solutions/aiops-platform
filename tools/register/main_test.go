@@ -61,6 +61,8 @@ entries:
     names: [store]
     form: process
     behind: none
+    images:
+      - {ref: "example.org/store@sha256:0000000000000000000000000000000000000000000000000000000000000000", key: store}
     licence: AGPL-3.0-only
     verdict: ok-with-conditions
     modes: [pull]
@@ -443,6 +445,392 @@ func TestEveryRecordedVersionIsHeld(t *testing.T) {
 		t.Errorf("a finding on the record that the build selects:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// A data set that a shipped artifact embeds has an entry of form content that names
+// the embedded file (ADR-054 decisions 5 and 12): at S2a the SPDX list data, which
+// aiopsctl embeds as internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz.
+// An entry's names may be empty only for a contract that an item of exceptions covers
+// (ADR-054 decision 3): an empty list elsewhere leaves U1 nothing to look for.
+func TestEmptyNamesOnlyForAContract(t *testing.T) {
+	src := strings.Replace(base, "    names: [tool]\n", "    names: []\n", 1)
+	if src == base {
+		t.Fatal("base holds no names of tool")
+	}
+	if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "tool: names") }) {
+		t.Errorf("U7 passes a process entry with an empty names list: %q", got)
+	}
+	contract := strings.Replace(base, "  - id: tool\n    names: [tool]\n    form: process\n    behind: none\n    pin: v8.0.0\n    licence: MIT\n    verdict: ok\n    modes: [tool]\n",
+		"  - id: contract\n    names: []\n    form: contract\n    behind: none\n    licence: MIT\n    verdict: ok\n    modes: [none]\n", 1)
+	contract = strings.Replace(contract, "exceptions:\n", "exceptions:\n  - {item: the contract, tokens: [contract], places: [sdk/], source: ADR-054 decision 3}\n", 1)
+	if contract == base || !strings.Contains(contract, "tokens: [contract]") {
+		t.Fatal("base holds no tool entry to make a contract of")
+	}
+	if got := run(t, contract, baseInputs()); len(got) != 0 {
+		t.Errorf("U7 fails a contract whose empty names list an item of exceptions lists:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestEmbeddedDataSetNeedsAContentEntry(t *testing.T) {
+	root := embedTree(t)
+	t.Setenv("GOWORK", "")
+	in := baseInputs()
+	embedded, err := readEmbedded(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(embedded, "cmd/aiops/data.txt") {
+		t.Fatalf("readEmbedded reads %v, want cmd/aiops/data.txt", embedded)
+	}
+	in.embedded = embedded
+	got := run(t, base, in)
+	if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "cmd/aiops/data.txt") }) {
+		t.Errorf("U7 passes a register with no entry for the embedded data set cmd/aiops/data.txt: %q", got)
+	}
+}
+
+// A content set has an entry when an entry of form content names its directory or its
+// embedded file (ADR-054 decisions 5 and 12). Evidence of a library, or any entry of
+// another form, does not cover an embedded data set; and a field names a path as a whole
+// path or a directory that holds it, never as a substring of another path.
+func TestEmbeddedDataSetNamedByAContentEntry(t *testing.T) {
+	in := baseInputs()
+	in.embedded = []string{"cmd/aiops/data.txt"}
+	library := strings.Replace(base, "example.org/lib@v1.0.0 LICENSE", "cmd/aiops/data.txt and example.org/lib@v1.0.0 LICENSE", 1)
+	if library == base {
+		t.Fatal("base holds no library evidence")
+	}
+	if got := run(t, library, in); !slices.ContainsFunc(got, func(s string) bool {
+		return strings.Contains(s, "cmd/aiops/data.txt: no entry names this embedded data set")
+	}) {
+		t.Errorf("U7 accepts cmd/aiops/data.txt named only in the evidence of a library: %q", got)
+	}
+	for _, tc := range []struct {
+		evidence string
+		want     bool
+	}{
+		{"cmd/aiops/data.txt", true},
+		{"cmd/aiops", true},
+		{"cmd/aiops/", true},
+		{"xcmd/aiops/data.txt", false},
+		{"other/cmd/aiops/data.txt", false},
+		{"cmd/aiops/data.txt.bak", false},
+	} {
+		got := run(t, contentRegister(tc.evidence), in)
+		if found := slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "cmd/aiops/data.txt: no entry names this embedded data set")
+		}); found == tc.want {
+			t.Errorf("content entry with evidence %q: finding %v, want found=%v (all: %q)", tc.evidence, found, !tc.want, got)
+		}
+	}
+}
+
+// contentRegister adds a form content entry whose evidence names the given path text to
+// base, which names no embedded file.
+func contentRegister(evidence string) string {
+	entry := "  - id: content\n    names: [content]\n    form: content\n    behind: none\n    licence: MIT\n    verdict: ok\n    modes: [copy]\n" +
+		"    evidence:\n      - {source: \"" + evidence + "\", read: 2026-12-15, version: v1}\n    mark: needs-approval\n    default: false\n"
+	src := strings.Replace(base, "exceptions:\n", entry+"exceptions:\n", 1)
+	if src == base {
+		panic("base holds no exceptions list")
+	}
+	return src
+}
+
+// embedTree writes a repository that embeds one data set of another project: cmd/aiops
+// carries //go:embed data.txt, and the register is base, which names no embedded file.
+func embedTree(t testing.TB) string {
+	t.Helper()
+	root := depsRepo(t, base, "", depsRecord)
+	files := map[string]string{
+		"cmd/aiops/main.go":  "package main\n\nimport _ \"embed\"\n\n//go:embed data.txt\nvar data string\n\nfunc main() { _ = data }\n",
+		"cmd/aiops/data.txt": "a data set of another project\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// nestedEmbedTree writes a repository whose cmd/aiops imports a package of the nested
+// module sdk/remote, which embeds a data set of another project. The register is base,
+// which names no embedded file.
+func nestedEmbedTree(t testing.TB) string {
+	t.Helper()
+	root := depsRepo(t, base, "", depsRecord)
+	files := map[string]string{
+		"go.mod": "module " + modPath + "\n\ngo 1.26.0\n\nrequire " + modPath + "/sdk/remote v0.0.0\n\nreplace " + modPath + "/sdk/remote => ./sdk/remote\n",
+		"cmd/aiops/main.go": "package main\n\nimport (\n\t_ \"embed\"\n\t_ \"" + modPath + "/sdk/remote\"\n)\n\n" +
+			"//go:embed data.txt\nvar data string\n\nfunc main() { _ = data }\n",
+		"cmd/aiops/data.txt":  "a data set of another project\n",
+		"sdk/remote/x.go":     "package x\n\nimport _ \"embed\"\n\n//go:embed data.txt\nvar data string\n",
+		"sdk/remote/data.txt": "a data set of another project\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// A //go:embed of a package of a nested module of the repository is embedded in the
+// shipped binary as much as one of the root module, and an unclassified file there fails
+// U7 (ADR-054 decisions 5 and 12).
+func TestNestedModuleEmbeddedFileIsClassified(t *testing.T) {
+	t.Setenv("GOWORK", "")
+	root := nestedEmbedTree(t)
+	embedded, err := readEmbedded(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(embedded, "sdk/remote/data.txt") {
+		t.Errorf("readEmbedded returns %v, want sdk/remote/data.txt", embedded)
+	}
+	if err := runCheck(root); err == nil || !strings.Contains(err.Error(), "sdk/remote/data.txt") {
+		t.Errorf("U7 on a nested module that embeds an unclassified file: %v, want a finding naming sdk/remote/data.txt", err)
+	}
+}
+
+// Every file that a //go:embed of the package graph of aiops or aiopsctl embeds is
+// first-party by its pattern or covered by an entry that names it (ADR-054 decisions 5,
+// 6 and 12): a new embedded file that is neither fails U7 naming it, and the embedded
+// files of the repository pass.
+func TestEveryEmbeddedFileIsClassified(t *testing.T) {
+	root := embedTree(t)
+	t.Setenv("GOWORK", "")
+	err := runCheck(root)
+	if err == nil || !strings.Contains(err.Error(), "cmd/aiops/data.txt") {
+		t.Errorf("U7 on a tree that embeds an unclassified file: %v, want a finding naming cmd/aiops/data.txt", err)
+	}
+	embedded, err := readEmbedded(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"internal/authoring/spdx.txt", "internal/builder/spdx-corpus.tar.gz", "internal/builder/stdnotices.txt"} {
+		if !slices.Contains(embedded, want) {
+			t.Errorf("readEmbedded of the repository returns %v, which lacks %s", embedded, want)
+		}
+	}
+	if bad := check(repositoryRegister(t), inputs{embedded: embedded}); len(bad) > 0 {
+		t.Errorf("U7 fails the embedded files of the repository:\n%s", strings.Join(bad, "\n"))
+	}
+}
+
+// Quoted patterns and directory walks follow the build, not the source's
+// spelling. Files excluded by the build are not part of the shipped data set.
+func TestRegisterReadsOnlyTheFilesGoEmbeds(t *testing.T) {
+	root := embedTree(t)
+	dir := filepath.Join(root, "cmd", "aiops")
+	if err := os.Mkdir(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"main.go": `package main
+import "embed"
+//go:embed "release notes.txt" data
+var files embed.FS
+func main() { _ = files }
+`,
+		"release notes.txt": "notes",
+		"data/version":      "release",
+		"data/.draft":       "not shipped",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := runCheck(root)
+	if err == nil || !strings.Contains(err.Error(), "cmd/aiops/release notes.txt") ||
+		!strings.Contains(err.Error(), "cmd/aiops/data/version") || strings.Contains(err.Error(), "cmd/aiops/data/.draft") {
+		t.Errorf("want findings for the two shipped files only, got %v", err)
+	}
+}
+
+// The modules build list of each signed distribution manifest, dist/distribution.yaml,
+// is held to the entries as the go.mod build lists are (ADR-054 decisions 6 and 12): a
+// path with no entry and a version that differs from its entry's pin or contains
+// version both fail.
+func TestDistributionModulesHeld(t *testing.T) {
+	in := baseInputs()
+	in.dist["dist/distribution.yaml"] = "modules:\n" +
+		"  - {path: example.org/lib, version: v1.1.0}\n" +
+		"  - {path: example.org/dep, version: v0.3.0}\n" +
+		"  - {path: example.org/new, version: v1.0.0}\n"
+	got := run(t, base, in)
+	for _, want := range []string{
+		"example.org/lib: the build selects v1.1.0, the pin is v1.0.0",
+		"example.org/dep: the build selects v0.3.0, the pin is v0.2.0",
+		"example.org/new v1.0.0: no entry",
+	} {
+		if !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("want a finding with %q, got:\n%s", want, strings.Join(got, "\n"))
+		}
+	}
+}
+
+// elected is one side of an OR group, and the ids checked against the modes are the AND
+// terms with each OR group replaced by its elected side (ADR-054 decisions 3, 4 and 12):
+// an elected id outside the OR sides fails, and an LGPL AND term still fails L7 beside
+// an OR group.
+func TestElectedSideAndAndTerms(t *testing.T) {
+	outside := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+		"licence: Apache-2.0 AND MIT AND (Apache-2.0 OR GPL-2.0-or-later)\n    elected: MIT\n    verdict: ok\n    modes: [link]", 1)
+	if outside == base {
+		t.Fatal("base holds no lib licence")
+	}
+	if got := run(t, outside, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: licence holds OR") }) {
+		t.Errorf("U7 accepts elected MIT, which is no side of the OR group: %q", got)
+	}
+	lgpl := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+		"licence: MIT AND LGPL-2.1-only AND (Apache-2.0 OR GPL-2.0-or-later)\n    elected: Apache-2.0\n    verdict: ok\n    modes: [link]", 1)
+	if got := run(t, lgpl, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "lib: linked licence LGPL-2.1-only is outside L7") }) {
+		t.Errorf("U7 drops the LGPL AND term beside an OR group: %q", got)
+	}
+}
+
+// The licence of an entry is an SPDX expression (ADR-054 decision 3), and an entry that
+// breaks decision 3 or holds OR with no elected fails U7 (decision 12): a malformed
+// expression is itself a failure that names the entry, with no fallback to its flat ids.
+func TestMalformedLicenceExpressionIsRejected(t *testing.T) {
+	for _, expr := range []string{"Apache-2.0 OR", "(MIT AND"} {
+		src := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+			"licence: "+expr+"\n    verdict: ok\n    modes: [link]", 1)
+		if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "lib: licence is not an SPDX expression")
+		}) {
+			t.Errorf("U7 accepts the malformed licence %q of lib: %q", expr, got)
+		}
+	}
+}
+
+// The licence of an entry is an SPDX expression (ADR-054 decision 3), and decision 12
+// fails an entry that breaks decision 3: a character outside an SPDX id, an operator or
+// a parenthesis is a lexical error, not something licenceTokens skips, so neither MIT/
+// nor MIT, nor MIT!AND Apache-2.0 becomes a valid expression.
+func TestLicenceLexicalErrorsAreRejected(t *testing.T) {
+	for _, expr := range []string{"MIT/", "MIT,", "MIT!AND Apache-2.0", "Apache-2.0 OR, MIT"} {
+		if _, ok := parseLicenceExpr(expr); ok {
+			t.Errorf("parseLicenceExpr accepts the malformed licence %q", expr)
+		}
+		src := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]",
+			"licence: "+expr+"\n    elected: MIT\n    verdict: ok\n    modes: [link]", 1)
+		if src == base {
+			t.Fatal("base holds no lib licence")
+		}
+		if got := run(t, src, baseInputs()); !slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "lib: licence is not an SPDX expression")
+		}) {
+			t.Errorf("U7 accepts the malformed licence %q of lib: %q", expr, got)
+		}
+	}
+}
+
+// The licence of an entry is an SPDX expression (ADR-054 decision 3), and decision 12
+// fails an entry that breaks decision 3. Every id and every WITH exception has a
+// lexical form with at least one alphanumeric character, and a single trailing plus is
+// allowed only on a normal licence id, not embedded and not on a LicenseRef, NONE or an
+// exception: the tool entry is a process whose licence no mode filters, so U7 itself
+// must reject punctuation-only ids such as ++ and malformed plus suffixes.
+func TestLicenceIdsAndExceptionsHaveLexicalForm(t *testing.T) {
+	edit := func(expr string) string {
+		src := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [tool]",
+			"licence: \""+expr+"\"\n    verdict: ok\n    modes: [tool]", 1)
+		if src == base {
+			t.Fatal("base holds no tool licence")
+		}
+		return src
+	}
+	for _, expr := range []string{
+		"+", "-", ".", "++", "MIT AND ++",
+		"MIT++", "MIT+Apache-2.0", "+MIT", "LicenseRef-Foo+",
+		"MIT WITH +", "MIT WITH -", "MIT WITH Classpath-exception-2.0+",
+	} {
+		if got := run(t, edit(expr), baseInputs()); !slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "tool: licence is not an SPDX expression")
+		}) {
+			t.Errorf("U7 accepts the malformed licence %q of tool: %q", expr, got)
+		}
+	}
+	for _, expr := range []string{
+		"GPL-2.0+", "GPL-2.0-or-later WITH GCC-exception-3.1",
+		"MIT AND LicenseRef-Foo", "LicenseRef-Refused-EULA", "NONE",
+	} {
+		if got := run(t, edit(expr), baseInputs()); len(got) != 0 {
+			t.Errorf("U7 rejects the valid licence %q of tool: %q", expr, got)
+		}
+	}
+}
+
+// An entry with mode pull, or a shipped upstream image, carries its images (ADR-054
+// decision 3, table row images); the builder image, which the project builds itself and
+// whose evidence names dist/builder/image.yaml, is exempt.
+func TestImagesRequiredWhenPulledOrShipped(t *testing.T) {
+	const images = "    images:\n      - {ref: \"example.org/store@sha256:0000000000000000000000000000000000000000000000000000000000000000\", key: store}\n"
+	pulled := strings.Replace(base, images, "", 1)
+	if pulled == base {
+		t.Fatal("base holds no images of store")
+	}
+	if got := run(t, pulled, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "store: images") }) {
+		t.Errorf("U7 passes a pull entry with no images: %q", got)
+	}
+	shipped := strings.Replace(pulled, "modes: [pull]", "modes: [ship]\n    sbom: the image SBOM\n    source: THIRD_PARTY_LICENSES/ of the image", 1)
+	if got := run(t, shipped, baseInputs()); !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "store: images") }) {
+		t.Errorf("U7 passes a shipped upstream image with no images: %q", got)
+	}
+}
+
+// Each image of an entry is a reference by digest, with the role key that a chart,
+// compose file or template holds it under (ADR-054 decision 3): a bare digest is no
+// reference, a tag without a digest is not pinned, and the key may not be empty. The
+// existing tag-and-digest, qcow2-and-digest and repository-and-digest rows stay valid.
+func TestImagesAreReferencesByDigestWithAKey(t *testing.T) {
+	const (
+		zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+		row   = "    images:\n      - {ref: \"" + fullRefForTest + "\", key: store}\n"
+	)
+	with := func(t testing.TB, images string) string {
+		t.Helper()
+		src := strings.Replace(base, row, images, 1)
+		if src == base {
+			t.Fatal("base holds no images of store")
+		}
+		return src
+	}
+	for _, tc := range []struct{ name, images, want string }{
+		{"bare digest", "    images:\n      - {ref: \"sha256:" + zeros + "\", key: store}\n", "not a reference by digest"},
+		{"tag without a digest", "    images:\n      - {ref: \"example.org/store:latest\", key: store}\n", "not a reference by digest"},
+		{"short digest", "    images:\n      - {ref: \"example.org/store@sha256:abc\", key: store}\n", "not a reference by digest"},
+		{"empty key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\", key: \"\"}\n", "has no key"},
+		{"missing key", "    images:\n      - {ref: \"example.org/store@sha256:" + zeros + "\"}\n", "has no key"},
+	} {
+		got := run(t, with(t, tc.images), baseInputs())
+		if !slices.ContainsFunc(got, func(s string) bool {
+			return strings.Contains(s, "store: image") && strings.Contains(s, tc.want)
+		}) {
+			t.Errorf("%s: want a finding with %q, got: %q", tc.name, tc.want, got)
+		}
+	}
+	valid := "    images:\n" +
+		"      - {ref: \"postgres:16.15-trixie@sha256:" + zeros + "\", key: one}\n" +
+		"      - {ref: \"Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2@sha256:" + zeros + "\", key: two}\n" +
+		"      - {ref: \"docker.io/library/python@sha256:" + zeros + "\", key: three}\n"
+	if got := run(t, with(t, valid), baseInputs()); len(got) != 0 {
+		t.Errorf("U7 rejects tag, qcow2 or repository references by digest: %q", got)
+	}
+}
+
+// fullRefForTest is the valid image reference of base.
+const fullRefForTest = "example.org/store@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // The readers of 00 §3.2, of the AGPL boundary list and of the licence record find
 // what the documents hold.

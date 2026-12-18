@@ -87,3 +87,25 @@ func TestPythonPlaces(t *testing.T) {
 		t.Errorf("a name that the item of decision 26 gives python/ is refused: %q", bad)
 	}
 }
+
+// U1 and U2 use the SDK's configured test tree. Neither a golden file
+// there nor a shipped module with a test-like name is test source (ADR-054
+// decision 17; python/pyproject.toml).
+func TestPythonTestOnlyNames(t *testing.T) {
+	r := register{Entries: []entry{{ID: "sample", Names: []string{"sample"}, Importers: []importer{{Dir: "python", Tests: true}}}}}
+	for _, tc := range []struct {
+		file        string
+		wantAllowed bool
+	}{
+		{"python/tests/test_serve.py", true},
+		{"python/tests/conftest.py", true},
+		{"python/tests/golden.json", false},
+		{"python/aiops_sdk/test_feature.py", false},
+		{"python/aiops_sdk/tests/helper.py", false},
+	} {
+		bad := lint(r, []place{{tc.file, tc.file, "sample"}})
+		if (len(bad) == 0) != tc.wantAllowed {
+			t.Errorf("%s: findings %q, want allowed=%t", tc.file, bad, tc.wantAllowed)
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 // the remote modules, of the proxy plugin, of the adapter generator and of the check
 // runner, python/ and row 1 of 00 §2.1, and nowhere else, so a definition package, its
 // fake and its suite and sdk/kernel hold neither (U1, U3). The entries grpc-go and
-// protobuf-go list the two remote modules and the generator as importers, and a name
+// protobuf-go list the remote modules, generator, proxy and runner as importers. A name
 // that one entry alone carries stands in its importers only. U7 holds a build list of
 // any module of the repository to each pin, which the contains of sigstore-go already
 // does, so that case stands as a guard.
@@ -88,7 +88,7 @@ func TestRemoteWire(t *testing.T) {
 					got.Verdict != want.Verdict || got.Mark != want.Mark || e.Default == nil || *e.Default {
 					t.Errorf("the entry %s reads %+v, want %+v and default false", id, got, want)
 				}
-				for _, dir := range []string{"sdk/remote", "sdk/remotehost", "tools/adaptergen"} {
+				for _, dir := range []string{"sdk/remote", "sdk/remotehost", "tools/adaptergen", "plugins/remote", "internal/remotesuite", "test/remotewire"} {
 					if !slices.ContainsFunc(e.Importers, func(im importer) bool { return im.Dir == dir && !im.Tests && im.Decision != "" }) {
 						t.Errorf("the entry %s lists no importer %s with its decision", id, dir)
 					}

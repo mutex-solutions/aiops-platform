@@ -109,6 +109,7 @@ func TestInterpreterWithoutARole(t *testing.T) {
 func TestTheIdRecordedByName(t *testing.T) {
 	typing := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]", "licence: Python-2.0.1 AND 0BSD\n    verdict: ok-with-conditions\n    modes: [link]\n    conditions:\n      - {condition: recorded by name for this package alone, row: L7}", 1)
 	typing = strings.Replace(typing, "  - id: lib\n", "  - id: typing-extensions\n", 1)
+	typing = strings.Replace(typing, "    licence: Python-2.0.1 AND 0BSD\n", "    packages: [typing-extensions]\n    imports:\n      python: [typing_extensions]\n    licence: Python-2.0.1 AND 0BSD\n", 1)
 	other := strings.Replace(base, "licence: MIT\n    verdict: ok\n    modes: [link]", "licence: Python-2.0.1 AND 0BSD\n    verdict: ok-with-conditions\n    modes: [link]\n    conditions:\n      - {condition: recorded by name for this package alone, row: L7}", 1)
 	r, err := parse([]byte(other))
 	if err != nil {

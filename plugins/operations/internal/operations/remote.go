@@ -12,10 +12,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -50,25 +54,118 @@ type table struct {
 	Endpoints    []line `json:"endpoints"`
 }
 
-// readTable reads the endpoint table of h; an absent file is an empty table.
+// readTable reads the endpoint table of h; an absent file is an empty table. It reads
+// the closed form that sidecars-static reads (ADR-047 decisions 29, 53, 55 and 62): one
+// object with exactly tableVersion, which is 1, and endpoints, each an object with
+// exactly name, which no other line has, address, <host>:<port>, and attempt, 32
+// lower-case hexadecimal digits.
 func readTable(h Home) (table, error) {
 	t := table{TableVersion: 1, Endpoints: []line{}}
 	b, err := os.ReadFile(h.path(tableFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return t, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	if err == nil {
-		err = dec.Decode(&t)
-	}
-	if err == nil && t.TableVersion != 1 {
-		err = fmt.Errorf("tableVersion %d", t.TableVersion)
+		err = parseTable(b, &t)
 	}
 	if err != nil {
 		return t, refused("%s is not the endpoint table of ADR-047 decision 29: %v", h.path(tableFile), err)
 	}
 	return t, nil
+}
+
+// parseTable reads the closed form of the endpoint table into t.
+func parseTable(b []byte, t *table) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		return fmt.Errorf("not JSON of the closed form: %w", err)
+	}
+	if err := onceTable(b); err != nil {
+		return err
+	}
+	if len(top) != 2 || top["tableVersion"] == nil || top["endpoints"] == nil {
+		return errors.New("the table is not one object with exactly tableVersion and endpoints")
+	}
+	if v := string(bytes.TrimSpace(top["tableVersion"])); v != "1" {
+		return fmt.Errorf("tableVersion is %.20s, not 1", v)
+	}
+	if e := bytes.TrimSpace(top["endpoints"]); len(e) == 0 || e[0] != '[' {
+		return errors.New("endpoints is not a list")
+	}
+	var es []map[string]string
+	if err := json.Unmarshal(top["endpoints"], &es); err != nil {
+		return fmt.Errorf("endpoints: %w", err)
+	}
+	seen := map[string]bool{}
+	for i, e := range es {
+		name, hasName := e["name"]
+		address, hasAddress := e["address"]
+		attempt, hasAttempt := e["attempt"]
+		if len(e) != 3 || !hasName || !hasAddress || !hasAttempt || name == "" {
+			return fmt.Errorf("endpoint %d is not an object with exactly name, address and attempt", i+1)
+		}
+		if !tableHostPort(address) {
+			return fmt.Errorf("endpoint %d: the address is not <host>:<port>", i+1)
+		}
+		if len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+			return fmt.Errorf("endpoint %d: the attempt is not 32 lower-case hexadecimal digits", i+1)
+		}
+		if seen[name] {
+			return fmt.Errorf("endpoint %d: another line has its name", i+1)
+		}
+		seen[name] = true
+		t.Endpoints = append(t.Endpoints, line{Name: name, Address: address, Attempt: attempt})
+	}
+	return nil
+}
+
+// tableHostPort says whether address is a host and a port as the TLS dial, the one
+// dialler of an endpoint, reads them (ADR-041 decision 28): the host an IP address, with
+// its zone where it has one, or a name of letters, digits, '-', '_' and '.', and the port
+// 1 to 65535 in decimal digits. A plugin imports no package of sdk/remote, so this is the
+// grammar of kernelside.hostPort written again, as sidecars-static writes it.
+func tableHostPort(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	n, perr := strconv.ParseUint(port, 10, 16)
+	_, notIP := netip.ParseAddr(host)
+	name := host != "" && strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
+	return err == nil && perr == nil && n != 0 && (notIP == nil || name)
+}
+
+// onceTable refuses a member name given twice in one object of b, a JSON value: it walks
+// the tokens with one set of names for each object that is open, and none for a list.
+func onceTable(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	var open []map[string]bool
+	name := false // the next token of the innermost object is a member name
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if s, ok := tok.(string); ok && name {
+			if open[len(open)-1][s] {
+				return errors.New("an object names a member twice")
+			}
+			open[len(open)-1][s], name = true, false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			open, name = append(open, map[string]bool{}), true
+			continue
+		case json.Delim('['):
+			open, name = append(open, nil), false
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+		}
+		// A value has ended: an object that holds it reads a member name next.
+		name = len(open) > 0 && open[len(open)-1] != nil
+	}
 }
 
 // withLine returns the endpoint table of h with the line of the plugin id, whose address
@@ -106,14 +203,14 @@ func closed(h Home, id string, uid int) ([]string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			return nil, err
+			return notes, err
 		}
 		if s, ok := st.Sys().(*syscall.Stat_t); ok && int(s.Uid) != uid {
-			return nil, refused("the site user, uid %d, does not own %s, which uid %d owns, and it closes the credential of an instance (ADR-047 decision 30)", uid, p, s.Uid)
+			return notes, refused("the site user, uid %d, does not own %s, which uid %d owns, and it closes the credential of an instance (ADR-047 decision 30)", uid, p, s.Uid)
 		}
 		if st.Mode().Perm() != 0o700 {
 			if err := os.Chmod(p, 0o700); err != nil {
-				return nil, err
+				return notes, err
 			}
 			notes = append(notes, fmt.Sprintf("set %s to mode 0700, since it closes the credential of an instance (ADR-047 decision 30)", p))
 		}
@@ -149,15 +246,15 @@ func (l Library) remoteChanges(h Home, a trusted, repo string) ([]Change, []stri
 	}
 	notes, err := closed(h, a.ID, uid)
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	pairs, err := h.pairs(a.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	t, err := withLine(h, a.ID, name+":7443")
 	if err != nil {
-		return nil, nil, err
+		return nil, notes, err
 	}
 	changes := append([]Change{{Path: "remote/units/" + a.ID, Files: files}}, pairs...)
 	return append(changes, Change{Path: tableFile, Data: t}), notes, nil
@@ -229,7 +326,7 @@ func (l Library) RemoteRow(ctx context.Context, dir, profile, layout, key string
 // the directory of its instance with its key, its pin and its line of the endpoint
 // table, and remote/kernel/ with the last remote plugin of the site.
 func removedRemote(h Home, id string) ([]Change, error) {
-	files, _ := filepath.Glob(h.path("profiles/*/profile.yaml"))
+	files := h.glob("profiles/*/profile.yaml")
 	for _, p := range files {
 		var f struct{ Bundles []string }
 		if readYAML(p, &f) != nil || slices.Contains(f.Bundles, id) {
@@ -287,7 +384,7 @@ func remoteOf(h Home) (def.Remote, error) {
 	}
 	ids := map[string]bool{}
 	for _, pattern := range []string{"remote/units/*/*", "remote/instances/*/*", "remote/pins/*/*"} {
-		dirs, _ := filepath.Glob(h.path(pattern))
+		dirs := h.glob(pattern)
 		for _, d := range dirs {
 			id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d)
 			ids[id] = okID(id) // not what a cut-off write left

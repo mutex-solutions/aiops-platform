@@ -11,6 +11,7 @@ order of the frames that one connection carries without a socket.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import logging
@@ -22,7 +23,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
+import grpc
 import pytest
 
 try:  # the commit before serve() exists: every case is marked expected to fail
@@ -45,6 +48,19 @@ REPO = Path(__file__).resolve().parents[2]
 IDENT = remote_v0_pb2.ActivationId(replica=b"1" * 16, epoch=1)
 NAME = IDENT.replica.hex() + "/1"
 
+#: Synthetic certificate fixtures: the DER bytes are never parsed by this SDK, which
+#: compares the DER encoding of the PEM block with `kernel.pem` (ADR-041 decision 21).
+KERNEL_DER = b"aiops-test kernel certificate"
+OTHER_DER = b"aiops-test other certificate"
+
+
+def cert_pem(der: bytes) -> bytes:
+    return b"-----BEGIN CERTIFICATE-----\n" + base64.b64encode(der) + b"\n-----END CERTIFICATE-----\n"
+
+
+KERNEL_PEM = cert_pem(KERNEL_DER)
+OTHER_PEM = cert_pem(OTHER_DER)
+
 
 class Abort(Exception):
     """The end of a call that the fake context refuses."""
@@ -53,11 +69,12 @@ class Abort(Exception):
 class FakeContext:
     """Enough of the gRPC context for a session that runs without a transport."""
 
-    def __init__(self):
+    def __init__(self, cert=KERNEL_PEM):
         self.code = None
         self.details = None
         self.trailers = None
         self.peer_name = "unix:"
+        self.cert = cert
 
     def peer(self):
         return self.peer_name
@@ -69,7 +86,7 @@ class FakeContext:
         return True
 
     def auth_context(self):
-        return {}
+        return {} if self.cert is None else {"x509_pem_cert": (self.cert,)}
 
     def set_code(self, code):
         self.code = code
@@ -111,6 +128,7 @@ class Host:
     def __init__(self, declarations, *, volatile=False):
         self.decls = declarations
         self.activations: dict = {}
+        self.lock = threading.Lock()
         self.volatile = volatile
         self.log = errors.log
         self.plugin_id = "aiops-test/session"
@@ -287,6 +305,469 @@ def test_the_hello_bounds_are_measured_on_the_raw_bytes():
     long_value = handshake_pb2.Hello(majors=[0], diagnostics={"k": "v" * 257}).SerializeToString()
     assert serve.hello_bound(long_value)[0] == "a value of 256 bytes"
     assert serve.hello_bound(handshake_pb2.Hello(majors=[0, 1]).SerializeToString()) == ("", 0)
+    assert serve.hello_bound(b"\x08\x00" * 17) == ("16 majors", 17)
+
+
+def test_the_hello_bounds_count_fields_as_encoded_even_duplicates():
+    def varint(n):
+        out = b""
+        while n > 127:
+            out += bytes([(n & 127) | 128])
+            n >>= 7
+        return out + bytes([n])
+
+    def field(number, data):
+        return varint((number << 3) | 2) + varint(len(data)) + data
+
+    def diagnostic(key=b"k", value=b"v"):
+        return field(1, key) + field(2, value)
+
+    repeated_key = field(1, b"k" * 65) + field(1, b"k") + field(2, b"v" * 257) + field(2, b"v")
+    assert serve.hello_bound(field(3, repeated_key)) == ("a key of 64 bytes", 65)
+    repeated_value = field(1, b"k") + field(2, b"v" * 257) + field(2, b"v")
+    assert serve.hello_bound(field(3, repeated_value)) == ("a value of 256 bytes", 257)
+    duplicate_long = field(3, diagnostic(b"release", b"v" * 257)) + field(3, diagnostic(b"release", b"v"))
+    assert serve.hello_bound(duplicate_long) == ("a value of 256 bytes", 257)
+    same_key = b"".join(field(3, diagnostic()) for _ in range(9))
+    assert serve.hello_bound(same_key) == ("8 diagnostics", 9)
+    invalid_utf8 = field(3, diagnostic(b"\xff" * 65))
+    assert serve.hello_bound(invalid_utf8) == ("a key of 64 bytes", 65)
+    truncated_packed = field(1, b"\x00" * 17 + b"\x80")
+    assert serve.hello_bound(truncated_packed) == ("16 majors", 17)
+
+
+# Field 3 contains a complete 65-byte key followed by a truncated tag.
+MALFORMED_DIAGNOSTIC = b"\x1a\x44\x0a\x41" + b"k" * 65 + b"\x80"
+
+
+def test_the_hello_bound_keeps_complete_records_before_a_malformed_one():
+    assert serve.hello_bound(b"\x08\x00" * 17 + b"\x80") == ("16 majors", 17)
+    assert serve.hello_bound(MALFORMED_DIAGNOSTIC) == ("a key of 64 bytes", 65)
+    assert serve.hello_bound(b"\xff") == ("", 0)
+
+
+def test_a_malformed_hello_refuses_its_bound_only_inside_a_decodable_message():
+    host = serve_host()
+    ctx = hello_context("peer")
+    with pytest.raises(Abort):
+        host.hello(MALFORMED_DIAGNOSTIC, ctx)
+    assert ctx.code == grpc.StatusCode.RESOURCE_EXHAUSTED
+    assert ctx.details == "a Hello over the bound of a key of 64 bytes"
+    assert ctx.trailers == ((errors.METADATA_REASON, errors.BOUND),)
+    assert host.connections == {}
+    malformed_outer = b"\x08\x00" * 17 + b"\x80"
+    ctx = hello_context("peer-outer")
+    with pytest.raises(Abort):
+        host.hello(malformed_outer, ctx)
+    assert ctx.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert ctx.details == "a Hello that does not decode"
+    assert ctx.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+
+
+def serve_host(credentials=None):
+    """serve_host is a real Host for the handshake and connection map cases."""
+    module = type(sys)("pkg")
+    listener = SimpleNamespace(credentials=credentials)
+    return serve.Host(module, b'id: "aiops-test/serve"\nversion: 0.0.1\n', declarations(), listener, 4)
+
+
+def hello_context(peer="peer", cert=KERNEL_PEM):
+    ctx = FakeContext(cert=cert)
+    ctx.peer_name = peer
+    return ctx
+
+
+def kernel_hello():
+    from aiops_sdk._wire import handshake_pb2
+
+    return handshake_pb2.Hello(majors=[0], kind=handshake_pb2.KERNEL).SerializeToString()
+
+
+class CallbackContext(FakeContext):
+    """A context that runs the callbacks that the SDK adds when its Hello call ends."""
+
+    def __init__(self, peer):
+        super().__init__()
+        self.peer_name = peer
+        self.callbacks = []
+
+    def add_callback(self, callback):
+        self.callbacks.append(callback)
+        return True
+
+    def close(self):
+        for callback in self.callbacks:
+            callback()
+
+
+def tls_host():
+    """tls_host is a Host with credentials, whose peer string names one connection."""
+    return serve_host(SimpleNamespace(kernel_der=KERNEL_DER))
+
+
+#: The bound of the entries whose Hello was not followed by a Session.
+PENDING = 64
+
+
+def test_a_second_hello_on_one_tls_connection_is_refused():
+    """A second Hello on one TLS connection is refused, as the cross test wants (ADR-041 d2, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    ctx = CallbackContext("peer")
+    host.hello(raw, ctx)
+    ctx.close()
+    second = CallbackContext("peer")
+    with pytest.raises(Abort):
+        host.hello(raw, second)
+    assert second.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert second.details == "a second Hello on its connection"
+    assert second.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+
+
+def test_a_second_hello_on_one_tls_connection_before_its_session_is_refused():
+    """A second Hello is refused whether or not a Session opened on the connection (ADR-041 d2, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    host.hello(raw, CallbackContext("peer"))
+    second = CallbackContext("peer")
+    with pytest.raises(Abort):
+        host.hello(raw, second)
+    assert second.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert second.details == "a second Hello on its connection"
+
+
+def test_a_closed_hello_call_leaves_its_connection_entry_for_its_session():
+    """The entry outlives the Hello call, and its session removes it at its end (ADR-041 d2, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    ctx = CallbackContext("peer")
+    host.hello(raw, ctx)
+    ctx.close()
+    assert "peer" in host.connections
+    requests = Requests()
+    iterator = host.session(requests, hello_context("peer"))
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    requests.end()
+    thread.join(timeout=5)
+    assert host.connections == {}
+
+
+@pytest.mark.parametrize(
+    "cert",
+    [
+        pytest.param(OTHER_PEM, id="another certificate"),
+        pytest.param(None, id="no certificate"),
+    ],
+)
+def test_a_hello_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
+    """Hello refuses a dialler that fails decision 21 before touching the connection map (d21, d54, d55, G4-D48)."""
+    host = tls_host()
+    ctx = hello_context("peer", cert=cert)
+    with caplog.at_level(logging.WARNING, logger="aiops_sdk"):
+        with pytest.raises(Abort):
+            host.hello(kernel_hello(), ctx)
+    assert ctx.code == grpc.StatusCode.UNAUTHENTICATED
+    assert ctx.details == "the dialler's certificate is not the kernel's"
+    assert ctx.trailers is None
+    assert host.connections == {}
+    assert "refused a Hello of a dialler that is not the kernel" in caplog.text
+    if cert is not None:
+        assert hashlib.sha256(OTHER_DER).hexdigest() in caplog.text
+
+
+def test_a_refused_hello_leaves_the_connection_entry_of_its_peer_as_it_was():
+    """The identity comparison runs before the connection state changes (d21, d55, G4-D48)."""
+    host = tls_host()
+    raw = kernel_hello()
+    host.hello(raw, hello_context("peer"))
+    entry = host.connections["peer"]
+    second = hello_context("peer", cert=OTHER_PEM)
+    with pytest.raises(Abort):
+        host.hello(raw, second)
+    assert second.code == grpc.StatusCode.UNAUTHENTICATED
+    assert host.connections == {"peer": entry}
+    assert entry.hello and not entry.session
+
+
+@pytest.mark.parametrize(
+    "cert",
+    [
+        pytest.param(OTHER_PEM, id="another certificate"),
+        pytest.param(None, id="no certificate"),
+    ],
+)
+def test_a_session_of_a_dialler_that_is_not_the_kernel_is_refused(cert, caplog):
+    """Session refuses a dialler that fails decision 21 before marking the connection's session (d21, d54, d55, G4-D48)."""
+    host = tls_host()
+    good = hello_context("peer")
+    host.hello(kernel_hello(), good)
+    entry = host.connections["peer"]
+    bad = hello_context("peer", cert=cert)
+    requests = Requests()
+    with caplog.at_level(logging.WARNING, logger="aiops_sdk"):
+        with pytest.raises(Abort):
+            host.session(requests, bad)
+    assert bad.code == grpc.StatusCode.UNAUTHENTICATED
+    assert bad.details == "the dialler's certificate is not the kernel's"
+    assert bad.trailers is None
+    assert host.connections == {"peer": entry}
+    assert not entry.session
+    assert "refused a Session of a dialler that is not the kernel" in caplog.text
+    if cert is not None:
+        assert hashlib.sha256(OTHER_DER).hexdigest() in caplog.text
+    requests = Requests()
+    iterator = host.session(requests, good)
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    requests.end()
+    thread.join(timeout=5)
+    assert host.connections == {}
+
+
+def test_a_second_hello_on_a_unix_socket_replaces_the_entry():
+    """On a Unix socket one peer string names every connection, so a Hello is a new connection (G4-D48, reading 10)."""
+    host = serve_host()
+    raw = kernel_hello()
+    ctx = CallbackContext("unix:")
+    host.hello(raw, ctx)
+    entry = host.connections["unix:"]
+    ctx.close()
+    host.hello(raw, CallbackContext("unix:"))
+    assert "unix:" in host.connections and host.connections["unix:"] is not entry
+
+
+def test_the_pending_hello_entries_are_bounded_and_the_oldest_is_evicted():
+    """The entries without a Session are bounded, and the oldest is evicted first (ADR-041 d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    for i in range(PENDING):
+        host.hello(raw, hello_context(f"peer-{i}"))
+    assert len(host.connections) == PENDING
+    host.hello(raw, hello_context("peer-new"))
+    assert len(host.connections) == PENDING
+    assert "peer-0" not in host.connections
+    assert "peer-1" in host.connections and "peer-new" in host.connections
+
+
+def test_a_session_needs_its_own_hello_after_an_evicted_or_ended_entry_is_refused():
+    """No Session follows an ended or evicted entry without its own Hello (ADR-041 d2, d4, d5)."""
+    host = tls_host()
+    raw = kernel_hello()
+    ctx = hello_context("ended")
+    host.hello(raw, ctx)
+    requests = Requests()
+    iterator = host.session(requests, ctx)
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    requests.end()
+    thread.join(timeout=5)
+    assert "ended" not in host.connections
+    after_end = hello_context("ended")
+    with pytest.raises(Abort):
+        host.session(Requests(), after_end)
+    assert after_end.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert after_end.details == "a session that does not follow one Hello with a common major on its connection"
+    for i in range(PENDING):
+        host.hello(raw, hello_context(f"peer-{i}"))
+    host.hello(raw, hello_context("evicts"))
+    evicted = hello_context("peer-0")
+    evicted_requests = Requests()
+    try:
+        with pytest.raises(Abort):
+            host.session(evicted_requests, evicted)
+    finally:
+        evicted_requests.end()
+    assert evicted.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert evicted.details == "a session that does not follow one Hello with a common major on its connection"
+
+
+def test_the_connections_map_is_empty_after_the_sessions_end():
+    """The connection entry is removed when its session ends (ADR-041 d5)."""
+    host = serve_host()
+    raw = kernel_hello()
+    for _ in range(2):
+        ctx = hello_context("peer")
+        host.hello(raw, ctx)
+        assert "peer" in host.connections
+        requests = Requests()
+        iterator = host.session(requests, ctx)
+        thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+        thread.start()
+        requests.end()
+        thread.join(timeout=5)
+        assert host.connections == {}
+
+
+def invalid_hellos():
+    from aiops_sdk._wire import handshake_pb2
+
+    return [
+        pytest.param(
+            b"x" * (errors.HELLO_BYTES + 1),
+            grpc.StatusCode.RESOURCE_EXHAUSTED,
+            errors.BOUND,
+            f"a Hello over the bound of {errors.HELLO_BYTES} bytes",
+            id="over a bound",
+        ),
+        pytest.param(b"\xff\xff\xff", grpc.StatusCode.INVALID_ARGUMENT, errors.PROTOCOL, "a Hello that does not decode", id="does not decode"),
+        pytest.param(
+            handshake_pb2.Hello(majors=[0], kind=handshake_pb2.PLUGIN).SerializeToString(),
+            grpc.StatusCode.INVALID_ARGUMENT,
+            errors.PROTOCOL,
+            f"a Hello of kind {handshake_pb2.PLUGIN}, not KERNEL",
+            id="wrong kind",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("bad,code,reason,details", invalid_hellos())
+def test_an_invalid_hello_leaves_accepted_connections_and_keeps_duplicate_precedence(bad, code, reason, details):
+    """An invalid Hello changes no entry and evicts none; a second Hello on a TLS connection is still protocol first (d2, d5, d19, G4-D48)."""
+    host = tls_host()
+    raw = kernel_hello()
+    for i in range(PENDING):
+        host.hello(raw, hello_context(f"peer-{i}"))
+    accepted = host.connections["peer-0"]
+    before = dict(host.connections)
+    duplicate = hello_context("peer-0")
+    with pytest.raises(Abort):
+        host.hello(bad, duplicate)
+    assert duplicate.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert duplicate.details == "a second Hello on its connection"
+    assert duplicate.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+    assert host.connections == before
+    fresh = hello_context("peer-new")
+    with pytest.raises(Abort):
+        host.hello(bad, fresh)
+    assert fresh.code == code
+    assert fresh.details == details
+    assert fresh.trailers == ((errors.METADATA_REASON, reason),)
+    assert host.connections == before
+    assert accepted.hello and accepted.major and not accepted.session
+
+
+@pytest.mark.parametrize("bad,code,reason,details", invalid_hellos())
+def test_an_invalid_hello_does_not_replace_a_unix_connection(bad, code, reason, details):
+    """On a Unix socket an invalid Hello leaves the accepted entry in place (d2, d5, d19, G4-D48)."""
+    host = serve_host()
+    raw = kernel_hello()
+    host.hello(raw, hello_context("unix:"))
+    entry = host.connections["unix:"]
+    ctx = hello_context("unix:")
+    with pytest.raises(Abort):
+        host.hello(bad, ctx)
+    assert ctx.code == code
+    assert ctx.details == details
+    assert ctx.trailers == ((errors.METADATA_REASON, reason),)
+    assert host.connections == {"unix:": entry}
+    assert entry.hello and entry.major and not entry.session
+
+
+def test_a_hello_publishes_a_connection_only_with_its_major(monkeypatch):
+    """No caller sees a Hello connection before its validation and common major are set (d2, d5, G4-D48)."""
+    host = tls_host()
+    real = host.log
+    entered, release = threading.Event(), threading.Event()
+
+    def info(message, *args):
+        if message.startswith("accepted a Hello"):
+            entered.set()
+            assert release.wait(timeout=5)
+        return real.info(message, *args)
+
+    monkeypatch.setattr(host, "log", SimpleNamespace(warning=real.warning, info=info))
+    outcome = []
+
+    def call():
+        try:
+            outcome.append(host.hello(kernel_hello(), hello_context("peer")))
+        except BaseException as exc:
+            outcome.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(timeout=5)
+        conn = host.connections.get("peer")
+        assert conn is None or (conn.hello and conn.major and not conn.session)
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive() and len(outcome) == 1 and isinstance(outcome[0], bytes)
+    conn = host.connections["peer"]
+    assert conn.hello and conn.major and not conn.session
+
+
+def test_a_hello_accepted_during_validation_keeps_its_connection(monkeypatch):
+    """A competing Hello wins during validation; refuse the other outside the map lock."""
+    host = tls_host()
+    raw, original = kernel_hello(), serve.hello_bound
+    accepted = []
+
+    def validate(data):
+        monkeypatch.setattr(serve, "hello_bound", original)
+        host.hello(raw, hello_context("peer"))
+        accepted.append(host.connections["peer"])
+        return original(data)
+
+    ctx = hello_context("peer")
+    abort = ctx.abort
+
+    def refuse(code, details):
+        assert not host.lock.locked()
+        abort(code, details)
+
+    monkeypatch.setattr(serve, "hello_bound", validate)
+    monkeypatch.setattr(ctx, "abort", refuse)
+    with pytest.raises(Abort):
+        host.hello(raw, ctx)
+    assert ctx.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+    assert accepted == [host.connections["peer"]]
+
+
+def test_a_second_session_on_a_unix_socket_is_refused():
+    """One session per accepted Hello on a Unix socket too, while a fresh Hello reconnects and an old session's end keeps a newer entry (d4, d5, G4-D48)."""
+    host = serve_host()
+    raw = kernel_hello()
+    hello = hello_context("unix:")
+    host.hello(raw, hello)
+    entry = host.connections["unix:"]
+    requests = Requests()
+    iterator = host.session(requests, hello)
+    thread = threading.Thread(target=lambda: list(iterator), daemon=True)
+    thread.start()
+    try:
+        second = hello_context("unix:")
+        with pytest.raises(Abort):
+            host.session(Requests(), second)
+        assert second.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert second.details == "a second session on its connection"
+        assert second.trailers == ((errors.METADATA_REASON, errors.PROTOCOL),)
+        assert host.connections["unix:"] is entry
+        assert entry.session
+        fresh_ctx = hello_context("unix:")
+        host.hello(raw, fresh_ctx)
+        fresh = host.connections["unix:"]
+        assert fresh is not entry and fresh.hello and fresh.major and not fresh.session
+    finally:
+        requests.end()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert host.connections == {"unix:": fresh}
+    fresh_requests = Requests()
+    fresh_iterator = host.session(fresh_requests, fresh_ctx)
+    fresh_thread = threading.Thread(target=lambda: list(fresh_iterator), daemon=True)
+    fresh_thread.start()
+    fresh_requests.end()
+    fresh_thread.join(timeout=5)
+    assert not fresh_thread.is_alive()
+    assert host.connections == {}
+    after = hello_context("unix:")
+    with pytest.raises(Abort):
+        host.session(Requests(), after)
+    assert after.code == grpc.StatusCode.INVALID_ARGUMENT
+    assert after.details == "a session that does not follow one Hello with a common major on its connection"
 
 
 # The session.
@@ -531,22 +1012,56 @@ def test_effect_ids_increase_under_concurrent_registration():
     answer(stage, second)
     stage.next()
     activation = host.activations[NAME]
-    seen = []
-    threads = [
-        threading.Thread(target=lambda: seen.append(stage.session._register(activation, _session.Target("contribution", "echoers@0.2", Echoer(), "x"))))
-        for _ in range(4)
-    ]
-    for thread in threads:
-        thread.start()
+    real = stage.session.sending
+    arrived = threading.Event()
+    release = threading.Event()
+    holder = {}
+
+    class PausedLock:
+        """A lock of the sends that holds the chosen thread until release."""
+
+        def acquire(self, timeout=None):
+            if threading.current_thread() is holder.get("first"):
+                arrived.set()
+                assert release.wait(timeout=5)
+            return real.acquire() if timeout is None else real.acquire(timeout=timeout)
+
+        def release(self):
+            real.release()
+
+        def __enter__(self):
+            self.acquire()
+            return self
+
+        def __exit__(self, *exc):
+            self.release()
+
+    stage.session.sending = PausedLock()
+    seen = {}
+    first_thread = threading.Thread(
+        target=lambda: seen.__setitem__("first", stage.session._register(activation, _session.Target("contribution", "echoers@0.2", Echoer(), "x")))
+    )
+    holder["first"] = first_thread
+    second_thread = threading.Thread(
+        target=lambda: seen.__setitem__("second", stage.session._register(activation, _session.Target("contribution", "echoers@0.2", Second(), "x")))
+    )
+    first_thread.start()
+    assert arrived.wait(timeout=5), "the first registration did not reach the lock of the sends"
+    second_thread.start()
     registers = []
-    for _ in range(4):
-        frame = stage.next()
-        registers.append(frame.register.effect_id)
-        answer(stage, frame)
-    for thread in threads:
-        thread.join(timeout=5)
-    assert sorted(registers) == [3, 4, 5, 6]
-    assert all(status is not None and status.ok for status in seen)
+    frame = stage.next()
+    registers.append(frame.register.effect_id)
+    answer(stage, frame)
+    second_thread.join(timeout=5)
+    assert not second_thread.is_alive()
+    release.set()
+    frame = stage.next()
+    registers.append(frame.register.effect_id)
+    answer(stage, frame)
+    first_thread.join(timeout=5)
+    assert not first_thread.is_alive()
+    assert registers == [3, 4]
+    assert all(status is not None and status.ok for status in seen.values())
     stage.close()
 
 
@@ -557,10 +1072,10 @@ def test_one_pong_and_one_unknown_result_are_pending():
     real = stage.session.emit
     calls = []
 
-    def slow(frame, fit=False):
+    def slow(frame, fit=False, reply=None):
         calls.append(frame.WhichOneof("message"))
         blocked.wait(timeout=5)
-        real(frame, fit=fit)
+        real(frame, fit=fit, reply=reply)
 
     stage.session.emit = slow
     for i in range(5):
@@ -574,6 +1089,56 @@ def test_one_pong_and_one_unknown_result_are_pending():
     assert [c for c in calls if c == "result"] == ["result"]
     blocked.set()
     stage.close()
+
+
+class HeldRequests(Requests):
+    """Requests that signals once count frames have been read, then waits before the rest."""
+
+    def __init__(self, count):
+        super().__init__()
+        self.count = count
+        self.read = threading.Event()
+        self.held = threading.Event()
+
+    def __iter__(self):
+        for _ in range(self.count):
+            yield self.frames.get()
+        self.read.set()
+        self.held.wait(timeout=5)
+        yield from super().__iter__()
+
+
+def test_a_pong_and_an_unknown_result_stay_pending_while_the_sender_does_not_drain():
+    requests = HeldRequests(10)
+    session = _session.Session(Host(declarations()), FakeContext(), requests)
+    iterator = session.run()
+    # The sender is not drained, so the answers that the reader queues stay unsent.
+    for i in range(5):
+        requests.push(remote_v0_pb2.KernelFrame(id=20 + i, ping=remote_v0_pb2.Ping()))
+    for i in range(5):
+        requests.push(remote_v0_pb2.KernelFrame(id=30 + i))
+    try:
+        assert requests.read.wait(timeout=5), "the reader did not read the frames"
+        deadline = time.monotonic() + 5
+        while any(thread.name == "aiops-reply" and thread.is_alive() for thread in threading.enumerate()):
+            assert time.monotonic() < deadline, "the reply threads did not finish"
+            time.sleep(0.005)
+        frames = []
+        while not session.out.empty():
+            frames.append(remote_v0_pb2.PluginFrame.FromString(session.out.get_nowait()))
+        pongs = [frame for frame in frames if frame.WhichOneof("message") == "pong"]
+        results = [frame for frame in frames if frame.WhichOneof("message") == "result"]
+        assert len(frames) == 2, [frame.WhichOneof("message") for frame in frames]
+        assert len(pongs) == 1 and pongs[0].re == 20
+        assert len(results) == 1 and results[0].re == 30
+        assert results[0].result.status.reason == errors.UNKNOWN_REASON
+    finally:
+        session._end(None)
+        requests.held.set()
+        requests.end()
+        session.reader.join(timeout=5)
+        session.changer.join(timeout=5)
+        iterator.close()
 
 
 def test_the_count_is_the_pool_and_the_transport_limit_beside_it():
@@ -749,6 +1314,30 @@ def envelope(activation, deadline, ended=lambda: False, definition="probe@0.1"):
     return callctx.CallbackEnvelope(activation, definition, deadline, ended)
 
 
+class SignalledLock:
+    """A lock that sets entered when acquire is called, and delegates to the lock it wraps."""
+
+    def __init__(self, real, entered):
+        self.real = real
+        self.entered = entered
+
+    def acquire(self, timeout=None):
+        self.entered.set()
+        if timeout is None:
+            return self.real.acquire()
+        return self.real.acquire(timeout=timeout)
+
+    def release(self):
+        self.real.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
 def bare_session():
     session = _session.Session(Host(declarations()), FakeContext(), Requests())
     return session, _session.Activation(session, NAME, None)
@@ -780,30 +1369,82 @@ def test_a_callback_whose_deadline_has_passed_is_refused_locally():
     assert session.out.empty()
 
 
-@pytest.mark.parametrize("busy", [False, True])
-def test_an_expired_callback_is_not_a_cancellation(busy):
+def test_an_expired_callback_is_not_a_cancellation(monkeypatch):
     session, activation = bare_session()
+    clock = {"now": 100.0}
+
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return clock["now"]
+
+    monkeypatch.setattr(_session, "time", Clock)
     # The context reports ended for both cancellation and deadline expiry.
-    end = time.monotonic() - 1.0
-    if busy:
-        session.sending.acquire()
+    end = 105.0
+    real = session.sending
+    entered = threading.Event()
+    session.sending = SignalledLock(real, entered)
+    real.acquire()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, end, ended=lambda: clock["now"] >= end).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    released = False
     try:
-        with pytest.raises(errors.DeadlineExceeded):
-            envelope(activation, end, ended=lambda: time.monotonic() >= end).call("Echo", b"x")
+        assert entered.wait(timeout=5), "the callback did not reach the lock of the sends"
+        clock["now"] = end + 1
+        real.release()
+        released = True
+        thread.join(timeout=5)
     finally:
-        if busy:
-            session.sending.release()
+        if not released:
+            real.release()
+        if thread.is_alive():
+            session._end(None)
+            thread.join(timeout=5)
+    assert len(answers) == 1 and isinstance(answers[0], errors.DeadlineExceeded), answers
     assert session.out.empty()
 
 
 def test_a_callback_cancelled_at_the_send_lock_is_refused_locally():
     session, activation = bare_session()
-    session.sending.acquire()
+    real = session.sending
+    entered = threading.Event()
+    session.sending = SignalledLock(real, entered)
+    real.acquire()
+    cancelled = threading.Event()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, time.monotonic() + 5, cancelled.is_set).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    released = False
     try:
-        with pytest.raises(errors.Cancelled):
-            envelope(activation, time.monotonic() + 0.2, ended=lambda: True).call("Echo", b"x")
+        assert entered.wait(timeout=5), "the callback did not reach the lock of the sends"
+        cancelled.set()
+        real.release()
+        released = True
+        thread.join(timeout=2)
+        alive = thread.is_alive()
     finally:
-        session.sending.release()
+        if not released:
+            real.release()
+        if thread.is_alive():
+            session._end(None)
+            thread.join(timeout=5)
+    assert not alive, "the callback did not read its ended context after the lock"
+    assert len(answers) == 1 and isinstance(answers[0], errors.Cancelled), answers
     assert session.out.empty()
 
 
@@ -833,3 +1474,213 @@ def test_a_callback_rounds_its_timeout_up_and_returns_the_payload():
     session._deliver(remote_v0_pb2.PluginFrame(id=frame.id, re=frame.id, result=remote_v0_pb2.Result(status=remote_v0_pb2.Status(code=0), payload=b"answer")))
     thread.join(timeout=5)
     assert answers == [b"answer"]
+
+
+def test_a_callback_gives_up_at_its_deadline_while_it_waits_for_the_result():
+    session, activation = bare_session()
+    deadline = time.monotonic() + 0.2
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, deadline).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    frame = remote_v0_pb2.PluginFrame.FromString(session.out.get(timeout=5))
+    thread.join(timeout=2)
+    alive = thread.is_alive()
+    if alive:
+        session._end(None)
+        thread.join(timeout=5)
+    assert not alive, "the callback ignored its deadline while it waited for its Result"
+    assert len(answers) == 1 and isinstance(answers[0], errors.DeadlineExceeded), answers
+    assert frame.id not in session.pending
+
+
+def test_a_callback_gives_up_when_its_context_ends_while_it_waits_for_the_result():
+    session, activation = bare_session()
+    cancelled = threading.Event()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, time.monotonic() + 5, cancelled.is_set).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    frame = remote_v0_pb2.PluginFrame.FromString(session.out.get(timeout=5))
+    cancelled.set()
+    thread.join(timeout=2)
+    alive = thread.is_alive()
+    if alive:
+        session._end(None)
+        thread.join(timeout=5)
+    assert not alive, "the callback ignored its ended context while it waited for its Result"
+    assert len(answers) == 1 and isinstance(answers[0], errors.Cancelled), answers
+    assert frame.id not in session.pending
+    assert session.out.empty()
+
+
+def test_a_callback_after_deactivate_is_refused_inactive():
+    host = Host(declarations(contributions=contributions(Echoer), definitions=(echoers_v0.DEFINITION,)))
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage)
+    answer(stage, stage.next())
+    assert stage.next().activated.status.code == errors.OK
+    activation = host.activations[NAME]
+    stage.push(id=6, deactivate=remote_v0_pb2.Deactivate(activation=IDENT))
+    assert stage.next().WhichOneof("message") == "deactivated"
+    with pytest.raises(errors.RemoteError) as caught:
+        envelope(activation, time.monotonic() + 0.2).call("Echo", b"x")
+    assert (caught.value.code, caught.value.reason) == (errors.FAILED_PRECONDITION, errors.INACTIVE)
+    assert stage.out.empty()
+    stage.close()
+
+
+def test_a_callback_of_an_inactive_activation_is_refused_before_the_send_lock():
+    session, activation = bare_session()
+    activation.active = False
+    session.sending.acquire()
+    try:
+        with pytest.raises(errors.RemoteError) as caught:
+            envelope(activation, time.monotonic() + 0.2).call("Echo", b"x")
+    finally:
+        session.sending.release()
+    assert (caught.value.code, caught.value.reason) == (errors.FAILED_PRECONDITION, errors.INACTIVE)
+    assert session.out.empty()
+
+
+def test_a_callback_whose_activation_deactivates_at_the_send_lock_is_refused_inactive():
+    session, activation = bare_session()
+    real = session.sending
+    entered = threading.Event()
+    session.sending = SignalledLock(real, entered)
+    real.acquire()
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, time.monotonic() + 0.5).call("Echo", b"x"))
+        except BaseException as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    assert entered.wait(timeout=5), "the callback did not reach the lock of the sends"
+    activation.active = False
+    real.release()
+    thread.join(timeout=5)
+    assert len(answers) == 1 and isinstance(answers[0], errors.RemoteError)
+    assert (answers[0].code, answers[0].reason) == (errors.FAILED_PRECONDITION, errors.INACTIVE)
+    assert session.out.empty()
+
+
+def test_a_callback_bound_is_measured_on_the_encoded_frame():
+    # Decision 19 bounds the message as encoded: a payload of MESSAGE_BYTES-512 fits
+    # its Callback frame, although len(payload)+1024 is over the bound.
+    session, activation = bare_session()
+    payload = b"x" * (errors.MESSAGE_BYTES - 512)
+    deadline = time.monotonic() + 5
+    answers = []
+
+    def call():
+        try:
+            answers.append(envelope(activation, deadline).call("Echo", payload))
+        except Exception as exc:
+            answers.append(exc)
+
+    thread = threading.Thread(target=call)
+    thread.start()
+    try:
+        raw = session.out.get(timeout=5)
+    except queue.Empty:
+        thread.join(timeout=5)
+        pytest.fail(f"the callback sent no frame: {answers!r}")
+    assert len(raw) <= errors.MESSAGE_BYTES
+    assert len(raw) > errors.MESSAGE_BYTES - 1024
+    frame = remote_v0_pb2.PluginFrame.FromString(raw)
+    assert frame.callback.payload == payload
+    session._deliver(remote_v0_pb2.PluginFrame(id=frame.id, re=frame.id, result=remote_v0_pb2.Result(status=remote_v0_pb2.Status(code=0), payload=b"answer")))
+    thread.join(timeout=5)
+    assert answers == [b"answer"]
+
+    session, activation = bare_session()
+    with pytest.raises(errors.RemoteError) as caught:
+        envelope(activation, time.monotonic() + 5).call("Echo", b"x" * (errors.MESSAGE_BYTES - 8))
+    assert caught.value.reason == "bound"
+    assert session.out.empty()
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_activate_refuses_a_non_json_constant(constant):
+    host = Host(declarations())
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage, constant.encode())
+    activated = stage.next().activated
+    assert (activated.status.code, activated.status.reason) == (errors.INVALID_ARGUMENT, "protocol")
+    assert "one JSON value" in activated.status.message
+    assert host.activations == {}
+    stage.close()
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_update_config_refuses_a_non_json_constant(monkeypatch, constant):
+    host = Host(declarations(contributions=contributions(Echoer), config=Config, definitions=(echoers_v0.DEFINITION,)), volatile=True)
+    monkeypatch.setattr(_session._schema, "decode", lambda cls, tree: Config())
+    stage = Stage(host)
+    open_session(stage)
+    activate(stage)
+    answer(stage, stage.next())
+    assert stage.next().activated.status.code == errors.OK
+    stage.push(id=11, update_config=remote_v0_pb2.UpdateConfig(activation=IDENT, config=constant.encode()))
+    updated = stage.next().config_updated
+    assert (updated.status.code, updated.status.reason) == (errors.INVALID_ARGUMENT, "protocol")
+    assert "one JSON value" in updated.status.message
+    assert host.activations[NAME].config == Config()
+    stage.close()
+
+
+class BarrierActivations(dict):
+    """Activations whose membership check lets both sessions pass before either inserts when
+    the host lock is not held."""
+
+    def __init__(self, lock):
+        super().__init__()
+        self.lock = lock
+        self.barrier = threading.Barrier(2)
+
+    def __contains__(self, ident):
+        present = super().__contains__(ident)
+        if not self.lock.locked():
+            self.barrier.wait(timeout=5)
+        return present
+
+
+class BarrieredHost(Host):
+    """A host whose activations wait for both sessions when the membership check is unlocked."""
+
+    def __init__(self, declarations):
+        super().__init__(declarations)
+        self.activations = BarrierActivations(self.lock)
+
+
+def test_two_sessions_activating_the_same_id_leave_one_holder():
+    host = BarrieredHost(declarations())
+    first, second = Stage(host), Stage(host)
+    open_session(first)
+    open_session(second)
+    activate(first)
+    activate(second)
+    frames = [first.next(), second.next()]
+    statuses = sorted((frame.activated.status.code, frame.activated.status.reason) for frame in frames)
+    assert statuses == [(errors.OK, ""), (errors.INVALID_ARGUMENT, "protocol")]
+    assert len(host.activations) == 1
+    first.close()
+    second.close()

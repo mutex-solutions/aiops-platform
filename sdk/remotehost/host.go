@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -258,6 +259,7 @@ func (h *host) run(ctx context.Context, lis net.Listener, creds credentials.Tran
 		return nil
 	}
 	opts := []grpc.ServerOption{grpc.StatsHandler(connStats{log: h.log}), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(h.answer),
+		grpc.ForceServerCodecV2(helloCodec{encoding.GetCodecV2("proto")}),
 		grpc.UnknownServiceHandler(unknown), grpc.MaxRecvMsgSize(remote.MessageBytes), grpc.MaxSendMsgSize(remote.MessageBytes)}
 	if creds != nil {
 		opts = append(opts, grpc.Creds(creds))

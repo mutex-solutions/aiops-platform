@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,8 +45,8 @@ func (f *Fake) artifactAt(where string) (*artifact, error) {
 
 func (s served) Pack(_ context.Context, r operations.PackRequest) (operations.Written, error) {
 	return do(s, "Pack", func() (operations.Written, error) {
-		if !filepath.IsAbs(r.Dir) || !filepath.IsAbs(r.Out) {
-			return operations.Written{}, usage("the plugin directory and the layout are absolute paths")
+		if err := errors.Join(absolute("the plugin directory", r.Dir), absolute("the layout", r.Out)); err != nil {
+			return operations.Written{}, err
 		}
 		entries, _ := os.ReadDir(r.Out)
 		if _, err := s.f.artifactAt(r.Out); err == nil || len(entries) > 0 {
@@ -79,7 +80,8 @@ func (s served) Pack(_ context.Context, r operations.PackRequest) (operations.Wr
 			if s.f.runtime().None {
 				return operations.Written{}, fmt.Errorf("%w: the fake holds none", launch.ErrNoRuntime)
 			}
-			a.in.Runtimes, a.image = []string{"remote"}, digestOf("image "+in.Digest)
+			a.image = digestOf("image " + in.Digest)
+			a.in.Runtimes, a.in.Image = []string{"remote"}, a.image
 		}
 		if b, err := os.ReadFile(filepath.Join(r.Dir, "go.mod")); err == nil {
 			for _, l := range strings.Split(string(b), "\n") {
@@ -98,6 +100,12 @@ func (s served) Pack(_ context.Context, r operations.PackRequest) (operations.Wr
 
 func (s served) Sign(_ context.Context, r operations.SignRequest) (operations.Written, error) {
 	return do(s, "Sign", func() (operations.Written, error) {
+		if err := absolute("the layout", r.Out); err != nil {
+			return operations.Written{}, err
+		}
+		if err := absolute("the key file", r.Key); err != nil {
+			return operations.Written{}, err
+		}
 		pw, err := password(r.Caller)
 		if err != nil {
 			return operations.Written{}, err
@@ -119,6 +127,9 @@ func (s served) Sign(_ context.Context, r operations.SignRequest) (operations.Wr
 
 func (s served) Push(_ context.Context, r operations.PushRequest) (operations.Pushed, error) {
 	return do(s, "Push", func() (operations.Pushed, error) {
+		if err := absolute("the layout", r.Out); err != nil {
+			return operations.Pushed{}, err
+		}
 		a, err := s.f.artifactAt(r.Out)
 		if err != nil {
 			return operations.Pushed{}, err
@@ -138,6 +149,9 @@ func (s served) Push(_ context.Context, r operations.PushRequest) (operations.Pu
 
 func (s served) Inspect(_ context.Context, r operations.SpecRequest) (operations.Inspected, error) {
 	return do(s, "Inspect", func() (operations.Inspected, error) {
+		if err := layoutSpec(r.Spec); err != nil {
+			return operations.Inspected{}, err
+		}
 		a, err := s.f.artifactAt(r.Spec)
 		if err != nil {
 			return operations.Inspected{}, err
@@ -173,6 +187,9 @@ func (s served) Verify(_ context.Context, r operations.SpecRequest) (operations.
 // covers its id and runtimes and signed it.
 func (f *Fake) signer(dir, spec string) (*artifact, string, error) {
 	if err := homeOf(dir); err != nil {
+		return nil, "", err
+	}
+	if err := layoutSpec(spec); err != nil {
 		return nil, "", err
 	}
 	a, err := f.artifactAt(spec)

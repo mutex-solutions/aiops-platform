@@ -47,6 +47,10 @@ func (f *Fake) Units() []string {
 	return slices.Clone(f.run.units)
 }
 
+// A failed stop leaves the original instance running. Record the stage
+// with the error rather than consulting the mutable runtime a second time.
+type restartStopError struct{ error }
+
 // unit is one action of Unit on the unit of id, or a restart, its stop and its start:
 // the instance and the kernel outcome of a start, the failures that Runtime names, and
 // ErrNoRuntime where it is none.
@@ -55,7 +59,11 @@ func (f *Fake) unit(action, id string) (instance, kernel string, err error) {
 	defer f.mu.Unlock()
 	rt, restart := &f.run, action == "restart"
 	if restart {
-		rt.units, action = append(rt.units, "stop "+id), "start"
+		rt.units = append(rt.units, "stop "+id)
+		if !rt.None && rt.StopFails {
+			return "", "", restartStopError{fmt.Errorf("the stop of %s fails", id)}
+		}
+		action = "start"
 	}
 	rt.units = append(rt.units, action+" "+id)
 	switch {
@@ -103,6 +111,30 @@ func (f *Fake) target(id string) string {
 	return "compose"
 }
 
+// stopCommand is the stop of the unit of id on its target (ADR-061 decision 49), and
+// restartCommand its restart (ADR-061 decision 73).
+func (f *Fake) stopCommand(target, id string) string {
+	if target == "systemd" {
+		return "systemctl stop " + unitName(id)
+	}
+	return f.program() + " stop " + unitName(id)
+}
+
+func (f *Fake) restartCommand(target, id string) string {
+	if target == "systemd" {
+		return "systemctl restart " + unitName(id)
+	}
+	return f.program() + " restart " + unitName(id)
+}
+
+// program is the program of the container runtime of the compose target.
+func (f *Fake) program() string {
+	if p := f.runtime().Program; p != "" {
+		return p
+	}
+	return "runtime"
+}
+
 // image is the image reference by digest of the unit of id.
 func image(id string) string { return "registry.fake/" + id + "@" + digestOf("image "+id) }
 
@@ -128,6 +160,7 @@ func (f *Fake) installed(st *state) {
 			if l.bundles = append(l.bundles, id); l.enabled == nil {
 				l.enabled = map[string]bool{}
 			}
+			l.locked = append(l.locked, operations.Locked{ID: id, Digest: st.kept[id]})
 			if slices.Contains(r.Enabled, p) {
 				l.enabled[f.rowOf(id)] = true
 			}
@@ -160,34 +193,32 @@ func (f *Fake) originOf(profile, row string) string {
 	return ""
 }
 
-// revoke deletes the pin of the remote plugin id, whose row the change of profile
-// disables or removes, unless another profile enables that row (ADR-063 decision 68).
-func (st *state) revoke(id, profile, row string) {
-	x, ok := st.remote[id]
-	for p, l := range st.layers {
-		ok = ok && (p == profile || !l.enabled[row])
-	}
-	if ok {
+// revoke deletes the pin of the remote plugin id whose row the change of profile
+// disables or removes (ADR-061 decision 49).
+func (st *state) revoke(id string) {
+	if x, ok := st.remote[id]; ok {
 		x.pin = ""
 		st.remote[id] = x
 	}
 }
 
 // stop stops the unit of the remote plugin id after a Disable or a Remove that kept its
-// change with the pin deleted, and says what it did to it: an enabled row of another
-// profile leaves it, and a stop that fails gives ErrNotStopped with command (ADR-061
+// change, and says what it did to it: an enabled row of another profile or a later
+// layer leaves it, and a stop that fails gives ErrNotStopped with command (ADR-061
 // decision 49). A change that was restored stops nothing.
-func (f *Fake) stop(home, id, command string, ch operations.Change, err error) (operations.Change, error) {
+func (f *Fake) stop(home, id string, left bool, ch operations.Change, err error) (operations.Change, error) {
 	f.mu.Lock()
-	x, ok := f.home(home).state.remote[id]
+	_, ok := f.home(home).state.remote[id]
 	f.mu.Unlock()
-	if !ok || x.pin != "" { // other code, a change restored, or a pin that another profile keeps
-		if ok && err == nil {
-			ch.Unit = operations.UnitDone{ID: id, Outcome: operations.UnitLeft, Target: f.target(id)}
-		}
+	if !ok {
 		return ch, err
 	}
-	ch.Unit = operations.UnitDone{ID: id, Outcome: operations.UnitStopped, Target: f.target(id)}
+	if left {
+		ch.Unit = operations.UnitDone{ID: id, Outcome: operations.UnitLeft}
+		return ch, err
+	}
+	target := f.target(id)
+	ch.Unit = operations.UnitDone{ID: id, Outcome: operations.UnitStopped, Target: target}
 	_, _, serr := f.unit("state", id)
 	if serr == nil && !f.runtime().running[id] {
 		ch.Unit.Outcome = operations.UnitNotRunning
@@ -197,7 +228,7 @@ func (f *Fake) stop(home, id, command string, ch operations.Change, err error) (
 		_, _, serr = f.unit("stop", id)
 	}
 	if serr != nil {
-		ch.Unit.Outcome, ch.Unit.Reason, ch.Unit.Command = operations.UnitNotStopped, serr.Error(), command
+		ch.Unit.Outcome, ch.Unit.Reason, ch.Unit.Command = operations.UnitNotStopped, serr.Error(), f.stopCommand(target, id)
 		return ch, errors.Join(err, fmt.Errorf("%w: %s: %v", operations.ErrNotStopped, id, serr))
 	}
 	return ch, err
@@ -254,7 +285,7 @@ func (s served) Start(ctx context.Context, r operations.StartRequest) (operation
 			st.remote[r.ID] = x
 			return nil
 		})
-		out := operations.Started{ID: r.ID, Image: image(r.ID), Target: f.target(r.ID), Change: operations.Change{Written: written, Notes: append(restored, notes...)}}
+		out := operations.Started{ID: r.ID, Target: f.target(r.ID), Change: operations.Change{Written: written, Notes: append(restored, notes...)}}
 		if err != nil {
 			return operations.Started{Change: out.Change}, err
 		}
@@ -263,13 +294,21 @@ func (s served) Start(ctx context.Context, r operations.StartRequest) (operation
 			action = "restart"
 		}
 		instance, kernel, err := f.unit(action, r.ID)
-		if out.Outcome, out.Kernel = instance, kernel; action == "restart" {
+		if _, failedStop := err.(restartStopError); failedStop {
+			return out, fmt.Errorf("the new credential of %s is kept, and its instance was not stopped: %w: the instance holds the old key until it restarts: run %q",
+				r.ID, err, f.restartCommand(out.Target, r.ID))
+		}
+		if err != nil {
+			return out, err
+		}
+		out.Outcome, out.Kernel, out.Image = instance, kernel, image(r.ID)
+		if action == "restart" {
 			out.Outcome = "restarted"
 		}
 		if kernel != "none" {
 			out.KernelContainer = f.runtime().Kernel
 		}
-		return out, err
+		return out, nil
 	})
 }
 
@@ -307,10 +346,15 @@ func (s served) RenewKernel(ctx context.Context, r operations.RenewKernelRequest
 		var failed []string
 		for _, id := range ids {
 			u := operations.UnitDone{ID: id, Outcome: operations.UnitNotRunning, Target: f.target(id)}
-			if f.runtime().running[id] {
+			rt := f.runtime()
+			if rt.running[id] {
 				u.Outcome, u.Image = operations.UnitRestarted, image(id)
 				if _, _, err := f.unit("restart", id); err != nil {
-					u.Outcome, u.Reason, u.Command, u.Image = operations.UnitNotRestarted, err.Error(), "aiopsctl plugin start "+id, ""
+					command := "aiopsctl plugin start " + id
+					if _, failedStop := err.(restartStopError); failedStop {
+						command = f.restartCommand(u.Target, id)
+					}
+					u.Outcome, u.Reason, u.Command, u.Image = operations.UnitNotRestarted, err.Error(), command, ""
 					failed = append(failed, id)
 				}
 			}

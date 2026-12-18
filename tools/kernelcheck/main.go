@@ -423,14 +423,9 @@ func checkTestCtor(root string) error {
 	return nil
 }
 
-// seams are the seams of ADR-044 decision 32, each the directory of a package that takes
-// its connection from its caller and the exported function that does: Over of the kernel
-// side and Over of the proxy plugin (its note of 2026-12-05; the owner answers of
-// 2026-12-05 on group 2, answer G2-Q4, under ADR-041 decision 35).
-// seams are the functions of ADR-044 decision 32 that only their own package and the
-// directories that also lists may reference. The cross tests of serve() in test/remotewire
-// drive the kernel side through kernelside.Over (the addition of 2026-12-11 under
-// ADR-044 decision 37; G4-D22).
+// Each Over takes a connection from its caller (ADR-044 decision 32).
+// The check runner may use both. The cross tests of serve() may use only
+// kernelside.Over (ADR-044 decision 37, note of 2026-12-11; G4-D22).
 var seams = []struct {
 	dir, name string
 	also      []string
@@ -439,8 +434,7 @@ var seams = []struct {
 	{"plugins/remote", "Over", []string{"internal/remotesuite"}},
 }
 
-// checkSeams fails when a .go file, tests included, references a seam outside the
-// directory of the seam's package and internal/remotesuite (ADR-044 decisions 32 and 37).
+// checkSeams checks Go files, including tests, against each seam's own list.
 func checkSeams(root string) error {
 	var bad []string
 	for _, s := range seams {
@@ -449,10 +443,12 @@ func checkSeams(root string) error {
 		if err != nil {
 			return err
 		}
-		bad = append(bad, b...)
+		if len(b) > 0 {
+			bad = append(bad, fmt.Sprintf("%s.%s outside %s:\n%s", s.dir, s.name, strings.Join(home, ", "), strings.Join(b, "\n")))
+		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("a seam of ADR-044 decision 32 outside its own package and internal/remotesuite:\n%s", strings.Join(bad, "\n"))
+		return fmt.Errorf("seam violations (ADR-044 decisions 32 and 37):\n%s", strings.Join(bad, "\n"))
 	}
 	return nil
 }

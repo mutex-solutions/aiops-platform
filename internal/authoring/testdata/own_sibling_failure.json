@@ -1,0 +1,27 @@
+{"Time":"2026-12-16T05:00:00.000000001+07:00","Action":"run","Package":"example.test/sib","Test":"TestSibling"}
+{"Time":"2026-12-16T05:00:00.000000002+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling","Output":"=== RUN   TestSibling\n"}
+{"Time":"2026-12-16T05:00:00.000000003+07:00","Action":"run","Package":"example.test/sib","Test":"TestSibling/ok"}
+{"Time":"2026-12-16T05:00:00.000000004+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling/ok","Output":"=== RUN   TestSibling/ok\n"}
+{"Time":"2026-12-16T05:00:00.000000005+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling/ok","Output":"    sib_test.go:10: the passing sibling logged this\n"}
+{"Time":"2026-12-16T05:00:00.000000006+07:00","Action":"pass","Package":"example.test/sib","Test":"TestSibling/ok","Elapsed":0}
+{"Time":"2026-12-16T05:00:00.000000007+07:00","Action":"run","Package":"example.test/sib","Test":"TestSibling/bad"}
+{"Time":"2026-12-16T05:00:00.000000008+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling/bad","Output":"=== RUN   TestSibling/bad\n"}
+{"Time":"2026-12-16T05:00:00.000000009+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling/bad","Output":"    sib_test.go:20: the bound of bad\n"}
+{"Time":"2026-12-16T05:00:00.000000010+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling/bad","Output":"--- FAIL: TestSibling/bad (0.00s)\n"}
+{"Time":"2026-12-16T05:00:00.000000011+07:00","Action":"fail","Package":"example.test/sib","Test":"TestSibling/bad","Elapsed":0}
+{"Time":"2026-12-16T05:00:00.000000012+07:00","Action":"output","Package":"example.test/sib","Test":"TestSibling","Output":"--- FAIL: TestSibling (0.00s)\n"}
+{"Time":"2026-12-16T05:00:00.000000013+07:00","Action":"fail","Package":"example.test/sib","Test":"TestSibling","Elapsed":0}
+{"Time":"2026-12-16T05:00:00.000000014+07:00","Action":"run","Package":"example.test/sib","Test":"TestSilentSibling"}
+{"Time":"2026-12-16T05:00:00.000000015+07:00","Action":"output","Package":"example.test/sib","Test":"TestSilentSibling","Output":"=== RUN   TestSilentSibling\n"}
+{"Time":"2026-12-16T05:00:00.000000016+07:00","Action":"run","Package":"example.test/sib","Test":"TestSilentSibling/ok"}
+{"Time":"2026-12-16T05:00:00.000000017+07:00","Action":"output","Package":"example.test/sib","Test":"TestSilentSibling/ok","Output":"=== RUN   TestSilentSibling/ok\n"}
+{"Time":"2026-12-16T05:00:00.000000018+07:00","Action":"output","Package":"example.test/sib","Test":"TestSilentSibling/ok","Output":"    sib_test.go:30: the passing sibling of the silent failure\n"}
+{"Time":"2026-12-16T05:00:00.000000019+07:00","Action":"pass","Package":"example.test/sib","Test":"TestSilentSibling/ok","Elapsed":0}
+{"Time":"2026-12-16T05:00:00.000000020+07:00","Action":"run","Package":"example.test/sib","Test":"TestSilentSibling/bad"}
+{"Time":"2026-12-16T05:00:00.000000021+07:00","Action":"output","Package":"example.test/sib","Test":"TestSilentSibling/bad","Output":"=== RUN   TestSilentSibling/bad\n"}
+{"Time":"2026-12-16T05:00:00.000000022+07:00","Action":"output","Package":"example.test/sib","Test":"TestSilentSibling/bad","Output":"--- FAIL: TestSilentSibling/bad (0.00s)\n"}
+{"Time":"2026-12-16T05:00:00.000000023+07:00","Action":"fail","Package":"example.test/sib","Test":"TestSilentSibling/bad","Elapsed":0}
+{"Time":"2026-12-16T05:00:00.000000024+07:00","Action":"output","Package":"example.test/sib","Test":"TestSilentSibling","Output":"--- FAIL: TestSilentSibling (0.00s)\n"}
+{"Time":"2026-12-16T05:00:00.000000025+07:00","Action":"fail","Package":"example.test/sib","Test":"TestSilentSibling","Elapsed":0}
+{"Time":"2026-12-16T05:00:00.000000026+07:00","Action":"output","Package":"example.test/sib","Output":"FAIL\n"}
+{"Time":"2026-12-16T05:00:00.000000027+07:00","Action":"fail","Package":"example.test/sib","Elapsed":0.005}

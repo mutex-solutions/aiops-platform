@@ -524,13 +524,13 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 	// D1 at dist build: each denial names one check, and no site file changes.
 	denies := func(t *testing.T, check int, dir string, args ...string) {
 		t.Helper()
-		before := exitenv.Tree(t, exitenv.HomeKeeps(home), home, dir)
+		before := exitenv.HomeAndDirs(t, home, dir)
 		r := m.Run(dir, args...)
 		got := exitenv.DeniedChecks(r.Out + r.ErrOut)
 		if r.Code != 1 || !slices.Equal(got, []int{check}) {
 			t.Errorf("%s: exit %d, denied by checks %v; want exit 1 and check %d alone", strings.Join(args, " "), r.Code, got, check)
 		}
-		if c := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home, dir)); len(c) > 0 {
+		if c := exitenv.Changed(before, exitenv.HomeAndDirs(t, home, dir)); len(c) > 0 {
 			t.Errorf("%s changed %v", strings.Join(args, " "), c)
 		}
 	}
@@ -586,7 +586,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 	// site's aiopsctl, appends the bundle with the row disabled.
 	ok = t.Run("C2", func(t *testing.T) {
 		m.T = t
-		before := exitenv.Tree(t, exitenv.HomeKeeps(home), home, m.Work)
+		before := exitenv.HomeAndDirs(t, home, m.Work)
 		r := m.Run("", "aiopsctl", "plugin", "install", a.spec, "--profile", "dev")
 		lines := "plugins:\n  - {module: " + echoModule + ", version: v0.1.0, sum: " + a.sum + "}\n"
 		if r.Code != 1 || r.Out != lines || !strings.Contains(r.ErrOut, "rebuild-required") || len(exitenv.DeniedChecks(r.Out+r.ErrOut)) > 0 {
@@ -601,7 +601,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 			"10: pass"}; !slices.Equal(got, want) {
 			t.Errorf("plugin install of in-process code printed the clauses %v; want %v", got, want)
 		}
-		if c := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home, m.Work)); len(c) > 0 {
+		if c := exitenv.Changed(before, exitenv.HomeAndDirs(t, home, m.Work)); len(c) > 0 {
 			t.Errorf("plugin install answering rebuild-required changed %v", c)
 		}
 		exitenv.Write(t, filepath.Join(site, "dist.yaml"), "release: "+x.Release+"\n"+r.Out)
@@ -840,12 +840,12 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 	t.Run("cannot-disable", func(t *testing.T) {
 		m.T = t
 		for _, args := range [][]string{{"command-plugin", "--profile", "cli"}, {"reload-socket", "--profile", "dev"}, {"reload", "--profile", "dev"}} {
-			before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+			before := exitenv.HomeAndDirs(t, home)
 			r := m.Run("", append([]string{siteCtl, "plugin", "disable"}, args...)...)
 			if r.Code != 1 {
 				t.Errorf("plugin disable %s: exit %d; want 1", strings.Join(args, " "), r.Code)
 			}
-			if c := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(c) > 0 {
+			if c := exitenv.Changed(before, exitenv.HomeAndDirs(t, home)); len(c) > 0 {
 				t.Errorf("plugin disable %s changed %v", strings.Join(args, " "), c)
 			}
 		}
@@ -887,12 +887,12 @@ func (x *exit) afterDistUse(t *testing.T, m *exitenv.Machine, home string, a aut
 	siteCtl := filepath.Join(m.Root, "site", "build", "aiopsctl", "aiopsctl")
 	for _, args := range [][]string{{"profile", "render", "--profile", "dev"}, {"profile", "verify"}, {"plugin", "install", x.PackSpec, "--profile", "dev"},
 		{"plugin", "enable", "echo:echo", "--profile", "dev"}, {"plugin", "disable", "echo:echo", "--profile", "dev"}, {"plugin", "remove", "acme/echo", "--profile", "dev"}} {
-		before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+		before := exitenv.HomeAndDirs(t, home)
 		r := m.Run("", append([]string{"aiopsctl"}, args...)...)
 		if r.Code != 1 || !strings.Contains(r.ErrOut, "which dist use made current") || !strings.Contains(r.ErrOut, "run the aiopsctl that dist build wrote") {
 			t.Errorf("the release aiopsctl, %s, on a home after dist use: exit %d; want 1 and a refusal that names the site's aiopsctl", strings.Join(args, " "), r.Code)
 		}
-		if c := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(c) > 0 {
+		if c := exitenv.Changed(before, exitenv.HomeAndDirs(t, home)); len(c) > 0 {
 			t.Errorf("the release aiopsctl, %s, changed %v", strings.Join(args, " "), c)
 		}
 	}

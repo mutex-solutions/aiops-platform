@@ -205,7 +205,7 @@ func (l Library) remoteSuites(ctx context.Context, h Home, src source, a trusted
 	case errors.Is(err, launch.ErrNoRuntime):
 		return "not-run", err.Error(), nil
 	case errors.As(err, &refusal):
-		return "fail", worded(refusal, a.ID, th.Dir).Error(), nil
+		return "fail", worded(refusal, a.ID, th.Dir, ref).Error(), nil
 	case err != nil:
 		return "fail", fmt.Sprintf("the start of the unit of %s: %v", a.ID, err), nil
 	}

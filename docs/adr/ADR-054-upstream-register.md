@@ -194,6 +194,15 @@ entry, and cosign is pinned as a CI tool with its entry (ADR-060 decisions 23 an
    nothing of the project ships or deploys a program of those modes. The register check
    follows with the first such entry.
 
+   Note of 2026-12-15, decided under the owner's delegation of 2026-12-05: U7 requires
+   `images` of an entry with mode `pull` and of a shipped upstream image with mode
+   `ship`; a tool baked into an image (mode `tool` beside `ship`) is no image of its
+   own. An image that the project builds itself is exempt: the builder image has role
+   `builder` and evidence that names `dist/builder/image.yaml`, and its digest is each
+   release's (ADR-044 decision 1), so the register pins none. Not taken: a per-release
+   digest recorded in the register, and a new key for an image the project builds
+   itself.
+
 4. **Enumerations.** `form`: `process`, `library`, `service`, `content`, `contract`, `port`
    (licence:210). `verdict`: `ok`, `ok-with-conditions`, `optional-plugin-only`,
    `replace-or-rebuild`, `unverified` (`08:1324`). `mark`: `suffix-ok`, `needs-approval`,
@@ -1065,7 +1074,7 @@ on 2026-11-27 prepares the entries and replaces none.
   `00` §2.1 (`00:52`). It finds `systemd` in one: row 10 of `00` §2.1 (`00:53`).
 - The environment of the S2a exit runs the daemon of the job's own container runtime,
   which the runner provides at no pinned version and which has no entry
-  (`test/authoring/env_test.go:95`, `:117-145`). The licence record lists Compose as a
+  (`test/internal/exitenv/machine.go:90`, `:199-231`). The licence record lists Compose as a
   tool, Apache-2.0, with no pin (licence:60).
 - The test definitions of the repository are packages of the root module under
   `test/dist/def/` (ADR-060 decision 28), which a nested module with a closed require
@@ -1373,7 +1382,7 @@ compiler release, Compose and the container runtime, each read before its entry 
     | `form`, `behind` | `process`, `none` | The same | licence:222 |
     | `role` | As question Q13 decides | The same | decision 3 |
     | `pin` | The release version that CI and the exit fetch | The version whose build command the exit runs | decision 6; `08:1375` |
-    | `licence` | The expression over the licence files of the release at the pin, those of what its binary bundles included | The same, over each program that an environment runs: the daemon, the client with its build command and the programs they start (`test/authoring/env_test.go:95`) | ADR-063 decision 35; licence:60 |
+    | `licence` | The expression over the licence files of the release at the pin, those of what its binary bundles included | The same, over each program that an environment runs: the daemon, the client with its build command and the programs they start (`test/internal/exitenv/machine.go:90`) | ADR-063 decision 35; licence:60 |
     | `modes` | `tool`, for CI and the exit; `user-installs`, for the operator on whose host `plugin start` runs a compose fragment | `tool`, for the exit and the jobs that pack an image; `user-installs`, for the author whose `plugin pack` runs "the container runtime at hand" and for the host whose runtime runs a systemd unit | licence:26, :29; ADR-063 decisions 25, 27, 50 and 61 |
     | `evidence` | The archive, its SHA-256 and the files read in it | The same, or the image with its digest | ADR-063 decision 35 |
     | `conditions` | Fetched by pinned version and checksum, never copied into the repository and baked into no image of the project (row L5) | The same | `08:1340`, `:1375` |
@@ -1950,7 +1959,7 @@ name the compose file.
 
 **Q17. Does the entry of the container runtime carry `docker`, and where may the word
 stand?** The harness of the exit names the daemon `dockerd` and the socket `docker.sock`
-of the runtime (`test/authoring/env_test.go:95`, `:130`), so its reading is expected to
+of the runtime (`test/internal/exitenv/machine.go:90`, `:202`), so its reading is expected to
 find the name. With the word added to an entry the lint finds six places at `bbfd839`:
 the header `Docker-Content-Digest`, which a registry sends and the test registry of the
 testkit must send (`sdk/testkit/ocitest/ocitest.go:237`, `:256`, `:298`), a comment of

@@ -17,6 +17,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/stats"
@@ -112,6 +114,27 @@ func bound(format string, a ...any) remote.Status {
 	return remote.Status{Code: codes.ResourceExhausted, Reason: remote.ReasonBound, Message: fmt.Sprintf(format, a...)}
 }
 
+// helloCodec measures the decompressed request before protobuf decodes it.
+// Only the Hello handler requests this envelope. Other messages use the
+// normal protobuf codec and retain their separate 4 MiB limit (decision 19).
+type helloCodec struct{ encoding.CodecV2 }
+
+type helloRequest struct {
+	size     int
+	envelope emptypb.Empty
+}
+
+func (c helloCodec) Unmarshal(data mem.BufferSlice, dst any) error {
+	if req, ok := dst.(*helloRequest); ok {
+		req.size = data.Len()
+		if req.size > remote.HelloBytes {
+			return nil // the handler reports the size and the bound trailer
+		}
+		dst = &req.envelope
+	}
+	return c.CodecV2.Unmarshal(data, dst)
+}
+
 // helloService is the service of the handshake as handshake.RegisterHandshakeServer
 // registers it, but for the handler of its call, hello, which hands Hello the bytes of the
 // kernel's Hello as they were received.
@@ -125,11 +148,8 @@ func (h *host) helloService() *grpc.ServiceDesc {
 // exchange, so a Hello on a connection that had one, accepted or refused, is refused
 // protocol before it is read, with the peer in the log, and changes nothing of the first
 // (ADR-041 decisions 2, 5 and 10), the reading that the owner answers of 2026-12-04 on
-// group 1 hold as built. It decodes the request as emptypb.Empty, whose unknown
-// fields keep the bytes as the kernel sent them, so that Hello measures the bounds of
-// decision 19 on what was received, and calls Hello through the interceptor of the host.
-// Bytes that parse as no message are refused protocol, as Hello refuses bytes that do not
-// decode as a Hello.
+// group 1 hold as built. Within the byte limit the Empty envelope preserves
+// the encoded fields for Hello. An invalid envelope is a protocol error.
 func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.UnaryServerInterceptor) (any, error) {
 	c := connOf(ctx)
 	c.mu.Lock()
@@ -140,12 +160,20 @@ func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.Un
 		h.log.Warn("refused a second Hello on its connection", "peer", peerOf(ctx))
 		return nil, refusal(ctx, protocol("a second Hello on its connection"))
 	}
-	in := new(emptypb.Empty)
+	in := new(helloRequest)
 	if err := dec(in); err != nil {
 		return nil, h.undecodable(ctx)
 	}
-	return ic(ctx, []byte(in.ProtoReflect().GetUnknown()), &grpc.UnaryServerInfo{Server: h, FullMethod: handshake.Handshake_Hello_FullMethodName},
+	if in.size > remote.HelloBytes {
+		return nil, h.helloOverBound(ctx, fmt.Sprintf("%d bytes", remote.HelloBytes), in.size, in.size)
+	}
+	return ic(ctx, []byte(in.envelope.ProtoReflect().GetUnknown()), &grpc.UnaryServerInfo{Server: h, FullMethod: handshake.Handshake_Hello_FullMethodName},
 		func(ctx context.Context, raw any) (any, error) { return h.Hello(ctx, raw.([]byte)) })
+}
+
+func (h *host) helloOverBound(ctx context.Context, b string, size, total int) error {
+	h.log.Warn("refused a Hello over a bound", "peer", peerOf(ctx), "bound", b, "size", size, "bytes", total)
+	return refusal(ctx, bound("a Hello over the bound of %s", b))
 }
 
 // Hello answers the call of the handshake, whose request is raw, the kernel's Hello as
@@ -155,8 +183,7 @@ func (h *host) hello(_ any, ctx context.Context, dec func(any) error, ic grpc.Un
 // module, kind PLUGIN and the diagnostics. Bytes that do not decode are refused protocol.
 func (h *host) Hello(ctx context.Context, raw []byte) (*handshake.Hello, error) {
 	if b, size := remote.HelloBound(raw); b != "" {
-		h.log.Warn("refused a Hello over a bound", "peer", peerOf(ctx), "bound", b, "size", size, "bytes", len(raw))
-		return nil, refusal(ctx, bound("a Hello over the bound of %s", b))
+		return nil, h.helloOverBound(ctx, b, size, len(raw))
 	}
 	in := new(handshake.Hello)
 	if err := proto.Unmarshal(raw, in); err != nil {

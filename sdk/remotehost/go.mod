@@ -7,9 +7,8 @@ toolchain go1.26.8
 // sdk/remote, the protocol that the host serves; sdk/kernel, the kernel module that it
 // runs inside the plugin process (ADR-063 decision 8); sdk, whose contrib definitions
 // the adapters of sdk/remote stand for (ADR-063 decision 44); and gRPC and the message
-// library of the remote protocol (ADR-063 decision 42). sdk/testkit, for the mark of a
-// test that is expected to fail (ADR-063 decision 29), is required while a _test.go file
-// marks one.
+// library of the remote protocol (ADR-063 decision 42). Only commits with a test
+// marked as expected to fail add sdk/testkit (ADR-063 decision 29).
 require (
 	github.com/mutex-solutions/aiops-platform/sdk v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0

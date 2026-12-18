@@ -98,6 +98,8 @@ type Options struct {
 	Adapters     []Adapter
 	Callbacks    []Callback
 	Release      string
+
+	reconnectEnd func(time.Time) // a hook of the tests, called with the end of each reconnect budget
 }
 
 // replica is the first part of each activation id: 16 bytes that the process draws once,
@@ -267,12 +269,23 @@ func (r *row) handshakeBound(start, end time.Time) time.Time {
 	return start.Add(min(r.t.Handshake, left-left/5))
 }
 
+// dialContext carries the hard stop of the handshake in Context.Done.
+// The kernel side takes four fifths of the advertised time left; give it
+// back the quarter reserved for reporting, once, after setup. Even a late
+// dial or a slow handshake cannot move the underlying timer.
+type dialContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c dialContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
 // outcome is the end of an attempt at an activation.
 type outcome int
 
 const (
 	activated  outcome = iota // Activated came with no error: the activation is ACTIVE
-	notReady                  // Endpoint answered ErrNotReady, or its provider has gone: no dial
+	notReady                  // no dial: Endpoint answered ErrNotReady, its provider has gone, or its answer came after the wait
 	unanswered                // the dial or the handshake got no answer
 	lost                      // the session ended after Activate with no Activated: a loss
 	refused                   // a refusal that fails the proxy (ADR-041 decision 18)
@@ -303,12 +316,27 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	case err != nil:
 		return nil, notReady, err
 	}
+	// A lookup can take time, and no dial may start at or after the end of the handshake
+	// wait or the reconnect budget. A lookup that ends there is treated as one that got no
+	// answer: no session is made and no attempt that was never dialled is reported, while
+	// the report after the wait or budget looks the endpoint up again and reports a line
+	// that comes back (ADR-041 decision 18 and its note of 2026-12-06; ADR-061 decision 61,
+	// note of 2026-12-14).
+	if !time.Now().Before(until) {
+		return nil, notReady, nil
+	}
 	s = &session{id: nextID(r.m.ID), endpoint: ep.Address, attempt: ep.Attempt}
-	// The kernel side ends the dial and the handshake at four fifths of what is left of the
-	// deadline of their context. Add a quarter of the wait to put those four fifths at until.
-	now := time.Now()
-	hctx, cancel := context.WithDeadline(std, until.Add(until.Sub(now)/4))
+	stop, cancel := context.WithDeadline(std, until)
 	defer cancel()
+	// Session and context setup can consume the rest of the wait.
+	if std.Err() != nil {
+		return nil, unloading, nil
+	}
+	left := time.Until(until)
+	if left <= 0 {
+		return nil, notReady, nil
+	}
+	hctx := dialContext{Context: stop, deadline: until.Add(left / 4)}
 	if s.conn, err = r.o.Dial(hctx, ep.Address, r.files); err != nil {
 		switch {
 		case std.Err() != nil:
@@ -337,6 +365,10 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 		r.tell(reason)
 		return s, refused, r.fail("dial", s, err, said)
 	}
+	if !time.Now().Before(until) {
+		s.conn.Close()
+		return s, unanswered, context.DeadlineExceeded
+	}
 	if err := r.step(std, s, func() error { return s.conn.Handshake(hctx, r.peer(s)) }); err != nil {
 		switch {
 		case std.Err() != nil:
@@ -345,9 +377,15 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 			return s, refused, r.fail("handshake", s, err, r.said(s, err))
 		}
 		if code, ok := declined(err); ok {
-			return s, refused, r.fail("handshake", s, err, "the instance of "+r.m.ID+" refused the handshake with the code "+code+" and no reason that the kernel knows")
+			return s, refused, r.fail("handshake", s, err, r.codeReason("handshake", code))
 		}
 		return s, unanswered, err
+	}
+	// A successful return can race the deadline. Never start an activation
+	// for a handshake which did not finish within the wait.
+	if !time.Now().Before(until) {
+		s.conn.Close()
+		return s, unanswered, context.DeadlineExceeded
 	}
 	// At load, by already bounds the whole Apply. On reconnect it is the
 	// budget end, so cap Activate itself at one load duration (decision 16).
@@ -365,6 +403,9 @@ func (r *row) attempt(std context.Context, until, by time.Time) (s *session, out
 	case std.Err() != nil:
 		return s, unloading, nil
 	case errors.Is(err, kernelside.ErrLost):
+		if code, ok := declined(err); ok {
+			return s, refused, r.fail("activate", s, err, r.codeReason("session", code))
+		}
 		return s, lost, err
 	case fails(err):
 		return s, refused, r.fail("activate", s, err, r.said(s, err))
@@ -686,6 +727,9 @@ func (r *row) run(std context.Context) error {
 		if fails(why) {
 			return r.fail("session", s, why, r.said(s, why))
 		}
+		if code, ok := declined(why); ok {
+			return r.fail("session", s, why, r.codeReason("session", code))
+		}
 		if err := r.lost(s, why); err != nil {
 			return err
 		}
@@ -738,11 +782,14 @@ func (r *row) lost(s *session, why error) error {
 // and no report names it (answer G2-Q1). A session lost before Activated is a loss, and
 // the budget runs again from it, since it was ACTIVE on the wire.
 func (r *row) reconnect(std context.Context) error {
-	end := time.Now().Add(r.t.Budget)
+	end := r.reconnectBudget()
 	var last *session
 	for time.Now().Before(end) {
 		if !sleep(std, min(jitter(r.wait, r.t.Jitter), time.Until(end))) {
 			return nil
+		}
+		if !time.Now().Before(end) {
+			break
 		}
 		r.wait = min(max(2*r.wait, r.t.FirstWait), r.t.LastWait)
 		s, out, err := r.attempt(std, end, end)
@@ -759,11 +806,21 @@ func (r *row) reconnect(std context.Context) error {
 			if err := r.lost(s, err); err != nil {
 				return err
 			}
-			last, end = nil, time.Now().Add(r.t.Budget)
+			last, end = nil, r.reconnectBudget()
 		}
 	}
 	r.report(std, last, "reconnect")
 	return nil
+}
+
+// reconnectBudget starts a reconnect budget and returns its end, passing it to the test
+// hook of the options of r.
+func (r *row) reconnectBudget() time.Time {
+	end := time.Now().Add(r.t.Budget)
+	if r.o.reconnectEnd != nil {
+		r.o.reconnectEnd(end)
+	}
+	return end
 }
 
 // report reports the instance that last got no answer to sidecars, with its attempt value,
@@ -775,15 +832,16 @@ func (r *row) reconnect(std context.Context) error {
 // report, so its check admits the proxy again. Either way the proxy looks the endpoint up
 // again every Timings.FirstWait while its activation lives, and reports a line whose
 // attempt it has not reported last, as it reports an instance that did not answer, since
-// its wait or its budget has ended. The check of sidecars then refuses the proxy, the
-// kernel ends the activation, and the next offer loads it again (ADR-041 decision 18;
+// its wait or its budget has ended, and it tells the no-answer text before that report,
+// since the report can end the activation. The check of sidecars then refuses the proxy,
+// the kernel ends the activation, and the next offer loads it again (ADR-041 decision 18;
 // answers G2-Q1 and G2-QE; decided under the owner's delegation of 2026-12-05).
 func (r *row) report(std context.Context, last *session, step string) {
 	var reported *string
+	said := fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID)
 	if last == nil {
 		r.log.Info("the endpoint of a remote instance is not ready: the proxy made no dial, and the row waits for sidecars", "step", step)
 	} else {
-		said := fmt.Sprintf("the instance of %s did not answer: run \"aiopsctl plugin start %s\"", r.m.ID, r.m.ID)
 		r.tell(said) // Report can end the activation before the log is written.
 		r.side.Report(r.m.ID, last.attempt)
 		reported = &last.attempt
@@ -797,7 +855,8 @@ func (r *row) report(std context.Context, last *session, step string) {
 			continue
 		}
 		r.log.Info("the line of a remote instance came back, or took another attempt, after the last lookup: reported to sidecars, the row waits for its next offer",
-			"step", step, "endpoint", ep.Address, "attempt", ep.Attempt)
+			"step", step, "endpoint", ep.Address, "attempt", ep.Attempt, "reason", said)
+		r.tell(said)
 		r.side.Report(r.m.ID, ep.Attempt)
 		reported = &ep.Attempt
 	}
@@ -833,6 +892,13 @@ func fails(err error) bool {
 	e, ok := errors.AsType[*remote.Error](err)
 	return ok && (e.Code == codes.Internal || slices.Contains([]string{remote.ReasonInactiveEffect, remote.ReasonInactive, remote.ReasonGateCheck9,
 		remote.ReasonGateCheck3, remote.ReasonBound, remote.ReasonUnknown, remote.ReasonProtocol, remote.ReasonRevoked}, e.Reason))
+}
+
+// codeReason is the reason of a refusal that names the code with which the instance
+// refused step, handshake or session, and no reason that the kernel side knows (ADR-041
+// decision 10, its note of 2026-12-07 under decision 35).
+func (r *row) codeReason(step, code string) string {
+	return "the instance of " + r.m.ID + " refused the " + step + " with the code " + code + " and no reason that the kernel knows"
 }
 
 // declined is the code of the status with which the instance refused the Hello or the

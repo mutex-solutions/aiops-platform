@@ -177,12 +177,12 @@ func denyMajor(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home strin
 	m := clean.With()
 	m.T = t
 	for _, args := range [][]string{{"gate", a.spec, "--against", x.Signed}, {"install", a.spec, "--profile", "dev"}} {
-		before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+		before := exitenv.HomeAndDirs(t, home)
 		r := m.Run("", append([]string{"aiopsctl", "plugin"}, args...)...)
 		if r.Code != 1 || !slices.Equal(exitenv.DeniedChecks(r.Out+r.ErrOut), []int{3}) {
 			t.Errorf("%s: expected denial by check 3 alone: %d, %s%s", args[0], r.Code, r.Out, r.ErrOut)
 		}
-		if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
+		if diff := exitenv.Changed(before, exitenv.HomeAndDirs(t, home)); len(diff) != 0 {
 			t.Errorf("%s of the incompatible copy changed %v", args[0], diff)
 		}
 	}
@@ -213,9 +213,15 @@ func denyHandshake(t *testing.T, clean *exitenv.Machine, home string, server pro
 			t.Fatal("the incompatible connection was not observed to end")
 		}
 	}
+	var instanceLog, kernelLog string
 	for _, p := range []process{server, instance} {
 		p.unchanged(t, m)
 		r := m.Must("", "docker", "logs", p.ID)
+		if p == instance {
+			instanceLog = r.Out + r.ErrOut
+		} else {
+			kernelLog = r.Out + r.ErrOut
+		}
 		found := false
 		for line := range strings.Lines(r.Out + r.ErrOut) {
 			if strings.Contains(line, "no common major") && strings.Contains(line, "[0]") && strings.Contains(line, "[7]") &&
@@ -226,5 +232,8 @@ func denyHandshake(t *testing.T, clean *exitenv.Machine, home string, server pro
 		if !found {
 			t.Errorf("%s did not log the incompatible lists [0] and [7]", p.ID)
 		}
+	}
+	if err := exitenv.CheckNoSessionOpened(instanceLog, kernelLog); err != nil {
+		t.Errorf("D2 opened a session stream: %v", err)
 	}
 }

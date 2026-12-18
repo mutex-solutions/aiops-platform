@@ -147,6 +147,47 @@ func TestPythonImports(t *testing.T) {
 	})
 }
 
+// An importer with tests: true names the test files of its directory only
+// (ADR-054 decision 17): a prefix of its imports.python passes in a test under
+// python/tests and fails in a production file under python/aiops_sdk.
+func TestPythonImporterOfTestsOnly(t *testing.T) {
+	do := func(t testing.TB) {
+		const reg = `
+entries:
+  - id: protobuf
+    packages: [protobuf]
+    imports:
+      python: [google.protobuf]
+    importers:
+      - {dir: python, tests: true, decision: an accepted decision}
+`
+		root := pyRoot(t, "python/aiops_sdk/serve.py", "import google.protobuf\n", "os")
+		write(t, root, "register.yaml", reg)
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), "python/aiops_sdk/serve.py:1: imports google.protobuf") {
+			t.Errorf("an importer with tests: true admits a production file: %v", err)
+		}
+		root = pyRoot(t, "python/tests/test_serve.py", "import google.protobuf\n", "os")
+		write(t, root, "register.yaml", reg)
+		if _, err := pyImports(t, root); err != nil {
+			t.Errorf("an importer with tests: true refuses a test file: %v", err)
+		}
+	}
+	do(t)
+}
+
+// The wheel includes every module below aiops_sdk, even one whose name
+// resembles a test. Tests live separately under python/tests.
+func TestPythonTestOnlyImportsExcludeShippedModules(t *testing.T) {
+	reg := strings.Replace(pyRegister, "dir: python,", "dir: python, tests: true,", 1)
+	for _, file := range []string{"python/aiops_sdk/test_feature.py", "python/aiops_sdk/feature_test.py", "python/aiops_sdk/tests/helper.py"} {
+		root := pyRoot(t, file, "import google.protobuf\n", "os")
+		write(t, root, "register.yaml", reg)
+		if _, err := pyImports(t, root); err == nil || !strings.Contains(err.Error(), file+":1: imports google.protobuf") {
+			t.Errorf("%s: want a test-only import violation, got %v", file, err)
+		}
+	}
+}
+
 // A star or opening parenthesis delimits import without a separating space.
 func TestPythonImportsNextToPunctuation(t *testing.T) {
 	do := func(t testing.TB) {
@@ -206,6 +247,23 @@ func TestPythonLines(t *testing.T) {
 	}
 	if _, err := lines("8"); err != nil {
 		t.Errorf("a count of 8 under the cap 8: %v", err)
+	}
+}
+
+// Only the distribution's tests tree is excluded. The wheel still ships
+// modules in an identically named subdirectory of aiops_sdk (G4-D1).
+func TestPythonLinesIncludeShippedTestsDirectory(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "python/tests/test_serve.py", "test = 1\n")
+	write(t, root, "python/aiops_sdk/tests/helper.py", "first = 1\nsecond = 2\n")
+	out, err := capture(t, func() error {
+		return run([]string{"lines", filepath.Join(root, "python"), "1", "lang=python", "tests"})
+	})
+	if strings.Contains(out, "test_serve.py") {
+		t.Fatalf("included the top-level test tree: %s", out)
+	}
+	if err == nil || !strings.Contains(err.Error(), "total 2 lines exceeds cap 1") || !strings.Contains(out, "helper.py") {
+		t.Errorf("expected both shipped lines to count, got %q, %v", out, err)
 	}
 }
 

@@ -69,6 +69,31 @@ func TestObjectAndModule(t *testing.T) {
 	}
 }
 
+// Each run of characters other than letters and digits is one underscore of the object's
+// name, a run of underscores among them, at either end of the name too (ADR-048 decision
+// 31, the table of the names; §4 (bo) 1): run__once gives RUN_ONCE, not RUN__ONCE, and so
+// do its equivalents run._once and run/Once, one separator each, and the trailing run of
+// run__ gives RUN_; the call context gives a callback key the object's name in lower case
+// (G4-D12). A key whose object begins with a separator keeps it, so its attribute stays
+// private and the refusal of a private attribute stands (G4-D12).
+func TestObjectCollapsesEachRunOfSeparators(t *testing.T) {
+	for _, tc := range []struct{ key, object, attribute string }{
+		{"run__once", "RUN_ONCE", "run_once"},
+		{"run._once", "RUN_ONCE", "run_once"},
+		{"run/Once", "RUN_ONCE", "run_once"},
+		{"run__", "RUN_", "run_"},
+		{"_deadline", "_DEADLINE", "_deadline"},
+		{"__class__", "_CLASS_", "_class_"},
+	} {
+		if got := pynames.Object(tc.key); got != tc.object {
+			t.Errorf("Object(%q) = %q, want %q", tc.key, got, tc.object)
+		}
+		if got := pynames.Attribute(tc.key); got != tc.attribute {
+			t.Errorf("Attribute(%q) = %q, want %q", tc.key, got, tc.attribute)
+		}
+	}
+}
+
 // The rule refuses a name that is a keyword of Python, two names of one module that are
 // equal, a proto name that the module's own fixed names DEFINITION, METHODS and handler
 // already hold, a method named registration_name or config_updated, a request field
@@ -162,23 +187,129 @@ func TestAKeyMayNotNameAPrivateAttribute(t *testing.T) {
 	}
 }
 
+// A contrib definition has one base class per registry key, each named as the proto
+// declaration that lists the calls of one contribution, unchanged (ADR-048 decisions 31
+// and 44; ADR-041 addition of 2026-11-30, answer 1). Two registry keys of one service
+// therefore give two base classes of one name, which the rule refuses as two equal names
+// of one module; a callback definition declares no base class and keeps its keys.
+func TestContribWithSeveralKeysRefusesTheBaseClassCollision(t *testing.T) {
+	err := pynames.Check(pynames.Definition{
+		Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+		Keys: []string{"alpha", "beta"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "Echoer") || !strings.Contains(err.Error(), "equal") {
+		t.Errorf("a contrib definition with the keys alpha and beta: %v; want the refusal of the base class Echoer twice", err)
+	}
+	err = pynames.Check(pynames.Definition{
+		Module: "probe_v0", Mark: "callback", Service: "Probe",
+		Keys: []string{"probe", "probeAudit"},
+	})
+	if err != nil {
+		t.Errorf("a callback definition with the keys probe and probeAudit: %v; want no refusal", err)
+	}
+}
+
 // The context attribute of a callback key is one name of the call context, not a name of
 // the generated module: a key named echo beside the method echo, and a key named handler
 // beside the module's own handler, each keep their own slot and are no refusal. Two keys
 // that map to one attribute still are (ADR-048 decision 31; G4-D8, G4-D10, G4-D12).
 func TestAKeyAttributeIsNoNameOfTheModule(t *testing.T) {
-	err := pynames.Check(pynames.Definition{
-		Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
-		Calls: []pynames.Call{{Name: "Echo", Fields: []string{"msg"}}},
-		Keys:  []string{"echo", "handler"},
-	})
-	if err != nil {
-		t.Errorf("the keys echo and handler beside the method echo: %v; want no refusal", err)
+	for _, key := range []string{"echo", "handler"} {
+		err := pynames.Check(pynames.Definition{
+			Module: "echoers_v0", Mark: "contrib", Service: "Echoer",
+			Calls: []pynames.Call{{Name: "Echo", Fields: []string{"msg"}}},
+			Keys:  []string{key},
+		})
+		if err != nil {
+			t.Errorf("the key %s beside the method echo: %v; want no refusal", key, err)
+		}
 	}
 	m := pynames.New("echoers_v0")
 	_ = m.Attribute("the key toySpine", "toySpine")
 	_ = m.Attribute("the key toy.spine", "toy.spine")
 	if err := m.Err(); err == nil || !strings.Contains(err.Error(), "toy_spine") {
 		t.Errorf("two keys that map to toy_spine: %v; want the refusal of one attribute", err)
+	}
+}
+
+// The generated module imports names into its own namespace: grpc, Definition and
+// Method always, Key when the definition declares keys, Hook when it declares remote
+// hooks, and Contribution for a contrib definition. A message class or a base class of
+// one of those names shadows the import, so the rule refuses it; a name whose import the
+// module does not emit is no refusal (ADR-048 decision 31; ADR-063 decision 13).
+func TestEmittedImportsAreNamesOfTheModule(t *testing.T) {
+	check := func(mark, service string, keys, hooks, messages []string) error {
+		return pynames.Check(pynames.Definition{
+			Module: "x_v0", Mark: mark, Service: service,
+			Keys: keys, Hooks: hooks, Messages: messages,
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		mark     string
+		service  string
+		keys     []string
+		hooks    []string
+		messages []string
+		want     string
+	}{
+		{"a message named Method", "contrib", "Echoer", []string{"echoers"}, nil, []string{"Method"}, "Method"},
+		{"a message named Definition", "callback", "Echoer", []string{"probe"}, nil, []string{"Definition"}, "Definition"},
+		{"a message named grpc", "contrib", "Echoer", []string{"echoers"}, nil, []string{"grpc"}, "grpc"},
+		{"a message named Key beside a key", "callback", "Echoer", []string{"probe"}, nil, []string{"Key"}, "Key"},
+		{"a message named Hook beside a remote hook", "callback", "Echoer", []string{"probe"}, []string{"probe/seen"}, []string{"Hook"}, "Hook"},
+		{"a message named Contribution in a contrib definition", "contrib", "Echoer", []string{"echoers"}, nil, []string{"Contribution"}, "Contribution"},
+		{"a base class named Definition", "contrib", "Definition", []string{"echoers"}, nil, nil, "Definition"},
+		{"a base class named grpc", "contrib", "grpc", []string{"echoers"}, nil, nil, "grpc"},
+	} {
+		err := check(tc.mark, tc.service, tc.keys, tc.hooks, tc.messages)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
+			t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
+		}
+	}
+	// A name whose import the module does not emit is no collision: a callback definition
+	// imports no Contribution and, with no remote hook, no Hook; one with no keys imports
+	// no Key; a hook definition with no keys imports no Key and no Contribution; and a
+	// contrib definition with no remote hook imports no Hook.
+	for _, tc := range []struct {
+		name     string
+		mark     string
+		keys     []string
+		hooks    []string
+		messages []string
+	}{
+		{"Contribution and Hook in a callback with no hook", "callback", []string{"probe"}, nil, []string{"Contribution", "Hook"}},
+		{"Key, Hook and Contribution in a callback with no keys or hook", "callback", nil, nil, []string{"Key", "Hook", "Contribution"}},
+		{"Key and Contribution in a hook definition with no keys", "no", nil, []string{"probe/seen"}, []string{"Key", "Contribution"}},
+		{"Hook in a contrib definition with no remote hook", "contrib", []string{"echoers"}, nil, []string{"Hook"}},
+		{"Contribution in a callback with keys and a remote hook", "callback", []string{"probe"}, []string{"probe/seen"}, []string{"Contribution"}},
+	} {
+		if err := check(tc.mark, "Echoer", tc.keys, tc.hooks, tc.messages); err != nil {
+			t.Errorf("%s: %v; want no refusal", tc.name, err)
+		}
+	}
+}
+
+// The base class of a contrib definition carries the attribute key that names its
+// registry key, so a call whose proto name maps to the method key, Key among them,
+// shadows that attribute and is refused. A callback definition and a hook definition
+// emit no base class, so a call named Key stays accepted there (ADR-048 decision 31).
+func TestContribMethodKeyShadowsBaseKey(t *testing.T) {
+	for _, call := range []string{"Key", "key"} {
+		err := pynames.Check(pynames.Definition{
+			Module: "x_v0", Mark: "contrib", Service: "Echoer", Keys: []string{"echoers"},
+			Calls: []pynames.Call{{Name: call}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
+			t.Errorf("a contrib call %s: %v; want a refusal that names the base class key", call, err)
+		}
+	}
+	for _, d := range []pynames.Definition{
+		{Module: "x_v0", Mark: "callback", Service: "Echoer", Keys: []string{"probe"}, Calls: []pynames.Call{{Name: "Key"}}},
+		{Module: "x_v0", Mark: "no", Service: "Echoer", Hooks: []string{"probe/seen"}, Calls: []pynames.Call{{Name: "Key"}}},
+	} {
+		if err := pynames.Check(d); err != nil {
+			t.Errorf("a %s definition with a call Key: %v; want no refusal", d.Mark, err)
+		}
 	}
 }

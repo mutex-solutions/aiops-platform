@@ -5,9 +5,12 @@ package container
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -50,7 +53,10 @@ type spec struct {
 // shape than install renders is read as far as it goes and noted in odd, which the
 // actions that run the fragment refuse and state, which judges nothing, does not.
 func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
-	s := spec{file: filepath.Join(home, "remote", "units", filepath.FromSlash(id), "compose.yaml")}
+	s := spec{
+		file:   filepath.Join(home, "remote", "units", filepath.FromSlash(id), "compose.yaml"),
+		source: filepath.Join(home, filepath.FromSlash("remote/instances/"+id)),
+	}
 	if _, err := os.Stat(s.file); err != nil {
 		return s, err
 	}
@@ -66,22 +72,37 @@ func (r Runtime) spec(ctx context.Context, home, id string) (spec, error) {
 		Services map[string]struct {
 			ContainerName string `json:"container_name"`
 			Image, User   string
-			Volumes       []struct{ Type, Source, Target string }
+			Volumes       []struct {
+				Type, Source, Target string
+				ReadOnly             bool `json:"read_only"`
+			}
 		}
 	}
 	if err := json.Unmarshal(out, &c); err != nil {
 		return s, fmt.Errorf("docker compose config of %s: %w", s.file, err)
 	}
 	in, ok := c.Services["instance"]
-	if !ok || len(in.Volumes) != 1 || in.ContainerName != c.Name {
+	if !ok || len(c.Services) != 1 || len(in.Volumes) != 1 || in.ContainerName != c.Name || c.Name != unitName(id) ||
+		in.User != unitUser || in.Volumes[0].Type != "bind" || unescape(in.Volumes[0].Source) != s.source ||
+		unescape(in.Volumes[0].Target) != identity || !in.Volumes[0].ReadOnly {
 		s.odd = fmt.Errorf("%s is not the fragment that install renders", s.file)
 	}
 	s.name, s.image, s.user = c.Name, unescape(in.Image), in.User
-	if len(in.Volumes) > 0 {
-		s.source = unescape(in.Volumes[0].Source)
-	}
 	_, s.digest, _ = strings.Cut(s.image, "@")
 	return s, nil
+}
+
+// unitName is the unit name of a plugin id (ADR-047 decision 46): remote-plugin-, then
+// <owner>--<name> cut to its first 32 bytes with any hyphen at its end removed, then -
+// and the first 16 hexadecimal digits of the SHA-256 of the id. It reads the convention
+// that the renderer of install writes without importing the internal package of a plugin.
+func unitName(id string) string {
+	base := strings.Replace(id, "/", "--", 1)
+	if len(base) > 32 {
+		base = base[:32]
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "remote-plugin-" + strings.TrimRight(base, "-") + "-" + hex.EncodeToString(sum[:])[:16]
 }
 
 // unescape is a value of the fragment as the runtime reads it: docker compose config
@@ -96,8 +117,9 @@ type inspected struct {
 	Name  string
 	Image string
 	State struct {
-		Running bool
-		Pid     int
+		Running  bool
+		Pid      int
+		ExitCode int
 	}
 	Config struct {
 		Image, User string
@@ -153,16 +175,14 @@ type facts struct {
 	unitMade  bool
 }
 
-// read reads the runtime, the target and the unit of s in home, as facts (ADR-047
-// decision 38, its note of 2026-12-07).
-func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
+// engine reads the runtime facts that do not require a unit fragment.
+func (r Runtime) engine(ctx context.Context) (facts, error) {
 	srv, err := r.server(ctx)
 	if err != nil {
 		return facts{}, err
 	}
 	f := facts{podman: srv.podman()}
 	rep := &f.report
-	rep.Target = r.target(ctx, s.name)
 	if len(srv.Components) > 0 {
 		rep.Runtime.Engine = srv.Components[0].Name
 	}
@@ -177,11 +197,23 @@ func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
 			return f, err
 		}
 		rep.Runtime.Rootless, rep.Runtime.Backend = rootless == "true" && sock, backend
-		if !rep.Runtime.Rootless { // podman reads no fact of the engine at the socket then
-			return f, nil
-		}
 	} else {
 		rep.Runtime.Rootless = slices.ContainsFunc(srv.Components, func(c struct{ Name string }) bool { return c.Name == "rootlesskit" })
+	}
+	return f, nil
+}
+
+// read reads the runtime, the target and the unit of s in home, as facts (ADR-047
+// decision 38, its note of 2026-12-07).
+func (r Runtime) read(ctx context.Context, home string, s spec) (facts, error) {
+	f, err := r.engine(ctx)
+	if err != nil {
+		return f, err
+	}
+	rep := &f.report
+	rep.Target = r.target(ctx, s.name)
+	if f.podman && !rep.Runtime.Rootless {
+		return f, nil
 	}
 	// The kernel containers: the running containers with a read-write bind of <home>/run
 	// at the same path (ADR-047 decision 33).
@@ -439,13 +471,26 @@ func (r Runtime) addrs() ([]netip.Addr, error) {
 // that target (decisions 48, 49 and 73).
 func (r Runtime) Unit(ctx context.Context, q launch.UnitRequest) (launch.UnitReport, error) {
 	s, err := r.spec(ctx, q.Home, q.ID)
+	// Start reads state before checking that a unit exists. Preserve a
+	// missing runtime's refusal even when there is no fragment to parse.
+	if errors.Is(err, os.ErrNotExist) {
+		if _, e := r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "version"}}); e != nil {
+			err = fmt.Errorf("%w: docker compose: %v", launch.ErrNoRuntime, e)
+		} else if f, e := r.engine(ctx); e != nil {
+			err = e
+		} else if q.Action == "state" {
+			return f.report, nil
+		} else if f.podman && !f.report.Runtime.Rootless {
+			err = fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+		}
+	}
 	if err == nil && q.Action != "state" {
 		err = s.odd
 	}
 	if err != nil {
 		var target string
-		if files, _ := filepath.Glob(filepath.Join(filepath.Dir(s.file), "*.service")); len(files) == 1 {
-			target = r.target(ctx, strings.TrimSuffix(filepath.Base(files[0]), ".service"))
+		if files, _ := fs.Glob(os.DirFS(filepath.Dir(s.file)), "*.service"); len(files) == 1 {
+			target = r.target(ctx, strings.TrimSuffix(files[0], ".service"))
 		}
 		return launch.UnitReport{Target: target}, err
 	}
@@ -572,7 +617,19 @@ func (r Runtime) pull(ctx context.Context, s spec, f facts) (launch.UnitReport, 
 		}
 	}
 	if ok, _, err := r.held(ctx, f.podman, s.image); err != nil || !ok {
-		return f.report, fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
+		after := fmt.Errorf("after the pull the container runtime holds no image under %s, the pinned digest %s: %v", s.image, s.digest, err)
+		if !held {
+			cleanup, cancel := detached(ctx)
+			defer cancel()
+			prog := "docker"
+			if f.podman {
+				prog = "podman"
+			}
+			if _, rerr := r.run(cleanup, Cmd{Name: prog, Args: []string{"image", "rm", s.image}}); rerr != nil {
+				after = errors.Join(after, fmt.Errorf("%s image rm %s: %w", prog, s.image, rerr))
+			}
+		}
+		return f.report, after
 	}
 	return f.report, nil
 }
@@ -641,8 +698,11 @@ func judgeNetwork(f facts, name string) *launch.UnitRefusal {
 // image under the reference of the unit.
 func (r Runtime) judgeContainer(f facts, s spec) *launch.UnitRefusal {
 	c := f.report.Container
-	if c == nil || !c.Running {
+	if c == nil {
 		return refusal(launch.PointNotUnit, s.name, "not running")
+	}
+	if !c.Running {
+		return refusal(launch.PointNotUnit, s.name, "not running", "exit status "+strconv.Itoa(f.c.State.ExitCode))
 	}
 	switch {
 	case f.podman && (c.Digest != s.digest || !slices.Contains(c.Digests, s.image)):
@@ -728,15 +788,17 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 	if instance == "started" {
 		var err error
 		if f.report.Target == "systemd" {
-			err = r.systemdStart(ctx, s, f.podman, replace)
-		} else if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
-			err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
+			started, err = r.systemdStart(ctx, s, f.podman, replace)
+		} else {
+			started = true
+			if _, err = r.run(ctx, Cmd{Name: "docker", Args: []string{"compose", "-f", s.file, "up", "-d"}}); err != nil {
+				err = fmt.Errorf("docker compose -f %s up -d: %w", s.file, err)
+			}
 		}
 		if err != nil {
 			return f.report, err
 		}
 	}
-	started = instance == "started"
 	if f, err = r.read(ctx, q.Home, s); err != nil {
 		return f.report, err
 	}
@@ -770,12 +832,19 @@ func (r Runtime) start(ctx context.Context, q launch.UnitRequest, s spec, f fact
 				return f.report, fmt.Errorf("%s network connect %s %s: %w", prog, s.name, kname, err)
 			}
 			st.Kernel = "attached"
+			disconnect := func(cause error) error {
+				cleanup, cancel := detached(ctx)
+				defer cancel()
+				if _, err := r.run(cleanup, Cmd{Name: prog, Args: []string{"network", "disconnect", s.name, kname}}); err != nil {
+					return errors.Join(cause, fmt.Errorf("%s network disconnect %s %s: %w", prog, s.name, kname, err))
+				}
+				return cause
+			}
 			if f, err = r.read(ctx, q.Home, s); err != nil {
-				return f.report, err
+				return f.report, disconnect(err)
 			}
 			if x := judgeNetwork(f, s.name); x != nil {
-				_, _ = r.run(ctx, Cmd{Name: "docker", Args: []string{"network", "disconnect", s.name, kname}})
-				return f.report, x
+				return f.report, disconnect(x)
 			}
 		}
 	}
@@ -813,29 +882,30 @@ func (r Runtime) loaded(ctx context.Context, s spec, podman bool, what string) e
 // removes the container of the unit name that a run of the fragment of this home made,
 // in the compose form or in the form of that file: the docker run of the unit fails on
 // its name once systemctl start has returned. Then it waits for its container to run,
-// within unitBound.
-func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) error {
+// within unitBound. It reports whether it started the unit, from the systemctl start on.
+func (r Runtime) systemdStart(ctx context.Context, s spec, podman, replace bool) (started bool, err error) {
 	if err := r.loaded(ctx, s, podman, "started"); err != nil {
-		return err
+		return false, err
 	}
 	if replace {
 		if _, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"rm", "-f", s.name}}); err != nil {
-			return fmt.Errorf("docker rm -f %s, the container that the fragment made: %w", s.name, err)
+			return false, fmt.Errorf("docker rm -f %s, the container that the fragment made: %w", s.name, err)
 		}
 	}
+	started = true
 	if _, err := r.run(ctx, Cmd{Name: "systemctl", Args: []string{"start", s.name + ".service"}}); err != nil {
-		return fmt.Errorf("systemctl start %s.service: %w", s.name, err)
+		return true, fmt.Errorf("systemctl start %s.service: %w", s.name, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, unitBound)
 	defer cancel()
 	for {
 		cs, err := r.inspect(ctx, s.name)
 		if err == nil && len(cs) == 1 && cs[0].State.Running {
-			return nil
+			return true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the service manager started %s.service, and no container %s ran within %v", s.name, s.name, unitBound)
+			return true, fmt.Errorf("the service manager started %s.service, and no container %s ran within %v", s.name, s.name, unitBound)
 		case <-time.After(time.Second):
 		}
 	}

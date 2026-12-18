@@ -101,11 +101,14 @@ func Modules() []dist.Module {
 	return mods
 }
 
+// ReconnectBudget is the reconnect budget of the proxy of the test distribution.
+const ReconnectBudget = 5 * time.Second
+
 // timings are the Timings of the proxy of the test distribution, shorter than those of a
 // release so that they fit its limits.yaml, a load deadline and a dispose deadline of 1 s
 // each (ADR-041 decision 16; the owner answers of 2026-12-05 on group 2, answer G2-Q12).
 var timings = aiopsremote.Timings{Handshake: 700 * time.Millisecond, UpdateConfig: 500 * time.Millisecond, Ping: time.Second,
-	Pong: time.Second, Deactivate: 400 * time.Millisecond, Budget: 5 * time.Second, FirstWait: 50 * time.Millisecond,
+	Pong: time.Second, Deactivate: 400 * time.Millisecond, Budget: ReconnectBudget, FirstWait: 50 * time.Millisecond,
 	LastWait: 500 * time.Millisecond, Held: 5 * time.Second}
 
 // Distribution returns what the test binary links: the table of Modules, whose proxy is

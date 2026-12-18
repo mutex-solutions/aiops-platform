@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -105,6 +106,27 @@ func TestContrib(t *testing.T) {
 	if d.ID != "contrib/echo-loud" || !strings.Contains(string(files["plugin.yaml"]), "id: contrib/echo-loud") ||
 		!strings.Contains(string(files["go.mod"]), "module github.com/mutex-solutions/aiops-platform/contrib/echo-loud") {
 		t.Errorf("contrib: %+v\n%s\n%s", d, files["plugin.yaml"], files["go.mod"])
+	}
+}
+
+// With --contrib the Python package name is derived from the plugin id after the
+// owner becomes contrib, as the package name rule of ADR-061 decision 51 reads: the
+// id contrib/echo-loud gives contrib_echo_loud.
+func TestContribPythonPackage(t *testing.T) {
+	d, err := templates.NewData("acme/echo-loud", "v0.3.0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.PyPackage != "contrib_echo_loud" {
+		t.Errorf("PyPackage = %q, want contrib_echo_loud", d.PyPackage)
+	}
+	d.Lang = "python"
+	files, err := templates.Render("echoers", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["contrib_echo_loud/__main__.py"]; !ok {
+		t.Errorf("the Python template of contrib/echo-loud writes %v, want contrib_echo_loud/__main__.py", slices.Sorted(maps.Keys(files)))
 	}
 }
 
@@ -212,6 +234,51 @@ func TestConnectorTemplate(t *testing.T) {
 	}
 	if !strings.Contains(string(files["plugin.yaml"]), "runtimes: []") {
 		t.Errorf("plugin.yaml of a pack:\n%s", files["plugin.yaml"])
+	}
+}
+
+// The connector template reads neither the language nor the runtime: Render writes the
+// same bytes for a language or a runtime value as for the default, while a code registry
+// still refuses them (ADR-061 decision 50).
+func TestConnectorTemplateReadsNoLanguageOrRuntime(t *testing.T) {
+	base, err := templates.NewData("acme/connector-example", "v0.3.0", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := templates.Render(templates.Connector, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		lang   string
+		remote bool
+	}{
+		{"python", false},
+		{"python", true},
+		{"rust", false},
+		{"go", true},
+	} {
+		d := base
+		d.Lang, d.Remote = c.lang, c.remote
+		files, err := templates.Render(templates.Connector, d)
+		if err != nil || !reflect.DeepEqual(files, want) {
+			t.Errorf("Render(connector, lang %q, remote %t) = %d files, %v; want the connector files of the default form", c.lang, c.remote, len(files), err)
+		}
+	}
+	for _, c := range []struct {
+		registry string
+		lang     string
+		remote   bool
+	}{
+		{"echoers", "rust", false},
+		{"commands", "python", false},
+		{"commands", "go", true},
+	} {
+		d := base
+		d.Lang, d.Remote = c.lang, c.remote
+		if _, err := templates.Render(c.registry, d); err == nil {
+			t.Errorf("Render(%s, lang %q, remote %t) = nil error; want a refusal", c.registry, c.lang, c.remote)
+		}
 	}
 }
 

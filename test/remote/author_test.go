@@ -27,10 +27,8 @@ func goAuthor(t *testing.T, x *exitenv.Exit, author *exitenv.Machine) string {
 	dir := filepath.Join(m.Work, "echo")
 	m.Must("", "aiopsctl", "plugin", "new", "echoers", "acme/echo", "--lang", "go", "--runtime", "remote")
 	mod := exitenv.Read(t, filepath.Join(dir, "go.mod"))
-	for _, suffix := range []string{"", "/remote", "/remotehost"} {
-		if strings.Contains(mod, "replace") || !strings.Contains(mod, "github.com/mutex-solutions/aiops-platform/sdk"+suffix+" "+version+"\n") {
-			t.Fatalf("the remote module must use the served SDK without replacements:\n%s", mod)
-		}
+	if err := exitenv.CheckRemoteGoMod(mod, version); err != nil {
+		t.Fatalf("the remote module must require all five served SDK modules without replacements: %v\n%s", err, mod)
 	}
 	// The stubs cannot yet pass the suite. As in A1, generate before tidy:
 	// the generated tests bring in the test kit.
@@ -51,12 +49,22 @@ func goAuthor(t *testing.T, x *exitenv.Exit, author *exitenv.Machine) string {
 	m.Must(scratch, "aiopsctl", "plugin", "new", "echoers", "acme/echo", "--lang", "go")
 	other := filepath.Join(scratch, "echo")
 	fixture := exitenv.Read(t, filepath.Join(x.Repo, "test", "authoring", "testdata", "echo.go"))
-	for _, root := range []string{dir, other} {
-		exitenv.Write(t, filepath.Join(root, "internal", "echo", "echo.go"), fixture)
-	}
-	sameEcho(t, other, dir)
+	writtenInproc, writtenRemote := fillEchoFixture(t, other, dir, fixture)
+	sameEcho(t, other, dir, writtenInproc, writtenRemote)
 	checkReport(t, m, dir, "g1", 0, operations.StepPass)
 	return dir
+}
+
+// fillEchoFixture writes fixture into internal/echo of inproc and remote and returns
+// the two trees as plugin new wrote them, snapshotted before the fixture is written.
+func fillEchoFixture(t *testing.T, inproc, remote, fixture string) (writtenInproc, writtenRemote map[string]string) {
+	t.Helper()
+	writtenInproc = exitenv.Contents(t, filepath.Join(inproc, "internal", "echo"))
+	writtenRemote = exitenv.Contents(t, filepath.Join(remote, "internal", "echo"))
+	for _, root := range []string{inproc, remote} {
+		exitenv.Write(t, filepath.Join(root, "internal", "echo", "echo.go"), fixture)
+	}
+	return writtenInproc, writtenRemote
 }
 
 // Keep the report even on failure. The exit checks the ordered outcomes,

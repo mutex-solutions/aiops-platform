@@ -88,6 +88,115 @@ func pyHolds(t testing.TB, name, src string, want ...string) {
 	}
 }
 
+// The generated module imports grpc, Definition and Method always, Key when the
+// definition declares keys, Hook when it declares remote hooks, and Contribution for a
+// contrib definition. A message class or a base class of one of those names shadows the
+// import, so the generator refuses the definition through pynames.Check; a name whose
+// import the module does not emit is no collision (ADR-048 decision 31; ADR-063
+// decision 13).
+func TestPythonEmittedImportsAreRefused(t *testing.T) {
+	root := t.TempDir()
+	writeYAML := func(yaml string) {
+		writeFile(t, root, "sdk/def/x/v0/definition.yaml", yaml)
+	}
+	protoOf := func(service string, extra ...string) *descriptorpb.FileDescriptorProto {
+		str := func(name string, number int32) *descriptorpb.FieldDescriptorProto {
+			return &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(number),
+				Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				JsonName: proto.String(name)}
+		}
+		var messages []*descriptorpb.DescriptorProto
+		for _, name := range append([]string{"Req", "Reply"}, extra...) {
+			messages = append(messages, &descriptorpb.DescriptorProto{Name: proto.String(name),
+				Field: []*descriptorpb.FieldDescriptorProto{str("msg", 1)}})
+		}
+		return &descriptorpb.FileDescriptorProto{
+			Name: proto.String("sdk/def/x/v0/x.proto"), Package: proto.String("aiops.def.x.v0"), Syntax: proto.String("proto3"),
+			MessageType: messages,
+			Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String(service),
+				Method: []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Echo"),
+					InputType: proto.String(".aiops.def.x.v0.Req"), OutputType: proto.String(".aiops.def.x.v0.Reply")}}}},
+		}
+	}
+	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
+	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
+	callbackHook := callback + "hooks:\n  x/seen: {stages: [default], access: open, remote: \"yes\"}\n"
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		service string
+		extra   []string
+		want    string
+	}{
+		{"a message named Method", contrib, "Echoer", []string{"Method"}, "Method"},
+		{"a message named Definition", contrib, "Echoer", []string{"Definition"}, "Definition"},
+		{"a message named grpc", contrib, "Echoer", []string{"grpc"}, "grpc"},
+		{"a message named Key beside a key", contrib, "Echoer", []string{"Key"}, "Key"},
+		{"a message named Hook beside a remote hook", callbackHook, "Echoer", []string{"Hook"}, "Hook"},
+		{"a message named Contribution in a contrib definition", contrib, "Echoer", []string{"Contribution"}, "Contribution"},
+		{"a base class named Definition", contrib, "Definition", nil, "Definition"},
+		{"a base class named grpc", contrib, "grpc", nil, "grpc"},
+	} {
+		writeYAML(tc.yaml)
+		_, err := pythonDefinition(root, protoOf(tc.service, tc.extra...), "x_v0")
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "import") {
+			t.Errorf("%s: %v; want a refusal that names the import %s", tc.name, err, tc.want)
+		}
+	}
+	// A callback definition imports no Contribution and, with no remote hook, no Hook.
+	// Its module keeps the imports and messages exactly as the rule scopes them.
+	writeYAML(callback)
+	src, err := pythonDefinition(root, protoOf("Echoer", "Contribution", "Hook"), "x_v0")
+	if err != nil {
+		t.Fatalf("pythonDefinition of a callback definition with messages Contribution and Hook: %v", err)
+	}
+	pyHolds(t, "x_v0.py", string(src),
+		"from aiops_sdk._defs import Definition, Key, Method",
+		"from ._x_v0_pb2 import Contribution, Hook, Reply, Req",
+	)
+}
+
+// The base class of a contrib definition carries the attribute key that names its
+// registry key, so a call whose proto name maps to the method key, Key among them,
+// shadows that attribute and the generator refuses the definition. A callback definition
+// emits no base class and accepts it (ADR-048 decision 31).
+func TestPythonContribMethodKeyIsRefused(t *testing.T) {
+	root := t.TempDir()
+	writeYAML := func(yaml string) {
+		writeFile(t, root, "sdk/def/x/v0/definition.yaml", yaml)
+	}
+	str := func(name string, number int32) *descriptorpb.FieldDescriptorProto {
+		return &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(number),
+			Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+			JsonName: proto.String(name)}
+	}
+	f := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("sdk/def/x/v0/x.proto"), Package: proto.String("aiops.def.x.v0"), Syntax: proto.String("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{
+			{Name: proto.String("Req"), Field: []*descriptorpb.FieldDescriptorProto{str("msg", 1)}},
+			{Name: proto.String("Reply"), Field: []*descriptorpb.FieldDescriptorProto{str("result", 1)}},
+		},
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Echoer"),
+			Method: []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Key"),
+				InputType: proto.String(".aiops.def.x.v0.Req"), OutputType: proto.String(".aiops.def.x.v0.Reply")}}}},
+	}
+	contrib := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n"
+	callback := "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: callback\nsuite: 1\n"
+	writeYAML(contrib)
+	if _, err := pythonDefinition(root, f, "x_v0"); err == nil || !strings.Contains(err.Error(), "key") || !strings.Contains(err.Error(), "base class") {
+		t.Errorf("pythonDefinition of a contrib definition with a call Key: %v; want a refusal of the base class key", err)
+	}
+	writeYAML(callback)
+	src, err := pythonDefinition(root, f, "x_v0")
+	if err != nil {
+		t.Fatalf("pythonDefinition of a callback definition with a call Key: %v", err)
+	}
+	pyHolds(t, "x_v0.py", string(src), `Method(name="Key"`, `method="key"`)
+	if strings.Contains(string(src), "def key(") {
+		t.Errorf("a callback definition module declares a base class method key:\n%s", src)
+	}
+}
+
 // grpcCalls returns the names of the grpcio functions that src names, by the public API
 // of grpcio alone.
 var grpcCalls = regexp.MustCompile(`grpc\.([A-Za-z_][A-Za-z0-9_]*)`)
@@ -199,6 +308,72 @@ func TestPythonFiles(t *testing.T) {
 	pyHolds(t, "zz_glue.py with Majors 7", pyFile(t, gen, "python/aiops_sdk/_wire/zz_glue.py"), "MAJORS = (7,)")
 }
 
+// A contrib definition with two registry keys has one base class per key, each named as
+// its one service unchanged (ADR-048 decisions 31 and 44; ADR-041 addition of 2026-11-30,
+// answer 1), so the generator refuses the collision of the base class name through
+// pynames.Check and writes no module with one key silently chosen. A callback definition
+// has no base class and keeps an object for each of its keys.
+func TestPythonContribWithSeveralKeysIsRefused(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "sdk/remote/remote.go", "package remote\n\nfunc Majors() []uint32 { return []uint32{0} }\n")
+	writeFile(t, root, "sdk/def/echoers/v0/definition.yaml", "key: echoers\nversion: \"0.2\"\nstability: experimental\n"+
+		"class:\n  alpha: {provider: open, consumer: open}\n  beta: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n")
+	writeFile(t, root, "test/dist/def/probe/v0/definition.yaml", "key: probe\nversion: \"0.1\"\nstability: experimental\n"+
+		"class:\n  probe: {provider: open, consumer: open}\n  probeAudit: {provider: open, consumer: open}\nremote: callback\nsuite: 0\n"+
+		"hooks:\n  probe/seen: {stages: [early, late], access: open, remote: \"yes\"}\n  probe/signed: {stages: [default], access: signed, remote: \"yes\"}\n")
+	if _, err := pythonFiles(root, pythonSet(t), pythonCompiled()); err == nil || !strings.Contains(err.Error(), "Echoer") || !strings.Contains(err.Error(), "equal") {
+		t.Errorf("pythonFiles of a contrib definition with the keys alpha and beta: %v; want the refusal of the base class Echoer twice", err)
+	}
+	// The callback definition alone, with its two keys, still generates its module.
+	set := pythonSet(t)
+	set.File = slices.DeleteFunc(set.File, func(f *descriptorpb.FileDescriptorProto) bool {
+		return !strings.HasPrefix(f.GetName(), "test/dist/def/probe/")
+	})
+	gen, err := pythonFiles(root, set, pythonCompiled())
+	if err != nil {
+		t.Fatalf("pythonFiles of a callback definition with two keys: %v", err)
+	}
+	probe := pyFile(t, gen, "python/tests/defs/probe_v0.py")
+	pyHolds(t, "probe_v0.py", probe,
+		`PROBE = Key(name="probe", major=0, attribute="probe")`,
+		`PROBE_AUDIT = Key(name="probeAudit", major=0, attribute="probe_audit")`,
+	)
+	if strings.Contains(probe, "Contribution") {
+		t.Errorf("probe_v0.py names a base class, and a callback definition has none:\n%s", probe)
+	}
+}
+
+// The name mapping can produce a leading digit. Neither a key nor a hook
+// may put such a name on the left of a Python assignment (ADR-048 decision 31).
+func TestPythonObjectStartingWithDigit(t *testing.T) {
+	root := t.TempDir()
+	set := pythonSet(t)
+	set.File = slices.DeleteFunc(set.File, func(f *descriptorpb.FileDescriptorProto) bool {
+		return !strings.HasPrefix(f.GetName(), "test/dist/def/probe/")
+	})
+	if len(set.File) != 1 {
+		t.Fatal("want the probe definition")
+	}
+	for _, tc := range []struct{ key, hook, bad string }{
+		{"1abc", "probe/seen", "1ABC"},
+		{"probe", "2probe/seen", "2PROBE_SEEN"},
+		{"probe1", "probe/2seen", ""},
+	} {
+		writeFile(t, root, "test/dist/def/probe/v0/definition.yaml", "key: "+tc.key+"\nversion: \"0.1\"\nstability: experimental\n"+
+			"class: {provider: open, consumer: open}\nremote: callback\nsuite: 1\nhooks:\n  "+tc.hook+": {stages: [default], access: open, remote: \"yes\"}\n")
+		mod, err := pythonDefinition(root, set.File[0], "probe_v0")
+		if tc.bad == "" {
+			if err != nil || !strings.Contains(string(mod), "PROBE1 = Key(") || !strings.Contains(string(mod), "PROBE_2SEEN = Hook(") {
+				t.Fatalf("non-leading digits: %v; want both assignments", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.bad) || !strings.Contains(err.Error(), "digit") {
+			t.Errorf("%s: got %v; want a leading digit refusal", tc.bad, err)
+		}
+	}
+}
+
 // writeFile writes content at <root>/<rel>.
 func writeFile(t testing.TB, root, rel, content string) {
 	t.Helper()
@@ -308,5 +483,95 @@ func TestPythonParity(t *testing.T) {
 				t.Errorf("after -write the stray is still there: %v", err)
 			}
 		}
+	}
+}
+
+// The generator writes the Python module of a definition under sdk/def marked callback or
+// marked remote no that owns a remote hook, and does not invoke the Go adapter, which is
+// the adapter of a definition marked contrib alone (ADR-063 decision 13; ADR-048 decision
+// 31). The Go package of the definition is still read and validated, its Python
+// validation stays, and a contrib definition still goes through its Go adapter.
+func TestGeneratePythonModuleOfNonContribDefinition(t *testing.T) {
+	const file = "sdk/def/x/v0/x.proto"
+	const compiled = "# Generated by the protocol buffer compiler.  DO NOT EDIT!\n# source: " + file + "\n"
+	setFor := func(extra ...string) []byte {
+		msg := func(name string) *descriptorpb.DescriptorProto {
+			return &descriptorpb.DescriptorProto{Name: proto.String(name), Field: []*descriptorpb.FieldDescriptorProto{{
+				Name: proto.String("msg"), Number: proto.Int32(1),
+				Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+				Type:  descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), JsonName: proto.String("msg"),
+			}}}
+		}
+		msgs := []*descriptorpb.DescriptorProto{msg("Req"), msg("Reply")}
+		for _, name := range extra {
+			msgs = append(msgs, msg(name))
+		}
+		b, err := proto.Marshal(&descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{{
+			Name: proto.String(file), Package: proto.String("aiops.def.x.v0"), MessageType: msgs,
+			Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Echoer"),
+				Method: []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Echo"),
+					InputType: proto.String(".aiops.def.x.v0.Req"), OutputType: proto.String(".aiops.def.x.v0.Reply")}}}},
+			Syntax: proto.String("proto3"),
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	generateFixture := func(yaml, goSrc string, extra ...string) (map[string][]byte, error) {
+		fixtures := t.TempDir()
+		writeFile(t, fixtures, "set.pb", string(setFor(extra...)))
+		writeFile(t, fixtures, "x_pb2.py", compiled)
+		files := map[string]string{
+			file:                           "syntax = \"proto3\";\n",
+			"sdk/def/x/v0/definition.yaml": yaml,
+		}
+		if goSrc != "" {
+			files["sdk/def/x/v0/x.go"] = goSrc
+		}
+		root := pluginRoot(t, files)
+		t.Setenv("TMPDIR", t.TempDir())
+		t.Setenv("GOPROXY", "off")
+		fakeCompiler(t, "#!/bin/sh\nfor a; do case $a in --python_out=*) py=${a#--python_out=};; --descriptor_set_out=*) set=${a#--descriptor_set_out=};; esac; done\n"+
+			"mkdir -p \"$py/sdk/def/x/v0\" && cp '"+filepath.Join(fixtures, "x_pb2.py")+"' \"$py/sdk/def/x/v0/x_pb2.py\" && cp '"+filepath.Join(fixtures, "set.pb")+"' \"$set\"\n")
+		return generate(context.Background(), root, t.TempDir())
+	}
+	const base = "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\n"
+	for _, tc := range []struct {
+		name, yaml, mark string
+		holds            []string
+	}{
+		{"a callback definition", base + "remote: callback\nsuite: 1\n", "callback", []string{
+			`DEFINITION = Definition(name="x", major=0, minor=1, mark="callback")`,
+			`X = Key(name="x", major=0, attribute="x")`,
+		}},
+		{"a definition marked remote no that owns a remote hook", base + "remote: \"no\"\nsuite: 1\nhooks:\n  x/seen: {stages: [default], access: open, remote: \"yes\"}\n", "no", []string{
+			`DEFINITION = Definition(name="x", major=0, minor=1, mark="no")`,
+			`X_SEEN = Hook(name="x/seen", stages=("default",))`,
+		}},
+	} {
+		gen, err := generateFixture(tc.yaml, "package x\n")
+		if err != nil {
+			t.Errorf("%s: generate: %v; want its Python module and no Go adapter", tc.name, err)
+			continue
+		}
+		mod := pyFile(t, gen, "python/aiops_sdk/defs/x_v0.py")
+		for _, want := range tc.holds {
+			if !strings.Contains(mod, want) {
+				t.Errorf("%s: x_v0.py does not hold %q", tc.name, want)
+			}
+		}
+		if _, ok := gen["sdk/remote/def/x/v0/zz_adapter.go"]; ok {
+			t.Errorf("%s: the generator wrote the Go adapter of a definition marked %s", tc.name, tc.mark)
+		}
+	}
+	if _, err := generateFixture(base+"remote: callback\nsuite: 1\n", "package x\n", "Method"); err == nil || !strings.Contains(err.Error(), "Method") {
+		t.Errorf("generate of a callback definition with a message named Method: %v; want the refusal of its import", err)
+	}
+	if _, err := generateFixture(base+"remote: callback\nsuite: 1\n", ""); err == nil || !strings.Contains(err.Error(), "no buildable Go source files") {
+		t.Errorf("generate of a callback definition with no Go package: %v; want the refusal of its package", err)
+	}
+	if _, err := generateFixture(base+"remote: contrib\nsuite: 1\n", "package x\n"); err == nil || !strings.Contains(err.Error(), "declares no interface Echoer") {
+		t.Errorf("generate of a contrib definition with no Echoer interface: %v; want the refusal of its adapter", err)
 	}
 }

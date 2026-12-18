@@ -51,7 +51,7 @@ type locked struct {
 // id and the runtime remote. It returns the reason of a denial, "" where it passes.
 func (l Library) check5(ctx context.Context, h Home, id string) (locked, string) {
 	in := locked{id: id}
-	locks, _ := filepath.Glob(h.path("profiles/*/plugins.lock"))
+	locks := h.glob("profiles/*/plugins.lock")
 	digest := ""
 	for _, p := range locks {
 		var lock struct{ Artifacts []def.Locked }
@@ -199,7 +199,7 @@ func podman(r launch.UnitReport) bool { return strings.HasPrefix(r.Runtime.Engin
 // worded is the refusal of a check of Unit start, in the words of ADR-061 decision 45 and
 // its notes of 2026-11-28 and 2026-12-07 (G3-D13): first-party words, and of what the
 // runtime supplied names and numbers alone.
-func worded(x *launch.UnitRefusal, id, home string) error {
+func worded(x *launch.UnitRefusal, id, home, pinned string) error {
 	did := "nothing was started"
 	if x.Stopped {
 		did = "the instance that this run started was stopped"
@@ -207,6 +207,9 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 	found := strings.Join(x.Found, ", ")
 	of := fmt.Sprintf("a network named %s exists and is not the network of the unit of %s of %s: ", x.Object, id, home)
 	notUnit := fmt.Sprintf("a container named %s runs and is not the unit of %s of %s: ", x.Object, id, home)
+	if x.Point == launch.PointNotUnit && slices.Contains(x.Found, "not running") {
+		notUnit = fmt.Sprintf("a container named %s is not the unit of %s of %s: ", x.Object, id, home)
+	}
 	what := map[string]string{
 		launch.PointInternal:    of + "it is not internal",
 		launch.PointHostAddress: of + "the host holds the address " + found + " in it",
@@ -217,7 +220,7 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 		launch.PointResolver:    of + "it has no resolver",
 		launch.PointSubnets:     of + "it has " + found + " subnets, not one",
 		launch.PointOptions:     of + "it has the options " + found,
-		launch.PointImage:       notUnit + "another image digest, " + found + ", where the locked artifact pins another",
+		launch.PointImage:       notUnit + "the runtime reports " + found + ", but the unit pins " + pinned,
 		launch.PointUser:        notUnit + "another user, " + found,
 		launch.PointBinds:       notUnit + "another bind, " + found,
 		launch.PointNotUnit:     notUnit + found,
@@ -269,6 +272,12 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	if errors.Is(err, launch.ErrNoRuntime) || errors.Is(err, launch.ErrNotCarried) {
 		return out, err
 	}
+	if err == nil {
+		out.Target = st.Target
+		if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
+			return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+		}
+	}
 	if _, serr := os.Stat(h.path("remote/units/" + r.ID + "/compose.yaml")); errors.Is(serr, fs.ErrNotExist) {
 		return out, none()
 	}
@@ -288,13 +297,9 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 	if err != nil { // a fragment that the runtime does not read meets the gate first
 		return out, cmp.Or(gate(), err)
 	}
-	out.Target = st.Target
-	if podman(st) && !st.Runtime.Rootless { // the state of step 1 reports it, so nothing is written
-		return out, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
-	}
 	running := ours(h, r.ID, st)
 	var made bool
-	var notes []string
+	var kept, notes []string
 	label := func() error {
 		n, err := l.system().label(h.path("remote/instances/" + r.ID))
 		notes = append(notes, n...)
@@ -310,10 +315,10 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 			}
 			uid, _ := l.system().ids()
 			n, err := closed(h, r.ID, uid)
+			kept = append(kept, n...)
 			if err != nil {
 				return nil, err
 			}
-			notes = append(notes, n...)
 			var changes []Change
 			if _, err := os.Stat(h.path("remote/pins/" + r.ID + "/cert.pem")); errors.Is(err, fs.ErrNotExist) {
 				if changes, err = h.pairs(r.ID); err != nil {
@@ -339,10 +344,11 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 		},
 		Applied: func(*Done) error { return label() },
 	})
-	out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, notes...)}
 	if err != nil {
+		out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, kept...)}
 		return out, err
 	}
+	out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, kept, notes)}
 	if made && running { // a stop that fails leaves the instance on the old key (decision 73)
 		if _, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: r.ID, Action: "stop"}); err != nil {
 			return out, fmt.Errorf("the new credential of %s is kept, and its instance was not stopped: %w: the instance holds the old key until it restarts: run %q",
@@ -355,10 +361,11 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 // run is the run phase of Start: Unit start, its refusal worded, the digest read back and
 // held to the locked one, and the wait after an attach that left the no-network mode.
 func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out def.Started, restart bool) (def.Started, error) {
+	ref := in.repo + "@" + in.image
 	rep, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: in.id, Action: "start"})
 	var x *launch.UnitRefusal
 	if errors.As(err, &x) {
-		return out, worded(x, in.id, h.Dir)
+		return out, worded(x, in.id, h.Dir, ref)
 	}
 	if err != nil {
 		return out, err
@@ -390,7 +397,6 @@ func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out d
 	if err != nil {
 		return out, err
 	}
-	ref := in.repo + "@" + in.image
 	switch {
 	case st.Container == nil:
 		return out, refused("the container runtime reports no container of the unit of %s after its start", in.id)
@@ -404,7 +410,7 @@ func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out d
 
 // remoteIDs are the remote plugin ids whose unit files the home holds, sorted.
 func remoteIDs(h Home) []string {
-	dirs, _ := filepath.Glob(h.path("remote/units/*/*"))
+	dirs := h.glob("remote/units/*/*")
 	var ids []string
 	for _, d := range dirs {
 		if id := filepath.Base(filepath.Dir(d)) + "/" + filepath.Base(d); okID(id) {
@@ -466,8 +472,8 @@ func (l Library) stopUnit(ctx context.Context, h Home, id string, ch *def.Change
 
 // RenewKernel is plugin renew-kernel (ADR-061 decisions 70 and 73; ADR-041 decision 43).
 // It reads the state of the unit of every installed remote plugin id, ending with
-// nothing written on a host with no container runtime, and keeping another error of a
-// read for the report of its id; under the lock it refuses a home
+// nothing written on a host with no container runtime or on rootful Podman, and keeping
+// another error of a read for the report of its id; under the lock it refuses a home
 // with no remote/kernel/, checks the closed directories, makes a new pair of the kernel
 // with the function of install, writes its certificate as kernel.pem into the directory
 // of every instance, which it labels, and replaces remote/kernel/; then with no lock it
@@ -486,10 +492,14 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 		if errors.Is(err, launch.ErrNoRuntime) || errors.Is(err, launch.ErrNotCarried) {
 			return def.Renewed{}, err
 		}
+		if err == nil && podman(states[id]) && !states[id].Runtime.Rootless {
+			return def.Renewed{}, fmt.Errorf("%w: podman: rootful Podman runs no unit of remote code", launch.ErrNoRuntime)
+		}
 		unread[id] = err
 	}
 	var out def.Renewed
-	var notes []string
+	var closedNotes, labelNotes []string
+	var fingerprint string
 	done, err := h.Write(ctx, Write{Command: "plugin renew-kernel",
 		Plan: func() ([]Change, error) {
 			if _, err := os.Stat(h.path("remote/kernel")); err != nil {
@@ -503,10 +513,10 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 			}
 			for _, id := range remoteIDs(h) {
 				n, err := closed(h, id, uid)
+				closedNotes = append(closedNotes, n...)
 				if err != nil {
 					return nil, err
 				}
-				notes = append(notes, n...)
 				dir := h.path("remote/instances/" + id)
 				files := map[string][]byte{"kernel.pem": cert}
 				for _, f := range []string{"key.pem", "cert.pem"} {
@@ -516,8 +526,7 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 				}
 				changes = append(changes, Change{Path: "remote/instances/" + id, Files: files, Instance: true})
 			}
-			out.Fingerprint = derSum(cert)
-			notes = append(notes, fmt.Sprintf("a new kernel pair was made for %s: %s", h.Dir, out.Fingerprint))
+			fingerprint = derSum(cert)
 			return append(changes, Change{Path: "remote/kernel", Files: map[string][]byte{"key.pem": key, "cert.pem": cert}}), nil
 		},
 		Applied: func(*Done) error {
@@ -526,15 +535,18 @@ func (l Library) RenewKernel(ctx context.Context, r def.RenewKernelRequest) (def
 				if err != nil {
 					return err
 				}
-				notes = append(notes, n...)
+				labelNotes = append(labelNotes, n...)
 			}
 			return nil
 		},
 	})
-	out.Change = def.Change{Written: done.Written, Notes: append(done.Notes, notes...)}
 	if err != nil {
+		out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, closedNotes)}
 		return out, err
 	}
+	out.Fingerprint = fingerprint
+	notes := slices.Concat(closedNotes, []string{fmt.Sprintf("a new kernel pair was made for %s: %s", h.Dir, out.Fingerprint)}, labelNotes)
+	out.Change = def.Change{Written: done.Written, Notes: slices.Concat(done.Notes, notes)}
 	var failed []string
 	for _, id := range ids {
 		u := l.restart(ctx, r.Caller, h, id, states[id], unread[id])

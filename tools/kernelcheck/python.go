@@ -61,8 +61,8 @@ func pyLines(src []byte) int {
 }
 
 // checkPythonLines holds every .py file under dirs to one cap (ADR-063 decisions 36 and
-// 53). It counts recursively and skips each directory whose name is in skipped, the
-// tests/ of the distribution among them. A file whose name matches a generated= pattern
+// 53). It counts recursively and skips the named directories directly under each
+// root, including the distribution's tests/. A file matching a generated= pattern
 // and whose leading comment lines carry the header of the compiler or of the adapter
 // generator is listed apart and counts against no cap; one with a header and no pattern
 // is counted, and the output says so.
@@ -79,7 +79,7 @@ func checkPythonLines(dirs string, limit int, provisional bool, generated []stri
 				return err
 			}
 			if d.IsDir() {
-				if p != clean && slices.Contains(skipped, d.Name()) {
+				if p != clean && filepath.Dir(p) == clean && slices.Contains(skipped, d.Name()) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -218,9 +218,11 @@ func readPythonStdlib(file string) (map[string]bool, error) {
 	return out, nil
 }
 
-// pyImporter is a directory that an entry of the register lists among its importers.
+// pyImporter is a directory that an entry of the register lists among its importers:
+// the directory whole, or with Tests its test files only (ADR-054 decision 17).
 type pyImporter struct {
-	Dir string `yaml:"dir"`
+	Dir   string `yaml:"dir"`
+	Tests bool   `yaml:"tests"`
 }
 
 // pyEntry is what the Python clause of U2 reads of an entry of the upstream register
@@ -359,13 +361,18 @@ func pyModuleAt(root, mod string) bool {
 }
 
 // pyPrefixOK reports whether mod sits under a prefix of imports.python of an entry that
-// lists the directory of the file at rel among its importers. A prefix matches on whole
-// segments, so google.protobuf covers google.protobuf.message and covers neither google
-// nor google.protobuf_x (ADR-054 decision 29).
+// lists the directory of the file at rel among its importers, whole or, with tests: true,
+// for the test files of that directory only (ADR-054 decision 17). A prefix matches on
+// whole segments, so google.protobuf covers google.protobuf.message and covers neither
+// google nor google.protobuf_x (ADR-054 decision 29).
 func pyPrefixOK(entries []pyEntry, rel, mod string) bool {
 	dir := path.Dir(rel)
 	for _, e := range entries {
-		if !slices.ContainsFunc(e.Importers, func(i pyImporter) bool { return within(i.Dir, dir) }) {
+		if !slices.ContainsFunc(e.Importers, func(i pyImporter) bool {
+			// pythonFiles selects .py files. Only python/tests is the test
+			// tree in pyproject.toml; aiops_sdk ships in the wheel.
+			return within(i.Dir, dir) && (!i.Tests || strings.HasPrefix(rel, "python/tests/"))
+		}) {
 			continue
 		}
 		for _, pre := range e.Imports.Python {

@@ -73,10 +73,27 @@
 # and 50, their notes of 2026-12-11; G4-D15, G4-D43, G4-D49). compatibleFrom stays 0.1.
 # The cases of the minor join Run, each with the suite revision raised (ADR-060 decision
 # 10), in the commit whose code makes the row pass it (ADR-063 decision 29).
+# Suite revision 21 adds the cases of the open low findings of group 3: a refused
+# plugin remove stops nothing after a pin was deleted; the not-stopped command names the
+# stop of the unit on its target; the check attestation names the runtimes; the stop of
+# a restart that fails under StopFails gives ErrNotRestarted; plugin smoke of remote
+# code takes no module cache; the combined case of no unit with no runtime gives
+# ErrNoRuntime; and the lock of installed remote code and the image of a local layout
+# are read as the row writes and inspects them (§4 (aq) 19 to 21, (ar) 12, (at) 5 and
+# 6, (av) 5, (aw) 7; ADR-061 decisions 45, 49, 55, 70 and 73; ADR-020 decision 42;
+# ADR-047 decision 25).
+# Suite revision 22 adds the case of the notes of a write that was not kept, which name
+# no work of the write that the restore undid (§4 (bw) N4; ADR-061 decisions 17 and 18).
+# Suite revision 23 adds the case of profile sanitize whose write fails, which returns
+# no note that no layer file stops the profile (§4 (bw) N5; ADR-061 decisions 17 and 18).
+# Suite revision 24 adds the cases of the fake keeping the row's refusals of a relative
+# key file, of a public key with trailing text or PEM headers, and the absolute-path
+# checks of every request path (§4 (bx) O8; ADR-061 decisions 16 to 18; ADR-020
+# decision 4).
 key: operations
 version: "0.6"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 20
+suite: 24

@@ -108,6 +108,7 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 	if err := h.snapshot(changes); err != nil {
 		return done, errors.Join(err, os.RemoveAll(h.path(snapshotNew)))
 	}
+	kept := slices.Clone(done.Notes) // what the write kept, before Applied adds its notes
 	err = h.apply(ctx, changes, &done)
 	if err == nil && w.Applied != nil {
 		err = w.Applied(&done)
@@ -130,7 +131,7 @@ func (h Home) Write(ctx context.Context, w Write) (Done, error) {
 		if rerr := h.restore(rctx); rerr != nil {
 			return Done{}, fmt.Errorf("%w; the restore stopped, and the next writer restores %s: %v", err, h.path(snapshotDir), rerr)
 		}
-		return Done{Notes: append(done.Notes, "restored the home from its snapshot")}, err
+		return Done{Notes: append(kept, "restored the home from its snapshot")}, err
 	}
 	if err := h.drop(); err != nil {
 		return done, err
@@ -159,6 +160,18 @@ func (h Home) drop() error {
 }
 
 func (h Home) path(rel string) string { return filepath.Join(h.Dir, filepath.FromSlash(rel)) }
+
+// glob returns the paths under h.Dir that the slash pattern rel names, as h.path makes
+// them. It matches rel against os.DirFS(h.Dir), so a metacharacter in h.Dir is literal
+// and never expands to another home (§4 (cc); ADR-047; ADR-061 decision 49; ADR-063
+// decision 68).
+func (h Home) glob(rel string) []string {
+	matches, _ := fs.Glob(os.DirFS(h.Dir), rel)
+	for i, m := range matches {
+		matches[i] = h.path(m)
+	}
+	return matches
+}
 
 func (h Home) step(stage string) {
 	if h.hook != nil {

@@ -132,7 +132,10 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	var pyDirPlugin string
-	if !t.Run("P1", func(t *testing.T) { pyDirPlugin = pythonSkeleton(t, py) }) {
+	if !t.Run("P1", func(t *testing.T) {
+		pyDirPlugin = pythonSkeleton(t, py)
+		checkRunnerObligations(t, x, py, pyDirPlugin)
+	}) {
 		return
 	}
 	if !t.Run("P2", func(t *testing.T) {
@@ -163,11 +166,15 @@ func TestS2bExit(t *testing.T) {
 		return
 	}
 	if !t.Run("verify", func(t *testing.T) {
+		m := clean.With()
+		m.T = t
+		before := snapshotCleanRuntime(t, m, artifacts)
 		// The changed image must reach a cold store. A previous pull
 		// could answer by digest without fetching the changed bytes.
 		verifyCopies(t, x, clean, home, netd, echo)
 		verifyArtifacts(t, x, clean, home, artifacts)
 		server.unchanged(t, clean)
+		checkCleanRuntime(t, m, before, artifacts)
 	}) {
 		return
 	}

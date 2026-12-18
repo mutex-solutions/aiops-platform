@@ -32,7 +32,7 @@ func newHome(t *testing.T) Home {
 	return h
 }
 
-func put(t *testing.T, h Home, rel, data string) {
+func put(t testing.TB, h Home, rel, data string) {
 	t.Helper()
 	p := filepath.Join(h.Dir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -45,7 +45,7 @@ func put(t *testing.T, h Home, rel, data string) {
 
 // tree returns every regular file under the home but write.lock, by slash path, with
 // its content.
-func tree(t *testing.T, h Home) map[string]string {
+func tree(t testing.TB, h Home) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(h.Dir, func(p string, d fs.DirEntry, err error) error {
@@ -477,5 +477,29 @@ func TestAStoppedRestoreResumes(t *testing.T) {
 	}
 	if got := tree(t, h); !equal(got, before) {
 		t.Errorf("home %v, want it restored to %v", got, before)
+	}
+}
+
+// A write whose Applied notes work it then fails keeps only the notes that describe
+// what stands: the restore, not the notes of the applied step that the restore undid
+// (§4 (bw) N1; ADR-061 decision 17).
+func TestRestoredWriteDropsTheNotesOfApplied(t *testing.T) {
+	h := newHome(t)
+	refused := errors.New("the label is refused")
+	done, err := h.Write(t.Context(), Write{Command: "test",
+		Plan: plan([]Change{{Path: "trust.yaml", Data: []byte("after\n")}}),
+		Applied: func(d *Done) error {
+			d.Notes = append(d.Notes, "labelled the path of the write")
+			return refused
+		},
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("write: %v; want the refusal of Applied", err)
+	}
+	if slices.ContainsFunc(done.Notes, func(n string) bool { return strings.Contains(n, "labelled") }) {
+		t.Errorf("notes %q; want no note of Applied once the write is restored", done.Notes)
+	}
+	if !slices.Contains(done.Notes, "restored the home from its snapshot") {
+		t.Errorf("notes %q; want the note that says the snapshot was restored", done.Notes)
 	}
 }

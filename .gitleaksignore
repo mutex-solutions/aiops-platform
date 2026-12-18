@@ -1,3 +1,7 @@
 # A string literal that names the PEM header of an encrypted sigstore private key in
 # a test assertion of key generate; the file holds no key (cmd/aiopsctl/launcher_test.go).
 3dfcd1f6f33f8b4ac11b515a216f651e681028cd:cmd/aiopsctl/launcher_test.go:private-key:90
+
+# authorsWant is the SHA-256 of the pip and Pygments author notices, from
+# "## Additional notices" to the end of the Python template's pip-LICENSE.txt.
+6a07e8eca2809bf18e40092e7295bdf142435dbd:internal/authoring/python_template_test.go:generic-api-key:270

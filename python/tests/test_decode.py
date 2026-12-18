@@ -47,6 +47,15 @@ def test_a_float_field_takes_an_integer():
     assert _schema.decode(Config, {"ratio": 1.5}).ratio == 1.5
 
 
+def test_a_float_field_refuses_an_integer_too_large_for_a_float():
+    """An integer that float overflows is a DecodeError naming the path (ADR-048 decision 35)."""
+    _schema = schema()
+    Config = config([("ratio", float, 0.0)])
+    with pytest.raises(_schema.DecodeError) as error:
+        _schema.decode(Config, {"ratio": 10**400})
+    assert "config.ratio" in str(error.value)
+
+
 def test_an_int_field_takes_neither_a_float_nor_a_boolean():
     """An int field takes an integer alone, with the path of the key in the refusal."""
     _schema = schema()

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
@@ -58,22 +59,23 @@ func (e exited) ExitCode() int { return int(e) }
 
 // runner is the fake runtime of a case of Run or Boot.
 type runner struct {
-	t        *testing.T
-	podman   bool
-	rootful  bool
-	held     bool   // the runtime holds the image under the reference
-	platform string // the platform of the image
-	status   int    // the exit of the runner container
-	report   string // what the runner writes, "" for nothing
-	block    bool   // the runner runs until the context ends
-	calls    []string
-	seen     map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
-	dirs     []string               // the run directory and the directory of the binary that the runner bound
-	removed  bool                   // the container was removed
-	exists   bool                   // a kernel container of the home exists
-	labels   map[string]string      // the labels of the kernel container that run -d made
-	failRun  bool                   // run -d fails before it makes a container
-	failNet  bool                   // podman network create fails
+	t          testing.TB
+	podman     bool
+	rootful    bool
+	held       bool   // the runtime holds the image under the reference
+	platform   string // the platform of the image
+	status     int    // the exit of the runner container
+	report     string // what the runner writes, "" for nothing
+	block      bool   // the runner runs until the context ends
+	calls      []string
+	seen       map[string]fs.FileMode // the files of the run directory as the runner found them, by path under it
+	dirs       []string               // the run directory and the directory of the binary that the runner bound
+	removed    bool                   // the container was removed
+	exists     bool                   // a kernel container of the home exists
+	labels     map[string]string      // the labels of the kernel container that run -d made
+	bootStatus string                 // what the kernel container writes to run/status.json at run -d, "" for nothing
+	failRun    bool                   // run -d fails before it makes a container
+	failNet    bool                   // podman network create fails
 	// sockRootful: the socket that docker reaches is rootful Podman, while podman info
 	// reports the rootless store of the user that runs it
 	sockRootful bool
@@ -82,7 +84,7 @@ type runner struct {
 // labelArg matches a field of the format of container inspect that reads a label.
 var labelArg = regexp.MustCompile(`\{\{index \.Config\.Labels "([^"]+)"\}\}`)
 
-func newRunner(t *testing.T) *runner {
+func newRunner(t testing.TB) *runner {
 	return &runner{t: t, held: true, platform: "linux/amd64", report: `{"Definitions":[{"Name":"echoers","Revision":5,"Halves":["obligations"]}]}`}
 }
 
@@ -138,6 +140,14 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 				f.labels[k] = v
 			}
 		}
+		if f.bootStatus != "" {
+			for _, x := range a {
+				if home, ok := strings.CutPrefix(x, "AIOPS_HOME="); ok {
+					p := filepath.Join(home, "run", "status.json")
+					_ = errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(f.bootStatus), 0o600))
+				}
+			}
+		}
 		return []byte("0123\n"), nil
 	case a[0] == "run":
 		run := mountSrc(a, RunMount)
@@ -183,6 +193,8 @@ func (f *runner) exec(ctx context.Context, c Cmd) ([]byte, error) {
 		return nil, nil
 	case a[0] == "network" && a[1] == "create" && f.failNet:
 		return nil, errors.New("exit status 125: Error: netavark: no subnet left")
+	case a[0] == "network" && a[1] == "rm" && f.failNet:
+		return nil, errors.New("exit status 125: Error: unable to find network with name or ID " + a[len(a)-1] + ": network not found")
 	case a[0] == "pull", a[0] == "network", a[0] == "image" && a[1] == "rm":
 		return nil, nil
 	}
@@ -530,6 +542,23 @@ func TestBootRemovesThePulledImageOnAFailure(t *testing.T) {
 	}
 }
 
+// A Boot start whose Podman network create fails removes no network and reports the
+// create error alone: the network may have existed before this start, and the undo
+// removes only the network that this start created (ADR-061 decision 55; s2b report
+// §4 (bv)).
+func TestBootNetworkCreateFailureRemovesNoNetwork(t *testing.T) {
+	f := newRunner(t)
+	f.podman, f.held, f.failNet = true, false, true
+	home := t.TempDir()
+	name := kernelName(home)
+	_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"})
+	create := "podman network create --internal " + name
+	want := create + ": exit status 125: Error: netavark: no subnet left"
+	if err == nil || err.Error() != want || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "network rm") }) {
+		t.Errorf("Boot start with a failed network create = %v, calls %q; want %q and no network removal", err, f.calls, want)
+	}
+}
+
 // pull reports whether the runtime held the image of the unit under its reference before
 // it pulled, and pulls only where it did not; stop with RemoveImage removes that image.
 func TestUnitPullAndRemoveImage(t *testing.T) {
@@ -545,6 +574,22 @@ func TestUnitPullAndRemoveImage(t *testing.T) {
 	r := Runtime{Exec: w.exec, UID: func(int) (int, error) { return w.uid, nil }, Addrs: func() ([]netip.Addr, error) { return nil, nil }}
 	if _, err := r.Unit(t.Context(), launch.UnitRequest{Home: w.home, ID: caseID, Action: "stop", RemoveImage: true}); err != nil || !w.ran("docker image rm "+caseRef) {
 		t.Errorf("stop with RemoveImage: %v, calls %q", err, w.calls)
+	}
+}
+
+// pull removes the image it pulled when the second held check fails, before it returns,
+// and joins a removal error to the error it returns (ADR-061 decision 54, its note of
+// 2026-12-09; s2b report §4 (bx) O10).
+func TestUnitPullRemovesTheImageItPulledWhenTheSecondCheckFails(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		w := newWorld(t)
+		w.pullUnheld, w.failImageRm = true, fail
+		_, err := w.unit("pull")
+		rm := slices.Index(w.calls, "docker image rm "+caseRef)
+		pull := slices.Index(w.calls, "docker pull "+caseRef)
+		if err == nil || !strings.Contains(err.Error(), "after the pull") || pull < 0 || rm < pull || w.held || fail && !strings.Contains(err.Error(), "image is in use") {
+			t.Errorf("pull with a failed removal %t: %v, ran %q, held %t; want the error, the image removed after the pull, and the removal error kept", fail, err, w.calls, w.held)
+		}
 	}
 }
 
@@ -592,6 +637,118 @@ func TestBootStartsAgain(t *testing.T) {
 		if _, err := os.Stat(status); err == nil {
 			t.Errorf("Boot start on Podman %t left the status of the stopped boot", podman)
 		}
+	}
+}
+
+// Boot start honours Bound: it waits for the boot to settle and answers the rows of
+// run/status.json, and fails when the boot does not settle within Bound
+// (s2b-report §4 (aw) 6; ADR-061 decision 55).
+func TestBootStartHonoursBound(t *testing.T) {
+	home := t.TempDir()
+	f := newRunner(t)
+	f.bootStatus = `{"phase":"running","rows":[{"id":"echoer:echoer","state":"ACTIVE"}]}`
+	st, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: time.Minute})
+	if err != nil || len(st.Rows) != 1 || st.Rows[0].ID != "echoer:echoer" || st.Rows[0].State != "ACTIVE" {
+		t.Errorf("Boot start with a settled status = %+v, %v; want the row of the status", st, err)
+	}
+	start := time.Now()
+	st, err = (Runtime{Exec: newRunner(t).exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke", Bound: 20 * time.Millisecond})
+	if err == nil || len(st.Rows) != 0 || time.Since(start) < 20*time.Millisecond || !strings.Contains(err.Error(), "20ms") {
+		t.Errorf("Boot start with no status within 20ms = %+v, %v after %s; want an error naming the bound after it passed", st, err, time.Since(start))
+	}
+}
+
+// Boot start on a fresh home removes a stale run/status.json before it runs the container,
+// so the wait reads the new boot alone (s1-operations O3; ADR-061 decision 55).
+func TestBootStartRemovesStaleStatusOnAFreshHome(t *testing.T) {
+	home := t.TempDir()
+	status := filepath.Join(home, "run", "status.json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(status), 0o700), os.WriteFile(status,
+		[]byte(`{"phase":"running","rows":[{"id":"stale:stale","state":"ACTIVE"}]}`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	st, err := (Runtime{Exec: newRunner(t).exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: 20 * time.Millisecond})
+	if err == nil || len(st.Rows) != 0 || time.Since(start) < 20*time.Millisecond || !strings.Contains(err.Error(), "20ms") {
+		t.Errorf("Boot start with a stale status = %+v, %v after %s; want the stale status gone and an error naming the bound", st, err, time.Since(start))
+	}
+	if _, serr := os.Stat(status); !errors.Is(serr, fs.ErrNotExist) {
+		t.Errorf("Boot start of a fresh home left the stale status: %v", serr)
+	}
+}
+
+// Boot start answers a status whose phase is "stopped" at once with the stopped error of
+// bootState, its exit and detail, and not after Bound (s1-operations O2; ADR-061 decision 55).
+func TestBootStartReturnsAStoppedStatusAtOnce(t *testing.T) {
+	home := t.TempDir()
+	f := newRunner(t)
+	f.bootStatus = `{"phase":"stopped","exit":3,"detail":"boom"}`
+	start := time.Now()
+	st, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: 300 * time.Millisecond})
+	want := "the kernel container " + kernelName(home) + " stopped: exit 3: boom"
+	if err == nil || !strings.Contains(err.Error(), want) || time.Since(start) >= 300*time.Millisecond || len(st.Rows) != 0 {
+		t.Errorf("Boot start on a stopped status = %+v, %v after %s; want %q at once", st, err, time.Since(start), want)
+	}
+}
+
+// Boot start whose wait fails removes what that start made as undo removes it: the
+// container, its Podman network, the patch directory and the image that it pulled
+// (s1-operations O1; ADR-061 decision 55).
+func TestBootStartFailureOnAFreshHomeRemovesWhatItMade(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		for _, held := range []bool{false, true} {
+			f := newRunner(t)
+			f.podman, f.held = podman, held
+			prog := "docker"
+			if podman {
+				prog = "podman"
+			}
+			home := t.TempDir()
+			name := kernelName(home)
+			if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: 20 * time.Millisecond}); err == nil {
+				t.Errorf("Boot start on Podman %t, image held %t: no error", podman, held)
+			}
+			patch := patchDir(t, f.calls)
+			if !slices.Contains(f.calls, prog+" rm -f "+name) {
+				t.Errorf("Boot start failure on Podman %t, image held %t left the container: %q", podman, held, f.calls)
+			}
+			if podman && !slices.Contains(f.calls, "podman network rm -f "+name) {
+				t.Errorf("Boot start failure on Podman left the network %s: %q", name, f.calls)
+			}
+			if got := slices.Contains(f.calls, prog+" image rm "+runnerRef); got != !held {
+				t.Errorf("Boot start failure on Podman %t, image held %t removed the image %t: %q", podman, held, got, f.calls)
+			}
+			if _, err := os.Stat(patch); err == nil {
+				t.Errorf("Boot start failure on Podman %t, image held %t left the patch directory %s", podman, held, patch)
+			}
+		}
+	}
+}
+
+// Boot start that restarted an existing container and whose wait fails made nothing new;
+// it stops the restarted container and removes nothing that was there (s1-operations O1;
+// ADR-061 decision 55).
+func TestBootRestartFailureStopsTheRestartedContainer(t *testing.T) {
+	f := newRunner(t)
+	f.exists = true
+	home := t.TempDir()
+	name := kernelName(home)
+	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Bound: 20 * time.Millisecond}); err == nil {
+		t.Errorf("Boot start that restarted an existing container: no error")
+	}
+	stop := slices.Index(f.calls, "docker stop "+name)
+	start := slices.Index(f.calls, "docker start "+name)
+	after := -1
+	if start >= 0 {
+		after = slices.IndexFunc(f.calls[start+1:], func(c string) bool { return c == "docker stop "+name })
+	}
+	if stop < 0 || start < stop || after < 0 {
+		t.Errorf("Boot restart failure did not stop the restarted container: %q", f.calls)
+	}
+	if slices.ContainsFunc(f.calls, func(c string) bool {
+		return strings.Contains(c, " rm -f ") || strings.Contains(c, " image rm ") || strings.Contains(c, " network rm ")
+	}) {
+		t.Errorf("Boot restart failure removed what it did not make: %q", f.calls)
 	}
 }
 

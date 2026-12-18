@@ -5,7 +5,7 @@
   condition; the section "Owner answers of 2026-11-27" records them as decisions 38 to
   69. S2a is merged into `main` (`d124a40`), and on the owner's word S2b code starts on
   the branch `s2b/integration` in parallel with the call-path gate that runs on that
-  merge commit (decision 70).
+  merge commit (decision 70). The closing [exit report](../design/s2b-exit-report.md), added by a separate documentation-only commit on top of `07708714`, records the clean review and passing CI on `07708714` under G5-D31 (2026-12-19).
 - Scope: roadmap step S2b (`08-profiles-roadmap-adrs.md` §2.1). It turns the S2b text of
   the roadmap into decidable work and working rules, as ADR-060 did for S2a. It changes no
   decision of `00-decisions.md` by itself: every point where an answer would change one
@@ -159,14 +159,14 @@ gaps:
 - At the S2a exit the test starts the kernel on the job's container runtime with no
   network (`test/authoring/exit_test.go:1062`; s2a-report:472), and the runtime of each
   environment, the one `plugin start` would use, runs with no bridge and no packet
-  filter (`test/authoring/env_test.go:134-137`). A kernel that dials an instance needs a
+  filter (`test/internal/exitenv/machine.go:216-222`). A kernel that dials an instance needs a
   network that both are on.
 - The matrix cell "while running" expects a breaker (`matrix.yaml:381-386`), which is the
   dispatcher's (`07:783`, `:1153`), and the toy dispatcher has none.
 - The deployment unit is a compose fragment, a systemd unit or a Helm values entry
   (`08:1292`), and `deploy/compose` and `deploy/helm` arrive at S7 (ADR-060 decision 22).
 - Nothing is published outside the private repository (`08:1348` L14; ADR-057 decision
-  5), and the Python SDK is a package that an author installs. The gRPC runtime of the
+  5), and the Python SDK is a package that an author installs. Note of 2026-12-18: the repository is public; the owner's S2b-only confirmation is recorded after decision 32, and the general L14 gate remains open. The gRPC runtime of the
   Python SDK is an unread entry that blocks until read (`08:1347` L13; licence:68). The
   line caps count Go only. The name lint and suite neutrality (U1, U3) read every file
   under `sdk/`, `boot/` and `loader/`, a proto included, and nothing at the repository
@@ -746,7 +746,7 @@ gaps:
       that network. How `aiopsctl` names the kernel container, and what the same step
       does for a kernel that runs as a binary on the host, is the ADR-047 part of
       decision 34. The runtime of an S2a environment runs with no bridge and no packet
-      filter (`test/authoring/env_test.go:134-137`); at S2b it changes as far as such a
+      filter (`test/internal/exitenv/machine.go:216-222`); at S2b it changes as far as such a
       network needs, and the environment's own network still reaches the registry and
       nothing else. Note of 2026-11-29, with the owner answers of that date on the S2b
       part of ADR-047 (its decision 69): on Podman the kernel container starts on a
@@ -1261,8 +1261,17 @@ gaps:
     reaches `main` by merge. Commits follow Conventional Commits. Nothing is published
     outside the private repository: the exit's registry, module proxy, package
     directory, images and keys exist only inside the test. S2b closes on the owner's
-    approval of an exit report, `docs/design/s2b-report.md`, in the form of the S2a
+    approval of an exit report, `docs/design/s2b-exit-report.md` (the working record
+    `docs/design/s2b-report.md` holds its evidence), in the form of the S2a
     report: every decision of this ADR with its status and its evidence.
+    Note of 2026-12-18. The project repository is now public. The owner
+    confirmed the required written publication and Apache-2.0 contribution
+    authorization for S2b only. The test registry, images, packages and keys
+     remain local to the tests. For S2b the earlier sentence 'Nothing is
+     published outside the private repository' is superseded as to visibility:
+     the repository is public. No permission for other stages (including S8a
+     content) or for the public 0.1.0 release follows, and the exclusions of
+     ADR-056 stay in place.
 33. **A written requirement is never weakened.** Where the work finds that a line of the
     documents cannot be built as written, the work stops on that point and the owner is
     asked, with the lines the answer would edit; a note "as built" never stands in for
@@ -1497,35 +1506,77 @@ gaps:
     with the code of the fake compressed, or the fake's Python template left to T4 with
     the case of the template.
 
-| Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b |
-|---|---|---|---|
-| `sdk/kernel` | 8,175 | 8,200 | 8,200, unchanged (ADR-034) |
-| `loader` | 1,104 | 1,300 | 1,300, unchanged |
-| `boot` | 9,777 | 10,800 | 11,800, provisional |
-| `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional |
-| `internal/plugingen` | 970 | 1,100 | 1,400, provisional |
-| `internal/builder` | 3,497 | 3,900 | 4,400, provisional |
-| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) |
-| `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional |
-| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,500, 1,900, provisional (note of 2026-12-07; the suite 1,600 until then) |
-| the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional |
-| `internal/container` (note of 2026-12-07) | new | | 1,700, provisional (note of 2026-12-10; 1,600 until then) |
-| `plugins/command-plugin` | 466 | 600 | 800, provisional |
-| `internal/authoring` | 827 | 1,000 | 1,500, provisional |
-| `internal/packsuite` | 310 | 400 | 800, provisional |
-| `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional |
-| `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional |
-| `sdk/remote`, the root package (note of 2026-11-30) | new | | 400, provisional |
-| `sdk/remote/handshake` (note of 2026-11-30) | no production Go | | 100, provisional |
-| `sdk/remote/v0` (note of 2026-11-30) | new | | 100, provisional |
-| each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional |
-| `templates` | 121 | 200 | 300, provisional |
-| each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional |
-| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 |
-| `sdk/remotehost`, hand-written | new | | 2,000, provisional |
-| the proxy plugin, with its internal package | new | | 1,500, provisional |
-| the adapter generator | new | | 1,600, provisional (note of 2026-12-05; 1,500 until then) |
-| with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional |
+| Package | Measured at `50665fa` | S2a exit cap, proposed | Cap during S2b, before settlement | S2b exit cap |
+|---|---|---|---|---|
+| `sdk/kernel` | 8,175 | 8,200 | 8,200, unchanged (ADR-034) | 8,200 (unchanged) |
+| `loader` | 1,104 | 1,300 | 1,300, unchanged | 1,300 (unchanged) |
+| `boot` | 9,777 | 10,800 | 11,800, provisional | 11,900 |
+| `sdk/plugin` | 1,183 | 1,400 | 1,800, provisional | 1,600 |
+| `internal/plugingen` | 970 | 1,100 | 1,400, provisional | 1,300 |
+| `internal/builder` | 3,497 | 3,900 | 4,400, provisional | 4,600 |
+| `plugins/operations/internal/operations` | 4,430 | 4,900 | 7,600, provisional (note of 2026-12-07; 6,200 until then) | 7,900 |
+| `plugins/operations/internal/unit` (note of 2026-12-07) | new | | 700, provisional | 300 |
+| `sdk/def/operations/v0`, its fake, its suite | 746, 1,055, 1,094 | 900, 1,200, 1,300 | 1,100, 1,600, 1,900, provisional (suite raised on 2026-12-07, fake on 2026-12-11) | 1,000, 2,000, 2,200 |
+| the suite of `sdk/def/launch/v0` (note of 2026-12-07) | | 500 | 600, provisional | 600 |
+| `internal/container` (note of 2026-12-07) | new | | 1,800, provisional (notes of 2026-12-10 and 2026-12-11) | 2,100 |
+| `plugins/command-plugin` | 466 | 600 | 800, provisional | 700 |
+| `internal/authoring` | 827 | 1,000 | 1,600, provisional (note of 2026-12-13) | 1,800 |
+| `internal/packsuite` | 310 | 400 | 800, provisional | 400 |
+| `internal/remotesuite` (note of 2026-11-27) | new | | 800, provisional | 500 |
+| `sdk/testkit/expectfail` (note of 2026-11-29) | new | | 150, provisional | 200 |
+| `sdk/remote`, the root package (note of 2026-11-30) | new | | 400, provisional | 500 |
+| `sdk/remote/handshake` (note of 2026-11-30) | no production Go | | 100, provisional | 100 |
+| `sdk/remote/v0` (note of 2026-11-30) | new | | 100, provisional | 100 |
+| each `sdk/remote/def/<name>/v<N>` (note of 2026-11-30) | new | | 100, provisional | 100 |
+| `templates` | 121 | 200 | 300, provisional | 300 |
+| each toy definition package; its fake; its suite | 67 and 66; 175; 428 | 100; 200; 500 | 100; 300; 700, provisional | 100 (unchanged); 300; 800 |
+| the kernel side of the protocol, hand-written (decision 9) | new | | 1,900, provisional (note of 2026-12-05; 1,500 until then); 2,000 from the note of 2026-12-07 | 2,200 |
+| `sdk/remotehost`, hand-written | new | | 2,000, provisional | 2,000 |
+| the proxy plugin, with its internal package | new | | 1,500, provisional | 1,400 |
+| the adapter generator | new | | 2,100, provisional (notes of 2026-12-05 and 2026-12-11) | 2,400 |
+| with question Q2 (a): `sdk/def/sidecars/v0`, its fake, its suite; `plugins/sidecars-static` | new | | 800 each; 1,000, provisional | 100; 200; 300; 700 |
+| hand-written Python of `aiops-sdk` (notes of 2026-12-11 to 2026-12-13) | | | 3,100, provisional | 3,700 |
+
+    Note of 2026-12-15 (the S2b exit): the caps that S2b grows or adds are settled by
+    the rule of this decision: each cap is the larger of 100 and the measured count plus
+    ten per cent, rounded up to the next hundred (G5-D30). The counts were measured on
+    the tree that the settlement commit changes, the last commit of the phase-B fixes,
+    with the command that the Makefile runs
+    for each row, `go run ./tools/kernelcheck lines <dir> <anything>`, and a pattern row
+    takes the largest package it covers. The hand-written Python of `aiops-sdk` measures
+    3,099 and settles at 3,500. The Makefile, `ci.yml` and the caps list of
+    `tools/kernelcheck` change together in this settlement. No provisional cap remains;
+    the fixed caps of `sdk/kernel` (8,200), `loader` (1,300) and the S2a exit caps are
+    unchanged.
+
+    Note of 2026-12-15, after the third whole-step round (G5-D30: measure again after
+    each round): the fixes of the rounds grew four counts past the hundred of their
+    settled cap, and each settles again by the same rule: the hand-written Python
+    measures 3,232 and settles at 3,600; `templates` 183, at 300; `internal/container`
+    1,846, at 2,100; the suite of `operations` 1,826, at 2,100. Every other settled cap
+    still equals the rule for its count on the same tree.
+
+    Note of 2026-12-15, after the fourth whole-step round (G5-D30): three counts of the
+    operations definition and library passed the hundred of their cap and settle again
+    by the rule: the library 7,006, at 7,800; the fake 1,642, at 1,900; the suite 1,921,
+    at 2,200.
+
+    Note of 2026-12-16, after the fifth whole-step round (G5-D30): the operations
+    library measures 7,093 lines after the endpoint table and directory-note fixes.
+    With ten per cent added and the result rounded up, its cap is 7,900. The other
+    33 settled rows still match their measurements. The fixed caps do not change.
+
+    Note of 2026-12-16, after the ninth whole-step round (G5-D30). On
+    `6c74d5cb`, the builder measures 4,091 lines and the remote plugin with
+    its proxy measures 1,199. Adding ten per cent and rounding up to a whole
+    hundred gives 4,600 and 1,400 respectively. The other 32 settled caps
+    and all fixed caps are unchanged.
+
+    Note of 2026-12-16, eleventh whole-step round (G5-D30). The encoded
+    `Hello` checks bring the hand-written Python to 3,279 lines on
+    `fde71578`. Adding ten per cent gives 3,606.9, rounded up to 3,700.
+    The operations fake measures 1,739 lines on `426b06ed` after the
+    profile fixes. The same calculation gives 1,912.9, rounded up to 2,000.
 
 The coverage gate of 100 per cent stays on `sdk/kernel`, `boot` and `loader` (`00:305`),
 so it covers checks 3 and 9 and the resolution of remote rows.

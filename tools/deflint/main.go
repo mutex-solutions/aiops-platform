@@ -305,6 +305,10 @@ var (
 
 func oneOf(v string, allowed ...string) bool { return slices.Contains(allowed, v) }
 
+// A mapping under provider is a class for a key of that name; only a
+// scalar provider names one side of a single class.
+func (f file) singleClass() bool { return f.Class["provider"].Kind == yaml.ScalarNode }
+
 // layout reads definition.yaml strictly, checks its fixed layout and sets d.keys.
 func layout(d *definition) []string {
 	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
@@ -345,7 +349,7 @@ func layout(d *definition) []string {
 		bad("no key")
 	}
 	classes := map[string]map[string]string{}
-	if _, single := f.Class["provider"]; single {
+	if f.singleClass() {
 		classes[f.Key] = map[string]string{}
 		for side, n := range f.Class {
 			classes[f.Key][side] = n.Value
@@ -486,8 +490,9 @@ func roles(defs []*definition, plugins []plugin) []string {
 // definition.yaml marks remote: contrib (ADR-063 decisions 13 and 44): its proto is
 // beside the definition, sdk/def/<name>/v<N>/<name>.proto, and its generated remote
 // adapter is a Go file of sdk/remote/def/<name>/v<N> under root, which the adapter
-// generator writes. A definition marked callback or no needs neither. A definition.yaml
-// that is missing or does not read is the report of files and layout.
+// generator writes. This rule checks only contrib. For callbacks and remote hooks,
+// pythonNames checks the proto needed by the Python module (ADR-048 decision 31).
+// The files and layout checks report missing or unreadable definitions.
 func contrib(root string, d *definition) []string {
 	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
 	var f struct {

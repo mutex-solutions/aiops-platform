@@ -20,19 +20,35 @@
 //
 // The clause on baked-in tools reads the definition of each image the repository
 // builds, dist/<image>/image.yaml: at S2a the builder image, which bakes in the Go
-// toolchain; the server image bakes in nothing. The clauses on images and embedded data
-// sets have no case until a shipped image is pulled and a data set lacks its entry, and
-// the clause on the base provider allow-list none before the first row of aiops-base
-// (S3); each lands with its first case (08-profiles-roadmap-adrs.md:678).
+// toolchain; the server image bakes in nothing. The clause on embedded data sets reads
+// every file that a //go:embed directive in the package graph of aiops or aiopsctl
+// embeds and requires each to be first-party by an explicit pattern (the project's own
+// manifests, templates, bundles, profiles and the list StdNotices writes) or third-party
+// data covered by an entry of form content that names its directory or file: the SPDX
+// License List data, internal/authoring/spdx.txt and
+// internal/builder/spdx-corpus.tar.gz, under spdx-license-list. The embedded
+// internal/builder/stdnotices.txt is first-party: it is our list of the Go standard
+// library file paths whose headers carry third-party notices, produced by StdNotices
+// (ADR-044 decision 27), not the notice content of the toolchain; the go-toolchain
+// evidence that names the list stays as the reading of that list. The clause on images
+// requires images of an entry with mode pull and of
+// an upstream image with mode ship; an image the project builds itself, the builder
+// image with role builder and evidence that names dist/builder/image.yaml, is exempt
+// (ADR-054 decision 3, its note of 2026-12-15, and decision 12). The clause on the base
+// provider allow-list has no case before the first row of aiops-base (S3) and lands
+// with it (08-profiles-roadmap-adrs.md:678).
 package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -178,6 +194,9 @@ var (
 	idPattern   = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 	rowPattern  = regexp.MustCompile(`^[LT][0-9]+$`)
 	licenceID   = regexp.MustCompile(`[A-Za-z0-9.+-]+`)
+	// An image reference by digest: a nonempty repository or file name, optionally
+	// with a tag, then @ and a SHA-256 digest (ADR-054 decision 3).
+	imageRefPattern = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 )
 
 // byName is a licence that the owner's delegation recorded by name, with the entry it
@@ -209,6 +228,20 @@ var pythonByName = []byName{
 // for an item of contains, the package p.
 func recorded(l, id, p string) bool {
 	return slices.ContainsFunc(pythonByName, func(r byName) bool { return r.licence == l && r.entry == id && r.item == p })
+}
+
+// pythonLicenceScope reports whether entry id carries the packages scope that the
+// owner's by-name record for Python-2.0.1 permits: typing-extensions with that one
+// package, and cpython-stdlib with no package at all, since the standard library is no
+// Python package of a pin file (ADR-054 decisions 29, 42 and 54).
+func pythonLicenceScope(id string, packages []string) bool {
+	switch id {
+	case "typing-extensions":
+		return slices.Equal(packages, []string{"typing-extensions"})
+	case "cpython-stdlib":
+		return len(packages) == 0
+	}
+	return false
 }
 
 // pinFile is a pin file of python/, in the requirements form of ADR-054 decision 41: each
@@ -279,6 +312,7 @@ type inputs struct {
 	agplBoundary []string            // the AGPL boundary list of 00:167
 	record       map[string]string   // a component id of the licence record to its "Licence as verified"
 	bakes        []baked             // what each image definition under dist/ bakes in
+	embedded     []string            // the embedded data sets of the shipped binaries that hold third-party data
 	elsewhere    []string            // each module that a build takes from elsewhere than its pin or its own directory, as a finding
 	pins         []pinFile           // each pin file of python/, with the packages it holds
 }
@@ -324,6 +358,11 @@ func check(r register, in inputs) []string {
 				fail(id, "%s is required", k)
 			}
 		}
+		// names is empty only for a contract whose tokens an item of exceptions lists
+		// (decision 3).
+		if e.Names != nil && len(e.Names) == 0 && (e.Form != "contract" || !slices.ContainsFunc(r.Exceptions, func(x exception) bool { return slices.Contains(x.Tokens, id) })) {
+			fail(id, "names is empty, which only a contract that an item of exceptions lists may be")
+		}
 		deployed := slices.ContainsFunc(e.Modes, func(m string) bool { return m != "tool" && m != "none" && m != "user-installs" })
 		switch {
 		case (e.Form == "process" || e.Form == "service") && deployed && e.Role == "":
@@ -368,14 +407,24 @@ func check(r register, in inputs) []string {
 		if e.Default != nil && *e.Default && e.Verdict != "ok" && e.Verdict != "ok-with-conditions" {
 			fail(id, "default is true and the verdict is %s", e.Verdict)
 		}
-		ids := licenceIDs(e.Licence)
-		hasOR := slices.Contains(ids, "OR")
-		if hasOR && (e.Elected == "" || !slices.Contains(ids, e.Elected)) {
-			fail(id, "licence holds OR and elected names none of its sides")
+		if needsImages(e) && len(e.Images) == 0 {
+			fail(id, "images is required when an image is pulled or shipped (ADR-054 decision 3)")
 		}
-		ids = slices.DeleteFunc(ids, func(s string) bool { return s == "AND" || s == "OR" || s == "WITH" })
-		if hasOR {
-			ids = []string{e.Elected} // ponytail: an OR mixed with AND reads the elected side alone
+		for _, im := range e.Images {
+			if !imageRefPattern.MatchString(im.Ref) {
+				fail(id, "image %q is not a reference by digest (ADR-054 decision 3)", im.Ref)
+			}
+			if im.Key == "" {
+				fail(id, "image %q has no key (ADR-054 decision 3)", im.Ref)
+			}
+		}
+		ids, badElected, badExpr := licenceIDsForModes(e.Licence, e.Elected)
+		if badExpr {
+			fail(id, "licence is not an SPDX expression: %q", e.Licence)
+			ids = nil
+		} else if badElected {
+			fail(id, "licence holds OR and elected names none of its sides")
+			ids = nil
 		}
 		agpl := slices.ContainsFunc(ids, func(s string) bool { return strings.HasPrefix(s, "AGPL") })
 		if agpl && len(e.Modules) > 0 {
@@ -401,10 +450,16 @@ func check(r register, in inputs) []string {
 				}
 			}
 			// The licence that the owner recorded for typing-extensions, Python-2.0.1,
-			// stands on that entry and on the entry of the standard library alone
-			// (ADR-054 decision 42, widened by G4-D31).
-			if slices.Contains(ids, "Python-2.0.1") && !recorded("Python-2.0.1", id, "") {
-				fail(id, "Python-2.0.1 is a licence that the owner recorded by name for typing-extensions and for the standard library of CPython 3.12 alone (ADR-054 decision 42)")
+			// stands on that entry with packages typing-extensions alone and on the
+			// entry of the standard library with no packages (ADR-054 decisions 29, 42
+			// and 54).
+			if slices.Contains(ids, "Python-2.0.1") {
+				switch {
+				case !recorded("Python-2.0.1", id, ""):
+					fail(id, "Python-2.0.1 is a licence that the owner recorded by name for typing-extensions and for the standard library of CPython 3.12 alone (ADR-054 decision 42)")
+				case !pythonLicenceScope(id, e.Packages):
+					fail(id, "Python-2.0.1 is recorded by name for typing-extensions with packages typing-extensions alone and for cpython-stdlib with no packages (ADR-054 decisions 42 and 54)")
+				}
 			}
 		}
 		// A Python package of an entry names what U2 matches for it (ADR-054 decision 29).
@@ -435,6 +490,14 @@ func check(r register, in inputs) []string {
 			bad = append(bad, fmt.Sprintf("%s bakes in %s %s: no entry of mode ship at that pin (ADR-054 decisions 5 and 12)", b.Definition, b.Entry, b.Version))
 		}
 	}
+	for _, d := range in.embedded {
+		if isFirstPartyEmbedded(d) {
+			continue
+		}
+		if !slices.ContainsFunc(r.Entries, func(e entry) bool { return e.Form == "content" && entryNames(e, d) }) {
+			bad = append(bad, fmt.Sprintf("%s: no entry names this embedded data set (ADR-054 decisions 5 and 12)", d))
+		}
+	}
 	for _, m := range sortedKeys(in.graph) {
 		if _, ok := pins[m]; !ok {
 			bad = append(bad, fmt.Sprintf("%s %s: no entry has it in modules or contains (ADR-054 decisions 5 and 18)", m, in.graph[m]))
@@ -463,6 +526,28 @@ func check(r register, in inputs) []string {
 			}
 		}
 	}
+	for _, file := range sortedKeys(in.dist) {
+		mods, err := distModules(in.dist[file])
+		if err != nil {
+			bad = append(bad, fmt.Sprintf("%s: %v", file, err))
+			continue
+		}
+		for _, m := range mods {
+			if m.path == modPath || strings.HasPrefix(m.path, modPath+"/") {
+				continue // a module of the repository, first-party as in the go.mod graphs
+			}
+			rs, ok := pins[m.path]
+			if !ok {
+				bad = append(bad, fmt.Sprintf("%s %s: no entry has it in modules or contains (ADR-054 decisions 5 and 18); %s lists it in its modules", m.path, m.version, file))
+				continue
+			}
+			for _, r := range rs {
+				if m.version != r.version {
+					bad = append(bad, fmt.Sprintf("%s: the build selects %s, the pin is %s in the entry %s; read the licence again at the new version (ADR-054 decision 6); %s lists it in its modules", m.path, m.version, r.version, r.id, file))
+				}
+			}
+		}
+	}
 	for _, id := range in.sec32 {
 		lic, ok := in.record[id]
 		for _, e := range r.Entries {
@@ -477,6 +562,78 @@ func check(r register, in inputs) []string {
 	bad = append(bad, checkPins(r, in)...)
 	slices.Sort(bad)
 	return slices.Compact(bad)
+}
+
+// entryNames reports whether the decision 3 fields of a content entry name path: its
+// evidence, its conditions, its contains and its importers. A comment is no place of the
+// schema, so a data set is named in a field that U7 reads. A field names the file itself
+// or a directory that holds it, by whole path components and not as a substring of
+// another path.
+func entryNames(e entry, path string) bool {
+	has := func(s string) bool { return namesPath(s, path) }
+	for _, ev := range e.Evidence {
+		if has(ev.Source) || has(ev.Read) || has(ev.Version) {
+			return true
+		}
+	}
+	for _, c := range e.Conditions {
+		if has(c.Condition) {
+			return true
+		}
+	}
+	for _, c := range e.Contains {
+		if has(c.Package) || has(c.Module) || has(c.Chart) || has(c.Layer) {
+			return true
+		}
+	}
+	for _, im := range e.Importers {
+		if has(im.Dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesPath reports whether field names path or a directory that holds it. Every path
+// component boundary must fall on a character outside a path, so a substring of another
+// path or file name is no match; a directory may carry a trailing slash.
+func namesPath(field, path string) bool {
+	if containsWholePath(field, path, false) {
+		return true
+	}
+	for dir := pathpkg.Dir(path); dir != "." && dir != "/"; dir = pathpkg.Dir(dir) {
+		if containsWholePath(field, dir, true) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsWholePath reports whether s holds candidate bounded by non-path characters on
+// both sides. When dir is true, the candidate may end in a trailing slash that is itself
+// bounded.
+func containsWholePath(s, candidate string, dir bool) bool {
+	isPathChar := func(c byte) bool {
+		return c == '/' || c == '.' || c == '_' || c == '-' ||
+			(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+	}
+	for from := 0; ; {
+		i := strings.Index(s[from:], candidate)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(candidate)
+		before := i == 0 || !isPathChar(s[i-1])
+		after := end == len(s) || !isPathChar(s[end])
+		if dir && !after && s[end] == '/' {
+			after = end+1 == len(s) || !isPathChar(s[end+1])
+		}
+		if before && after {
+			return true
+		}
+		from = i + 1
+	}
 }
 
 // excluded are the packages that a pin file may not hold: the exit supports CPython 3.12
@@ -562,6 +719,337 @@ func checkPins(r register, in inputs) []string {
 // licenceIDs splits an SPDX expression into its ids and operators.
 func licenceIDs(expr string) []string { return licenceID.FindAllString(expr, -1) }
 
+// licenceExpr is a node of an SPDX licence expression: a licence id, possibly with its
+// WITH exception, or an AND or OR of two expressions.
+type licenceExpr struct {
+	op          string // "", "AND" or "OR"
+	id          string
+	left, right *licenceExpr
+}
+
+// licenceTokens splits an SPDX licence expression into ids, operators and parentheses.
+// ok is false when the expression holds a character outside an id, an operator, a
+// parenthesis or whitespace; no character is skipped.
+func licenceTokens(expr string) (toks []string, ok bool) {
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			i++
+		case c == '(' || c == ')':
+			toks = append(toks, string(c))
+			i++
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-':
+			j := i
+			for j < len(expr) {
+				d := expr[j]
+				if (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') || d == '.' || d == '+' || d == '-' {
+					j++
+				} else {
+					break
+				}
+			}
+			toks = append(toks, expr[i:j])
+			i = j
+		default:
+			return nil, false
+		}
+	}
+	return toks, true
+}
+
+type licenceParser struct {
+	toks []string
+	pos  int
+}
+
+// licenceHasAlnum reports whether s holds an ASCII letter or digit.
+func licenceHasAlnum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+// validLicenceID reports whether tok is a lexical SPDX licence id: it holds at least
+// one alphanumeric character, and a single trailing plus is allowed only on a normal
+// licence id, not embedded, not on a LicenseRef id and not on NONE. A LicenseRef- id
+// names a non-empty suffix.
+func validLicenceID(tok string) bool {
+	if !licenceHasAlnum(tok) {
+		return false
+	}
+	if strings.Contains(tok, "+") {
+		if strings.Count(tok, "+") != 1 || !strings.HasSuffix(tok, "+") {
+			return false
+		}
+		base := strings.TrimSuffix(tok, "+")
+		return base != "NONE" && !strings.HasPrefix(base, "LicenseRef-")
+	}
+	if strings.HasPrefix(tok, "LicenseRef-") {
+		return len(tok) > len("LicenseRef-")
+	}
+	return true
+}
+
+// validLicenceException reports whether tok is a lexical SPDX exception id: it holds
+// at least one alphanumeric character and no plus suffix.
+func validLicenceException(tok string) bool {
+	return licenceHasAlnum(tok) && !strings.Contains(tok, "+")
+}
+
+func (p *licenceParser) peek() string {
+	if p.pos < len(p.toks) {
+		return p.toks[p.pos]
+	}
+	return ""
+}
+
+func (p *licenceParser) next() string {
+	if p.pos < len(p.toks) {
+		p.pos++
+		return p.toks[p.pos-1]
+	}
+	return ""
+}
+
+// parseLicenceExpr parses an SPDX licence expression, with AND binding tighter than OR
+// and parentheses grouping. ok is false when the expression is malformed.
+func parseLicenceExpr(expr string) (n *licenceExpr, ok bool) {
+	toks, ok := licenceTokens(expr)
+	if !ok {
+		return nil, false
+	}
+	p := &licenceParser{toks: toks}
+	n, ok = p.parseOr()
+	if !ok || p.pos != len(p.toks) || n == nil {
+		return nil, false
+	}
+	return n, true
+}
+
+func (p *licenceParser) parseOr() (*licenceExpr, bool) {
+	left, ok := p.parseAnd()
+	if !ok {
+		return nil, false
+	}
+	for p.peek() == "OR" {
+		p.next()
+		right, ok := p.parseAnd()
+		if !ok {
+			return nil, false
+		}
+		left = &licenceExpr{op: "OR", left: left, right: right}
+	}
+	return left, true
+}
+
+func (p *licenceParser) parseAnd() (*licenceExpr, bool) {
+	left, ok := p.parsePrimary()
+	if !ok {
+		return nil, false
+	}
+	for p.peek() == "AND" {
+		p.next()
+		right, ok := p.parsePrimary()
+		if !ok {
+			return nil, false
+		}
+		left = &licenceExpr{op: "AND", left: left, right: right}
+	}
+	return left, true
+}
+
+func (p *licenceParser) parsePrimary() (*licenceExpr, bool) {
+	switch tok := p.peek(); tok {
+	case "", "AND", "OR", "WITH", ")":
+		return nil, false
+	case "(":
+		p.next()
+		n, ok := p.parseOr()
+		if !ok || p.peek() != ")" {
+			return nil, false
+		}
+		p.next()
+		return n, true
+	default:
+		id := p.next()
+		if !validLicenceID(id) {
+			return nil, false
+		}
+		if p.peek() == "WITH" {
+			p.next()
+			exc := p.next()
+			if exc == "" || exc == "(" || exc == ")" || exc == "AND" || exc == "OR" || exc == "WITH" || !validLicenceException(exc) {
+				return nil, false
+			}
+			id += " WITH " + exc
+		}
+		return &licenceExpr{id: id}, true
+	}
+}
+
+func licenceContainsOr(n *licenceExpr) bool {
+	if n == nil {
+		return false
+	}
+	return n.op == "OR" || licenceContainsOr(n.left) || licenceContainsOr(n.right)
+}
+
+func licenceContainsLeaf(n *licenceExpr, id string) bool {
+	if n == nil {
+		return false
+	}
+	if n.op == "" {
+		return n.id == id
+	}
+	return licenceContainsLeaf(n.left, id) || licenceContainsLeaf(n.right, id)
+}
+
+// orSides flattens a chain of ORs into its sides.
+func orSides(n *licenceExpr, out *[]*licenceExpr) {
+	if n == nil {
+		return
+	}
+	if n.op == "OR" {
+		orSides(n.left, out)
+		orSides(n.right, out)
+		return
+	}
+	*out = append(*out, n)
+}
+
+// electedIsORSide reports whether elected is one side of every OR group of the
+// expression (ADR-054 decision 3).
+func electedIsORSide(n *licenceExpr, elected string) bool {
+	if n == nil {
+		return true
+	}
+	switch n.op {
+	case "AND":
+		return electedIsORSide(n.left, elected) && electedIsORSide(n.right, elected)
+	case "OR":
+		var sides []*licenceExpr
+		orSides(n, &sides)
+		found := slices.ContainsFunc(sides, func(s *licenceExpr) bool { return s.op == "" && s.id == elected })
+		if !found {
+			return false
+		}
+		for _, s := range sides {
+			if s.op != "" && !electedIsORSide(s, elected) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// evalLicenceIDs replaces each OR group by the side elected takes, then returns the
+// ids of the AND terms beside them (ADR-054 decisions 3 and 4).
+func evalLicenceIDs(n *licenceExpr, elected string) []string {
+	if n == nil {
+		return nil
+	}
+	switch n.op {
+	case "":
+		return []string{n.id}
+	case "AND":
+		return append(evalLicenceIDs(n.left, elected), evalLicenceIDs(n.right, elected)...)
+	case "OR":
+		var sides []*licenceExpr
+		orSides(n, &sides)
+		for _, s := range sides {
+			if s.op == "" && s.id == elected {
+				return []string{s.id}
+			}
+		}
+		for _, s := range sides {
+			if s.op != "" && licenceContainsLeaf(s, elected) {
+				return evalLicenceIDs(s, elected)
+			}
+		}
+	}
+	return nil
+}
+
+// licenceIDsForModes returns the ids that U7 checks against the modes: all ids when the
+// expression holds no OR, and otherwise the AND terms with each OR group replaced by
+// its elected side. badElected is true when the expression holds OR and elected is no
+// side of an OR group; badExpr is true when the expression is not an SPDX expression.
+func licenceIDsForModes(expr, elected string) (ids []string, badElected, badExpr bool) {
+	root, ok := parseLicenceExpr(expr)
+	if !ok {
+		return nil, false, true
+	}
+	if !licenceContainsOr(root) {
+		return evalLicenceIDs(root, ""), false, false
+	}
+	if elected == "" || !electedIsORSide(root, elected) {
+		return nil, true, false
+	}
+	return evalLicenceIDs(root, elected), false, false
+}
+
+// needsImages reports whether an entry must carry images (ADR-054 decision 3, table row
+// images): an entry with mode pull, and a shipped upstream image with mode ship. A tool
+// baked into an image carries mode tool beside ship and is no image of its own; an image
+// the project builds itself is exempt by its note of 2026-12-15.
+func needsImages(e entry) bool {
+	if slices.Contains(e.Modes, "pull") {
+		return true
+	}
+	if !slices.Contains(e.Modes, "ship") || slices.Contains(e.Modes, "tool") {
+		return false
+	}
+	return !imageBuiltByProject(e)
+}
+
+// imageBuiltByProject reports whether the project builds the entry's image itself: the
+// builder image has role builder and evidence that names dist/builder/image.yaml; its
+// digest is each release's, so the register pins none (ADR-044 decision 1).
+func imageBuiltByProject(e entry) bool {
+	if e.Role != "builder" {
+		return false
+	}
+	return slices.ContainsFunc(e.Evidence, func(ev evidence) bool {
+		return strings.Contains(ev.Source, "dist/builder/image.yaml") ||
+			strings.Contains(ev.Read, "dist/builder/image.yaml") ||
+			strings.Contains(ev.Version, "dist/builder/image.yaml")
+	})
+}
+
+// modulePin is one module path and version of the modules build list of a dist/*.yaml.
+type modulePin struct{ path, version string }
+
+// distModules reads the modules build list of a dist/*.yaml manifest, a list of
+// mappings with path and version; a list of strings, as the plugin package list of
+// dist/dist.yaml, is no module build list.
+func distModules(text string) ([]modulePin, error) {
+	var doc struct {
+		Modules []any `yaml:"modules"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, err
+	}
+	var out []modulePin
+	for _, item := range doc.Modules {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		path, _ := m["path"].(string)
+		version, _ := m["version"].(string)
+		if path == "" {
+			continue
+		}
+		out = append(out, modulePin{path: path, version: version})
+	}
+	return out, nil
+}
+
 func imageRefs(images []image) []string {
 	var out []string
 	for _, i := range images {
@@ -644,10 +1132,118 @@ func gather(root string) (inputs, error) {
 	if err != nil {
 		return in, err
 	}
+	in.embedded, err = readEmbedded(abs)
+	if err != nil {
+		return in, err
+	}
 	if len(in.sec32) == 0 || len(in.agplBoundary) == 0 {
 		return in, errors.New("00-decisions.md: no §3.2 table or no AGPL boundary list found")
 	}
 	return in, nil
+}
+
+// firstPartyEmbedded are the explicit patterns of embedded files that are first-party,
+// with the reason each is: the project's own manifests, templates, bundles and profiles
+// (ADR-054 decisions 5 and 12). Every other embedded file must be named by an entry.
+var firstPartyEmbedded = []struct{ pattern, reason string }{
+	{"loader/plugin.yaml", "the loader's own manifest"},
+	{"plugins/*/plugin.yaml", "the manifest of each plugin of the repository"},
+	{"dist/distribution.yaml", "the distribution manifest that dist build signs"},
+	{"dist/limits.yaml", "the limits of the release distribution"},
+	{"dist/bundles/**", "a bundle shipped with the release"},
+	{"dist/profiles/**", "a profile shipped with the release"},
+	{"templates/**", "a template of aiopsctl plugin new"},
+	{"internal/builder/stdnotices.txt", "the first-party list of the Go standard library file paths whose headers carry third-party notices, written by StdNotices (ADR-044 decision 27); not the upstream notice content"},
+}
+
+// isFirstPartyEmbedded reports whether a path relative to the repository is one of the
+// first-party embedded files, by the patterns of firstPartyEmbedded.
+func isFirstPartyEmbedded(p string) bool {
+	for _, f := range firstPartyEmbedded {
+		if prefix, ok := strings.CutSuffix(f.pattern, "/**"); ok {
+			if strings.HasPrefix(p, prefix+"/") {
+				return true
+			}
+			continue
+		}
+		if ok, _ := pathpkg.Match(f.pattern, p); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// readEmbedded returns every file that a //go:embed directive in a package of the aiops
+// or aiopsctl package graph embeds, relative to root in slash form. A package of any
+// module of the repository is read, the root module and its nested modules alike, since a
+// shipped binary may link them all (ADR-054 decisions 5 and 12). Let the build resolve
+// patterns, quoting, hidden files and build constraints.
+func readEmbedded(root string) ([]string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"list", "-deps", "-json=Dir,Module,EmbedFiles"}
+	for _, cmd := range []string{"cmd/aiops", "cmd/aiopsctl"} {
+		if _, err := os.Stat(filepath.Join(abs, cmd)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		args = append(args, "./"+cmd)
+	}
+	if len(args) == 3 {
+		return nil, nil
+	}
+	out, err := goCmd(abs, args...)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	found := map[string]bool{}
+	for {
+		var pkg struct {
+			Dir        string
+			Module     *struct{ Path string }
+			EmbedFiles []string
+		}
+		if err := dec.Decode(&pkg); err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("read go list for embedded data: %w", err)
+		}
+		if pkg.Module == nil || !isRepositoryModule(pkg.Module.Path) {
+			continue
+		}
+		for _, file := range pkg.EmbedFiles {
+			rel, err := filepath.Rel(abs, filepath.Join(pkg.Dir, file))
+			if err != nil {
+				return nil, err
+			}
+			if !filepath.IsLocal(rel) {
+				return nil, fmt.Errorf("embedded file %s is outside the repository", rel)
+			}
+			found[filepath.ToSlash(rel)] = true
+		}
+	}
+	return sortedKeys(found), nil
+}
+
+// isRepositoryModule reports whether path is the path of the root module or of one of the
+// modules of the repository.
+func isRepositoryModule(path string) bool {
+	for _, m := range modules {
+		if m == "." {
+			if path == modPath {
+				return true
+			}
+			continue
+		}
+		if path == modPath+"/"+m {
+			return true
+		}
+	}
+	return false
 }
 
 // sameDir reports whether a and b name one directory.

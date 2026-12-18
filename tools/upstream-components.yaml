@@ -56,6 +56,7 @@ entries:
       - {condition: "Baked in unmodified at the h1 sum the release's signed manifest records, on no base layer, so the image holds no package under GPL, LGPL or AGPL and its source offer says so", row: L5}
     evidence:
       - {source: "golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64 LICENSE, PATENTS and the licence files under src/", read: "2026-11-23", version: go1.26.8}
+      - {source: "internal/builder/stdnotices.txt, the list of the files of that tree's standard library whose headers carry a third-party notice, written by StdNotices (ADR-044 decision 27)", read: "2026-12-15", version: go1.26.8}
     mark: needs-approval
     sbom: "builder.spdx.json of the builder image: the toolchain module, the modules of its three modules.txt files, the two golang.org/fips140 modules, and aiopsctl with its build list (ADR-044 decision 5)"
     source: "the module zip of golang.org/toolchain at its pin, unmodified; THIRD_PARTY_LICENSES/ and SOURCE-OFFER of the builder image (ADR-044 decisions 5 and 17)"
@@ -64,14 +65,14 @@ entries:
   # The builder image itself, an entry of its own as ADR-044 decision 5 asks of a
   # shipped image (licence record §2.1, the builder row). The second phase of the
   # release build writes it from dist/builder/image.yaml as one layer on no base layer,
-  # so it holds no upstream layer and no upstream name: what it bakes in is the entry
+  # so it holds no upstream layer: what it bakes in is the entry
   # go-toolchain, and aiopsctl is first-party, its build list under the entries of its
   # modules. Its licence is that of the toolchain tree with aiopsctl's own Apache-2.0;
   # its digest is each release's, which the release artifact names (ADR-044 decision 1),
   # so the register pins none.
   - id: builder-image
     role: builder
-    names: []
+    names: [builder-image]
     form: process
     behind: none
     licence: BSD-3-Clause AND Apache-2.0 AND OpenSSL AND ISC
@@ -552,6 +553,8 @@ entries:
       - {source: "google.golang.org/protobuf@v1.36.11 LICENSE and PATENTS, and the package graph of its command cmd/protoc-gen-go, which links this module and the standard library only (licence record 10.2)", read: "2026-11-27", version: v1.36.11}
     mark: needs-approval
     importers:
+      - {dir: internal/remotesuite, decision: "ADR-054 decision 27 and ADR-063 decision 42: the check runner is listed for both wire modules"}
+      - {dir: plugins/remote, decision: "ADR-054 decision 27 and ADR-063 decision 42: the proxy plugin is listed for both wire modules"}
       - {dir: sdk/remote, decision: "ADR-063 decision 42: the remote protocol, its kernel side and the generated Go of the handshake, of the protocol and of each contrib definition (decisions 9, 43 and 44)"}
       - {dir: sdk/remotehost, decision: "ADR-063 decision 42: the plugin-side host (decision 43)"}
       - {dir: test/remotewire, decision: "ADR-054 decision 56 and ADR-063 decisions 51 and 64, with their notes of 2026-12-05: the wire types of the test definition probe, its plugin half and the mains of the remote test plugins, whose tests play a scripted kernel"}
@@ -615,7 +618,7 @@ entries:
     evidence:
       - {source: "github.com/spdx/license-list-data@v3.29.0+incompatible README.md (Licensing Information), json/licenses.json and json/exceptions.json", read: "2026-11-24", version: v3.29.0}
       - {source: "github.com/spdx/license-list-XML@v3.29.0+incompatible RELEASE-NOTES.md (version 3.3: the .json, schema and .js files of the list under CC0-1.0); no LICENSE file at that version", read: "2026-11-24", version: v3.29.0}
-      - {source: "github.com/spdx/license-list-data@v3.29.0+incompatible, h1:zLVVtcoiXca+aMQmv9wyCUL3xfOXLv1LLjJow34CQnA=, json/details/*.json and json/exceptions/*.json, the files of the corpus", read: "2026-11-25", version: v3.29.0}
+      - {source: "internal/authoring/spdx.txt and internal/builder/spdx-corpus.tar.gz, read from github.com/spdx/license-list-data@v3.29.0+incompatible, h1:zLVVtcoiXca+aMQmv9wyCUL3xfOXLv1LLjJow34CQnA=, json/details/*.json and json/exceptions/*.json, the files of the corpus", read: "2026-11-25", version: v3.29.0}
     mark: needs-approval
     importers:
       - {dir: internal/authoring, decision: "ADR-060 decision 23: the SPDX list data embedded in aiopsctl"}
@@ -763,7 +766,8 @@ entries:
     form: process
     behind: none
     pin: 29.10.0
-    licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016 AND LGPL-2.1-only AND LGPL-2.1-or-later
+    licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016 AND LGPL-2.1-only AND LGPL-2.1-or-later AND (Apache-2.0 OR GPL-2.0-or-later)
+    elected: Apache-2.0
     verdict: ok-with-conditions
     modes: [tool, user-installs]
     conditions:
@@ -785,7 +789,7 @@ entries:
       - {package: tini (docker-init), version: v0.19.0, licence: MIT}
       - {package: "GNU C Library, linked statically in runc and docker-init", version: as the two binaries link it, licence: LGPL-2.1-or-later}
       - {package: buildx (the client's build command), version: v0.39.1, licence: Apache-2.0}
-      - {package: "the 461 Go modules that the seven Go binaries link, by their build information (licence record 11.2)", version: as the binaries record them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016}
+      - {package: "the 461 Go modules that the seven Go binaries link, by their build information (licence record 11.2)", version: as the binaries record them, licence: Apache-2.0 AND MIT AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MPL-2.0 AND Unicode-DFS-2016 AND (Apache-2.0 OR GPL-2.0-or-later)}
     default: false
 
   # Compose (ADR-054 decisions 34, 48 and 51; ADR-063 decisions 35 and 50; G3-D23): the
@@ -1241,7 +1245,7 @@ entries:
     form: process
     behind: none
     images:
-      - {ref: "sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
+      - {ref: "docker.io/library/python@sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217", key: the base image of the Containerfile of the template}
     pin: 3.12.16-slim-trixie
     licence: LicenseRef-debian-13-package-database AND MIT AND BSD-2-Clause AND Python-2.0.1 AND 0BSD AND Apache-2.0 AND BSD-3-Clause AND ISC AND MPL-2.0
     verdict: ok-with-conditions

@@ -167,11 +167,11 @@ func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[stri
 	if err != nil {
 		return nil, err
 	}
+	if q.Registry == templates.Connector {
+		return templates.Render(q.Registry, d)
+	}
 	switch q.Lang {
 	case "python":
-		if q.Registry == templates.Connector {
-			return nil, fmt.Errorf("no Python template of a connector pack, which has no code: the Python forms are those of %s", strings.Join(templates.PythonRegistries, " and "))
-		}
 		if !slices.Contains(templates.PythonRegistries, q.Registry) {
 			return nil, fmt.Errorf("no Python template for the registry %q, which is not marked contrib: the Python forms are those of %s",
 				q.Registry, strings.Join(templates.PythonRegistries, " and "))
@@ -185,14 +185,12 @@ func (t Tools) Template(ctx context.Context, q launch.TemplateRequest) (map[stri
 		}
 		d.Lang, d.PyVersion = "python", version
 	case "", "go":
-		if q.Registry != templates.Connector {
-			switch q.Runtime {
-			case "", "inproc":
-			case "remote":
-				d.Remote = true
-			default:
-				return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
-			}
+		switch q.Runtime {
+		case "", "inproc":
+		case "remote":
+			d.Remote = true
+		default:
+			return nil, fmt.Errorf("%q is not a runtime of plugin new: inproc or remote", q.Runtime)
 		}
 	default:
 		return nil, fmt.Errorf("no template in %q: plugin new writes go and python", q.Lang)
@@ -257,6 +255,14 @@ func (Tools) Generate(ctx context.Context, q launch.GenerateRequest) ([]launch.D
 		return pythonManifest(ctx, q), nil
 	}
 	if q.Write {
+		// A pack with no code resolves no module: plugin new writes its bundle.yaml,
+		// and its generated half, requires, comes from its rows at step 2 (packParity;
+		// ADR-048 decision 13; ADR-047 decision 12). A lost or malformed manifest is
+		// step 1's finding; a manifest that reads and claims a runtime is a plugin of
+		// code, whose failed resolution below still says so.
+		if !hasGo(q.Dir) && isPack(q.Dir) {
+			return nil, nil
+		}
 		cmd := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-deps", "./...")
 		cmd.Dir = q.Dir
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -288,6 +294,22 @@ func hasGo(dir string) bool {
 // decision 26; ADR-063 decision 17).
 func isPython(dir string) bool { return fileExists(filepath.Join(dir, "plugin.toml")) }
 
+// isPack reports whether dir is a connector pack with no code: a manifest that the
+// strict reader accepts lists no runtime (ADR-048 decision 13), and one that it denies
+// is a pack when plugin new wrote its bundle.yaml beside it (ADR-047 decision 12). A
+// manifest that reads and claims a runtime is a plugin of code, whatever bundle stands
+// beside it; a directory with no manifest and no bundle is no pack either.
+func isPack(dir string) bool {
+	path := filepath.Join(dir, "plugin.yaml")
+	src, err := os.ReadFile(path)
+	if err == nil {
+		if m, rerr := boot.ReadManifest(path, src, boot.ManifestStrict); rerr == nil {
+			return len(m.Runtimes) == 0
+		}
+	}
+	return fileExists(filepath.Join(dir, "bundle.yaml"))
+}
+
 // pythonManifest is Generate on a Python plugin, step 2 of plugin check and what
 // plugin check --write writes (ADR-061 decision 51; G4-D13): the command aiops-sdk
 // manifest, which the variable AIOPS_SDK names or else the program aiops-sdk on the
@@ -300,7 +322,11 @@ func isPython(dir string) bool { return fileExists(filepath.Join(dir, "plugin.to
 // words of decision 51, and it is no not-run.
 func pythonManifest(ctx context.Context, q launch.GenerateRequest) []launch.Diagnostic {
 	fail := func(err error) []launch.Diagnostic {
-		return lines("2", fmt.Errorf("aiops-sdk manifest: %v: install aiops-sdk, or set AIOPS_SDK to its command", err))
+		// One diagnostic of check 2, whatever the programme wrote: the lines of its
+		// standard error stream are joined, so every line keeps the programme and
+		// the remedy (ADR-061 decision 51).
+		text := "aiops-sdk manifest: " + oneLine(err.Error()) + ": install aiops-sdk, or set AIOPS_SDK to its command"
+		return []launch.Diagnostic{{Check: "2", Text: text}}
 	}
 	if q.Write {
 		return writePythonManifest(ctx, q.Dir, fail)
@@ -383,14 +409,30 @@ func writePythonManifest(ctx context.Context, dir string, fail func(error) []lau
 	return nil
 }
 
+// oneLine joins the non-empty lines of s with single spaces, for a diagnostic that is
+// one line whatever a programme wrote on its error stream.
+func oneLine(s string) string {
+	var parts []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			parts = append(parts, l)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// manifestCommand starts the manifest command; a test replaces it to read the
+// environment that the command is given.
+var manifestCommand = exec.CommandContext
+
 // sdkManifest runs aiops-sdk manifest in dir with args, and names the program in the
 // error of a program that is not found or does not exit 0, with what it wrote on its
 // standard error stream (ADR-061 decision 51).
 func sdkManifest(ctx context.Context, dir string, args ...string) error {
 	prog := cmp.Or(os.Getenv("AIOPS_SDK"), "aiops-sdk")
-	cmd := exec.CommandContext(ctx, prog, append([]string{"manifest"}, args...)...)
+	cmd := manifestCommand(ctx, prog, append([]string{"manifest"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(cmd.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	cmd.Env = append(withoutEnv(cmd.Environ(), "PYTHONDONTWRITEBYTECODE"), "PYTHONDONTWRITEBYTECODE=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if said := bytes.TrimSpace(out); len(said) > 0 {
@@ -469,7 +511,7 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 		}
 	}
 	if hasGo(dir) || python {
-		out = append(out, examples(dir, python)...)
+		out = append(out, examples(dir)...)
 	}
 	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
 		if err == nil && !e.IsDir() && e.Name() == "plugin.json" {
@@ -482,16 +524,25 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 	return out, err
 }
 
+// matchingFiles treats only the relative pattern as a glob. The directory
+// supplied by an author or the temporary directory is a literal path.
+func matchingFiles(dir, pattern string) []string {
+	files, _ := fs.Glob(os.DirFS(dir), pattern)
+	for i, name := range files {
+		files[i] = filepath.Join(dir, filepath.FromSlash(name))
+	}
+	return files
+}
+
 // examples holds each config example testdata/config/*.json of the plugin in dir to the
 // configSchema of its manifest, read as the launcher reads a row config: the validator
 // of sdk/plugin on the tree of boot.ParseConfig (07-c4-plugin-sdk.md:1569). An
 // instantiable plugin has at least one, and none holds a reference, so that the row
 // that plugin new connector writes from the first passes check 8 (ADR-047 decision 12).
-// A manifest that does not read is step 1's to report. compile reports a schema that does
-// not compile even where the plugin has no example: a Python plugin's step 3 compiles it
-// (ADR-048 decision 35; G4-D15).
-func examples(dir string, compile bool) []launch.Diagnostic {
-	files, _ := filepath.Glob(filepath.Join(dir, "testdata", "config", "*.json"))
+// A manifest that does not read is step 1's to report. Step 3 compiles the schema in
+// any language, even where the plugin has no example (ADR-048 decision 35; G4-D15).
+func examples(dir string) []launch.Diagnostic {
+	files := matchingFiles(dir, "testdata/config/*.json")
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
 	if err != nil {
 		return nil
@@ -503,9 +554,6 @@ func examples(dir string, compile bool) []launch.Diagnostic {
 	schema, _ := json.Marshal(m.ConfigSchema)
 	v, err := plugin.NewValidator(schema)
 	if err != nil {
-		if len(files) == 0 && !compile {
-			return nil
-		}
 		return []launch.Diagnostic{{Check: "3", File: "plugin.yaml", Text: err.Error()}}
 	}
 	if m.Instantiable && len(files) == 0 {
@@ -520,23 +568,48 @@ func examples(dir string, compile bool) []launch.Diagnostic {
 		src, err := os.ReadFile(f)
 		var tree any
 		if err == nil {
-			tree, err = boot.ParseConfig(rel, src)
+			tree, err = boot.ParseConfigExample(rel, src)
 		}
 		if err == nil {
 			err = v.Validate(tree)
 		}
 		if err != nil {
 			out = append(out, launch.Diagnostic{Check: "3", File: rel, Text: "a config example that does not validate against the derived schema: " + err.Error()})
-		} else if m.Instantiable && (bytes.Contains(src, []byte("${env:")) || bytes.Contains(src, []byte("${file:"))) {
+		} else if m.Instantiable && exampleRef(tree) {
 			out = append(out, launch.Diagnostic{Check: "3", File: rel, Text: "a config example of an instantiable plugin holds a reference, which the bundle of an installed artifact may not (check 8; ADR-047 decision 12)"})
 		}
 	}
 	return out
 }
 
-// event is one line of go test -json.
+// exampleRef reports whether v, the parsed config tree of a config example, holds a
+// reference that the bundle of an installed artifact may not: ${env:} or ${file:}
+// (ADR-047 decision 12; ADR-060 decision 57). The tree is read rather than the bytes,
+// so a reference written with a JSON escape is found as well as a nested one.
+func exampleRef(v any) bool {
+	switch x := v.(type) {
+	case launch.Ref:
+		return x.Scheme == "env" || x.Scheme == "file"
+	case map[string]any:
+		return slices.ContainsFunc(slices.Collect(maps.Values(x)), exampleRef)
+	case []any:
+		return slices.ContainsFunc(x, exampleRef)
+	}
+	return false
+}
+
+// event is one line of go test -json: Package names the package of a test event,
+// ImportPath the package of a build-output event, and FailedBuild on a package fail
+// the ImportPath that did not build (cmd/test2json).
 type event struct {
-	Action, Test, Output string
+	Action, Package, Test, Output, ImportPath, FailedBuild string
+}
+
+// buildPackage returns the package of an ImportPath of a build-output event or a
+// FailedBuild, which carries the test variant in brackets ("pkg [pkg.test]").
+func buildPackage(path string) string {
+	p, _, _ := strings.Cut(path, " ")
+	return p
 }
 
 // goTest runs go test with args in dir, with env added to the environment, and returns
@@ -578,32 +651,55 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 		return launch.SuiteReport{}, err
 	}
 	var r launch.SuiteResult
-	var build []string
-	said, sub := map[string]string{}, map[string]string{} // the first line logged under a top-level test; its first failed subtest
+	diag := map[string]string{}     // the first compile diagnostic of a package's build output
+	pkgOut := map[string][]string{} // the package-level output of a failed package
+	named := map[string]bool{}      // packages with a failed test named in OwnFailed
+	reported := map[string]bool{}   // failed packages already named as a package
+	type testKey struct{ pkg, name string }
+	said, sub := map[testKey]string{}, map[testKey]string{} // the first line a test logged; the first failed subtest of a top-level test
 	for _, e := range evs {
-		top, _, nested := strings.Cut(e.Test, "/")
-		if line := strings.TrimSpace(e.Output); e.Test != "" && said[top] == "" && logged.MatchString(line) {
-			said[top] = line
+		key := testKey{e.Package, e.Test}
+		if line := strings.TrimSpace(e.Output); e.Test != "" && said[key] == "" && logged.MatchString(line) {
+			said[key] = line
 		}
-		if nested && e.Action == "fail" && sub[top] == "" {
-			sub[top] = e.Test
+		top, _, nested := strings.Cut(e.Test, "/")
+		subKey := testKey{e.Package, top}
+		if nested && e.Action == "fail" && sub[subKey] == "" {
+			sub[subKey] = e.Test
+		}
+		if top != "" && e.Action == "fail" {
+			named[e.Package] = true
 		}
 	}
 	for _, e := range evs {
 		top := e.Test != "" && !strings.Contains(e.Test, "/")
 		switch {
 		case top && e.Action == "fail":
-			name := cmp.Or(sub[e.Test], e.Test)
-			if said[e.Test] != "" {
-				name += " (" + said[e.Test] + ")"
+			key := testKey{e.Package, e.Test}
+			name := cmp.Or(sub[key], e.Test)
+			line := said[testKey{e.Package, name}]
+			if line == "" && name != e.Test {
+				line = said[key]
 			}
-			r.Failed = append(r.Failed, name)
+			if line != "" {
+				name += " (" + line + ")"
+			}
+			r.OwnFailed = append(r.OwnFailed, name)
 		case top && e.Action == "skip":
 			r.Skipped = append(r.Skipped, e.Test)
+		case e.Test == "" && e.Action == "build-output":
+			if pkg := buildPackage(e.ImportPath); pkg != "" && diag[pkg] == "" {
+				if line := strings.TrimSpace(e.Output); line != "" && !strings.HasPrefix(line, "# ") {
+					diag[pkg] = line
+				}
+			}
 		case e.Test == "" && e.Action == "output":
-			build = append(build, strings.TrimSpace(e.Output))
-		case e.Test == "" && e.Action == "fail" && len(r.Failed) == 0:
-			r.Failed = append(r.Failed, "the package: "+strings.Join(build, "; "))
+			pkgOut[e.Package] = append(pkgOut[e.Package], strings.TrimSpace(e.Output))
+		case e.Test == "" && e.Action == "fail" && !named[e.Package] && !reported[e.Package]:
+			reported[e.Package] = true
+			pkg := cmp.Or(buildPackage(e.FailedBuild), e.Package)
+			line := cmp.Or(diag[pkg], diag[e.Package], strings.Join(pkgOut[e.Package], "; "), e.Package)
+			r.OwnFailed = append(r.OwnFailed, "the package: "+line)
 		}
 	}
 	return launch.SuiteReport{Definitions: []launch.SuiteResult{r}}, nil
@@ -691,8 +787,7 @@ func conformance(ctx context.Context, dir, name, version string) (launch.SuiteRe
 // ponytail: a definition's name of one word, as every definition of S2a has.
 func mountOf(dir, pkg, name string) string {
 	want := "Mount" + strings.ToUpper(name[:1]) + name[1:]
-	files, _ := filepath.Glob(filepath.Join(dir, "*_test.go"))
-	for _, f := range files {
+	for _, f := range matchingFiles(dir, "*_test.go") {
 		file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
 		for i := 0; err == nil && file.Name.Name == pkg+"_test" && i < len(file.Decls); i++ {
 			if fd, ok := file.Decls[i].(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == want {
@@ -706,8 +801,7 @@ func mountOf(dir, pkg, name string) string {
 // recorded returns the halves of the suite of name that the records in dir say ran.
 func recorded(dir, name string) []string {
 	var have []string
-	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	for _, f := range files {
+	for _, f := range matchingFiles(dir, "*.json") {
 		var r []string // the package's directory, the definition and the halves
 		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &r) == nil && len(r) > 1 && r[1] == name {
 			have = append(have, r[2:]...)

@@ -27,6 +27,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,18 +201,18 @@ func Check(dir string) error {
 // read as a layer reads a row config: the first is the config of the row that plugin
 // new connector writes for an instantiable plugin (ADR-047 decision 12).
 func configExamples(dir string, g *plugin.Generated) error {
-	files, _ := filepath.Glob(filepath.Join(dir, "testdata", "config", "*.json"))
+	files, _ := fs.Glob(os.DirFS(dir), "testdata/config/*.json")
 	if len(files) == 0 {
 		return nil
 	}
-	slices.Sort(files)
 	var xs []any
-	for _, f := range files {
+	for _, name := range files {
+		f := filepath.Join(dir, filepath.FromSlash(name))
 		src, err := os.ReadFile(f)
 		if err != nil {
 			return err
 		}
-		tree, err := boot.ParseConfig(f, src)
+		tree, err := boot.ParseConfigExample(f, src)
 		if err != nil {
 			return err
 		}

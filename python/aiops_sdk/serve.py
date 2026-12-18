@@ -25,6 +25,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import grpc
+from google.protobuf import empty_pb2
 from google.protobuf.message import DecodeError
 
 from . import _calls, _decl, _defs, _listen, _schema, _session, _text, errors
@@ -39,19 +40,19 @@ MANIFEST = "plugin.yaml"
 #: The major of the remote protocol that this SDK speaks, from the generated glue (G4-D9).
 MAJORS = zz_glue.MAJORS
 
+#: The most entries whose Hello was not followed by a Session that one process keeps.
+PENDING_HELLOS = 64
+
 
 class Conn:
     """The state of one connection of the transport, which carries one Hello and one session (decisions 2 and 5)."""
 
-    __slots__ = ("hello", "major", "session", "ended")
+    __slots__ = ("hello", "major", "session")
 
     def __init__(self):
         self.hello = False
         self.major = False
         self.session = False
-        #: ended is set when a session of the connection has ended, so that a new Hello on
-        #: a connection that the transport reuses is a new connection (decision 5).
-        self.ended = False
 
 
 class Host:
@@ -90,7 +91,7 @@ class Host:
             raise _listen.StartupError(f"the manifest beside the plugin's package: {exc}") from None
         declarations = _decl.declarations(module)
         host = cls(module, manifest, declarations, _listen.listen(environ), calls)
-        identify_bounds(host.version, host.definitions)
+        identify_bounds(host.version, host.definitions, host.plugin_id)
         return host
 
     def holds(self, ident: str) -> bool:
@@ -109,29 +110,42 @@ class Host:
 
     # The handshake and the session.
 
-    def conn(self, grpc_ctx) -> Conn:
-        """conn is the state of the connection that grpc_ctx is on."""
-        with self.lock:
-            return self.connections.setdefault(grpc_ctx.peer(), Conn())
-
     def hello(self, raw: bytes, grpc_ctx) -> bytes:
         """hello answers the call of the handshake (decisions 2, 3 and 19)."""
-        conn = self.conn(grpc_ctx)
+        _calls.check_identity(self, grpc_ctx, "Hello")
+        peer = grpc_ctx.peer()
+
+        def refuse_duplicate():
+            self.log.warning("refused a second Hello on its connection: peer %s", peer)
+            _calls.abort(grpc_ctx, errors.protocol("a second Hello on its connection"))
+
+        with self.lock:
+            refused = self.credentials is not None and peer in self.connections
+        if refused:
+            refuse_duplicate()
         # With TLS each connection has a peer of its own, and one connection carries one
         # Hello exchange (decisions 2 and 5), so a second Hello on one connection is
-        # refused. On a Unix socket every connection has the same peer string, so two
-        # connections cannot be told apart (the ceiling of G4-D48, reading 10 of the
-        # addition of 2026-12-01 under decision 35): a Hello there is a new connection,
-        # and the kernel side's reconnect is a new Hello.
-        if self.credentials is not None and conn.hello and not conn.ended:
-            self.log.warning("refused a second Hello on its connection: peer %s", grpc_ctx.peer())
-            _calls.abort(grpc_ctx, errors.protocol("a second Hello on its connection"))
-        conn.hello, conn.ended = True, False
+        # refused, whether or not its Session opened; the entry is removed when its
+        # session ends, so a later Hello from that peer string is a new connection. On a
+        # Unix socket every connection has the same peer string, so two connections cannot
+        # be told apart (the ceiling of G4-D48, reading 10 of the addition of 2026-12-01
+        # under decision 35): a Hello there replaces the entry, and the kernel side's
+        # reconnect is a new Hello. A Hello is validated before it changes any entry, so
+        # an invalid Hello leaves the map as it was; a completely initialized connection
+        # is published under the lock, with its common major, after the second-Hello
+        # check is repeated. Entries whose Hello was not followed by a Session are bounded
+        # to PENDING_HELLOS, the oldest evicted; a Session whose entry was evicted is
+        # refused protocol as a session that does not follow one Hello, and the proxy
+        # fails as decision 18 has it (a denial is not "not ready").
+        # Check the byte limit before any decode. For a smaller message,
+        # remotehost decodes the envelope as Empty before checking its fields.
         name, size = hello_bound(raw)
-        if name:
-            self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
-            _calls.abort(grpc_ctx, errors.bound(f"a Hello over the bound of {name}"))
         try:
+            if name and len(raw) <= errors.HELLO_BYTES:
+                empty_pb2.Empty.FromString(raw)
+            if name:
+                self.log.warning("refused a Hello over a bound: peer %s, bound %s, size %d, bytes %d", grpc_ctx.peer(), name, size, len(raw))
+                _calls.abort(grpc_ctx, errors.bound(f"a Hello over the bound of {name}"))
             message = handshake_pb2.Hello.FromString(raw)
         except DecodeError:
             self.log.warning("refused a Hello that does not decode: peer %s", grpc_ctx.peer())
@@ -139,11 +153,22 @@ class Host:
         if message.kind != handshake_pb2.KERNEL:
             self.log.warning("refused a Hello of another kind than KERNEL: peer %s, kind %d", grpc_ctx.peer(), message.kind)
             _calls.abort(grpc_ctx, errors.protocol(f"a Hello of kind {message.kind}, not KERNEL"))
+        conn = Conn()
+        conn.hello = True
+        conn.major = any(major in message.majors for major in MAJORS)
+        with self.lock:
+            refused = self.credentials is not None and peer in self.connections
+            if not refused:
+                self.connections[peer] = conn
+                pending = [p for p, c in self.connections.items() if c.hello and not c.session]
+                for oldest in pending[: max(0, len(pending) - PENDING_HELLOS)]:
+                    self.connections.pop(oldest, None)
+        if refused:
+            refuse_duplicate()
         entries = " ".join(f"{json.dumps(k)}={json.dumps(message.diagnostics[k])}" for k in sorted(message.diagnostics))
         self.log.info("accepted a Hello: peer %s, majors %s, diagnostics %s", grpc_ctx.peer(), list(message.majors), entries)
         if self.credentials is not None:
             self.log.info("the kernel: name %s, fingerprint %s", kernel_name(grpc_ctx), _calls.fingerprint(self.credentials.kernel_der))
-        conn.major = any(major in message.majors for major in MAJORS)
         if not conn.major:
             self.log.warning("no common major: kernel %s, plugin %s", list(message.majors), list(MAJORS))
         answer = handshake_pb2.Hello(majors=list(MAJORS), kind=handshake_pb2.PLUGIN, diagnostics=diagnostics())
@@ -151,20 +176,26 @@ class Host:
 
     def session(self, requests, grpc_ctx):
         """session serves the one session of a connection (decisions 4 and 5)."""
-        conn = self.connections.get(grpc_ctx.peer())
-        if conn is None or not conn.hello or not conn.major:
-            _calls.abort(grpc_ctx, errors.protocol("a session that does not follow one Hello with a common major on its connection"))
-        if self.credentials is not None and conn.session:
-            _calls.abort(grpc_ctx, errors.protocol("a second session on its connection"))
-        conn.session = True
-        return _session.Session(self, grpc_ctx, requests, ended=lambda: self.ended(grpc_ctx.peer())).run()
-
-    def ended(self, peer: str) -> None:
-        """ended marks the end of a session of peer: a Hello after it is a new connection."""
+        _calls.check_identity(self, grpc_ctx, "Session")
+        peer = grpc_ctx.peer()
         with self.lock:
             conn = self.connections.get(peer)
-            if conn is not None:
-                conn.session, conn.ended = False, True
+            refusal = None
+            if conn is None or not conn.hello or not conn.major:
+                refusal = errors.protocol("a session that does not follow one Hello with a common major on its connection")
+            elif conn.session:
+                refusal = errors.protocol("a second session on its connection")
+            else:
+                conn.session = True
+        if refusal is not None:
+            _calls.abort(grpc_ctx, refusal)
+        return _session.Session(self, grpc_ctx, requests, ended=lambda: self.ended(peer, conn)).run()
+
+    def ended(self, peer: str, conn: Conn | None = None) -> None:
+        """ended removes the connection of peer when its session ends (decision 5)."""
+        with self.lock:
+            if conn is None or self.connections.get(peer) is conn:
+                self.connections.pop(peer, None)
 
 
 def modules(definitions: list) -> list:
@@ -190,23 +221,101 @@ def diagnostics() -> dict:
 
 
 def hello_bound(raw: bytes) -> tuple[str, int]:
-    """hello_bound is the bound of decision 19 that a Hello passes, and the size it passed, or ("", 0)."""
+    """hello_bound is the bound of decision 19 that a Hello passes, and the size it passed, or ("", 0).
+
+    It reads the fields as encoded until a record does not parse, as remote.HelloBound does:
+    complete records before a malformed one still reach the bounds.
+    """
     if len(raw) > errors.HELLO_BYTES:
         return f"{errors.HELLO_BYTES} bytes", len(raw)
-    try:
-        message = handshake_pb2.Hello.FromString(raw)
-    except DecodeError:
-        return "", 0
-    if len(message.majors) > errors.HELLO_MAJORS:
-        return f"{errors.HELLO_MAJORS} majors", len(message.majors)
-    if len(message.diagnostics) > errors.HELLO_DIAGNOSTICS:
-        return f"{errors.HELLO_DIAGNOSTICS} diagnostics", len(message.diagnostics)
-    for key, value in message.diagnostics.items():
-        if len(key.encode("utf-8")) > errors.DIAGNOSTIC_KEY:
-            return f"a key of {errors.DIAGNOSTIC_KEY} bytes", len(key.encode("utf-8"))
-        if len(value.encode("utf-8")) > errors.DIAGNOSTIC_VALUE:
-            return f"a value of {errors.DIAGNOSTIC_VALUE} bytes", len(value.encode("utf-8"))
+    majors = entries = key = value = 0
+
+    for field_number, wire_type, data in _records(raw):
+        if field_number == 1 and wire_type == 0:
+            majors += 1
+        elif field_number == 1 and wire_type == 2:
+            majors += _packed_majors(data)
+        elif field_number == 3 and wire_type == 2:
+            entries += 1
+            for number, kind, part in _records(data):
+                if kind == 2 and number == 1:
+                    key = max(key, len(part))
+                elif kind == 2 and number == 2:
+                    value = max(value, len(part))
+
+    if majors > errors.HELLO_MAJORS:
+        return f"{errors.HELLO_MAJORS} majors", majors
+    if entries > errors.HELLO_DIAGNOSTICS:
+        return f"{errors.HELLO_DIAGNOSTICS} diagnostics", entries
+    if key > errors.DIAGNOSTIC_KEY:
+        return f"a key of {errors.DIAGNOSTIC_KEY} bytes", key
+    if value > errors.DIAGNOSTIC_VALUE:
+        return f"a value of {errors.DIAGNOSTIC_VALUE} bytes", value
     return "", 0
+
+
+def _records(data: bytes):
+    """Yield complete fields until the first malformed record, skipping nested groups."""
+    groups: list[int] = []
+    i, end = 0, len(data)
+    while i < end:
+        tag, i = _varint(data, i)
+        if i < 0:
+            return
+        number, wire_type = tag >> 3, tag & 7
+        if number < 1 or number > 0x7FFFFFFF:
+            return
+        if wire_type == 0:
+            _, next_i = _varint(data, i)
+            if next_i < 0:
+                return
+            value, i = data[i:next_i], next_i
+        elif wire_type in (1, 5):  # fixed-width fields are not used by Hello
+            i += 8 if wire_type == 1 else 4
+            continue
+        elif wire_type == 2:
+            length, next_i = _varint(data, i)
+            if next_i < 0 or length > end - next_i:
+                return
+            value, i = data[next_i : next_i + length], next_i + length
+        elif wire_type == 3:
+            groups.append(number)
+            continue
+        elif wire_type == 4:
+            if not groups or groups[-1] != number:
+                return
+            groups.pop()
+            continue
+        else:
+            return
+        if not groups:
+            yield number, wire_type, value
+
+
+def _varint(data: bytes, i: int) -> tuple[int, int]:
+    """_varint reads the varint of data at i and returns it with the next index, or (0, -1)."""
+    value = 0
+    for n in range(10):
+        if i + n >= len(data):
+            return 0, -1
+        byte = data[i + n]
+        if n == 9:
+            return (value | (byte << 63), i + 10) if byte <= 1 else (0, -1)
+        if byte < 0x80:
+            return value | (byte << (7 * n)), i + n + 1
+        value |= (byte & 0x7F) << (7 * n)
+    return 0, -1
+
+
+def _packed_majors(data: bytes) -> int:
+    """_packed_majors counts the varints of a packed majors field until its bytes end or one does not parse."""
+    count = i = 0
+    while i < len(data):
+        _, i = _varint(data, i)
+        if i < 0:
+            break
+        count += 1
+    return count
 
 
 def kernel_name(grpc_ctx) -> str:
@@ -216,8 +325,20 @@ def kernel_name(grpc_ctx) -> str:
     return ""
 
 
-def identify_bounds(version: str, definitions: list) -> None:
-    """identify_bounds refuses, at start, an Identify that would pass a bound of decision 19 (G4-D19)."""
+def identify_bounds(version: str, definitions: list, plugin: str = "") -> None:
+    """identify_bounds refuses, at start, an Identify field not valid UTF-8 or over a bound of decision 19
+    (ADR-041 decisions 10 and 19, and their additions of 2026-12-02 and 2026-12-03; G4-D18 and G4-D19)."""
+
+    def checked(field: str, value: str) -> None:
+        try:
+            _text.check(field, value)
+        except _text.Utf8Error as exc:
+            raise _listen.StartupError(str(exc)) from None
+
+    checked("aiops.remote.v0.Identify.version", version)
+    checked("aiops.remote.v0.Identify.plugin", plugin)
+    for definition in definitions:
+        checked("aiops.remote.v0.Identify.definitions", definition)
     if len(version.encode("utf-8")) > errors.IDENTIFY_VERSION:
         raise _listen.StartupError(f"the version of {MANIFEST} is of {len(version.encode('utf-8'))} bytes, over the bound of {errors.IDENTIFY_VERSION}")
     if len(definitions) > errors.IDENTIFY_DEFINITIONS:

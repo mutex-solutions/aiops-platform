@@ -67,7 +67,7 @@ key operations: operations
 key reload: reload
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:a5c6e49a3041b1af831ed88ac9bdbc4b1bad3e471228b332bb5a7d148d4ed7f6 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:f9a3c7d53f8fcea8379d068fd5c89e1312f4fc15d81eb7b10d95f0fbf676f1e9 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

@@ -151,6 +151,12 @@ func (a *activation) Callback(ctx context.Context, definition, method string, pa
 		return nil, inactive(remote.ReasonInactive)
 	}
 	res, err := a.s.call(ctx, func() (*remotev0.PluginFrame, error) {
+		a.mu.Lock()
+		live := a.active
+		a.mu.Unlock()
+		if !live {
+			return nil, inactive(remote.ReasonInactive)
+		}
 		left := time.Until(deadline)
 		if err := ctx.Err(); err != nil {
 			return nil, err

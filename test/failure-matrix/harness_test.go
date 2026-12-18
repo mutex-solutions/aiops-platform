@@ -85,6 +85,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/examples/caller"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
+	testdist "github.com/mutex-solutions/aiops-platform/test/dist"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 )
@@ -589,10 +590,51 @@ func activeFiber(s harness.Snapshot, row string) uint64 {
 	return id
 }
 
+// timedSnapshot is a snapshot together with the time it was observed.
+type timedSnapshot struct {
+	harness.Snapshot
+	at time.Time
+}
+
+// unmountWatch follows one fiber's observations. Each observation carries the
+// time its snapshot was read; the watch reads no wall clock, so its timing is
+// the time the caller observed each sample (G5-D41).
+type unmountWatch struct {
+	id         uint64
+	deadline   time.Duration
+	lastActive time.Time
+	haveActive bool
+}
+
+// newUnmountWatch starts the watch for fiber id from before, the last snapshot
+// observed before the live generation. Its observation time is the seed, so
+// the later submission of the generation never moves it.
+func newUnmountWatch(id uint64, deadline time.Duration, before timedSnapshot) *unmountWatch {
+	w := &unmountWatch{id: id, deadline: deadline}
+	w.observe(before)
+	return w
+}
+
+// observe folds one observed snapshot into w, returning whether the fiber is
+// absent or its dispose deadline passed since the last ACTIVE observation, and
+// the time elapsed from that observation.
+func (w *unmountWatch) observe(s timedSnapshot) (done bool, elapsed time.Duration) {
+	i := slices.IndexFunc(s.Kernel, func(f teststate.Fiber) bool { return f.ID == w.id })
+	if i >= 0 && s.Kernel[i].State == "ACTIVE" {
+		w.lastActive = s.at
+		w.haveActive = true
+	}
+	if !w.haveActive {
+		return false, 0
+	}
+	elapsed = s.at.Sub(w.lastActive)
+	return i < 0 || elapsed >= w.deadline, elapsed
+}
+
 // Check the observed unmount as well as the kernel's own deadline verdict.
 // Use the last ACTIVE sample and the first absence, even if no poll saw
 // UNLOADING. The archived verdict also catches overruns between samples.
-func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func() time.Duration) error {
+func checkUnmount(proc *harness.Proc, id uint64, before timedSnapshot, left func() time.Duration) error {
 	limits, err := boot.ParseLimits("limits.yaml", []byte(harness.Limits))
 	if err != nil {
 		return err
@@ -600,17 +642,18 @@ func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func
 	if id == 0 {
 		return fmt.Errorf("no unique active fiber before disable")
 	}
+	w := newUnmountWatch(id, limits.DisposeDeadline, before)
+	if !w.haveActive {
+		return fmt.Errorf("fiber %d is not ACTIVE in the last observation before disable", id)
+	}
 	var elapsed time.Duration
 	s, ok := proc.Until(left(), func(s harness.Snapshot) bool {
 		if !s.HaveKernel || s.Exited {
 			return false
 		}
-		i := slices.IndexFunc(s.Kernel, func(f teststate.Fiber) bool { return f.ID == id })
-		if i >= 0 && s.Kernel[i].State == "ACTIVE" {
-			lastActive = time.Now()
-		}
-		elapsed = time.Since(lastActive)
-		return i < 0 || elapsed >= limits.DisposeDeadline
+		var done bool
+		done, elapsed = w.observe(timedSnapshot{Snapshot: s, at: time.Now()})
+		return done
 	})
 	if !ok {
 		return fmt.Errorf("no unmount of fiber %d before exit or cell timeout: %s", id, status(s))
@@ -619,6 +662,208 @@ func checkUnmount(proc *harness.Proc, id uint64, lastActive time.Time, left func
 		return fmt.Errorf("fiber %d: %s since last ACTIVE, want unmounted within %s", id, elapsed, limits.DisposeDeadline)
 	}
 	return nil
+}
+
+// logResolution is the millisecond resolution of slog's text timestamps. A
+// lower bound on a duration measured from two such timestamps allows this
+// one millisecond and no more (G5-D4).
+const logResolution = time.Millisecond
+
+var logTimeField = regexp.MustCompile(`^time=(\S+) `)
+
+// logTimestamp reads the timestamp with which slog wrote a log line.
+func logTimestamp(line string) (time.Time, error) {
+	m := logTimeField.FindStringSubmatch(line)
+	if m == nil {
+		return time.Time{}, fmt.Errorf("log line has no timestamp: %q", strings.TrimSpace(line))
+	}
+	at, err := time.Parse(time.RFC3339Nano, m[1])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("log timestamp %q: %w", m[1], err)
+	}
+	return at, nil
+}
+
+// logField matches a complete field in the fixed log format of the test distribution.
+func logField(line, field string) bool {
+	return slices.Contains(strings.Fields(line), field)
+}
+
+func lossLineFor(line, instance string) bool {
+	return strings.Contains(line, `msg="the session with a remote instance was lost:`) && logField(line, "plugin="+instance)
+}
+
+func reportLineFor(line, instance string) bool {
+	return strings.Contains(line, `msg="sidecars-static: a report holds the instance as not ready"`) && logField(line, "instance="+instance)
+}
+
+func reconnectLineFor(line, instance string) bool {
+	return strings.Contains(line, `msg="the handshake with a remote instance got no answer:`) &&
+		logField(line, "plugin="+instance) && logField(line, "step=reconnect")
+}
+
+// checkReconnectEnd follows the log of the stopped remote instance for the
+// same instance id through three observations in order: the loss of a session,
+// the sidecars report that holds it as not ready, and the proxy's
+// step=reconnect line after that report. The configured budget, not a budget
+// value the log line itself carries, must have passed from the loss to the
+// report, allowing one millisecond for slog's timestamp truncation. A later
+// loss starts the budget again (G5-D4; ADR-041 decision 18).
+func checkReconnectEnd(out, instance string, budget time.Duration) error {
+	const (
+		wantLoss = iota
+		wantReport
+		wantReconnect
+	)
+	state := wantLoss
+	var lossAt, reportAt time.Time
+	for line := range strings.Lines(out) {
+		switch {
+		case lossLineFor(line, instance):
+			at, err := logTimestamp(line)
+			if err != nil {
+				return fmt.Errorf("the loss line: %w", err)
+			}
+			lossAt, state = at, wantReport
+		case state == wantReport && reportLineFor(line, instance):
+			at, err := logTimestamp(line)
+			if err != nil {
+				return fmt.Errorf("the report line: %w", err)
+			}
+			if elapsed := at.Sub(lossAt); elapsed < budget-logResolution {
+				return fmt.Errorf("the reconnect report came %v after the loss at %s, want the configured budget %v (log resolution %v) before it",
+					elapsed, logTime(lossAt), budget, logResolution)
+			}
+			reportAt, state = at, wantReconnect
+		case state == wantReconnect && reconnectLineFor(line, instance):
+			at, err := logTimestamp(line)
+			if err != nil {
+				return fmt.Errorf("the step=reconnect line: %w", err)
+			}
+			if at.Before(reportAt) {
+				return fmt.Errorf("the step=reconnect line at %s precedes its report at %s", logTime(at), logTime(reportAt))
+			}
+			return nil
+		}
+	}
+	switch state {
+	case wantLoss:
+		return fmt.Errorf("no loss and report at the end of the reconnect budget")
+	case wantReport:
+		return fmt.Errorf("no report after the loss at %s for %s", logTime(lossAt), instance)
+	default:
+		return fmt.Errorf("no step=reconnect line after the report at %s for %s", logTime(reportAt), instance)
+	}
+}
+
+const reconnectInstance = "aiops-test/stub-remote-hang"
+
+// logTime formats a fixed observation time in the millisecond form of slog.
+func logTime(t time.Time) string {
+	return t.Format("2006-01-02T15:04:05.000Z07:00")
+}
+
+func lossLine(at time.Time, loggedBudget string) string {
+	return fmt.Sprintf(`time=%s level=WARN msg="the session with a remote instance was lost: its calls fail at once with UNAVAILABLE behind the dispatcher's breaker while the proxy dials again within the reconnect budget" plugin=aiops-test/stub-remote-hang endpoint=stub-remote-hang.invalid:7443 budget=%s error="kernelside: the session was lost: no Pong within 1s"
+`, logTime(at), loggedBudget)
+}
+
+func reportLine(at time.Time) string {
+	return fmt.Sprintf(`time=%s level=INFO msg="sidecars-static: a report holds the instance as not ready" plugin=aiops/sidecars-static instance=aiops-test/stub-remote-hang attempt=1
+`, logTime(at))
+}
+
+func reconnectLine(at time.Time) string {
+	return fmt.Sprintf(`time=%s level=WARN msg="the handshake with a remote instance got no answer: reported to sidecars, the row waits for the next offer of its endpoint" plugin=aiops-test/stub-remote-hang step=reconnect endpoint=stub-remote-hang.invalid:7443 attempt=1 reason="the instance of aiops-test/stub-remote-hang did not answer"
+`, logTime(at))
+}
+
+// reconnectLog builds the process output of a lost session, a sidecars report
+// and the proxy line of step=reconnect at fixed observation times.
+func reconnectLog(loss, report, reconnect time.Time, loggedBudget string) string {
+	return lossLine(loss, loggedBudget) + reportLine(report) + reconnectLine(reconnect)
+}
+
+// The harness must hold the sidecars report to the configured reconnect
+// budget measured from the loss, not only to the presence of the log strings
+// and not to a shorter budget the log line itself claims. The observation
+// times are fixed, so the case uses no wall clock.
+func TestReconnectBudgetBeforeReport(t *testing.T) {
+	loss := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	budget := testdist.ReconnectBudget
+	good := reconnectLog(loss, loss.Add(budget+2*time.Millisecond), loss.Add(budget+2*time.Millisecond), "5s")
+	if err := checkReconnectEnd(good, reconnectInstance, budget); err != nil {
+		t.Fatalf("a report after the configured budget is refused: %v", err)
+	}
+	// The log line's budget claim does not lower the configured budget.
+	longClaim := reconnectLog(loss, loss.Add(budget+2*time.Millisecond), loss.Add(budget+2*time.Millisecond), "3s")
+	if err := checkReconnectEnd(longClaim, reconnectInstance, budget); err != nil {
+		t.Fatalf("a report after the configured budget with a shorter log claim is refused: %v", err)
+	}
+	// The lower bound allows the one millisecond that slog's timestamp
+	// truncation can remove, and no more.
+	edge := reconnectLog(loss, loss.Add(budget-logResolution), loss.Add(budget-logResolution), "5s")
+	if err := checkReconnectEnd(edge, reconnectInstance, budget); err != nil {
+		t.Fatalf("a report one log tick before the configured budget is refused: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{"a report 4s after the loss", reconnectLog(loss, loss.Add(4*time.Second), loss.Add(4*time.Second), "5s")},
+		{"a 4s report with a 3s log budget claim", reconnectLog(loss, loss.Add(4*time.Second), loss.Add(4*time.Second), "3s")},
+		{"a report 2ms before the configured budget", reconnectLog(loss, loss.Add(budget-2*time.Millisecond), loss.Add(budget-2*time.Millisecond), "5s")},
+		{"the report before the loss", reportLine(loss.Add(budget)) + reconnectLine(loss.Add(budget)) + lossLine(loss, "5s")},
+		{"a report for another instance", strings.Replace(good, "instance="+reconnectInstance, "instance=aiops-test/other", 1)},
+		{"a loss for another instance", strings.Replace(good, "plugin="+reconnectInstance, "plugin=aiops-test/other", 1)},
+		{"a later loss starts a new budget", lossLine(loss, "5s") + lossLine(loss.Add(3*time.Second), "5s") + reportLine(loss.Add(5*time.Second)) + reconnectLine(loss.Add(5*time.Second))},
+		{"a report without step=reconnect", lossLine(loss, "5s") + reportLine(loss.Add(5*time.Second))},
+		{"a reconnect line before its report", lossLine(loss, "5s") + reconnectLine(loss.Add(5*time.Second)) + reportLine(loss.Add(5*time.Second))},
+		{"a reconnect line stamped before its report", lossLine(loss, "5s") + reportLine(loss.Add(5*time.Second)) + reconnectLine(loss.Add(5*time.Second-time.Millisecond))},
+		{"a loss without a timestamp", strings.Replace(lossLine(loss, "5s"), "time=", "no-time=", 1) + reportLine(loss.Add(5*time.Second)) + reconnectLine(loss.Add(5*time.Second))},
+	} {
+		if err := checkReconnectEnd(tc.out, reconnectInstance, budget); err == nil {
+			t.Errorf("%s was accepted", tc.name)
+		}
+	}
+}
+
+// The seeding of checkUnmount must be the actual time the last ACTIVE sample
+// was observed, not the later time the live generation was submitted: a delay
+// between the observation and the submission must not hide a disposal past the
+// deadline. The observation times are fixed, so the case uses no wall clock.
+func TestUnmountSeedsFromLastActiveObservation(t *testing.T) {
+	observed := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	before := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}}}, at: observed}
+	absent := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1200 * time.Millisecond)}
+	deadline := time.Second
+	w := newUnmountWatch(7, deadline, before)
+	gone, elapsed := w.observe(absent)
+	if !gone || elapsed != absent.at.Sub(observed) {
+		t.Fatalf("fiber 7 absent %v after its last ACTIVE observation: gone=%v elapsed=%v, want gone at the dispose deadline %v", absent.at.Sub(observed), gone, elapsed, deadline)
+	}
+}
+
+// Controlled observations: an ACTIVE sample resets the clock to the time that
+// sample was observed, and the deadline is measured from the last such sample.
+func TestUnmountWatchUsesObservationTimes(t *testing.T) {
+	observed := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	deadline := time.Second
+	before := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}}}, at: observed}
+	w := newUnmountWatch(7, deadline, before)
+	active := timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true, Kernel: []teststate.Fiber{{ID: 7, Plugin: "acme/fault", State: "ACTIVE"}, {ID: 8, Plugin: "other", State: "ACTIVE"}}}, at: observed.Add(300 * time.Millisecond)}
+	gone, elapsed := w.observe(active)
+	if gone || elapsed != 0 {
+		t.Fatalf("an ACTIVE sample at 300 ms: gone=%v elapsed=%v, want the clock reset at that sample", gone, elapsed)
+	}
+	gone, elapsed = w.observe(timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1299 * time.Millisecond)})
+	if !gone || elapsed != 999*time.Millisecond {
+		t.Fatalf("absent at 1299 ms: gone=%v elapsed=%v, want the watch to stop on absence at 999 ms", gone, elapsed)
+	}
+	gone, elapsed = w.observe(timedSnapshot{Snapshot: harness.Snapshot{HaveKernel: true}, at: observed.Add(1300 * time.Millisecond)})
+	if !gone || elapsed != deadline {
+		t.Fatalf("absent at 1300 ms: gone=%v elapsed=%v, want done at the deadline %v", gone, elapsed, deadline)
+	}
 }
 
 // fallbackRound drives example-caller until the dispatcher answers the
@@ -714,7 +959,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 	left := func() time.Duration { return max(time.Until(deadline), time.Millisecond) }
 
 	needsBoot := p.live != "" || p.trigger
-	var before harness.Snapshot
+	var before timedSnapshot
 	if needsBoot {
 		// The process must be running healthy before the live generation or the
 		// trigger. A boot that fails here is a failed cell, not a pass.
@@ -728,12 +973,15 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 					return false
 				}
 			}
-			return s.Running() && s.State.Ready && (!p.rejected || settled(s))
+			if !(s.Running() && s.State.Ready && (!p.rejected || settled(s))) {
+				return false
+			}
+			before = timedSnapshot{Snapshot: s, at: time.Now()}
+			return true
 		})
 		if !ok {
 			return result{problems: []string{"the process did not boot healthy before the fault: " + status(s)}, output: s.Output}
 		}
-		before = s
 	}
 	if p.live != "" {
 		if refsFile != "" {
@@ -748,12 +996,11 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 		if err := os.WriteFile(livePath, body, 0o644); err != nil {
 			return fail("%v", err)
 		}
-		submitted := time.Now()
 		if err := proc.Submit("1"); err != nil {
 			return fail("%v", err)
 		}
 		if p.remote != "" && !p.rolledBack {
-			if err := checkUnmount(proc, activeFiber(before, p.row("fault")), submitted, left); err != nil {
+			if err := checkUnmount(proc, activeFiber(before.Snapshot, p.row("fault")), before, left); err != nil {
 				return fail("%v", err)
 			}
 		}
@@ -790,17 +1037,18 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				last = rolledBackProblems(p, s)
 			}
 			if p.rejected { // also when the diagnostic is missing: what reload did says why
-				last = append(last, rejectedProblems(before, s)...)
+				last = append(last, rejectedProblems(before.Snapshot, s)...)
 			}
-			if p.stop == "trigger" && (!strings.Contains(s.Output, "the session with a remote instance was lost") ||
-				!strings.Contains(s.Output, "step=reconnect") || !strings.Contains(s.Output, "a report holds the instance as not ready")) {
-				last = append(last, "no loss and report at the end of the reconnect budget")
+			if p.stop == "trigger" {
+				if err := checkReconnectEnd(s.Output, "aiops-test/"+p.remote, testdist.ReconnectBudget); err != nil {
+					last = append(last, err.Error())
+				}
 			}
 			if p.remote != "" && p.live != "" && !p.rolledBack {
 				// 20.3: the kernel measures disposal, not the time to notice
 				// the submission, compose, admit and plan the generation.
 				row := p.row("fault")
-				id := activeFiber(before, row)
+				id := activeFiber(before.Snapshot, row)
 				r, found := s.Row(row)
 				var disposed map[uint64]bool
 				read := proc.ReadJSON(teststate.DisposedFile, &disposed)
@@ -819,7 +1067,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 				}
 			}
 			for _, row := range p.steady {
-				if was, now := activeFiber(before, row), activeFiber(s, row); was == 0 || now != was {
+				if was, now := activeFiber(before.Snapshot, row), activeFiber(s, row); was == 0 || now != was {
 					last = append(last, fmt.Sprintf("the active fiber of %s changed from %d to %d", row, was, now))
 				}
 			}

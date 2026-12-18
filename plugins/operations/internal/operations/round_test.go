@@ -49,6 +49,25 @@ func TestImageJSONHoldsItsMembersOnce(t *testing.T) {
 	}
 }
 
+// A remote removal still names the profile items it kept after dropping the
+// enabled field, even when it also checks other profiles (ADR-047 decision 10).
+func TestRemoveNamesTheRemoteProfileItemItKeeps(t *testing.T) {
+	l, home := site(t, newUnitBox())
+	const layer = "profiles/dev/aiops.patch.yml"
+	put(t, Home{Dir: home}, layer, "- {id: 'echo-remote:echo', enabled: true, config: {level: 2}}\n")
+	ch, err := l.Remove(t.Context(), def.RemoveRequest{Caller: caller(), Home: home, Profile: "dev", ID: "acme/echo-remote"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []map[string]any
+	if err := readYAML(filepath.Join(home, layer), &items); err != nil || len(items) != 1 || items[0]["id"] != "echo-remote:echo" || items[0]["enabled"] != nil || items[0]["config"] == nil {
+		t.Fatalf("the kept profile layer: %v, %v", items, err)
+	}
+	if !strings.Contains(strings.Join(ch.Notes, "\n"), `kept in `+layer+`: {"config":{"level":2},"id":"echo-remote:echo"}`) {
+		t.Errorf("notes %q do not name the kept item of %s", ch.Notes, layer)
+	}
+}
+
 // In a process whose toolbox carries no Unit, Remove stops nothing, so it keeps the files
 // of the unit and the instance, which the command run on the host needs to stop the unit,
 // and a note says so (ADR-047 decision 37; ADR-061 decision 49).

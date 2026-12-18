@@ -98,32 +98,36 @@ func TestPythonTemplateManifest(t *testing.T) {
 			`manifestVersion = "1.0"`, `id = "acme/stamper-utc"`, `version = "0.1.0"`, `title = "Stamper Utc"`,
 			`license = "Apache-2.0"`, `publisher = {id = "acme"}`, `stability = "experimental"`,
 			`scope = ["process"]`, `runtimes = ["remote"]`, `entrypoint = "python -m acme_stamper_utc"`,
-			"[python]\nmodule = \"acme_stamper_utc\"\n",
 		} {
 			if !strings.Contains(manifest, w) {
 				t.Errorf("%s: plugin.toml lacks %q:\n%s", reg, w, manifest)
 			}
 		}
+		if !strings.Contains(manifest, "[python]\nmodule = \"acme_stamper_utc.__main__\"\n") {
+			t.Errorf("%s: plugin.toml does not name the package's __main__:\n%s", reg, manifest)
+		}
 	}
 }
 
-// The package of the template declares one contribution of the registry with the config
-// class whose name defaults to the plugin's, the registration under config.name, one
-// method per call of the registry raising NotImplementedError('not implemented'), and
-// serve() under __main__ (ADR-041 decision 29; ADR-048 decisions 31 and 47; G4-D11).
+// The package's __main__ declares one contribution of the registry with the config class
+// whose name defaults to the plugin's, the registration under config.name, one method per
+// call of the registry raising NotImplementedError('not implemented'), and serve() under
+// its guard; the package's __init__ declares nothing (ADR-041 decision 29; ADR-048
+// decisions 31 and 47; ADR-061 decision 51; G4-D11).
 func TestPythonTemplatePackage(t *testing.T) {
 	for _, reg := range pyRegistries(t) {
 		files := pythonTemplate(t, reg)
-		module := string(files["acme_stamper_utc/__init__.py"])
+		module := string(files["acme_stamper_utc/__main__.py"])
 		for _, w := range []string{
 			"from dataclasses import dataclass", "from aiops_sdk import contributes",
 			"from aiops_sdk.defs import " + reg + "_v0", "@dataclass", "class Config:",
 			`name: str = "stamper-utc"`, "@contributes(" + reg + "_v0.DEFINITION, config=Config)",
 			"def registration_name(self, config):", "return config.name",
 			`raise NotImplementedError("not implemented")`,
+			"if __name__ == \"__main__\":\n    from aiops_sdk import serve\n\n    serve()",
 		} {
 			if !strings.Contains(module, w) {
-				t.Errorf("%s: the package lacks %q:\n%s", reg, w, module)
+				t.Errorf("%s: __main__ lacks %q:\n%s", reg, w, module)
 			}
 		}
 		src, err := os.ReadFile(filepath.Join("..", "..", "sdk", "def", reg, "v0", reg+".proto"))
@@ -134,13 +138,12 @@ func TestPythonTemplatePackage(t *testing.T) {
 			if rpc, ok := strings.CutPrefix(line, "  rpc "); ok {
 				method := strings.ToLower(rpc[:strings.Index(rpc, "(")])
 				if !strings.Contains(module, "\n    def "+method+"(self, ctx, ") {
-					t.Errorf("%s: the package has no stub for the call %s:\n%s", reg, method, module)
+					t.Errorf("%s: __main__ has no stub for the call %s:\n%s", reg, method, module)
 				}
 			}
 		}
-		if main := string(files["acme_stamper_utc/__main__.py"]); !strings.Contains(main, `if __name__ == "__main__":`) || !strings.Contains(main, "serve()") ||
-			strings.Contains(main, "@contributes(") {
-			t.Errorf("%s: __main__ does not run serve() alone:\n%s", reg, main)
+		if init := string(files["acme_stamper_utc/__init__.py"]); strings.Contains(init, "@contributes(") {
+			t.Errorf("%s: __init__ declares the contribution, which ADR-061 decision 51 puts in __main__:\n%s", reg, init)
 		}
 		test := string(files["tests/test_acme_stamper_utc.py"])
 		if !strings.Contains(test, "from aiops_sdk.testing import host") || !strings.Contains(test, `with host(plugin=".") as h:`) ||
@@ -186,21 +189,26 @@ func TestPythonTemplateDependencies(t *testing.T) {
 func TestPythonTemplateContainerfile(t *testing.T) {
 	e := baseImage(t)
 	file := string(pythonTemplate(t, "stampers")["Containerfile"])
-	for _, w := range []string{"FROM docker.io/library/python@" + e.Images[0].Ref, "COPY . /plugin", "WORKDIR /plugin",
+	for _, w := range []string{"COPY . /plugin", "WORKDIR /plugin",
 		"RUN pip install --no-index --find-links wheels --only-binary=:all: --require-hashes --no-deps -r constraints.txt",
 		"RUN pip install --no-index --find-links wheels --no-deps -r requirements.txt", "RUN pip check"} {
 		if !strings.Contains(file, w) {
 			t.Errorf("the Containerfile lacks %q:\n%s", w, file)
 		}
 	}
-	if !strings.HasPrefix(e.Images[0].Ref, "sha256:") || e.Images[0].Key != "the base image of the Containerfile of the template" {
-		t.Errorf("the entry python-base-image names %+v, want the manifest digest under the name of the build file", e.Images)
+	if !strings.Contains(file, "FROM "+e.Images[0].Ref) {
+		t.Errorf("the Containerfile lacks %q:\n%s", "FROM "+e.Images[0].Ref, file)
+	}
+	repo, digest, ok := strings.Cut(e.Images[0].Ref, "@")
+	if !ok || repo != "docker.io/library/python" || !strings.HasPrefix(digest, "sha256:") || e.Images[0].Key != "the base image of the Containerfile of the template" {
+		t.Errorf("the entry python-base-image names %+v, want docker.io/library/python@sha256:<digest> under the name of the build file", e.Images)
 	}
 }
 
 // The notices: NOTICE is python/'s, byte for byte, and THIRD_PARTY_LICENSES holds one text
 // per item of the base image entry's contains, its first line naming the item, the image
 // and the layer digest that it was read from (G4-D32; licence record 12.6).
+// The entry's aggregate licence is the exact set of terms of its contains, in no order.
 func TestPythonTemplateNotices(t *testing.T) {
 	notice, err := os.ReadFile(filepath.Join("..", "..", "python", "NOTICE"))
 	if err != nil {
@@ -210,6 +218,14 @@ func TestPythonTemplateNotices(t *testing.T) {
 	files := pythonTemplate(t, "echoers")
 	if !bytes.Equal(files["NOTICE"], notice) {
 		t.Errorf("NOTICE is not python/NOTICE")
+	}
+	repo, digestPart, hasDigest := strings.Cut(e.Images[0].Ref, "@")
+	digest := e.Images[0].Ref
+	if hasDigest {
+		digest = digestPart
+	}
+	if !hasDigest || repo != "docker.io/library/python" || !strings.HasPrefix(digest, "sha256:") {
+		t.Errorf("the entry python-base-image names %+v, want docker.io/library/python@sha256:<digest> for its notice headers", e.Images)
 	}
 	texts := map[string]string{}
 	for name, text := range files {
@@ -228,7 +244,7 @@ func TestPythonTemplateNotices(t *testing.T) {
 				continue
 			}
 			found = true
-			for _, w := range []string{e.Images[0].Ref, "sha256:", "licence record 12.6"} {
+			for _, w := range []string{digest, "sha256:", "licence record 12.6"} {
 				if !strings.Contains(first, w) {
 					t.Errorf("%s begins %q, which names no %q", name, first, w)
 				}
@@ -237,6 +253,13 @@ func TestPythonTemplateNotices(t *testing.T) {
 		if !found {
 			t.Errorf("THIRD_PARTY_LICENSES holds no text for the item %q of the base image's contains", c.Package)
 		}
+	}
+	ids := strings.Split(e.Licence, " AND ")
+	slices.Sort(ids)
+	want := append(slices.Clone(wantPipLicence), "LicenseRef-debian-13-package-database")
+	slices.Sort(want)
+	if !slices.Equal(ids, want) {
+		t.Errorf("%s: the register records the aggregate licence %q, want all of %q", e.ID, e.Licence, want)
 	}
 }
 
@@ -254,8 +277,12 @@ func TestPythonPipNoticeNamesItsMember(t *testing.T) {
 // The image's wheel omits its vendors' licence files. The digest covers the
 // 21 texts from the matching source release with their version and path headings
 // (licence record 12.6.1). A missing or truncated text must fail the template job.
+// The digest stops at ## Additional notices, which heads the author files of pip and
+// Pygments. That tail has a digest of its own, because trimming it in the template and
+// the example together leaves both this digest and the example's comparison intact.
 func TestPythonPipNoticeCarriesTheVendorTexts(t *testing.T) {
 	const want = "81055ce48b1510d4afdf4bdf637a6d82903e45171a3204b798e4895448d5c378"
+	const authorsWant = "68c9bd875916ce9bb2f7341eacd5a2100433888dd64502460b1711563ac2c820"
 	notice := pythonTemplate(t, "stampers")["THIRD_PARTY_LICENSES/pip-LICENSE.txt"]
 	start := bytes.Index(notice, []byte("## CacheControl 0.14.1: cachecontrol/LICENSE.txt\n"))
 	end := bytes.Index(notice, []byte("## Additional notices\n"))
@@ -264,20 +291,33 @@ func TestPythonPipNoticeCarriesTheVendorTexts(t *testing.T) {
 	} else if sum := sha256.Sum256(notice[start:end]); hex.EncodeToString(sum[:]) != want {
 		t.Errorf("pip vendor texts: SHA-256 %x, want %s", sum, want)
 	}
+	// Under that heading are pip's AUTHORS.txt from the wheel, SHA-256
+	// 1eace90552df4f5941b61a907e20e555e16483ae6127b650bef5a1a2af8102c0, and Pygments'
+	// AUTHORS from the matching source release, SHA-256
+	// 444102887ca434ca85baa124dfae803cdbd67ba8ab4943aaa24ebb13712fb73c, with the
+	// headings that name them (licence record 12.6.1).
+	if end < 0 || end+len("## Additional notices\n") >= len(notice) {
+		t.Error("pip notice lacks the author files of pip and Pygments")
+	} else if sum := sha256.Sum256(notice[end:]); hex.EncodeToString(sum[:]) != authorsWant {
+		t.Errorf("pip additional notices: SHA-256 %x, want %s", sum, authorsWant)
+	}
 	for _, c := range baseImage(t).Contains {
 		if c.Package != "pip 25.0.1" {
 			continue
 		}
-		terms := strings.Fields(c.Licence)
-		for _, id := range []string{"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Python-2.0.1", "0BSD"} {
-			if !slices.Contains(terms, id) {
-				t.Errorf("%s: licence %q lacks %s", c.Package, c.Licence, id)
-			}
+		ids := strings.Split(c.Licence, " AND ")
+		slices.Sort(ids)
+		if !slices.Equal(ids, wantPipLicence) {
+			t.Errorf("%s: the register records the licence %q, want all of %q", c.Package, c.Licence, wantPipLicence)
 		}
 		return
 	}
 	t.Error("the base image entry lists no pip 25.0.1")
 }
+
+// wantPipLicence are the licence terms of the entry's pip 25.0.1 item, the terms of the
+// vendor texts its notice carries (licence record 12.6.1), sorted for the set comparison.
+var wantPipLicence = []string{"0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "MPL-2.0", "Python-2.0.1"}
 
 // The shared workflow sets the interpreter up where the Go template pins the toolchain:
 // actions/setup-python at its commit, with python-version 3.12.16, and no setup-go
@@ -433,9 +473,11 @@ type item struct {
 
 // baseEntry is the register entry of the base image that the template's Containerfile
 // names, as the register reads it (ADR-054 decision 32; G4-D25): the digest of its image,
-// the name the build file holds it under, and the items of contains.
+// its aggregate licence, the name the build file holds it under, and the items of
+// contains.
 type baseEntry struct {
 	ID       string
+	Licence  string
 	Images   []struct{ Ref, Key string }
 	Contains []item
 }
@@ -470,6 +512,8 @@ func baseImage(t testing.TB) baseEntry {
 	}
 	for i := begin + 1; i < end; i++ {
 		switch {
+		case strings.HasPrefix(lines[i], "    licence: "):
+			e.Licence = strings.TrimPrefix(lines[i], "    licence: ")
 		case strings.HasPrefix(lines[i], "    images:") && i+1 < end:
 			e.Images = append(e.Images, struct{ Ref, Key string }{
 				Ref: field(lines[i+1], `{ref: "`, `"`), Key: field(lines[i+1], ", key: ", "}")})
@@ -492,8 +536,8 @@ func baseImage(t testing.TB) baseEntry {
 			}
 		}
 	}
-	if e.ID != "python-base-image" || len(e.Images) != 1 || len(e.Contains) == 0 {
-		t.Fatalf("the upstream register holds no entry python-base-image with one image and its contains: %+v", e)
+	if e.ID != "python-base-image" || e.Licence == "" || len(e.Images) != 1 || len(e.Contains) == 0 {
+		t.Fatalf("the upstream register holds no entry python-base-image with its aggregate licence, one image and its contains: %+v", e)
 	}
 	return e
 }

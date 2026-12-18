@@ -33,7 +33,7 @@ func caller() def.Caller {
 }
 
 // generate writes a key pair under dir and returns its prefix.
-func generate(t *testing.T, l Library, dir, name string) string {
+func generate(t testing.TB, l Library, dir, name string) string {
 	t.Helper()
 	prefix := filepath.Join(dir, name)
 	if _, err := l.GenerateKey(t.Context(), def.KeyRequest{Caller: caller(), Prefix: prefix}); err != nil {

@@ -271,8 +271,8 @@ type ReleasePlugin struct {
 }
 
 // BuildRequest is what the builder builds (ADR-044): dist.yaml, the module cache, the
-// mirrors by prefix, the modules whose version may be raised and the builder, "image"
-// or "local"; for smoke and verify the plugin directory, or the module path, version
+// mirrors by prefix, the modules whose version may be raised and which builder runs,
+// "image" or "local"; for smoke and verify the plugin directory, or the module path, version
 // and sum, with the release it runs against.
 type BuildRequest struct {
 	DistYAML, ModCache            string
@@ -345,12 +345,16 @@ type SuiteReport struct {
 
 // SuiteResult is the run of one definition's suite, or of the plugin's own tests: each
 // failed obligation or test by its id, and each test that skipped by its name.
+// OwnFailed holds the failures of the plugin's own tests, which run under -race,
+// apart from Failed, which holds the failures of an activation of a remote process or
+// of an obligation (added at 0.6; S2b report §4 (aq) 15).
 type SuiteResult struct {
-	Name     string
-	Revision int
-	Halves   []string
-	Failed   []string
-	Skipped  []string
+	Name      string
+	Revision  int
+	Halves    []string
+	Failed    []string
+	Skipped   []string
+	OwnFailed []string
 }
 
 // TemplateRequest names a template: a registry or "connector", the plugin id, the

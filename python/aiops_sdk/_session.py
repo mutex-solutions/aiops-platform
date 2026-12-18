@@ -30,6 +30,15 @@ from ._wire import remote_v0_pb2
 END = object()
 
 
+def json_value(raw: bytes):
+    """json_value reads one JSON value in UTF-8 and refuses the constants that JSON does not have."""
+
+    def reject(name: str):
+        raise ValueError(f"{name} is not a JSON value")
+
+    return json.loads(_text.decode(raw), parse_constant=reject)
+
+
 class Target:
     """One registration of an activation, and the target of the calls that name its effect."""
 
@@ -70,6 +79,8 @@ class Activation:
         is sent (decision 10, its note of 2026-12-02).
         """
         session = self.session
+        if not self.active:
+            raise errors.inactive()
         # The transport reports an ended context for both causes. A cancellation
         # observed while time remains wins; expiry is not a cancellation.
         left = end - time.monotonic()
@@ -80,6 +91,8 @@ class Activation:
         if not session.sending.acquire(timeout=left):
             raise errors.DeadlineExceeded()
         try:
+            if not self.active:
+                raise errors.inactive()
             if session.done.is_set():
                 raise errors.Cancelled("the session ended while the callback waited for the lock of its sends")
             left = end - time.monotonic()
@@ -97,7 +110,7 @@ class Activation:
             waiter = session.put(frame)
         finally:
             session.sending.release()
-        answer = session.wait(frame.id, waiter)
+        answer = session.wait(frame.id, waiter, end, ended)
         if answer is None:
             raise errors.RemoteError(errors.UNAVAILABLE, "the session ended while the callback waited for its answer")
         status = read(answer.result.status)
@@ -114,6 +127,7 @@ class Session:
         self.grpc = grpc_ctx
         self.requests = requests
         self.out: queue.Queue = queue.Queue()
+        self.marks: queue.Queue = queue.Queue()
         self.work: queue.Queue = queue.Queue()
         self.sending = threading.Lock()
         self.reply_lock = threading.Lock()
@@ -141,7 +155,11 @@ class Session:
                 item = self.out.get()
                 if item is END:
                     break
+                mark = self.marks.get()
                 yield item
+                if mark is not None:
+                    with self.reply_lock:
+                        self.waiting.discard(mark)
         finally:
             self._finish()
 
@@ -188,8 +206,12 @@ class Session:
 
         def send():
             try:
-                self.emit(frame)
-            finally:
+                self.emit(frame, reply=kind)
+            except BaseException:
+                with self.reply_lock:
+                    self.waiting.discard(kind)
+                raise
+            if self.done.is_set():
                 with self.reply_lock:
                     self.waiting.discard(kind)
 
@@ -239,15 +261,18 @@ class Session:
             self._activated(frame.id, message.activation, errors.protocol("an Activate before Open, after an Activate, or of another activation than Open's"))
             return
         try:
-            tree = json.loads(_text.decode(message.config))
+            tree = json_value(message.config)
         except (UnicodeDecodeError, ValueError) as exc:
             self._activated(frame.id, message.activation, errors.protocol(f"an Activate whose config is not one JSON value in UTF-8: {exc}"))
             return
-        if self.host.holds(ident):
+        with self.host.lock:
+            held = ident in self.host.activations
+            if not held:
+                activation = Activation(self, ident, None)
+                self.host.activations[ident] = activation
+        if held:
             self._activated(frame.id, message.activation, errors.protocol(f"an Activate of the activation {ident}, which another session holds"))
             return
-        activation = Activation(self, ident, None)
-        self.host.activations[ident] = activation
         self.activation, self.activated = activation, True
         status = self._mount(activation, tree)
         if not status.ok():
@@ -298,24 +323,36 @@ class Session:
             _text.check_message(register)
         except _text.Utf8Error as exc:
             return errors.status_of(exc)
-        with activation.lock:
-            if not activation.active:
-                return errors.status_of(errors.inactive(errors.INACTIVE_EFFECT))
-            activation.next_effect += 1
-            effect = activation.next_effect
-            activation.targets[effect] = target
-        register.effect_id = effect
-        try:
-            answer = self.ask(remote_v0_pb2.PluginFrame(register=register))
-        except errors.RemoteError as refusal:
-            # No frame left the SDK. Only a refusal in a peer's Result becomes UNKNOWN.
-            status = errors.status_of(refusal)
-        else:
-            if answer is None:
+        effect = 0
+        status = None
+        waiter = None
+        with self.sending:
+            if self.done.is_set():
                 return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
-            status = read(answer.result.status)
-            if not status.ok():
-                status = errors.Status(errors.UNKNOWN, "", status.message)
+            with activation.lock:
+                if not activation.active:
+                    return errors.status_of(errors.inactive(errors.INACTIVE_EFFECT))
+                activation.next_effect += 1
+                effect = activation.next_effect
+                activation.targets[effect] = target
+            register.effect_id = effect
+            frame = remote_v0_pb2.PluginFrame(register=register)
+            try:
+                waiter = self.put(frame)
+            except errors.RemoteError as refusal:
+                # No frame left the SDK. Only a refusal in a peer's Result becomes UNKNOWN.
+                status = errors.status_of(refusal)
+        if status is None:
+            try:
+                answer = self.wait(frame.id, waiter)
+            except errors.RemoteError as refusal:
+                status = errors.status_of(refusal)
+            else:
+                if answer is None:
+                    return errors.Status(errors.UNAVAILABLE, "", "the session ended during the activation")
+                status = read(answer.result.status)
+                if not status.ok():
+                    status = errors.Status(errors.UNKNOWN, "", status.message)
         if not status.ok():
             with activation.lock:
                 activation.targets.pop(effect, None)
@@ -333,7 +370,7 @@ class Session:
             )
             return
         try:
-            tree = json.loads(_text.decode(message.config))
+            tree = json_value(message.config)
         except (UnicodeDecodeError, ValueError) as exc:
             self._config_updated(frame.id, message.activation, errors.protocol(f"an UpdateConfig whose config is not one JSON value in UTF-8: {exc}"))
             return
@@ -359,7 +396,8 @@ class Session:
         if activation is None:
             return
         activation.active = False
-        self.host.activations.pop(activation.name, None)
+        with self.host.lock:
+            self.host.activations.pop(activation.name, None)
         self.activation = None
 
     # The frames out.
@@ -374,18 +412,33 @@ class Session:
         waiter: queue.Queue = queue.Queue(maxsize=1)
         self.pending[frame.id] = waiter
         self.out.put(encoded)
+        self.marks.put(None)
         return waiter
 
-    def wait(self, frame_id: int, waiter: queue.Queue):
-        """wait waits for the Result that answers frame_id, and returns None when the session ends first."""
+    def wait(self, frame_id: int, waiter: queue.Queue, end: float | None = None, ended=None):
+        """wait waits for the Result that answers frame_id, until end or an ended context when given,
+        and returns None when the session ends first."""
         while not self.done.is_set():
+            if end is not None:
+                left = end - time.monotonic()
+                if left <= 0:
+                    self._drop(frame_id)
+                    raise errors.DeadlineExceeded()
+            if ended is not None and ended():
+                self._drop(frame_id)
+                raise errors.Cancelled()
+            timeout = 0.05 if end is None else min(0.05, max(0.0, end - time.monotonic()))
             try:
-                return waiter.get(timeout=0.05)
+                return waiter.get(timeout=timeout)
             except queue.Empty:
                 continue
+        self._drop(frame_id)
+        return None
+
+    def _drop(self, frame_id: int) -> None:
+        """_drop removes the pending entry of frame_id, whose Result is dropped when it arrives."""
         with self.sending:
             self.pending.pop(frame_id, None)
-        return None
 
     def ask(self, frame):
         """ask sends frame, with the lock of the sends held, and waits for the Result that answers it."""
@@ -395,7 +448,7 @@ class Session:
             waiter = self.put(frame)
         return self.wait(frame.id, waiter)
 
-    def emit(self, frame, fit: bool = False) -> None:
+    def emit(self, frame, fit: bool = False, reply: str | None = None) -> None:
         """emit gives frame the next id and queues it, unless the session has ended."""
         with self.sending:
             if self.done.is_set():
@@ -405,6 +458,7 @@ class Session:
             if fit:
                 fit_status(frame)
             self.out.put(frame.SerializeToString())
+            self.marks.put(reply)
 
     def _result(self, re: int, status: errors.Status) -> None:
         self.emit(answer(re, status))

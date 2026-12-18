@@ -160,9 +160,8 @@ type asked struct {
 // Over is the seam of ADR-044 decision 32: the kernel side over cc, a connection that its
 // caller made and that the kernel side closes when the session ends (the addition of
 // 2026-11-30 under ADR-041 decision 35). The handshake bound of t runs from this call.
-// In the repository only this package and internal/remotesuite reference it, which
-// kernelcheck seam holds; the TLS dial of decision 28, Dial, returns the same *Conn, so
-// the proxy never references Over.
+// Only this package, internal/remotesuite and test/remotewire may reference it
+// (ADR-044 decision 37). The proxy uses Dial, which returns the same *Conn.
 func Over(cc *grpc.ClientConn, t Timings) *Conn {
 	return &Conn{cc: cc, t: t.Resolve(), start: time.Now(), sending: make(chan struct{}, 1), held: map[uint64]struct{}{}, asked: map[uint64]asked{},
 		pong: make(chan *remotev0.PluginFrame, 1), recvDone: make(chan struct{}), done: make(chan struct{}), claimed: make(chan struct{})}
@@ -231,15 +230,18 @@ func (c *Conn) Handshake(ctx context.Context, p Peer) error {
 			err, bye = st.Err(), &st
 		}
 	}
-	switch {
+	switch cause := ctx.Err(); {
 	case err == nil:
 		go c.ping()
 		return nil
-	case ctx.Err() != nil:
-		err, bye = fmt.Errorf("kernelside: the handshake: %w", ctx.Err()), nil
-	case hctx.Err() != nil:
+	case cause == context.Canceled:
+		err, bye = fmt.Errorf("kernelside: the handshake: %w", cause), nil
+	case cause == context.DeadlineExceeded || hctx.Err() == context.DeadlineExceeded:
+		// The proxy's hard stop can fire before the computed limit. Pass
+		// the elapsed deadline to stop so it sends Bye asynchronously.
 		err = errBound
 		bye = &remote.Status{Code: codes.DeadlineExceeded, Message: "the handshake passed its bound"}
+		limit = time.Now()
 	case errors.Is(c.Err(), ErrClosed): // the close of the connection cut a call: no CANCELLED
 		err = ErrClosed
 	}

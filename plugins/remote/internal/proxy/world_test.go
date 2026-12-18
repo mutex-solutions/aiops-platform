@@ -178,20 +178,22 @@ func (l *logs) String() string {
 }
 
 type world struct {
-	t         testing.TB
-	root      *kernel.Root
-	side      *sidecarsfake.Sidecars
-	echo      *echoersfake.Registry
-	gate      *gate
-	logs      *logs
-	home      string
-	kernel    pair
-	instance  pair
-	timings   kernelside.Timings
-	load      time.Duration                                 // the proxy's load deadline, by default the kernel's
-	callbacks []proxy.Callback                              // the definitions marked callback that the value may serve
-	dialed    func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
-	reason    atomic.Pointer[string]                        // what the proxy reported to this mount
+	t            testing.TB
+	root         *kernel.Root
+	side         *sidecarsfake.Sidecars
+	echo         *echoersfake.Registry
+	gate         *gate
+	logs         *logs
+	home         string
+	kernel       pair
+	instance     pair
+	timings      kernelside.Timings
+	load         time.Duration                                 // the proxy's load deadline, by default the kernel's
+	callbacks    []proxy.Callback                              // the definitions marked callback that the value may serve
+	dialed       func(ctx context.Context, c *kernelside.Conn) // unless nil, runs after each dial that connects, before it returns
+	dialing      func()                                        // unless nil, runs at the start of each dial, before kernelside.Dial
+	reconnectEnd func(time.Time)                               // unless nil, receives the end of each reconnect budget
+	reason       atomic.Pointer[string]                        // what the proxy reported to this mount
 }
 
 // newWorld makes the world, whose kernel takes opts, with the line of acme/echo unset.
@@ -286,16 +288,22 @@ func manifest() plugin.Manifest {
 func (w *world) value() kernel.Plugin {
 	w.t.Helper()
 	tm := w.timings
-	v, err := proxy.New(aiopsremote.Plugin, []byte("the kept plugin.yaml"), manifest(), plugin.ContributionSet{Registries: []kernel.AnyKey{echoers.Key}},
-		proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, LoadDeadline: w.load, Callbacks: w.callbacks,
-			Report: func(text string) { w.reason.Store(&text) },
-			Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
-				c, err := kernelside.Dial(ctx, endpoint, files, tm)
-				if err == nil && w.dialed != nil {
-					w.dialed(ctx, c)
-				}
-				return c, err
-			}})
+	opts := proxy.Options{Adapters: adapters, Release: "v0.9.0", Timings: tm, LoadDeadline: w.load, Callbacks: w.callbacks,
+		Report: func(text string) { w.reason.Store(&text) },
+		Dial: func(ctx context.Context, endpoint string, files kernelside.Files) (*kernelside.Conn, error) {
+			if w.dialing != nil {
+				w.dialing()
+			}
+			c, err := kernelside.Dial(ctx, endpoint, files, tm)
+			if err == nil && w.dialed != nil {
+				w.dialed(ctx, c)
+			}
+			return c, err
+		}}
+	if w.reconnectEnd != nil {
+		proxy.SetReconnectEnd(&opts, w.reconnectEnd)
+	}
+	v, err := proxy.New(aiopsremote.Plugin, []byte("the kept plugin.yaml"), manifest(), plugin.ContributionSet{Registries: []kernel.AnyKey{echoers.Key}}, opts)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -485,6 +493,7 @@ type lines struct {
 	line    sidecars.Endpoint
 	lookups int
 	reports int
+	slow    time.Duration // unless zero, each lookup takes this long
 	held    func()
 }
 
@@ -513,12 +522,16 @@ func (l *lines) plugin() kernel.Plugin {
 
 func (l *lines) Endpoint(string) (sidecars.Endpoint, error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.lookups++
-	if !l.ready(l.lookups) {
+	ready, line, slow := l.ready(l.lookups), l.line, l.slow
+	l.mu.Unlock()
+	if slow > 0 {
+		time.Sleep(slow)
+	}
+	if !ready {
 		return sidecars.Endpoint{}, sidecars.ErrNotReady
 	}
-	return l.line, nil
+	return line, nil
 }
 
 func (l *lines) Report(string, string) {

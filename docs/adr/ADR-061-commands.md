@@ -2226,6 +2226,17 @@ such runs can be made; none was made for this text.
       run, `docker restart <unit name>` or `systemctl restart <unit name>`. Not chosen: a
       later `plugin start` that finds an instance older than its pin, which needs a start
       time that the report of `Unit` does not carry, and so a change of `launch` 0.5.
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+      §4 (aq) 7). An instance that exits at once is refused with the point `not-unit` and
+      `Found` `["not running", "exit status <N>"]`, the exit status read from the
+      inspect of the container before the `rm -f` that removes it. The library words it
+      `a container named <unit> is not the unit of <id> of <home>: not running, exit
+      status <N>: <what the run did>`, and no longer says that the container runs. The
+      last lines of the container's log are not carried: `UnitRefusal` holds no text,
+      and the log is third-party text (the note of 2026-12-07 at this decision). Not
+      chosen: a point of its own in `launch` 0.6 (`UnitRefusal`), a new constant where
+      the library words the point; and the log tail, which widens the type against its
+      contract.
 
 46. **`Start` joins the `operations` definition in its next minor**, the minor after
     the version that `main` holds when the change merges, with `compatibleFrom: "0.1"`
@@ -2522,6 +2533,17 @@ such runs can be made; none was made for this text.
     the note of 2026-12-11 that follows it, lane D4, records, because group 3's 0.5 already
     carried the parts of this decision. No decision moves, and the earlier text is read
     with this note.
+
+    Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+    §4 (aq) 15). `launch` 0.6 also gains `SuiteResult.OwnFailed`, the failed tests of the
+    plugin's own tests under `-race`, apart from `SuiteResult.Failed`, which holds the
+    failures of an activation of a remote process or of an obligation. Step 4 of
+    `plugin check` words `Failed` as `failed` and `OwnFailed` as `failed under -race`,
+    keeping one `SuiteResult` with no name as ADR-044 decision 33 has it; no launch suite
+    case is added and the suite revision stays 6. Not chosen: a `Own bool` field of
+    `SuiteResult` with two results, which would contradict the one unnamed result of
+    step 4; and a prefix of the failed entries, which would change the test ids of the
+    report.
 
 #### The systemd target, and the stop of a unit
 
@@ -3353,6 +3375,20 @@ such runs can be made; none was made for this text.
       which needs the unit files that install renders from the pushed repository; and no
       refusal, under which the start of the throwaway home runs a site's unit through the
       service manager with the site's home and credentials and then removes its container.
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+      §4 (aw) 6). `BootRequest.Bound` is read at `launch` 0.6, preview (not 0.5 as the
+      report had it): `Boot` start waits within `Bound` for `run/status.json` to report
+      the boot settled, and answers the rows that it reads; a boot that does not settle
+      within `Bound` fails naming the bound, and a zero `Bound` waits not. No definition
+      change is made and a T1 case holds it. Not chosen: dropping the field and the
+      promise of the doc, a definition change that weakens a written requirement.
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (strict round
+      1, s1-operations O1). A `Boot` start whose wait fails removes what it made, as the doc
+      of the part says: on the fresh path the container, its Podman network, the patch
+      directory and the image it pulled, as `undo`; on the path that restarted an existing
+      container it made nothing new and stops the restarted container. Not chosen: leaving
+      the restarted container running, and the full stop that removes that container, its
+      network and its image.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
@@ -4772,6 +4808,16 @@ ADR-041 decision 27 is written by the record of ADR-041.
     - **Licences.** The command runs no program that decision 57 does not list.
     - Note of 2026-11-28, the second set of answers of that date: accepted, with the
       owner's answers (a) to questions Q20 and Q21 (decisions 72 and 73).
+    - Note of 2026-12-15, decided under the owner's delegation of 2026-12-05 (S2b report
+      §4 (aq) 17). The **Output** bullet above lists the write lines, the note and then
+      the unit lines, and names no progress line. `RenewKernel` writes the waits of its
+      restarts through the writer of progress lines of its request, as `Start` does (the
+      note of 2026-12-08 at decision 45); the command holds what it writes and prints it
+      after the lines and the note of the write phase and before the lines of the units,
+      so a refusal of the write phase prints no wait line and the exit-1 path prints the
+      waits of the units that ran. Not chosen: (b) the waits printed as they begin, before
+      the lines of the write phase, which the finding names; (c) after the lines of the
+      units, which would put a wait of the run phase after the lines of the units.
 
 71. **Proposed: `plugin smoke` of remote code names its repository with the flag
     `--repository`.** ADR-047 decision 42 has remote code run from a registry only.

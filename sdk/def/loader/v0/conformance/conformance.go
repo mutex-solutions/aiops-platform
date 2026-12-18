@@ -31,8 +31,10 @@ type Setup struct {
 	Plugins  map[string]kernel.Plugin
 	Volatile map[string][]string
 	// Remote names the plugin whose activation reports Reason and fails.
-	// It is absent from Plugins. An empty Remote asks for no such fixture.
+	// It is absent from Plugins. With Pending set it reports Reason and stays
+	// PENDING instead. An empty Remote asks for no such fixture.
 	Remote, Reason string
+	Pending        bool
 }
 
 // Mount mounts a provider of loader.Key with no entry, set up as s says, on a root of
@@ -109,6 +111,20 @@ func Run(t *testing.T, mount Mount) {
 		}
 		if e, ok := ld.Locate(r.ID); !ok || e.Spec.Plugin != p || e.State != kernel.Active || e.RemoteReason != "" {
 			t.Errorf("the new mount inherited the refusal: %+v", e)
+		}
+	})
+
+	rec.Run(t, "a pending proxy shows its reason", func(t *testing.T) {
+		const remote, reason = "conformance/remote-pending", "waiting for a provider"
+		local := kernel.Define(kernel.Plugin{ID: p, Apply: func(*kernel.Context, any) error { return nil }})
+		root, _ := mount(t, Setup{Role: role, Remote: remote, Reason: reason, Pending: true, Plugins: map[string]kernel.Plugin{p: local}})
+		_, _, ld := deftest.Consume(t, root, loader.Key)
+		r := row("one", remote)
+		if err := ld.Create(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if e, ok := ld.Locate(r.ID); !ok || e.State != kernel.Pending || e.RemoteReason != reason {
+			t.Errorf("the pending proxy: %+v, want PENDING with %q", e, reason)
 		}
 	})
 

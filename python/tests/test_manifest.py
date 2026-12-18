@@ -244,6 +244,147 @@ def top_level(text: str) -> list[str]:
     return out
 
 
+def yaml_scalar(text: str) -> object:
+    """yaml_scalar reads one scalar of the closed shape of the manifest."""
+    if text == "{}":
+        return {}
+    if text == "[]":
+        return []
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    if text == "null":
+        return None
+    if text.startswith('"'):
+        assert text.endswith('"') and len(text) >= 2, text
+        out = []
+        i = 1
+        while i < len(text) - 1:
+            ch = text[i]
+            if ch != "\\":
+                out.append(ch)
+                i += 1
+                continue
+            esc = text[i + 1]
+            i += 2
+            if esc in '"\\/':
+                out.append(esc)
+            elif esc in "ntrbf":
+                out.append({"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}[esc])
+            elif esc == "u":
+                out.append(chr(int(text[i : i + 4], 16)))
+                i += 4
+            elif esc == "U":
+                out.append(chr(int(text[i : i + 8], 16)))
+                i += 8
+            else:
+                raise AssertionError(f"unknown escape \\{esc}")
+        return "".join(out)
+    try:
+        return int(text)
+    except ValueError:
+        return float(text)
+
+
+def yaml_split(line: str) -> tuple[object, str] | None:
+    """yaml_split reads one key of a mapping line, or None when the line is no mapping."""
+    if line.startswith('"'):
+        i = 1
+        while i < len(line):
+            if line[i] == "\\":
+                i += 2
+                continue
+            if line[i] == '"':
+                break
+            i += 1
+        if i + 1 < len(line) and line[i + 1] == ":":
+            return yaml_scalar(line[: i + 1]), line[i + 2 :].strip()
+        return None
+    if ":" not in line:
+        return None
+    key, rest = line.split(":", 1)
+    return key, rest.strip()
+
+
+def yaml_block(lines: list[tuple[int, str]], at: int, indent: int) -> tuple[object, int]:
+    """yaml_block reads a mapping or a sequence at one indent."""
+    if lines[at][1].startswith("- "):
+        return yaml_sequence(lines, at, indent)
+    return yaml_mapping(lines, at, indent)
+
+
+def yaml_value(lines: list[tuple[int, str]], at: int, indent: int, tail: str) -> tuple[object, int]:
+    """yaml_value reads what follows the colon of a mapping line."""
+    if tail:
+        return yaml_scalar(tail), at
+    if at < len(lines) and lines[at][0] > indent:
+        return yaml_block(lines, at, lines[at][0])
+    return None, at
+
+
+def yaml_mapping(
+    lines: list[tuple[int, str]], at: int, indent: int, head: str | None = None
+) -> tuple[dict, int]:
+    """yaml_mapping reads the keys of a mapping at one indent, one head key or more."""
+    out = {}
+
+    def entry(text: str, at: int) -> int:
+        split = yaml_split(text)
+        assert split is not None, text
+        key, tail = split
+        value, at = yaml_value(lines, at, indent, tail)
+        out[key] = value
+        return at
+
+    if head is not None:
+        at = entry(head, at)
+    while at < len(lines) and lines[at][0] == indent and not lines[at][1].startswith("- "):
+        text = lines[at][1]
+        at += 1
+        at = entry(text, at)
+    return out, at
+
+
+def yaml_sequence(
+    lines: list[tuple[int, str]], at: int, indent: int, head: str | None = None
+) -> tuple[list, int]:
+    """yaml_sequence reads the entries of a sequence at one indent."""
+    out = []
+
+    def item(rest: str, at: int) -> int:
+        if rest.startswith("- "):
+            value, at = yaml_sequence(lines, at, indent + 2, head=rest)
+        elif yaml_split(rest) is not None:
+            value, at = yaml_mapping(lines, at, indent + 2, head=rest)
+        else:
+            value, at = yaml_scalar(rest), at
+        out.append(value)
+        return at
+
+    if head is not None:
+        at = item(head[2:], at)
+    while at < len(lines) and lines[at][0] == indent and lines[at][1].startswith("- "):
+        rest = lines[at][1][2:]
+        at += 1
+        at = item(rest, at)
+    return out, at
+
+
+def yaml_read(text: str) -> object:
+    """yaml_read reads the block-style manifest back as the values it stands for."""
+    lines = []
+    for raw in text.splitlines():
+        stripped = raw.lstrip(" ")
+        if not stripped or stripped.startswith("#"):
+            continue
+        assert "\t" not in raw
+        lines.append((len(raw) - len(stripped), stripped))
+    value, at = yaml_block(lines, 0, 0)
+    assert at == len(lines), f"unread lines of the manifest: {lines[at:]}"
+    return value
+
+
 def refusals() -> dict:
     """refusals returns one plugin.toml that the command refuses, by the name of the fault."""
     base = TOML.format(name="case")
@@ -310,6 +451,15 @@ def test_every_key_of_decision_25_round_trips(tmp_path):
     assert "instantiable" not in fields
 
 
+def test_an_empty_list_in_a_table_entry_is_written_as_brackets(tmp_path):
+    """An empty list of a table entry is [] (ADR-048 decision 27)."""
+    text = EVERY_KEY_TOML.replace('tested = ["9.4"]', "tested = []")
+    directory = plugin(tmp_path, text=text, source=EVERY_KEY_MODULE, name="empty-tested")
+    written = document(directory)
+    assert "  tested: []\n" in written
+    assert yaml_read(written)["integrates"][0]["tested"] == []
+
+
 @pytest.mark.parametrize("fault", sorted(refusals()), ids=sorted(refusals()))
 def test_a_key_a_table_or_a_form_outside_the_table_is_refused(tmp_path, fault):
     """A key, a table or a TOML form outside decision 25's table is refused."""
@@ -345,6 +495,48 @@ def test_the_bytes_of_decision_27(tmp_path):
     assert "\t" not in written
     assert document(directory) == written
     assert all(line.count('"') % 2 == 0 for line in written.splitlines())
+
+
+def test_an_integer_outside_int64_is_refused_and_its_bounds_are_written(tmp_path):
+    """An integer of a configSchema default fits int64 (ADR-048 decision 27)."""
+    for name, value in (("over", 2**63), ("under", -2**63 - 1)):
+        directory = plugin(
+            tmp_path,
+            text=TOML.format(name="big-" + name),
+            source=MODULE.replace('    name: str = "plug"', f'    name: str = "plug"\n    big: int = {value}'),
+            name="big-" + name,
+        )
+        result = subprocess.run([str(console()), "manifest", str(directory)], capture_output=True, text=True)
+        assert result.returncode == 1, result.stderr
+        assert "configSchema.properties.big.default" in result.stderr
+        assert not (directory / "plugin.yaml").exists()
+    for name, value in (("max", 2**63 - 1), ("min", -(2**63))):
+        directory = plugin(
+            tmp_path,
+            text=TOML.format(name="edge-" + name),
+            source=MODULE.replace('    name: str = "plug"', f'    name: str = "plug"\n    big: int = {value}'),
+            name="edge-" + name,
+        )
+        result = subprocess.run([str(console()), "manifest", str(directory)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert f'"default": {value}' in (directory / "plugin.yaml").read_text()
+
+
+def test_a_lone_surrogate_is_refused_with_its_field_path(tmp_path):
+    """A string that holds a lone surrogate is refused with the path of its field (ADR-048 decision 27)."""
+    source = MODULE.replace('    name: str = "plug"', '    name: str = "a\\ud800b"')
+    directory = plugin(tmp_path, text=TOML.format(name="surrogate-default"), source=source, name="surrogate-default")
+    with pytest.raises(manifest().ManifestError) as refused:
+        document(directory)
+    assert "configSchema.properties.name.default" in str(refused.value)
+
+    directory = plugin(tmp_path, text=TOML.format(name="surrogate-example"), name="surrogate-example")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "10-example.json").write_text(json.dumps({"name": "a\ud800b"}))
+    with pytest.raises(manifest().ManifestError) as refused:
+        document(directory)
+    assert "configSchema.examples[0].name" in str(refused.value)
 
 
 def test_the_keys_that_are_data_stand_sorted_and_quoted(tmp_path):
@@ -396,6 +588,151 @@ def test_the_examples_are_the_config_examples_in_byte_order(tmp_path):
     assert fields["configSchema"]["examples"] == [{"name": "earlier"}, {"name": "later"}]
 
 
+def test_duplicate_keys_in_config_examples_are_refused(tmp_path):
+    """A duplicate key anywhere in an example is refused, as boot.ParseConfig refuses it."""
+    cases = [
+        ("root", '{"name": "a", "name": "b"}', "name"),
+        ("object", '{"nested": {"name": "a", "name": "b"}}', "name"),
+        ("list", '{"items": [{"name": "a", "name": "b"}]}', "name"),
+        ("deep", '{"a": [{"b": {"c": 1, "c": 2}}]}', "c"),
+    ]
+    for label, text, key in cases:
+        directory = plugin(tmp_path, text=TOML.format(name=f"duplicate-{label}"), name=f"duplicate-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / "10-example.json").write_text(text)
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert "10-example.json" in str(refused.value)
+        assert f'key "{key}" appears twice in a config mapping' in str(refused.value)
+
+
+def test_a_config_example_that_is_not_a_json_object_is_refused(tmp_path):
+    """An example whose root is not an object is refused, as boot.ParseConfig requires a mapping."""
+    cases = [
+        ("list", '[{"name": "a"}]'),
+        ("string", '"a"'),
+        ("number", "1"),
+        ("boolean", "true"),
+        ("null", "null"),
+    ]
+    for label, text in cases:
+        directory = plugin(tmp_path, text=TOML.format(name=f"nonobject-{label}"), name=f"nonobject-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / "10-example.json").write_text(text)
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert "10-example.json" in str(refused.value)
+        assert "config must be a mapping" in str(refused.value)
+
+
+def test_a_config_example_outside_json_grammar_is_refused(tmp_path):
+    """A constant that JSON does not hold is a parsing error, not a config value."""
+    for label, constant in (("nan", "NaN"), ("infinity", "Infinity"), ("negative-infinity", "-Infinity")):
+        directory = plugin(tmp_path, text=TOML.format(name=f"constant-{label}"), name=f"constant-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / "10-example.json").write_text(f'{{"name": {constant}}}')
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert "10-example.json" in str(refused.value)
+        assert "does not read" in str(refused.value)
+        assert constant in str(refused.value)
+
+
+def test_a_config_example_that_does_not_parse_is_refused(tmp_path):
+    """Malformed or undecodable example bytes are one refusal naming the file."""
+    cases = [
+        ("malformed", b'{"name": '),
+        ("empty", b""),
+        ("invalid-utf8", b'{"name": "\xff"}'),
+    ]
+    for label, raw in cases:
+        directory = plugin(tmp_path, text=TOML.format(name=f"unreadable-{label}"), name=f"unreadable-{label}")
+        configs = directory / "testdata" / "config"
+        configs.mkdir(parents=True)
+        (configs / f"10-{label}.json").write_bytes(raw)
+        with pytest.raises(manifest().ManifestError) as refused:
+            manifest().build(directory)
+        assert f"10-{label}.json" in str(refused.value)
+        assert "does not read" in str(refused.value)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-le", "utf-32"])
+def test_config_example_requires_utf8_without_a_bom(tmp_path, encoding):
+    directory = plugin(tmp_path, text=TOML.format(name="encoding"), name="encoding")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "sample.json").write_bytes('{"name":"é"}'.encode(encoding))
+    with pytest.raises(manifest().ManifestError, match="sample.json"):
+        manifest().build(directory)
+
+
+def test_config_example_file_limit_counts_original_bytes(tmp_path):
+    directory = plugin(tmp_path, text=TOML.format(name="size"), name="size")
+    path = directory / "testdata" / "config" / "size.json"
+    path.parent.mkdir(parents=True)
+    raw = '{"name":"é"}'.encode().ljust(1 << 20)
+    path.write_bytes(raw)
+    assert dict(manifest().build(directory).fields)["configSchema"]["examples"] == [{"name": "é"}]
+    path.write_bytes(raw + b" ")
+    with pytest.raises(manifest().ManifestError, match=r"size\.json: .*1048576 bytes"):
+        manifest().build(directory)
+
+
+@pytest.mark.parametrize("opening, closing", [("[", "]"), ('{"k":', "}")])
+def test_config_example_depth_counts_root_and_leaf(tmp_path, opening, closing):
+    directory = plugin(tmp_path, text=TOML.format(name="depth"), name="depth")
+    path = directory / "testdata" / "config" / "depth.json"
+    path.parent.mkdir(parents=True)
+    # The root mapping and its terminal scalar each count as one level.
+    path.write_text('{"k":' + opening * 30 + '"ok"' + closing * 30 + "}")
+    manifest().build(directory)
+    for count in (31, 1200):
+        path.write_text('{"k":' + opening * count + '"bad"' + closing * count + "}")
+        with pytest.raises(manifest().ManifestError, match=r"depth\.json: .*deeper than 32"):
+            manifest().build(directory)
+
+
+def test_a_valid_json_object_example_is_kept(tmp_path):
+    """A JSON object example, with nested data and every JSON scalar, is a root example."""
+    example = {
+        "name": "plug",
+        "nested": {"list": [1, 2.5, True, False, None, "ascii"], "empty": {}},
+        "unicode": "é",
+    }
+    directory = plugin(tmp_path, text=TOML.format(name="valid-example"), name="valid-example")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "10-valid.json").write_text(json.dumps(example))
+    fields = dict(manifest().build(directory).fields)
+    assert fields["configSchema"]["examples"] == [example]
+
+
+def test_nested_examples_and_defaults_round_trip_through_a_yaml_reader(tmp_path):
+    """Nested maps and lists of configSchema at any depth read back as they were written."""
+    example = {
+        "obj": {"a": {"b": {"c": "d"}}},
+        "list": [
+            {"obj": {"a": "y"}},
+            {"deep": [[{"x": {"y": [1, {"z": True}]}}]]},
+        ],
+    }
+    directory = plugin(tmp_path, text=TOML.format(name="nested"), name="nested")
+    configs = directory / "testdata" / "config"
+    configs.mkdir(parents=True)
+    (configs / "10-nested.json").write_text(json.dumps(example))
+    parsed = yaml_read(document(directory))
+    assert parsed["configSchema"]["examples"] == [example]
+    assert parsed["configSchema"]["properties"]["name"]["default"] == "plug"
+
+    nested = {"a": {"b": [{"c": {"d": [1, 2, {"e": "f"}]}}]}}
+    schema = {"examples": [nested], "properties": {"value": {"default": nested}}}
+    read = yaml_read(manifest().Document((("configSchema", schema),)).document())
+    assert read["configSchema"] == schema
+
+
 def test_the_command_line_forms_of_the_decision(tmp_path):
     """aiops-sdk manifest [--out FILE] [DIR] exits 0, 1 and 2 as G4-D13 has it."""
     from aiops_sdk import _cli
@@ -421,6 +758,35 @@ def test_the_command_line_forms_of_the_decision(tmp_path):
     assert _cli.main(["manifest", "--nope"]) == 2
     assert _cli.main(["manifest", "a", "b"]) == 2
     assert _cli.main(["new"]) == 2
+
+
+def test_invalid_utf8_in_plugin_toml_is_refused_in_one_line(tmp_path, capsys):
+    """Invalid UTF-8 in plugin.toml is a ManifestError naming plugin.toml (ADR-041 d35; G4-D13)."""
+    from aiops_sdk import _cli
+
+    directory = plugin(tmp_path, text=TOML.format(name="bad-utf8"), name="bad-utf8")
+    (directory / "plugin.toml").write_bytes(b'id = "\xff"\n')
+    with pytest.raises(manifest().ManifestError) as refused:
+        manifest().build(directory)
+    assert "plugin.toml" in str(refused.value)
+    assert _cli.main(["manifest", str(directory)]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("aiops-sdk: ") and "plugin.toml" in lines[0]
+    assert not (directory / "plugin.yaml").exists()
+
+
+def test_a_module_whose_import_exits_zero_is_refused_in_one_line(tmp_path, capsys):
+    """A BaseException other than KeyboardInterrupt in the import is one refusal line (G4-D13)."""
+    from aiops_sdk import _cli
+
+    directory = plugin(tmp_path, text=TOML.format(name="exits"), source="import sys\nsys.exit(0)\n", name="exits")
+    with pytest.raises(manifest().ManifestError) as refused:
+        manifest().build(directory)
+    assert "plugin.toml" in str(refused.value) and "does not import" in str(refused.value)
+    assert _cli.main(["manifest", str(directory)]) == 1
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("aiops-sdk: ")
+    assert not (directory / "plugin.yaml").exists()
 
 
 def test_dir_stands_first_on_the_path_so_a_package_beside_plugin_toml_imports(tmp_path):

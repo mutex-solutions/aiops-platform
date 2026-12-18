@@ -8,6 +8,7 @@ package main
 // which the generator reads on the compiler's descriptor set.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,7 +36,7 @@ type protoCall struct {
 // protoDecls are the names that the Python module of a definition derives from its proto:
 // its service, its calls, and the fields of its messages.
 type protoDecls struct {
-	service  string
+	services []string
 	calls    []protoCall
 	messages map[string][]protoField
 }
@@ -44,10 +45,6 @@ type protoDecls struct {
 // decision 31; G4-D10), or nil. A definition that the generator writes no Python module
 // for is no problem of this rule.
 func pythonNames(d *definition) []string {
-	src, err := os.ReadFile(filepath.Join(d.dir, d.name+".proto"))
-	if err != nil {
-		return nil // a definition marked contrib with no proto is the report of contrib
-	}
 	cfg, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
 	if err != nil {
 		return nil // layout reports it
@@ -57,7 +54,7 @@ func pythonNames(d *definition) []string {
 		return nil // layout reports it
 	}
 	var keys, hooks []string
-	if _, single := f.Class["provider"]; single {
+	if f.singleClass() {
 		if f.Key != "" {
 			keys = append(keys, f.Key)
 		}
@@ -72,11 +69,22 @@ func pythonNames(d *definition) []string {
 	if f.Remote != "contrib" && f.Remote != "callback" && len(hooks) == 0 {
 		return nil // the generator writes no Python module for it
 	}
-	p := readProto(string(src))
-	if p.service == "" && f.Remote == "contrib" {
-		return []string{"the proto declares no service, whose name the base class of its Python module takes (ADR-048 decision 31)"}
+	src, err := os.ReadFile(filepath.Join(d.dir, d.name+".proto"))
+	if err != nil {
+		if f.Remote == "contrib" {
+			return nil // contrib reports the missing proto of a contrib definition
+		}
+		return []string{"no proto beside the definition, " + d.name + ".proto, whose service names the Python module of its definition (ADR-048 decision 31; ADR-041 decision 35)"}
 	}
-	decl := pynames.Definition{Module: pynames.ModuleName(d.name, d.major), Mark: f.Remote, Service: p.service, Keys: keys, Hooks: hooks}
+	p := readProto(string(src))
+	switch len(p.services) {
+	case 0:
+		return []string{"the proto declares no service, whose name the Python module of its definition takes (ADR-048 decision 31; ADR-041 decision 35)"}
+	case 1:
+	default:
+		return []string{fmt.Sprintf("the proto declares %d services, and the Python module of a definition serves one (ADR-048 decision 31; ADR-041 decision 35)", len(p.services))}
+	}
+	decl := pynames.Definition{Module: pynames.ModuleName(d.name, d.major), Mark: f.Remote, Service: p.services[0], Keys: keys, Hooks: hooks}
 	for _, m := range sortedKeys(p.messages) {
 		decl.Messages = append(decl.Messages, m)
 	}
@@ -102,8 +110,8 @@ func fieldNamesOf(fields []protoField) []string {
 	return names
 }
 
-// readProto reads the declarations of a .proto file of a definition: the one service, the
-// calls of that service, and the top-level messages with their fields.
+// readProto reads the declarations of a .proto file of a definition: its services, the
+// calls of each service, and the top-level messages with their fields.
 func readProto(src string) protoDecls {
 	toks := protoTokens(src)
 	out := protoDecls{messages: map[string][]protoField{}}
@@ -115,9 +123,7 @@ func readProto(src string) protoDecls {
 		var body []string
 		switch toks[i] {
 		case "service":
-			if out.service == "" {
-				out.service = name
-			}
+			out.services = append(out.services, name)
 			body, i = protoBody(toks, i+2)
 			out.calls = append(out.calls, protoCalls(body)...)
 		case "message":
@@ -132,11 +138,19 @@ func readProto(src string) protoDecls {
 // segment of the name of its request, which a fully qualified name writes.
 func protoCalls(body []string) []protoCall {
 	var out []protoCall
-	for i := 0; i+4 < len(body); i++ {
+	for i := 0; i+2 < len(body); i++ {
 		if body[i] != "rpc" || body[i+2] != "(" {
 			continue
 		}
-		out = append(out, protoCall{name: body[i+1], request: protoType(body[i+3])})
+		close := i + 3
+		for close < len(body) && body[close] != ")" {
+			close++
+		}
+		if close == len(body) {
+			break
+		}
+		out = append(out, protoCall{name: body[i+1], request: protoType(strings.Join(body[i+3:close], ""))})
+		i = close
 	}
 	return out
 }

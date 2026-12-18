@@ -8,7 +8,7 @@ import (
 
 // The fence of the seam of ADR-044 decision 32: in the repository the seam of the kernel
 // side, Over, is referenced by the directory of its own package, its tests included, and
-// by internal/remotesuite, and by nothing else, tests included (ADR-044 decision 37).
+// by internal/remotesuite and test/remotewire only (ADR-044 decision 37).
 // The name is the file's own import name, so an alias or a dot import does not hide a
 // use. A //go:linkname directive that names a symbol of the kernel side's package
 // reaches it with no import, and is refused outside the fence as a reference is.
@@ -51,6 +51,22 @@ func TestSeam(t *testing.T) {
 		write(t, d, tc.file, tc.src)
 		if err := checkSeams(d); (err != nil) != tc.fail {
 			t.Errorf("%s, %s: fail=%v, err=%v", tc.name, tc.file, tc.fail, err)
+		}
+	}
+}
+
+// A violation must identify where that particular seam can be used. Only
+// the kernel-side seam admits the cross tests (ADR-044 decision 37).
+func TestSeamDiagnosticNamesTheAllowedDirectories(t *testing.T) {
+	for _, pkg := range []string{"sdk/remote/kernelside", "plugins/remote"} {
+		root := t.TempDir()
+		write(t, root, "test/dist/bad.go", "package dist\nimport remote \""+mp+"/"+pkg+"\"\nvar _ = remote.Over\n")
+		err := checkSeams(root)
+		if err == nil || !strings.Contains(err.Error(), "test/dist/bad.go: references Over") {
+			t.Fatalf("%s: want the offending reference, got %v", pkg, err)
+		}
+		if !strings.Contains(err.Error(), "internal/remotesuite") || strings.Contains(err.Error(), "test/remotewire") != (pkg == "sdk/remote/kernelside") {
+			t.Errorf("%s: incorrect list of allowed directories: %v", pkg, err)
 		}
 	}
 }

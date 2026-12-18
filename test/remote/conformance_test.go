@@ -89,7 +89,7 @@ func verifyArtifacts(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := exitenv.Tree(t, exitenv.HomeKeeps(home), home)
+	before := exitenv.HomeAndDirs(t, home)
 	for _, a := range arts {
 		d, _ := exitenv.ArtifactOf(t, a.signed)
 		st := exitenv.AttestationOf(t, a.signed, d)
@@ -105,7 +105,7 @@ func verifyArtifacts(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home
 			r := m.Must("", "aiopsctl", "plugin", "verify", a.spec)
 			verifyResult(t, r.Out, a, exitenv.KeyID(t, a.key), name, served[i].Suite)
 		}
-		if diff := exitenv.Changed(before, exitenv.Tree(t, exitenv.HomeKeeps(home), home)); len(diff) != 0 {
+		if diff := exitenv.Changed(before, exitenv.HomeAndDirs(t, home)); len(diff) != 0 {
 			t.Errorf("verify of %s changed %v", a.id, diff)
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	clockfake "github.com/mutex-solutions/aiops-platform/sdk/def/clock/v0/fake"
@@ -57,6 +58,13 @@ func (s *slowTree) Committed(composition.Scope) (composition.Generation, bool) {
 // the last write, made as the row is disposed, reads no row, so no deadline passes, and
 // it says closing.
 func TestUnloadsWithinItsDeadlinesWhateverAReadCosts(t *testing.T) {
+	// Measure delays of the scripted reads, not a wall-clock pause
+	// during a filesystem operation or while a goroutine waits for a CPU.
+	// This still writes the file and uses the kernel's two 200 ms limits.
+	synctest.Test(t, unloadDuringRead)
+}
+
+func unloadDuringRead(t *testing.T) {
 	root := kerneltest.New(t, kerneltest.WithDeadlines(10*time.Second, 200*time.Millisecond, 200*time.Millisecond))
 	clock, clockPlugin := clockfake.New()
 	launcher, launchPlugin := launchfake.New()

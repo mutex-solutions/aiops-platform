@@ -282,6 +282,55 @@ func TestGenerateReportsTheProgramOfStepTwo(t *testing.T) {
 	do(t)
 }
 
+// The manifest command replaces PYTHONDONTWRITEBYTECODE in the environment of the
+// caller instead of appending a second entry, so the command and the interpreter that
+// imports the plugin read 1 rather than an inherited value (ADR-061 decision 51, its
+// note of 2026-12-13).
+func TestManifestReplacesBytecodeSetting(t *testing.T) {
+	dir := pythonPlugin(t)
+	t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
+	t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
+	t.Setenv("AIOPS_TEST_SDK_WRITES", "")
+	t.Setenv("PYTHONDONTWRITEBYTECODE", "0")
+	old := manifestCommand
+	t.Cleanup(func() { manifestCommand = old })
+	var got *exec.Cmd
+	manifestCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, name, args...)
+		got = cmd
+		return cmd
+	}
+	_, _ = (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir})
+	if got == nil {
+		t.Fatal("the step ran no command")
+	}
+	var entries []string
+	for _, e := range got.Env {
+		if strings.HasPrefix(e, "PYTHONDONTWRITEBYTECODE=") {
+			entries = append(entries, e)
+		}
+	}
+	if !slices.Equal(entries, []string{"PYTHONDONTWRITEBYTECODE=1"}) {
+		t.Errorf("the manifest command environment has PYTHONDONTWRITEBYTECODE entries %q, want one entry with value 1", entries)
+	}
+}
+
+// A failed aiops-sdk manifest with several lines on its standard error stream is one
+// diagnostic of check 2 in the words of ADR-061 decision 51, not one per line: the later
+// lines keep the program and the remedy with it.
+func TestFailedManifestIsOneDiagnostic(t *testing.T) {
+	dir := pythonPlugin(t)
+	t.Setenv("AIOPS_SDK", sdkStandIn(t, t.TempDir()))
+	t.Setenv("AIOPS_TEST_SDK_CALLS", filepath.Join(t.TempDir(), "calls"))
+	t.Setenv("AIOPS_TEST_SDK_SAID", "first line\nsecond line")
+	t.Setenv("AIOPS_TEST_SDK_CODE", "1")
+	ds, err := (Tools{}).Generate(t.Context(), launch.GenerateRequest{Dir: dir})
+	want := "aiops-sdk manifest: " + os.Getenv("AIOPS_SDK") + ": exit status 1: first line second line: install aiops-sdk, or set AIOPS_SDK to its command"
+	if err != nil || len(ds) != 1 || ds[0].Check != "2" || ds[0].Text != want {
+		t.Errorf("Generate with a two-line failure = %+v, %v; want one diagnostic of check 2: %s", ds, err, want)
+	}
+}
+
 // A failed write must put the original document back, not a temporary copy with
 // a different mode. A backup in the system temporary directory cannot be renamed
 // back into the plugin when the two directories are on different filesystems.

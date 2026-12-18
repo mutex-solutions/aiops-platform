@@ -135,6 +135,94 @@ def test_the_context_can_end_while_the_contribution_is_running(error, expected):
     assert caught.value.args == (expected, "ended")
 
 
+class CallAbort(Exception):
+    """The refusal of a call in the cases of its metadata and its target's definition."""
+
+
+def call_transport(metadata):
+    """call_transport is a transport context of one served call with the given metadata."""
+
+    class Transport:
+        peer_name = "peer"
+        trailers = None
+        code = None
+        reason = None
+        details = None
+
+        def peer(self):
+            return self.peer_name
+
+        def invocation_metadata(self):
+            return metadata
+
+        def is_active(self):
+            return True
+
+        def time_remaining(self):
+            return None
+
+        def auth_context(self):
+            return {}
+
+        def set_trailing_metadata(self, md):
+            self.trailers = md
+            self.reason = dict(md).get(errors.METADATA_REASON)
+
+        def abort(self, code, details):
+            self.code, self.details = code, details
+            raise CallAbort(code, details)
+
+    return Transport()
+
+
+def call_host(target_definition="echoers@0.2"):
+    from aiops_sdk import _session
+
+    class Echoer(echoers_v0.Echoer):
+        def echo(self, ctx, msg):
+            return "hi " + msg
+
+    target = _session.Target("contribution", target_definition, Echoer(), "echoer")
+    activation = SimpleNamespace(name="row", active=True, config=None, targets={1: target})
+    return SimpleNamespace(
+        connections={"peer": SimpleNamespace(hello=True, major=True)}, credentials=None,
+        activations={"row": activation}, decls=SimpleNamespace(uses=()), log=errors.log,
+        modules=(echoers_v0,),
+    )
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param([], id="missing both"),
+        pytest.param([(errors.METADATA_EFFECT, "1")], id="missing activation"),
+        pytest.param([(errors.METADATA_ACTIVATION, "row")], id="missing effect"),
+        pytest.param([(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "x")], id="effect not integer"),
+        pytest.param([(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "-1")], id="negative effect"),
+        pytest.param([(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "1"), (errors.METADATA_EFFECT, "2")], id="repeated effect"),
+        pytest.param([(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "1")], id="repeated activation"),
+    ],
+)
+def test_a_call_metadata_that_names_no_one_activation_and_effect_is_protocol(metadata):
+    """A call carries one activation and one integer effect, or it is refused protocol (ADR-041 d9, d10)."""
+    handler = _calls.Calls(call_host(), 1).unary(echoers_v0.METHODS[0])
+    transport = call_transport(metadata)
+    with pytest.raises(CallAbort) as caught:
+        handler(echoers_v0.EchoRequest(msg="x"), transport)
+    assert caught.value.args[0] == grpc.StatusCode.INVALID_ARGUMENT
+    assert transport.reason == errors.PROTOCOL
+
+
+def test_a_call_for_an_effect_of_another_definition_is_inactive():
+    """The definition of the target is compared with the service's definition (ADR-041 d9)."""
+    handler = _calls.Calls(call_host("stampers@0.2"), 1).unary(echoers_v0.METHODS[0])
+    transport = call_transport([(errors.METADATA_ACTIVATION, "row"), (errors.METADATA_EFFECT, "1")])
+    with pytest.raises(CallAbort) as caught:
+        handler(echoers_v0.EchoRequest(msg="x"), transport)
+    assert caught.value.args[0] == grpc.StatusCode.FAILED_PRECONDITION
+    assert transport.reason == errors.INACTIVE
+
+
 def test_a_base_exception_is_internal_with_no_reason(caplog):
     class Fatal(BaseException):
         pass

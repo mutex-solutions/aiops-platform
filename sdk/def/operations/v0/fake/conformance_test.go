@@ -54,7 +54,9 @@ func mount(t *testing.T, s conformance.Setup) conformance.Subject {
 	fb := root.Plugin(p, nil)
 	deftest.Active(t, fb)
 	return conformance.Subject{Root: root, Provider: fb, Home: filepath.Join(t.TempDir(), "home"), Dir: t.TempDir(), Registry: registry,
-		Runtime: func(r conformance.Runtime) { f.SetRuntime(fake.Runtime(r)) }, Units: f.Units}
+		Runtime: func(r conformance.Runtime) {
+			f.SetRuntime(fake.Runtime{None: r.None, Kernel: r.Kernel, Running: r.Running, Systemd: r.Systemd, StopFails: r.StopFails, RestartFails: r.RestartFails})
+		}, Units: f.Units}
 }
 
 // The fake refuses a remove from a profile whose Rendered holds an error, as the row

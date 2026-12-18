@@ -68,8 +68,11 @@ func permitted(r register, e entry, n, key string) bool {
 			return true
 		}
 	}
+	// As in U2, only Python source under the SDK's configured tests tree
+	// counts, not data files or modules shipped in the wheel.
+	pyTest := strings.HasPrefix(key, "python/tests/") && strings.HasSuffix(key, ".py")
 	return slices.ContainsFunc(e.Importers, func(i importer) bool {
-		return strings.HasPrefix(key, i.Dir+"/") && (!i.Tests || strings.HasSuffix(key, "_test.go"))
+		return strings.HasPrefix(key, i.Dir+"/") && (!i.Tests || strings.HasSuffix(key, "_test.go") || pyTest)
 	})
 }
 

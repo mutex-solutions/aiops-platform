@@ -5,7 +5,8 @@
 // refusals, the outcome of each operation, and when the three hooks fire with what.
 // It runs no fiber of a row: an entry that gets a fiber is ACTIVE until SetState
 // says otherwise, or FAILED when a listener of loader/patch-context fails or
-// vetoes it or RemoteFailures scripts a refusal. Its plugin provides loader.Key
+// vetoes it or RemoteFailures scripts a refusal, or PENDING with its reason
+// when RemotePending scripts a wait. Its plugin provides loader.Key
 // and binds the three hooks, so a test of a listener can dispatch them
 // (07-c4-plugin-sdk.md:1410). The conformance suite
 // holds it to the real loader. It imports the standard library, sdk/kernel and the
@@ -38,6 +39,9 @@ type Loader struct {
 	Volatile map[string][]string
 	// RemoteFailures scripts a failed activation by plugin id. Set before mount.
 	RemoteFailures map[string]string
+	// RemotePending scripts a pending activation by plugin id, with its reason.
+	// Set before mount.
+	RemotePending map[string]string
 
 	mu      sync.Mutex
 	lc      *kernel.Context // the plugin's activation, nil while it has none
@@ -193,6 +197,8 @@ func (f *Loader) Apply(ctx context.Context, ops []loader.Op) ([]loader.Result, e
 			mc, st = pc, kernel.Failed
 		} else if text := f.RemoteFailures[e.spec.Plugin]; text != "" {
 			st, reason = kernel.Failed, text
+		} else if text := f.RemotePending[e.spec.Plugin]; text != "" {
+			st, reason = kernel.Pending, text
 		}
 		f.mu.Lock()
 		if e, ok := f.entries[id]; ok {

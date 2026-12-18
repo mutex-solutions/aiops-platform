@@ -86,6 +86,8 @@ def build(plugin_dir: Path | str) -> Document:
         raise ManifestError(f"plugin.toml: {e.strerror or e}") from e
     except tomllib.TOMLDecodeError as e:
         raise ManifestError(f"plugin.toml: {e}") from e
+    except UnicodeDecodeError as e:
+        raise ManifestError(f"plugin.toml: {e}") from e
     refusals, values = _read_toml(toml)
     if refusals:
         raise ManifestError(*refusals)
@@ -220,7 +222,9 @@ def _import(plugin_dir: Path, name: str) -> object:
     sys.dont_write_bytecode = True
     try:
         return importlib.import_module(name)
-    except Exception as e:  # the module is the plugin's, and any failure is its import
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # the module is the plugin's, and any failure is its import
         raise ManifestError(f"plugin.toml: python.module: {name} does not import: {e}") from e
     finally:
         sys.dont_write_bytecode = previous
@@ -230,18 +234,53 @@ def _examples(plugin_dir: Path) -> list | None:
     """_examples reads testdata/config/*.json, in the byte order of their names.
 
     They are the root examples of the configSchema, as plugingen writes them for a Go
-    plugin (ADR-048 decision 35; ADR-047 decision 12).
+    plugin (ADR-048 decision 35; ADR-047 decision 12). Each file is one JSON object:
+    boot.ParseConfigExample refuses a duplicate key at any depth and a root that is not a
+    mapping, and JSON holds no NaN or Infinity.
     """
     found = sorted((plugin_dir / "testdata" / "config").glob("*.json"), key=lambda p: p.name.encode())
     if not found:
         return None
-    out = []
-    for path in found:
-        try:
-            out.append(json.loads(path.read_bytes()))
-        except (OSError, ValueError) as e:
-            raise ManifestError(f"{path.name}: the config example does not read: {e}") from e
-    return out
+    return [_example(path) for path in found]
+
+
+def _example(path: Path) -> dict:
+    """_example reads one config example as one JSON object without duplicate keys."""
+
+    def pairs(items: list[tuple[str, object]]) -> dict:
+        out = {}
+        for key, value in items:
+            if key in out:
+                raise ValueError(f"key {json.dumps(key)} appears twice in a config mapping")
+            out[key] = value
+        return out
+
+    def reject(name: str):
+        raise ValueError(f"{name} is not a JSON value")
+
+    # Match boot.MaxDepth: count the root and every value, but not map keys.
+    def check_depth(node: object, depth: int = 1) -> None:
+        if depth > 32:
+            raise ValueError("nesting deeper than 32")
+        if isinstance(node, (list, dict)):
+            for child in node.values() if isinstance(node, dict) else node:
+                check_depth(child, depth + 1)
+
+    try:
+        limit = 1 << 20  # boot.MaxFileBytes, before UTF-8 decoding
+        with path.open("rb") as source:
+            raw = source.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(f"a config is larger than {limit} bytes")
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject)
+        check_depth(value)
+    except RecursionError as e:
+        raise ManifestError(f"{path.name}: the config example does not read: nesting deeper than 32") from e
+    except (OSError, ValueError) as e:
+        raise ManifestError(f"{path.name}: the config example does not read: {e}") from e
+    if not isinstance(value, dict):
+        raise ManifestError(f"{path.name}: the config example does not read: config must be a mapping")
+    return value
 
 
 def _fields(values: dict, declared: _decl.Declarations, schema: dict) -> list[tuple[str, object]]:
@@ -309,6 +348,10 @@ def _fields(values: dict, declared: _decl.Declarations, schema: dict) -> list[tu
 
 # The closed shape of the file: one key or one entry to a line, two spaces a level.
 
+#: INT64 are the bounds of an integer that decision 27 writes.
+INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
+
 
 def _field(key: str, value: object) -> list[str]:
     """_field renders one top-level field of the file."""
@@ -327,25 +370,25 @@ def _field(key: str, value: object) -> list[str]:
             return [f"{key}: {{}}\n"]
         out = [f"{key}:\n"]
         for name in sorted(value, key=_codes):
-            out.extend(_data(name, value[name], 1))
+            out.extend(_data(name, value[name], "  ", path=f"{key}.{name}"))
         return out
     if key == "requires":
         out = [f"{key}:\n"]
         if "pluginApi" in value:
-            out.append(f'  pluginApi: {_scalar(value["pluginApi"])}\n')
+            out.append(f'  pluginApi: {_scalar(value["pluginApi"], f"{key}.pluginApi")}\n')
         out.append("  remoteProtocol:\n")
-        out.extend(f"    - {_scalar(major)}\n" for major in value["remoteProtocol"])
+        out.extend(f"    - {_scalar(major, f'{key}.remoteProtocol[{i}]')}\n" for i, major in enumerate(value["remoteProtocol"]))
         if not value["definitions"]:
             out.append("  definitions: {}\n")
         else:
             out.append("  definitions:\n")
             for name, majors in value["definitions"].items():
-                out.append(f"    {_quoted(name)}:\n")
-                out.extend(f"      - {_scalar(major)}\n" for major in majors)
+                out.append(f"    {_quoted(name, f'{key}.definitions')}:\n")
+                out.extend(f"      - {_scalar(major, f'{key}.definitions.{name}[{i}]')}\n" for i, major in enumerate(majors))
         return out
     if isinstance(value, list):
         return _list(key, value)
-    return [f"{key}: {_scalar(value)}\n"]
+    return [f"{key}: {_scalar(value, key)}\n"]
 
 
 def _mapping(key: str, value: dict) -> list[str]:
@@ -354,11 +397,11 @@ def _mapping(key: str, value: dict) -> list[str]:
         return [f"{key}: {{}}\n"]
     out = [f"{key}:\n"]
     for name, item in value.items():
-        out.extend(_entry(name, item, 1))
+        out.extend(_entry(name, item, 1, f"{key}.{name}"))
     return out
 
 
-def _entry(name: str, value: object, level: int) -> list[str]:
+def _entry(name: str, value: object, level: int, path: str) -> list[str]:
     """_entry renders one key of a mapping of the schema's own fields."""
     pad = "  " * level
     if isinstance(value, dict):
@@ -366,36 +409,40 @@ def _entry(name: str, value: object, level: int) -> list[str]:
             return [f"{pad}{name}: {{}}\n"]
         out = [f"{pad}{name}:\n"]
         for name_in, item in value.items():
-            out.extend(_entry(name_in, item, level + 1))
+            out.extend(_entry(name_in, item, level + 1, f"{path}.{name_in}"))
         return out
     if isinstance(value, list):
-        return _list(name, value, pad)
-    return [f"{pad}{name}: {_scalar(value)}\n"]
+        return _list(name, value, pad, path)
+    return [f"{pad}{name}: {_scalar(value, path)}\n"]
 
 
-def _list(key: str, value: list, pad: str = "") -> list[str]:
+def _list(key: str, value: list, pad: str = "", path: str | None = None) -> list[str]:
     """_list renders a list of scalars or of tables, one entry to a line."""
+    path = key if path is None else path
     if not value:
         return [f"{pad}{key}: []\n"]
     out = [f"{pad}{key}:\n"]
-    for item in value:
+    for i, item in enumerate(value):
         if isinstance(item, dict):
-            out.extend(_table_entry(item, pad + "  "))
+            out.extend(_table_entry(item, pad + "  ", f"{path}[{i}]"))
         else:
-            out.append(f"{pad}  - {_scalar(item)}\n")
+            out.append(f"{pad}  - {_scalar(item, f'{path}[{i}]')}\n")
     return out
 
 
-def _table_entry(entry: dict, pad: str) -> list[str]:
+def _table_entry(entry: dict, pad: str, path: str) -> list[str]:
     """_table_entry renders one entry of a list of tables, its keys in their order."""
     out = []
     for i, (name, value) in enumerate(entry.items()):
         lead = "- " if i == 0 else "  "
         if isinstance(value, list):
-            out.append(f"{pad}{lead}{name}:\n")
-            out.extend(f"{pad}    - {_scalar(item)}\n" for item in value)
+            if not value:
+                out.append(f"{pad}{lead}{name}: []\n")
+            else:
+                out.append(f"{pad}{lead}{name}:\n")
+                out.extend(f"{pad}    - {_scalar(item, f'{path}.{name}[{j}]')}\n" for j, item in enumerate(value))
         else:
-            out.append(f"{pad}{lead}{name}: {_scalar(value)}\n")
+            out.append(f"{pad}{lead}{name}: {_scalar(value, f'{path}.{name}')}\n")
     return out
 
 
@@ -403,54 +450,54 @@ def _table_entry(entry: dict, pad: str) -> list[str]:
 # points, and its examples are config trees of mappings, lists and scalars.
 
 
-def _data(name: str, value: object, level: int, leading: str = "") -> list[str]:
+def _data(name: str, value: object, pad: str, path: str) -> list[str]:
     """_data renders one key of a mapping inside configSchema, its key quoted."""
-    head = "  " * level + leading + _quoted(name)
+    head = pad + _quoted(name, path)
     if isinstance(value, dict) and value:
         out = [head + ":\n"]
         for key in sorted(value, key=_codes):
-            out.extend(_data(key, value[key], level + 1))
+            out.extend(_data(key, value[key], pad + "  ", path=f"{path}.{key}"))
         return out
     if isinstance(value, list) and value:
         out = [head + ":\n"]
-        for item in value:
-            out.extend(_data_value(item, level + 1))
+        for i, item in enumerate(value):
+            out.extend(_data_value(item, pad + "  ", path=f"{path}[{i}]"))
         return out
     if isinstance(value, dict):
         return [head + ": {}\n"]
     if isinstance(value, list):
         return [head + ": []\n"]
-    return [head + ": " + _scalar(value) + "\n"]
+    return [head + ": " + _scalar(value, path) + "\n"]
 
 
-def _data_value(value: object, level: int, leading: str = "- ") -> list[str]:
-    """_data_value renders one entry of a list inside configSchema."""
-    pad = "  " * level
+def _data_value(value: object, pad: str, path: str) -> list[str]:
+    """_data_value renders one entry of a list inside configSchema at its dash indent."""
     if isinstance(value, dict) and value:
-        out = []
-        for i, key in enumerate(sorted(value, key=_codes)):
-            out.extend(_data(key, value[key], level, leading if i == 0 else "  "))
-        return out
+        lines = []
+        for key in sorted(value, key=_codes):
+            lines.extend(_data(key, value[key], pad + "  ", f"{path}.{key}"))
+        lines[0] = pad + "- " + lines[0][len(pad) + 2 :]
+        return lines
     if isinstance(value, list) and value:
-        out = []
+        lines = []
         for i, item in enumerate(value):
-            if i == 0:
-                out.extend(_data_value(item, level, leading + "- "))
-            else:
-                out.extend(_data_value(item, level + 1))
-        return out
+            lines.extend(_data_value(item, pad + "  ", f"{path}[{i}]"))
+        lines[0] = pad + "- " + lines[0][len(pad) + 2 :]
+        return lines
     if isinstance(value, dict):
-        return [f"{pad}{leading}{{}}\n"]
+        return [f"{pad}- {{}}\n"]
     if isinstance(value, list):
-        return [f"{pad}{leading}[]\n"]
-    return [f"{pad}{leading}{_scalar(value)}\n"]
+        return [f"{pad}- []\n"]
+    return [f"{pad}- {_scalar(value, path)}\n"]
 
 
-def _scalar(value: object) -> str:
+def _scalar(value: object, path: str) -> str:
     """_scalar renders one scalar of the closed shape (ADR-048 decision 27)."""
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
+        if not INT64_MIN <= value <= INT64_MAX:
+            raise ManifestError(f"plugin.toml: {path}: an integer fits 64 bits (int64), not {value}")
         return f"{value}"
     if isinstance(value, float):
         if value != value or value in (float("inf"), float("-inf")):
@@ -458,14 +505,18 @@ def _scalar(value: object) -> str:
         text = repr(value)
         return text if "." in text or "e" in text else text + ".0"
     if isinstance(value, str):
-        return _quoted(value)
+        return _quoted(value, path)
     raise ManifestError(f"plugin.toml: {value!r}: no field of plugin.yaml takes this value")
 
 
-def _quoted(value: str) -> str:
+def _quoted(value: str, path: str) -> str:
     """_quoted renders a string double-quoted, with the escapes of ADR-048 decision 27."""
     out = ['"']
     for ch in value:
+        if 0xD800 <= ord(ch) <= 0xDFFF:
+            raise ManifestError(
+                f"plugin.toml: {path}: a string holds a lone surrogate, which plugin.yaml cannot write (ADR-048 decision 27)"
+            )
         if ch == '"':
             out.append('\\"')
         elif ch == "\\":

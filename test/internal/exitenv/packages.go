@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -24,16 +25,43 @@ func (x *Exit) Packages(t *testing.T, python, pyDir, version string) string {
 	if err := copyWheels(cache, dir, pins); err != nil {
 		t.Fatal(err)
 	}
+	want, err := sdkWheel(version)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), python, "-I", "-B", "-c",
 		`import sys; sys.path.insert(0, "python/_build"); import backend; print(backend.build_wheel(sys.argv[1]))`, dir)
 	cmd.Dir = x.Repo
 	cmd.Env = append(os.Environ(), "AIOPS_RELEASE="+version)
 	out, err := cmd.CombinedOutput()
 	checkOutput(t, x.CheckOutput, out)
-	if err != nil || strings.TrimSpace(string(out)) != "aiops_sdk-0.0.0rc1-py3-none-any.whl" {
+	if err != nil || strings.TrimSpace(string(out)) != want {
 		t.Fatalf("the SDK wheel of %s: %v\n%s", version, err, out)
 	}
 	return dir
+}
+
+// sdkRelease is the form of the SDK release that the build backend of
+// python/_build/backend.py accepts (ADR-041 decision 34), and sdkSuffix is what
+// each pre-release becomes in the wheel name.
+var sdkRelease = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(alpha|beta|rc)\.([0-9]+))?$`)
+
+var sdkSuffix = map[string]string{"alpha": "a", "beta": "b", "rc": "rc"}
+
+// sdkWheel returns the file name of the SDK wheel that the release version names,
+// by the mapping of the build backend: the leading v is dropped, and -alpha.N,
+// -beta.N and -rc.N become aN, bN and rcN, so v0.0.0-rc.1 gives
+// aiops_sdk-0.0.0rc1-py3-none-any.whl. Any other form is refused.
+func sdkWheel(version string) (string, error) {
+	m := sdkRelease.FindStringSubmatch(version)
+	if m == nil {
+		return "", fmt.Errorf("%q is no release of the SDK: the form is vX.Y.Z, vX.Y.Z-alpha.N, vX.Y.Z-beta.N or vX.Y.Z-rc.N", version)
+	}
+	v := m[1] + "." + m[2] + "." + m[3]
+	if m[4] != "" {
+		v += sdkSuffix[m[4]] + m[5]
+	}
+	return "aiops_sdk-" + v + "-py3-none-any.whl", nil
 }
 
 // copyWheels accepts the repository's one-file-per-pin format only. Hash
