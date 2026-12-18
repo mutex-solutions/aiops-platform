@@ -3068,9 +3068,36 @@ alternative of printing a line for each success would change the CLI.
   counts values from the root through the leaf, excluding map keys. The
   limit on the resulting manifest is separate (ADR-048 decision 35).
 
+- (cl) **Eighteenth whole-step round on `d9afbfda`**, 2026-12-18.
+  Six reviews found two low issues and no high or medium issues.
+  1. **Image refusal.** `1b4f7fa4` names the reference pinned by the unit
+     alongside the runtime's observations. The two repositories may differ
+     even when the digests match. The command gets the pin from the unit's
+     inputs, not from the runtime's list of references (ADR-047 decision 73;
+     ADR-061 decision 45).
+  2. **Python object names.** `fd07c473` refuses a key or hook whose
+     generated name begins with a digit. The generator and definition lint
+     share this check. Digits later in a name remain valid and the mapping
+     is unchanged (ADR-048 decision 31).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Archive check, 2026-12-18.** `pluginvet` rejected the package-level
+regular expression in the unpublished `8717723a`. The replacement
+`b4b35e0f` keeps the pattern constant and compiles it only when reading a
+JSON example. The static check passed without a new exemption, and boot
+retained full statement coverage. The original review checkouts in §4
+(ck) and (cl) correspond to `33f5d83b` and `f01ab640` on this line.
+
+**Round eighteen, 2026-12-18.** `b144a44d` reproduced the missing pin
+with a simulated Podman refusal for a different repository with both the
+same and a different digest. Six race-built operations cases and the
+container tests passed after the change. `97d3afcb` reproduced acceptance
+of a leading digit in both tools. The generator, definition lint and
+shared name package passed under the race detector after the fix. The
+generator parity check passed and the lint checked 11 definitions.
 
 **Round seventeen, 2026-12-18.** The cases in `279297a6` reproduced the
 acceptance of a file one byte over 1 MiB and of a value at depth 33 in
