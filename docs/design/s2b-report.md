@@ -3060,9 +3060,25 @@ alternative of printing a line for each success would change the CLI.
      after the last lookup. The mount already had this reason. There is
      still one log line per report (ADR-041 decision 18; ADR-061 decision 52).
 
+- (ck) **Seventeenth whole-step round on `9c9fa2f0`**, 2026-12-18.
+  Six reviews found one low issue and no high or medium issues. The exit
+  and Python reviews identified the same discrepancy. The Python manifest
+  writer accepted examples that the Go writer and step 3 refused for size
+  or nesting. `4a2f1476` checks the original bytes before decoding and
+  counts values from the root through the leaf, excluding map keys. The
+  limit on the resulting manifest is separate (ADR-048 decision 35).
+
 ## 5. Runs
 
 ### Phase B of the S2b exit
+
+**Round seventeen, 2026-12-18.** The cases in `279297a6` reproduced the
+acceptance of a file one byte over 1 MiB and of a value at depth 33 in
+both lists and maps. After the fix the writer accepted exactly 1 MiB and
+depth 32, and named the offending file even when the JSON decoder hit its
+own recursion limit. All 246 Python tests passed. The race-built cross
+tests passed 39 cases including subtests in `test/remotewire` and the
+stamper case in `test/recomposition`, with no skips.
 
 **Round sixteen and the archive runs, 2026-12-18.** The original test
 commit `315751ee` failed `make check` on two workers: the marked assertion
