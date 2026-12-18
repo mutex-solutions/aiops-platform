@@ -67,12 +67,14 @@ func TestConfigExamplesRequireJSON(t *testing.T) {
 	if err := os.MkdirAll(config, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(config, "sample.json"), []byte("name: loud\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := configExamples(dir, &plugin.Generated{})
-	if err == nil || !strings.Contains(err.Error(), "sample.json") || !strings.Contains(err.Error(), "JSON") {
-		t.Errorf("got %v; want a JSON diagnostic naming sample.json", err)
+	for _, src := range []string{"name: loud\n", "\ufeff{}", "\xff\xfe{\x00}\x00", "{\x00\x00\x00}\x00\x00\x00", "{\"name\":\"\xff\"}"} {
+		if err := os.WriteFile(filepath.Join(config, "sample.json"), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := configExamples(dir, &plugin.Generated{})
+		if err == nil || !strings.Contains(err.Error(), "sample.json") || !strings.Contains(err.Error(), "JSON") {
+			t.Errorf("example %q: got %v; want a JSON diagnostic naming sample.json", src, err)
+		}
 	}
 }
 

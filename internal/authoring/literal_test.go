@@ -42,17 +42,19 @@ func TestCheckUsesTheLiteralDirectory(t *testing.T) {
 
 // Step 3 and both manifest writers agree on the syntax of *.json examples.
 func TestVetRequiresJSONExamples(t *testing.T) {
-	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{
-		"plugin.toml":                 "id = \"acme/pyprobe\"\n",
-		"plugin.yaml":                 pyManifest,
-		"testdata/config/sample.json": "name: loud\n",
-	})
-	ds, err := (Tools{}).Vet(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ds) != 1 || ds[0].File != "testdata/config/sample.json" || ds[0].Check != "3" || !strings.Contains(ds[0].Text, "JSON") {
-		t.Errorf("step 3: %v; want a JSON diagnostic for sample.json", ds)
+	for _, src := range []string{"name: loud\n", "\ufeff{}", "\xff\xfe{\x00}\x00", "{\x00\x00\x00}\x00\x00\x00", "{\"name\":\"\xff\"}"} {
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"plugin.toml":                 "id = \"acme/pyprobe\"\n",
+			"plugin.yaml":                 pyManifest,
+			"testdata/config/sample.json": src,
+		})
+		ds, err := (Tools{}).Vet(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ds) != 1 || ds[0].File != "testdata/config/sample.json" || ds[0].Check != "3" || !strings.Contains(ds[0].Text, "JSON") {
+			t.Errorf("step 3 on %q: %v; want a JSON diagnostic for sample.json", src, ds)
+		}
 	}
 }
