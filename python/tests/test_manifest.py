@@ -669,6 +669,33 @@ def test_config_example_requires_utf8_without_a_bom(tmp_path, encoding):
         manifest().build(directory)
 
 
+@pytest.mark.xfail(strict=True, reason="expectfail: the manifest accepts an example larger than the layer byte limit")
+def test_config_example_file_limit_counts_original_bytes(tmp_path):
+    directory = plugin(tmp_path, text=TOML.format(name="size"), name="size")
+    path = directory / "testdata" / "config" / "size.json"
+    path.parent.mkdir(parents=True)
+    raw = '{"name":"é"}'.encode().ljust(1 << 20)
+    path.write_bytes(raw)
+    assert dict(manifest().build(directory).fields)["configSchema"]["examples"] == [{"name": "é"}]
+    path.write_bytes(raw + b" ")
+    with pytest.raises(manifest().ManifestError, match=r"size\.json: .*1048576 bytes"):
+        manifest().build(directory)
+
+
+@pytest.mark.parametrize("opening, closing", [("[", "]"), ('{"k":', "}")])
+@pytest.mark.xfail(strict=True, reason="expectfail: the manifest accepts an example deeper than the layer limit")
+def test_config_example_depth_counts_root_and_leaf(tmp_path, opening, closing):
+    directory = plugin(tmp_path, text=TOML.format(name="depth"), name="depth")
+    path = directory / "testdata" / "config" / "depth.json"
+    path.parent.mkdir(parents=True)
+    # The root mapping and its terminal scalar each count as one level.
+    path.write_text('{"k":' + opening * 30 + '"ok"' + closing * 30 + "}")
+    manifest().build(directory)
+    path.write_text('{"k":' + opening * 31 + '"bad"' + closing * 31 + "}")
+    with pytest.raises(manifest().ManifestError, match=r"depth\.json: .*deeper than 32"):
+        manifest().build(directory)
+
+
 def test_a_valid_json_object_example_is_kept(tmp_path):
     """A JSON object example, with nested data and every JSON scalar, is a root example."""
     example = {
