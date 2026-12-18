@@ -855,7 +855,7 @@ func (r *row) report(std context.Context, last *session, step string) {
 			continue
 		}
 		r.log.Info("the line of a remote instance came back, or took another attempt, after the last lookup: reported to sidecars, the row waits for its next offer",
-			"step", step, "endpoint", ep.Address, "attempt", ep.Attempt)
+			"step", step, "endpoint", ep.Address, "attempt", ep.Attempt, "reason", said)
 		r.tell(said)
 		r.side.Report(r.m.ID, ep.Attempt)
 		reported = &ep.Attempt

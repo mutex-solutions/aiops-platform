@@ -25,7 +25,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/remote"
 	"github.com/mutex-solutions/aiops-platform/sdk/remote/kernelside"
 	remotev0 "github.com/mutex-solutions/aiops-platform/sdk/remote/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
@@ -612,11 +611,9 @@ func TestLoss(t *testing.T) {
 				if len(reports) != 1 || !strings.Contains(reports[0], "step="+step) {
 					t.Fatalf("%s: want one report with the step, got %q", step, reports)
 				}
-				expectfail.Run(t, "the log of a report after a recheck omits the no-answer reason", func(t testing.TB) {
-					if !strings.Contains(reports[0], `reason="the instance of acme/echo did not answer: run \"aiopsctl plugin start acme/echo\""`) {
-						t.Errorf("%s: the report omits the no-answer reason: %s", step, reports[0])
-					}
-				})
+				if !strings.Contains(reports[0], `reason="the instance of acme/echo did not answer: run \"aiopsctl plugin start acme/echo\""`) {
+					t.Errorf("%s: the report omits the no-answer reason: %s", step, reports[0])
+				}
 				l.set(true) // the next offer
 				if err := w.root.Notify(context.Background(), sidecars.Key); err != nil {
 					t.Fatal(err)
