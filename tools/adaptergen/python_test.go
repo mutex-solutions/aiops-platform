@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonSet is the descriptor set of the protocol and of the two definitions that the
@@ -340,6 +342,39 @@ func TestPythonContribWithSeveralKeysIsRefused(t *testing.T) {
 	)
 	if strings.Contains(probe, "Contribution") {
 		t.Errorf("probe_v0.py names a base class, and a callback definition has none:\n%s", probe)
+	}
+}
+
+// The name mapping can produce a leading digit. Neither a key nor a hook
+// may put such a name on the left of a Python assignment (ADR-048 decision 31).
+func TestPythonObjectStartingWithDigit(t *testing.T) {
+	root := t.TempDir()
+	set := pythonSet(t)
+	set.File = slices.DeleteFunc(set.File, func(f *descriptorpb.FileDescriptorProto) bool {
+		return !strings.HasPrefix(f.GetName(), "test/dist/def/probe/")
+	})
+	if len(set.File) != 1 {
+		t.Fatal("want the probe definition")
+	}
+	for _, tc := range []struct{ key, hook, bad string }{
+		{"1abc", "probe/seen", "1ABC"},
+		{"probe", "2probe/seen", "2PROBE_SEEN"},
+		{"probe1", "probe/2seen", ""},
+	} {
+		writeFile(t, root, "test/dist/def/probe/v0/definition.yaml", "key: "+tc.key+"\nversion: \"0.1\"\nstability: experimental\n"+
+			"class: {provider: open, consumer: open}\nremote: callback\nsuite: 1\nhooks:\n  "+tc.hook+": {stages: [default], access: open, remote: \"yes\"}\n")
+		mod, err := pythonDefinition(root, set.File[0], "probe_v0")
+		if tc.bad == "" {
+			if err != nil || !strings.Contains(string(mod), "PROBE1 = Key(") || !strings.Contains(string(mod), "PROBE_2SEEN = Hook(") {
+				t.Fatalf("non-leading digits: %v; want both assignments", err)
+			}
+			continue
+		}
+		expectfail.Run(t, "the generator emits Python objects starting with digits", func(t testing.TB) {
+			if err == nil || !strings.Contains(err.Error(), tc.bad) || !strings.Contains(err.Error(), "digit") {
+				t.Errorf("%s: got %v; want a leading digit refusal", tc.bad, err)
+			}
+		})
 	}
 }
 

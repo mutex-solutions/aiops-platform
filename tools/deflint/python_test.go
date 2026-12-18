@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // pythonProto is the proto of a definition whose service X makes the calls, each of them
@@ -29,6 +31,23 @@ func pythonFixture(t testing.TB, src string) *definition {
 		"definition.yaml": "key: x\nversion: \"0.1\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: contrib\nsuite: 1\n",
 		"x.proto":         src,
 	})
+}
+
+// Lint must reject the same unassignable object names as the generator.
+func TestPythonObjectStartingWithDigit(t *testing.T) {
+	d := fixture(t, "x", map[string]string{
+		"definition.yaml": "key: 1abc\nversion: \"0.1\"\nstability: experimental\n" +
+			"class: {provider: open, consumer: open}\nremote: callback\nsuite: 1\nhooks:\n  2x/seen: {stages: [default], access: open, remote: \"yes\"}\n",
+		"x.proto": pythonProto("Echo"),
+	})
+	problems := pythonNames(d)
+	for _, bad := range []string{"1ABC", "2X_SEEN"} {
+		expectfail.Run(t, "the definition lint accepts Python objects starting with digits", func(t testing.TB) {
+			if !slices.ContainsFunc(problems, func(s string) bool { return strings.Contains(s, bad) && strings.Contains(s, "digit") }) {
+				t.Errorf("%s: got %q; want a leading digit refusal", bad, problems)
+			}
+		})
+	}
 }
 
 // A class map can contain a key literally named provider. Its value is
