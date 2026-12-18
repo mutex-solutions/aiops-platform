@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // A rolled-back generation names each failed row with the reason it carries and
@@ -23,10 +22,8 @@ func TestDescribeKeepsTheRowReasonsOfARolledBackGeneration(t *testing.T) {
 		}},
 		Rollback: &reload.WireRollback{Generation: 4},
 	}
-	expectfail.Run(t, "the rolled-back description includes the failed verdict cause after the row reason", func(t testing.TB) {
-		want := "row echo:echo fail: " + reason + "; rolled back to generation 4"
-		if got := describe(r); got != want {
-			t.Errorf("describe of a rolled-back generation: %q, want %q", got, want)
-		}
-	})
+	want := "row echo:echo fail: " + reason + "; rolled back to generation 4"
+	if got := describe(r); got != want {
+		t.Errorf("describe of a rolled-back generation: %q, want %q", got, want)
+	}
 }

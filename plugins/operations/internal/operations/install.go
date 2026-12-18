@@ -623,7 +623,7 @@ func describe(r *reload.WireResult) string {
 			out = append(out, fmt.Sprintf("row %s %s: %s", row.ID, row.Outcome, row.Detail))
 		}
 	}
-	if r.Error != nil {
+	if r.Error != nil && !(r.Status == reload.RolledBack && r.Error.Text == reload.ErrVerdict.Error() && r.Error.Has(reload.CauseVerdict)) {
 		out = append(out, r.Error.Text)
 	}
 	if r.Rollback != nil {
