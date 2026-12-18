@@ -19,7 +19,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
-	"github.com/mutex-solutions/aiops-platform/sdk/testkit/expectfail"
 )
 
 // The unit of remote code (ADR-061 decisions 45, 46, 48, 49, 52, 66, 70 and 73; ADR-047
@@ -261,11 +260,9 @@ func TestStartImageRefusalNamesBothReferences(t *testing.T) {
 		if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), found) || !strings.Contains(err.Error(), "nothing was started") || slices.Contains(b.calls, "stop "+id) {
 			t.Fatalf("image refusal: %v, calls %q; want the observed reference and no stop", err, b.calls)
 		}
-		expectfail.Run(t, "the image refusal omits the reference pinned by the unit", func(t testing.TB) {
-			if !strings.Contains(err.Error(), pinned) {
-				t.Errorf("image refusal: %v; missing pinned reference %s", err, pinned)
-			}
-		})
+		if !strings.Contains(err.Error(), pinned) {
+			t.Errorf("image refusal: %v; missing pinned reference %s", err, pinned)
+		}
 	}
 }
 
@@ -873,7 +870,7 @@ func TestTheInstanceOfAnotherHomeIsNoUnitOfThisHome(t *testing.T) {
 func TestWordedStoppedInstanceNamesItsExitStatus(t *testing.T) {
 	x := launch.UnitRefusal{Point: launch.PointNotUnit, Object: "remote-plugin-x", Found: []string{"not running", "exit status 7"}, Stopped: true}
 	want := "operations: refused: a container named remote-plugin-x is not the unit of acme/echo-remote of /site: not running, exit status 7: the instance that this run started was stopped"
-	if got := worded(&x, "acme/echo-remote", "/site").Error(); got != want {
+	if got := worded(&x, "acme/echo-remote", "/site", "").Error(); got != want {
 		t.Errorf("worded = %q; want %q", got, want)
 	}
 }

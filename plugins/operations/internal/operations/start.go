@@ -199,7 +199,7 @@ func podman(r launch.UnitReport) bool { return strings.HasPrefix(r.Runtime.Engin
 // worded is the refusal of a check of Unit start, in the words of ADR-061 decision 45 and
 // its notes of 2026-11-28 and 2026-12-07 (G3-D13): first-party words, and of what the
 // runtime supplied names and numbers alone.
-func worded(x *launch.UnitRefusal, id, home string) error {
+func worded(x *launch.UnitRefusal, id, home, pinned string) error {
 	did := "nothing was started"
 	if x.Stopped {
 		did = "the instance that this run started was stopped"
@@ -220,7 +220,7 @@ func worded(x *launch.UnitRefusal, id, home string) error {
 		launch.PointResolver:    of + "it has no resolver",
 		launch.PointSubnets:     of + "it has " + found + " subnets, not one",
 		launch.PointOptions:     of + "it has the options " + found,
-		launch.PointImage:       notUnit + "another image digest, " + found + ", where the locked artifact pins another",
+		launch.PointImage:       notUnit + "the runtime reports " + found + ", but the unit pins " + pinned,
 		launch.PointUser:        notUnit + "another user, " + found,
 		launch.PointBinds:       notUnit + "another bind, " + found,
 		launch.PointNotUnit:     notUnit + found,
@@ -361,10 +361,11 @@ func (l Library) Start(ctx context.Context, r def.StartRequest) (def.Started, er
 // run is the run phase of Start: Unit start, its refusal worded, the digest read back and
 // held to the locked one, and the wait after an attach that left the no-network mode.
 func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out def.Started, restart bool) (def.Started, error) {
+	ref := in.repo + "@" + in.image
 	rep, err := l.Box.Unit(ctx, launch.UnitRequest{Home: h.Dir, ID: in.id, Action: "start"})
 	var x *launch.UnitRefusal
 	if errors.As(err, &x) {
-		return out, worded(x, in.id, h.Dir)
+		return out, worded(x, in.id, h.Dir, ref)
 	}
 	if err != nil {
 		return out, err
@@ -396,7 +397,6 @@ func (l Library) run(ctx context.Context, c def.Caller, h Home, in locked, out d
 	if err != nil {
 		return out, err
 	}
-	ref := in.repo + "@" + in.image
 	switch {
 	case st.Container == nil:
 		return out, refused("the container runtime reports no container of the unit of %s after its start", in.id)
