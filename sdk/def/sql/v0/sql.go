@@ -34,8 +34,10 @@ var (
 
 // DB is the sql view. InTx runs fn in a transaction under forced row-level
 // security, the caller's own database role and the tenant of the call's handle; no
-// handle means zero rows (ADR-064 decision 8). SchemaVersion reports the applied
-// version of the caller's schema.
+// handle means zero rows (ADR-064 decision 8). fn holds a connection, so it opens no other
+// transaction of the plugin: callers that wait for a second one may wait for each other. It
+// may call jobs, kv, limiter and secrets, whose transactions are on connections apart.
+// SchemaVersion reports the applied version of the caller's schema.
 type DB interface {
 	InTx(ctx context.Context, fn func(Tx) error) error
 	SchemaVersion(ctx context.Context) (int, error)

@@ -27,7 +27,7 @@ func TestConformance(t *testing.T) {
 		f.Modules(site.Table("aiops/http-fake"))
 		fiber := root.Plugin(p, nil)
 		deftest.Active(t, fiber)
-		return &conformance.Subject{Site: site, Provider: fiber, Do: f.Do, Keep: f.Keep}
+		return &conformance.Subject{Site: site, Provider: fiber, Do: f.Do, Keep: f.Keep, Active: f.Active}
 	})
 }
 
@@ -70,5 +70,9 @@ func TestIdentifyRunsTheHandler(t *testing.T) {
 	deftest.Dispose(t, root, fiber)
 	if got := f.Inventory(); len(got) != 0 {
 		t.Errorf("Inventory = %q after the row left", got)
+	}
+	_, c, v = deftest.Consume(t, root, httpdef.Key) // rows that Modules does not name are one owner
+	if err := v.Handle(c, r); err != nil {
+		t.Errorf("Handle of a route whose row left = %v", err)
 	}
 }

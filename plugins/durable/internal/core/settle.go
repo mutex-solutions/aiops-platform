@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
@@ -16,52 +17,54 @@ import (
 // operation follows reload/operation. Only a successful commit or restoration detaches (ADR-064
 // decision 28); a failed verdict alone is no restoration. The scopes that a restored
 // candidate brought are detached, though their rows may still be composed, disabled. What it
-// brought is known in whichever term the verdict falls, and with none for the next one. An
-// operation that begins ends the try of the loop, and until it has ended the loop leaves
-// alone the rows that were slow before it, so it waits for none of those tries.
+// brought is known in whichever term or activation the verdict falls, and with none for the
+// next one. An operation that begins or ends ends the try of the loop, and in between the loop
+// leaves alone the rows that were slow before it, so it waits for none of those tries.
 func (a *activation) operation(ctx context.Context, op reload.Result) {
-	a.mu.Lock()
-	a.operating = op.Status == reload.Running
-	a.mu.Unlock()
+	a.op.mu.Lock()
+	a.op.operating = op.Status == reload.Running
+	a.op.open = a.op.operating || op.Status == reload.RollbackFailed || op.Status == reload.Abandoned
+	a.op.mu.Unlock()
 	begins := op.Status == reload.Running && op.Stage == reload.StageApply
 	if !begins && !op.Status.Done() {
 		return
 	}
-	a.mu.Lock()
-	if a.yield = begins; begins && a.trying != nil {
-		a.trying(errYield)
+	defer a.interrupt()()
+	if !begins {
+		defer func() {
+			a.op.mu.Lock()
+			again := len(a.op.slow) != 0
+			a.op.slow = nil
+			a.op.mu.Unlock()
+			if again {
+				a.poke(true)
+			}
+		}()
 	}
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		again := a.yield || !begins && len(a.slow) != 0
-		if a.yield = false; !begins {
-			a.slow = nil
-		}
-		a.mu.Unlock()
-		if again {
-			a.poke(!begins)
-		}
-	}()
 	if err := a.lock(ctx); err != nil {
 		a.log.Error("durable: an operation ended before the leader could follow it", "error", err)
 		return
 	}
+	a.op.mu.Lock()
 	if op.Status == reload.RolledBack {
-		maps.Copy(a.undone, a.candidate)
+		maps.Copy(a.op.undone, a.op.candidate)
 	}
-	a.candidate = map[string]bool{}
+	clear(a.op.candidate)
+	a.op.mu.Unlock()
 	if begins {
-		slow := map[string]bool{}
+		slow := maps.Clone(a.cut)
+		if slow == nil {
+			slow = map[string]bool{}
+		}
 		for id, f := range a.faults {
 			if f.Took != 0 {
 				slow[id] = true
 			}
 		}
 		a.slowBy = time.Time{}
-		a.mu.Lock()
-		a.slow = slow
-		a.mu.Unlock()
+		a.op.mu.Lock()
+		a.op.slow = slow
+		a.op.mu.Unlock()
 	}
 	a.unlock()
 	if op.Status == reload.RolledBack || op.Status == reload.Passed {
@@ -69,12 +72,29 @@ func (a *activation) operation(ctx context.Context, op reload.Result) {
 	}
 }
 
+// inFlight says whether an operation is about to be judged.
+func (f *flight) inFlight() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.operating
+}
+
 // settle has the registry follow the committed generation: what a row that is mounted uses
 // is active, and what no row of the composition uses is detached, as plugin remove asks.
-// What only a disabled row or a row of another role uses stays as it is, since disable
-// keeps (ADR-064 decisions 9 and 28; ADR-042 decision 3). It runs at the start of a term and
-// after each operation, and can be repeated.
+// What only a disabled row, a row of another role or a row of a candidate uses stays as it is,
+// since disable keeps and the candidate is not judged yet (ADR-064 decisions 9 and 28; ADR-042
+// decision 3). It runs at the start of a term, with
+// each try of the loop and after each operation, and can be repeated. From the start of an
+// operation until one is committed or restored it leaves all as it is: what an operation
+// brought is active, and the committed generation does not hold it.
 func (a *activation) settle(ctx context.Context) error {
+	a.op.mu.Lock()
+	open, undone := a.op.open, maps.Clone(a.op.undone)
+	a.op.mu.Unlock()
+	if open {
+		a.unsettled = true
+		return nil
+	}
 	g, ok := a.comp.Committed(composition.ScopeProcess)
 	if !ok {
 		a.unsettled = false // no loader holds a tree: nothing to follow
@@ -84,7 +104,7 @@ func (a *activation) settle(ctx context.Context) error {
 	for _, row := range g.Rows {
 		mounted[row.Plugin], mounted[row.Origin] = true, true
 	}
-	for _, row := range g.Unmounted {
+	for _, row := range slices.Concat(g.Unmounted, a.comp.Mounted(composition.ScopeProcess)) {
 		composed[row.Plugin], composed[row.Origin] = true, true
 	}
 	var errs []error
@@ -99,12 +119,14 @@ func (a *activation) settle(ctx context.Context) error {
 		}
 	}
 	for _, scope := range a.memory.Scopes(StateActive) {
-		if !mounted[scope] && (!composed[scope] || a.undone[scope]) {
+		if !mounted[scope] && (!composed[scope] || undone[scope]) {
 			keep(scope, a.detach(ctx, scope))
 		}
 	}
 	if a.unsettled = len(errs) != 0; !a.unsettled {
-		clear(a.undone)
+		a.op.mu.Lock()
+		clear(a.op.undone)
+		a.op.mu.Unlock()
 	}
 	return errors.Join(errs...)
 }

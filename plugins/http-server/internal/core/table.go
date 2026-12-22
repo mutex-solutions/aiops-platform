@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	nethttp "net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -39,11 +40,20 @@ func (r *route) active() bool {
 	return ok
 }
 
-// table is one immutable state of the routes of a listener. mux only names the pattern that
-// a request matches.
+// table is one immutable state of the routes of a listener. The muxes only name the pattern
+// that a request matches: live among the live routes, and each of gone among those and the
+// withdrawn ones of one owner. A pattern that says less of a path is no conflict.
 type table struct {
 	routes map[string]*route // by pattern
-	mux    *nethttp.ServeMux
+	live   *nethttp.ServeMux
+	gone   map[owner]*nethttp.ServeMux
+}
+
+// match returns the route that the request matches in mux, or nil. It serves nothing: the
+// handler that a mux answers for an unclean path is a redirect, and that is an answer too.
+func (t *table) match(mux *nethttp.ServeMux, r *nethttp.Request) *route {
+	_, pattern := mux.Handler(r)
+	return t.routes[pattern]
 }
 
 // routes is the copy-on-write route table of one listener: ServeMux has no removal, so each
@@ -55,16 +65,8 @@ type routes struct {
 
 func newRoutes() *routes {
 	r := &routes{}
-	r.now.Store(&table{mux: nethttp.NewServeMux()})
+	r.now.Store(&table{live: nethttp.NewServeMux()})
 	return r
-}
-
-// find returns the route that the request matches, or nil. It serves nothing: the handler
-// that the mux answers for an unclean path is a redirect, and that is an answer too.
-func (rs *routes) find(r *nethttp.Request) *route {
-	t := rs.now.Load()
-	_, pattern := t.mux.Handler(r)
-	return t.routes[pattern]
 }
 
 // add puts rt in the table. A withdrawn route under its pattern leaves for it.
@@ -78,22 +80,28 @@ func (rs *routes) add(rt *route) error {
 }
 
 // withdraw keeps the mark of rt, whose registrant unloads, unless another route took over.
-func (rs *routes) withdraw(rt *route) { rs.change(rt, &route{Route: rt.Route, owner: rt.owner}) }
-
-// forget drops rt, whose owner is in no generation.
-func (rs *routes) forget(rt *route) { rs.change(rt, nil) }
-
-func (rs *routes) change(from, to *route) {
+func (rs *routes) withdraw(rt *route) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.now.Load().routes[from.Pattern] == from {
-		_ = rs.swap(from.Pattern, to) // fewer live routes never conflict
+	if rs.now.Load().routes[rt.Pattern] == rt {
+		_ = rs.swap(rt.Pattern, &route{Route: rt.Route, owner: rt.owner}) // fewer live routes never conflict
 	}
 }
 
-// swap builds the next table with to under pattern, or without it when to is nil. The live
-// routes go in first, and a withdrawn one that conflicts with them is dropped: its row came
-// back with another pattern, or another row has the path now. rs.mu is held.
+// forget drops the withdrawn routes of o in t, since o is in no generation.
+func (rs *routes) forget(t *table, o owner) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	for p, rt := range t.routes {
+		if rt.c == nil && rt.owner == o && rs.now.Load().routes[p] == rt {
+			_ = rs.swap(p, nil)
+		}
+	}
+}
+
+// swap builds the next table with to under pattern, or without it when to is nil. A withdrawn
+// route that conflicts with a live one is dropped: its row came back with another pattern, or
+// another row has the path now. rs.mu is held.
 func (rs *routes) swap(pattern string, to *route) error {
 	old := maps.Clone(rs.now.Load().routes)
 	if old == nil {
@@ -103,18 +111,29 @@ func (rs *routes) swap(pattern string, to *route) error {
 	if to != nil {
 		old[pattern] = to
 	}
-	next := &table{routes: map[string]*route{}, mux: nethttp.NewServeMux()}
-	for _, live := range []bool{true, false} {
-		for p, rt := range old {
-			if (rt.c != nil) != live {
-				continue
+	next := &table{routes: map[string]*route{}, live: nethttp.NewServeMux(), gone: map[owner]*nethttp.ServeMux{}}
+	for p, rt := range old {
+		if rt.c != nil {
+			if err := rt.AddTo(next.live); err != nil {
+				return err
 			}
-			if err := rt.AddTo(next.mux); err != nil {
-				if live {
-					return err
-				}
-				continue
+			next.routes[p] = rt
+		}
+	}
+	live := slices.Collect(maps.Values(next.routes))
+	for p, rt := range old {
+		if rt.c != nil {
+			continue
+		}
+		mux := next.gone[rt.owner]
+		if mux == nil {
+			mux = nethttp.NewServeMux()
+			for _, l := range live {
+				_ = l.AddTo(mux) // which next.live has taken
 			}
+			next.gone[rt.owner] = mux
+		}
+		if rt.AddTo(mux) == nil {
 			next.routes[p] = rt
 		}
 	}

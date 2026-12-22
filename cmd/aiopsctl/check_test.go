@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,7 +17,6 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
-	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
@@ -416,9 +414,8 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dsn := os.Getenv("AIOPS_TEST_DSN")
-	if strings.TrimSpace(dsn) == "" {
-		t.Skip("TestBootOfEachPluginsRow needs AIOPS_TEST_DSN, the DSN of the PostgreSQL test store, because the shipped group-1 rows include sql-postgres, sql-platform and durable (an embedded engine arrives in group 5)")
+	if os.Getenv("AIOPS_TEST_DSN") == "" || os.Getenv("AIOPS_TEST_S3") == "" {
+		t.Skip("TestBootOfEachPluginsRow needs AIOPS_TEST_DSN and AIOPS_TEST_S3, the PostgreSQL and the object test store, for the rows of aiops-base (an embedded engine of PostgreSQL arrives in group 5)")
 	}
 	db, refs := storeRefs(t)
 	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, RefsDir: refs, Install: func(home string) error {
@@ -455,7 +452,7 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 				"    - {id: telemetry, plugin: aiops/telemetry, roles: [api]}\n" +
 				"    - {id: kek-local-file, plugin: aiops/kek-local-file, roles: [worker], config: {key: \"${file:kek-key}\"}}\n" +
 				"    - {id: secrets, plugin: aiops/secrets, roles: [worker]}\n" +
-				"    - {id: blob-s3, plugin: aiops/blob-s3, roles: [worker], config: {endpoint: \"http://127.0.0.1:8333\", bucket: aiops-test, accessKey: id, secretKey: secret}}\n" + // it dials nothing before a call
+				"    - {id: blob-s3, plugin: aiops/blob-s3, roles: [worker], config: {endpoint: \"${file:s3-endpoint}\", bucket: \"${file:s3-bucket}\", accessKey: \"${file:s3-access-key}\", secretKey: \"${file:s3-secret-key}\"}}\n" +
 				"    - {id: jobs-queue, plugin: aiops/jobs-queue, roles: [worker]}\n" +
 				"    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n" +
 				"    - {id: events-outbox, plugin: aiops/events-outbox, roles: [worker]}\n",
@@ -526,34 +523,27 @@ func TestPythonHome(t *testing.T) {
 	trusted.Write(t, target, signed)
 }
 
-// storeRefs provisions one database per process and writes the files of a deployment: the
-// credential files, which contain only DSNs, and kek-key, 32 random bytes. config-refs
-// passes file bytes through unchanged.
+// storeRefs provisions one database per process and writes the files of a deployment, those
+// of smokeboot.Refs. config-refs passes file bytes through unchanged.
 func storeRefs(t *testing.T) (*sqlfake.Bundle, string) {
 	t.Helper()
 	db := sqlfake.New(t)
 	if err := smokeboot.ApplyBootstrap(t.Context(), db.DSN, db.RolePrefix); err != nil {
 		t.Fatalf("bootstrap the throwaway database roles: %v", err)
 	}
-	refs := t.TempDir()
-	for name, principal := range map[string]string{
-		"sql-runtime-dsn":    driver.PrincipalRuntimeLogin,
-		"sql-platform-dsn":   driver.PrincipalPlatformLogin,
-		"sql-migration-dsn":  driver.PrincipalMigrationLogin,
-		"sql-role-admin-dsn": driver.PrincipalRoleAdmin,
-	} {
-		dsn, err := smokeboot.BootstrapDSN(db.DSN, db.RolePrefix, principal)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(refs, name), []byte(dsn), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	s3 := os.Getenv("AIOPS_TEST_S3")
+	if s3 == "" {
+		t.Fatal("AIOPS_TEST_S3 is unset: the row blob-s3 names the object test store; make test-stores starts one and names it")
 	}
-	key := make([]byte, 32)
-	_, _ = rand.Read(key) // it never fails
-	if err := os.WriteFile(filepath.Join(refs, "kek-key"), key, 0o600); err != nil {
+	files, err := smokeboot.Refs(db.DSN, db.RolePrefix, s3)
+	if err != nil {
 		t.Fatal(err)
+	}
+	refs := t.TempDir()
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(refs, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return db, refs
 }

@@ -2619,7 +2619,8 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
 
 40. **The proxy injects no `tenantMint` at S2b** (Q3 (a)). It gains that inject at S4a
     with the handle, as the two-tenant tests wait for S4a (ADR-060 decision 43). `03:72`
-    says "from S4a" for that inject.
+    says "from S4a" for that inject. Note of 2026-12-23: the inject moves to S3, group 6
+    (the addition of that date).
 
 41. **The row of an installed remote artifact names the artifact's own id** (Q4 (a)) and
     is resolved through the lock. `aiops/remote` is the first-party plugin of the module
@@ -2664,6 +2665,9 @@ Q23 and Q24, are decisions 38, 39, 41, 55, 60 and 61.
     which Go admits. No package of `sdk/remotehost` is linked through it, which the
     guard of ADR-044 decision 37 holds, and the hash of its `go.mod` is in every graph
     that holds `sdk/remote`.
+    Note of 2026-12-23: the require list of `sdk/remotehost` gains one module at S3,
+    group 6, and that of `sdk/remote` the same line if its cross tests need it (the
+    addition of that date).
 
 44. **The generated Go of a `contrib` definition lives in the remote module** (Q7 (a)).
     The proto, which imports nothing, stays beside the definition (`08:1255`). The
@@ -3328,3 +3332,62 @@ Later on 2026-12-20: in-memory sql fake serves all four SQL keys and the durable
 Later on 2026-12-20: the durable leader reconciliation API recon assessment (no commit) touches no remote protocol or S2b exit: A recon assessment of the durable leader reconciliation API was carried out with no code commit: `composition.Row` lacks `kernel.Entry` and `Origin`; the composition module table/schema lookups (`moduleTable`/`moduleSchemas.Lookup`) require `(entry, origin)`; the kernel exposes no fiber entry read; the loader holds no row context; and the pull-only `composition.Reader` has no trigger. The options are adding `Row.Entry` and `Row.Origin` plus a kernel fiber entry read, loader fill and a reconcile trigger (composition minor 0.3 / suite 3), or a weaker `LookupByID` that needs an ADR note. Durable leader reconciliation/hand-over remains open pending this API decision. Pending and not claimed: full engine-backed fake; leader reconciliation/hand-over (the in-memory ledger remains the working copy); container store internal-network publish compatibility (`tools/teststores` with Docker 29); real-runtime validation/tests of the exits, `plugin start`, `Boot` and the image path; archive/review/push/PR; and CI wiring/runs. This is a docs-only commit; no CI or other runtime pass is claimed.
 
 Later on 2026-12-20: the S3 provisional caps raise and the missing cap lines touch no remote protocol or S2b exit: Commit `0e467cea` raises the enforced caps in `Makefile`, `.github/workflows/ci.yml` and `tools/kernelcheck/caps_test.go` for existing packages to the ADR-064 decision 54 S3 column — including `boot` 12,900 (measured 11,479), `sdk/plugin` 2,100 (measured 1,565), `internal/plugingen` 1,600 (measured 1,102), `internal/builder` 4,900 (measured 4,262), `internal/vet` 1,500 (measured 1,282), `plugins/operations/internal/operations` 8,500 (measured 7,123), `plugins/command-plugin` 800 (measured 587), `plugins/reload-socket/internal/socket` 400 (measured 139), `sdk/remotehost` 2,900 (measured 1,775), `plugins/remote` with `internal/proxy` 2,300 (measured 1,199), `sdk/remote/kernelside` 2,600 (measured 1,919), `tools/adaptergen` 2,800 (measured 2,100), `internal/authoring` 1,900 (measured 1,598), `python` 4,300 (measured 3,359), the conformance suites and the operations definition — and aligns the comments and test regex (`python` target expects 4,300; proxy comment reads 2,300 during S3; `TestInStepReadsCommandsAlone` fixtures use 2,900 and 1,500). Commit `4768fa8f` adds the missing cap lines at decision 54 values: `plugins/config-refs` 400 under `internal` (measured 105), `plugins/config-refs/internal/refs` 400 (measured 179), `sdk/def/configrefs/v0` 300 (measured 48), `sdk/def/launch/v0` 1,296 (measured 1,131), `sdk/def/loader/v0` 500 (measured 461), `sdk/def/composition/v0` 209 (measured 114), `plugins/reload` with `plugins/reload/internal/engine` 1,176 under `internal` (measured 876) and `sdk/def/reload/v0` 682 (measured 532). Every measured count is under its cap. `go test ./tools/kernelcheck/... -count=1` passed; `deflint`, `scripts/ci/hygiene.sh` and `gitleaks` (v8.18.4, 3,592 commits, no leaks) were clean. Pending and not claimed: full engine-backed fake; leader reconciliation/hand-over (the in-memory ledger remains the working copy; the API decision is still open); container store internal-network publish compatibility (`tools/teststores` with Docker 29); real-runtime validation/tests of the exits, `plugin start`, `Boot` and the image path; archive/review/push/PR; and CI wiring/runs. This is a docs-only commit; no CI or other runtime pass is claimed.
+
+## Additions of 2026-12-23 (S3, group 6; ADR-064 decisions 39 and 51)
+
+Status: dated additions of 2026-12-23 under the owner's delegation of 2026-12-05,
+accepted before the code of S3 group 6 merges (ADR-064 decisions 2 and 51). Each amends
+the decision that it names, and no other line of this ADR moves.
+
+### The proxy injects `tenantMint` from S3, group 6 (decision 40)
+
+Decision 40 kept `tenantMint` out of the proxy at S2b because nothing there read a
+tenant, and placed it at S4a with the handle. The handle and its mint are built since the
+addition of 2026-12-19, and the callbacks of `kv`, `blob`, `secrets`, `metrics` and
+`tracer` are its first readers: each acts for the tenant of the connection. So
+`aiops/remote` needs `tenantMint` from the change that serves the first of them. It mints
+the handle of `default` once per activation, as a single-tenant self-host has that tenant
+alone, and serves every callback under it. No frame names a tenant, and an unknown field
+that does is ignored, as ADR-041 decision 6 has it.
+
+This supersedes the sentence "It gains that inject at S4a with the handle", and the S2b
+exit report §7 for the proxy's `tenantMint`. The two-tenant tests, one tenant per instance
+in a multi-tenant profile, the `tenants` callback and the bound view of `sidecars` stay at
+S4a. `03:72` says "from S4a" and changes with the text of group 6. In every profile with a
+proxy row the row `tenant-handle` must then run, or the proxy is PENDING and says that it
+waits for `tenantMint`; the bundle `aiops-base` inserts it.
+
+Not chosen: a handle that the kernel side of the protocol makes without the mint, which
+opens a second place where a tenant is made (`00:330`).
+
+### The require lists of the two remote modules (decision 43)
+
+The closed list of `sdk/remotehost` gains one line, `go.opentelemetry.io/proto/otlp`
+v1.10.0, in the change that adds its telemetry clients. The list of `sdk/remote` gains the
+same line only if its cross tests, which require `sdk/remotehost`, need it there. It does
+gain `sdk/testkit`, for the tests alone: those of the callbacks run the fakes of `kv`,
+`blob` and `secrets`, and a kernel takes the fake of a bound key only from
+`kerneltest.New`. `sdk`, which the module requires, requires `sdk/testkit` already, so no
+other module comes with it. Not chosen: the test in the root module, where the two ends of
+the session cannot be started, and a second maker of test kernels. No other module joins
+either list, and no version of the build list moves.
+
+- **The packages** are `common/v1`, `resource/v1`, `metrics/v1`, `trace/v1` and `logs/v1`.
+  The three messages `MetricsData`, `TracesData` and `LogsData` hold the field 1 of the
+  request messages of an OTLP export and nothing else, so their bytes are those of an
+  export request. The packages `collector/**` are refused by U2, since they alone need
+  `grpc-gateway/v2` and `genproto/googleapis/api`, the two lines that ADR-064 decision 39
+  expected in this list. Neither enters it.
+- **The version.** ADR-064 names v1.11.0, which "moves no pin". On the head of S3
+  `go get` of v1.11.0 in `sdk/remotehost` raises `google.golang.org/genproto/googleapis/rpc`
+  from `v0.0.0-20260523011958` to `v0.0.0-20260720211330`, and v1.10.0 raises nothing. The
+  `LICENSE` of the two is one file, SHA-256
+  `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`, Apache-2.0. Not
+  chosen: v1.11.0 with the move of `genproto` in every module file (ADR-054 decisions 6 and
+  28), which gives nothing that is used here.
+- **The importers** are `sdk/remotehost`, which encodes, and `plugins/remote`, which
+  decodes. The entry of the register and the row of the licence record land in the commit
+  that first imports the module (decision 35).
+- **`aiops-sdk`** gains the messages of the same protocol from the package
+  `opentelemetry-proto`, with its register entry and row. Its files are not read yet, and
+  it does not merge before they are (decisions 35 and 52).

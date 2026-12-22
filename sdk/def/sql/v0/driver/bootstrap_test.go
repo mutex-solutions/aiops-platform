@@ -4,6 +4,7 @@ package driver
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,46 @@ func TestBootstrapPrincipalsAndNames(t *testing.T) {
 		b, _ := BootstrapRole("siteb_", p.Name)
 		if a == b {
 			t.Errorf("sites share role %q", a)
+		}
+	}
+}
+
+// The release ships one bootstrap file (ADR-064 decision 23), and every suite, smoke boot
+// and exit runs that same text. So it holds SQL alone, and no command or variable of psql,
+// which another client would not read. The counts are those of the decision: six
+// principals, four of them logins, one with CREATEROLE, none a superuser or past row-level
+// security; two memberships, SET-only; and CREATE, CONNECT and TEMPORARY on the database.
+func TestBootstrapFile(t *testing.T) {
+	code := regexp.MustCompile(`--[^\n]*`).ReplaceAllString(BootstrapSQL, "")
+	if m := regexp.MustCompile(`(?m)^\s*\\.*|[^:]:'\w+'`).FindString(code); m != "" {
+		t.Errorf("bootstrap.sql holds %q, which psql alone reads", m)
+	}
+	norm := strings.Join(strings.Fields(code), " ")
+	for clause, want := range map[string]int{
+		`current_setting('aiops.bootstrap_role_prefix', true)`: 1,
+		`octet_length(p) > 15`:                                 1,
+		`'^[a-z][a-z0-9]*_$'`:                                  1,
+
+		`CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'`: 2,
+		`CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'`:   3,
+		`CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS'`:     1,
+		`ALTER ROLE %I SET createrole_self_grant = '`:                                           1,
+
+		`GRANT %I TO %I WITH INHERIT FALSE, SET TRUE, ADMIN FALSE'`:                                                        2,
+		`GRANT CREATE ON DATABASE %I TO %I', db, migration_owner)`:                                                         1,
+		`REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', db)`:                                                       1,
+		`GRANT CONNECT ON DATABASE %I TO %I, %I, %I, %I', db, migration_login, role_admin, platform_login, runtime_login)`: 1,
+
+		// Nothing else is made, changed, granted or revoked.
+		`EXECUTE `: 12, `CREATE `: 7, `ALTER `: 1, `GRANT `: 4, `REVOKE `: 1, `DROP `: 0,
+	} {
+		if got := strings.Count(norm, clause); got != want {
+			t.Errorf("bootstrap.sql holds %q %d times, want %d", clause, got, want)
+		}
+	}
+	for _, p := range BootstrapPrincipals {
+		if got := strings.Count(norm, p.Name+" := p || 's_"+p.Name+"';"); got != 1 {
+			t.Errorf("bootstrap.sql names %s %d times as the prefix, the kind s and its fixed name", p.Name, got)
 		}
 	}
 }

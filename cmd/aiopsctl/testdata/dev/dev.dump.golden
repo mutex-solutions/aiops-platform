@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:369c64abdb50d03ce66b583504af89b636f4dae9b66d4fbb47a1dfe7cd783489
+digest sha256:32366eaaa4ef956d5b6ef00d04b719a8395dc82431453a060ef7d1073479a524
 roles all
 
 ##  (layer 0)
@@ -70,6 +70,13 @@ row events-outbox plugin=aiops/events-outbox enabled=true required=false group=f
 row limiter plugin=aiops/limiter enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+row blob-s3 plugin=aiops/blob-s3 enabled=true required=false group=false roles=api,edge,worker
+  config {accessKey: ${file:s3-access-key}, bucket: ${file:s3-bucket}, endpoint: ${file:s3-endpoint}, secretKey: ${file:s3-secret-key}}
+  ref config.accessKey = file:s3-access-key
+  ref config.bucket = file:s3-bucket
+  ref config.endpoint = file:s3-endpoint
+  ref config.secretKey = file:s3-secret-key
+
 ## bundle:aiops-selfhost (layer 1)
 
 row sidecars-static plugin=aiops/sidecars-static enabled=true required=false group=false roles=api,edge,worker
@@ -81,6 +88,7 @@ keys none
 closure clock, loader, readiness, reload, restart-policy
 
 ## providers
+key blob: blob-s3
 key clock: clock
 key composition: loader
 key configRefsDryRun: config-refs

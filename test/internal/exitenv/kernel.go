@@ -28,7 +28,7 @@ func (k KernelContainer) Running(t *testing.T) string {
 }
 
 // StartKernel starts the image that image.yaml of home names in the container form
-// of ADR-047 decision 15, on the store network beside the store that StartStores
+// of ADR-047 decision 15, on the store network beside the stores that StartStores
 // starts, with the references directory mounted and named by --refs-dir
 // (ADR-064 decision 36).
 func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {

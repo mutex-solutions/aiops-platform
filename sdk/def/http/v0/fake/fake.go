@@ -24,7 +24,7 @@ import (
 type Fake struct {
 	mu       sync.Mutex
 	routes   map[string]*route // by label; a withdrawn one stays
-	kept     map[owner]bool
+	kept     map[owner]bool    // and whether the row is ACTIVE
 	lookup   func(kernel.Entry, string) (launch.ModuleInfo, bool)
 	identify func(*nethttp.Request) (context.Context, bool)
 }
@@ -62,7 +62,19 @@ func (f *Fake) Modules(lookup func(kernel.Entry, string) (launch.ModuleInfo, boo
 func (f *Fake) Keep(plugin, origin string, held bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.kept[owner{plugin, origin}] = held
+	delete(f.kept, owner{plugin, origin})
+	if held {
+		f.kept[owner{plugin, origin}] = false
+	}
+}
+
+// Active says whether a row that Keep holds is ACTIVE in the generation: it is not at first.
+func (f *Fake) Active(plugin, origin string, active bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, held := f.kept[owner{plugin, origin}]; held {
+		f.kept[owner{plugin, origin}] = active
+	}
 }
 
 // Identify sets the identity step: fn returns the context that the handler runs under, with
@@ -91,10 +103,20 @@ func (f *Fake) Inventory() []string {
 func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 	w := httptest.NewRecorder()
 	f.mu.Lock()
-	mux, identify := f.mux(l, true, false), f.identify
-	_, pattern := mux.Handler(r)
-	rt := f.routes[httpdef.Label(httpdef.Route{Listener: l, Pattern: pattern})]
-	declared := rt != nil && f.kept[rt.owner]
+	serve, identify := f.mux(l), f.identify
+	match := func(mux *nethttp.ServeMux) *route {
+		_, pattern := mux.Handler(r)
+		return f.routes[httpdef.Label(httpdef.Route{Listener: l, Pattern: pattern})]
+	}
+	rt := match(serve)
+	served := rt != nil
+	declared := served && f.holds(rt.owner)
+	for o, up := range f.kept { // the row of a withdrawn route that says more may be about to come back
+		if gone := match(f.mux(l, o)); gone != nil && gone.c == nil && (!served || !up && o != rt.owner) {
+			rt, declared = gone, true
+			break
+		}
+	}
 	f.mu.Unlock()
 	leave, live := func() {}, false
 	if rt != nil && rt.c != nil {
@@ -105,7 +127,7 @@ func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 		defer leave()
 		if identify != nil {
 			if ctx, ok := identify(r); ok {
-				mux.ServeHTTP(w, r.WithContext(ctx))
+				serve.ServeHTTP(w, r.WithContext(ctx))
 				break
 			}
 		}
@@ -120,13 +142,15 @@ func (f *Fake) Do(l httpdef.Listener, r *nethttp.Request) *nethttp.Response {
 	return w.Result()
 }
 
-// mux holds the routes of l: for each of live, the live ones or the withdrawn ones that
-// still fit beside those before them. f.mu is held.
-func (f *Fake) mux(l httpdef.Listener, live ...bool) *nethttp.ServeMux {
+func (f *Fake) holds(o owner) bool { _, held := f.kept[o]; return held }
+
+// mux holds the live routes of l, and the withdrawn ones of gone that still fit beside them.
+// f.mu is held.
+func (f *Fake) mux(l httpdef.Listener, gone ...owner) *nethttp.ServeMux {
 	mux := nethttp.NewServeMux()
-	for _, live := range live {
+	for _, live := range []bool{true, false} {
 		for _, rt := range f.routes {
-			if rt.Listener == l && (rt.c != nil) == live {
+			if rt.Listener == l && (rt.c != nil) == live && (live || slices.Contains(gone, rt.owner)) {
 				_ = rt.AddTo(mux)
 			}
 		}
@@ -158,7 +182,7 @@ func (v view) Handle(c *kernel.Context, r httpdef.Route) error {
 			info, _ := f.lookup(entry, origin)
 			rt.owner = owner{info.ID, origin}
 		}
-		if err := r.AddTo(f.mux(r.Listener, true)); err != nil {
+		if err := r.AddTo(f.mux(r.Listener)); err != nil {
 			return nil, err
 		}
 		f.routes[label] = rt

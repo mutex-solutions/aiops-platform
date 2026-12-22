@@ -620,8 +620,9 @@ func durableNameFaults(ids []string, derive func(string) (string, error)) []bina
 func scopedKind(kind string) bool { return kind == "kv" || kind == "blob" || kind == "secretScope" }
 
 // durableClauses are the clauses of gate check 1 that read the durable entries of one
-// in-process manifest (ADR-064 decisions 26 and 27; ADR-048 addition of 2026-12-19). Those
-// of a manifest of remote code alone are check 9's (remoteClauses).
+// in-process manifest, and that of check 7 on a migrator (ADR-064 decisions 26 and 27;
+// ADR-048 addition of 2026-12-19). Those of a manifest of remote code alone are check 9's
+// (remoteClauses).
 func (g *gate) durableClauses(r ComposedRow, s *subject, what string) []RowResult {
 	if slices.Equal(s.man.Runtimes, []string{"remote"}) {
 		return nil
@@ -701,7 +702,8 @@ func (g *gate) durableClauses(r ComposedRow, s *subject, what string) []RowResul
 	// allowed set of jobs lists. A distribution plugin is judged once in binaryFaults.
 	if schema != nil && schema.migrator && (g.in.Dist == nil || !g.distHasPlugin(s.id)) {
 		if !inSet(s.id, g.provider["jobs"]...) {
-			f(RuleMigrator, "schema entry carries a migrator and plugin %q is not in the allowed set of jobs [%s]", s.id, quoted(g.provider["jobs"]))
+			out = append(out, g.fail(CheckKeyHookClass, r.Row, RuleMigrator, false, "row %q: %s: schema entry carries a migrator and plugin %q is not in the allowed set of jobs [%s]",
+				r.ID, what, s.id, quoted(g.provider["jobs"])))
 		}
 	}
 	return out

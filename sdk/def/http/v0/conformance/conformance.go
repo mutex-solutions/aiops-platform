@@ -37,6 +37,9 @@ type Subject struct {
 	// Keep says whether the committed generation holds a row of plugin under the artifact
 	// origin, or of the plugin alone with none. It holds none at first.
 	Keep func(plugin, origin string, held bool)
+	// Active says whether the row that Keep put there is ACTIVE in that generation, which
+	// no row is at first.
+	Active func(plugin, origin string, active bool)
 }
 
 // Site is a root with the rows that register routes on it.
@@ -58,6 +61,7 @@ func (s *Site) Table(own string) func(kernel.Entry, string) (launch.ModuleInfo, 
 const (
 	app    = "conformance/app"
 	other  = "conformance/other"
+	third  = "conformance/third"
 	origin = "conformance/artifact"
 )
 
@@ -74,6 +78,7 @@ func Run(t *testing.T, mount Mount) {
 			{"http.O3 no handler runs without identity", unidentified},
 			{"http.O4 a route that is malformed, conflicts or is taken is refused", refused},
 			{"http.O5 an unknown path, method or listener answers 404", unknown},
+			{"http.O6 a withdrawn route hides no live route that serves its path", hidden},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}
@@ -220,6 +225,67 @@ func inactive(t *testing.T, s *Subject) {
 	b = s.row(t, other, "")
 	b.handle(t, on(httpdef.Public, "GET /a/{y}"))
 	s.answers(t, httpdef.Public, "GET", "/a/1", 401)
+}
+
+func hidden(t *testing.T, s *Subject) {
+	special, all := on(httpdef.Public, "GET /hooks/special"), on(httpdef.Public, "GET /hooks/{source}")
+	both := func(status int) {
+		t.Helper()
+		s.answers(t, httpdef.Public, "GET", "/hooks/other", 401)
+		for range 2 {
+			s.answers(t, httpdef.Public, "GET", "/hooks/special", status)
+		}
+	}
+	s.Keep(app, "", true)
+	s.Keep(other, "", true)
+	a, b := s.row(t, app, ""), s.row(t, other, "")
+	a.handle(t, special)
+	b.handle(t, all)
+	both(401)
+	b.leave(t)
+	s.answers(t, httpdef.Public, "GET", "/hooks/other", 503)
+	s.answers(t, httpdef.Public, "GET", "/hooks/special", 401) // served, though a withdrawn pattern matches it too
+	b = s.row(t, other, "")
+	b.handle(t, all)
+	a.leave(t)
+	both(503) // the row of the route is about to come back
+	s.Keep(app, "", false)
+	both(401) // it is not
+
+	// A row that comes back with a pattern that says less in place of one that says more.
+	b.leave(t)
+	b = s.row(t, other, "")
+	b.handle(t, special)
+	b.leave(t)
+	b = s.row(t, other, "")
+	b.handle(t, all)
+	both(401)
+
+	// A row that is ACTIVE again without the route holds it back for no other row, and answers
+	// for a path of its own that nothing else serves.
+	s.Keep(app, "", true)
+	s.row(t, app, "").leave(t)
+	a = s.row(t, app, "")
+	gone := on(httpdef.Public, "GET /gone")
+	a.handle(t, special, gone)
+	a.leave(t)
+	both(503)
+	s.row(t, app, "")
+	s.Active(app, "", true)
+	both(401)
+	s.answers(t, httpdef.Public, "GET", "/gone", 503)
+
+	// Nor does the route of a row that runs no more stand before one that is about to come
+	// back, whatever live route is behind both.
+	s.Keep(app, "", false)
+	s.Keep(third, "", true)
+	b.leave(t)
+	s.answers(t, httpdef.Public, "GET", "/hooks/other", 503)
+	s.answers(t, httpdef.Public, "GET", "/hooks/special", 503)
+	s.row(t, third, "").handle(t, on(httpdef.Public, "GET /{path...}"))
+	s.answers(t, httpdef.Public, "GET", "/hooks", 401)
+	s.answers(t, httpdef.Public, "GET", "/hooks/other", 503)
+	s.answers(t, httpdef.Public, "GET", "/hooks/special", 503)
 }
 
 func unidentified(t *testing.T, s *Subject) {

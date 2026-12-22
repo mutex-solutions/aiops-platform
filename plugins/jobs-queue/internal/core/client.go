@@ -35,19 +35,9 @@ const resultsStop = 4 * time.Second
 // one that runs goes on by itself.
 func (r *row) work(std context.Context) error {
 	for {
-		client, err := r.start(std)
+		client, pool, err := r.start(std)
 		if err == nil {
-			// The end of std stops the client: it fetches no more, waits for the handlers, whose
-			// contexts end after SoftStop, and writes their results. The kernel runs no disposer
-			// before this returns, so nothing is inserted after the last ask of Drained(). Only
-			// the results can outlast it: River tries each for up to a minute while the database
-			// is away, and the unload does not wait for that.
-			<-std.Done()
-			select {
-			case <-client.Stopped():
-			case <-time.After(r.cfg.SoftStop + resultsStop):
-				r.log.Error("the database takes no results: a job whose attempt has just ended here stays running and runs again after rescueAfter", "rescueAfter", r.cfg.RescueAfter)
-			}
+			r.watch(std, pool, client)
 			r.leave()
 			return nil
 		}
@@ -66,22 +56,22 @@ func (r *row) work(std context.Context) error {
 // start makes a client that knows the kind of every module linked in the process, and of
 // every job in the store: River has no way to add or to remove a kind later, and its
 // leader discards a stuck job of a kind that it does not know.
-func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], error) {
+func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], *pgxpool.Pool, error) {
 	pool, err := r.drv.Pool(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	linked, err := r.linked()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := pool.Query(ctx, "SELECT DISTINCT kind FROM river_job")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stored, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	workers, known := river.NewWorkers(), map[string]bool{}
 	for name := range linked {
@@ -95,13 +85,13 @@ func (r *row) start(ctx context.Context) (*river.Client[pgx.Tx], error) {
 	}
 	client, err := r.join(pool, workers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := client.Start(ctx); err != nil {
 		r.leave()
-		return nil, err
+		return nil, nil, err
 	}
-	return client, nil
+	return client, pool, nil
 }
 
 // join makes the client with the schedules of now. One registered from here on finds it.

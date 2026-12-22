@@ -21,14 +21,14 @@ import (
 // aiops-core and aiops-base bundles that the server ships (ADR-060 decision 27;
 // ADR-064 decisions 34 and 35), so the home holds no copy of them, and the plugin's
 // bundle, its rows enabled and reload-socket disabled by a --patch file, and Boot answers
-// each row that the server mounted, from run/status.json, once it runs. The group-1
+// each row that the server mounted, from run/status.json, once it runs. The
 // required keys are served by the real aiops-base rows on a throwaway database made on
-// AIOPS_TEST_DSN. A plugin row that does not mount, as one of a plugin the distribution
-// does not link, fails it by its id. Without AIOPS_TEST_DSN the case skips, as the
-// PostgreSQL integration cases of sqlfake do until the embedded engine of group 5.
+// AIOPS_TEST_DSN, and blob-s3 names the store of AIOPS_TEST_S3. A plugin row that does not mount, as one of a plugin the distribution
+// does not link, fails it by its id. Without AIOPS_TEST_DSN or AIOPS_TEST_S3 the case skips,
+// as the PostgreSQL integration cases of sqlfake do until the embedded engine of group 5.
 func TestBoot(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL integration case (embedded engine is S3 group 5)")
+	if os.Getenv("AIOPS_TEST_DSN") == "" || os.Getenv("AIOPS_TEST_S3") == "" {
+		t.Skip("AIOPS_TEST_DSN or AIOPS_TEST_S3 is unset; set both to boot aiops-base on the test stores (an embedded engine of PostgreSQL is S3 group 5)")
 	}
 	aiops := filepath.Join(t.TempDir(), "aiops")
 	if out, err := exec.Command("go", "build", "-o", aiops, "../../cmd/aiops").CombinedOutput(); err != nil {
@@ -52,7 +52,7 @@ func TestBoot(t *testing.T) {
 			}
 		}
 	})
-	if err != nil || !slices.Equal(ids, []string{"clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "restart-policy", "secrets", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}) {
+	if err != nil || !slices.Equal(ids, []string{"blob-s3", "clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "restart-policy", "secrets", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}) {
 		t.Errorf("Boot of aiops-core = %+v, %v; want each row but reload-socket ACTIVE\n%s", rows, err, progress.String())
 	}
 	if _, err := os.Stat(filepath.Join(home, "bundles", "aiops-core")); !errors.Is(err, os.ErrNotExist) {

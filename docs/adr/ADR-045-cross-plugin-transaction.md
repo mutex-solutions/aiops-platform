@@ -716,3 +716,69 @@ caller-role mapping (deferred). No pgx importer place or require line changes:
 `sdk/def/sql/v0` stays driver-free and ADR-054's U2 boundary stands unchanged.
 Real PostgreSQL execution of this surface and CI/real-DSN runs remain pending and
 are not claimed.
+
+## Addition of 2026-12-23 (S3, group 3): the transaction leg, and the measurement still to run
+
+Status: the second of the two dated additions that ADR-064 decision 2 requires, begun.
+It records what ADR-064 decision 25 proves on the real providers and how its two numbers
+are taken. **It does not ratify the S3 legs**: the measurement has not been run on the
+dedicated host. The section that holds its results ratifies them, and the row of `08` §3.1
+stays open until then.
+
+### What is proved
+
+`sql-postgres`, `sql-platform`, `durable`, `kv-postgres`, `jobs-queue` and `events-outbox` run
+on PostgreSQL 16.15 with the roles and the forced policies of a site. River's `InsertTx` is
+unmodified. A participant of `sqlDriver` with a schema of its own stands for `audit`, whose leg
+is S5; the replica leg is S4b.
+
+- `TestOneTransactionOnDSN` (`cmd/aiopsctl/smokeboot`): a state change, its job, its event, its
+  `kv` entry, the row of that participant and a second state change commit together or not at
+  all. At each of the seven boundaries the transaction ends in four ways: the caller
+  returns an error, its context ends, its backend is killed, and a statement of a
+  participant fails while the caller hides it. A backend is also killed inside `COMMIT`. None
+  leaves a row, and the session goes back to the pool with the role, the tenant and the
+  search path of its login. The second state change needs the caller's own role and schema
+  back from every participant. A payload that names another tenant or scope changes no
+  identity, and what was committed is worked for its own tenant.
+- `TestArbitrationOnDSN`, in the same package: the arbitration of revocation against commit, for
+  the unload of the caller's fiber and the dispose of the pool fiber, in both schedules.
+- `TestJobsQueueSchemaOnDSN`: the grants on River's tables decided on 2026-11-18, and the
+  refusal of a caller's role.
+
+`make infra-suites` runs them on every push. They replace the probes `s0typedops` and
+`s0txprobe`, which are deleted (ADR-064 decision 49); this record keeps their names, and their
+results stay under `test/spike/s0/results/`. The raw-SQL gate stays failed.
+
+### How the two numbers are taken
+
+`test/spike/s3/onetx/README.md` has the one command, `TestMeasureS3`, and the form of its
+results. It follows sections 4 and 5 of the S0 criteria, and refuses a run that could not be
+evidence unless it is asked for a rehearsal. `measure-s3.yml` is such a rehearsal. Four points
+that the criteria leave open on the typed surface (decided under the owner's delegation of
+2026-12-05):
+
+1. **The jobs role.** Its entry and its restoration are timed inside the call of `jobs-queue`,
+   around the insert, by a `sqlDriver` that the harness serves to that row alone. The
+   alternative, an empty switch beside the real one, adds two round trips to the transaction
+   that is measured.
+2. **The cost-control arm** runs the same providers and statements on a database of its own,
+   where the caller's role may make all five writes and no participant switches its role. The
+   difference between the arms is then eight round trips and not two, since on the real stack
+   `kv`, `events` and `audit` switch as `jobs` does. The alternative, the statements written
+   again in the harness, would drift from the providers.
+3. **An acknowledged id is accounted for** when each of its five rows is there once, under its
+   own tenant, and its job has completed, within 30 s of the window. The jobs are worked while
+   the load runs. The event has no subscriber: a tenant's events are delivered one after
+   the other, at a rate that ADR-064 decision 40 bounds in the restart suite, and 500
+   deliveries a second are no claim of this ADR.
+4. **The zero counts** are taken in the measured run: partial commits and rows of another
+   tenant from the database afterwards, over every id, and reads across scopes, unauthorised
+   schema writes and leaked settings by raw statements under the caller's role, ten a second.
+   Only the expected refusal counts as one, and `TestProbesSeeAWayOutOnDSN` opens each way
+   out and requires the probe to see it.
+
+One consequence to read the numbers with: `emit` holds the counter of its tenant until the
+transaction ends (`03` §10, A10), so whatever a caller does after `EmitTx`, its commit
+included, is waited for by the next transaction of that tenant that emits. The measured order,
+state, job, event, `kv`, audit, has two participants after it.

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,10 +19,8 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/dist"
-	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
-	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -61,9 +58,9 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		return h
 	}
 
-	dsn := os.Getenv("AIOPS_TEST_DSN")
-	if strings.TrimSpace(dsn) == "" {
-		t.Skip("TestBootsTheShippedDevProfile needs AIOPS_TEST_DSN, the DSN of the PostgreSQL test store, because the shipped dev now includes aiops-base (an embedded engine arrives in group 5)")
+	dsn, s3 := os.Getenv("AIOPS_TEST_DSN"), os.Getenv("AIOPS_TEST_S3")
+	if strings.TrimSpace(dsn) == "" || strings.TrimSpace(s3) == "" {
+		t.Skip("TestBootsTheShippedDevProfile needs AIOPS_TEST_DSN and AIOPS_TEST_S3, the PostgreSQL and the object test store, because the shipped dev includes aiops-base (an embedded engine of PostgreSQL arrives in group 5)")
 	}
 	ctx := t.Context()
 	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))
@@ -77,26 +74,19 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 			t.Errorf("drop the throwaway PostgreSQL database: %v", err)
 		}
 	}()
-	if err := authoring.ApplyBootstrap(ctx, db.DSN, db.RolePrefix); err != nil {
+	if err := smokeboot.ApplyBootstrap(ctx, db.DSN, db.RolePrefix); err != nil {
 		t.Fatalf("bootstrap the throwaway database roles: %v", err)
 	}
 	patch := fmt.Sprintf("- {id: sql-postgres, config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n"+
 		"- {id: sql-platform, config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n"+
 		"- {id: durable, config: {rolePrefix: %q}}\n", db.RolePrefix, db.RolePrefix, db.RolePrefix) + smokeboot.AnyPorts
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek) // it never fails
-	files := map[string][]byte{"test.patch.yml": []byte(patch), "refs/kek-key": kek}
-	for name, principal := range map[string]string{
-		"refs/sql-runtime-dsn":    driver.PrincipalRuntimeLogin,
-		"refs/sql-platform-dsn":   driver.PrincipalPlatformLogin,
-		"refs/sql-migration-dsn":  driver.PrincipalMigrationLogin,
-		"refs/sql-role-admin-dsn": driver.PrincipalRoleAdmin,
-	} {
-		dsn, err := authoring.BootstrapDSN(db.DSN, db.RolePrefix, principal)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[name] = []byte(dsn)
+	refs, err := smokeboot.Refs(db.DSN, db.RolePrefix, s3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"test.patch.yml": []byte(patch)}
+	for name, data := range refs {
+		files["refs/"+name] = data
 	}
 	h := home(files)
 	log, err := os.Create(filepath.Join(t.TempDir(), "output"))
@@ -134,7 +124,7 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "reload-socket", "restart-policy", "secrets", "sidecars-static", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
+	if want := []string{"blob-s3", "clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "reload-socket", "restart-policy", "secrets", "sidecars-static", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
 		t.Fatalf("dev on a home with no profile: %+v; want each of %v ACTIVE\n%s", st, want, output())
 	}
 	if serr != nil || werr != nil {

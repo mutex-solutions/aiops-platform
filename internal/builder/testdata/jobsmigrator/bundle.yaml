@@ -1,0 +1,3 @@
+# The rows of acme/jobs-line, each disabled: plugin enable turns one on.
+- insert:
+    - {id: jobs-line, plugin: acme/jobs-line, roles: [edge, api, worker], enabled: false}

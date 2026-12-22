@@ -13,6 +13,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	fake "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake/embedded"
 	"io"
 	"net/url"
 	"os"
@@ -25,13 +26,11 @@ import (
 
 type Engine string
 
-const EngineDSN, EngineContainer Engine = "dsn", "container"
+const EngineDSN, EngineContainer, EngineEmbedded Engine = "dsn", "container", "embedded"
 
 var (
-	ErrNoEngine      = errors.New("sqlfake: no PostgreSQL engine; set AIOPS_TEST_DSN")
-	databasePrefixRE = regexp.MustCompile(`^aiops_sqlfake_[0-9a-f]{16}$`)
-	rolePrefixRE     = regexp.MustCompile(`^[a-z][a-z0-9]{13}_$`)
-	dbnameRE         = regexp.MustCompile(`(^|\s)dbname=[^\s]*`)
+	ErrNoEngine = errors.New("sqlfake: no PostgreSQL engine; set AIOPS_TEST_DSN")
+	dbnameRE    = regexp.MustCompile(`(^|\s)dbname=[^\s]*`)
 )
 
 type Container struct {
@@ -43,6 +42,7 @@ type config struct {
 	env       func(string) string
 	runtime   func(context.Context) bool
 	container func(context.Context) (Container, error)
+	embedded  func(context.Context) (Container, error)
 	random    io.Reader
 }
 
@@ -50,6 +50,9 @@ func WithEnv(fn func(string) string) Option            { return func(c *config) 
 func WithRuntime(fn func(context.Context) bool) Option { return func(c *config) { c.runtime = fn } }
 func WithContainer(fn func(context.Context) (Container, error)) Option {
 	return func(c *config) { c.container = fn }
+}
+func WithEmbedded(fn func(context.Context) (Container, error)) Option {
+	return func(c *config) { c.embedded = fn }
 }
 
 type Bundle struct {
@@ -75,8 +78,10 @@ func (b *Bundle) Close(ctx context.Context) error {
 }
 func Open(ctx context.Context, opts ...Option) (*Bundle, error) {
 	c := &config{env: os.Getenv, runtime: func(context.Context) bool { return false }, random: rand.Reader}
-	c.container = func(context.Context) (Container, error) {
-		return Container{}, errors.New("sqlfake: no container starter; set AIOPS_TEST_DSN")
+	c.container = func(context.Context) (Container, error) { return Container{}, errors.New("no container starter") }
+	c.embedded = func(ctx context.Context) (Container, error) {
+		dsn, stop, err := embedded.Start(ctx)
+		return Container{DSN: dsn, Stop: stop}, err
 	}
 	for _, o := range opts {
 		o(c)
@@ -205,24 +210,25 @@ func stopSource(ctx context.Context, s source) error {
 	}
 	return nil
 }
+
+// selectSource takes the server of AIOPS_TEST_DSN, else a container where a runtime is
+// present, else the embedded engine (ADR-064 decision 37).
 func selectSource(ctx context.Context, c *config) (source, error) {
 	if dsn := strings.TrimSpace(c.env("AIOPS_TEST_DSN")); dsn != "" {
 		return source{engine: EngineDSN, dsn: dsn}, nil
 	}
+	engine, start := EngineEmbedded, c.embedded
 	if c.runtime(ctx) {
-		st, err := c.container(ctx)
-		if err != nil {
-			return source{}, fmt.Errorf("sqlfake: start throwaway PostgreSQL container: %w", err)
-		}
-		if strings.TrimSpace(st.DSN) == "" {
-			if st.Stop != nil {
-				_ = st.Stop(ctx)
-			}
-			return source{}, errors.New("sqlfake: the PostgreSQL container reported no DSN")
-		}
-		return source{engine: EngineContainer, dsn: st.DSN, stop: st.Stop}, nil
+		engine, start = EngineContainer, c.container
 	}
-	return source{}, fmt.Errorf("%w: no container runtime is present and the embedded PostgreSQL engine lands in S3 group 5", ErrNoEngine)
+	st, err := start(ctx)
+	if err == nil && strings.TrimSpace(st.DSN) == "" {
+		err = errors.Join(errors.New("it reported no DSN"), stopSource(ctx, source{stop: st.Stop}))
+	}
+	if err != nil {
+		return source{}, fmt.Errorf("%w: the %s engine: %w", ErrNoEngine, engine, err)
+	}
+	return source{engine: engine, dsn: st.DSN, stop: st.Stop}, nil
 }
 func drawNames(r io.Reader) (string, string, error) {
 	var b [14]byte
@@ -230,9 +236,6 @@ func drawNames(r io.Reader) (string, string, error) {
 		return "", "", fmt.Errorf("sqlfake: draw names: %w", err)
 	}
 	database, prefix := "aiops_sqlfake_"+hex.EncodeToString(b[:8]), "sf"+hex.EncodeToString(b[8:])+"_"
-	if !databasePrefixRE.MatchString(database) || !rolePrefixRE.MatchString(prefix) {
-		return "", "", errors.New("sqlfake: drawn database name or role prefix is invalid")
-	}
 	return database, prefix, nil
 }
 func databaseDSN(dsn, database string) (string, error) {
@@ -248,11 +251,8 @@ func databaseDSN(dsn, database string) (string, error) {
 	}
 	return dsn + " dbname=" + database, nil
 }
-func connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
-	return pgx.Connect(ctx, dsn)
-}
 func createDatabase(ctx context.Context, serverDSN, database string) (string, error) {
-	conn, err := connect(ctx, serverDSN)
+	conn, err := pgx.Connect(ctx, serverDSN)
 	if err != nil {
 		return "", fmt.Errorf("sqlfake: connect to the PostgreSQL server: %w", err)
 	}
@@ -267,7 +267,7 @@ func createDatabase(ctx context.Context, serverDSN, database string) (string, er
 	return dsn, nil
 }
 func dropDatabase(ctx context.Context, serverDSN, database string) error {
-	conn, err := connect(ctx, serverDSN)
+	conn, err := pgx.Connect(ctx, serverDSN)
 	if err != nil {
 		return fmt.Errorf("sqlfake: connect for cleanup: %w", err)
 	}
@@ -279,7 +279,7 @@ func dropDatabase(ctx context.Context, serverDSN, database string) error {
 	return nil
 }
 func dropRoles(ctx context.Context, serverDSN, prefix string) error {
-	conn, err := connect(ctx, serverDSN)
+	conn, err := pgx.Connect(ctx, serverDSN)
 	if err != nil {
 		return fmt.Errorf("sqlfake: connect for role cleanup: %w", err)
 	}

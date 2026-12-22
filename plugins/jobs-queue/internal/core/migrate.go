@@ -35,17 +35,18 @@ func Durable() sd.Spec {
 // into the metadata, the runs of a schedule included, which River's leader inserts on a
 // connection of its own. River merges the metadata and never replaces it, and a row
 // without them is refused. The second index finds the job that holds a unique key, by its
-// hash, since an entry of an index has a longest length and a key has none. The rights are
-// the fixed grants of ADR-045: the jobs role owns nothing, no other role reaches the schema,
-// and no policy is written.
+// hash, since an entry of an index has a longest length and a key has none. client_beat has the last sign of life
+// of each client. The rights are the fixed grants of ADR-045: the jobs role owns nothing, no
+// other role reaches the schema, and no policy is written.
 const ours = `
 ALTER TABLE river_job
 	ADD COLUMN tenant_id text NOT NULL GENERATED ALWAYS AS (metadata->>'aiops_tenant') STORED,
 	ADD COLUMN scope text NOT NULL GENERATED ALWAYS AS (metadata->>'aiops_scope') STORED;
+CREATE TABLE client_beat (client text PRIMARY KEY, at timestamptz NOT NULL);
 CREATE INDEX river_job_scope_tenant_idx ON river_job (scope, tenant_id);
 CREATE INDEX river_job_unique_key_idx ON river_job (tenant_id, kind, sha256(decode(args->'key'->>'unique', 'base64'))) WHERE finalized_at IS NULL;
 GRANT USAGE ON SCHEMA %[1]s TO %[2]s;
-GRANT SELECT, INSERT, UPDATE, DELETE ON river_job, river_leader, river_queue, river_notification TO %[2]s;
+GRANT SELECT, INSERT, UPDATE, DELETE ON river_job, river_leader, river_queue, river_notification, client_beat TO %[2]s;
 GRANT SELECT ON river_migration TO %[2]s;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %[1]s TO %[2]s;`
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -102,20 +103,21 @@ func (v *view) Drained(ctx context.Context) (bool, error) {
 	return v.r.drained(ctx)
 }
 
-// subscriber is one live registration. Its maps are guarded by the mutex of the row, and by
-// the id of the subscription, which is one tenant's.
+// subscriber is one live registration. Its maps are guarded by the mutex of the row, and the
+// first two are by the id of the subscription, which is one tenant's.
 type subscriber struct {
 	c *kernel.Context
 	h events.Handler
 
-	running map[string]context.CancelFunc // ends the context of the delivery that runs
-	sent    map[string]sent               // the last job that the relay enqueued
+	running map[string]context.CancelFunc         // ends the context of the delivery that runs
+	sent    map[string]sent                       // the last job that the relay enqueued
+	held    map[*context.CancelCauseFunc]struct{} // ends the work that holds the subscriber
 }
 
 // add makes h the live subscriber of k as an effect of c, beside a goroutine of c that ends
-// the deliveries that h runs once c unloads.
+// the deliveries that h runs, and what else holds c, once c unloads.
 func (r *row) add(c *kernel.Context, k topicKey, h events.Handler) error {
-	s := &subscriber{c: c, h: h, running: map[string]context.CancelFunc{}, sent: map[string]sent{}}
+	s := &subscriber{c: c, h: h, running: map[string]context.CancelFunc{}, sent: map[string]sent{}, held: map[*context.CancelCauseFunc]struct{}{}}
 	if err := c.Effect("events:"+k.topic, func() (kernel.Disposer, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -135,37 +137,84 @@ func (r *row) add(c *kernel.Context, k topicKey, h events.Handler) error {
 	c.Go("events deliveries:"+k.topic, func(std context.Context) error {
 		<-std.Done()
 		r.mu.Lock()
-		defer r.mu.Unlock()
 		for _, end := range s.running {
 			end()
 		}
+		r.mu.Unlock()
+		r.letGo(s)
 		return nil
 	})
 	r.ring()
 	return nil
 }
 
-// hold returns the live subscribers that pick chooses, sorted, each held by a lease on its
-// fiber until leave: none of them unloads meanwhile, so none can be purged as one that left.
-func (r *row) hold(pick func(topicKey) bool) (live []topicKey, leave func()) {
-	var leases []func()
+// errLeaves ends the work that holds a subscriber which unloads.
+var errLeaves = errors.New("a subscriber unloads")
+
+// unloadGrace is how long work that holds a subscriber may go on once that unloads. A database
+// that does not answer would hold it past its drain deadline, and the process with it.
+const unloadGrace = 3 * time.Second
+
+// hold registers end, which ends work that has a lease on s. The mutex of the row is held.
+func (s *subscriber) hold(end *context.CancelCauseFunc) {
+	s.held[end] = struct{}{}
+	if s.c.Std().Err() != nil {
+		(*end)(errLeaves) // its unload may have passed over this
+	}
+}
+
+func (r *row) drop(s *subscriber, end *context.CancelCauseFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	delete(s.held, end)
+}
+
+// letGo waits until nothing holds s, which unloads, and ends what still does after the grace.
+func (r *row) letGo(s *subscriber) {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for until := time.Now().Add(unloadGrace); ; <-tick.C {
+		r.mu.Lock()
+		over := len(s.held) == 0 || time.Now().After(until)
+		if over {
+			for end := range s.held {
+				(*end)(errLeaves)
+			}
+		}
+		r.mu.Unlock()
+		if over {
+			return
+		}
+	}
+}
+
+// holding runs fn with the live subscribers that pick chooses, sorted, each held by a lease
+// on its fiber: none of them unloads meanwhile, so none can be purged as one that left. One
+// that unloads ends the context of fn after a grace.
+func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(context.Context, []topicKey) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var live []topicKey
+	r.mu.Lock()
 	for k, s := range r.live {
 		if !pick(k) {
 			continue
 		}
 		if end, ok := s.c.Enter(); ok {
-			live, leases = append(live, k), append(leases, end)
+			live = append(live, k)
+			defer end()
+			s.hold(&cancel)
+			defer r.drop(s, &cancel)
 		}
 	}
+	r.mu.Unlock()
 	// Two processes register the same rows, in one order.
 	slices.SortFunc(live, func(a, b topicKey) int { return cmp.Or(cmp.Compare(a.scope, b.scope), cmp.Compare(a.topic, b.topic)) })
-	return live, func() {
-		for _, end := range leases {
-			end()
-		}
+	err := fn(ctx, live)
+	if err != nil && errors.Is(context.Cause(ctx), errLeaves) {
+		return errLeaves
 	}
+	return err
 }
 
 // split returns the two arrays that the functions of the outbox take.

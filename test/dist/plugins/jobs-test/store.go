@@ -186,6 +186,16 @@ func (w *worker) work(ctx context.Context) {
 	}
 }
 
+// end stops the attempts of h that run here.
+func (w *worker) end(h *handler) {
+	defer w.s.lock()()
+	for _, j := range w.s.jobs {
+		if j.state == running && j.by == w && j.plugin == h.plugin && j.Kind == h.kind {
+			j.stop()
+		}
+	}
+}
+
 // claim takes the first due job and returns its attempt, nil when no job is due. A job
 // that finds no live handler here stays as it is for another worker: one that put it off
 // could be the first to look each time that it is due again.
@@ -243,6 +253,10 @@ func (w *worker) start(ctx context.Context, j *job) func() {
 	if !ok {
 		return nil
 	}
+	if h.c.Std().Err() != nil { // the end of its attempts may have passed
+		leave()
+		return nil
+	}
 	hctx, stop := context.WithCancel(tenants.With(ctx, j.handle))
 	j.state, j.by, j.stop, j.cancelled, j.snoozed = running, w, stop, false, nil
 	given := j.Job
@@ -250,7 +264,6 @@ func (w *worker) start(ctx context.Context, j *job) func() {
 	return func() {
 		defer leave()
 		defer stop()
-		defer context.AfterFunc(h.c.Std(), stop)()
 		err := errors.New("jobs-test: the handler did not return")
 		defer func() {
 			if v := recover(); v != nil {

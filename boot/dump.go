@@ -16,8 +16,10 @@ import (
 // so CI can keep them as golden files per profile and role
 // (08-profiles-roadmap-adrs.md:367). References are printed unresolved.
 
-// RenderDump is --dump: the composed tree grouped by the layer item that
-// introduced each row, with the origin artifact of a row that an installed
+// RenderDump is --dump: the composed tree of the roles, every row for none, since a
+// process started with --role mounts the rows of that role alone and the role split is a
+// property of its dump (03-c3-kernel.md:547); grouped by the layer item that introduced
+// each row, with the origin artifact of a row that an installed
 // artifact's bundle inserted and a comment naming every later layer that set a
 // field of it; the gate result of a row the gate denied; the required set
 // with the static closure of its needs; and which row provides each key. The
@@ -30,8 +32,11 @@ import (
 func RenderDump(a Admission) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# aiopsctl profile render --dump\ndigest %s\nroles %s\n", a.Comp.Digest, roleList(a.Roles, "all"))
-	source := ""
+	source, in := "", RoleFilter(a.Roles)
 	for _, r := range a.Comp.Rows {
+		if !in(r.Row) {
+			continue
+		}
 		ins, _ := r.Provenance.Of(FieldID)
 		if head := fmt.Sprintf("%s (layer %d)", ins.Source, ins.Layer); head != source {
 			source = head

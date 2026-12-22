@@ -1,0 +1,43 @@
+name: Cross-plugin transaction (rehearsal of the measurement)
+
+# ADR-064 decision 25. About an hour. Manual only. A hosted runner is no dedicated host:
+# this shows that the command runs at full size. The evidence is the same command, without
+# -rehearsal, by hand on the dedicated host (test/spike/s3/onetx/README.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOWORK: "off"
+  GOFLAGS: -mod=readonly -tags=grpcnotrace
+  GOMAXPROCS: "8" # frozen by the criteria
+
+jobs:
+  measure:
+    name: Ten repetitions of two arms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - name: Rehearse the measurement
+        run: |
+          go test -count=1 -timeout 82m -v -run '^TestMeasureS3$' ./test/spike/s3/onetx \
+            -args -repetitions 10 -warmup 30s -window 120s -rate 500 -rehearsal -out "$RUNNER_TEMP/measure-s3"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: measure-s3
+          path: ${{ runner.temp }}/measure-s3
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean

@@ -46,8 +46,8 @@ const (
 // errLater ends the part of the work that somebody waits for: the loop goes on with it.
 var errLater = errors.New("it takes longer than bootWait of the durable row, and the leader goes on with it")
 
-// errYield ends a try of the loop when an operation begins, which would wait for it.
-var errYield = errors.New("an operation begins")
+// errYield ends a try of the loop when an operation or a purge begins, which would wait for it.
+var errYield = errors.New("an operation or a purge begins")
 
 type activation struct {
 	act       *kernel.Context
@@ -73,24 +73,36 @@ type activation struct {
 	needed   map[sd.Kind]map[string]bool // the scopes of the rows seen mounted
 	created  map[sd.Kind]map[string]bool
 	createMu sync.Mutex
-	trying   context.CancelCauseFunc // ends the try of the loop that runs, nil without one
-	yield    bool                    // an operation begins: the loop starts no try
-	slow     map[string]bool         // the rows that were slow when the operation in flight began
+	trying   context.CancelCauseFunc // ends the try of the loop, or the first pass of a term, that runs; nil without one
+	yields   int                     // operations that begin or end and purges, for which the loop starts no try
 
 	// reconcile holds one token, which serialises the expansion, the end of an operation and
 	// a purge, and guards the rest. Unlike a mutex, a wait for it can end with a context.
 	reconcile chan struct{}
-	operating bool             // a reload is in flight, whose verdict waits for its rows
 	slowBy    time.Time        // when that operation has no more time for the rows of slow
 	idle      string           // why no term runs, for the rows that wait for one
 	stuck     bool             // and it is no other leader: the row of this one says so too
-	candidate map[string]bool  // the scopes that became active since the operation in flight began, over its terms
-	undone    map[string]bool  // those of candidates that were restored, until they are detached
 	unsettled bool             // what is attached does not follow the committed generation yet
 	expanded  map[unit]bool    // what is made for the rows, by plugin and scope
 	schemata  map[string]bool  // the plugins whose roles and schema are made
 	faults    map[string]fault // by row, why it waits
+	cut       map[string]bool  // the rows that the last pass of the loop did not get to the end of, for an operation or a purge
+	op        *flight
 }
+
+// flight is the operation in flight. The activations of the row share it, since the
+// operation may restart the row itself, as those of restart-policy do (ADR-059 decision 19).
+type flight struct {
+	mu        sync.Mutex
+	operating bool            // a reload is in flight, whose verdict waits for its rows
+	open      bool            // the same, or one ended with its candidate neither committed nor restored
+	slow      map[string]bool // the rows that were slow when it began
+	candidate map[string]bool // the scopes that became active since it began, over its terms
+	undone    map[string]bool // those of candidates that were restored, until they are detached
+}
+
+// Flights holds a flight for each launcher run on one plugin value, by its Booted.
+type Flights struct{ byRun sync.Map }
 
 // term is one leadership: the lease, and the contexts of the work done under it, which carry
 // the lease and end with it.
@@ -168,14 +180,16 @@ func (v purgeView) Purge(ctx context.Context, scope, tenant string) ([]sd.Droppe
 // database fails until the process has booted, so that a boot that needs durable stops
 // (ADR-064 decision 9, the note on leadership). After that it is ACTIVE and names itself
 // among the rows that wait, by which reload fails an operation that took the leader away.
-func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory) error {
+func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory, flights *Flights) error {
 	a := &activation{act: c, prefix: rolePrefix, log: kernel.LoggerKey.Of(c).For(c),
 		platform: sql.PlatformKey.Of(c), migration: driver.MigrationKey.Of(c),
 		modules: launch.ModuleTableKey.Of(c), schemas: launch.ModuleSchemasKey.Of(c), recheck: launch.AvailabilityRecheckKey.Of(c),
 		mint: tenants.Key.Of(c), comp: composition.Key.Of(c), memory: mem, wait: wait, until: time.Now().Add(wait),
 		wake: make(chan struct{}, 1), terms: make(chan *term), reconcile: make(chan struct{}, 1),
-		kinds: map[sd.Kind]sd.Reconciler{}, candidate: map[string]bool{}, undone: map[string]bool{},
-		idle: "durable: this process does not lead yet", stuck: true}
+		kinds: map[sd.Kind]sd.Reconciler{}, idle: "durable: this process does not lead yet", stuck: true}
+	booted := launch.ReadyKey.Of(c).Booted()
+	op, _ := flights.byRun.LoadOrStore(booted, &flight{candidate: map[string]bool{}, undone: map[string]bool{}})
+	a.op = op.(*flight)
 	c.Defer("durable leadership", func(ctx context.Context) error {
 		if t := a.stepDown(); t != nil {
 			if err := t.lease.Release(ctx); err != nil && !errors.Is(err, kernel.ErrInactive) {
@@ -207,7 +221,7 @@ func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory
 	}
 	var late <-chan time.Time
 	select {
-	case <-launch.ReadyKey.Of(c).Booted():
+	case <-booted:
 		late = time.After(wait) // the database may be away and not say so
 		a.must()
 		a.tell() // before anybody judges a row that is ACTIVE by then
@@ -226,10 +240,14 @@ func Apply(c *kernel.Context, rolePrefix string, wait time.Duration, mem *Memory
 		}
 		a.log.Warn("durable: this process cannot lead yet", "error", err)
 	case <-late:
+		// The first pass of a term takes as long in an operation as the rows that it brought,
+		// or until loadDeadline ends this start. Before the lock is held nothing has the token.
+		if a.op.inFlight() && a.lock(c.Std()) == nil {
+			a.unlock()
+		}
 	case <-c.Std().Done():
-		return c.Std().Err()
 	}
-	return nil
+	return c.Std().Err()
 }
 
 func (a *activation) lock(ctx context.Context) error {
@@ -304,7 +322,7 @@ func (a *activation) lead(ctx context.Context) (err error) {
 	a.must()
 	defer a.unlock()
 	a.unsettled = true
-	a.expanded, a.schemata, a.faults = map[unit]bool{}, map[string]bool{}, map[string]fault{}
+	a.expanded, a.schemata, a.faults, a.cut = map[unit]bool{}, map[string]bool{}, map[string]fault{}, nil
 	a.mu.Lock()
 	a.needed, a.created = map[sd.Kind]map[string]bool{}, map[sd.Kind]map[string]bool{}
 	a.mu.Unlock()
@@ -321,6 +339,15 @@ func (a *activation) lead(ctx context.Context) (err error) {
 	}
 	pass, cancel := context.WithDeadlineCause(t.ctx, by, errLater)
 	defer cancel()
+	// In an operation, whose verdict waits for the rows that it brings, the pass has no limit
+	// but the end of that operation, which interrupt tells.
+	whole, end := context.WithCancelCause(t.ctx)
+	defer end(nil)
+	a.setTrying(end)
+	defer a.setTrying(nil)
+	if a.op.inFlight() {
+		pass, by = whole, time.Time{}
+	}
 	if err := errors.Join(a.settle(pass), a.expandMounted(pass, by)); t.ctx.Err() != nil || errors.Is(err, kernel.ErrInactive) {
 		return fmt.Errorf("mounted rows: %w", errors.Join(err, t.ctx.Err()))
 	} else if err != nil {
@@ -376,17 +403,24 @@ func (a *activation) run(ctx context.Context, first chan<- error) {
 	if err == nil {
 		a.notify() // Apply may have returned without it
 	}
+	var due time.Time // of the next try, zero after each one; a wake may bring it forward and never puts it off
 	for pause := firstPause; ctx.Err() == nil; {
 		var lost <-chan struct{}
 		var again <-chan time.Time
 		a.mu.Lock()
 		t := a.now // also one whose lease has ended, which is lost below
 		a.mu.Unlock()
-		switch {
-		case t == nil && errors.Is(err, sql.ErrLocked):
-			again = time.After(standbyPause)
-		case t == nil || a.pending():
-			again = time.After(pause)
+		if t == nil || a.pending() {
+			next := time.Now().Add(pause)
+			if t == nil && errors.Is(err, sql.ErrLocked) {
+				next = time.Now().Add(standbyPause)
+			}
+			if due.IsZero() || next.Before(due) {
+				due = next
+			}
+			again = time.After(time.Until(due))
+		} else {
+			due = time.Time{}
 		}
 		if t != nil {
 			lost = t.lease.Done()
@@ -394,7 +428,7 @@ func (a *activation) run(ctx context.Context, first chan<- error) {
 		select {
 		case <-ctx.Done():
 		case <-lost:
-			pause, err = firstPause, errors.New("the session of the leader ended")
+			pause, due, err = firstPause, time.Time{}, errors.New("the session of the leader ended")
 			a.log.Warn("durable: this process leads no more, and tries to lead again")
 			a.stepDown()
 			a.stand(err)
@@ -403,9 +437,10 @@ func (a *activation) run(ctx context.Context, first chan<- error) {
 			pause = firstPause
 			if a.hurry.Swap(false) {
 				a.try(ctx)
+				due = time.Time{}
 			}
 		case <-again:
-			pause = min(2*pause, lastPause)
+			pause, due = min(2*pause, lastPause), time.Time{}
 			if t != nil {
 				a.try(ctx)
 				continue
@@ -433,11 +468,8 @@ func (a *activation) notify() {
 // its verdict does. Any other mount belongs to the start of a group, which has a deadline of
 // its own: it waits as long as the start of this row may, and the loop does the rest.
 func (a *activation) adopted(ctx context.Context) {
-	a.mu.Lock()
-	reloads := a.operating
-	a.mu.Unlock()
 	var by time.Time
-	if !reloads {
+	if !a.op.inFlight() {
 		by = a.until
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadlineCause(ctx, by, errLater)
@@ -503,19 +535,37 @@ func (a *activation) left() bool {
 	return a.unsettled
 }
 
+// interrupt ends the try of the loop that runs, and has the loop start none until the function
+// that it returns is called. The loop goes on then with what it left.
+func (a *activation) interrupt() (resume func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.yields++
+	if a.trying != nil {
+		a.trying(errYield)
+	}
+	return func() {
+		a.mu.Lock()
+		a.yields--
+		a.mu.Unlock()
+		a.poke(false)
+	}
+}
+
 // try is one try of the loop. An operation that begins ends it, and the loop starts another
-// once that operation has been told which rows were slow before it.
+// once that operation has been told which rows were slow before it. A purge ends it too.
 func (a *activation) try(ctx context.Context) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	a.mu.Lock()
-	if a.yield {
+	if a.yields != 0 {
 		a.mu.Unlock()
 		a.hurry.Store(true)
 		return
 	}
 	a.trying = cancel
 	a.mu.Unlock()
+	defer a.setTrying(nil)
 	_, _ = a.follow(ctx, func(ctx context.Context) error {
 		err := a.retry(ctx)
 		if errors.Is(context.Cause(ctx), errYield) {
@@ -524,9 +574,12 @@ func (a *activation) try(ctx context.Context) {
 		}
 		return err
 	})
+}
+
+func (a *activation) setTrying(end context.CancelCauseFunc) {
 	a.mu.Lock()
-	a.trying = nil
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	a.trying = end
 }
 
 // retry tries again what failed for a reason that says nothing of the row. A refused row

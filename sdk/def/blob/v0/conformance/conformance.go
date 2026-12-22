@@ -198,7 +198,8 @@ func drained(t *testing.T, env *Env) {
 
 func badKeys(t *testing.T, env *Env) {
 	v, a := env.Consumer(t, One, "").Blob, as(t, tenantA)
-	for _, key := range []string{"", "/a", "a/", "a//b", ".", "a/../../b", "a\x00b", "a\nb", "\xff", "a/" + strings.Repeat("k", blob.MaxSegment+1), strings.Repeat("k/", blob.MaxKey/2) + "k"} {
+	for _, key := range []string{"", "/a", "a/", "a//b", ".", "a/../../b", "a\x00b", "a\nb", "\xff", "a/" + strings.Repeat("k", blob.MaxSegment+1), strings.Repeat("k/", blob.MaxKey/2) + "k",
+		".uploads/x", "a/.uploads/b/x", "a/.uploads", ".versions/x", "report.versions/v1/data", "a/x.versions"} {
 		wantErr(t, "Put", v.Put(a, key, nil), blob.ErrKey)
 		_, ok, err := v.Get(a, key)
 		wantErr(t, "Get", err, blob.ErrKey)
@@ -239,6 +240,19 @@ func oddKeys(t *testing.T, env *Env) {
 		want(t, v, tenantA, key, "")
 	}
 	isDrained(t, env, v, true, "every odd key deleted")
+	// A store that keeps a key as a path may have folders of its own, which it does not list.
+	for _, key := range []string{".hidden/k", ".meta/k", "a/.system/k", ".trash/k", ".multipart/k", ".uploads.d/k", "uploads/k", ".versions.d/k", "versions/k", "a.version/k", "x~/k"} {
+		must(t, v.Put(a, key, []byte("v")))
+		isDrained(t, env, v, false, "the object "+key)
+		must(t, v.Delete(a, key))
+	}
+	for _, tenant := range []string{".uploads", "acme.versions", ".versions", "..", "a/b"} {
+		must(t, v.Put(as(t, tenant), "k", []byte("v")))
+		isDrained(t, env, v, false, "an object of the tenant "+tenant)
+		must(t, env.Purge(as(t, tenant), One))
+		want(t, v, tenant, "k", "")
+	}
+	isDrained(t, env, v, true, "every tenant with an odd name purged")
 }
 
 func values(t *testing.T, env *Env) {

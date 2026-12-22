@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,13 +29,13 @@ func TestObjectNames(t *testing.T) {
 	s := newStub(t)
 	env := mount(t, s.config())
 	alone, packed := env.Consumer(t, conformance.One, "").Blob, env.Consumer(t, conformance.Pack, "acme/pack").Blob
-	for _, tenant := range []string{"default", "a/b", "..", "ü"} {
+	for _, tenant := range []string{"default", "a/b", "..", "ü", "acme.versions"} {
 		if err := errors.Join(alone.Put(tenantsfake.As(t.Context(), tenant), "dir/a b.txt", nil), packed.Put(tenantsfake.As(t.Context(), tenant), "k", nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var want []string
-	for _, tenant := range []string{"default", "a%2Fb", "%2E%2E", "%C3%BC"} {
+	for _, tenant := range []string{"default", "a%2Fb", "%2E%2E", "%C3%BC", "acme%2Eversions"} {
 		want = append(want, "aiops/"+tenant+"/conformance/one/dir/a b.txt", "aiops/"+tenant+"/acme/pack/k")
 	}
 	slices.Sort(want)
@@ -77,6 +78,35 @@ func TestPurgeEmptiesThePrefix(t *testing.T) {
 	}
 	if err := env.Purge(a, conformance.One); err == nil {
 		t.Error("a purge whose delete is refused reports no error")
+	}
+}
+
+// A server that takes a delete and lists the object on ends the purge with an error soon, and
+// is not asked again at full speed.
+func TestPurgeEndsWhereNothingIsDeleted(t *testing.T) {
+	for name, status := range map[string]int{"taken": http.StatusNoContent, "a bare 404": http.StatusNotFound} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newStub(t)
+			env := mount(t, s.config())
+			a := tenantsfake.As(t.Context(), "acme")
+			if err := env.Consumer(t, conformance.One, "").Blob.Put(a, "k", nil); err != nil {
+				t.Fatal(err)
+			}
+			var deletes atomic.Int32
+			s.intercept(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method == http.MethodDelete {
+					deletes.Add(1)
+					w.WriteHeader(status)
+				}
+				return r.Method == http.MethodDelete
+			})
+			ctx, stop := context.WithTimeout(a, 20*time.Second)
+			defer stop()
+			if err := env.Purge(ctx, conformance.One); err == nil || ctx.Err() != nil || deletes.Load() > 5 {
+				t.Errorf("Purge = %v after %d deletes, and its context %v; want an error of its own after a few", err, deletes.Load(), ctx.Err())
+			}
+		})
 	}
 }
 

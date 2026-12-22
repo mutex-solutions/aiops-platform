@@ -23,18 +23,34 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 )
 
+// anEngine reports whether a case may open a bundle: the DSN names its server, or
+// AIOPS_TEST_EMBEDDED allows the embedded engine to fetch its archive and to run.
+func anEngine() bool {
+	return os.Getenv("AIOPS_TEST_DSN") != "" || os.Getenv("AIOPS_TEST_EMBEDDED") == "1"
+}
+
 func TestConformanceOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
 		t.Skip("set AIOPS_TEST_DSN to exercise SQL conformance on PostgreSQL")
 	}
-	conformance.Run(t, mountSuite)
+	conformance.Run(t, func(t *testing.T) conformance.Site { return mountSuite(t) })
+}
+
+// The same suite on the embedded engine, a server of its own for each case.
+func TestConformanceOnEmbedded(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+		t.Skip("set AIOPS_TEST_EMBEDDED=1 to run the SQL conformance on the embedded engine")
+	}
+	conformance.Run(t, func(t *testing.T) conformance.Site {
+		return mountSuite(t, sqlfake.WithEnv(func(string) string { return "" }))
+	})
 }
 
 // mountSuite mounts each module of a case on a kernel of its own, with the fake bound to
 // the schema of that module: the fakes share the database and the roles of one bundle.
-func mountSuite(t *testing.T) conformance.Site {
+func mountSuite(t *testing.T, opts ...sqlfake.Option) conformance.Site {
 	t.Helper()
-	b := sqlfake.New(t)
+	b := sqlfake.New(t, opts...)
 	var roots []*kernel.Root
 	return conformance.Site{DSN: b.DSN, Server: b.ServerDSN, Prefix: b.RolePrefix,
 		Provision: func(t *testing.T, m conformance.Module) error {
@@ -59,8 +75,8 @@ func mountSuite(t *testing.T) conformance.Site {
 }
 
 func TestTypedOperationsOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise typed operations on PostgreSQL")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise typed operations on PostgreSQL")
 	}
 	type row struct {
 		ID string `sql:"id"`
@@ -128,8 +144,8 @@ func TestTypedOperationsOnDSN(t *testing.T) {
 // The four public views must agree on the database and exercise the grants
 // and forced policies installed by ProvisionSchema (ADR-064 decision 8).
 func TestFourKeysOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise the PostgreSQL fake")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise the PostgreSQL fake")
 	}
 	ctx := t.Context()
 	b := sqlfake.New(t)
@@ -265,8 +281,8 @@ func TestFourKeysOnDSN(t *testing.T) {
 }
 
 func TestBadMigrationRollsBackOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise refused migrations on PostgreSQL")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise refused migrations on PostgreSQL")
 	}
 	ctx := t.Context()
 	b := sqlfake.New(t)
@@ -297,8 +313,8 @@ func TestBadMigrationRollsBackOnDSN(t *testing.T) {
 // gives and no policy (ADR-064 decisions 8 and 27). A file cannot end its transaction, and
 // an older declaration finds the newer schema as it is.
 func TestProvisionThroughAMigratorOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise a migrator on PostgreSQL")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise a migrator on PostgreSQL")
 	}
 	ctx := t.Context()
 	b := sqlfake.New(t)
@@ -352,8 +368,8 @@ func TestProvisionThroughAMigratorOnDSN(t *testing.T) {
 // A file reads and writes the rows of every tenant whatever its words are, and row-level
 // security is forced on the same tables after it (ADR-064 decision 27).
 func TestAFileReachesTheRowsOfEveryTenantOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise backfills on PostgreSQL")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise backfills on PostgreSQL")
 	}
 	const tables = `CREATE TABLE owners (tenant_id text, id text, PRIMARY KEY (tenant_id, id)); CREATE TABLE part (tenant_id text NOT NULL, id text NOT NULL);
 		INSERT INTO owners VALUES ('a', '1'), ('b', '1'); INSERT INTO part SELECT * FROM owners`

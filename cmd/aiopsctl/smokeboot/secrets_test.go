@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -26,6 +28,7 @@ import (
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/conformance"
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -248,4 +251,78 @@ func TestSecretsOnDSN(t *testing.T) {
 	s.exec(t, 1, `DELETE FROM secrets.tenant_dek WHERE tenant_id = 'acme'`)
 	reads("with no data key", s, "acme", def.ErrDamaged)
 	reads("of a tenant that nothing was done to", s, "default", nil)
+}
+
+// TestSecretsInATransactionOnDSN: consumers that hold every connection of their pool in
+// transactions of sql still read and write a secret there, since secrets has a pool apart. So
+// do kv, limiter and jobs, by the same rule of sql-postgres.
+func TestSecretsInATransactionOnDSN(t *testing.T) {
+	needDSN(t)
+	s := newSecretsSite(t)
+	_, v := s.Rows.Mount(conformance.One, "")
+	ctx, stop := context.WithTimeout(tenantsfake.As(t.Context(), "acme"), 10*time.Second)
+	defer stop()
+	if err := v.Put(ctx, "k", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	var db sql.DB
+	info := moduleOf(t, secrets.Plugin) // a schema that is there
+	info.Provides = nil
+	s.mount(kernel.Define(kernel.Plugin{ID: "aiops-test/caller", Inject: []kernel.Dep{kernel.Need(sql.Key)},
+		Apply: func(c *kernel.Context, _ any) error { db = sql.Key.Of(c); return nil }}), nil, info)
+	const callers = 4 // the connections of a pool of the site
+	var in sync.WaitGroup
+	in.Add(callers)
+	done := make(chan error, callers)
+	for n := range callers {
+		go func() {
+			done <- db.InTx(ctx, func(sql.Tx) error {
+				in.Done()
+				in.Wait() // each holds a connection
+				if n%2 == 0 {
+					return v.Put(ctx, "k", []byte("v"))
+				}
+				_, err := v.Get(ctx, "k")
+				return err
+			})
+		}()
+	}
+	for range callers {
+		if err := <-done; err != nil {
+			t.Errorf("a call of secrets in a transaction: %v", err)
+		}
+	}
+}
+
+// TestSecretsUnloadsUnderALockOnDSN: a call under a context that never ends waits for a lock
+// that is not given. Its row unloads all the same, well before the drain deadline.
+func TestSecretsUnloadsUnderALockOnDSN(t *testing.T) {
+	needDSN(t)
+	s := newSecretsSite(t)
+	_, v := s.Rows.Mount(conformance.One, "")
+	ctx := tenantsfake.As(context.Background(), "acme")
+	if err := v.Put(ctx, "k", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan error, 1)
+	if err := pgx.BeginFunc(ctx, s.admin, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "LOCK TABLE secrets.secret IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		go func() { _, err := v.Get(ctx, "k"); got <- err }()
+		s.until("a call that waits", func() bool {
+			return s.count("pg_locks WHERE NOT granted AND relation = 'secrets.secret'::regclass") == 1
+		})
+		begun := time.Now()
+		s.unload(s.Provider)
+		if took := time.Since(begun); took > 5*time.Second {
+			t.Errorf("the row unloaded after %s", took)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-got; !errors.Is(err, kernel.ErrInactive) {
+		t.Errorf("the call ended with %v, want ErrInactive", err)
+	}
 }

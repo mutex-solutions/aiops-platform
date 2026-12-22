@@ -351,6 +351,9 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 		}
 		return r.Caller.Env(n)
 	}}
+	if r.DSN != "" || r.S3 != "" || r.Network != "" {
+		say(c, "remote code: the released image boots on test stores that this run starts, not on those of --dsn, --s3 and --network")
+	}
 	out, key, home := filepath.Join(tmp, "artifact"), filepath.Join(tmp, "smoke"), filepath.Join(tmp, "home")
 	if _, err := l.Pack(ctx, def.PackRequest{Caller: c, Dir: r.Plugin, Out: out}); err != nil {
 		return launch.Built{}, err
@@ -406,13 +409,13 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 		return launch.Built{}, err
 	}
 	boot := func(action string) (launch.BootState, error) {
-		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke", DSN: r.DSN, S3: r.S3, Network: r.Network,
+		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke",
 			Bound: cmp.Or(l.smoke, smokeBound)})
 	}
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		_, _ = l.Box.Boot(cctx, launch.BootRequest{Action: "stop", Image: image, Home: home, Profile: "smoke", DSN: r.DSN, S3: r.S3, Network: r.Network})
+		_, _ = l.Box.Boot(cctx, launch.BootRequest{Action: "stop", Image: image, Home: home, Profile: "smoke"})
 	}()
 	if _, err := boot("start"); err != nil {
 		return launch.Built{}, err
@@ -462,13 +465,13 @@ func bundleRow(dir, id string) (string, error) {
 }
 
 // smokeHome trusts the throwaway key for this remote plugin only. The
-// test profile lists any missing providers after the two shipped bundles
+// test profile lists any missing providers after the shipped bundles of a server
 // and before Install appends the contribution (ADR-061 decision 55).
 func (l Library) smokeHome(ctx context.Context, c def.Caller, home, pub string, sum launch.ManifestSummary) error {
 	if _, err := l.AddTrust(ctx, def.TrustRequest{Caller: c, Home: home, KeyFile: pub, IDs: []string{sum.ID}, Runtimes: []string{"remote"}}); err != nil {
 		return err
 	}
-	bundles := []string{"aiops-core", "aiops-selfhost"}
+	bundles := []string{"aiops-core", "aiops-base", "aiops-selfhost"} // aiops-base has the keys that the signed manifest requires (ADR-064 decision 35)
 	rows, err := l.providers(ctx, sum.Manifest, bundles)
 	if err != nil {
 		return err

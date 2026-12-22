@@ -184,7 +184,7 @@ func checkComposition(t *testing.T, x *exitenv.Exit, home string) {
 		}
 	}
 	slices.Sort(plugins)
-	want := []string{"acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/durable",
+	want := []string{"acme/echo", "acme/stamper-remote", "aiops-test/test-state", "aiops/blob-s3", "aiops/clock", "aiops/config-refs", "aiops/durable",
 		"aiops/events-outbox", "aiops/example-caller", "aiops/example-dispatch", "aiops/http-server", "aiops/jobs-queue", "aiops/kek-local-file",
 		"aiops/kv-postgres", "aiops/limiter", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/secrets",
 		"aiops/sidecars-static", "aiops/sql-platform", "aiops/sql-postgres", "aiops/telemetry", "aiops/tenant-handle"}

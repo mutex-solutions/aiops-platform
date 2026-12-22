@@ -269,14 +269,14 @@ func TestJobsQueueSchemaOnDSN(t *testing.T) {
 	s := newJobsSite(t, nil)
 	s.same("tables with their owner, row-level security and policies", s.column(`SELECT relname || ' ' || relowner::regrole || ' ' || relrowsecurity || ' ' || relforcerowsecurity
 		|| ' ' || (SELECT count(*) FROM pg_policy WHERE polrelid = c.oid) FROM pg_class c WHERE relnamespace = 'jobs_queue'::regnamespace AND relkind = 'r' ORDER BY 1`),
-		"_aiops_schema_version s_migration_owner false false 0", "river_job s_migration_owner false false 0", "river_leader s_migration_owner false false 0",
+		"_aiops_schema_version s_migration_owner false false 0", "client_beat s_migration_owner false false 0", "river_job s_migration_owner false false 0", "river_leader s_migration_owner false false 0",
 		"river_migration s_migration_owner false false 0", "river_notification s_migration_owner false false 0", "river_queue s_migration_owner false false 0")
 	const all = " p_jobs_queue DELETE,INSERT,SELECT,UPDATE"
 	s.same("grants", s.column(`SELECT o.name || ' ' || CASE g.grantee WHEN 0 THEN 'public' ELSE g.grantee::regrole::text END || ' ' || string_agg(g.privilege_type, ',' ORDER BY g.privilege_type)
 		FROM (SELECT relname::text AS name, relowner AS owner, relacl AS acl FROM pg_class WHERE relnamespace = 'jobs_queue'::regnamespace
 			UNION ALL SELECT 'schema', nspowner, nspacl FROM pg_namespace WHERE nspname = 'jobs_queue') o, aclexplode(o.acl) g
 		WHERE g.grantee <> o.owner GROUP BY o.name, g.grantee ORDER BY 1`),
-		"_aiops_schema_version p_jobs_queue SELECT", "river_job"+all, "river_job_id_seq p_jobs_queue SELECT,USAGE", "river_leader"+all,
+		"_aiops_schema_version p_jobs_queue SELECT", "client_beat"+all, "river_job"+all, "river_job_id_seq p_jobs_queue SELECT,USAGE", "river_leader"+all,
 		"river_migration p_jobs_queue SELECT", "river_notification"+all, "river_notification_id_seq p_jobs_queue SELECT,USAGE", "river_queue"+all, "schema p_jobs_queue USAGE")
 	s.same("roles of the provider", s.column(`SELECT rolname::text FROM pg_roles WHERE starts_with(rolname, $1) AND rolname LIKE '%jobs_queue' ORDER BY 1`, s.db.RolePrefix), "p_jobs_queue")
 	const version = `SELECT version || ' ' || (SELECT max(version) FROM jobs_queue.river_migration WHERE line = 'main') || ' ' || xmin FROM jobs_queue._aiops_schema_version`
@@ -581,6 +581,42 @@ func TestJobsQueueRescueOnDSN(t *testing.T) {
 		return s.count(jobsTable+" WHERE cardinality(errors) = 1") == 2
 	})
 	s.same("how the jobs went on", s.column("SELECT max_attempts || ' ' || (state = 'discarded') FROM "+jobsTable+" ORDER BY 1"), "1 true", "3 false")
+}
+
+// TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN: with the default rescueAfter of over an
+// hour, a job of a process that is gone goes on within two minutes, and the job of one that
+// lives stays with it, however long it runs.
+func TestJobsQueueGivesBackTheJobsOfAGoneClientOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newJobsSite(t, nil)
+	c := s.env.Consumer(t, jobsCaller, jobKinds("idle", "hold")...)
+	var long jobInbox
+	begun, end := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(end) })
+	defer finish() // before the unload, which waits for the handler
+	if err := c.Jobs.Handle(c.Context, "hold", func(_ context.Context, j jobs.Job) error {
+		if long.add(j.ID); long.len() == 1 {
+			close(begun)
+			<-end
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "hold"})
+	select {
+	case <-begun:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the long job does not begin")
+	}
+	enqueueJobs(t, c.Jobs, "acme", 1, jobs.Job{Kind: "idle", RunAt: time.Now().Add(time.Hour)})
+	s.exec("UPDATE " + jobsTable + " SET state = 'running', attempt = 1, attempted_at = now(), attempted_by = '{lives,killed}' WHERE state = 'scheduled'")
+	eventually(t, 2*time.Minute, "the job of the process that is gone taken from it", func() bool {
+		return s.count(jobsTable+" WHERE cardinality(errors) = 1 AND kind LIKE '%idle'") == 1
+	})
+	s.same("the job of the process that lives", s.column("SELECT state || ' ' || attempt FROM "+jobsTable+" WHERE kind LIKE '%hold'"), "running 1")
+	finish()
+	eventually(t, 10*time.Second, "its end", func() bool { return s.count(jobsTable+" WHERE state = 'completed'") == 1 })
 }
 
 // TestJobsQueueRetentionOnDSN: the cleaner of the library removes a finished job once its

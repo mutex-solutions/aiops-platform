@@ -5829,19 +5829,17 @@ state of the implementation and weakens no written requirement.
   directory (refused before any pull, network creation or container run), is bound read-only at its own path and is
   passed to the kernel as `--refs-dir`; a non-empty `DSN` is forwarded to the container
   as `-e AIOPS_TEST_DSN=<dsn>`. Neither appears when the field is empty.
-  `internal/authoring.Tools.Boot` defaults `DSN` and `Network` from `AIOPS_TEST_DSN` and
-  `AIOPS_TEST_NETWORK`, and `plugins/operations`' `smokeRemote` passes the request's
-  `DSN` and `Network` to both the `start` and `stop` boots. Fake-runtime tests in
+  `internal/authoring.Tools.Boot` reads neither from the environment: a start that names no
+  network and no references directory gets stores of its own, as `plugin smoke` of remote
+  code does (replaced on 2026-12-23; ADR-061 decision 55). Fake-runtime tests in
   `internal/container/run_test.go` cover network selection and the `--network none`
   refusal, DSN environment forwarding and the read-only refs mount with `--refs-dir`.
-  Pending and not claimed: real-runtime validation and tests of `Boot` on Docker and
-  Podman; real-runtime validation of the no-detach attach and of the S2a/S2b exits;
-  the bootstrap init-file in `StartStore` in place of the harness's `docker exec psql`
-  step; a stated key encoding; engine-backed `sqlfake`/RLS and real PostgreSQL
-  execution; the remaining `test-stores` job wiring beyond `infra-suites`; image-path
-  smoke with a runtime DSN in CI; a full `make check`, archive or push; SeaweedFS joins
-  in group 4 and the compose/Helm network wiring in S7. The builder DSN/network path
-  landed on the same day and is recorded in ADR-044's addition of 2026-12-19.
+  Note of 2026-12-23: what this list still held open is built, with the object store beside
+  the database from group 4, but for three things. No run on a real container runtime is
+  recorded on this line: `Boot`, the attach with no detach and the exits run in CI. The
+  exit harness still applies the bootstrap file with `docker exec`, not as an init file of
+  the store. The network wiring of compose and Helm is S7's. The path of the builder to the
+  stores is recorded in ADR-044, in its additions of 2026-12-19 and 2026-12-22.
 
 ## Addition of 2026-12-20 (S3, group 1; ADR-064 decisions 26, 36 and 51)
 
@@ -5864,27 +5862,34 @@ weakens no accepted requirement.
   profile row.
 - **State and pending.** `boot/gate.go` and `boot/coverage_g1_test.go` carry the
   clause and its tests; the SQL providers and `durable` carry their disabled
-  bundles. Pending and not claimed: real PostgreSQL DSN execution and CI
-  `plugin-check`/T3 with stores; real-runtime validation of the exits, `plugin
-  start`, `Boot` and the image path; engine-backed `sqlfake`/RLS and
-  `CatalogDigest` wiring; a full `make check`, archive or push; and later groups.
+  bundles.
 
-- **Later on 2026-12-20: role-specific bootstrap logins in the group-1 boot
-  fixtures.** `smokeboot.BootstrapDSN` derives the DSN of each bootstrap principal
-  from the throwaway database DSN, and `BootWithDSN` writes the four SQL
-  credential references from the runtime, platform, migration and role-admin
-  logins rather than the superuser DSN. The T3 boot fixture
-  (`TestBootOfEachPluginsRow`) and shipped-dev fixture
-  (`TestBootsTheShippedDevProfile`) use the same role-specific logins. Pending and
-  not claimed: real PostgreSQL execution and the CI run of these suites (not yet
-  run locally), a full `make check` with stores, provider conformance/T3 provider
-  real suites, real-runtime validation of the exits, `plugin start`, `Boot` and
-  the image path, the engine-backed fake, and archive/review/push/PR; no CI or
-  runtime pass is claimed.
+## Addition of 2026-12-23 (S3, group 4; ADR-064 decisions 3, 26, 33 and 51): the scope of an artifact's rows
 
-- **Later on 2026-12-20: the provider real-DSN suites in `infra-suites`.** The
-  `sql-platform`, `durable` leader and `sql-postgres` rows are exercised on a
-  bootstrapped throwaway database through the role-specific logins by
-  `TestSQLPlatformOnDSN`, `TestDurableOnDSN`, `TestDurableLeaderLockOnDSN` and
-  `TestSQLPostgresOnDSN`; `make infra-suites` runs them with no-skip assertions
-  and `tools/kernelcheck/cistores_test.go` holds the wiring. Pending and not claimed: real PostgreSQL execution and the CI run of these suites (not yet run locally); a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; the engine-backed fake; and archive/review/push/PR. No CI or runtime pass is claimed.
+Status: dated addition under the owner's delegation of 2026-12-05. It says how the two parts
+that the scope of this ADR leaves to S3, the secret scope and the purge key, read the origin
+record of decision 5. It weakens no accepted requirement.
+
+- **One scope.** The scope of a row is the id of the artifact whose group it mounts under,
+  and the plugin id for every other row. It keys the row's secrets, its `kv` entries, its
+  objects under `aiops/<tenant>/<scope>/` and the namespaces that the registry of `durable`
+  records. So two packs that instantiate one first-party plugin share none of these, and
+  the rows of several plugins under one artifact share the scope of that artifact.
+- **Where it is read.** The loader writes the origin of a row into `loader.OriginScope`, and
+  nested children inherit it. A provider reads the entry and the origin of its consumer
+  once, when it resolves the consumer's view, and `moduleTable` answers with the scope. No
+  method takes it as an argument. For a `secret:` reference the launcher writes both values
+  into the reference, and the resolver of `secrets` maps them the same way (ADR-064
+  decision 38).
+- **What stays the plugin's.** A schema, its roles and its job kinds are the plugin's, since
+  the rows of several artifacts would share them. An `instantiable` plugin therefore
+  declares none of them: only a `kv` prefix, a `blob` prefix and a secret scope (ADR-048,
+  addition of 2026-12-19). A manifest of remote code is held to the same three, by gate
+  check 9, and the proxy row of a remote plugin has the scope of its artifact.
+- **The purge key.** `aiopsctl plugin purge <artifact id>` drops the namespaces of that scope
+  and no other, and is refused while a row under the artifact, a disabled one included, is
+  in the composition (ADR-042 decisions 2 and 3).
+- **Tests.** The suites of `kv` and `secrets` mount one instantiable plugin under two
+  artifacts, on the real rows, and hold each to its own data and a purge to one of them. The
+  cases that run two packs of the test release on the built binary are those of ADR-064
+  decisions 33 and 43, and land with the artifact-scope part of group 4.

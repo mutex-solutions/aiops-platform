@@ -392,12 +392,14 @@ func (x *exit) author(m *exitenv.Machine) authored {
 	// echoers, which no row of the profile provides.
 	// The builder reads the module proxy's directory that --modcache names and refuses a
 	// GOPROXY that names a URL until L14 clears (ADR-044 decision 7; ADR-060 decision 21),
-	// so plugin smoke runs with GOPROXY naming that directory.
+	// so plugin smoke runs with GOPROXY naming that directory. The profile holds aiops-base
+	// too, whose rows need both test stores (ADR-064 decisions 34 and 37).
 	t.Run("smoke", func(t *testing.T) {
 		m.T = t
-		r := m.With("GOPROXY=file://"+x.Proxy).Must(a.dir, "aiopsctl", "plugin", "smoke", ".", "--against", x.Release, "--modcache", x.Proxy, "--builder", x.Builder)
+		r := m.With("GOPROXY=file://"+x.Proxy).Must(a.dir, append([]string{"aiopsctl", "plugin", "smoke", ".", "--against", x.Release, "--modcache", x.Proxy, "--builder", x.Builder},
+			x.SmokeStores(t, m)...)...)
 		for _, want := range []string{"row clock: ACTIVE\n", "row config-refs: ACTIVE\n", "row loader: ACTIVE\n", "row readiness: ACTIVE\n",
-			"row reload: ACTIVE\n", "row restart-policy: ACTIVE\n", "row echo: PENDING and waits for echoers\n"} {
+			"row reload: ACTIVE\n", "row restart-policy: ACTIVE\n", "row secrets: ACTIVE\n", "row blob-s3: ACTIVE\n", "row echo: PENDING and waits for echoers\n"} {
 			if !strings.Contains(r.Out, want) {
 				t.Errorf("plugin smoke --builder %s printed no %q", x.Builder, want)
 			}
@@ -608,7 +610,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		r = m.Must(site, "aiopsctl", "dist", "build", "dist.yaml", "--modcache", x.Proxy, "--builder", x.Builder)
 		exitenv.Passed(t, r, echoModule)
 		for _, f := range []string{"aiops/aiops", "aiops/NOTICE", "aiops/aiops.spdx.json", "aiops/THIRD_PARTY_LICENSES/golang.org/toolchain/LICENSE",
-			"aiops/THIRD_PARTY_LICENSES/" + echoModule + "/LICENSE", "aiopsctl/aiopsctl", "image/index.json", "distribution.yaml"} {
+			"aiops/THIRD_PARTY_LICENSES/" + echoModule + "/LICENSE", "aiopsctl/aiopsctl", "aiopsctl/bootstrap.sql", "image/index.json", "distribution.yaml"} {
 			if _, err := os.Stat(filepath.Join(site, "build", filepath.FromSlash(f))); err != nil {
 				t.Errorf("dist build wrote no %s: %v", f, err)
 			}
@@ -807,7 +809,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		}
 	})
 	// C6: the composition holds no policy row and no tenant row: its rows are those of
-	// aiops-core and aiops-selfhost, of the site's profile layer and of the two
+	// aiops-core, aiops-base and aiops-selfhost, of the site's profile layer and of the two
 	// artifacts, none of a policy definition, and each plugin's manifest in the signed
 	// manifest of the site has the scope process alone.
 	t.Run("C6", func(t *testing.T) {
@@ -828,7 +830,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 			}
 		}
 		slices.Sort(plugins)
-		want := []string{"acme/echo", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/durable", "aiops/events-outbox",
+		want := []string{"acme/echo", "aiops-test/test-state", "aiops/blob-s3", "aiops/clock", "aiops/config-refs", "aiops/durable", "aiops/events-outbox",
 			"aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer", "aiops/http-server", "aiops/jobs-queue",
 			"aiops/kek-local-file", "aiops/kv-postgres", "aiops/limiter", "aiops/readiness", "aiops/reload", "aiops/reload-socket",
 			"aiops/restart-policy", "aiops/secrets", "aiops/sidecars-static", "aiops/sql-platform", "aiops/sql-postgres", "aiops/telemetry",

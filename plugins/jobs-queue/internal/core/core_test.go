@@ -43,6 +43,29 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// A client is gone once its sign has not changed for a minute in which this process looked
+// all the time. A look that was missed, as in an outage, says nothing of the others.
+func TestAClientIsGoneAfterAMinute(t *testing.T) {
+	begun := time.Now()
+	var w watcher
+	for _, step := range []struct {
+		at   time.Duration
+		sign string
+		gone bool
+	}{{0, "", false}, {20 * time.Second, "", false}, {40 * time.Second, "", false}, {60 * time.Second, "", true},
+		{70 * time.Second, "1", false}, {90 * time.Second, "1", false}, {110 * time.Second, "1", false}, // it lives, and stops
+		{131 * time.Second, "1", false}, {150 * time.Second, "1", false}, {170 * time.Second, "1", false}, {190 * time.Second, "1", false}, {191 * time.Second, "1", true}} {
+		alive := sign{"alive", step.at.String()}
+		if gone := w.look(begun.Add(step.at), []sign{{"c", step.sign}, alive}); (len(gone) == 1 && gone[0] == "c") != step.gone || len(gone) > 1 {
+			t.Errorf("after %s the clients %q are gone, want c: %t", step.at, gone, step.gone)
+		}
+	}
+	w.look(begun.Add(200*time.Second), nil)
+	if len(w.seen) != 0 {
+		t.Errorf("a client with no running job is kept: %v", w.seen)
+	}
+}
+
 // Every queue class that a manifest can declare has a queue whose name the library takes
 // and from which the cohort and the class can be read back.
 func TestQueues(t *testing.T) {

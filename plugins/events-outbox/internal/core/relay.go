@@ -134,14 +134,21 @@ func (p *pass) run(ctx context.Context) error {
 			p.log.Warn("the sweep of the outbox failed and runs again", "in", sweepEvery, "error", err)
 		}
 	}
-	live, leave := p.hold(func(topicKey) bool { return true })
-	if len(live) == 0 {
-		return nil // as on a role whose rows only emit
-	}
-	err := p.register(ctx, live)
-	leave()
-	if err != nil {
+	var live []topicKey
+	err := p.holding(ctx, func(topicKey) bool { return true }, func(ctx context.Context, all []topicKey) error {
+		if live = all; len(live) == 0 {
+			return nil
+		}
+		return p.register(ctx, live)
+	})
+	switch {
+	case errors.Is(err, errLeaves): // the next pass is for the others
+		p.ring()
+		return nil
+	case err != nil:
 		return err
+	case len(live) == 0:
+		return nil // as on a role whose rows only emit
 	}
 	for tenant, until := range p.failed {
 		if now.After(until) {

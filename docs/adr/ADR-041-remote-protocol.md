@@ -150,6 +150,10 @@
   2026-12-11 on the Python SDK's shapes.
   The addition of 2026-12-14 under decision 35 records how the load deadline of
   decision 16 reaches the proxy (S2b report §4 (v); G5-D27).
+  The callbacks that ship at S3 and the travel of logs, which ADR-064 decision 51 sends
+  to this ADR, are decided under the same delegation and recorded by a dated addition
+  under decision 35 of 2026-12-23, with notes of that date at decisions 8, 9, 13, 16, 19,
+  32, 33, 34 and 36.
 - Scope: what ADR-063 decision 34 says this ADR settles. The messages of
   `aiops.remote.v0` and which side sends each field of the first message; how the plugin
   learns the chosen major; where the call that carries `Hello` is declared; one stream or
@@ -454,6 +458,7 @@ list against the code and the texts at `bbfd839` shows these facts:
    | `Ping`, `Pong` | Kernel, plugin | None: the liveness check of decision 16 | `Pong` |
    | `Result` | Either | A status, an optional payload | None |
    | `Bye` | Kernel | A status: why the kernel ends the session. It is the last message | None |
+   | `Logs` (note of 2026-12-23) | Plugin | `activation`, `data`: log records of the plugin process | None |
 
    The wire form. A field name is its name in the proto; `07:1162` and the plugin record
    write `effect_id` the same way.
@@ -463,7 +468,7 @@ list against the code and the texts at `bbfd839` shows these facts:
    | `Status` | `code` 1 `uint32`, the number of the transport's status code; `reason` 2 `string`; `message` 3 `string` |
    | `ActivationId` | `replica` 1 `bytes`, 16 bytes; `epoch` 2 `uint64` |
    | `KernelFrame` | `id` 1 `uint64`; `re` 2 `uint64`; one of `open` 10, `activate` 11, `update_config` 12, `deactivate` 13, `ping` 14, `result` 15, `bye` 16, each the message of that name |
-   | `PluginFrame` | `id` 1 `uint64`; `re` 2 `uint64`; one of `identify` 10, `register` 11, `unregister` 12, `activated` 13, `config_updated` 14, `callback` 15, `deactivated` 16, `pong` 17, `result` 18 |
+   | `PluginFrame` | `id` 1 `uint64`; `re` 2 `uint64`; one of `identify` 10, `register` 11, `unregister` 12, `activated` 13, `config_updated` 14, `callback` 15, `deactivated` 16, `pong` 17, `result` 18 and, by the note of 2026-12-23, `logs` 19 |
    | `Open` | `activation` 1 `ActivationId`; `features` 2 `repeated string`; `record` 3 `optional bytes` |
    | `Identify` | `plugin` 1 `string`; `version` 2 `string`; `manifest_digest` 3 `string`; `definitions` 4 `repeated string`; `features` 5 `repeated string` |
    | `Activate` | `activation` 1 `ActivationId`; `generation` 2 `string`; `config` 3 `bytes`, one JSON value in UTF-8 |
@@ -476,6 +481,7 @@ list against the code and the texts at `bbfd839` shows these facts:
    | `Ping`, `Pong` | No field |
    | `Result` | `status` 1 `Status`; `payload` 2 `bytes` |
    | `Bye` | `status` 1 `Status` |
+   | `Logs` | `activation` 1 `ActivationId`; `data` 2 `bytes`, one OTLP `LogsData` |
 
    A frame whose kind the receiver does not know is answered with a `Result` of status
    `unknown` and changes nothing: the stream and the activation stay (`07:1126`; ADR-063
@@ -511,6 +517,10 @@ list against the code and the texts at `bbfd839` shows these facts:
    `Bye`, `OK` with the message `deactivated` (reading 1 of the addition of 2026-12-01
    under decision 35). For that case alone this qualifies the line of decision 17 by
    which the proxy disposer sends `Deactivate` and waits for `Deactivated`.
+
+   Note of 2026-12-23, decided under the owner's delegation of 2026-12-05 (the addition
+   of that date under decision 35): both tables gain `Logs`. It is no request: neither a
+   `Logs` that is taken nor one that is dropped is answered.
 9. **Activation on the wire.** An activation is ACTIVE on the wire from the kernel's
    `Activate` to its `Deactivate` or to the end of the session, whichever is first.
    - The plugin-side host runs one fiber per activation with that activation's config
@@ -547,6 +557,13 @@ list against the code and the texts at `bbfd839` shows these facts:
    `Unregister`, or an entry that a new activation does not take over, unwinds that one
    alone (decision 18). A dispatcher guards each activation that registers, so each
    registration of a remote row has its own cap of calls in flight and its own breaker.
+   Note of 2026-12-23 (the addition of that date under decision 35): the kernel takes a
+   `Logs` of the activation from the `Activate` to the end of the activation, which for
+   logs is the `Deactivated` that ends the plugin's unload, or the end of the session,
+   whichever is first. So the lines of the plugin's `Apply` and of its disposers reach
+   the row. A `Logs` of another activation, of an earlier boot or outside that time is
+   dropped with no answer and no `Bye`. A `Register`, an `Unregister` and a `Callback`
+   keep the rule above, which ends at the `Deactivate`.
 
 ### Errors across the boundary
 
@@ -745,6 +762,11 @@ list against the code and the texts at `bbfd839` shows these facts:
       marked `callback` or a new method of one. "Read" is a property of the tool set
       that `harnesses` offers a run, not of the protocol, so a later callback that
       writes for a run needs no new major (delivery:366).
+    - Note of 2026-12-23 (the addition of that date under decision 35): the row
+      Telemetry is two callbacks, of the definitions `metrics` and `tracer`, and the
+      session message `Logs`. The logger is built in and has no definition (`00:213`), so
+      no callback can name it. The layout of the five callbacks of S3 is in that
+      addition, and none of them uses `handle`.
     - A remote harness declares no network capability (`07:1197`). That stays a rule of
       the `harnesses` definition and its lint, under ADR-051. It is not a rule of the
       protocol or of the gate in general (delivery:369); the network of an instance is
@@ -798,6 +820,9 @@ list against the code and the texts at `bbfd839` shows these facts:
       run of tens of minutes on a remote harness is its definition's choice
       (delivery:367). The cold budget against an instance scaled to zero is a value of
       the hosted form and waits for it (ADR-036:30).
+    - Note of 2026-12-23 (the addition of that date under decision 35): an export of
+      metrics or spans belongs to no call of the plugin, so its `timeout_ms` is what is
+      left of the 2 s that each SDK gives an export.
     - `UpdateConfig` carries what the loader's event carries: the committed config with
       every reference left out, and the changed leaves as `paths`, none of which holds a
       reference (`sdk/def/loader/v0/loader.go:223-236`). The instance takes the values
@@ -994,6 +1019,7 @@ list against the code and the texts at `bbfd839` shows these facts:
     | Registrations held by one activation | 256 | The `Register` is refused with `bound`; the session stays |
     | Callbacks in flight on one activation | 64 | The `Callback` is refused with `bound`; the session stays |
     | Sessions lost by one proxy row that were not held | 8 in ten minutes | The proxy fails with `flapping` (decision 18) |
+    | Telemetry of one instance: metrics, spans and logs (note of 2026-12-23) | Six bounds, of the row or the distribution, in the table of the addition of 2026-12-23 under decision 35 | What passes is dropped and counted; the session and the row stay |
 
     - One rule for the log of `Hello`. A receiver that refuses a `Hello` logs the peer's
       identity, the bound that was passed and the sizes, and nothing of the content. A
@@ -1051,6 +1077,10 @@ list against the code and the texts at `bbfd839` shows these facts:
     - A second `Hello` on one connection is refused by `sdk/remotehost` with `protocol`
       before it is read, so one over a bound of the first row of the table gets
       `protocol` and not `bound` (answer 10).
+
+    Note of 2026-12-23 (the addition of that date under decision 35): the ceiling on the
+    rate of messages stands for every frame but `Logs` and the exports of `metrics` and
+    `tracer`, whose rate the proxy bounds before it decodes them.
 
 ### The identity of the kernel and of an instance
 
@@ -1536,7 +1566,10 @@ list against the code and the texts at `bbfd839` shows these facts:
     22), and the tenant reaches a plugin with the first definition that takes one,
     where S4b ratifies this ADR. A handle of decision 13 is a field of the request of
     the definition that mints it, not of the context. How a Python config type marks a
-    field volatile is the S2b part of ADR-048 (decision 39).
+    field volatile is the S2b part of ADR-048 (decision 39). Note of 2026-12-23 (the
+    addition of that date under decision 35): from S3 the client under a key has one
+    method per call of its definition, beside the envelope, and `ctx.metrics` and
+    `ctx.tracer` have the methods that the addition names.
 33. **The fixture wraps `aiopsctl plugin check <dir> --json`** (`07:1212`; ADR-061
     decision 30). `aiops_sdk.testing.host(plugin=<dir>)` is a pytest fixture and a
     context manager. It finds the binary in the variable `AIOPSCTL` or on the search
@@ -1551,7 +1584,8 @@ list against the code and the texts at `bbfd839` shows these facts:
     This ADR proposes that they arrive with the first callback definition that ships in
     a release, at S3, by an addition to this ADR. `07:66` (R8) fixes "the method names
     ... of the test fixture ... the Python parts at S2b", so that is a change of a
-    written line and is question Q12.
+    written line and is question Q12. Note of 2026-12-23: the three names are fixed by
+    the addition of that date under decision 35.
 34. **Version and pins.**
     - The version of `aiops-sdk` is a packaging number that no gate reads (`07:545`).
       Inside the repository it is `0.0.0`, as the Go SDK modules are `v0.0.0` (ADR-060
@@ -1568,6 +1602,9 @@ list against the code and the texts at `bbfd839` shows these facts:
       reviewed, the dependency does not merge, the owner is asked with that text, and
       question Q15 (c) of ADR-063 is the other way: an `aiops-sdk` without that
       runtime, which rewrites decisions 20, 21 and 31 by an addition.
+      Note of 2026-12-23 (the addition of that date under decision 35): a fourth
+      run-time dependency, the OTLP messages of the `opentelemetry-proto` package, enters
+      with the telemetry clients, once its files are read (ADR-063 decisions 35 and 52).
     - The `protobuf` pin and the pin of the proto compiler of ADR-063 decision 45 are of
       one release of that project and move together, and the compiler's reading is the
       condition of that decision. A case of the Python job imports every generated
@@ -3231,12 +3268,152 @@ list against the code and the texts at `bbfd839` shows these facts:
     also change boot and the generated tables. A change to `sdk/kernel` or a word
     outside boot's closed vocabulary stops this work (ADR-063 decision 33).
 
+    **Addition of 2026-12-23: the callbacks of S3 and the travel of logs** (ADR-064
+    decisions 39 and 51, group 6; each point decided under the owner's delegation of
+    2026-12-05). It fixes what decisions 13, 33 and 51 left to S3: the layout of the five
+    callbacks, their generated clients, the way of logs, what the kernel reads of OTLP,
+    the bounds on telemetry with their defaults, and the rest of the fixture. The code
+    lands after it, with the cards of that group.
+
+    - **The callbacks.** Each definition has its own proto and major, and a reply holds
+      only what is named here.
+
+      | Definition | Call: request, reply | In-process alone |
+      |---|---|---|
+      | `kv` | `Get`: `key`; `value`, `found`. `Set`: `key`, `value`, `ttl_nanos`. `Delete`: `key` | `SetTx`, `DeleteTx`, `Sweep`, `Drained` |
+      | `blob` | `Put`: `key`, `value`. `Get`: `key`; `value`, `found`. `Delete`: `key` | `Drained` |
+      | `secrets` | `Get`: `name`; `value`, `found` | `Put`, `Delete` |
+      | `metrics` | `Export`: `data`, one OTLP `MetricsData`; `dropped` | `Register`, `Gather`, `Inventory` |
+      | `tracer` | `Export`: `data`, one OTLP `TracesData`; `dropped` | `Record`, `Finished` |
+
+      No call has a `handle`. No message names a tenant, a plugin or a scope: the tenant
+      is the one of the connection, `default` on a single-tenant self-host, for which the
+      proxy mints one handle per activation, and the scope is that of the proxy row
+      (ADR-064 decisions 3 and 39). In a plugin process a method of the last column
+      returns `remote.ErrNotOffered`, except those of `metrics` and `tracer`, which the
+      client answers itself: it collects what `Register` and `Record` give it, and
+      `Gather`, `Inventory` and `Finished` hold nothing there, since the series and the
+      spans live in the kernel.
+    - **Their errors.** `found: false` of `secrets` is the definition's own not-found
+      error on the plugin side. Any other error of a definition crosses as `UNKNOWN` with
+      its text, `kernel.ErrInactive` as `inactive`, and an ended context as decision 10
+      has it. No text of an error of `secrets` holds a value. An object of `blob` or a
+      value of `kv` that does not fit a frame is refused with `bound` on the side that
+      would send it (decision 19). Not chosen: a chunked form of `blob`, which waits for a
+      plugin that needs objects over 4 MiB.
+    - **The clients are generated from the proto and mapped by hand.** For a definition
+      of `sdk/def` marked `callback` the adapter generator writes in Go a typed client
+      over the session and a server of the callback over the service interface, beside its
+      wire types, and in Python a client class with one unary method per call. The method
+      takes the fields of the request in the order of their numbers and returns the one
+      field of the reply, a tuple of several, or nothing; a reply of a value and `found`
+      returns the value, or `None` where it is not found. So `ctx.secrets.get("api-token")`
+      reads as `07` §6 sketches it. The clients of `metrics` and `tracer` have a form of
+      their own over their `Export`: `ctx.metrics.counter(name, value=1, **labels)`,
+      `gauge` and `histogram` with the same arguments and a value that is required, and
+      `with ctx.tracer.span(name, **attrs):`. One file by hand per definition, within the
+      100 lines of ADR-064 decision 54, maps the Go interface. Not chosen: a generator that
+      also writes that mapping, which needs rules for byte slices, durations and methods
+      with no call, for five files that the compiler checks.
+    - **Logs are a session message.** `Logs` carries one OTLP `LogsData` as bytes, for the
+      activation, and has no answer (decisions 8 and 9, their notes of this date). It needs
+      no entry in `uses`: every plugin logs. The kernel side hands the bytes to its caller
+      on the reader of the session, in the order of the frames, as it calls `Register`, so
+      the hook returns well within the bound of a `Pong`, and a panic of it ends the
+      session as that of another hook does. With no hook the frame is dropped. It decodes
+      nothing: the proxy does. Not chosen: a call of `metrics` or `tracer` for logs, which
+      a plugin that uses neither has no right to (decision 13); a definition `logger` made
+      for the wire, which `serves` would have to list although no plugin provides or
+      injects it; and an answer to each frame, which costs one send per batch and tells the
+      plugin nothing that it could act on.
+    - **Where a plugin process logs.** While it holds an activation, `sdk/remotehost` and
+      `serve()` send the lines of the process to the kernel, to the newest activation where
+      two sessions overlap. With none, as for a refused dialler or no common major, they
+      write to standard error. This is how `serve()` "stops logging to stderr once the
+      telemetry callback exists" (ADR-064 decision 39) is read: a line before the first
+      session has no other way out. A logging call never waits for the network: the lines
+      go through a buffer, and a failure to send one is never itself logged through that
+      buffer. Not chosen: both places at once, which writes each line twice on a host that
+      collects both.
+    - **The buffers of the SDKs.** Each of the three streams has a buffer of 1,000
+      records, which drops the oldest when it is full, and is sent once a second. What
+      does not fit a frame waits for the next one. At a `Deactivate` the logs that are left
+      are sent before `Deactivated`. An export is a callback, which the kernel refuses from
+      its `Deactivate` on (decision 9), so the metrics and spans of at most the last second
+      are lost there: the series leave with the row at that moment in any case, and a last
+      log line says how many spans were left. Not chosen: a callback that is
+      accepted while the plugin unloads, which lets a disposer write to `kv` after the
+      kernel has ended the activation.
+    - **What the kernel reads of OTLP.** Of metrics: a `Sum` that is monotonic with delta
+      temporality is a counter; a `Gauge` is a gauge; a `Histogram` with delta temporality,
+      explicit bounds and `count` 1 is one observation of `sum`. Of traces: a finished
+      span, with its ids, its parent, its name, its start and end, its attributes and the
+      message of a status of error. Of logs: the severity, which maps to the four levels of
+      `slog`, the body when it is a string, and the attributes. An attribute has a string
+      value. Anything else, and data that does not decode, is dropped with the reason
+      `form`; a field that is not named here, as a resource or the time of a log record,
+      is not read. A text of the plugin is data and never a format. The attributes `plugin`
+      and `tenant` are removed before the rest is read, so an instance cannot speak for
+      another one. A known ceiling: one point is one observation, so a plugin that observes
+      more than the bounds below admit loses the rest; `metrics` gains a method that merges
+      when a remote plugin needs it.
+    - **The bounds**, for one instance, over all that it sends:
+
+      | Key of `limits.yaml` | Default | What it bounds | Reason of a drop |
+      |---|---|---|---|
+      | `remoteSeries` | 200 | The series of all metrics of the activation | `series` |
+      | `remoteAttributeKeys` | 8 | The attributes of a point, a span or a log record | `keys` |
+      | `remoteValueBytes` | 128 | The bytes of the value of an attribute and of the name of a span; 32 times as many for the body of a log record and the message of a span | `value` |
+      | `remoteExportsPerSecond` | 5 | The exports of `metrics` and `tracer` and the `Logs` frames together, with a burst of twice the number | `rate` |
+      | `remoteRecordsPerExport` | 1000 | The points, spans or log records of one export; the first ones are read | `records` |
+
+      The sixth bound is the rule of a name of ADR-064 decision 18, on each metric, with
+      the reason `name`. The defaults are chosen and not measured: three streams at one
+      send a second leave two sends a second and the burst for a retry, and without the
+      bound on records one frame of 4 MiB carries about 100,000 short log lines. An
+      operator raises or lowers a bound for one row with `intercept: {metrics: {...}}`,
+      whose type is `metrics.Bounds` and in which a field that is absent or zero keeps the
+      default. The bundle of an installed artifact may not write `intercept`, so no
+      artifact raises its own bounds. ADR-064 decision 39 says "row config of the proxy":
+      the `config` of a proxy row is that of the remote plugin, checked by the plugin's own
+      `configSchema`, so the row's `intercept` is where the operator's value fits. Not
+      chosen: a reserved name inside that `config`, which a plugin's schema refuses or
+      takes for its own; and the distribution's file alone, which gives an operator no
+      way to raise one row.
+    - **A drop is no failure.** What passes a bound is dropped, the rest of the export is
+      taken, the callback is answered `OK` with `dropped`, and the session and the row stay.
+      `aiops_remote_dropped_total`, a counter of the proxy row with the one label `reason`,
+      counts each record. The rate is read before anything is decoded, so an export
+      refused for it, or one that does not decode, counts as one, in `dropped` as in the
+      series. Not chosen: the status `bound` as for a callback over a bound of decision 19,
+      which makes telemetry fail the work that it is about.
+    - **The fixture.** `host(plugin, *, against=None, tenant=None, secrets=None)`. `tenant`
+      is the id under which the run serves the callbacks, `default` when it is absent, and
+      `secrets` maps names to values, which the fake of `secrets` holds in the scope of the
+      plugin. `calls(definition)` lists the callbacks of that definition that the run
+      served, in their order, each as a tuple of the tenant and the string fields of the
+      request, so `h.calls("secrets") == [("acme", "api-token")]`, the line of the sketch
+      of `07` §6. The report, which `h.report` holds, names the method of each. The fixture
+      writes the two seeds to a file of mode 0600 that it removes and passes with
+      `plugin check --seed <file>`, for remote code alone, so that no secret is on a
+      command line; and no report holds a value of `secrets`. Not chosen: a flag per seed,
+      which shows a secret in the list of processes, and an environment variable, which the
+      plugin process would inherit.
+    - **The modules.** `sdk/remotehost` encodes and the proxy decodes with
+      `go.opentelemetry.io/proto/otlp`, at the pin and with the packages of the addition of
+      this date to ADR-063. No OTLP `.proto` source enters the repository.
+    - **The cases** (decision 37). The kernel side holds the `Logs` that reaches its
+      caller, the one of another activation, the one before `Activate`, before `Activated`,
+      while the plugin unloads and after `Deactivated`, the hook that is absent and the one
+      that panics, and that no frame is answered. The proxy, the two SDKs, the generator
+      and the fixture hold the other points of this addition.
+
 36. **Not fixed by this ADR.**
 
     | Part | Where | Why |
     |---|---|---|
-    | The layout of each real callback and of its handle | With its definition, by an addition to this ADR: S3, S4a, S5 and S8a (decision 13) | ADR-063 decision 26; `07:74`, R16 |
-    | The generated clients of a `callback` definition | S3, with the first one that ships | Decision 13; `08:680` |
+    | The layout of each real callback and of its handle | With its definition, by an addition to this ADR: S3, S4a, S5 and S8a (decision 13). Those of S3 are fixed by the addition of 2026-12-23 | ADR-063 decision 26; `07:74`, R16 |
+    | The generated clients of a `callback` definition | S3, with the first one that ships; fixed by the addition of 2026-12-23 | Decision 13; `08:680` |
     | The issued certificate, the cell's plugin CA, the virtual key and their revocation by a leader | S4b on the test provider of `sidecars`, S9b in hosted | `00:410-411`; `03:495`; ADR-063 decision 26 |
     | Several activations of one instance; a second replica's connection | S4b | `07:1163`; ADR-063 decision 67 |
     | The handover of new remote code | S6b, with `plugin update` | ADR-063 decision 69 |
@@ -3245,7 +3422,7 @@ list against the code and the texts at `bbfd839` shows these facts:
     | The command forms and the refusal texts of `plugin start`, `plugin enable`, `plugin verify` and `plugin smoke`, and the command of question Q4 (b) | The S2b parts of ADR-061 and ADR-020 | ADR-063 decision 34 |
     | Every `plugin.toml` key, how a decorator names a key and how a Python config type marks a volatile field | The S2b part of ADR-048 | ADR-063 decision 34 |
     | The register entries, the import boundary over the remote modules and `python/` | The S2b part of ADR-054 | ADR-063 decisions 34 and 42 |
-    | A rate bound on session messages; coroutine contributions; a file or key that sets the timings of decision 16; the trailer `aiops-error` in the generator | An addition to this ADR, when a consumer needs it | Decisions 10, 16, 19 and 31 |
+    | A rate bound on session messages other than telemetry, which the addition of 2026-12-23 bounds; coroutine contributions; a file or key that sets the timings of decision 16; the trailer `aiops-error` in the generator | An addition to this ADR, when a consumer needs it | Decisions 10, 16, 19 and 31 |
 
 ### The tests
 

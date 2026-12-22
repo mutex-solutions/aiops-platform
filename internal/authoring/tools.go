@@ -126,14 +126,6 @@ func (t Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLa
 	return t.Runtime.Image(ctx, q)
 }
 
-// Boot is one action on the kernel container that boots a profile of a home on the
-// image of a release, through internal/container (ADR-061 decisions 47 and 55).
-func (t Tools) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
-	in := containerTestInputs(stores{q.DSN, q.S3, q.Network})
-	q.DSN, q.S3, q.Network = in.dsn, in.s3, in.network
-	return t.Runtime.Boot(ctx, q)
-}
-
 // Store runs one action on the test store of q.Engine on the container runtime at hand,
 // through internal/container (ADR-064 decision 36): start, stop or clean.
 func (t Tools) Store(ctx context.Context, q launch.StoreRequest) (launch.StoreState, error) {
@@ -524,8 +516,9 @@ func fieldsParity(have, want json.RawMessage) error {
 }
 
 // Vet is step 3, T0 static: the import analyzer and plugin vet of internal/vet on Go
-// code, and for every artifact the refusal of a plugin.json of the dashboard server,
-// which no artifact carries (08-profiles-roadmap-adrs.md:391; licence record §7.6).
+// code, with the lint of its migrations (lintMigrations), and for every artifact the
+// refusal of a plugin.json of the dashboard server, which no artifact carries
+// (08-profiles-roadmap-adrs.md:391; licence record §7.6).
 func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -544,6 +537,11 @@ func (Tools) Vet(ctx context.Context, dir string) ([]launch.Diagnostic, error) {
 		for _, f := range fs {
 			out = append(out, launch.Diagnostic{Check: "3", File: f.File, Line: f.Line, Text: f.Text})
 		}
+		ds, err := lintMigrations(dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ds...)
 	}
 	if hasGo(dir) || python {
 		out = append(out, examples(dir)...)

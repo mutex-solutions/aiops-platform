@@ -52,14 +52,14 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 	if len(rows) != 0 && refs == nil {
 		return errors.New("mounted module identities unavailable")
 	}
-	a.mu.Lock()
-	slow := a.slow // since before the operation in flight, never written again
-	a.mu.Unlock()
+	a.op.mu.Lock()
+	slow := a.op.slow // since before the operation in flight, never written again
+	a.op.mu.Unlock()
 	faults := map[string]fault{}
 	rows = slices.DeleteFunc(rows, func(row composition.Row) bool {
 		old, had := a.faults[row.ID]
-		skip := had && loop && (!old.Retry || slow[row.ID])
-		if skip {
+		skip := loop && (had && !old.Retry || slow[row.ID])
+		if skip && had {
 			faults[row.ID] = old
 		}
 		_, ok := refs[row.ID] // not of groups and rows outside the local module table
@@ -108,6 +108,12 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 					again = append(again, row)
 				}
 			} else if ctx.Err() != nil || errors.Is(err, kernel.ErrInactive) {
+				if loop && errors.Is(context.Cause(ctx), errYield) {
+					a.cut = map[string]bool{}
+					for _, left := range rows[i:] {
+						a.cut[left.ID] = true
+					}
+				}
 				return fmt.Errorf("row %q: %s: %w", row.ID, row.Plugin, err)
 			}
 			faults[row.ID] = fault{Row: row.ID, Plugin: row.Plugin, Err: err, Retry: !refused(err), Took: took}
@@ -119,7 +125,7 @@ func (a *activation) expand(ctx context.Context, by time.Time, loop bool) error 
 			a.log.Warn("durable: a row waits, since what it declares is not made", "row", f.Row, "plugin", f.Plugin, "retry", f.Retry, "error", f.Err)
 		}
 	}
-	a.faults = faults
+	a.faults, a.cut = faults, nil
 	return nil
 }
 
@@ -171,7 +177,9 @@ func (a *activation) expandRow(ctx context.Context, row composition.Row, ref lau
 	// what a candidate left behind when this process ends before the verdict.
 	for _, scope := range []string{info.ID, d.Scope} {
 		if !a.memory.holds(scope, StateActive) {
-			a.candidate[scope] = true
+			a.op.mu.Lock()
+			a.op.candidate[scope] = true
+			a.op.mu.Unlock()
 		}
 		if err := a.memory.Attach(scope); err != nil {
 			return err

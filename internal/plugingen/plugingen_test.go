@@ -513,6 +513,25 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// The generated two-tenant case skips and names what it waits for, in its comment and in
+// its reason: the tenant of each call in the record of each fake, and tenant-trees (ADR-064
+// decision 7). The tenant handle exists since S3.
+func TestTheTenantsCaseNamesWhatItWaitsFor(t *testing.T) {
+	r, err := Generate(filepath.Join("testdata", "echo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, reason, ok := strings.Cut(strings.ReplaceAll(string(r.Files[TenantsFile]), "\n// ", " "), "t.Skip(")
+	for _, need := range []string{"S4a", "record the tenant of each call", "tenant-trees"} {
+		if !ok || !strings.Contains(comment, need) || !strings.Contains(reason, need) {
+			t.Errorf("the comment and the reason do not both name %q:\n%s", need, r.Files[TenantsFile])
+		}
+	}
+	if strings.Contains(comment+reason, "tenants definition") {
+		t.Errorf("it still waits for the tenants definition:\n%s", r.Files[TenantsFile])
+	}
+}
+
 // requires.remoteProtocol is what the plugin's own build speaks (ADR-048 decisions 12 and
 // 37; ADR-063 decision 17): for a manifest whose runtimes hold remote, plugingen writes
 // it, sorted, from Majors of the root package of sdk/remote in the plugin's build list,

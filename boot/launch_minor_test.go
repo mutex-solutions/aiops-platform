@@ -209,6 +209,16 @@ func TestStatusNamesWhyARowWaitsForTheLeader(t *testing.T) {
 		t.Fatalf("Waits = %v and leaves %v", err, profile.Waits())
 	}
 	f.waitFor(t, done, func(s ProcessStatus) bool { return row(s).State == StatePending && len(row(s).WaitsFor) == 0 })
+	// A state that changes while the row waits publishes the status again. Three statuses at
+	// most may still come from what is above: one under way, a reason and a commit.
+	published := func() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.statuses) }
+	for first := published(); published() < first+4; {
+		had := published()
+		if err := root.Plugin(toy(toySpec{id: "t/passing"}).Plugin.(kernel.Plugin), nil).Await(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor(t, done, func(ProcessStatus) bool { return len(f.statuses) > had })
+	}
 	open.Store(true)
 	if err := root.Notify(t.Context(), key); err != nil {
 		t.Fatal(err)

@@ -114,6 +114,8 @@ type subscriber struct {
 	// at is where each subscription of it stands, by id. The mutex of the row guards it. One
 	// that comes back is another subscriber, and waits for nothing.
 	at map[string]*pause
+	// held ends the work that holds the subscriber, under the same mutex.
+	held map[*context.CancelCauseFunc]struct{}
 }
 
 // pause is what the relay leaves alone for a while.
@@ -205,20 +207,29 @@ func (v *view) Subscribe(c *kernel.Context, topic string, h events.Handler) erro
 	if err := v.r.register(c.Std(), []topicKey{k}); err != nil {
 		return err
 	}
-	return c.Effect("events:"+topic, func() (kernel.Disposer, error) {
+	s := &subscriber{c: c, h: h, at: map[string]*pause{}, held: map[*context.CancelCauseFunc]struct{}{}}
+	if err := c.Effect("events:"+topic, func() (kernel.Disposer, error) {
 		v.r.mu.Lock()
 		defer v.r.mu.Unlock()
 		if v.r.live[k] != nil {
 			return nil, fmt.Errorf("%w: %s to %s", events.ErrSubscribed, scope, topic)
 		}
-		v.r.live[k] = &subscriber{c: c, h: h, at: map[string]*pause{}}
+		v.r.live[k] = s
 		return func(context.Context) error {
 			v.r.mu.Lock()
 			defer v.r.mu.Unlock()
 			delete(v.r.live, k)
 			return nil
 		}, nil
+	}); err != nil {
+		return err
+	}
+	c.Go("events held:"+topic, func(std context.Context) error {
+		<-std.Done()
+		v.r.letGo(s)
+		return nil
 	})
+	return nil
 }
 
 func (v *view) Drained(ctx context.Context) (bool, error) {
@@ -248,10 +259,10 @@ func (r *row) reconcile(ctx context.Context, op durable.Operation, scope string)
 	if h, _ := tenants.FromContext(ctx); h.Tenant() == "" {
 		return events.ErrTenantRequired
 	}
-	live, leave := r.hold(func(k topicKey) bool { return k.scope == scope })
-	defer leave()
-	_, topics := split(live)
-	return r.exec(ctx, "SELECT events_outbox.purge($1, $2)", scope, topics)
+	return r.holding(ctx, func(k topicKey) bool { return k.scope == scope }, func(ctx context.Context, live []topicKey) error {
+		_, topics := split(live)
+		return r.exec(ctx, "SELECT events_outbox.purge($1, $2)", scope, topics)
+	})
 }
 
 // exec runs one statement in a transaction of the tenant of ctx, under the plugin role.
@@ -268,26 +279,73 @@ func (r *row) register(ctx context.Context, keys []topicKey) error {
 	return r.exec(ctx, "SELECT events_outbox.register(l.scope, l.topic) FROM unnest($1::text[], $2::text[]) AS l(scope, topic)", scopes, topics)
 }
 
-// hold returns the live subscribers that pick chooses, sorted, each held by a lease until
-// leave: one that left may be purged, and must not be registered again.
-func (r *row) hold(pick func(topicKey) bool) (live []topicKey, leave func()) {
-	var leases []func()
+// errLeaves ends the work that holds a subscriber which unloads.
+var errLeaves = errors.New("a subscriber unloads")
+
+// unloadGrace is how long work that holds a subscriber may go on once that unloads. A database
+// that does not answer would hold it past its drain deadline, and the process with it.
+const unloadGrace = 3 * time.Second
+
+// hold registers end, which ends work that has a lease on s. The mutex of the row is held.
+func (s *subscriber) hold(end *context.CancelCauseFunc) {
+	s.held[end] = struct{}{}
+	if s.c.Std().Err() != nil {
+		(*end)(errLeaves) // its unload may have passed over this
+	}
+}
+
+func (r *row) drop(s *subscriber, end *context.CancelCauseFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	delete(s.held, end)
+}
+
+// letGo waits until nothing holds s, which unloads, and ends what still does after the grace.
+func (r *row) letGo(s *subscriber) {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for until := time.Now().Add(unloadGrace); ; <-tick.C {
+		r.mu.Lock()
+		over := len(s.held) == 0 || time.Now().After(until)
+		if over {
+			for end := range s.held {
+				(*end)(errLeaves)
+			}
+		}
+		r.mu.Unlock()
+		if over {
+			return
+		}
+	}
+}
+
+// holding runs fn with the live subscribers that pick chooses, sorted, each held by a lease
+// on its fiber: none of them unloads meanwhile, so none can be purged as one that left. One
+// that unloads ends the context of fn after a grace.
+func (r *row) holding(ctx context.Context, pick func(topicKey) bool, fn func(context.Context, []topicKey) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var live []topicKey
+	r.mu.Lock()
 	for k, s := range r.live {
 		if !pick(k) {
 			continue
 		}
 		if end, ok := s.c.Enter(); ok {
-			live, leases = append(live, k), append(leases, end)
+			live = append(live, k)
+			defer end()
+			s.hold(&cancel)
+			defer r.drop(s, &cancel)
 		}
 	}
+	r.mu.Unlock()
+	// Two processes register the same rows, in one order.
 	slices.SortFunc(live, func(a, b topicKey) int { return cmp.Or(cmp.Compare(a.scope, b.scope), cmp.Compare(a.topic, b.topic)) })
-	return live, func() {
-		for _, end := range leases {
-			end()
-		}
+	err := fn(ctx, live)
+	if err != nil && errors.Is(context.Cause(ctx), errLeaves) {
+		return errLeaves
 	}
+	return err
 }
 
 // split returns the two arrays that the functions of the outbox take, neither of them NULL.
@@ -339,14 +397,20 @@ func (r *row) sweep(ctx context.Context) error {
 // are missing and gives each one that has an event due to a worker. A tenant that fails is
 // left alone for a while and holds up no other.
 func (r *row) pass(ctx context.Context, failed map[string]*pause) error {
-	live, leave := r.hold(func(topicKey) bool { return true })
-	if len(live) == 0 {
-		return nil // as on a role whose rows only emit
-	}
-	err := r.register(ctx, live)
-	leave()
-	if err != nil {
+	var live []topicKey
+	err := r.holding(ctx, func(topicKey) bool { return true }, func(ctx context.Context, all []topicKey) error {
+		if live = all; len(live) == 0 {
+			return nil
+		}
+		return r.register(ctx, live)
+	})
+	switch {
+	case errors.Is(err, errLeaves): // the next pass is for the others
+		return nil
+	case err != nil:
 		return err
+	case len(live) == 0:
+		return nil // as on a role whose rows only emit
 	}
 	missing, err := r.list(ctx, "SELECT tenant_id, '', scope, topic FROM events_outbox.missing()")
 	if err != nil {
@@ -466,6 +530,12 @@ func (r *row) deliver(ctx context.Context, t task) error {
 		return nil
 	}
 	defer leave()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	r.mu.Lock()
+	t.s.hold(&cancel)
+	r.mu.Unlock()
+	defer r.drop(t.s, &cancel)
 	unloads := t.s.c.Std()
 	handle, _ := tenants.FromContext(ctx)
 	for until := time.Now().Add(slice); time.Now().Before(until) && unloads.Err() == nil && ctx.Err() == nil; {

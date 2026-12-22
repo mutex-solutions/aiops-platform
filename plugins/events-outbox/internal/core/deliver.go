@@ -26,9 +26,11 @@ const (
 	// of its own, but a provider of jobs fetches a new one only after a while, at which a
 	// subscription, whose events come one after the other, would fall behind its emitters.
 	slice = 5 * time.Second
-	// claimed is how long the job of an event waits that the attempt before it goes on to.
-	// No other process delivers the event meanwhile, and one does if this one dies.
+	// claimed is how long the job of an event waits that the attempt before it goes on to. It
+	// names that attempt, and waits on for as long as that runs.
 	claimed = time.Minute
+	// waits is the pause between two looks at whether it does.
+	waits = 5 * time.Second
 	// again is the wait of an event that failed behind another, before its own first attempt,
 	// and of one whose subscription is still at work.
 	again = time.Second
@@ -47,6 +49,8 @@ type work struct {
 	Seq          int64     `json:"seq"`
 	Subscription string    `json:"subscription"`
 	Made         time.Time `json:"made"` // when the job was due for the first time
+	// After is the id of the job whose attempt goes on to the event, "" where none did.
+	After string `json:"after,omitempty"`
 }
 
 // job is the one job of the event for the subscription, for as long as it is not final.
@@ -94,11 +98,18 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) error {
 	if i == nil || i.event.Seq != w.Seq {
 		return nil // the subscription is gone, or another job delivered the event
 	}
-	s, run, end, wait := r.begin(ctx, w, i.topicKey)
+	s, ctx, run, end, wait := r.begin(ctx, w, i.topicKey)
 	if s == nil {
 		return jobs.SnoozeFor(wait)
 	}
 	defer end()
+	if w.After != "" {
+		if on, err := r.runs(ctx, w.After); err != nil {
+			return err
+		} else if on {
+			return jobs.SnoozeFor(waits)
+		}
+	}
 	id := "" // of the job of i, once it is not j
 	for until := time.Now().Add(slice); i != nil; {
 		on := time.Now().Before(until) && s.c.Std().Err() == nil && r.act.Std().Err() == nil
@@ -106,7 +117,7 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) error {
 		var behind *item
 		var next string
 		if err == nil {
-			behind, next, err = r.acknowledge(ctx, w.Subscription, i.event.Seq, on)
+			behind, next, err = r.acknowledge(ctx, w.Subscription, i.event.Seq, on, j.ID)
 		}
 		switch {
 		case err != nil && id != "":
@@ -127,6 +138,21 @@ func (r *row) deliver(ctx context.Context, j jobs.Job) error {
 	return nil
 }
 
+// runs says whether another process runs an attempt of the job id: a job that waits is moved
+// to now, which does no harm to one whose event is settled, and one that is final is not
+// found. The job of a process that was killed runs until the provider of jobs gives it back.
+// The caller holds the subscription here, so no attempt of this process has the job.
+func (r *row) runs(ctx context.Context, id string) (bool, error) {
+	err := r.jobs.Snooze(ctx, id, time.Now())
+	switch {
+	case errors.Is(err, jobs.ErrRunning):
+		return true, nil
+	case errors.Is(err, jobs.ErrNotFound):
+		return false, nil
+	}
+	return false, err
+}
+
 // settle logs a failure to move or to end the job of an event that is settled in the outbox
 // already: that job runs later, and finds what is left to do.
 func (r *row) settle(err error) {
@@ -135,10 +161,11 @@ func (r *row) settle(err error) {
 	}
 }
 
-// begin finds the live subscriber of k and holds it until end, with the context of its
-// handler, which ends with ctx and with the unload of the subscriber. Without one it
-// returns how long the job waits.
-func (r *row) begin(ctx context.Context, w work, k topicKey) (s *subscriber, run context.Context, end func(), wait time.Duration) {
+// begin finds the live subscriber of k and holds it until end, with the context of the
+// attempt and that of its handler. Both end with ctx, and once the subscriber unloads: that of
+// the handler at once, and that of the attempt, which writes how it went, after a grace.
+// Without a subscriber it returns how long the job waits.
+func (r *row) begin(ctx context.Context, w work, k topicKey) (s *subscriber, own, run context.Context, end func(), wait time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s = r.live[k]
@@ -146,7 +173,7 @@ func (r *row) begin(ctx context.Context, w work, k topicKey) (s *subscriber, run
 		// The attempt before it has just enqueued it and is about to end, or its delivery takes
 		// longer than the claim. The unique key keeps this job, so a long wait would hold up
 		// the subscription.
-		return nil, nil, nil, again
+		return nil, ctx, nil, nil, again
 	}
 	var leave func()
 	ok := s != nil
@@ -154,15 +181,19 @@ func (r *row) begin(ctx context.Context, w work, k topicKey) (s *subscriber, run
 		leave, ok = s.c.Enter()
 	}
 	if !ok {
-		return nil, nil, nil, elsewhere(time.Since(r.since), time.Since(w.Made))
+		return nil, ctx, nil, nil, elsewhere(time.Since(r.since), time.Since(w.Made))
 	}
-	run, cancel := context.WithCancel(ctx)
+	own, stop := context.WithCancelCause(ctx)
+	s.hold(&stop)
+	run, cancel := context.WithCancel(own)
 	if s.c.Std().Err() != nil {
 		cancel() // the unload may have passed over this delivery
 	}
 	s.running[w.Subscription] = cancel
-	return s, run, func() {
+	return s, own, run, func() {
 		cancel()
+		r.drop(s, &stop)
+		stop(nil)
 		r.mu.Lock()
 		delete(s.running, w.Subscription)
 		r.mu.Unlock()
@@ -198,9 +229,10 @@ func call(ctx context.Context, h events.Handler, e events.Event) (err error) {
 }
 
 // acknowledge settles an event for a subscription and enqueues the job of the event behind
-// it, in one transaction. With on the caller goes on to that event, whose job waits. An
-// event that was acknowledged already has no event behind it here: whoever did it goes on.
-func (r *row) acknowledge(ctx context.Context, subscription string, seq int64, on bool) (behind *item, id string, err error) {
+// it, in one transaction. With on the caller, an attempt of the job by, goes on to that event,
+// whose job waits. An event that was acknowledged already has no event behind it here:
+// whoever did it goes on.
+func (r *row) acknowledge(ctx context.Context, subscription string, seq int64, on bool, by string) (behind *item, id string, err error) {
 	err = r.drv.InTx(ctx, func(tx sql.Tx) error {
 		var first bool
 		if err := r.drv.Pgx(tx).QueryRow(ctx, "SELECT events_outbox.ack($1::uuid, $2)", subscription, seq).Scan(&first); err != nil || !first {
@@ -209,11 +241,11 @@ func (r *row) acknowledge(ctx context.Context, subscription string, seq int64, o
 		if behind, err = r.next(ctx, tx, subscription); err != nil || behind == nil {
 			return err
 		}
-		var at time.Time
+		w, at := work{Event: behind.event.ID, Seq: behind.event.Seq, Subscription: subscription}, time.Time{}
 		if on {
-			at = time.Now().Add(claimed)
+			w.After, at = by, time.Now().Add(claimed)
 		}
-		id, err = r.jobs.EnqueueTx(tx, work{Event: behind.event.ID, Seq: behind.event.Seq, Subscription: subscription}.job(at))
+		id, err = r.jobs.EnqueueTx(tx, w.job(at))
 		return err
 	})
 	return behind, id, err

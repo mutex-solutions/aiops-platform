@@ -143,6 +143,12 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// hidden is what the list of SeaweedFS leaves out.
+func hidden(key string) bool {
+	folders := strings.Split(key, "/")
+	return slices.ContainsFunc(folders[:len(folders)-1], func(f string) bool { return f == ".uploads" || strings.HasSuffix(f, ".versions") })
+}
+
 func (s *stub) list(w io.Writer, q url.Values, objects map[string][]byte) {
 	type content struct{ Key string }
 	var page struct {
@@ -153,7 +159,7 @@ func (s *stub) list(w io.Writer, q url.Values, objects map[string][]byte) {
 	}
 	most, _ := strconv.Atoi(q.Get("max-keys"))
 	for _, k := range slices.Sorted(maps.Keys(objects)) {
-		if !strings.HasPrefix(k, q.Get("prefix")) || k <= q.Get("continuation-token") {
+		if !strings.HasPrefix(k, q.Get("prefix")) || k <= q.Get("continuation-token") || hidden(k) {
 			continue
 		}
 		if page.IsTruncated = len(page.Contents) == min(most, s.page); page.IsTruncated {

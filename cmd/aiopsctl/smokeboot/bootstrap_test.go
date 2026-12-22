@@ -315,3 +315,55 @@ func TestBootstrapRoleSwitchingOnDSN(t *testing.T) {
 		t.Errorf("platform login SET ROLE platform role: %v", err)
 	}
 }
+
+// TestBootstrapFileOnDSN runs the bootstrap file as a deployment does, with no code of ours:
+// the prefix is a setting of the session, given in its start options as PGOPTIONS gives it.
+// Without the setting, or with a prefix out of the grammar, it names the setting and makes no
+// role; run twice, it fails and leaves the site as it was (ADR-064 decision 23).
+func TestBootstrapFileOnDSN(t *testing.T) {
+	needDSN(t)
+	db := sqlfake.New(t)
+	run := func(options string) error {
+		cfg, err := pgx.ParseConfig(db.DSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.RuntimeParams["options"] = options
+		conn, err := pgx.ConnectConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(t.Context())
+		_, err = conn.Exec(t.Context(), driver.BootstrapSQL)
+		return err
+	}
+	roles := func(want string) {
+		t.Helper()
+		if got, err := Column(t.Context(), db, `SELECT count(*)::text FROM pg_roles WHERE rolname LIKE '`+db.RolePrefix+`%'`); err != nil || got[0] != want {
+			t.Errorf("%v roles of the site, %v; want %s", got, err, want)
+		}
+	}
+	const setting = "-c aiops.bootstrap_role_prefix="
+	for _, options := range []string{"", setting, setting + strings.TrimSuffix(db.RolePrefix, "_"), setting + "Sitea_", setting + "abcdefghijklmno_"} {
+		if err := run(options); err == nil || !strings.Contains(err.Error(), "aiops.bootstrap_role_prefix") {
+			t.Errorf("the bootstrap with the options %q: %v; want a refusal that names the setting", options, err)
+		}
+	}
+	roles("0")
+	if err := run(setting + db.RolePrefix); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(setting + db.RolePrefix); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("a second run of the bootstrap: %v", err)
+	}
+	roles("6")
+	login, err := BootstrapDSN(db.DSN, db.RolePrefix, driver.PrincipalRuntimeLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(t.Context(), login)
+	if err != nil {
+		t.Fatalf("the runtime login: %v", err)
+	}
+	_ = conn.Close(t.Context())
+}

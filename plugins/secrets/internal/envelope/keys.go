@@ -55,6 +55,13 @@ func (k *Keys) Put(tenant string, sealed, key []byte) {
 	k.open[at] = kept{bytes.Clone(key), time.Now()}
 }
 
+// Len is how many keys are held in memory, those whose time has passed included.
+func (k *Keys) Len() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return len(k.open)
+}
+
 // Sweep drops the keys whose time has passed.
 func (k *Keys) Sweep() { k.drop(func(e kept) bool { return !e.live() }) }
 

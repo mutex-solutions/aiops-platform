@@ -18,7 +18,9 @@
 //     outside tools/ and of the SDK module, the fakes and suites included;
 //   - for a definition marked remote: contrib, the rule of 08-profiles-roadmap-adrs.md:645
 //     (ADR-063 decisions 13 and 44): its proto beside it and its generated remote adapter
-//     in sdk/remote/def/<name>/v<N>.
+//     in sdk/remote/def/<name>/v<N>;
+//   - for one marked remote: callback, its generated callbacks there, zz_callback.go
+//     (ADR-064 decision 39).
 //
 // A definition whose consumer lands later is no error as long as it has one consumer:
 // 08:676 asks a provider and a consumer per definition, not per key.
@@ -46,10 +48,11 @@ const modPath = "github.com/mutex-solutions/aiops-platform"
 
 // Document references cited in the problems.
 const (
-	docRule    = "08-profiles-roadmap-adrs.md:676; ADR-060 decision 32"
-	docLayout  = "ADR-060 decisions 7, 10 and 55"
-	docRules   = "07-c4-plugin-sdk.md:514-520"
-	docContrib = "08-profiles-roadmap-adrs.md:645; ADR-063 decisions 13 and 44"
+	docRule     = "08-profiles-roadmap-adrs.md:676; ADR-060 decision 32"
+	docLayout   = "ADR-060 decisions 7, 10 and 55"
+	docRules    = "07-c4-plugin-sdk.md:514-520"
+	docContrib  = "08-profiles-roadmap-adrs.md:645; ADR-063 decisions 13 and 44"
+	docCallback = "ADR-041 decision 13; ADR-064 decision 39"
 )
 
 func main() {
@@ -104,6 +107,7 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 		out = append(out, prefix(d, layout(d))...)
 		out = append(out, prefix(d, imports(d))...)
 		out = append(out, prefix(d, contrib(root, d))...)
+		out = append(out, prefix(d, callback(root, d))...)
 		if len(goFiles(d.dir, false)) > 0 {
 			typed = append(typed, d)
 		}
@@ -521,13 +525,8 @@ func roles(defs []*definition, plugins []plugin) []string {
 // adapter is a Go file of sdk/remote/def/<name>/v<N> under root, which the adapter
 // generator writes. This rule checks only contrib. For callbacks and remote hooks,
 // pythonNames checks the proto needed by the Python module (ADR-048 decision 31).
-// The files and layout checks report missing or unreadable definitions.
 func contrib(root string, d *definition) []string {
-	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
-	var f struct {
-		Remote string `yaml:"remote"`
-	}
-	if err != nil || yaml.Unmarshal(src, &f) != nil || f.Remote != "contrib" {
+	if mark(d) != "contrib" {
 		return nil
 	}
 	var out []string
@@ -539,4 +538,31 @@ func contrib(root string, d *definition) []string {
 		out = append(out, "marked contrib, with no remote adapter in "+dir+", which go run ./tools/adaptergen -write . writes ("+docContrib+")")
 	}
 	return out
+}
+
+// callback is the rule for a definition that definition.yaml marks remote: callback
+// (ADR-041 decision 13; ADR-064 decision 39): the adapter generator writes its callbacks to
+// zz_callback.go of sdk/remote/def/<name>/v<N> under root.
+func callback(root string, d *definition) []string {
+	if mark(d) != "callback" {
+		return nil
+	}
+	file := "sdk/remote/def/" + d.name + "/v" + strconv.Itoa(d.major) + "/zz_callback.go"
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(file))); err != nil {
+		return []string{"marked callback, with no " + file + ", which go run ./tools/adaptergen -write . writes (" + docCallback + ")"}
+	}
+	return nil
+}
+
+// mark is the remote mark of d, or "" where definition.yaml is missing or does not read,
+// which the files and layout checks report.
+func mark(d *definition) string {
+	src, err := os.ReadFile(filepath.Join(d.dir, "definition.yaml"))
+	var f struct {
+		Remote string `yaml:"remote"`
+	}
+	if err != nil || yaml.Unmarshal(src, &f) != nil {
+		return ""
+	}
+	return f.Remote
 }

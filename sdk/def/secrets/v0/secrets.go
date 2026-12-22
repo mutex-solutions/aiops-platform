@@ -36,7 +36,8 @@ var (
 // installed artifact it mounts under or else its plugin, and to one tenant, that of the
 // handle in ctx (ADR-064 decisions 7 and 26). The scope is that of the row the view was
 // resolved for, whatever ctx derives from, and no call takes one. Every method returns
-// kernel.ErrInactive once the provider is released.
+// kernel.ErrInactive once the provider is released. A method commits on its own, and may be
+// called in a transaction of sql.
 type Secrets interface {
 	// Get returns a copy of the secret, or ErrNotFound.
 	Get(ctx context.Context, name string) ([]byte, error)

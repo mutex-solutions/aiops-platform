@@ -200,15 +200,26 @@ func labels(t *testing.T, env *Env) {
 		t.Fatal(err)
 	}
 	byA.Record(t.Context(), 5, "a\xffz")
+	// Values that read alike when they are joined are two series.
+	two, err := a.m.Register(a.c, metrics.Desc{Name: "aiops_conformance_two_total", Kind: metrics.Counter, Keys: []string{"one", "two"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two.Record(t.Context(), 6, "x", "yz")
+	two.Record(t.Context(), 7, "xy", "z")
+	pair := func(v float64, one, other string) metrics.Series {
+		return metrics.Series{Name: "aiops_conformance_two_total", Kind: metrics.Counter, Value: v,
+			Labels: []metrics.Attr{{Key: "plugin", Value: a.label}, {Key: "one", Value: one}, {Key: "two", Value: other}}}
+	}
 	want := []metrics.Series{series(1, "plugin", a.label), series(2, "plugin", a.label, "tenant", "tenant-a"),
 		series(3, "plugin", a.label, "tenant", "tenant-b"), series(4, "plugin", b.label)}
 	a.wants(t, append(slices.Clone(want), metrics.Series{Name: "aiops_conformance_lent_total", Kind: metrics.Counter, Value: 5,
-		Labels: []metrics.Attr{{Key: "plugin", Value: a.label}, {Key: "key", Value: "a\uFFFDz"}}})...)
-	if got, want := a.m.Inventory(), []string{calls, calls, "aiops_conformance_lent_total"}; !slices.Equal(got, want) {
+		Labels: []metrics.Attr{{Key: "plugin", Value: a.label}, {Key: "key", Value: "a\uFFFDz"}}}, pair(6, "x", "yz"), pair(7, "xy", "z"))...)
+	if got, want := a.m.Inventory(), []string{calls, calls, "aiops_conformance_lent_total", "aiops_conformance_two_total"}; !slices.Equal(got, want) {
 		t.Errorf("Inventory = %q; want %q", got, want)
 	}
 	deftest.Dispose(t, env.Root, b.fiber)
-	a.wants(t, want[:3]...)
+	a.wants(t, append(want[:3:3], pair(6, "x", "yz"), pair(7, "xy", "z"))...)
 }
 
 func fiberLeaves(t *testing.T, env *Env) {

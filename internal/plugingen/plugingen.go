@@ -347,22 +347,7 @@ func main() {
 // plugin.Generate reads from the plugin's value, with requires.remoteProtocol, sorted,
 // when remote. It sets t.ID.
 func runDriver(t *target, remote bool) (plugin.Generated, error) {
-	tmp, err := os.MkdirTemp("", "plugingen-")
-	if err != nil {
-		return plugin.Generated{}, err
-	}
-	defer os.RemoveAll(tmp)
-	main := driver(t.ImportPath, t.Accessor, remote)
-	mainFile := filepath.Join(tmp, "main.go")
-	virtual := filepath.Join(t.Dir, "zz_plugingen", "main.go")
-	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: mainFile}})
-	if err == nil {
-		err = errors.Join(os.WriteFile(mainFile, []byte(main), 0o644), os.WriteFile(filepath.Join(tmp, "overlay.json"), overlay, 0o644))
-	}
-	if err != nil {
-		return plugin.Generated{}, err
-	}
-	out, err := goCmd(t.Dir, "run", "-overlay", filepath.Join(tmp, "overlay.json"), "./zz_plugingen")
+	out, err := runMain(t.Dir, driver(t.ImportPath, t.Accessor, remote))
 	if err != nil {
 		return plugin.Generated{}, err
 	}
@@ -386,6 +371,73 @@ func runDriver(t *target, remote bool) (plugin.Generated, error) {
 		res.Generated.Requires.RemoteProtocol = slices.Sorted(slices.Values(res.Majors))
 	}
 	return res.Generated, nil
+}
+
+// runMain builds and runs the program main as a package of the module of dir, in an
+// overlay and never on disk, and returns what it prints.
+func runMain(dir, main string) ([]byte, error) {
+	tmp, err := os.MkdirTemp("", "plugingen-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	mainFile := filepath.Join(tmp, "main.go")
+	virtual := filepath.Join(dir, "zz_plugingen", "main.go")
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {virtual: mainFile}})
+	if err == nil {
+		err = errors.Join(os.WriteFile(mainFile, []byte(main), 0o644), os.WriteFile(filepath.Join(tmp, "overlay.json"), overlay, 0o644))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return goCmd(dir, "run", "-overlay", filepath.Join(tmp, "overlay.json"), "./zz_plugingen")
+}
+
+// Migrations returns the SQL files of the schema that the plugin in dir declares, by the
+// names that the durable leader reads them under, for the lint of plugin check (ADR-064
+// decision 27). As the Spec of a plugin is read, a program of the plugin's module prints
+// them. A schema that a migrator makes has files with no SQL.
+func Migrations(dir string) (map[string]string, error) {
+	t, err := readTarget(dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := runMain(t.Dir, fmt.Sprintf(`package main
+
+import (
+	"encoding/json"
+	"io/fs"
+	"os"
+
+	target %q
+	"github.com/mutex-solutions/aiops-platform/sdk/plugin"
+)
+
+func main() {
+	files := map[string]string{}
+	d, err := plugin.DurableModule(target.%s)
+	if err == nil && d.Migrations != nil {
+		var names []string
+		names, err = fs.Glob(d.Migrations, "*.sql")
+		for _, name := range names {
+			b, rerr := fs.ReadFile(d.Migrations, name)
+			if files[name] = string(b); rerr != nil {
+				err = rerr
+			}
+		}
+	}
+	if err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(files)
+}
+`, t.ImportPath, t.Accessor))
+	if err != nil {
+		return nil, err
+	}
+	var files map[string]string
+	return files, json.Unmarshal(out, &files)
 }
 
 // exact turns each json.Number in v into an int64 when it is one and a float64

@@ -20,11 +20,12 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
-// The fixed bounds of a connection. There is no write timeout: a live view over SSE is a
-// route (03-c3-kernel.md:109).
+// The fixed bounds of a connection. The server has no write timeout: a live view over SSE is
+// a route (03-c3-kernel.md:109), whose handler will clear the bound of an answer (S5).
 const (
 	headerWait = 10 * time.Second
-	bodyWait   = 5 * time.Second // what is left of the body of a request that is refused
+	bodyWait   = 5 * time.Second          // what is left of the body of a request that is refused
+	answerWait = bodyWait + 5*time.Second // the refusal, after that
 	idleWait   = 2 * time.Minute
 	maxHeader  = 64 << 10
 	drainWait  = 3 * time.Second // the answers under way when the row unloads, inside the 5 s of a restart (ADR-064 decision 40)
@@ -105,10 +106,10 @@ func (s *Server) Apply(c *kernel.Context, listen map[httpdef.Listener]string) er
 	return nil
 }
 
-// serve answers on ln until the row unloads.
-func (a *active) serve(l httpdef.Listener, ln net.Listener, log *slog.Logger) {
-	srv := &nethttp.Server{
-		Handler:           nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) { a.answer(a.open[l], w, r) }),
+// server is the server of one listener, with the bounds of its connections.
+func server(h nethttp.HandlerFunc, log *slog.Logger) *nethttp.Server {
+	return &nethttp.Server{
+		Handler:           h,
 		ReadHeaderTimeout: headerWait,
 		IdleTimeout:       idleWait,
 		MaxHeaderBytes:    maxHeader,
@@ -116,6 +117,11 @@ func (a *active) serve(l httpdef.Listener, ln net.Listener, log *slog.Logger) {
 		// "OPTIONS *" goes to the table as any request does.
 		DisableGeneralOptionsHandler: true,
 	}
+}
+
+// serve answers on ln until the row unloads.
+func (a *active) serve(l httpdef.Listener, ln net.Listener, log *slog.Logger) {
+	srv := server(func(w nethttp.ResponseWriter, r *nethttp.Request) { a.answer(a.open[l], w, r) }, log)
 	a.act.Go("http serve "+string(l), func(context.Context) error {
 		if err := srv.Serve(ln); !errors.Is(err, nethttp.ErrServerClosed) {
 			return fmt.Errorf("http-server: the %s listener: %w", l, err)
@@ -137,41 +143,63 @@ func (a *active) serve(l httpdef.Listener, ln net.Listener, log *slog.Logger) {
 // owner is active, 503 for one that the committed generation declares, and else 404
 // (00-decisions.md:264).
 func (a *active) answer(rs *routes, w nethttp.ResponseWriter, r *nethttp.Request) {
-	// The server reads the rest of the body before the answer goes out.
-	_ = nethttp.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyWait))
-	rt := rs.find(r)
-	if rt == nil {
+	// The server reads the rest of the body before the answer goes out. A client that does not
+	// read the answer holds the connection no longer than one that does not send.
+	rc := nethttp.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(bodyWait))
+	_ = rc.SetWriteDeadline(time.Now().Add(answerWait))
+	switch rt := a.route(rs, r); {
+	case rt == nil:
 		nethttp.NotFound(w, r)
-		return
-	}
-	if rt.active() {
+	case rt.active():
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		nethttp.Error(w, "the request is not identified", nethttp.StatusUnauthorized)
-		return
-	}
-	declared, known := a.declared(rt.owner)
-	if declared {
+	default:
 		w.Header().Set("Retry-After", retryAfter)
 		nethttp.Error(w, "the owner of the route is not active", nethttp.StatusServiceUnavailable)
-		return
 	}
-	if !known && rt.c == nil {
-		rs.forget(rt)
-	}
-	nethttp.NotFound(w, r)
 }
 
-// declared says whether the committed generation runs a row of o, and known whether it
-// holds one at all, a disabled one included. With no generation to read, o is declared.
+// route returns the route that answers a request, or nil. That is the live one, unless a
+// withdrawn one says more of the path and its row is about to come back: another row, that the
+// generation runs and that is not ACTIVE. Where no live route serves the path, a withdrawn one
+// answers for any row that the generation runs.
+func (a *active) route(rs *routes, r *nethttp.Request) *route {
+	t := rs.now.Load()
+	live := t.match(t.live, r)
+	for o, mux := range t.gone {
+		rt := t.match(mux, r)
+		if rt == nil || rt.c != nil {
+			continue
+		}
+		switch declared, up, known := a.declared(o); {
+		case !known:
+			rs.forget(t, o)
+		case declared && (live == nil || !up && o != live.owner):
+			return rt
+		}
+	}
+	if live != nil && !live.active() {
+		if declared, _, _ := a.declared(live.owner); !declared {
+			return nil
+		}
+	}
+	return live
+}
+
+// declared says whether the committed generation runs a row of o, up whether one of them is
+// ACTIVE, and known whether it holds one at all, a disabled one included. With no generation to
+// read, o is declared.
 //
 // A row whose config names another path now, or that dropped one, is still declared: its old
-// path answers 503 and not 404 until the row leaves or the process restarts, since the
-// kernel tells no plugin whether a child of the row will register it again.
-func (a *active) declared(o owner) (declared, known bool) {
+// path answers 503 and not 404 until a live route serves it, the row leaves or the process
+// restarts, since the kernel tells no plugin whether a child of the row will register it again.
+func (a *active) declared(o owner) (declared, up, known bool) {
 	g, ok := a.rows.Committed(composition.ScopeProcess)
 	is := func(r composition.Row) bool { return r.Plugin == o.plugin && r.Origin == o.origin }
 	declared = !ok || slices.ContainsFunc(g.Rows, is)
-	return declared, declared || slices.ContainsFunc(g.Unmounted, is)
+	up = slices.ContainsFunc(g.Rows, func(r composition.Row) bool { return is(r) && r.State == kernel.Active })
+	return declared, up, declared || slices.ContainsFunc(g.Unmounted, is)
 }
 
 // Handle is httpdef.Routes.Handle.

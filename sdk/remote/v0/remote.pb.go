@@ -7,7 +7,7 @@
 // on the same connection.
 //
 // The messages, fields and numbers are those of ADR-041 decision 8, with decisions 59 and
-// 63. Every frame carries id, a number from 1 that its sender never repeats on the
+// 63 and its note of 2026-12-23. Every frame carries id, a number from 1 that its sender never repeats on the
 // stream, and re, the id of the frame it answers, or 0. Both sides ignore unknown fields,
 // frames and feature names, and no field names a row or a tenant, which come from the
 // connection (decisions 6 and 22). Before the first community release that ships major
@@ -344,6 +344,7 @@ type PluginFrame struct {
 	//	*PluginFrame_Deactivated
 	//	*PluginFrame_Pong
 	//	*PluginFrame_Result
+	//	*PluginFrame_Logs
 	Message       isPluginFrame_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -481,6 +482,15 @@ func (x *PluginFrame) GetResult() *Result {
 	return nil
 }
 
+func (x *PluginFrame) GetLogs() *Logs {
+	if x != nil {
+		if x, ok := x.Message.(*PluginFrame_Logs); ok {
+			return x.Logs
+		}
+	}
+	return nil
+}
+
 type isPluginFrame_Message interface {
 	isPluginFrame_Message()
 }
@@ -521,6 +531,10 @@ type PluginFrame_Result struct {
 	Result *Result `protobuf:"bytes,18,opt,name=result,proto3,oneof"`
 }
 
+type PluginFrame_Logs struct {
+	Logs *Logs `protobuf:"bytes,19,opt,name=logs,proto3,oneof"`
+}
+
 func (*PluginFrame_Identify) isPluginFrame_Message() {}
 
 func (*PluginFrame_Register) isPluginFrame_Message() {}
@@ -538,6 +552,8 @@ func (*PluginFrame_Deactivated) isPluginFrame_Message() {}
 func (*PluginFrame_Pong) isPluginFrame_Message() {}
 
 func (*PluginFrame_Result) isPluginFrame_Message() {}
+
+func (*PluginFrame_Logs) isPluginFrame_Message() {}
 
 // The kernel's first message (ADR-041 decision 6).
 type Open struct {
@@ -1393,6 +1409,60 @@ func (x *Bye) GetStatus() *Status {
 	return nil
 }
 
+// Log records of the plugin process for the row of the activation. The kernel takes them
+// from Activate to Deactivated and never answers (ADR-041 decision 9).
+type Logs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Activation    *ActivationId          `protobuf:"bytes,1,opt,name=activation,proto3" json:"activation,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"` // one OTLP LogsData
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Logs) Reset() {
+	*x = Logs{}
+	mi := &file_sdk_remote_v0_remote_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Logs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Logs) ProtoMessage() {}
+
+func (x *Logs) ProtoReflect() protoreflect.Message {
+	mi := &file_sdk_remote_v0_remote_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Logs.ProtoReflect.Descriptor instead.
+func (*Logs) Descriptor() ([]byte, []int) {
+	return file_sdk_remote_v0_remote_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *Logs) GetActivation() *ActivationId {
+	if x != nil {
+		return x.Activation
+	}
+	return nil
+}
+
+func (x *Logs) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 type Register_Contribution struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1403,7 +1473,7 @@ type Register_Contribution struct {
 
 func (x *Register_Contribution) Reset() {
 	*x = Register_Contribution{}
-	mi := &file_sdk_remote_v0_remote_proto_msgTypes[19]
+	mi := &file_sdk_remote_v0_remote_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1415,7 +1485,7 @@ func (x *Register_Contribution) String() string {
 func (*Register_Contribution) ProtoMessage() {}
 
 func (x *Register_Contribution) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_v0_remote_proto_msgTypes[19]
+	mi := &file_sdk_remote_v0_remote_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1455,7 +1525,7 @@ type Register_Listener struct {
 
 func (x *Register_Listener) Reset() {
 	*x = Register_Listener{}
-	mi := &file_sdk_remote_v0_remote_proto_msgTypes[20]
+	mi := &file_sdk_remote_v0_remote_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1467,7 +1537,7 @@ func (x *Register_Listener) String() string {
 func (*Register_Listener) ProtoMessage() {}
 
 func (x *Register_Listener) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_remote_v0_remote_proto_msgTypes[20]
+	mi := &file_sdk_remote_v0_remote_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1522,7 +1592,7 @@ const file_sdk_remote_v0_remote_proto_rawDesc = "" +
 	"\x04ping\x18\x0e \x01(\v2\x15.aiops.remote.v0.PingH\x00R\x04ping\x121\n" +
 	"\x06result\x18\x0f \x01(\v2\x17.aiops.remote.v0.ResultH\x00R\x06result\x12(\n" +
 	"\x03bye\x18\x10 \x01(\v2\x14.aiops.remote.v0.ByeH\x00R\x03byeB\t\n" +
-	"\amessage\"\xc9\x04\n" +
+	"\amessage\"\xf6\x04\n" +
 	"\vPluginFrame\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x0e\n" +
 	"\x02re\x18\x02 \x01(\x04R\x02re\x127\n" +
@@ -1537,7 +1607,8 @@ const file_sdk_remote_v0_remote_proto_rawDesc = "" +
 	"\bcallback\x18\x0f \x01(\v2\x19.aiops.remote.v0.CallbackH\x00R\bcallback\x12@\n" +
 	"\vdeactivated\x18\x10 \x01(\v2\x1c.aiops.remote.v0.DeactivatedH\x00R\vdeactivated\x12+\n" +
 	"\x04pong\x18\x11 \x01(\v2\x15.aiops.remote.v0.PongH\x00R\x04pong\x121\n" +
-	"\x06result\x18\x12 \x01(\v2\x17.aiops.remote.v0.ResultH\x00R\x06resultB\t\n" +
+	"\x06result\x18\x12 \x01(\v2\x17.aiops.remote.v0.ResultH\x00R\x06result\x12+\n" +
+	"\x04logs\x18\x13 \x01(\v2\x15.aiops.remote.v0.LogsH\x00R\x04logsB\t\n" +
 	"\amessage\"\x89\x01\n" +
 	"\x04Open\x12=\n" +
 	"\n" +
@@ -1626,7 +1697,12 @@ const file_sdk_remote_v0_remote_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\v2\x17.aiops.remote.v0.StatusR\x06status\x12\x18\n" +
 	"\apayload\x18\x02 \x01(\fR\apayload\"6\n" +
 	"\x03Bye\x12/\n" +
-	"\x06status\x18\x01 \x01(\v2\x17.aiops.remote.v0.StatusR\x06status2S\n" +
+	"\x06status\x18\x01 \x01(\v2\x17.aiops.remote.v0.StatusR\x06status\"Y\n" +
+	"\x04Logs\x12=\n" +
+	"\n" +
+	"activation\x18\x01 \x01(\v2\x1d.aiops.remote.v0.ActivationIdR\n" +
+	"activation\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data2S\n" +
 	"\x06Remote\x12I\n" +
 	"\aSession\x12\x1c.aiops.remote.v0.KernelFrame\x1a\x1c.aiops.remote.v0.PluginFrame(\x010\x01b\x06proto3"
 
@@ -1642,7 +1718,7 @@ func file_sdk_remote_v0_remote_proto_rawDescGZIP() []byte {
 	return file_sdk_remote_v0_remote_proto_rawDescData
 }
 
-var file_sdk_remote_v0_remote_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_sdk_remote_v0_remote_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_sdk_remote_v0_remote_proto_goTypes = []any{
 	(*Status)(nil),                // 0: aiops.remote.v0.Status
 	(*ActivationId)(nil),          // 1: aiops.remote.v0.ActivationId
@@ -1663,8 +1739,9 @@ var file_sdk_remote_v0_remote_proto_goTypes = []any{
 	(*Pong)(nil),                  // 16: aiops.remote.v0.Pong
 	(*Result)(nil),                // 17: aiops.remote.v0.Result
 	(*Bye)(nil),                   // 18: aiops.remote.v0.Bye
-	(*Register_Contribution)(nil), // 19: aiops.remote.v0.Register.Contribution
-	(*Register_Listener)(nil),     // 20: aiops.remote.v0.Register.Listener
+	(*Logs)(nil),                  // 19: aiops.remote.v0.Logs
+	(*Register_Contribution)(nil), // 20: aiops.remote.v0.Register.Contribution
+	(*Register_Listener)(nil),     // 21: aiops.remote.v0.Register.Listener
 }
 var file_sdk_remote_v0_remote_proto_depIdxs = []int32{
 	4,  // 0: aiops.remote.v0.KernelFrame.open:type_name -> aiops.remote.v0.Open
@@ -1683,29 +1760,31 @@ var file_sdk_remote_v0_remote_proto_depIdxs = []int32{
 	14, // 13: aiops.remote.v0.PluginFrame.deactivated:type_name -> aiops.remote.v0.Deactivated
 	16, // 14: aiops.remote.v0.PluginFrame.pong:type_name -> aiops.remote.v0.Pong
 	17, // 15: aiops.remote.v0.PluginFrame.result:type_name -> aiops.remote.v0.Result
-	1,  // 16: aiops.remote.v0.Open.activation:type_name -> aiops.remote.v0.ActivationId
-	1,  // 17: aiops.remote.v0.Activate.activation:type_name -> aiops.remote.v0.ActivationId
-	1,  // 18: aiops.remote.v0.Register.activation:type_name -> aiops.remote.v0.ActivationId
-	19, // 19: aiops.remote.v0.Register.contribution:type_name -> aiops.remote.v0.Register.Contribution
-	20, // 20: aiops.remote.v0.Register.listener:type_name -> aiops.remote.v0.Register.Listener
-	1,  // 21: aiops.remote.v0.Unregister.activation:type_name -> aiops.remote.v0.ActivationId
-	1,  // 22: aiops.remote.v0.Activated.activation:type_name -> aiops.remote.v0.ActivationId
-	0,  // 23: aiops.remote.v0.Activated.status:type_name -> aiops.remote.v0.Status
-	1,  // 24: aiops.remote.v0.UpdateConfig.activation:type_name -> aiops.remote.v0.ActivationId
-	1,  // 25: aiops.remote.v0.ConfigUpdated.activation:type_name -> aiops.remote.v0.ActivationId
-	0,  // 26: aiops.remote.v0.ConfigUpdated.status:type_name -> aiops.remote.v0.Status
-	1,  // 27: aiops.remote.v0.Callback.activation:type_name -> aiops.remote.v0.ActivationId
-	1,  // 28: aiops.remote.v0.Deactivate.activation:type_name -> aiops.remote.v0.ActivationId
-	1,  // 29: aiops.remote.v0.Deactivated.activation:type_name -> aiops.remote.v0.ActivationId
-	0,  // 30: aiops.remote.v0.Result.status:type_name -> aiops.remote.v0.Status
-	0,  // 31: aiops.remote.v0.Bye.status:type_name -> aiops.remote.v0.Status
-	2,  // 32: aiops.remote.v0.Remote.Session:input_type -> aiops.remote.v0.KernelFrame
-	3,  // 33: aiops.remote.v0.Remote.Session:output_type -> aiops.remote.v0.PluginFrame
-	33, // [33:34] is the sub-list for method output_type
-	32, // [32:33] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	19, // 16: aiops.remote.v0.PluginFrame.logs:type_name -> aiops.remote.v0.Logs
+	1,  // 17: aiops.remote.v0.Open.activation:type_name -> aiops.remote.v0.ActivationId
+	1,  // 18: aiops.remote.v0.Activate.activation:type_name -> aiops.remote.v0.ActivationId
+	1,  // 19: aiops.remote.v0.Register.activation:type_name -> aiops.remote.v0.ActivationId
+	20, // 20: aiops.remote.v0.Register.contribution:type_name -> aiops.remote.v0.Register.Contribution
+	21, // 21: aiops.remote.v0.Register.listener:type_name -> aiops.remote.v0.Register.Listener
+	1,  // 22: aiops.remote.v0.Unregister.activation:type_name -> aiops.remote.v0.ActivationId
+	1,  // 23: aiops.remote.v0.Activated.activation:type_name -> aiops.remote.v0.ActivationId
+	0,  // 24: aiops.remote.v0.Activated.status:type_name -> aiops.remote.v0.Status
+	1,  // 25: aiops.remote.v0.UpdateConfig.activation:type_name -> aiops.remote.v0.ActivationId
+	1,  // 26: aiops.remote.v0.ConfigUpdated.activation:type_name -> aiops.remote.v0.ActivationId
+	0,  // 27: aiops.remote.v0.ConfigUpdated.status:type_name -> aiops.remote.v0.Status
+	1,  // 28: aiops.remote.v0.Callback.activation:type_name -> aiops.remote.v0.ActivationId
+	1,  // 29: aiops.remote.v0.Deactivate.activation:type_name -> aiops.remote.v0.ActivationId
+	1,  // 30: aiops.remote.v0.Deactivated.activation:type_name -> aiops.remote.v0.ActivationId
+	0,  // 31: aiops.remote.v0.Result.status:type_name -> aiops.remote.v0.Status
+	0,  // 32: aiops.remote.v0.Bye.status:type_name -> aiops.remote.v0.Status
+	1,  // 33: aiops.remote.v0.Logs.activation:type_name -> aiops.remote.v0.ActivationId
+	2,  // 34: aiops.remote.v0.Remote.Session:input_type -> aiops.remote.v0.KernelFrame
+	3,  // 35: aiops.remote.v0.Remote.Session:output_type -> aiops.remote.v0.PluginFrame
+	35, // [35:36] is the sub-list for method output_type
+	34, // [34:35] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_sdk_remote_v0_remote_proto_init() }
@@ -1732,6 +1811,7 @@ func file_sdk_remote_v0_remote_proto_init() {
 		(*PluginFrame_Deactivated)(nil),
 		(*PluginFrame_Pong)(nil),
 		(*PluginFrame_Result)(nil),
+		(*PluginFrame_Logs)(nil),
 	}
 	file_sdk_remote_v0_remote_proto_msgTypes[4].OneofWrappers = []any{}
 	file_sdk_remote_v0_remote_proto_msgTypes[7].OneofWrappers = []any{
@@ -1745,7 +1825,7 @@ func file_sdk_remote_v0_remote_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sdk_remote_v0_remote_proto_rawDesc), len(file_sdk_remote_v0_remote_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -3394,6 +3394,20 @@ such runs can be made; none was made for this text.
       container it made nothing new and stops the restarted container. Not chosen: leaving
       the restarted container running, and the full stop that removes that container, its
       network and its image.
+    - Note of 2026-12-23, decided under the owner's delegation of 2026-12-05. The released
+      image runs with the server rule, and from S3 its signed manifest requires `sql`,
+      `durable`, `jobs`, `events`, `secrets`, `kek`, `http` and what they need (ADR-064
+      decision 35), so a test-only profile of `aiops-core` and `aiops-selfhost` ends at boot
+      with exit 3. Under "The test-only profile", the throwaway home lists `aiops-base` too,
+      between those two, as `dev` does. Under step 4, `Boot` start makes the site that
+      `aiops-base` needs: the register's database and object store on one internal network,
+      which the kernel container joins, the bootstrap file run on the database, and the files
+      that the rows name, mounted read-only and named by `--refs-dir`. `Boot` stop removes
+      them all. `--dsn`, `--s3` and `--network` name the stores of the suites of in-process
+      code; smoke of remote code reads none of them and says so. Not chosen: the stores that
+      the flags or the environment name, where the kernel would leave its schemas and roles
+      and which `aiopsctl` cannot reach on the network of a run; and a required set that
+      smoke switches off, which would boot another server than the one that is released.
 
 56. **`plugin inspect <spec>` of remote code prints the image reference.** Step C1 of
     the exit reads it there (`ADR-063:667-669`). `Inspected` gains the field `Image`
@@ -6552,7 +6566,7 @@ profile" above, and records the group-1 implementation. It weakens no requiremen
 - **State and tests.** The server rule and closure keys are implemented in
   `boot/required.go` and `dist/dist.yaml`; `TestRequiredKeysApplyOnlyUnderTheServerRule`
   in `boot/required_test.go` holds the server rule on and off, and
-  `TestDevPassesTheGroup1RequiredSetUnderTheServerRule` in `dist/dist_test.go` composes
+  `TestDevPassesTheRequiredSetUnderTheServerRule` in `dist/dist_test.go` composes
   the shipped `dev` with the server rule on and finds no `required-closure` error and
   all six group-1 required keys. The `cli` profile is not a server profile and its rows
   state no roles; with the server rule off it keeps only its required rows. Real

@@ -181,7 +181,7 @@ func StoreIDs(name string) (string, string) {
 	return digest, e.config
 }
 
-func (r Runtime) loadedStore(ctx context.Context, e engine, exported string) (string, error) {
+func (r Runtime) loadedStore(ctx context.Context, prog string, e engine, exported string) (string, error) {
 	manifest, config := StoreIDs(e.name)
 	if exported != manifest && exported != config {
 		return "", fmt.Errorf("%w: unrecognized store image ID", launch.ErrNoImage)
@@ -192,14 +192,14 @@ func (r Runtime) loadedStore(ctx context.Context, e engine, exported string) (st
 		other = manifest
 	}
 	for _, id := range []string{exported, other} {
-		out, err := r.run(ctx, Cmd{Name: "docker", Args: []string{"image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", id}})
+		out, err := r.run(ctx, Cmd{Name: prog, Args: []string{"image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", id}})
 		if err != nil {
-			if strings.Contains(err.Error(), "No such image") || strings.Contains(err.Error(), "No such object") {
+			if e := err.Error(); strings.Contains(e, "No such") || strings.Contains(e, "no such") || strings.Contains(e, "not known") {
 				continue
 			}
 			return "", fmt.Errorf("inspect the loaded %s: %w", e.label, err)
 		}
-		if strings.TrimSpace(string(out)) != id+" linux/amd64" {
+		if "sha256:"+strings.TrimPrefix(strings.TrimSpace(string(out)), "sha256:") != id+" linux/amd64" { // Podman reports an ID with no prefix
 			return "", fmt.Errorf("%w: wrong image ID or platform of %s after load", launch.ErrNoImage, e.label)
 		}
 		return id, nil
@@ -235,7 +235,7 @@ func (r Runtime) StartStore(ctx context.Context, q StoreRequest) (_ Store, err e
 		if !q.NetworkOnly || ref != e.image || prog != "docker" {
 			return Store{}, fmt.Errorf("%w: offline mode requires the pinned Docker exit store", launch.ErrNoImage)
 		}
-		ref, err = r.loadedStore(ctx, e, q.Loaded)
+		ref, err = r.loadedStore(ctx, prog, e, q.Loaded)
 		if err != nil {
 			return Store{}, err
 		}
@@ -264,6 +264,13 @@ func (r Runtime) StartStore(ctx context.Context, q StoreRequest) (_ Store, err e
 		held, _, err := r.held(ctx, prog == "podman", ref)
 		if err != nil {
 			return undo(err)
+		}
+		if !held && ref == e.image {
+			// A runtime with no route to the registry has the image from a load, which keeps
+			// the ID, the digest of its content, and drops the reference.
+			if id, err := r.loadedStore(ctx, prog, e, e.config); err == nil {
+				ref, e.image, held = id, id, true
+			}
 		}
 		if !held {
 			if _, err := r.run(ctx, Cmd{Name: prog, Args: []string{"pull", ref}}); err != nil {
@@ -354,6 +361,19 @@ func (r Runtime) ExposeStore(ctx context.Context, stores ...Store) (RunNetwork, 
 		}
 	}
 	return run, nil
+}
+
+// Psql runs the statement sql on the database st as its superuser, through the psql of its
+// container, since the network of a store has no route to the host. options are the start
+// options of the session.
+func (r Runtime) Psql(ctx context.Context, st Store, options, sql string) error {
+	prog, err := r.storeProgram(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = r.run(ctx, Cmd{Name: prog, Args: []string{"exec", "-e", "PGOPTIONS=" + options, st.Container,
+		"psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q", "-c", sql}})
+	return err
 }
 
 // ready runs the probe in the container name until it answers 0.

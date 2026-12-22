@@ -46,13 +46,13 @@ func TestKernelStartUsesStoreNetwork(t *testing.T) {
 }
 
 func TestExitStoreNetworkIsOwnedInternalAndExclusive(t *testing.T) {
-	stores := Stores{Store: container.Store{Container: "store", Network: "test-net", Owner: "this-run"}}
-	const pair = `{"Name":"test-net","Driver":"bridge","Internal":true,"Labels":{"org.aiops.store.owner":"this-run"},"Containers":{"kernel-id":{"Name":"kernel"},"db-id":{"Name":"store"}}}`
-	if err := stores.checkNetwork([]byte(pair), "kernel-id"); err != nil {
+	stores := Stores{Store: container.Store{Container: "store", Network: "test-net", Owner: "this-run"}, Objects: container.Store{Container: "objects"}}
+	const members = `{"Name":"test-net","Driver":"bridge","Internal":true,"Labels":{"org.aiops.store.owner":"this-run"},"Containers":{"kernel-id":{"Name":"kernel"},"db-id":{"Name":"store"},"s3-id":{"Name":"objects"}}}`
+	if err := stores.checkNetwork([]byte(members), "kernel-id"); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range [][2]string{{"true", "false"}, {"test-net", "other-net"}, {"this-run", "other-run"}, {"kernel-id", "unit-id"}, {`"store"`, `"unrelated"`}, {`"db-id":`, `"extra":{"Name":"extra"},"db-id":`}} {
-		if err := stores.checkNetwork([]byte(strings.Replace(pair, change[0], change[1], 1)), "kernel-id"); err == nil {
+	for _, change := range [][2]string{{"true", "false"}, {"test-net", "other-net"}, {"this-run", "other-run"}, {"kernel-id", "unit-id"}, {`"store"`, `"unrelated"`}, {`"objects"`, `"unrelated"`}, {`,"s3-id":{"Name":"objects"}`, ""}, {`"db-id":`, `"extra":{"Name":"extra"},"db-id":`}} {
+		if err := stores.checkNetwork([]byte(strings.Replace(members, change[0], change[1], 1)), "kernel-id"); err == nil {
 			t.Errorf("accepted network after replacing %q", change[0])
 		}
 	}
@@ -62,6 +62,7 @@ func TestExitStoreNetworkIsOwnedInternalAndExclusive(t *testing.T) {
 // and the bootstrap exec, recording what it was asked.
 type storeRuntimeFake struct {
 	calls    []string
+	env      []string // of docker run
 	psqlArgs []string
 	psqlIn   []byte
 }
@@ -69,11 +70,12 @@ type storeRuntimeFake struct {
 func (f *storeRuntimeFake) exec(_ context.Context, c container.Cmd) ([]byte, error) {
 	line := c.Name + " " + strings.Join(c.Args, " ")
 	f.calls = append(f.calls, line)
+	f.env = append(f.env, c.Env...)
 	switch {
 	case c.Name == "docker" && len(c.Args) > 0 && c.Args[0] == "version":
 		return []byte(`{"Os":"linux","Arch":"amd64","Components":[{"Name":"Docker Engine"},{"Name":"rootlesskit"}]}`), nil
 	case c.Name == "docker" && len(c.Args) > 1 && c.Args[0] == "image" && c.Args[1] == "inspect":
-		return []byte(`["docker.io/library/postgres@sha256:43f9275df91e012c3da3d86bea5d7bb5e67a473296cc906c5f9e80b8176b1a37"] linux/amd64`), nil
+		return []byte(`["` + container.PostgresImage + `","` + container.ObjectStoreImage + `"] linux/amd64`), nil
 	case len(c.Args) > 0 && c.Args[0] == "network" && len(c.Args) > 1 && c.Args[1] == "create":
 		return []byte("netid\n"), nil
 	case len(c.Args) > 0 && c.Args[0] == "run":
@@ -99,81 +101,64 @@ func (f *storeRuntimeFake) runInput(_ context.Context, name string, args []strin
 	return []byte("DO\n"), nil
 }
 
-// TestStartStoresCreatesRefsAndBootstraps holds the store start through container
-// support, the bootstrap and key files, the four credential files and their roles,
-// with a fake runtime (ADR-064 decision 36).
+// TestStartStoresCreatesRefsAndBootstraps holds the start of both stores of aiops-base
+// through container support, on one network with no route out, the bootstrap and key files
+// and the files that name the stores, with a fake runtime (ADR-064 decisions 34 and 36).
 func TestStartStoresCreatesRefsAndBootstraps(t *testing.T) {
-	repo, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := filepath.Join(t.TempDir(), "site", "home")
-	refs := RefsDirForHome(home)
+	const bootstrap = "the bootstrap file of the release"
+	refs := RefsDirForHome(filepath.Join(t.TempDir(), "site", "home"))
 	f := &storeRuntimeFake{}
-	rt := StoreRuntime{
-		Exec:     f.exec,
-		RunInput: f.runInput,
-	}
-	stores := StartStores(t, repo, refs, rt)
-	if stores.Store.Host != "" || stores.Store.Port != "" || stores.Store.DSN != "" {
+	stores := StartStores(t, bootstrap, refs, StoreRuntime{Exec: f.exec, RunInput: f.runInput})
+	if stores.Store.Host != "" || stores.Store.Port != "" || stores.Store.DSN != "" || stores.Objects.DSN != "" {
 		t.Error("an exit must use only the internal store network, not a host port")
 	}
+	var ran []string
 	for _, call := range f.calls {
 		if strings.Contains(call, " -p ") || strings.Contains(call, ".NetworkSettings.Ports") {
 			t.Errorf("exit tried to publish or read a host port: %s", call)
 		}
+		if strings.HasPrefix(call, "docker run ") && strings.Contains(call, " --network "+stores.Store.Network+" ") {
+			ran = append(ran, call)
+		}
 	}
-	if i := slices.Index(f.psqlArgs, "-U"); i < 0 || i+1 >= len(f.psqlArgs) || f.psqlArgs[i+1] != "postgres" {
-		t.Errorf("bootstrap must explicitly select the postgres role: %v", f.psqlArgs)
+	if len(ran) != 2 || !strings.Contains(ran[0], container.PostgresImage) || !strings.Contains(ran[1], container.ObjectStoreImage) ||
+		!strings.Contains(ran[1], " --name "+stores.Objects.Container+" ") || stores.Objects.Owner != stores.Store.Owner {
+		t.Fatalf("on the network %s ran %q; want the database and the object store of one owner", stores.Store.Network, ran)
 	}
 	if !slices.ContainsFunc(f.calls, func(call string) bool {
 		return strings.Contains(call, " pg_isready -h "+stores.Store.Container+" ")
 	}) {
 		t.Error("readiness must wait for TCP, not the image's temporary socket-only server")
 	}
-	if stores.Store.Network == "" || !strings.HasPrefix(stores.Store.Network, "aiops-store-") {
-		t.Fatalf("store network = %q", stores.Store.Network)
-	}
-	if !slices.ContainsFunc(f.calls, func(c string) bool {
-		return strings.Contains(c, "network create --internal") && strings.Contains(c, stores.Store.Network)
+	if !strings.HasPrefix(stores.Store.Network, "aiops-store-") || !slices.ContainsFunc(f.calls, func(c string) bool {
+		return strings.Contains(c, "network create --internal") && strings.HasSuffix(c, " "+stores.Store.Network)
 	}) {
-		t.Errorf("the store network is not internal: %q", f.calls)
+		t.Errorf("the store network %q is not internal: %q", stores.Store.Network, f.calls)
 	}
-	wantBootstrap, err := os.ReadFile(filepath.Join(repo, "plugins", "sql-platform", "bootstrap.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(filepath.Join(refs, BootstrapFile)); err != nil || string(got) != string(wantBootstrap) {
-		t.Errorf("bootstrap file differs from plugins/sql-platform/bootstrap.sql: %v", err)
-	}
-	key, err := os.ReadFile(filepath.Join(refs, KeyFile))
-	if err != nil || len(key) != 32 {
-		t.Errorf("key file: %d bytes, %v; want a 256-bit key", len(key), err)
-	}
-	for _, where := range []string{stores.Bootstrap, stores.KeyFile} {
-		if filepath.Dir(where) != refs {
-			t.Errorf("%s is not in the references directory %s", where, refs)
-		}
-	}
-	base, err := url.Parse(stores.Store.NetworkDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for file := range credentialFiles {
+	got := map[string]string{}
+	for _, file := range []string{BootstrapFile, "kek-key", "sql-runtime-dsn", "sql-platform-dsn", "sql-migration-dsn", "sql-role-admin-dsn", "s3-endpoint", "s3-bucket", "s3-access-key", "s3-secret-key"} {
 		b, err := os.ReadFile(filepath.Join(refs, file))
 		if err != nil {
-			t.Errorf("credential file %s: %v", file, err)
-			continue
+			t.Error(err)
 		}
-		u, err := url.Parse(strings.TrimSpace(string(b)))
-		if err != nil || u.Host != base.Host || u.User.Username() != CredentialRole(file) {
-			t.Errorf("%s DSN = %q, %v; want role %s at %s", file, b, err, CredentialRole(file), base.Host)
+		got[file] = string(b)
+	}
+	if got[BootstrapFile] != bootstrap || len(got["kek-key"]) != 32 {
+		t.Errorf("the bootstrap file holds %q and the key file %d bytes; want the file of the release and a 256-bit key", got[BootstrapFile], len(got["kek-key"]))
+	}
+	for file, role := range map[string]string{"sql-runtime-dsn": "aiops_s_runtime_login", "sql-platform-dsn": "aiops_s_platform_login", "sql-migration-dsn": "aiops_s_migration_login", "sql-role-admin-dsn": "aiops_s_role_admin"} {
+		if u, err := url.Parse(got[file]); err != nil || u.Host != stores.Store.Container+":5432" || u.User.Username() != role {
+			t.Errorf("%s = %q, %v; want role %s at %s", file, got[file], err, role, stores.Store.Container)
 		}
 	}
-	if len(f.psqlArgs) == 0 || !slices.Contains(f.psqlArgs, "role_prefix="+RolePrefix) || !slices.Contains(f.psqlArgs, "ON_ERROR_STOP=1") {
-		t.Errorf("bootstrap psql args = %q", f.psqlArgs)
+	if got["s3-endpoint"] != "http://"+stores.Objects.Container+":8333" || got["s3-bucket"] != container.ObjectStoreBucket ||
+		!slices.Contains(f.env, "AWS_ACCESS_KEY_ID="+got["s3-access-key"]) || !slices.Contains(f.env, "AWS_SECRET_ACCESS_KEY="+got["s3-secret-key"]) {
+		t.Errorf("the files of blob-s3 do not name the store %s", stores.Objects.Container) // without their text, which holds its key
 	}
-	if string(f.psqlIn) != string(wantBootstrap) {
+	if want := []string{"exec", "-i", "-e", "PGOPTIONS=-c aiops.bootstrap_role_prefix=" + RolePrefix, stores.Store.Container, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-f", "-"}; !slices.Equal(f.psqlArgs, want) {
+		t.Errorf("bootstrap psql args = %q, want %q", f.psqlArgs, want)
+	}
+	if string(f.psqlIn) != bootstrap {
 		t.Errorf("bootstrap stdin is not the bootstrap file")
 	}
 }

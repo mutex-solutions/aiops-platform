@@ -919,8 +919,8 @@ func (b *build) firstParty(ctx context.Context, pkgs []Package, why string) (Ran
 
 // link writes the signed manifest into the module table, links the server for
 // linux/amd64 and aiopsctl, the site's for the host and the release's for linux/amd64,
-// with -trimpath, writes beside each its THIRD_PARTY_LICENSES/, NOTICE and SBOM, the zip
-// of each MPL-2.0 module, and the image layout (ADR-044 decision 6; ADR-020 decisions 13
+// with -trimpath, writes beside each its THIRD_PARTY_LICENSES/, NOTICE and SBOM, beside
+// aiopsctl bootstrap.sql, the zip of each MPL-2.0 module, and the image layout (ADR-044 decision 6; ADR-020 decisions 13
 // and 29).
 func (b *build) link(ctx context.Context, res Result, pkgs []Package, l Licences) (Result, error) {
 	if err := os.WriteFile(filepath.Join(b.scratch, "site", "distribution.yaml"), res.Manifest, 0o644); err != nil {
@@ -976,7 +976,15 @@ func (b *build) link(ctx context.Context, res Result, pkgs []Package, l Licences
 		}
 		fmt.Fprintf(b.progress, "MPL-2.0: %s %s is linked; whoever distributes the image keeps its source, mpl-sources/ beside it (ADR-044 decision 6)\n", m.Path, m.Version)
 	}
-	if err := os.WriteFile(filepath.Join(out, "distribution.yaml"), res.Manifest, 0o644); err != nil {
+	// The bootstrap of the site's database roles, for its init, as the sdk module of the
+	// release holds it (ADR-064 decision 23).
+	version := b.q.Root
+	if b.release != nil {
+		version = b.releaseVersion(rootModule)
+	}
+	bootstrap, err := os.ReadFile(filepath.Join(b.scratch, "mod", rootModule, "sdk@"+version, "def", "sql", "v0", "driver", "bootstrap.sql"))
+	if err := errors.Join(err, os.WriteFile(filepath.Join(out, "aiopsctl", "bootstrap.sql"), bootstrap, 0o644),
+		os.WriteFile(filepath.Join(out, "distribution.yaml"), res.Manifest, 0o644)); err != nil {
 		return res, err
 	}
 	return res, b.layout(ctx, res, ctl, cl, created)

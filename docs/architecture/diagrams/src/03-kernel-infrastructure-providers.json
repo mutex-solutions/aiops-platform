@@ -110,9 +110,9 @@
       ]
     },
     {
-      "id": "jobs-river",
+      "id": "jobs-queue",
       "type": "messagebus",
-      "label": "jobs-river",
+      "label": "jobs-queue",
       "sublabel": "River, EnqueueTx",
       "size": [
         140,
@@ -169,7 +169,7 @@
       "id": "sql-platform",
       "type": "database",
       "label": "sql-platform",
-      "sublabel": "platformSql, worker only",
+      "sublabel": "platformSql, migrationSql",
       "size": [
         140,
         64
@@ -217,7 +217,7 @@
         "blob-s3",
         "secrets",
         "stateful-plugin",
-        "jobs-river",
+        "jobs-queue",
         "events-outbox",
         "audit-chain",
         "kv-postgres",
@@ -230,7 +230,7 @@
       "kind": "security-group",
       "label": "take the caller's Tx",
       "wraps": [
-        "jobs-river",
+        "jobs-queue",
         "events-outbox",
         "audit-chain",
         "kv-postgres"
@@ -267,7 +267,7 @@
     },
     {
       "id": "c",
-      "from": "jobs-river",
+      "from": "jobs-queue",
       "to": "sql-postgres",
       "fromSide": "bottom",
       "toSide": "right",
@@ -357,7 +357,7 @@
     {
       "id": "g",
       "from": "events-outbox",
-      "to": "jobs-river",
+      "to": "jobs-queue",
       "label": "deliver job",
       "fromSide": "left",
       "toSide": "right"

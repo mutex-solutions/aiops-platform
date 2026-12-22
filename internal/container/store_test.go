@@ -577,3 +577,33 @@ func TestRelayFailureCleansOnlyTheOwnedResources(t *testing.T) {
 		})
 	}
 }
+
+// A runtime that was given the image by a load has it by its ID, the digest of its content,
+// and under no reference: a start takes that one and asks no registry, so a machine with no
+// route out has test stores of its own (ADR-064 decision 36). An image of another platform is
+// not taken.
+func TestStartStoreTakesALoadedImage(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		for _, engine := range []string{launch.StoreDatabase, launch.StoreObject} {
+			for _, platform := range []string{"linux/amd64", "linux/arm64"} {
+				f := &storeFake{podman: podman}
+				_, config := StoreIDs(engine)
+				r := Runtime{Exec: func(ctx context.Context, cmd Cmd) ([]byte, error) {
+					if a := cmd.Args; a[0] == "image" && a[1] == "inspect" {
+						if a[len(a)-1] != config {
+							return nil, errors.New("No such image")
+						}
+						// Podman reports an ID with no algorithm.
+						return []byte(strings.TrimPrefix(config, map[bool]string{true: "sha256:"}[podman]) + " " + platform), nil
+					}
+					return f.exec(ctx, cmd)
+				}}
+				_, err := r.StartStore(t.Context(), StoreRequest{Engine: engine, NetworkOnly: true})
+				taken := slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, " run -d ") && strings.Contains(c, " "+config) })
+				if want := platform == "linux/amd64"; err != nil || taken != want || f.pulled == want {
+					t.Errorf("Podman %t, %s, %s: %v, the loaded image taken %t, a pull %t", podman, engine, platform, err, taken, f.pulled)
+				}
+			}
+		}
+	}
+}

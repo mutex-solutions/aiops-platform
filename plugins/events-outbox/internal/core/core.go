@@ -108,7 +108,8 @@ func (r *row) drained(ctx context.Context) (empty bool, err error) {
 // reconcile is the reconciler of the acknowledgements: a namespace of theirs is rows alone,
 // so there is nothing to create. A purge drops the subscriptions of a scope in the tenant
 // of ctx, and leaves the scope registered for the topics that it has a live subscriber for,
-// each held by a lease until that is done. The jobs of those subscriptions find no row.
+// each held by a lease until that is done. One that unloads meanwhile ends the purge, which
+// can be repeated. The jobs of those subscriptions find no row.
 func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) error {
 	if op != sd.OpPurge {
 		return nil
@@ -116,11 +117,11 @@ func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) erro
 	if h, ok := tenants.FromContext(ctx); !ok || h.Tenant() == "" {
 		return events.ErrTenantRequired
 	}
-	live, leave := r.hold(func(k topicKey) bool { return k.scope == scope })
-	defer leave()
-	_, topics := split(live)
-	return r.drv.InTx(ctx, func(tx sql.Tx) error {
-		_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.purge($1, $2)", scope, topics)
-		return err
+	return r.holding(ctx, func(k topicKey) bool { return k.scope == scope }, func(ctx context.Context, live []topicKey) error {
+		_, topics := split(live)
+		return r.drv.InTx(ctx, func(tx sql.Tx) error {
+			_, err := r.drv.Pgx(tx).Exec(ctx, "SELECT events_outbox.purge($1, $2)", scope, topics)
+			return err
+		})
 	})
 }

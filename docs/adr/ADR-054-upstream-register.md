@@ -2502,153 +2502,13 @@ enforces the same exception through `pgxDef`: under `sdk/def`, pgx v5 is admitte
 only in the SQL driver, its fake and its conformance suite, while
 `sdk/def/sql/v0` and every other `sdk/def` package still refuse it. The tests of
 `internal/vet/checks_test.go` cover the admitted driver/fake/suite places and the
-refused root, other-definition and third-party imports. Pending and not claimed:
-real PostgreSQL DSN execution and CI `plugin-check`/T3 with stores, engine-backed
-`sqlfake`/RLS and `CatalogDigest` wiring, real-runtime validation of the exits,
-`plugin start`, `Boot` and the image path, a full `make check`, archive or push,
-and later groups.
+refused root, other-definition and third-party imports.
 
-Later on 2026-12-20 (docs-only update), `sdk/testkit/sqlfake`'s `SchemaRequest`
-carries `CatalogDigest` and `ProvisionSchema` forwards it to the shared
-`driver.ApplyMigrations` through `driver.ApplyOptions`, so a schema whose
-recorded digest differs is refused and its new digest is written; the earlier
-omission of the digest from schema provisioning is resolved. The `sqlfake`
-integration cases (`TestOpenOnDSN`, `TestProvisionSchemaOnDSN`) now run in
-`make infra-suites` on the test store DSN, which requires `AIOPS_TEST_DSN` and
-fails on a skip. Real PostgreSQL DSN execution beyond these cases, including real
-`plugin-check`/T3 with stores, engine-backed `sqlfake`/RLS, real-runtime
-validation of the exits, `plugin start`, `Boot` and the image path, a full
-`make check`, archive or push, and later groups remain pending and are not
-claimed as run.
-
-Later on 2026-12-20 (docs-only update), the bootstrap login helpers stayed inside
-the existing pgx importer places: `smokeboot.BootstrapDSN` derives role-specific
-DSNs for the six site principals in `cmd/aiopsctl/smokeboot`, and
-`internal/authoring` only forwards through its wrapper, adding no pgx import.
-`TestBootstrapOnDSN`, `TestBootstrapTwoDBConnectIsolationOnDSN` and
-`TestBootstrapRoleSwitchingOnDSN` exercise those logins on a throwaway database,
-and `TestTwoInstancesOnOneServerOnDSN` covers two isolated `sqlfake` instances on
-one server. Pending and not claimed: real PostgreSQL execution and the CI run of
-these suites (not yet run locally), a full `make check` with stores, provider
-conformance/T3 provider real suites, real-runtime validation of the exits,
-`plugin start`, `Boot` and the image path, the engine-backed fake, and
-archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), `TestSQLPlatformOnDSN`, `TestDurableOnDSN`,
-`TestDurableLeaderLockOnDSN` and `TestSQLPostgresOnDSN` exercise the group-1
-providers on a throwaway database through the existing pgx importer places
-(`cmd/aiopsctl/smokeboot`, `sql-platform`, `durable`, `sql-postgres`); no new
-importer place is added. `make infra-suites` runs these suites without allowing
-skips and `tools/kernelcheck/cistores_test.go` holds the wiring. Pending and not claimed: real PostgreSQL execution and the CI run of these suites (not yet run locally); a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; the engine-backed fake; and archive/review/push/PR. No CI or runtime pass is claimed.
-
-Later on 2026-12-20 (docs-only update), `pluginApi` rose from 0.5 to 0.6 for
-the exported `sdk/plugin.DurableOf` and `DurableModule`, and the module table
-derives durable declarations through `plugin.DurableModule` when
-`dist.Module.Durable` is zero (an explicit value still wins). Neither change
-adds an upstream dependency or a pgx importer place: `sdk/plugin` and `dist`
-stay free of pgx, and the `sql-postgres` `withTenant` rewrite and the extended
-`TestSQLPostgresOnDSN` remain inside the existing `plugins/sql-postgres` and
-`cmd/aiopsctl/smokeboot` places. Pending and not claimed: real PostgreSQL/CI
-runs of these suites (not yet run locally); `sql-platform`'s transaction still
-lacks `Executor`/`moduleTable`; a full `make check` with stores; provider
-conformance/T3 provider real suites; real-runtime validation of the exits,
-`plugin start`, `Boot` and the image path; the engine-backed fake; and
-archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), `plugins/sql-platform` implements typed
-`sql.Executor` execution through its existing pgx importer place, injecting
-`moduleTable` and resolving the caller's catalog and role from it, and
-`plugins/durable` creates its own plugin role and grants through the existing
-`MigrationSQL` (`RoleTx`/`MigrationTx`) callback. No upstream dependency or pgx
-importer place is added: the new tests stay in the existing importer places
-`plugins/sql-platform` (`executor_test.go`), `plugins/durable`
-(`plugin_test.go`) and `cmd/aiopsctl/smokeboot` (`durable_test.go`), and the
-`launch` declarations used by `sql-platform` are definition imports only.
-Pending and not claimed: only durable's own plugin role is handled (other
-`moduleTable` consumers are not yet mounted/declared); real PostgreSQL/CI runs
-of these suites have not been run locally; a full `make check` with stores;
-provider conformance/T3 provider real suites; real-runtime validation of the
-exits, `plugin start`, `Boot` and the image path; the engine-backed fake; and
-archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the durable leader's own registry
-persistence stays inside the existing pgx importer place: `plugins/durable`
-defines its typed catalog with the existing `sql` definition types, implements
-`Memory`'s `Writer` hook through `platformSql` (`sql.Platform.InTx` and
-`sql.Exec`/`sql.ExecList`) and grants its own tables through the existing
-`driver.MigrationSQL` (`MigrationTx`) callback; no upstream dependency or pgx
-importer place is added. The tests stay in the existing importer places
-`plugins/durable` (`plugin_test.go`, with a minimal `pgx.Tx` fake for the grant
-path and a fake `sql.Platform`/`sql.Tx` executor) and `cmd/aiopsctl/smokeboot`
-(`durable_test.go`, providing the durable row's `ModuleInfo` through
-`plugin.DurableModule(durable.Plugin)`). Pending and not claimed: real
-PostgreSQL CI runs of these suites have not been run locally; a full
-`make check` with stores; full leader
-reconciliation/declaration orchestration/hand-over; provider conformance/T3
-provider real suites; real-runtime validation of the exits, `plugin start`,
-`Boot` and the image path; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the caller-role version read, typed
-`platformSql` execution and durable apply-order fixes stay inside the existing
-pgx importer places: `plugins/sql-postgres/plugin.go` reads the schema version
-through its existing pgx pool transaction after `SET LOCAL ROLE`, and
-`plugins/durable/plugin.go` records its own version through the existing
-`driver.VersionTableStatements`/`driver.WriteVersionSQL`/`driver.MigrationSQL`
-path; no upstream dependency or pgx importer place is added. Their tests stay
-in the existing importer places `plugins/durable` (`plugin_test.go`),
-`cmd/aiopsctl/smokeboot/sqlpostgres_test.go` and
-`cmd/aiopsctl/smokeboot/sqlplatform_test.go` (the latter importing
-`plugins/durable` for the `NamespaceRow` type and persisted
-`durable_namespace` assertion). Pending and not claimed: real PostgreSQL CI
-runs of these suites have not been run locally; a full `make check` with
-stores; full leader reconciliation/declaration orchestration/hand-over;
-provider conformance/T3 provider real suites; real-runtime validation of the
-exits, `plugin start`, `Boot` and the image path; the engine-backed fake; and
-archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the new `sql-postgres` real-DSN
-assertions stay in the existing importer place
-`cmd/aiopsctl/smokeboot/sqlpostgres_test.go`: they use the existing
-`driver.Pool`, `driver.Listen`, `driver.Maintain`, `driver.As`, `sql.DB.InTx`
-and `sql.Exec` surfaces and the existing pgx importer without adding an
-upstream dependency or importer place. `TestSQLPostgresOnDSN` now checks
-caller-role pool connections, `NOTIFY` delivery to a caller-role listener,
-maintenance-role switching in `Maintain`, `As` keeping the caller plugin role,
-`sql.DB.InTx` through the production `sql` view, and a no-handle `sql.DB.InTx`
-typed `Get` returning `sql.ErrNotFound` (zero rows under the rule 4 tenant
-fence). Pending and not claimed: real PostgreSQL CI runs of these suites have
-not been run locally; a full `make check` with stores; full leader
-reconciliation/declaration orchestration/hand-over; provider conformance/T3
-provider real suites; real-runtime validation of the exits, `plugin start`,
-`Boot` and the image path; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the `sql-postgres` schema version
-listener and its recheck test stay inside the existing importer places and
-add no upstream dependency: `plugins/sql-postgres/plugin.go` uses the existing
-pgx pool and connection (`conn.Conn().WaitForNotification`) with the standard
-library `time` timer for the one-second retry backoff, and
-`cmd/aiopsctl/smokeboot/sqlpostgres_test.go` uses the existing `launchfake`
-`AvailabilityRecheckFn` seam and the existing caller-role pgx pool to send
-`pg_notify('aiops_schema_version', 'testrow')`. Pending and not claimed: real
-PostgreSQL CI runs of these suites have not been run locally; a full
-`make check` with stores; full leader reconciliation/declaration
-orchestration/hand-over; provider conformance/T3 provider real suites;
-real-runtime validation of the exits, `plugin start`, `Boot` and the image
-path; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the new real-DSN assertions stay in the existing importer places `cmd/aiopsctl/smokeboot/sqlplatform_test.go` and `cmd/aiopsctl/smokeboot/sqlpostgres_test.go`, using the existing `driver.ApplyMigrations`/`driver.CheckMigrationSQL` refusal path, `driver.RoleName`, `driver.SchemaSpec.MaintenanceRole`, `sql.DB.InTx` and `sql.Exec` surfaces and the existing pgx importer without adding an upstream dependency or importer place. `TestSQLPlatformOnDSN` asserts a `RESET ROLE; CREATE ROLE evil_should_not_exist LOGIN` migration is refused by the shared applier and creates no role; `TestSQLPostgresOnDSN` now includes the maintenance role in `SchemaSpec` after creating it before migration, asserts `sql.DB.InTx` under tenant `other` returns `sql.ErrNotFound` for the `acme` row, and asserts `driver.Maintain` sees one row beside `current_user` `m_testrow`. Pending and not claimed: real PostgreSQL CI runs of these suites have not been run locally; a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; full leader reconciliation/declaration orchestration/hand-over; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the testdata refresh stays inside existing importer places and adds no upstream dependency or importer place: `cmd/aiopsctl/testdata/cli/cli.dump.golden` and `cmd/aiopsctl/testdata/dev/dev.dump.golden` refresh the built-in release record digest in their `distribution` line from `sha256:6c3a500370826a85a9107b062fb200140bbb0792c338cad6330dbe7bac2e1bdd` to `sha256:13767ac7bfbf9b788979b939779bdecc649072ebf40e18680f41c967e2309e75`, and `internal/plugingen/testdata/echo/plugin.yaml` moves `requires.pluginApi` from `"0.5"` to `"0.6"` after the `pluginApi` bump. The root short race suite was run and only those two failures appeared (the shipped-profile golden dumps and the plugingen echo fixture); both were fixed and reverified with targeted tests, and the full race suite was not rerun. Pending and not claimed: real PostgreSQL CI runs of these suites have not been run locally; a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; full leader reconciliation/declaration orchestration/hand-over; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the durable namespace persistence test stays inside the existing importer places and adds no upstream dependency or importer place: `cmd/aiopsctl/smokeboot/durable_test.go`'s `TestDurableOnDSN` keeps the `Memory` created with `durable.NewMemory()` in `mem` and passes it to `durable.NewWithMemory(mem)` so the Writer hook installed during leader apply persists through `platformSql`; `mem.RecordNamespace(durable.ID, "scope", "tenant", sd.KindKV, "name")` then records a namespace, and the test asserts on the bootstrap DSN that the `durable.durable_namespace` row for that scope, tenant, kind, name and `plugin_id = durable.ID` has `state` `active`. The suite still skips locally without `AIOPS_TEST_DSN` and runs without skips in `make infra-suites`. Pending and not claimed: real PostgreSQL CI runs of these suites have not been run locally; a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; full leader reconciliation/declaration orchestration/hand-over; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the durable namespace delete test stays inside the existing importer places and adds no upstream dependency or importer place: `cmd/aiopsctl/smokeboot/durable_test.go`'s `TestDurableOnDSN` now also purges the recorded namespace through `mem.PurgeNamespaces("scope", "tenant")` and asserts that exactly one namespace was removed (`len(removed) == 1`), then queries the bootstrap DSN with `SELECT count(*) FROM durable.durable_namespace WHERE scope = 'scope' AND tenant = 'tenant'` and asserts the count is 0. `PurgeNamespaces` deletes the matching in-memory namespace entries and calls the `Writer`'s `DeleteNamespace` for each removed namespace, which persists the delete through `platformSql`; the zero row count on the DSN proves the `DeleteNamespace` write reached PostgreSQL. The suite still skips locally without `AIOPS_TEST_DSN` and runs without skips in `make infra-suites`. Pending and not claimed: real PostgreSQL CI runs of these suites have not been run locally; a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; full leader reconciliation/declaration orchestration/hand-over; the engine-backed fake; and archive/review/push/PR.
-
-Later on 2026-12-20 (docs-only update), the concurrent two-instance sqlfake test stays inside the existing importer places and adds no upstream dependency or importer place: `sdk/testkit/sqlfake/sqlfake_test.go`'s `TestTwoInstancesOnOneServerOnDSN` now runs both `ProvisionSchema` calls concurrently: after opening two `Bundle`s (`a`, `b`) on one server, it launches a goroutine per bundle that calls `x.ProvisionSchema(ctx, SchemaRequest{Name: "kv_postgres", Maintenance: true, Migrations: ms})` (a version-1 expand migration creating `entries (tenant_id text NOT NULL, id text PRIMARY KEY)`) and sends the error to a buffered `errs := make(chan error, 2)` channel; the test then receives both errors and fails on any non-nil error with "ProvisionSchema concurrently: %v". The test still asserts that `a.Database != b.Database` and `a.RolePrefix != b.RolePrefix`, closes `a`, connects to `b.DSN`, and asserts `SELECT count(*) FROM kv_postgres.entries` is 0, showing that closing one instance leaves the other usable. The suite still skips locally without `AIOPS_TEST_DSN` and runs without skips in `make infra-suites`. Pending and not claimed: real PostgreSQL CI runs of these suites have not been run locally; a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; full leader reconciliation/declaration orchestration/hand-over; the engine-backed fake; and archive/review/push/PR. No CI or runtime pass is claimed.
-
-Later on 2026-12-20 (docs-only update), the real-PostgreSQL repair and fixture commits stay inside the existing importer places and add no upstream dependency or importer place (pgx stays in `sdk/def/sql/v0/driver` and `sdk/testkit/sqlfake`, and the edits to `sdk/def/sql/v0/driver/session.go`, `migrate.go`, `migrate_test.go`, `sdk/testkit/sqlfake/sqlfake.go`, `plugins/sql-postgres/plugin.go`, `plugins/sql-platform/plugin.go`, `plugins/durable/internal/core/memory.go`, `cmd/aiopsctl/smokeboot/*_test.go`, `cmd/aiopsctl/smokeboot/smokeboot.go`, `cmd/aiopsctl/check_test.go`, `cmd/aiops/main_test.go` and `test/internal/exitenv/stores.go` add no new upstream component, require-list entry or importer place): `sdk/def/sql/v0/driver/session.go`'s `AppliedVersion` now checks `SELECT to_regclass($1) IS NOT NULL` for `schema` + "." + `VersionTable` before reading the version row and returns 0, "", false, nil when the table is absent, so a missing version table no longer aborts the PostgreSQL transaction; `sdk/def/sql/v0/driver/migrate.go` changes `TenantExpression` to `(tenant_id = current_setting('aiops.tenant'::text, true))`, matching the outer parentheses of `pg_get_expr` (and `migrate_test.go` checks the new SQL); `sdk/testkit/sqlfake/sqlfake.go`'s `ProvisionSchema` runs `CREATE SCHEMA IF NOT EXISTS <schema>; SET LOCAL search_path = <schema>` in the provisioning transaction so unqualified migration DDL lands in the caller schema; `plugins/sql-postgres/plugin.go`'s `runPgx` sets the transaction's tenant handle from `tenants.FromContext(ctx)` (beside the caller-schema `SET LOCAL search_path` in `runPgx`, and the caller-schema `search_path` in `As`, `Pool` and `Maintain`), so `Tx.Tenant()` is populated on real transactions; `plugins/sql-platform/plugin.go`'s lease `Release` checks `pg_advisory_unlock($1)` and drops the connection (hijacked and closed) on a failed or refused unlock, on context cancellation, on an inactive activation or on a cancelled watch, instead of returning a stale session lock to the pool; `plugins/durable/internal/core/memory.go`'s `Attach` derives the schema name and clears the existing record's `Detached` flag under the lock before `RecordSchema`; and the test fixtures are corrected: `cmd/aiopsctl/smokeboot/bootstrap_test.go` scans `rolconfig` as `[]string` and expects the platform login's membership in the platform role to be set-only (and refuses membership of the migration owner), `sqlplatform_test.go` expects the platform role's write to fail with a permission error and uses no `PlatformTables` for the rate schema, `sqlpostgres_test.go` uses module id `aiops/testrow`, expects `driver.Pool` to see 0 rows under forced RLS without a tenant, and drops `PlatformTables`, and `bootstrap_test.go`/`sqlplatform_test.go`/`sqlpostgres_test.go` match the real bootstrap roles and tenant handle. `cmd/aiopsctl/smokeboot/smokeboot.go`, `cmd/aiopsctl/check_test.go`, `cmd/aiops/main_test.go` and `test/internal/exitenv/stores.go` now write the DSN credential refs without a trailing newline, because a config file reference returns the file bytes verbatim and the trailing newline made the DSN invalid for plugin smoke, T3 boot and the shipped-dev boot. Pending and not claimed: a full `make check` with stores/CI (the real-PostgreSQL runs below were local and manual, not CI); real-runtime validation and tests of the S2a/S2b/S3 exits, `plugin start`, `Boot` and the image path; the container store's internal-network publish compatibility (`tools/teststores` still fails on this host's Docker 29.10.2); provider conformance/T3 provider real suites; full leader reconciliation/declaration orchestration/hand-over (the in-memory ledger remains the working copy); the engine-backed fake; and archive/review/push/PR. This is a docs-only commit; no CI pass is claimed.
-
-Later on 2026-12-20 (docs-only update), Validation was actually run on 2026-12-20 against a manually started throwaway PostgreSQL 16.15 container through the existing Docker daemon (unique container label and name, loopback with an explicit port, cleanup trap; `make container-runtime` was not used): all smokeboot DSN tests passed, `sdk/testkit/sqlfake` passed in full, `cmd/aiops`'s `TestBootsTheShippedDevProfile` passed, `internal/authoring`'s `TestBoot` passed, `cmd/aiopsctl`'s `TestBootOfEachPluginsRow` passed, plugin check passed for the four plugins (`durable`, `sql-postgres`, `sql-platform`, `tenant-handle`), and `make infra-suites` returned 0 including the failure-matrix S3 steps. `tools/teststores` itself still fails on this host's Docker 29.10.2: publishing a port on an `--internal` network yields no HostPort, and an explicit host port did not help; the manual container on the default bridge was used instead. The store action is not claimed fixed, and internal-network port-publish compatibility remains pending. Pending and not claimed: a full `make check` with stores/CI (the real-PostgreSQL runs below were local and manual, not CI); real-runtime validation and tests of the S2a/S2b/S3 exits, `plugin start`, `Boot` and the image path; the container store's internal-network publish compatibility (`tools/teststores` still fails on this host's Docker 29.10.2); provider conformance/T3 provider real suites; full leader reconciliation/declaration orchestration/hand-over (the in-memory ledger remains the working copy); the engine-backed fake; and archive/review/push/PR. This is a docs-only commit; no CI pass is claimed.
+Note of 2026-12-23: the entries of 2026-12-20 that followed here each said that a change
+added no upstream and no importer; they are left out, and ADR-064 holds what they reported.
+The importers of pgx that groups 2 and 3 add are `plugins/kv-postgres`,
+`plugins/jobs-queue`, `plugins/events-outbox` and, in the test release alone,
+`test/dist/plugins/events-poll`, each with its decision in the entry.
 
 2026-12-22: the jobs provider merges under the role id `jobs-queue`, by decision 24, since
 River's mark is not cleared (ADR-064 decisions 11 and 53). The entry of River lists
@@ -2693,3 +2553,20 @@ imports `net/http` and `encoding/xml`.
 - **When to open it again:** an endpoint that takes no path-style address, credentials that
   expire, or objects past one request of 5 GiB. Each of the 11 modules holds the text of the
   Apache License 2.0 at these versions, and the root of the SDK and `smithy-go` a notice.
+
+## Addition of 2026-12-23 (S3, group 4; ADR-064 decisions 36, 52 and 53): the object store
+
+Status: dated addition under the owner's delegation of 2026-12-05. It records the one entry
+that group 4 adds to the register.
+
+- **`seaweedfs`** is an entry of mode `tool`: the object store of the test jobs and of the
+  exits, `chrislusf/seaweedfs:4.57` pinned by the digest of its `linux/amd64` manifest. Its
+  licence is read at the tag, Apache-2.0. The licence of each package of its image layers
+  and a mark policy are not read, so nothing of ours ships, mirrors or bakes in the image,
+  and no id names it (L5, L9). The `dev` compose of S7 pulls the same pin in mode `pull`,
+  after that reading.
+- **Nothing else of group 4 wraps an upstream.** `kek-local-file`, `secrets` and `limiter`
+  are on the standard library, and `blob-s3` is too (the addition above), so group 4 brings
+  no linked module and no importer. `blob-s3` stays on the base provider allow-list as the
+  provider of the S3 API, one of the protocols of decision 9; whether "S3" may stand in an
+  id is question Q14 of the licence record (ADR-064 decision 53).

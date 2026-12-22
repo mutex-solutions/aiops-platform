@@ -119,19 +119,7 @@ type row struct {
 
 func apply(c *kernel.Context, _ *Config) error {
 	r := &row{act: c, db: sql.Key.Of(c), kek: kek.Key.Of(c), modules: launch.ModuleTableKey.Of(c), mint: tenants.Key.Of(c)}
-	c.Go("secrets open keys", func(ctx context.Context) error {
-		tick := time.NewTicker(envelope.Keep / 4)
-		defer tick.Stop()
-		defer r.keys.Close()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-tick.C:
-				r.keys.Sweep()
-			}
-		}
-	})
+	c.Go("secrets open keys", r.clearKeys)
 	// The scope of a view is read here, from the row it is resolved for, and never from the
 	// context of a call (ADR-064 decision 3).
 	if err := secrets.Key.ProvideFor(c, func(caller *kernel.Context) secrets.Secrets {
@@ -147,6 +135,22 @@ func apply(c *kernel.Context, _ *Config) error {
 	})
 	// Last, since the rows that wait for a resolver load, and ask it, from this call on.
 	return configrefs.ResolversKey.Of(c).Register(c, "secret", r.resolve)
+}
+
+// clearKeys drops each open data key soon after its time has passed, and all of them once the
+// row unloads.
+func (r *row) clearKeys(ctx context.Context) error {
+	tick := time.NewTicker(envelope.Keep / 4)
+	defer tick.Stop()
+	defer r.keys.Close()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+			r.keys.Sweep()
+		}
+	}
 }
 
 // scopeOf is the scope of the row that entry and origin name (ADR-064 decision 26).

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -244,12 +245,23 @@ func TestClient(t *testing.T) {
 		echo := client(t, func(w http.ResponseWriter, r *http.Request) {
 			answer(http.StatusForbidden, "<Error><Code>AccessDenied</Code><Message>"+r.Header.Get("Authorization")+"</Message></Error>")(w, r)
 		})
-		for _, c := range []*Client{down, echo} {
+		code := client(t, func(w http.ResponseWriter, r *http.Request) {
+			answer(http.StatusForbidden, "<Error><Code>"+r.Header.Get("Authorization")+strings.Repeat("x", 60_000)+"</Code></Error>")(w, r)
+		})
+		unknown := client(t, nil)
+		unknown.Endpoint = &url.URL{Scheme: "http", Host: "storage.invalid"}
+		srv := httptest.NewTLSServer(nil)
+		defer srv.Close()
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+		other := client(t, nil)
+		other.transport.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		other.Endpoint = &url.URL{Scheme: "https", Host: strings.Replace(srv.Listener.Addr().String(), "127.0.0.1", "localhost", 1)}
+		for _, c := range []*Client{down, echo, code, unknown, other} {
 			for _, err := range all(ctx, c) {
 				if err == nil {
 					t.Fatal("a call passes")
 				}
-				for _, secret := range []string{accessKey, secretKey, "Signature", object} {
+				for _, secret := range []string{accessKey, secretKey, "Signature", object, "127.0.0.", "storage", "localhost", "example.com", "xxx"} {
 					if strings.Contains(err.Error(), secret) {
 						t.Errorf("the error %q holds %q", err, secret)
 					}

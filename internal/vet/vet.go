@@ -36,8 +36,6 @@ const (
 // code; delete an entry when its directory is deleted.
 var vetSkip = []string{
 	"plugins/jobs-river/internal/s0probe",
-	"plugins/jobs-river/internal/s0txprobe",
-	"plugins/jobs-river/internal/s0typedops",
 	"plugins/jobs-river/internal/s0workers",
 }
 

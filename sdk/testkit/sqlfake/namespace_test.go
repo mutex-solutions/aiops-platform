@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -85,8 +84,8 @@ type namespaces struct {
 
 func newNamespaces(t *testing.T) *namespaces {
 	t.Helper()
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to exercise a definition-owned namespace on PostgreSQL")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to exercise a definition-owned namespace on PostgreSQL")
 	}
 	n := &namespaces{T: t, b: sqlfake.New(t)}
 	n.m = fake.Logins{DSN: n.b.DSN, Prefix: n.b.RolePrefix}
@@ -218,7 +217,7 @@ func TestNamespaceVersionsAndRightsOnDSN(t *testing.T) {
 	n.must(driver.RevokeNamespace(ctx, n.m, prefix, v1, n.first))
 	n.must(driver.RevokeNamespace(ctx, n.m, prefix, v1, driver.Provider{Role: prefix + "p_gone", MaintenanceRole: prefix + "m_gone"}))
 	n.want("policies after a revoke", "entries m_second, notes m_second", policies, "ledger")
-	n.want("rights after a revoke", "m_second, migration_owner, p_second, w_ledger", `SELECT string_agg(DISTINCT replace(g.grantee::regrole::text, 's_', ''), ', ') FROM (
+	n.want("rights after a revoke", "m_second, p_second, s_migration_owner, w_ledger", `SELECT string_agg(DISTINCT g.grantee::regrole::text COLLATE "C", ', ') FROM (
 		SELECT relacl AS acl FROM pg_class WHERE relnamespace = 'ledger'::regnamespace UNION ALL SELECT proacl FROM pg_proc WHERE pronamespace = 'ledger'::regnamespace
 		UNION ALL SELECT nspacl FROM pg_namespace WHERE nspname = 'ledger') o, aclexplode(o.acl) g`)
 	if got, err := n.as(n.second.Role, "SELECT ledger.put('z')"); got != "two z" || err != nil {
@@ -273,8 +272,8 @@ func TestGrantNamespaceRunsAgainAfterADeadlockOnDSN(t *testing.T) {
 // ADR-064 decisions 8 and 43: two instances of one provider of events work at once on one
 // server, each on the outbox, the writer role and the rights that durable makes on a site.
 func TestTwoInstancesOfAnEventsProviderOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("set AIOPS_TEST_DSN to run two instances on PostgreSQL")
+	if !anEngine() {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to run two instances on PostgreSQL")
 	}
 	ctx := t.Context()
 	run := func(b *sqlfake.Bundle, emits int) error {

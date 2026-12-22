@@ -191,8 +191,16 @@ func (v *view) Handle(c *kernel.Context, kind string, run jobs.Handler) error {
 		return err
 	}
 	h := &handler{c: c, plugin: id, kind: kind, run: run}
-	return add(c, v.w, "jobs:"+kind, &v.w.handlers, h, jobs.ErrKindTaken,
-		func(o *handler) bool { return o.plugin == id && o.kind == kind })
+	if err := add(c, v.w, "jobs:"+kind, &v.w.handlers, h, jobs.ErrKindTaken,
+		func(o *handler) bool { return o.plugin == id && o.kind == kind }); err != nil {
+		return err
+	}
+	c.Go("jobs-test attempts:"+kind, func(std context.Context) error {
+		<-std.Done()
+		v.w.end(h)
+		return nil
+	})
+	return nil
 }
 
 func (v *view) Schedule(c *kernel.Context, ctx context.Context, s jobs.Schedule) error {

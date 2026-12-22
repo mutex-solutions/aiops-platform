@@ -556,7 +556,9 @@ type ImageLayout struct {
 // release by digest, and boots Profile of Home on it in the container form of ADR-047
 // decision 15, within Bound; "state" reads the rows of run/status.json; "stop" stops and
 // removes what start made. Network is the store/run network that the kernel container
-// joins, or empty for an internal network that start creates and stop removes; DSN is
+// joins, or empty for an internal network that start creates and stop removes, where the
+// toolbox of aiopsctl also puts throwaway stores for the rows of aiops-base when RefsDir is
+// empty too, and names their files (added on 2026-12-23; ADR-064 decision 36); DSN is
 // passed to the kernel container as AIOPS_TEST_DSN where non-empty; RefsDir is an
 // absolute directory of key and reference files, bound read-only at its own path and
 // named to the kernel as --refs-dir where non-empty (ADR-064 decision 36). S3 is the URL

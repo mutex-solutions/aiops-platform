@@ -3224,3 +3224,14 @@ decision 43, a provider handed another fiber's context through a method argument
 unable to read that fiber's secret, and a toy dispatcher that kept a registrant's
 context resolving the registrant's view through `Of`. No accepted line above this
 addition is superseded.
+
+Note of 2026-12-23: ten rows read the entry, and no kernel line was added: `sdk/kernel` is
+still 8,188 lines. Nine read it in the view that `ProvideFor` made for their consumer.
+`http-server` reads that of the registrant's context at `Handle`, to know the owner of a
+route when it answers 503, and gives no view of it (ADR-064, its note on `http`). The two scope cases have their
+tests: case O6 of the suite of `secrets` hands the provider the context of another fiber,
+and `TestADispatcherReadsTheViewOfAContextThatItKept` in `test/kernels3` and
+`TestAKeptContextReadsAsItsRow` in `plugins/secrets` are the dispatcher that kept a context.
+The differential corpus runs on every commit. The property workload at full scale and the
+call-path gate have no recorded run on this line; both stay due on the head of group 1
+before it merges.

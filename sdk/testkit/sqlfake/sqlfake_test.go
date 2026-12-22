@@ -11,72 +11,63 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 )
 
-func TestSelectionPrefersDSN(t *testing.T) {
-	called := false
-	c := &config{
-		env: func(k string) string {
-			if k == "AIOPS_TEST_DSN" {
-				return "postgres://u@h/db"
+// The order of ADR-064 decision 37: the DSN, a container where a runtime is present, the
+// embedded engine. An engine that fails is reported and no other takes its place, and
+// every failure is ErrNoEngine, which names the variable.
+func TestSourceOrder(t *testing.T) {
+	boom, stopped := errors.New("boom"), false
+	server := func(dsn string, err error) func(context.Context) (Container, error) {
+		return func(context.Context) (Container, error) {
+			return Container{DSN: dsn, Stop: func(context.Context) error { stopped = true; return nil }}, err
+		}
+	}
+	for _, c := range []struct {
+		name                string
+		dsn                 string
+		runtime             bool
+		container, embedded func(context.Context) (Container, error)
+		engine              Engine
+		want                string
+		err                 string
+	}{
+		{"the DSN before all", " postgres://dsn ", true, nil, nil, EngineDSN, "postgres://dsn", ""},
+		{"a container where a runtime is", " ", true, server("container", nil), nil, EngineContainer, "container", ""},
+		{"the embedded engine last", "", false, nil, server("embedded", nil), EngineEmbedded, "embedded", ""},
+		{"a container that fails", "", true, server("", boom), nil, "", "", "the container engine: boom"},
+		{"a container with no DSN", "", true, server(" ", nil), nil, "", "", "it reported no DSN"},
+		{"an embedded engine that fails", "", false, nil, server("", boom), "", "", "the embedded engine: boom"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stopped = false
+			b := &config{env: func(k string) string { return map[string]string{"AIOPS_TEST_DSN": c.dsn}[k] },
+				runtime: func(context.Context) bool { return c.runtime }}
+			WithContainer(c.container)(b)
+			WithEmbedded(c.embedded)(b)
+			src, err := selectSource(t.Context(), b)
+			if c.err != "" {
+				if !errors.Is(err, ErrNoEngine) || !strings.Contains(err.Error(), "AIOPS_TEST_DSN") || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("selectSource = %v, want ErrNoEngine naming AIOPS_TEST_DSN and %q", err, c.err)
+				}
+				if strings.Contains(c.err, "boom") != errors.Is(err, boom) || strings.Contains(c.err, "no DSN") != stopped {
+					t.Fatalf("the cause is lost or the server without a DSN runs on: %v, stopped %t", err, stopped)
+				}
+				return
 			}
-			return ""
-		},
-		runtime:   func(context.Context) bool { called = true; return true },
-		container: func(context.Context) (Container, error) { called = true; return Container{}, nil },
-	}
-	src, err := selectSource(t.Context(), c)
-	if err != nil || src.engine != EngineDSN || src.dsn != "postgres://u@h/db" || called {
-		t.Fatalf("selectSource = %+v, %v, container called %v", src, err, called)
-	}
-}
-
-func TestSelectionRefusesWithNoEngine(t *testing.T) {
-	c := &config{
-		env:     func(string) string { return "  " },
-		runtime: func(context.Context) bool { return false },
-		container: func(context.Context) (Container, error) {
-			t.Fatal("container started without a runtime")
-			return Container{}, nil
-		},
-	}
-	_, err := selectSource(t.Context(), c)
-	if !errors.Is(err, ErrNoEngine) || !strings.Contains(err.Error(), "AIOPS_TEST_DSN") {
-		t.Fatalf("selectSource = %v, want ErrNoEngine naming AIOPS_TEST_DSN", err)
-	}
-}
-
-func TestSelectionStartsContainerWhenRuntimePresent(t *testing.T) {
-	stopped := false
-	c := &config{
-		env:     func(string) string { return "" },
-		runtime: func(context.Context) bool { return true },
-		container: func(context.Context) (Container, error) {
-			return Container{DSN: "postgres://postgres@127.0.0.1:1/postgres", Stop: func(context.Context) error { stopped = true; return nil }}, nil
-		},
-	}
-	src, err := selectSource(t.Context(), c)
-	if err != nil || src.engine != EngineContainer || src.dsn == "" || src.stop == nil {
-		t.Fatalf("selectSource = %+v, %v", src, err)
-	}
-	if err := stopSource(t.Context(), src); err != nil || !stopped {
-		t.Fatalf("stopSource = %v, stopped %v", err, stopped)
-	}
-}
-
-func TestContainerFailureIsReported(t *testing.T) {
-	boom := errors.New("boom")
-	c := &config{
-		env:       func(string) string { return "" },
-		runtime:   func(context.Context) bool { return true },
-		container: func(context.Context) (Container, error) { return Container{}, boom },
-	}
-	if _, err := selectSource(t.Context(), c); !errors.Is(err, boom) {
-		t.Fatalf("selectSource = %v, want boom", err)
+			if err != nil || src.engine != c.engine || src.dsn != c.want {
+				t.Fatalf("selectSource = %+v, %v; want %s on %s", src, err, c.want, c.engine)
+			}
+			if err := stopSource(t.Context(), src); err != nil || stopped != (c.engine != EngineDSN) {
+				t.Fatalf("stopSource = %v, stopped %t", err, stopped)
+			}
+		})
 	}
 }
 
@@ -92,6 +83,7 @@ func TestDrawNamesAreUniqueAndValid(t *testing.T) {
 	if a == b || pa == pb {
 		t.Fatalf("names repeat: %q/%q and %q/%q", a, pa, b, pb)
 	}
+	databasePrefixRE, rolePrefixRE := regexp.MustCompile(`^aiops_sqlfake_[0-9a-f]{16}$`), regexp.MustCompile(`^[a-z][a-z0-9]{13}_$`)
 	if !databasePrefixRE.MatchString(a) || !databasePrefixRE.MatchString(b) || len(pa) != 15 || !rolePrefixRE.MatchString(pa) {
 		t.Fatalf("invalid names: %q/%q %q/%q", a, pa, b, pb)
 	}
@@ -115,7 +107,8 @@ func TestDatabaseDSNReplacesDatabase(t *testing.T) {
 }
 
 // TestStructuralImports holds sqlfake to the standard library, sdk, pgx and no
-// test-container library or embedded engine (ADR-064 decisions 22 and 37).
+// test-container library or other embedded engine than its own, which is held to the
+// standard library and pgx (ADR-064 decisions 22 and 37).
 func TestStructuralImports(t *testing.T) {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -128,11 +121,18 @@ func TestStructuralImports(t *testing.T) {
 		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver": true,
 		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake":   true,
 		"github.com/mutex-solutions/aiops-platform/sdk/kernel":            true,
+
+		"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake/embedded": true,
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	engine, err := filepath.Glob(filepath.Join(dir, "embedded", "*.go"))
+	if err != nil || len(engine) == 0 {
+		t.Fatalf("no embedded engine: %v", err)
+	}
+	files = append(files, engine...)
 	for _, p := range files {
 		if strings.HasSuffix(p, "_test.go") {
 			continue
@@ -151,34 +151,52 @@ func TestStructuralImports(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(filepath.Base(dir), "embedded") {
-		t.Fatal("embedded engine appears before S3 group 5")
-	}
 	if reflect.TypeFor[Engine]().Kind() != reflect.String {
 		t.Fatal("Engine is not a string type")
 	}
 }
 
+// onEmbedded are the options of a case on the embedded engine, which runs, and fetches
+// its archive, only where AIOPS_TEST_EMBEDDED is 1, whatever AIOPS_TEST_DSN names.
+func onEmbedded(t *testing.T) Option {
+	if os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+		t.Skip("set AIOPS_TEST_EMBEDDED=1 to run the case on the embedded engine")
+	}
+	return WithEnv(func(string) string { return "" })
+}
+
+func TestOpenOnEmbedded(t *testing.T) { openTwice(t, EngineEmbedded, onEmbedded(t)) }
+
 // TestOpenOnDSN exercises a real server only when AIOPS_TEST_DSN is set; without it,
-// the skip names the variable (the embedded engine is S3 group 5).
+// the skip names the variable.
 func TestOpenOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL integration case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL integration case")
 	}
+	openTwice(t, EngineDSN)
+}
+
+// openTwice opens two bundles, and checks that each is a database of its own that answers
+// and that Close drops.
+func openTwice(t *testing.T, engine Engine, opts ...Option) {
 	ctx := t.Context()
-	a, err := Open(ctx, WithRuntime(func(context.Context) bool { return false }))
+	a, err := Open(ctx, opts...)
 	if err != nil {
 		t.Fatalf("Open = %v", err)
 	}
-	b, err := Open(ctx, WithRuntime(func(context.Context) bool { return false }))
+	b, err := Open(ctx, opts...)
 	if err != nil {
+		_ = a.Close(ctx)
 		t.Fatalf("second Open = %v", err)
 	}
 	if a.Database == b.Database || a.RolePrefix == b.RolePrefix {
 		t.Fatalf("instances share names: %q/%q and %q/%q", a.Database, a.RolePrefix, b.Database, b.RolePrefix)
 	}
 	for _, x := range []*Bundle{a, b} {
-		conn, err := connect(ctx, x.DSN)
+		if x.Engine != engine {
+			t.Errorf("the engine is %s, want %s", x.Engine, engine)
+		}
+		conn, err := pgx.Connect(ctx, x.DSN)
 		if err != nil {
 			t.Fatalf("connect %s: %v", x.Database, err)
 		}
@@ -190,7 +208,7 @@ func TestOpenOnDSN(t *testing.T) {
 		if err := x.Close(ctx); err != nil {
 			t.Fatalf("Close %s: %v", x.Database, err)
 		}
-		if conn, err := connect(ctx, x.ServerDSN); err == nil {
+		if conn, err := pgx.Connect(ctx, x.ServerDSN); err == nil {
 			var n int
 			_ = conn.QueryRow(ctx, "SELECT count(*) FROM pg_database WHERE datname = $1", x.Database).Scan(&n)
 			_ = conn.Close(ctx)
@@ -248,8 +266,8 @@ func TestStructuralUsesSharedDriverApplier(t *testing.T) {
 }
 
 func TestProvisionSchemaOnDSN(t *testing.T) {
-	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL schema/RLS integration case (embedded engine is S3 group 5)")
+	if os.Getenv("AIOPS_TEST_DSN") == "" && os.Getenv("AIOPS_TEST_EMBEDDED") != "1" {
+		t.Skip("set AIOPS_TEST_DSN, or AIOPS_TEST_EMBEDDED=1, to run the PostgreSQL schema/RLS integration case")
 	}
 	ctx := t.Context()
 	b, err := Open(ctx)
@@ -265,7 +283,7 @@ func TestProvisionSchemaOnDSN(t *testing.T) {
 	if _, _, err := b.ProvisionSchema(ctx, SchemaRequest{Name: "kv_postgres", Maintenance: true, Migrations: ms, CatalogDigest: strings.Repeat("b", 64)}); err == nil {
 		t.Fatal("ProvisionSchema accepted a different catalog digest against the recorded one")
 	}
-	conn, err := connect(ctx, b.DSN)
+	conn, err := pgx.Connect(ctx, b.DSN)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -281,7 +299,7 @@ func TestProvisionSchemaOnDSN(t *testing.T) {
 	if err := b.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if conn, err := connect(ctx, b.ServerDSN); err == nil {
+	if conn, err := pgx.Connect(ctx, b.ServerDSN); err == nil {
 		var roles int
 		_ = conn.QueryRow(ctx, `SELECT count(*) FROM pg_roles WHERE starts_with(rolname, $1)`, prefix).Scan(&roles)
 		_ = conn.Close(ctx)
@@ -296,14 +314,21 @@ func TestProvisionSchemaOnDSN(t *testing.T) {
 // independently, closing one leaves the other usable, and the prefixes never collide.
 func TestTwoInstancesOnOneServerOnDSN(t *testing.T) {
 	if os.Getenv("AIOPS_TEST_DSN") == "" {
-		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL two-instance integration case (embedded engine is S3 group 5)")
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL two-instance integration case")
 	}
+	provisionTwo(t)
+}
+
+// TestTwoInstancesOnEmbedded is the same on two servers of the embedded engine.
+func TestTwoInstancesOnEmbedded(t *testing.T) { provisionTwo(t, onEmbedded(t)) }
+
+func provisionTwo(t *testing.T, opts ...Option) {
 	ctx := t.Context()
-	a, err := Open(ctx)
+	a, err := Open(ctx, opts...)
 	if err != nil {
 		t.Fatalf("Open a = %v", err)
 	}
-	b, err := Open(ctx)
+	b, err := Open(ctx, opts...)
 	if err != nil {
 		_ = a.Close(ctx)
 		t.Fatalf("Open b = %v", err)
@@ -327,7 +352,7 @@ func TestTwoInstancesOnOneServerOnDSN(t *testing.T) {
 	if err := a.Close(ctx); err != nil {
 		t.Fatalf("Close a: %v", err)
 	}
-	conn, err := connect(ctx, b.DSN)
+	conn, err := pgx.Connect(ctx, b.DSN)
 	if err != nil {
 		t.Fatalf("connect b after closing a: %v", err)
 	}

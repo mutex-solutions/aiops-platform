@@ -4,7 +4,10 @@ package secrets
 
 import (
 	"context"
+	"time"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/secrets/internal/envelope"
+	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 )
 
@@ -35,4 +38,26 @@ func StoredKey(ctx context.Context, db sql.DB) (id string, wrapped []byte, err e
 		return err
 	})
 	return id, wrapped, err
+}
+
+// HeldKeys returns how many open data keys the row holds that s is a view of.
+func HeldKeys(s secrets.Secrets) int { return s.(view).r.keys.Len() }
+
+// OpenKeys runs what a row runs beside its calls, with one open data key, and returns how many
+// the row holds once the key has been kept for long enough, before and after a sweep, and,
+// with another key open, once the row has unloaded.
+func OpenKeys(ctx context.Context) (before, after, unloaded int) {
+	r := &row{}
+	ctx, unload := context.WithCancel(ctx)
+	done := make(chan error)
+	go func() { done <- r.clearKeys(ctx) }()
+	r.keys.Put("acme", []byte("wrapped"), []byte("open"))
+	time.Sleep(envelope.Keep - time.Second)
+	before = r.keys.Len()
+	time.Sleep(envelope.Keep/4 + 2*time.Second)
+	after = r.keys.Len()
+	r.keys.Put("acme", []byte("wrapped"), []byte("open"))
+	unload()
+	<-done
+	return before, after, r.keys.Len()
 }

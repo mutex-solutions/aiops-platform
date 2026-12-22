@@ -106,7 +106,7 @@ func (t Tools) smoke(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 	if err != nil {
 		return launch.Built{}, err
 	}
-	rows, err := BootWithDSN(ctx, r.Aiops, r.Manifest, q.Plugin, filepath.Join(tmp, "home"), in.dsn, t.Progress)
+	rows, err := BootWithDSN(ctx, r.Aiops, r.Manifest, q.Plugin, filepath.Join(tmp, "home"), in.dsn, in.s3, t.Progress)
 	return launch.Built{Manifest: r.Manifest, Rows: rows}, err
 }
 
@@ -129,25 +129,14 @@ func ParseRows(out string) []launch.RowWait {
 	return rows
 }
 
-// Boot boots the test-only profile of plugin smoke with the DSN of AIOPS_TEST_DSN; see
-// BootWithDSN.
+// Boot boots the test-only profile of plugin smoke with the stores of AIOPS_TEST_DSN and
+// AIOPS_TEST_S3; see BootWithDSN.
 func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, progress io.Writer) ([]launch.RowWait, error) {
 	return smokeboot.Boot(ctx, aiops, manifest, dir, home, progress)
 }
 
-// BootWithDSN boots the test-only profile of plugin smoke with the throwaway PostgreSQL
-// database of smokeboot; see smokeboot.BootWithDSN.
-func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn string, progress io.Writer) ([]launch.RowWait, error) {
-	return smokeboot.BootWithDSN(ctx, aiops, manifest, dir, home, dsn, progress)
-}
-
-// ApplyBootstrap applies the bootstrap of the site database roles to the throwaway
-// database; see smokeboot.ApplyBootstrap.
-func ApplyBootstrap(ctx context.Context, dsn, prefix string) error {
-	return smokeboot.ApplyBootstrap(ctx, dsn, prefix)
-}
-
-// BootstrapDSN returns the DSN of one bootstrap principal; see smokeboot.BootstrapDSN.
-func BootstrapDSN(dsn, prefix, principal string) (string, error) {
-	return smokeboot.BootstrapDSN(dsn, prefix, principal)
+// BootWithDSN boots the test-only profile of plugin smoke with a throwaway database on
+// dsn and the object store s3; see smokeboot.BootWithDSN.
+func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn, s3 string, progress io.Writer) ([]launch.RowWait, error) {
+	return smokeboot.BootWithDSN(ctx, aiops, manifest, dir, home, dsn, s3, progress)
 }

@@ -164,10 +164,25 @@ type need struct {
 	schema            *SchemaEntry
 	catalog           *sql.Catalog
 	owned             []owned
+	pool              string // of its transactions
+}
+
+// A transaction takes its connection from runtimePool, but for those of a plugin that
+// provides jobs, kv, limiter or secrets, which have callsPool. A consumer calls these in a
+// transaction of its own, whose connection it holds: with one pool, as many such callers as
+// it has connections would each wait for a second one, and nobody would give one back. None
+// of these providers opens one transaction in another, so callsPool never waits for itself.
+const runtimePool, callsPool = "runtime", "calls"
+
+func calledInTx(key string) bool {
+	return key == "jobs" || key == "kv" || key == "limiter" || key == "secrets"
 }
 
 func needOf(prefix string, info launch.ModuleInfo) (n need, err error) {
-	n.id = info.ID
+	n.id, n.pool = info.ID, runtimePool
+	if slices.ContainsFunc(info.Provides, calledInTx) {
+		n.pool = callsPool
+	}
 	if n.name, err = driver.DerivedName(info.ID); err != nil {
 		return n, err
 	}
@@ -235,6 +250,48 @@ type row struct {
 	known      map[string]facts // the last answer of the database, by plugin id
 	unanswered map[string]question
 	down       bool // the log says that the database gives no answer
+	open       map[*running]struct{}
+}
+
+// running is a transaction that holds a lease on its owners.
+type running struct {
+	owners  []*kernel.Context
+	unloads time.Time // when an owner was seen to unload, zero before that
+	end     func()    // ends each wait of the transaction, whatever context it is under
+}
+
+// unloadGrace is how long a transaction may go on once one of its owners unloads: a
+// database that does not answer would hold the unload past its drain deadline.
+const unloadGrace = 3 * time.Second
+
+// endLeft ends the transactions whose owners have unloaded for longer than the grace, until
+// the row has unloaded itself.
+func (r *row) endLeft(std context.Context) error {
+	tick := time.NewTicker(unloadGrace / 20)
+	defer tick.Stop()
+	for ends := std.Done(); ; {
+		select {
+		case <-tick.C:
+		case <-ends:
+			ends = nil
+		}
+		r.mu.Lock()
+		for t := range r.open {
+			switch {
+			case !slices.ContainsFunc(t.owners, func(o *kernel.Context) bool { return o.Std().Err() != nil }):
+			case t.unloads.IsZero():
+				t.unloads = time.Now()
+			case time.Since(t.unloads) > unloadGrace:
+				t.end()
+				delete(r.open, t)
+			}
+		}
+		left := len(r.open)
+		r.mu.Unlock()
+		if std.Err() != nil && left == 0 {
+			return nil
+		}
+	}
 }
 
 // question is a read that the database has yet to answer, and the facts that the check
@@ -246,7 +303,7 @@ type question struct {
 
 func newRow(c *kernel.Context, cfg Config) *row {
 	return &row{act: c, cfg: cfg, modules: launch.ModuleTableKey.Of(c), recheck: launch.AvailabilityRecheckKey.Of(c),
-		log: kernel.LoggerKey.Of(c).For(c), retry: make(chan struct{}, 1), pools: map[string]*pgxpool.Pool{},
+		log: kernel.LoggerKey.Of(c).For(c), retry: make(chan struct{}, 1), pools: map[string]*pgxpool.Pool{}, open: map[*running]struct{}{},
 		known: map[string]facts{}, unanswered: map[string]question{}}
 }
 
@@ -265,6 +322,7 @@ func (r *row) apply() error {
 	}
 	c.Go("sql-postgres version listener", r.watchVersions)
 	c.Go("sql-postgres availability retry", r.askAgain)
+	c.Go("sql-postgres transactions", r.endLeft)
 	return nil
 }
 
@@ -706,10 +764,10 @@ type pgxCallbacks struct {
 }
 
 // inTx runs fn in a transaction of n, under role and the tenant of h, and commits when fn
-// returns nil. It holds a lease on each owner,
-// and the owners arbitrate the commit (ADR-064 decision 25): once one of them has begun
-// to unload the transaction rolls back, and an unload that begins later returns only
-// after the commit has ended.
+// returns nil. It holds a lease on each owner, and the owners arbitrate the commit (ADR-064
+// decision 25): once one of them has begun to unload the transaction rolls back, and an unload
+// that begins later returns only after the commit has ended. What fn still waits for a grace
+// after an owner began to unload is ended.
 func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, fn func(sql.Tx) error, owners ...*kernel.Context) (err error) {
 	for _, o := range owners {
 		leave, ok := o.Enter()
@@ -721,14 +779,37 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	p, err := r.pool(ctx, "runtime", nil)
+	p, err := r.pool(ctx, n.pool, nil)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	own := &running{owners: owners, end: func() { cancel(kernel.ErrInactive) }}
+	if len(owners) != 0 {
+		r.mu.Lock()
+		r.open[own] = struct{}{}
+		r.mu.Unlock()
+	}
+	settled := func() { // no end reaches the connection from here on
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.open, own)
+	}
+	defer settled()
 	raw, err := p.Begin(ctx)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), kernel.ErrInactive) {
+			return kernel.ErrInactive
+		}
 		return driver.KernelDB(err, nil)
 	}
+	r.mu.Lock()
+	own.end = func() {
+		cancel(kernel.ErrInactive)
+		_ = raw.Conn().PgConn().Conn().SetDeadline(time.Unix(1, 0)) // a statement of fn has a context of its own
+	}
+	r.mu.Unlock()
 	t := &tx{pgx: raw, ctx: ctx, tenant: h, plan: func(ctx context.Context) (*driver.Plan, error) {
 		r.mu.Lock()
 		version := r.known[n.id].version
@@ -737,8 +818,12 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 	}}
 	committed := false
 	defer func() { // also when fn panics or ends its goroutine
+		settled()
 		if !committed {
 			err = driver.KernelDB(err, raw.Conn())
+			if errors.Is(context.Cause(ctx), kernel.ErrInactive) {
+				err = fmt.Errorf("sql-postgres: an owner of the transaction unloads: %w", kernel.ErrInactive)
+			}
 			_ = driver.Finish(ctx, raw.Rollback) // after a COMMIT that failed it does nothing
 			runRollback(t)
 		}
@@ -763,6 +848,7 @@ func (r *row) inTx(ctx context.Context, n need, role string, h tenants.Handle, f
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	settled()
 	if err := driver.Finish(ctx, raw.Commit); err != nil {
 		return err
 	}

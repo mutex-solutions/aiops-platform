@@ -210,7 +210,7 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 		t.Errorf("aiops-selfhost holds the rows %v, want sidecars-static alone", got)
 	}
 	want := []string{"clock", "config-refs", "restart-policy", "reload", "reload-socket", "readiness", "telemetry",
-		"sql-postgres", "sql-platform", "durable", "tenant-handle", "kek-local-file", "secrets", "kv-postgres", "jobs-queue", "http-server", "events-outbox", "limiter", "sidecars-static"}
+		"sql-postgres", "sql-platform", "durable", "tenant-handle", "kek-local-file", "secrets", "kv-postgres", "jobs-queue", "http-server", "events-outbox", "limiter", "blob-s3", "sidecars-static"}
 	if got := ids("dev", s); !slices.Equal(got, want) {
 		t.Errorf("dev composes %v, want %v", got, want)
 	}
@@ -219,10 +219,11 @@ func TestDevListsAiopsSelfhost(t *testing.T) {
 	}
 }
 
-// The shipped dev profile carries aiops-base after aiops-core and admits under the
-// server rule with the group-1 required set and no required-closure error (ADR-064
-// decision 35).
-func TestDevPassesTheGroup1RequiredSetUnderTheServerRule(t *testing.T) {
+// The shipped dev profile carries aiops-base after aiops-core and admits under the server
+// rule: each required key of the release has its provider among the rows, and the need
+// closure of the set holds no provider outside it, which would be a required-closure error
+// (ADR-064 decision 35). limiter and blob are in no required set.
+func TestDevPassesTheRequiredSetUnderTheServerRule(t *testing.T) {
 	reg, signed, _, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -237,21 +238,9 @@ func TestDevPassesTheGroup1RequiredSetUnderTheServerRule(t *testing.T) {
 	if a.Refused() {
 		t.Fatalf("dev refused:\n%s", strings.Join(a.Diagnostics(), "\n"))
 	}
-	for _, k := range []string{"sql", "durable", "platformSql", "migrationSql", "tenantMint"} {
-		if !slices.Contains(a.Required.Keys, k) {
-			t.Errorf("required keys %v lack %q", a.Required.Keys, k)
-		}
-	}
-	for _, id := range []string{"sql-postgres", "sql-platform", "durable", "tenant-handle"} {
-		found := false
-		for _, r := range c.Rows {
-			if r.ID == id {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("dev lacks row %s", id)
-		}
+	keys := slices.Sorted(slices.Values(a.Required.Keys))
+	if want := []string{"clock", "configRefsReady", "configRefsResolvers", "durable", "events", "http", "jobs", "kek", "kv", "migrationSql", "platformSql", "secrets", "sql", "tenantMint"}; !slices.Equal(keys, want) {
+		t.Errorf("required keys %v, want %v", keys, want)
 	}
 }
 

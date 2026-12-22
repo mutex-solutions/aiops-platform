@@ -146,6 +146,18 @@ type outage struct {
 	report sqlprobe.Report
 }
 
+// whole says whether both records of the process show the row and its consumer ACTIVE. That
+// of the kernel is read every 10 ms, and may be behind the other one.
+func whole(s harness.Snapshot) bool {
+	n := 0
+	for _, f := range s.Kernel {
+		if (f.Plugin == sqlpostgres.ID || f.Plugin == sqlprobe.ID) && f.State == "ACTIVE" {
+			n++
+		}
+	}
+	return n == 2 && s.RowState("probe") == "ACTIVE"
+}
+
 // begin closes the relay under the process that s shows whole.
 func (o *outage) begin(proc *harness.Proc, s harness.Snapshot) {
 	o.relay.close()
@@ -242,7 +254,7 @@ func TestKernelDBOutage(t *testing.T) {
 	})
 	db.relay.open()
 	s := wait("the consumer ACTIVE and answered", func(s harness.Snapshot) bool {
-		return s.RowState("probe") == "ACTIVE" && report(proc).Answered > 0
+		return whole(s) && report(proc).Answered > 0
 	})
 	o := &outage{relay: db.relay}
 	for _, generation := range []bool{true, false} {

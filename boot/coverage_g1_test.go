@@ -230,3 +230,31 @@ func TestLaunchMinorRefusalEdges(t *testing.T) {
 		t.Fatalf("minor plugin: %v", err)
 	}
 }
+
+// The migrator clause on an installed artifact whose plugin the signed manifest does not
+// hold is check 7's as well: plugin check does not evaluate it, since a site may add the
+// plugin to the allowed set of jobs, and boot denies the row by check 7 (ADR-064 decisions
+// 27 and 43).
+func TestMigratorOfAnArtifactIsCheck7(t *testing.T) {
+	for entry, want := range map[Entry]Status{EntryCheck: StatusNotEvaluated, EntryBoot: StatusFail} {
+		fx := newGateFix()
+		fx.in.Entry = entry
+		delete(fx.dist.plugins, "acme/echoer")
+		fx.art("acme/echoer", func(a *Artifact) {
+			a.Kept.Manifest = []byte(strings.Replace(string(a.Kept.Manifest), "durable: []\n",
+				durableEntryText(`{kind: schema, version: 1, migrator: true, line: main, migrations: [{kind: expand, version: 1}], catalog: "`+strings.Repeat("a", 64)+`", platformTables: []}`), 1))
+		})
+		g := fx.run(t)
+		var got []RowResult
+		for _, s := range g.Slots {
+			for _, r := range append(s.Fails, s.Open...) {
+				if r.Rule == RuleMigrator {
+					got = append(got, r)
+				}
+			}
+		}
+		if len(got) != 1 || got[0].Check != CheckKeyHookClass || got[0].Row != "echoer:e2" || got[0].Status != want {
+			t.Errorf("%s: %+v, want one %s of check 7 for the row of the artifact", entry, got, want)
+		}
+	}
+}

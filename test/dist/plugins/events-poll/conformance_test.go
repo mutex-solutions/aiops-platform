@@ -60,10 +60,11 @@ func (d *declared) purge(ctx context.Context, scope string) error {
 }
 
 // MountEvents is the mount that step 5 of plugin check looks up by its name.
-func MountEvents(t *testing.T) conformance.Env { env, _ := mount(t); return env }
+func MountEvents(t *testing.T) conformance.Env { env, _, _ := mount(t); return env }
 
-// mount mounts the row on a database of its own, and returns the driver that it has too.
-func mount(t *testing.T) (conformance.Env, driver.Driver) {
+// mount mounts the row on a database of its own, and returns the driver that it has too and
+// the address of the database.
+func mount(t *testing.T) (conformance.Env, driver.Driver, string) {
 	db := sqlfake.New(t)
 
 	// The fake of sql serves one plugin. The callers have a schema and a role of their own,
@@ -174,5 +175,5 @@ func mount(t *testing.T) (conformance.Env, driver.Driver) {
 				return err
 			}))
 		},
-	}, drv
+	}, drv, db.DSN
 }

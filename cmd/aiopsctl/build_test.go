@@ -26,6 +26,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/templates"
 	"github.com/mutex-solutions/aiops-platform/test/modsrc"
@@ -79,7 +80,7 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	}
 	var progress bytes.Buffer
 	rel, err := builder.Build(ctx, builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"),
-		Out: filepath.Join(t.TempDir(), "release"), DSN: os.Getenv("AIOPS_TEST_DSN"), Progress: &progress})
+		Out: filepath.Join(t.TempDir(), "release"), DSN: os.Getenv("AIOPS_TEST_DSN"), S3: os.Getenv(builder.S3Var), Progress: &progress})
 	if err != nil {
 		t.Fatalf("the release, its first phase: %v\n%s", err, progress.String())
 	}
@@ -93,7 +94,7 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	tampered := t.TempDir()
 	modsrc.LinkTree(t, src, tampered)
 	tamper(t, filepath.Join(tampered, "go.yaml.in", "yaml", "v3", "@v", "v3.0.6.zip"), "go.yaml.in/yaml/v3@v3.0.6/yaml.go")
-	if _, err := builder.Build(ctx, builder.Request{Input: input, Root: testVersion, ModCache: tampered, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"),
+	if _, err := builder.Build(ctx, builder.Request{Input: input, Root: testVersion, ModCache: tampered, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), S3: os.Getenv(builder.S3Var),
 		Out: filepath.Join(t.TempDir(), "release")}); err == nil || !strings.Contains(err.Error(), "go.yaml.in/yaml/v3@v3.0.6: checksum mismatch") {
 		t.Errorf("a release build on a module zip that differs from the go.sum of the root module: %v", err)
 	}
@@ -227,6 +228,11 @@ func TestDistBuildSignAndUse(t *testing.T) {
 			t.Errorf("dist build wrote no %s: %v", f, err)
 		}
 	}
+	// The bootstrap of the site's database is beside aiopsctl, as the release's modules hold
+	// it (ADR-064 decision 23).
+	if b, err := os.ReadFile(filepath.Join(out, "aiopsctl", "bootstrap.sql")); err != nil || string(b) != driver.BootstrapSQL {
+		t.Errorf("the bootstrap file beside aiopsctl: %d bytes, %v; want that of the sql definition", len(b), err)
+	}
 
 	for _, args := range [][]string{{"key", "generate", "site"}, {"trust", "add", "site.pub", "--distribution"},
 		{"dist", "sign", filepath.Join(out, "image"), "--key", "site.key"}, {"dist", "use", filepath.Join(out, "image")}} {
@@ -266,7 +272,7 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 	tools.Signed, tools.Progress = manifest, &progress
 	b, err := tools.Build(t.Context(), launch.BuildRequest{Plugin: dir, Against: release, ModCache: src, Builder: builderPath})
 	want := map[string]string{"clock": "ACTIVE", "config-refs": "ACTIVE", "loader": "ACTIVE", "readiness": "ACTIVE", "reload": "ACTIVE",
-		"restart-policy": "ACTIVE", "sql-postgres": "ACTIVE", "sql-platform": "ACTIVE", "durable": "ACTIVE", "telemetry": "ACTIVE", "tenant-handle": "ACTIVE", "kv-postgres": "ACTIVE", "jobs-queue": "ACTIVE", "http-server": "ACTIVE", "events-outbox": "ACTIVE", "kek-local-file": "ACTIVE", "secrets": "ACTIVE", "limiter": "ACTIVE",
+		"restart-policy": "ACTIVE", "sql-postgres": "ACTIVE", "sql-platform": "ACTIVE", "durable": "ACTIVE", "telemetry": "ACTIVE", "tenant-handle": "ACTIVE", "kv-postgres": "ACTIVE", "jobs-queue": "ACTIVE", "http-server": "ACTIVE", "events-outbox": "ACTIVE", "kek-local-file": "ACTIVE", "secrets": "ACTIVE", "limiter": "ACTIVE", "blob-s3": "ACTIVE",
 		"echo": "PENDING [echoers]"}
 	got := map[string]string{}
 	for _, r := range b.Rows {

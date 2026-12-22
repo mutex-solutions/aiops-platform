@@ -489,7 +489,7 @@ func TestPythonParity(t *testing.T) {
 // The generator writes the Python module of a definition under sdk/def marked callback or
 // marked remote no that owns a remote hook, and does not invoke the Go adapter, which is
 // the adapter of a definition marked contrib alone (ADR-063 decision 13; ADR-048 decision
-// 31). The Go package of the definition is still read and validated, its Python
+// 31). For the one marked callback it writes the callbacks in Go (ADR-064 decision 39). The Go package of the definition is still read and validated, its Python
 // validation stays, and a contrib definition still goes through its Go adapter.
 func TestGeneratePythonModuleOfNonContribDefinition(t *testing.T) {
 	const file = "sdk/def/x/v0/x.proto"
@@ -502,7 +502,7 @@ func TestGeneratePythonModuleOfNonContribDefinition(t *testing.T) {
 				Type:  descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), JsonName: proto.String("msg"),
 			}}}
 		}
-		msgs := []*descriptorpb.DescriptorProto{msg("Req"), msg("Reply")}
+		msgs := []*descriptorpb.DescriptorProto{msg("EchoRequest"), msg("EchoReply")}
 		for _, name := range extra {
 			msgs = append(msgs, msg(name))
 		}
@@ -510,7 +510,7 @@ func TestGeneratePythonModuleOfNonContribDefinition(t *testing.T) {
 			Name: proto.String(file), Package: proto.String("aiops.def.x.v0"), MessageType: msgs,
 			Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Echoer"),
 				Method: []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Echo"),
-					InputType: proto.String(".aiops.def.x.v0.Req"), OutputType: proto.String(".aiops.def.x.v0.Reply")}}}},
+					InputType: proto.String(".aiops.def.x.v0.EchoRequest"), OutputType: proto.String(".aiops.def.x.v0.EchoReply")}}}},
 			Syntax: proto.String("proto3"),
 		}}})
 		if err != nil {
@@ -563,6 +563,9 @@ func TestGeneratePythonModuleOfNonContribDefinition(t *testing.T) {
 		}
 		if _, ok := gen["sdk/remote/def/x/v0/zz_adapter.go"]; ok {
 			t.Errorf("%s: the generator wrote the Go adapter of a definition marked %s", tc.name, tc.mark)
+		}
+		if _, ok := gen["sdk/remote/def/x/v0/zz_callback.go"]; ok != (tc.mark == "callback") {
+			t.Errorf("%s: the generator wrote the Go callbacks of a definition marked %s: %t", tc.name, tc.mark, ok)
 		}
 	}
 	if _, err := generateFixture(base+"remote: callback\nsuite: 1\n", "package x\n", "Method"); err == nil || !strings.Contains(err.Error(), "Method") {

@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package testdist
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
+)
+
+// killedWorker holds the live layer and the environment of the process that
+// TestKilledWorkerOnDSN starts and kills.
+const killedWorker = "AIOPS_TEST_KILLED_WORKER"
+
+// TestKilledWorkerProcess is that process.
+func TestKilledWorkerProcess(t *testing.T) {
+	var with struct {
+		Live string
+		Env  map[string]string
+	}
+	raw := os.Getenv(killedWorker)
+	if raw == "" {
+		t.Skip("TestKilledWorkerOnDSN starts this process")
+	}
+	if err := json.Unmarshal([]byte(raw), &with); err != nil {
+		t.Fatal(err)
+	}
+	startEnv(t, with.Env, "smoke", with.Live).wait()
+}
+
+// TestKilledWorkerOnDSN kills a process with SIGKILL while a subscriber is at work on an
+// event. With the defaults of every row another process delivers that event and the one behind
+// it, in order, within three minutes: the attempt of a job may last for over an hour.
+func TestKilledWorkerOnDSN(t *testing.T) {
+	s := newLedgerSite(t)
+	s.write(`    - {id: kv, plugin: aiops/kv-postgres, roles: [api]}
+    - {id: jobs, plugin: aiops/jobs-queue, roles: [api]}
+    - {id: outbox, plugin: aiops/events-outbox, roles: [api]}
+    - {id: subscriber, plugin: aiops-test/events-subscriber, roles: [api], config: {topic: news}}
+`)
+	with, err := json.Marshal(map[string]any{"Live": s.live, "Env": s.env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := t.TempDir() // a killed process removes nothing
+	start := func() (kill func()) {
+		c := exec.Command(os.Args[0], "-test.run=^TestKilledWorkerProcess$")
+		c.Env = append(os.Environ(), killedWorker+"="+string(with), "TMPDIR="+temp)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = c.Process.Kill(); _ = c.Wait() }
+	}
+	ask := func(query string) string {
+		got, err := smokeboot.Column(t.Context(), s.db, query)
+		if err != nil {
+			return err.Error() // no schema yet
+		}
+		return strings.Join(got, " ")
+	}
+	emit := func(payload string) {
+		t.Helper()
+		if got := ask(fmt.Sprintf(`WITH t AS MATERIALIZED (SELECT set_config('aiops.tenant', 'default', false) AS tenant)
+			SELECT 'emitted' FROM t, LATERAL events_outbox.emit('aiops-test/nobody', 'news', convert_to('%s' || left(tenant, 0), 'UTF8'))`, payload)); got != "emitted" {
+			t.Fatalf("emit %s: %s", payload, got)
+		}
+	}
+	taken := func() []string {
+		got, _ := smokeboot.Column(t.Context(), s.db, "SELECT convert_from(payload, 'UTF8') FROM "+deliveries+" ORDER BY delivered_at")
+		return got
+	}
+
+	kill := start()
+	defer func() { kill() }()
+	poll(t, "a subscriber", func() bool { return ask("SELECT topic FROM events_outbox.subscriber") == "news" })
+	emit("one")
+	poll(t, "the first event", func() bool { return slices.Equal(taken(), []string{"one"}) })
+	locks := func(granted string) bool {
+		return ask("SELECT count(*)::text FROM pg_locks WHERE "+granted+" AND relation = '"+deliveries+"'::regclass") == "1"
+	}
+	lock, release := context.WithCancel(t.Context())
+	defer release()
+	released := make(chan error, 1)
+	go func() {
+		released <- smokeboot.Exec(lock, s.db, "LOCK TABLE "+deliveries+" IN SHARE MODE; SELECT pg_sleep(600)")
+	}()
+	poll(t, "the lock", func() bool { return locks("granted") })
+	emit("two") // whose handler waits for it
+	poll(t, "a handler at work", func() bool { return locks("NOT granted") })
+	kill()
+	killed := time.Now()
+	release()
+	<-released
+	emit("three")
+	kill = start()
+	for len(taken()) < 3 && time.Since(killed) < 3*time.Minute {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if got := taken(); !slices.Equal(got, []string{"one", "two", "three"}) {
+		t.Fatalf("%s after the kill the deliveries are %q, want one, two and three", time.Since(killed).Round(time.Second), got)
+	}
+	t.Logf("the last event came %s after the kill", time.Since(killed).Round(time.Second))
+}

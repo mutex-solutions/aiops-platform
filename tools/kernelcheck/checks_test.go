@@ -160,13 +160,13 @@ func TestGeneratedFilesAreHeldByAParityCheck(t *testing.T) {
 	held := []string{
 		"dist/modules.go", // go run ./tools/plugingen . (ADR-060 decision 20)
 		// go run ./tools/adaptergen . (ADR-063 decision 13)
-		"sdk/remote/def/blob/v0/blob.pb.go", "sdk/remote/def/blob/v0/zz_blob_glue.go",
+		"sdk/remote/def/blob/v0/blob.pb.go", "sdk/remote/def/blob/v0/zz_blob_glue.go", "sdk/remote/def/blob/v0/zz_callback.go",
 		"sdk/remote/def/echoers/v0/echoers.pb.go", "sdk/remote/def/echoers/v0/zz_adapter.go", "sdk/remote/def/echoers/v0/zz_echoers_glue.go",
-		"sdk/remote/def/kv/v0/kv.pb.go", "sdk/remote/def/kv/v0/zz_kv_glue.go",
-		"sdk/remote/def/metrics/v0/metrics.pb.go", "sdk/remote/def/metrics/v0/zz_metrics_glue.go",
-		"sdk/remote/def/secrets/v0/secrets.pb.go", "sdk/remote/def/secrets/v0/zz_secrets_glue.go",
+		"sdk/remote/def/kv/v0/kv.pb.go", "sdk/remote/def/kv/v0/zz_callback.go", "sdk/remote/def/kv/v0/zz_kv_glue.go",
+		"sdk/remote/def/metrics/v0/metrics.pb.go", "sdk/remote/def/metrics/v0/zz_callback.go", "sdk/remote/def/metrics/v0/zz_metrics_glue.go",
+		"sdk/remote/def/secrets/v0/secrets.pb.go", "sdk/remote/def/secrets/v0/zz_callback.go", "sdk/remote/def/secrets/v0/zz_secrets_glue.go",
 		"sdk/remote/def/stampers/v0/stampers.pb.go", "sdk/remote/def/stampers/v0/zz_adapter.go", "sdk/remote/def/stampers/v0/zz_stampers_glue.go",
-		"sdk/remote/def/tracer/v0/tracer.pb.go", "sdk/remote/def/tracer/v0/zz_tracer_glue.go",
+		"sdk/remote/def/tracer/v0/tracer.pb.go", "sdk/remote/def/tracer/v0/zz_callback.go", "sdk/remote/def/tracer/v0/zz_tracer_glue.go",
 		"sdk/remote/handshake/call.pb.go", "sdk/remote/handshake/handshake.pb.go", "sdk/remote/handshake/zz_call_glue.go",
 		"sdk/remote/v0/remote.pb.go", "sdk/remote/v0/zz_remote_glue.go",
 		"test/remotewire/probe/v0/probe.pb.go", "test/remotewire/probe/v0/zz_probe_glue.go",

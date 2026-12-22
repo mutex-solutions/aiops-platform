@@ -988,7 +988,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 					return false
 				}
 			}
-			if !(s.Running() && s.State.Ready && (!p.rejected || settled(s))) || p.outage && s.RowState("probe") != "ACTIVE" {
+			if !(s.Running() && s.State.Ready && (!p.rejected || settled(s))) || p.outage && !whole(s) {
 				return false
 			}
 			before = timedSnapshot{Snapshot: s, at: time.Now()}

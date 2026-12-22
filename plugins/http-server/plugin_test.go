@@ -178,6 +178,7 @@ func TestUnloadCutsAClientThatHangs(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, "")
 	f := s.active(httpserver.New())
+	var conns []net.Conn
 	for _, request := range []string{"", "GET / HTTP/1.1\r\n", "POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n12"} {
 		c, err := net.Dial("tcp", s.addr(httpdef.Public))
 		if err != nil {
@@ -187,6 +188,7 @@ func TestUnloadCutsAClientThatHangs(t *testing.T) {
 		if _, err := io.WriteString(c, request); err != nil {
 			t.Fatal(err)
 		}
+		conns = append(conns, c)
 	}
 	time.Sleep(100 * time.Millisecond) // the server has read them
 	start := time.Now()
@@ -194,6 +196,57 @@ func TestUnloadCutsAClientThatHangs(t *testing.T) {
 	if d := time.Since(start); d > 4500*time.Millisecond {
 		t.Errorf("the unload took %s; want less than the 5 s of a restart", d)
 	}
+	for i, c := range conns {
+		_ = c.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := io.Copy(io.Discard, c); err != nil {
+			t.Errorf("connection %d is still open after the unload: %v", i, err)
+		}
+	}
+}
+
+// What a client can hold with no identity has a bound: the size of a header, the time that it
+// takes to come and the time that an answer takes to be read.
+func TestClientsAreBounded(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, "")
+	s.active(httpserver.New())
+	dial := func(t *testing.T) net.Conn {
+		c, err := net.Dial("tcp", s.addr(httpdef.Public))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+		return c
+	}
+	t.Run("a long header", func(t *testing.T) {
+		t.Parallel()
+		c := dial(t)
+		go func() { fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: x\r\nX: %s\r\n\r\n", strings.Repeat("x", 80<<10)) }()
+		b := make([]byte, 13)
+		if _, err := io.ReadFull(c, b); err != nil || string(b) != "HTTP/1.1 431 " {
+			t.Errorf("a header of 80 KiB = %q, %v; want 431", b, err)
+		}
+	})
+	t.Run("a header that never ends", func(t *testing.T) {
+		t.Parallel()
+		c := dial(t)
+		fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: x\r\n")
+		if _, err := io.Copy(io.Discard, c); err != nil {
+			t.Errorf("the connection = %v; want its end", err)
+		}
+	})
+	t.Run("answers that are not read", func(t *testing.T) {
+		t.Parallel()
+		c := dial(t)
+		for {
+			if _, err := io.WriteString(c, "GET /x HTTP/1.1\r\nHost: x\r\n\r\n"); errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatal("the server holds a connection whose client reads nothing for 20 s")
+			} else if err != nil {
+				return
+			}
+		}
+	})
 }
 
 // A request that is refused is answered while its body is still on its way.

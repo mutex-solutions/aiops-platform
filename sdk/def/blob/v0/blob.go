@@ -37,7 +37,7 @@ const (
 // CheckKey checks what every provider refuses with ErrKey. A key is 1 to MaxKey bytes of
 // UTF-8 without a control character, U+FFFE or U+FFFF, which no XML answer can hold, and none
 // of its segments between slashes is longer than MaxSegment, or empty, "." or "..", which a
-// store or a proxy may resolve to another key.
+// store or a proxy may resolve to another key, or Reserved.
 func CheckKey(key string) error {
 	switch {
 	case key == "" || len(key) > MaxKey:
@@ -51,11 +51,21 @@ func CheckKey(key string) error {
 		if s == "" || s == "." || s == ".." {
 			return fmt.Errorf("%w: %q has the segment %q", ErrKey, key, s)
 		}
+		if Reserved(s) {
+			return fmt.Errorf("%w: %q has the segment %q, which a store keeps for itself", ErrKey, key, s)
+		}
 		if len(s) > MaxSegment {
 			return fmt.Errorf("%w: a segment of %d bytes, want %d at most", ErrKey, len(s), MaxSegment)
 		}
 	}
 	return nil
+}
+
+// Reserved reports whether a segment is the name of a folder that a store keeps for itself:
+// .uploads, or a name that ends in .versions. A store that does so takes and gives an object
+// in one and lists none, so a purge would leave it and Drained would not see it.
+func Reserved(segment string) bool {
+	return segment == ".uploads" || strings.HasSuffix(segment, ".versions")
 }
 
 // Blob is the blob view of one row. Its objects belong to the scope of that row, the

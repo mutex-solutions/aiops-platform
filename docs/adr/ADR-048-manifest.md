@@ -1468,7 +1468,8 @@ Reading the sources against each other and against the code at `bbfd839` shows:
 | `aiops_sdk.Volatile[T]`, `aiops_sdk.Tenant[T]` | The schema of `T`, with the annotations of the two markers | `plugin.Volatile[T]`; the tag `aiops:"tenant"` |
 
 36. **The other generated fields of a Python manifest.** `provides` is `[]`, since a
-    remote plugin provides no key (`07:1115`), and `durable` is `[]` (decision 11).
+    remote plugin provides no key (`07:1115`), and `durable` is `[]` (decision 11; from
+    S3 it follows from `uses`, by the note of 2026-12-23).
     `requires` holds `remoteProtocol` (decision 37), `definitions` and no `pluginApi`
     (decision 12; `07:148`). `definitions` names each definition that a declaration names,
     as a contribution, as the owner of a hook or as the owner of a callback key, at the
@@ -1647,6 +1648,13 @@ sets of marks; the row of `hooks` at the required majors alone, which still admi
 handshake a listener of a version that no check judged; and a mark wanted at every
 required major, which denies a manifest that listens at the one of its required majors
 that marks the hook.
+
+From S3 the table has one more row (the note of 2026-12-22 on remote code, at the end of
+the addition of 2026-12-19):
+
+| Field | The clause denies when | Source |
+|---|---|---|
+| `durable` | An entry is of a kind other than `kv`, `blob` and `secretScope` | `00:215`, `:218`; ADR-064 decision 26 |
 
 #### What is read from S2b
 
@@ -2278,3 +2286,24 @@ addition above keep until group 6.
   and `plugin install` replaces the kept files of a plugin that runs, so a reading of the
   home at each lookup would answer nothing for the row until the next generation. `Inject`
   names what the manifest registers and what it uses, as a need or as a want.
+
+Note of 2026-12-23 on the callbacks of S3 (group 6; ADR-064 decision 39; decided under the
+owner's delegation of 2026-12-05). The items that decision 42 leaves to S3 are closed: the
+messages by the addition of 2026-12-23 to ADR-041, and `durable` by the note above. Two
+points of the generated half are added.
+
+- **The form of a `uses` entry.** `metrics` and `tracer` are declared `as: want` alone,
+  and `secrets` as `need` alone; `kv` and `blob` take both. The contribution set that the
+  proxy gives `FromManifest` holds a key only in the forms that it admits, so a manifest
+  with the other form is refused as one that names a key outside the set, by `plugin
+  check` and at boot, where the value is built. Check 9 still reads no `as` (decision 39).
+  A plugin that needed `metrics` would wait for a row that no plugin may depend on
+  (ADR-064 decision 18); and `secrets` is provider-bound, for which the kernel refuses a
+  want in process too. So one `Plugin` value has the same `Inject` in both runtimes.
+- **`durable` of a Python plugin** follows from its `uses` (decision 36): `kv` gives the
+  kind `kv`, `blob` the kind `blob` and `secrets` the kind `secretScope`, once each, and
+  the other callbacks give none. `plugin.toml` gains no key, since the entry of these kinds
+  has no field but its kind, and a plugin that keeps state it did not declare, or declares
+  state it cannot reach, is then impossible to write. A Go plugin states the same in
+  `Spec.Durable`. Not chosen: a key of `plugin.toml`, a second place that can differ from
+  `uses`.

@@ -26,7 +26,18 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountHttp) }
 // MountHttp is the mount that step 5 of plugin check looks up by its name.
 func MountHttp(t *testing.T) *conformance.Subject {
 	s := newSite(t, "")
-	return &conformance.Subject{Site: s.rows, Provider: s.active(httpserver.New()), Do: s.do, Keep: s.keep}
+	return &conformance.Subject{Site: s.rows, Provider: s.active(httpserver.New()), Do: s.do, Keep: s.keep, Active: s.activate}
+}
+
+// The suite with rows that are disabled where it wants none: a generation that holds a
+// disabled row runs it no more than one without it. It leaves no record of the suite.
+func TestSuiteWithDisabledRows(t *testing.T) {
+	t.Setenv("AIOPS_SUITE_RECORD", "") // deftest.RecordVar, which only sdk/def may import
+	conformance.Run(t, func(t *testing.T) *conformance.Subject {
+		s := newSite(t, "")
+		s.disables = true
+		return &conformance.Subject{Site: s.rows, Provider: s.active(httpserver.New()), Do: s.do, Keep: s.keep, Active: s.activate}
+	})
 }
 
 // site is a root with what the row needs: the launcher, a composition that a test commits,
@@ -40,6 +51,8 @@ type site struct {
 	mu    sync.Mutex
 	addrs map[string]string // by listener, the last one opened
 	gen   composition.Generation
+
+	disables bool // keep disables a row that it does not hold
 }
 
 func newSite(t *testing.T, role string) *site {
@@ -72,13 +85,28 @@ func (s *site) active(p kernel.Plugin) *kernel.Fiber {
 	return f
 }
 
-// keep holds a pending row of the plugin in the committed generation, or none.
+// keep holds a pending row of the plugin in the committed generation, or none, or a disabled one.
 func (s *site) keep(plugin, origin string, held bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.gen.Rows = slices.DeleteFunc(s.gen.Rows, func(r composition.Row) bool { return r.Plugin == plugin && r.Origin == origin })
+	is := func(r composition.Row) bool { return r.Plugin == plugin && r.Origin == origin }
+	s.gen.Rows, s.gen.Unmounted = slices.DeleteFunc(s.gen.Rows, is), slices.DeleteFunc(s.gen.Unmounted, is)
 	if held {
 		s.gen.Rows = append(s.gen.Rows, composition.Row{ID: plugin + origin, Plugin: plugin, Origin: origin, State: kernel.Pending})
+	} else if s.disables {
+		s.gen.Unmounted = append(s.gen.Unmounted, composition.Row{ID: plugin + origin, Plugin: plugin, Origin: origin})
+	}
+	s.comp.Commit(s.gen)
+}
+
+// activate says in the committed generation whether the row that keep holds is ACTIVE.
+func (s *site) activate(plugin, origin string, active bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, r := range s.gen.Rows {
+		if r.Plugin == plugin && r.Origin == origin {
+			s.gen.Rows[i].State = map[bool]kernel.State{true: kernel.Active, false: kernel.Pending}[active]
+		}
 	}
 	s.comp.Commit(s.gen)
 }

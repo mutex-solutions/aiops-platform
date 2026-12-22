@@ -97,7 +97,13 @@ type Peer struct {
 	Register   func(ctx context.Context, r *remotev0.Register) error
 	Unregister func(ctx context.Context, effect uint64) error
 	Callback   func(ctx context.Context, cb *remotev0.Callback) ([]byte, error)
-	Log        *slog.Logger // slog.Default() when nil
+	// Logs is handed the data of each Logs frame of the activation, one OTLP LogsData that
+	// the kernel side does not decode, from Activate to Deactivated or the end of the
+	// session (decisions 8 and 9, their notes of 2026-12-23). A nil one drops them. It runs
+	// on the reader of the session, as Register does, so it too must return well within
+	// Timings.Pong, and its panic, or its runtime.Goexit, ends the session as theirs does.
+	Logs func(ctx context.Context, data []byte)
+	Log  *slog.Logger // slog.Default() when nil
 }
 
 // Identity is what the gate's handshake entry judges (ADR-041 decision 7).
@@ -136,6 +142,7 @@ type Conn struct {
 	mu       sync.Mutex
 	re       uint64              // the id of Identify, until Activate answers it
 	active   bool                // the activation is ACTIVE on the wire
+	logs     bool                // Logs are taken: active, and on until Deactivated
 	top      uint64              // the highest effect id that the activation has sent,
 	topped   bool                // once it has sent one
 	held     map[uint64]struct{} // the effect ids that the activation holds
@@ -665,7 +672,7 @@ func (c *Conn) claim(why error) (uint64, bool) {
 	if c.ending {
 		return 0, false
 	}
-	c.ending, c.active, c.err = true, false, why
+	c.ending, c.active, c.logs, c.err = true, false, false, why
 	close(c.claimed)
 	return c.re, true
 }

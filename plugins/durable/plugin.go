@@ -59,8 +59,10 @@ type Config struct {
 var Plugin = plugin.Define(pluginSpec(nil))
 
 // The linked plugin is shared across launcher runs. Each activation rebuilds
-// its own ledger from the database unless a test supplies one explicitly.
+// its own ledger from the database unless a test supplies one explicitly, and shares
+// the operation in flight with the others of its run.
 func pluginSpec(m *Memory) plugin.Spec[Config] {
+	flights := &core.Flights{}
 	return plugin.Spec[Config]{
 		ID: ID,
 		Inject: []kernel.Dep{
@@ -91,9 +93,9 @@ func pluginSpec(m *Memory) plugin.Spec[Config] {
 		},
 		Apply: func(c *kernel.Context, cfg *Config) error {
 			if m == nil {
-				return core.Apply(c, cfg.RolePrefix, cfg.BootWait, NewMemory())
+				return core.Apply(c, cfg.RolePrefix, cfg.BootWait, NewMemory(), flights)
 			}
-			return core.Apply(c, cfg.RolePrefix, cfg.BootWait, m)
+			return core.Apply(c, cfg.RolePrefix, cfg.BootWait, m, flights)
 		},
 	}
 }

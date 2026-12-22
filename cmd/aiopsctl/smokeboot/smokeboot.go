@@ -47,10 +47,10 @@ const smokeBound = 2 * time.Minute
 // picks, for a server that a test boots with aiops-base beside others on one host.
 const AnyPorts = "- {id: http-server, config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n"
 
-// Boot boots the test-only profile of plugin smoke with the DSN of AIOPS_TEST_DSN; see
-// BootWithDSN.
+// Boot boots the test-only profile of plugin smoke with the stores of AIOPS_TEST_DSN and
+// AIOPS_TEST_S3; see BootWithDSN.
 func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, progress io.Writer) ([]launch.RowWait, error) {
-	return BootWithDSN(ctx, aiops, manifest, dir, home, os.Getenv("AIOPS_TEST_DSN"), progress)
+	return BootWithDSN(ctx, aiops, manifest, dir, home, os.Getenv("AIOPS_TEST_DSN"), os.Getenv("AIOPS_TEST_S3"), progress)
 }
 
 // BootWithDSN boots the test-only profile of plugin smoke with the server aiops in a new
@@ -59,18 +59,22 @@ func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, 
 // of whose rows a --patch file enables and which disables reload-socket, as nothing
 // submits in smoke (ADR-060 decision 58, reading 1; ADR-062 decision 27). The DSN of the
 // PostgreSQL test store gets a throwaway database and role prefix through sqlfake, with
-// the bootstrap roles applied, and the aiops-base rows read their credential files from
-// the home's refs directory through --refs-dir, so the group-1 required keys are
-// provided by their real rows without weakening the server rule (ADR-064 decision 35).
+// the bootstrap roles applied, and the aiops-base rows read the files of Refs, which name
+// that database and the bucket of s3, from the home's refs directory through --refs-dir, so
+// the required keys are provided by their real rows without weakening the server rule
+// (ADR-064 decision 35).
 // It returns each row's state and what it waits for once the boot settled, from
 // run/status.json, and stops the server; a row of the plugin that did not mount, as one
 // the gate denied, fails it. The home trusts the distribution whose signed manifest
 // the server embeds, manifest, which this smoke built: trust.yaml lists a throwaway key
 // among distributions, and the record of the manifest names it, as dist use writes it
 // once a signature verifies; boot verifies no signature (ADR-020 decisions 10 and 12).
-func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn string, progress io.Writer) ([]launch.RowWait, error) {
+func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn, s3 string, progress io.Writer) ([]launch.RowWait, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, fmt.Errorf("plugin smoke boot needs --dsn (or AIOPS_TEST_DSN), the DSN of the PostgreSQL test store: the test-only profile carries aiops-base and its required keys (ADR-064 decisions 35 and 37)")
+	}
+	if strings.TrimSpace(s3) == "" {
+		return nil, fmt.Errorf("plugin smoke boot needs --s3 (or AIOPS_TEST_S3), the URL of the object test store: the row blob-s3 of aiops-base names it (ADR-064 decisions 34 and 37)")
 	}
 	bundle, err := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
 	if err != nil {
@@ -105,6 +109,10 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 	if err := ApplyBootstrap(ctx, db.DSN, db.RolePrefix); err != nil {
 		return nil, err
 	}
+	refs, err := Refs(db.DSN, db.RolePrefix, s3)
+	if err != nil {
+		return nil, err
+	}
 	patch := "# plugin smoke: the rows of the plugin enabled, reload-socket disabled (ADR-062 decision 27),\n" +
 		"# and aiops-base on the throwaway database and role prefix and on any free ports.\n- {id: reload-socket, enabled: false}\n" +
 		fmt.Sprintf("- {id: sql-postgres, config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
@@ -113,31 +121,12 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 	for _, r := range c.Rows {
 		patch += fmt.Sprintf("- {id: %q, enabled: true}\n", r.ID)
 	}
-	runtimeDSN, err := BootstrapDSN(db.DSN, db.RolePrefix, driver.PrincipalRuntimeLogin)
-	if err != nil {
-		return nil, err
-	}
-	platformDSN, err := BootstrapDSN(db.DSN, db.RolePrefix, driver.PrincipalPlatformLogin)
-	if err != nil {
-		return nil, err
-	}
-	migrationDSN, err := BootstrapDSN(db.DSN, db.RolePrefix, driver.PrincipalMigrationLogin)
-	if err != nil {
-		return nil, err
-	}
-	roleAdminDSN, err := BootstrapDSN(db.DSN, db.RolePrefix, driver.PrincipalRoleAdmin)
-	if err != nil {
-		return nil, err
-	}
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek) // it never fails
-	refs := filepath.Join(home, "refs")
 	files := map[string][]byte{"profiles/smoke/profile.yaml": []byte("bundles: [aiops-core, aiops-base, plugin]\n"), "bundles/plugin/bundle.yaml": bundle,
 		"smoke.patch.yml": []byte(patch), "trust.yaml": []byte(trust),
-		fmt.Sprintf("verified/sha256-%x/record.yaml", digest): []byte(record), "verified/current": fmt.Appendf(nil, "sha256:%x\n", digest),
-		filepath.Join("refs", "sql-runtime-dsn"): []byte(runtimeDSN), filepath.Join("refs", "sql-platform-dsn"): []byte(platformDSN),
-		filepath.Join("refs", "sql-migration-dsn"): []byte(migrationDSN), filepath.Join("refs", "sql-role-admin-dsn"): []byte(roleAdminDSN),
-		filepath.Join("refs", "kek-key"): kek}
+		fmt.Sprintf("verified/sha256-%x/record.yaml", digest): []byte(record), "verified/current": fmt.Appendf(nil, "sha256:%x\n", digest)}
+	for name, data := range refs {
+		files["refs/"+name] = data
+	}
 	for name, data := range files {
 		p := filepath.Join(home, filepath.FromSlash(name))
 		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, data, 0o600)); err != nil {
@@ -147,7 +136,7 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 	ctx, cancel := context.WithTimeout(ctx, smokeBound)
 	defer cancel()
 	var out bytes.Buffer
-	cmd := exec.Command(aiops, "--profile", "smoke", "--home", home, "--patch", filepath.Join(home, "smoke.patch.yml"), "--refs-dir", refs)
+	cmd := exec.Command(aiops, "--profile", "smoke", "--home", home, "--patch", filepath.Join(home, "smoke.patch.yml"), "--refs-dir", filepath.Join(home, "refs"))
 	cmd.Env, cmd.Stdout, cmd.Stderr = []string{"HOME=" + home}, &out, &out
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -199,10 +188,33 @@ func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, 
 	}
 }
 
-// ApplyBootstrap applies the bootstrap of the site database roles to the throwaway
-// database as the role prefix of db (ADR-064 decision 23): the same principals, logins,
-// memberships and database grants as plugins/sql-platform/bootstrap.sql, built from the
-// driver's fixed principal list so the smoke boot needs no psql and no embedded copy.
+// Refs returns the files that the rows of aiops-base name through ${file:}, by name: the
+// DSN of each login of the site bootstrapped under prefix on the database of dsn, a random
+// key of kek-local-file, and what blob-s3 needs of s3, the object test store as the URL
+// http://<key id>:<secret>@<host>:<port>/<bucket> (ADR-064 decisions 23, 34 and 36).
+func Refs(dsn, prefix, s3 string) (map[string][]byte, error) {
+	u, err := url.Parse(s3)
+	if err != nil || u.Host == "" || u.User == nil || len(u.Path) < 2 { // without its text, which holds a key
+		return nil, errors.New("the object test store is no URL of the form http://<key id>:<secret>@<host>:<port>/<bucket>")
+	}
+	secret, _ := u.User.Password()
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek) // it never fails
+	refs := map[string][]byte{"kek-key": kek, "s3-endpoint": []byte(u.Scheme + "://" + u.Host), "s3-bucket": []byte(u.Path[1:]),
+		"s3-access-key": []byte(u.User.Username()), "s3-secret-key": []byte(secret)}
+	for name, principal := range map[string]string{"sql-runtime-dsn": driver.PrincipalRuntimeLogin, "sql-platform-dsn": driver.PrincipalPlatformLogin,
+		"sql-migration-dsn": driver.PrincipalMigrationLogin, "sql-role-admin-dsn": driver.PrincipalRoleAdmin} {
+		login, err := BootstrapDSN(dsn, prefix, principal)
+		if err != nil {
+			return nil, err
+		}
+		refs[name] = []byte(login)
+	}
+	return refs, nil
+}
+
+// ApplyBootstrap runs the bootstrap file that the release ships on the throwaway database
+// of dsn, for the role prefix (ADR-064 decision 23).
 func ApplyBootstrap(ctx context.Context, dsn, prefix string) error {
 	if err := driver.ValidateRolePrefix(prefix); err != nil {
 		return fmt.Errorf("plugin smoke: bootstrap role prefix: %w", err)

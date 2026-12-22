@@ -16,9 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/boot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
+	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 )
 
 // The files of the run directory of plugin verify beside those of plugin check, whose
@@ -116,4 +119,69 @@ func endpoint(home, id string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("the endpoint table of %s names no %s", home, id)
+}
+
+// lintMigrations is the lint of step 3 on the migrations of the plugin in dir: a finding
+// for each statement that names an object outside the plugin's schema or that alters
+// row-level security or a policy (ADR-064 decision 27). It reads the files that the durable
+// leader would apply, from the plugin's value, and names the line of the source file that
+// holds the text. A manifest that does not read is step 1's to report.
+func lintMigrations(dir string) ([]launch.Diagnostic, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "plugin.yaml"))
+	if err != nil {
+		return nil, nil
+	}
+	m, err := boot.ReadManifest("plugin.yaml", raw, boot.ManifestLenient)
+	if err != nil || !slices.ContainsFunc(m.Durable, func(e any) bool {
+		s, _ := e.(map[string]any)
+		return s["kind"] == "schema" && s["migrator"] != true
+	}) {
+		return nil, nil
+	}
+	schema, err := driver.DerivedName(m.ID)
+	if err != nil {
+		return nil, err
+	}
+	files, err := plugingen.Migrations(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []launch.Diagnostic
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		ds := driver.LintMigration(schema, files[name])
+		if len(ds) == 0 {
+			continue
+		}
+		file, before := sourceOf(dir, files[name])
+		for _, d := range ds {
+			f := launch.Diagnostic{Check: "3", File: file, Line: before + d.Line, Text: name + ": " + d.Text}
+			if file == "" { // the plugin puts the text together
+				f.Line, f.Text = 0, fmt.Sprintf("%s:%d: %s", name, d.Line, d.Text)
+			}
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// sourceOf returns the Go or SQL file under dir that holds text as it is, by its slash path
+// from dir, and the number of lines before it there; "" for none.
+func sourceOf(dir, text string) (file string, before int) {
+	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		switch {
+		case err != nil || file != "":
+			return filepath.SkipAll
+		case e.IsDir() && p != dir && (e.Name() == "testdata" || strings.HasPrefix(e.Name(), ".")):
+			return filepath.SkipDir
+		case e.IsDir() || !strings.HasSuffix(p, ".sql") && (!strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go")):
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		if head, _, ok := strings.Cut(string(b), text); ok {
+			rel, _ := filepath.Rel(dir, p)
+			file, before = filepath.ToSlash(rel), strings.Count(head, "\n")
+		}
+		return nil
+	})
+	return file, before
 }

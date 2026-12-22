@@ -255,7 +255,8 @@ func TestEventsOutboxRegistersAgainOnDSN(t *testing.T) {
 	s.same("the registration after a purge", registration(), before...)
 	gone := make(chan struct{})
 	if err := pgx.BeginFunc(ctx, s.admin, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "LOCK TABLE events_outbox.subscriber IN ACCESS EXCLUSIVE MODE"); err != nil {
+		// SHARE holds up the registration alone: the rest of a pass reads, and holds no subscriber.
+		if _, err := tx.Exec(ctx, "LOCK TABLE events_outbox.subscriber IN SHARE MODE"); err != nil {
 			return err
 		}
 		s.until("a pass that waits to register the subscribers", func() bool {
@@ -328,10 +329,11 @@ func TestEventsOutboxOnDSN(t *testing.T) {
 	}
 
 	// One job for each event and subscription, in the queue and under the scope of the row,
-	// that names both and no scope.
+	// that names both and no scope. That of an event which an attempt went on to names its job.
 	const jobs = " FROM " + jobsTable + " WHERE kind = 'events_outbox.deliver'"
 	s.same("queues, scopes and arguments", s.column("SELECT DISTINCT queue || ' ' || scope || ' ' || (SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(p) k) FROM "+
-		"(SELECT queue, scope, convert_from(decode(args->>'payload', 'base64'), 'UTF8')::jsonb AS p"+jobs+") j"), "stable_deliver aiops/events-outbox event_id,made,seq,subscription")
+		"(SELECT queue, scope, convert_from(decode(args->>'payload', 'base64'), 'UTF8')::jsonb AS p"+jobs+") j ORDER BY 1"),
+		"stable_deliver aiops/events-outbox after,event_id,made,seq,subscription", "stable_deliver aiops/events-outbox event_id,made,seq,subscription")
 	if n := s.count(jobsTable + ` WHERE convert_from(decode(args->>'payload', 'base64'), 'UTF8') LIKE '%conformance/%'`); n != 0 {
 		t.Errorf("%d jobs name the scope of a subscriber", n)
 	}
@@ -471,5 +473,88 @@ func TestEventsOutboxTwoProcessesOnDSN(t *testing.T) {
 		if st, err := env.Provider.State(t.Context()); err != nil || st != kernel.Active {
 			t.Errorf("a provider is %s, %v, after the outage", st, err)
 		}
+	}
+}
+
+// TestEventsOutboxLetsASubscriberGoOnDSN: work that holds a subscriber ends soon after that
+// begins to unload, though the database does not answer: a pass that registers it, the
+// acknowledgement of an event and a purge. The drain deadline, past which the process is
+// replaced, is over twice as long (ADR-064 decision 8).
+func TestEventsOutboxLetsASubscriberGoOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newOutboxSite(t, 10)
+	ctx := tenantsfake.As(t.Context(), "tenant-a")
+	for _, c := range []struct {
+		name, table string
+		act         func(r *reader) error
+	}{
+		{"registers", "subscriber", func(*reader) error { return nil }},
+		{"acknowledged", "ack", func(r *reader) error { return r.try(ctx, "work", "one") }},
+		{"purged", "subscriber", func(*reader) error { return s.env.Purge(ctx, "conformance/purged") }},
+	} {
+		r := subscriber(t, s.env, c.name, nil, "work")
+		if c.name == "acknowledged" { // the subscription is there
+			r.emit(t, "tenant-a", "work", "first")
+			eventually(t, 10*time.Second, "the first event", func() bool { return len(r.took("tenant-a")) == 1 })
+		}
+		done := make(chan error, 1)
+		if err := pgx.BeginFunc(ctx, s.admin, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "LOCK TABLE events_outbox."+c.table+" IN SHARE MODE"); err != nil {
+				return err
+			}
+			go func() { done <- c.act(r) }()
+			if c.name == "acknowledged" {
+				done <- <-done // the emit is over, which the unload would refuse
+			}
+			waiting := 1
+			if c.name == "purged" { // beside a pass that registers
+				waiting = 2
+			}
+			s.until("a statement that waits", func() bool {
+				return s.count("pg_locks WHERE NOT granted AND relation = 'events_outbox."+c.table+"'::regclass") >= waiting
+			})
+			begun := time.Now()
+			s.unload(r.fiber)
+			if took := time.Since(begun); took > 5*time.Second {
+				t.Errorf("%s: the subscriber left after %s", c.name, took)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; (err != nil) != (c.name == "purged") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// TestEventsOutboxLongHandlerOnTwoProcessesOnDSN: the subscriber lives on two processes, and
+// an event that an attempt goes on to takes longer than the claim on its job. Neither the
+// relay of the other process nor the end of the claim has it delivered a second time.
+func TestEventsOutboxLongHandlerOnTwoProcessesOnDSN(t *testing.T) {
+	t.Parallel()
+	s := newOutboxSite(t, 10)
+	verdict := func(_ string, e events.Event) error {
+		if string(e.Payload) == "long" {
+			time.Sleep(75 * time.Second)
+		}
+		return nil
+	}
+	a, b := subscriber(t, s.env, "reader", verdict, "work"), subscriber(t, s.second(t), "reader", verdict, "work")
+	ctx := tenantsfake.As(t.Context(), "tenant-a")
+	if err := a.db.InTx(ctx, func(tx sql.Tx) error { // together, so that one attempt goes on from the first
+		for _, p := range []string{"quick", "long", "after"} {
+			if err := a.view.EmitTx(tx, events.Event{Topic: "work", Payload: []byte(p)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	took := func() []string { return slices.Concat(a.took("tenant-a"), b.took("tenant-a")) }
+	eventually(t, 100*time.Second, "the last event", func() bool { return slices.Contains(took(), "after") })
+	if n := a.called() + b.called(); n != 3 {
+		t.Errorf("three events were delivered %d times: %q and %q", n, a.took("tenant-a"), b.took("tenant-a"))
 	}
 }

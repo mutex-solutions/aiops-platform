@@ -120,6 +120,7 @@ func newOneTx(t testing.TB) *oneTx {
 		info, ok := o.launcher.TableFn(e, origin)
 		return launch.Schema{Migrations: info.Durable.Migrations, Migrator: info.Durable.Migrator}, ok
 	}
+	o.launcher.ModulesFn = func() []launch.ModuleInfo { return infos }
 	comp.Mount(composition.ScopeProcess, rows)
 
 	dsn := func(principal string) string {

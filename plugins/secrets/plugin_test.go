@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	secrets "github.com/mutex-solutions/aiops-platform/plugins/secrets"
@@ -240,7 +241,7 @@ func (c *counted) Unwrap(ctx context.Context, wrapped []byte) ([]byte, error) {
 }
 
 // An open data key is kept for a bounded time (03-c3-kernel.md:481), so a secret that is read
-// per call asks kek once, and an activation starts with none.
+// per call asks kek once, and an activation starts and ends with none.
 func TestAnOpenDataKeyIsKept(t *testing.T) {
 	key := &counted{KEK: kekView(t)}
 	s := replica(t, provision(t), kekPlugin(key))
@@ -267,8 +268,12 @@ func TestAnOpenDataKeyIsKept(t *testing.T) {
 	if n := key.unwraps.Load(); n != 2 {
 		t.Errorf("kek unwrapped %d times for the data keys of two tenants; want 2", n)
 	}
+	held := secrets.HeldKeys(v)
 	if err := errors.Join(s.Provider.Dispose(t.Context()), s.Root.Settle(t.Context())); err != nil {
 		t.Fatal(err)
+	}
+	if left := secrets.HeldKeys(v); held != 2 || left != 0 {
+		t.Errorf("the row held %d open keys and %d once it unloaded; want 2 and 0", held, left)
 	}
 	if err := s.Root.Plugin(secrets.Plugin, nil).Await(t.Context()); err != nil {
 		t.Fatal(err)
@@ -277,6 +282,16 @@ func TestAnOpenDataKeyIsKept(t *testing.T) {
 	if n := key.unwraps.Load(); n != 3 {
 		t.Errorf("kek unwrapped %d times once the row started again; want 3", n)
 	}
+}
+
+// An open data key leaves the memory of the row within fifteen seconds of its time, and at
+// once when the row unloads (ADR-064 decision 13).
+func TestOpenDataKeysAreCleared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		if before, after, unloaded := secrets.OpenKeys(t.Context()); before != 1 || after != 0 || unloaded != 0 {
+			t.Errorf("the row holds %d open keys while one is kept, %d after a sweep and %d once it unloaded; want 1, 0 and 0", before, after, unloaded)
+		}
+	})
 }
 
 // toy is a registry whose dispatcher keeps the context of each registrant, as those of jobs,

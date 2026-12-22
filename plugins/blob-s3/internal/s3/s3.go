@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -44,6 +45,7 @@ var (
 const (
 	maxPage  = 16 << 20
 	maxError = 64 << 10
+	maxCode  = 64 // of the code in an error
 )
 
 // Config is where a bucket is and the key that signs for it.
@@ -162,10 +164,7 @@ func (c *Client) Do(ctx context.Context, method, key string, query map[string]st
 	c.sign(r, body)
 	resp, err := c.http.Do(r)
 	if err != nil {
-		if e := (*url.Error)(nil); errors.As(err, &e) {
-			err = e.Err
-		}
-		return nil, fmt.Errorf("blob-s3: %s: %w", method, err)
+		return nil, fmt.Errorf("blob-s3: %s: %w", method, bare(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -182,11 +181,29 @@ func (c *Client) Do(ctx context.Context, method, key string, query map[string]st
 	out.Grow(int(max(resp.ContentLength, 0)) + bytes.MinRead)
 	switch n, err := out.ReadFrom(io.LimitReader(resp.Body, most+1)); {
 	case err != nil:
-		return nil, fmt.Errorf("blob-s3: %s: the answer ends early: %w", method, err)
+		return nil, fmt.Errorf("blob-s3: %s: the answer ends early: %w", method, bare(err))
 	case n > most:
 		return nil, ErrTooLarge
 	}
 	return out.Bytes(), nil
+}
+
+// bare is the reason of an error of the transport without the address that it names. The
+// certificate of another host is told by its kind alone.
+func bare(err error) error {
+	if e := (*url.Error)(nil); errors.As(err, &e) {
+		err = e.Err
+	}
+	if e := (*net.OpError)(nil); errors.As(err, &e) {
+		err = e.Err
+	}
+	if e := (*net.DNSError)(nil); errors.As(err, &e) {
+		return errors.New("the name of the endpoint is not resolved: " + e.Err)
+	}
+	if errors.As(err, &x509.HostnameError{}) {
+		return errors.New("the certificate of the server is for another name")
+	}
+	return err
 }
 
 // refusal is the error of an answer outside the class 2xx: ErrNotFound for an object that the
@@ -201,7 +218,11 @@ func refusal(method, key string, resp *http.Response) error {
 	if key != "" && resp.StatusCode == http.StatusNotFound && (e.Code == "NoSuchKey" || len(b) == 0) {
 		return ErrNotFound
 	}
-	return fmt.Errorf("blob-s3: %s: the server answers %d, code %q", method, resp.StatusCode, e.Code)
+	// A code of S3 is one word. Anything else may be an echo of the request.
+	if len(e.Code) > maxCode || strings.ContainsFunc(e.Code, func(r rune) bool { return (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
+		return fmt.Errorf("blob-s3: %s: the server answers %d", method, resp.StatusCode)
+	}
+	return fmt.Errorf("blob-s3: %s: the server answers %d, code %s", method, resp.StatusCode, e.Code)
 }
 
 // sign adds the headers of Signature Version 4. Every header that r holds is signed.

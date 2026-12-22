@@ -712,6 +712,54 @@ entries:
     mark: needs-approval
     default: false
 
+  # The engine of sqlfake on a machine with no container runtime and no DSN (ADR-064
+  # decisions 37 and 52): the binaries of PostgreSQL 16.15 for linux/amd64, with the 30
+  # Debian 12 libraries that they load, each under its own notice in the archive. Go's
+  # compress/gzip and archive/tar unpack it, so it brings no decompressor in. initdb and
+  # postgres alone are run; psql, the one program that loads readline, is not.
+  - id: postgresql-binaries
+    names: [postgresql-binaries, theseus-rs]
+    form: process
+    behind: none
+    pin: "16.15.1"
+    licence: PostgreSQL AND LicenseRef-debian-12-bundled-libraries
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Fetched from its publisher by SHA-256, by the machine that runs a test and into the cache of its user; never linked, shipped, mirrored or baked into an image or a bundle of ours, since it holds GPL, LGPL and Sleepycat libraries", row: L5}
+    evidence:
+      - {source: "github.com/theseus-rs/postgresql-binaries, release 16.15.1, postgresql-16.15.1-x86_64-unknown-linux-gnu.tar.gz, 39375696 bytes, SHA-256 0c42e7c05f0cb596b82ac07990c96fc261ec2e8106055d557c76442d712dbf74: LICENSE of the packaging, SHA-256 4566087334ddb7b09c646223790543cf64c4a9aa1b2a2f934b842bef070e6068, and COPYRIGHT of the core, SHA-256 3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd, both the PostgreSQL licence; source-input.json, the tag REL_16_15, commit 7d3e000c5961a544302072058a1184e9a588837b, with one packaging patch, to plpython; runtime-dependencies.json; the 30 notices of dependency-notices/", read: "2026-12-23", version: "16.15.1"}
+    mark: needs-approval
+    importers:
+      - {dir: sdk/testkit/sqlfake/embedded, decision: "ADR-064 decision 37: the embedded engine names the archive that it fetches"}
+    contains:
+      - {package: "bzip2", version: "1.0.8-5+b1", licence: bzip2-1.0.6}
+      - {package: "libcom-err", version: "1.47.0-2+b2", licence: GPL-2.0-only}
+      - {package: "libxcrypt", version: "1:4.4.33-2", licence: LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause AND 0BSD}
+      - {package: "Berkeley DB", version: "5.3.28+dfsg2-1", licence: Sleepycat AND BSD-3-Clause}
+      - {package: "expat", version: "2.5.0-1+deb12u4", licence: MIT}
+      - {package: "libffi", version: "3.4.4-1", licence: MIT}
+      - {package: "libgcc and libstdc++", version: "12.2.0-14+deb12u1", licence: GPL-3.0-or-later WITH GCC-exception-3.1}
+      - {package: "MIT Kerberos (libgssapi-krb5, libk5crypto, libkrb5, libkrb5support)", version: "1.20.1-2+deb12u5", licence: LicenseRef-krb5-notice}
+      - {package: "ICU", version: "72.1-3+deb12u1", licence: MIT}
+      - {package: "keyutils", version: "1.6.3-2", licence: LGPL-2.0-or-later}
+      - {package: "lz4", version: "1.9.4-1", licence: BSD-2-Clause}
+      - {package: "liblzma", version: "5.4.1-1+deb12u2", licence: LicenseRef-public-domain}
+      - {package: "ncurses (libncursesw, libtinfo)", version: "6.4-4", licence: MIT AND X11 AND BSD-3-Clause}
+      - {package: "libnsl", version: "1.3.0-2", licence: LGPL-2.1-only AND LGPL-2.1-or-later AND BSD-3-Clause}
+      - {package: "OSSP uuid", version: "1.6.2-1.5+b11", licence: ISC}
+      - {package: "CPython", version: "3.11.2-6+deb12u9", licence: Python-2.0}
+      - {package: "readline", version: "8.2-1.3", licence: GPL-3.0-or-later}
+      - {package: "SQLite", version: "3.40.1-2+deb12u2", licence: LicenseRef-public-domain}
+      - {package: "OpenSSL", version: "3.0.22-1~deb12u1", licence: Apache-2.0}
+      - {package: "libtirpc", version: "1.3.3+ds-1", licence: BSD-3-Clause AND BSD-2-Clause AND BSD-4-Clause AND LGPL-2.1-or-later}
+      - {package: "libuuid", version: "2.38.1-5+b1", licence: BSD-3-Clause}
+      - {package: "libxml2", version: "2.9.14+dfsg-1.3~deb12u6", licence: MIT AND ISC}
+      - {package: "libxslt", version: "1.1.35-1+deb12u4", licence: MIT}
+      - {package: "zstd", version: "1.5.4+dfsg2-5", licence: BSD-3-Clause OR GPL-2.0-only}
+      - {package: "zlib", version: "1:1.2.13.dfsg-1", licence: Zlib}
+    default: false
+
   # The registry of the S2a and S2b exit jobs (ADR-060 decisions 30 and 34;
   # ADR-063 decision 27; ADR-047 decision 4): the Docker Official Image of
   # github.com/distribution/distribution/v3, pinned by the digest of its index. The

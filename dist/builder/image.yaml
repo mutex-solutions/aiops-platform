@@ -6,6 +6,8 @@
 #   /aiopsctl                    the release aiopsctl, the entry point; dist build on the
 #                                image path runs it with the same command and
 #                                --builder local (ADR-061 decision 21)
+#   /bootstrap.sql               the bootstrap of the site's database roles, which the
+#                                deployment's database init runs (ADR-064 decision 23)
 #   /cache/aiopsctl/toolchain/   the toolchain module at the release's pin, unmodified,
 #                                extracted where the builder's own cache keeps it, so the
 #                                local path inside the image runs the tree it ships

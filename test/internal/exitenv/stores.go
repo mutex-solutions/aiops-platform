@@ -5,10 +5,8 @@ package exitenv
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,35 +14,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/container"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 )
 
 // The store network and the files of the clean machine of the S2a and S2b exits
-// (ADR-064 decision 36; ADR-047 decision 15 addition of 2026-12-19): the database
-// container is started through internal/container on an internal network of the run,
-// the kernel container joins that network, and the bootstrap file, the key file and
-// the four credential files sit in a directory named by --refs-dir.
+// (ADR-064 decision 36; ADR-047 decision 15 addition of 2026-12-19): the database and
+// object-store containers are started through internal/container on an internal network of
+// the run, the kernel container joins that network, and the bootstrap file, the key file
+// and the credential files sit in a directory named by --refs-dir.
 
 // RolePrefix is the site database role prefix of the exit's dev bundle.
 const RolePrefix = "aiops_"
 
-// The files in the references directory of the clean machine.
-const (
-	BootstrapFile    = "bootstrap.sql"
-	KeyFile          = "kek-key"
-	RuntimeDSNFile   = "sql-runtime-dsn"
-	PlatformDSNFile  = "sql-platform-dsn"
-	MigrationDSNFile = "sql-migration-dsn"
-	RoleAdminDSNFile = "sql-role-admin-dsn"
-)
+// BootstrapFile is the bootstrap file in the references directory of the clean machine,
+// beside those that the rows of aiops-base name (smokeboot.Refs).
+const BootstrapFile = "bootstrap.sql"
 
-// credentialFiles maps each credential file to the role that its DSN names.
-var credentialFiles = map[string]string{
-	RuntimeDSNFile:   RolePrefix + "s_runtime_login",
-	PlatformDSNFile:  RolePrefix + "s_platform_login",
-	MigrationDSNFile: RolePrefix + "s_migration_login",
-	RoleAdminDSNFile: RolePrefix + "s_role_admin",
-}
+// storeEngines are the engines of the stores, in the order in which they start, each with
+// its pinned image.
+var storeEngines = [][2]string{{launch.StoreDatabase, container.PostgresImage}, {launch.StoreObject, container.ObjectStoreImage}}
 
 // StoreRuntime is the container runtime where the exit starts its stores. Exec runs
 // the commands of internal/container; RunInput additionally carries standard input for
@@ -54,7 +44,7 @@ type StoreRuntime struct {
 	Exec          container.Exec
 	RunInput      func(ctx context.Context, name string, args []string, stdin []byte) ([]byte, error)
 	privateSocket string
-	jobImageID    string
+	jobImages     map[string]string // the ID of the pinned image of each engine on the job runtime
 }
 
 func (r StoreRuntime) runtime() container.Runtime { return container.Runtime{Exec: r.Exec} }
@@ -110,20 +100,22 @@ func StoreRuntimeAt(socket string) StoreRuntime {
 	}
 }
 
-// Load the exact image selected by digest on the job runtime. The private
-// daemon has no route to the upstream registry. No tag, registry mirror or
-// archive on the clean machine is needed; the private store dies with its volume.
-func loadPostgres(ctx context.Context, socket string) (string, error) {
+// loadStore loads the exact image of an engine, selected by digest on the job runtime, into
+// a private runtime. The private daemon has no route to the upstream registry. No tag,
+// registry mirror or archive on the clean machine is needed; the private store dies with its
+// volume.
+func loadStore(ctx context.Context, socket, engine, image string) (string, error) {
 	if !filepath.IsAbs(socket) {
 		return "", fmt.Errorf("private runtime socket must be absolute")
 	}
-	digest, config := container.StoreIDs("") // the database
-	id, err := imageID("postgres@" + digest)
+	digest, config := container.StoreIDs(engine)
+	name, _, _ := strings.Cut(image, ":")
+	id, err := imageID(name + "@" + digest)
 	if err != nil {
 		return "", err
 	}
 	if id != digest && id != config {
-		return "", fmt.Errorf("job runtime does not hold the pinned PostgreSQL image")
+		return "", fmt.Errorf("job runtime does not hold the pinned image of the %s", engine)
 	}
 	save := exec.CommandContext(ctx, "docker", "image", "save", id)
 	load := exec.CommandContext(ctx, "docker", "--host", "unix://"+socket, "image", "load", "--quiet")
@@ -134,39 +126,81 @@ func loadPostgres(ctx context.Context, socket string) (string, error) {
 	load.Stdin = reader
 	if err := save.Start(); err != nil {
 		_ = reader.Close()
-		return "", fmt.Errorf("save pinned PostgreSQL: %w", err)
+		return "", fmt.Errorf("save the pinned %s: %w", engine, err)
 	}
 	loadErr := load.Run()
 	_ = reader.Close()
 	saveErr := save.Wait()
 	if loadErr != nil {
-		return "", fmt.Errorf("load PostgreSQL on the private runtime: %w", loadErr)
+		return "", fmt.Errorf("load the %s on the private runtime: %w", engine, loadErr)
 	}
 	if saveErr != nil {
-		return "", fmt.Errorf("save pinned PostgreSQL: %w", saveErr)
+		return "", fmt.Errorf("save the pinned %s: %w", engine, saveErr)
 	}
 	return id, nil
 }
 
-// StartStores tracks any new digest reference on the job runtime for cleanup.
-func (x *Exit) StartStores(t *testing.T, refsDir string, rt StoreRuntime) Stores {
+// jobImages acquires the image of each engine on the job runtime, tracks any new digest
+// reference for cleanup, and returns their IDs.
+func (x *Exit) jobImages(t *testing.T) map[string]string {
 	t.Helper()
-	ref := x.objects().pull(container.PostgresImage)
-	if rt.privateSocket == "" {
-		id, err := imageID(ref)
+	ids := map[string]string{}
+	for _, e := range storeEngines {
+		id, err := imageID(x.objects().pull(e[1]))
 		if err != nil || id == "" {
-			t.Fatalf("cannot confirm PostgreSQL after acquisition: %v", err)
+			t.Fatalf("cannot confirm the image of the %s after acquisition: %v", e[0], err)
 		}
-		rt.jobImageID = id
+		ids[e[0]] = id
 	}
-	return StartStores(t, x.Repo, refsDir, rt)
+	return ids
 }
 
-// Stores is the started store and the reference files of an exit's clean machine.
+// StartStores is the package's StartStores with the bootstrap file that the release of the
+// exit ships beside its aiopsctl.
+func (x *Exit) StartStores(t *testing.T, refsDir string, rt StoreRuntime) Stores {
+	t.Helper()
+	rt.jobImages = x.jobImages(t)
+	return StartStores(t, Read(t, filepath.Join(filepath.Dir(x.AIOPSctl), BootstrapFile)), refsDir, rt)
+}
+
+// SmokeStores starts both stores on the job runtime, on the network of the author's machine
+// m, for the test, and returns the flags by which plugin smoke of in-process code names them
+// on the build path of the exit (ADR-064 decision 37). On the image path the container
+// runtime of m runs the builder image on its host network, which is that of m.
+func (x *Exit) SmokeStores(t *testing.T, m *Machine) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	rt := HostStoreRuntime()
+	rt.jobImages = x.jobImages(t)
+	db, objects := startBoth(ctx, t, rt, x.objects().name(m.Name))
+	flags := []string{"--dsn", db.NetworkDSN, "--s3", objects.NetworkDSN}
+	if x.Builder == "image" {
+		flags = append(flags, "--network", "host")
+	}
+	return flags
+}
+
+// LoadStores loads the pinned images of both stores into the container runtime of m, on
+// which plugin smoke of remote code starts stores of its own: no registry that m reaches has
+// them.
+func (x *Exit) LoadStores(t *testing.T, m *Machine) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	x.jobImages(t)
+	for _, e := range storeEngines {
+		if _, err := loadStore(ctx, m.RuntimeSocket(), e[0], e[1]); err != nil {
+			t.Fatalf("prepare the stores of plugin smoke: %v", err)
+		}
+	}
+}
+
+// Stores are the started stores, the database and the object store, and the references
+// directory of an exit's clean machine.
 type Stores struct {
-	Store              container.Store
-	RefsDir            string
-	Bootstrap, KeyFile string
+	Store, Objects container.Store
+	RefsDir        string
 }
 
 // RefsDirForHome is the references directory beside the site home of the clean machine.
@@ -174,69 +208,68 @@ func RefsDirForHome(home string) string {
 	return filepath.Join(filepath.Dir(home), "refs")
 }
 
-// StartStores starts a PostgreSQL store on rt through internal/container, writes the
-// bootstrap, key and credential files into refsDir, applies the bootstrap file, and
-// removes the store and its network when the test ends.
-func StartStores(t testing.TB, repo, refsDir string, rt StoreRuntime) Stores {
+// startBoth starts both stores of one owner on network, or on a network of their own where
+// it is empty, and removes them when the test ends.
+func startBoth(ctx context.Context, t testing.TB, rt StoreRuntime, network string) (db, objects container.Store) {
 	t.Helper()
-	bootstrapSrc := filepath.Join(repo, "plugins", "sql-platform", "bootstrap.sql")
-	bootstrap, err := os.ReadFile(bootstrapSrc)
+	owner := container.NewStoreOwner()
+	var started []container.Store
+	for _, e := range storeEngines {
+		request := container.StoreRequest{Engine: e[0], Owner: owner, Network: network, NetworkOnly: true, Loaded: rt.jobImages[e[0]]}
+		if rt.privateSocket != "" {
+			var err error
+			if request.Loaded, err = loadStore(ctx, rt.privateSocket, e[0], e[1]); err != nil {
+				t.Fatalf("prepare private store: %v", err)
+			}
+		}
+		st, err := rt.runtime().StartStore(ctx, request) // one that fails removes those of its owner
+		if err != nil {
+			t.Fatalf("start the exit's %s: %v", e[0], err)
+		}
+		if len(started) == 0 {
+			t.Cleanup(func() {
+				cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if err := rt.runtime().CleanStores(cctx, owner); err != nil && !strings.Contains(err.Error(), "No such") {
+					t.Errorf("stop the exit's stores: %v", err)
+				}
+			})
+		}
+		started, network = append(started, st), st.Network
+	}
+	return started[0], started[1]
+}
+
+// StartStores starts the database and the object store on rt through internal/container on
+// one network, writes the bootstrap file and those that the rows of aiops-base name into
+// refsDir, runs the bootstrap file, and removes the stores and their network when the test
+// ends.
+func StartStores(t testing.TB, bootstrap, refsDir string, rt StoreRuntime) Stores {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, objects := startBoth(ctx, t, rt, "")
+	refs, err := smokeboot.Refs(db.NetworkDSN, RolePrefix, objects.NetworkDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-	defer cancel()
-	request := container.StoreRequest{NetworkOnly: true, Loaded: rt.jobImageID}
-	if rt.privateSocket != "" {
-		request.Loaded, err = loadPostgres(ctx, rt.privateSocket)
-		if err != nil {
-			t.Fatalf("prepare private store: %v", err)
-		}
-	}
-	st, err := rt.runtime().StartStore(ctx, request)
-	if err != nil {
-		t.Fatalf("start the exit's store: %v", err)
-	}
-	t.Cleanup(func() {
-		cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := rt.runtime().StopStore(cctx, st); err != nil && !strings.Contains(err.Error(), "No such") {
-			t.Errorf("stop the exit's store: %v", err)
-		}
-	})
+	refs[BootstrapFile] = []byte(bootstrap)
 	if err := os.MkdirAll(refsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(refsDir, BootstrapFile), bootstrap, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(refsDir, KeyFile)
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	base, err := url.Parse(st.NetworkDSN)
-	if err != nil {
-		t.Fatalf("parse the store's network DSN: %v", err)
-	}
-	for name, role := range credentialFiles {
-		dsn := *base
-		dsn.User = url.User(role)
-		if err := os.WriteFile(filepath.Join(refsDir, name), []byte(dsn.String()), 0o600); err != nil {
+	for name, data := range refs {
+		if err := os.WriteFile(filepath.Join(refsDir, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := rt.RunInput(ctx, "docker", []string{"exec", "-i", st.Container, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
-		"-v", "role_prefix=" + RolePrefix, "-d", "postgres", "-f", "-"}, bootstrap); err != nil {
-		t.Fatalf("apply the bootstrap file on %s: %v", st.Container, err)
+	if _, err := rt.RunInput(ctx, "docker", []string{"exec", "-i", "-e", "PGOPTIONS=-c aiops.bootstrap_role_prefix=" + RolePrefix, db.Container,
+		"psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-f", "-"}, refs[BootstrapFile]); err != nil {
+		t.Fatalf("apply the bootstrap file on %s: %v", db.Container, err)
 	}
-	return Stores{Store: st, RefsDir: refsDir, Bootstrap: filepath.Join(refsDir, BootstrapFile), KeyFile: keyPath}
+	return Stores{Store: db, Objects: objects, RefsDir: refsDir}
 }
 
-// CheckStoreNetwork checks the isolated kernel/store pair on the same daemon
+// CheckStoreNetwork checks the isolated kernel and its two stores on the same daemon
 // that created them. A unit network or a publishing bridge is not a substitute.
 func (s Stores) CheckStoreNetwork(t testing.TB, rt StoreRuntime, kernelID string) {
 	t.Helper()
@@ -262,15 +295,14 @@ func (s Stores) checkNetwork(data []byte, kernelID string) error {
 	if !network.Internal || network.Driver != "bridge" || network.Name != s.Store.Network || s.Store.Owner == "" || network.Labels[container.StoreLabel+".owner"] != s.Store.Owner {
 		return fmt.Errorf("expected the internal store bridge of this run")
 	}
-	if len(network.Containers) != 2 || kernelID == "" || network.Containers[kernelID].Name == "" {
-		return fmt.Errorf("store network must contain the kernel and PostgreSQL only")
-	}
+	got := map[string]bool{}
 	for id, member := range network.Containers {
-		if id != kernelID && member.Name == s.Store.Container {
-			return nil
-		}
+		got[member.Name] = id != kernelID
 	}
-	return fmt.Errorf("PostgreSQL is not beside the kernel on the store network")
+	if len(network.Containers) != 3 || kernelID == "" || network.Containers[kernelID].Name == "" || !got[s.Store.Container] || !got[s.Objects.Container] {
+		return fmt.Errorf("the store network must contain the kernel, the database and the object store only")
+	}
+	return nil
 }
 
 // KernelArgs is the options and arguments of the kernel container's docker run on the
@@ -285,6 +317,3 @@ func KernelArgs(home, refsDir, network, image string) []string {
 		"-v", refsDir + ":" + refsDir + ":ro",
 		"-e", "AIOPS_HOME=" + home, image, "--profile", "dev", "--refs-dir", refsDir}
 }
-
-// CredentialRole returns the role of a credential file, for structural tests.
-func CredentialRole(name string) string { return credentialFiles[name] }

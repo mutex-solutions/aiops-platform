@@ -59,11 +59,12 @@ templates: python-env
 # report of aiops and aiopsctl among them, with THIRD_PARTY_LICENSES/, the NOTICE texts
 # and the MPL-2.0 lines written for each as for an image, and the deny-list scan of the
 # whole program; dist build on the local path, then dist sign and dist use of what it
-# wrote, which builds two binaries from nothing; and the test release of
-# test/release/dist.yaml built in two phases with a throwaway release key (ADR-060
-# decision 38). Both modules come from the module proxy into the module cache, so `make
+# wrote, which builds two binaries from nothing; a site that adds a provider of jobs with
+# a migrator of its own, built and run on the test database (ADR-064 decision 43); and the
+# test release of test/release/dist.yaml built in two phases with a throwaway release key
+# (ADR-060 decision 38). Both modules come from the module proxy into the module cache, so `make
 # check` (-short) skips these cases; here they fail, and do not skip, when they do not
-# run. The count of PASS lines is 7: the five cases of the builder and the two of the test
+# run. The count of PASS lines is 8: the six cases of the builder and the two of the test
 # release (G3-D33).
 TOOLCHAIN := golang.org/toolchain@v0.0.1-go1.26.8.linux-amd64
 SPDXDATA  := github.com/spdx/license-list-data@v3.29.0+incompatible
@@ -72,10 +73,10 @@ builder:
 	set -a; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
 	go mod download $(TOOLCHAIN) $(SPDXDATA); \
 	go run ./tools/spdxcorpus .; \
-	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles)$$' ./internal/builder 2>&1 && \
+	out=$$(go test -count=1 -v -timeout 30m -run '^(TestBoringReading|TestStdNotices|TestLicenceReport|TestGRPCNeedsTheTag|TestToolchainLicenceFiles|TestThirdPartyJobsMigrator)$$' ./internal/builder 2>&1 && \
 		go test -count=1 -v -timeout 40m -run '^(TestDistBuildSignAndUse|TestTestRelease)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
-		[ $$(echo "$$out" | grep -c -- '--- PASS') -eq 7 ]
+		[ $$(echo "$$out" | grep -c -- '--- PASS') -eq 8 ]
 
 # `make builder-image` is the builder-image job (ADR-060 decisions 22 and 36; ADR-044
 # decisions 1, 3 to 6 and 17; ADR-020 decision 13): the release built in two phases from
@@ -336,6 +337,7 @@ cd $(CURDIR)/cmd/aiopsctl
 as() { runuser -u site -- env -i HOME=$$home USER=site PATH=$$s/go/bin:/usr/local/bin:/usr/bin XDG_RUNTIME_DIR=/run/user/$$uid \
   DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$$uid/bus GORACE=log_path=$$home/race/report GOFLAGS= GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOMODCACHE=$$s/mod AIOPS_CASE_PACKED=$$s/case AIOPS_CASE_RELEASED=$$s/release AIOPS_REMOTE_RUNTIME=systemd "$$@"; }
 as podman version
+as podman load -i $$s/stores.tar
 install -d -o site -m 0700 $$home/race
 as $$s/aiopsctl.test -test.list '^TestSystemdUnits' > $$s/list.txt
 as $$s/aiopsctl.test -test.v -test.count=1 -test.timeout=60m -test.run '^TestSystemdUnits' > $$s/test.log 2>&1
@@ -359,8 +361,10 @@ export MACHINE_JOB
 # of the plugin under -race, which needs a C toolchain that the machine lacks; the test
 # release, which the job builds on the host with the pinned toolchain module of its module
 # cache, and whose aiopsctl, which embeds the binary that drives a remote process, runs
-# plugin verify of the example on Podman in the machine (G3-D25); and carries out the
-# report and the journal;
+# plugin verify of the example on Podman in the machine (G3-D25); the images of the two
+# stores, which the Podman of the site user loads, since the kernel of the smoke case
+# boots aiops-base on them and the machine reaches no registry (ADR-064 decision 36); and
+# carries out the report and the journal;
 # the other is the checkout, read-only, at its own path, in which the cases run as go
 # test runs them. The test binary is race-built on the host, with cgo, and needs only the
 # C library of the machine; GORACE writes each race report into the machine, and the job
@@ -378,6 +382,7 @@ export MACHINE_JOB
 # engine that $(RUNTIME_DIR)/env names where make container-runtime wrote it, as the job
 # of CI does before this target, and on the default engine otherwise, as remote-runtime
 # does; the toolchain module that the test release builds with is downloaded first.
+STORE_IMAGES = $(shell sed -n 's/^\t\(Postgres\|ObjectStore\)Image *= "\(.*\)"$$/\2/p' internal/container/store.go)
 .PHONY: systemd-units
 systemd-units:
 	$(MAKE) --no-print-directory runtime-files
@@ -400,6 +405,8 @@ systemd-units:
 	cp -RL $$(go env GOROOT) $$m/share/go && chmod -R u+w $$m/share/go && \
 	mkdir -p $$m/share/case && AIOPS_CASE_PACK=$$m/share/case go test -count=1 -run '^TestPackTheRemoteExample$$' ./cmd/aiopsctl && \
 	mkdir -p $$m/share/release && AIOPS_CASE_RELEASE=$$m/share/release go test -count=1 -timeout 40m -run '^TestBuildTheTestRelease$$' ./cmd/aiopsctl && chmod -R a+rX $$m/share/release && \
+	ids=$$(for i in $(STORE_IMAGES); do docker image inspect -f '{{.Id}}' $$i 2>/dev/null || { docker pull -q $$i >/dev/null && docker image inspect -f '{{.Id}}' $$i; } || exit 1; done) && \
+	docker save -o $$m/share/stores.tar $$ids && chmod a+r $$m/share/stores.tar && \
 	src=$$(go env GOMODCACHE) && GOMODCACHE=$$m/share/mod GOPROXY=file://$$src/cache/download GOSUMDB=off GOFLAGS=-modcacherw go mod download && chmod -R a+rX $$m/share/mod && \
 	printf '%s\n' "$$MACHINE_JOB" > $$m/share/job.sh && \
 	printf 'instance-id: aiops-systemd-units\nlocal-hostname: aiops-machine\n' > $$m/seed/meta-data && \
@@ -436,8 +443,9 @@ peer-check:
 # step: a Go test builds aiopsctl, makes a throwaway $AIOPS_HOME trust the manifest it
 # embeds through a key made in the test, and runs plugin check on every plugin under
 # plugins/ and examples/; a T3 boot runs a row of each, in the test binary or in the cli
-# profile of that aiopsctl. -short skips both cases, so this target fails, and does not
-# skip, when they do not run. make check needs no container runtime: on a host with
+# profile of that aiopsctl; a third case has plugin check lint the migrations of a plugin
+# that leaves its schema (ADR-064 decision 27). -short skips the cases, so this target
+# fails, and does not skip, when they do not run. make check needs no container runtime: on a host with
 # none, step 7 of plugin check of remote code is not run, which the case prints and
 # passes, unless AIOPS_PLUGIN_CHECK_RUNTIME is "required", the switch of ADR-061
 # decision 62 that the test job of CI sets, with the pinned runtime, so that a step
@@ -453,9 +461,9 @@ plugin-check: python-env
 	rm -rf examples/stamper-remote/wheels; mkdir -p examples/stamper-remote/wheels; \
 	cp $(WHEELHOUSE)/grpcio-*.whl $(WHEELHOUSE)/protobuf-*.whl $(WHEELHOUSE)/typing_extensions-*.whl \
 		$(PYLOCAL)/wheelhouse/aiops_sdk-*.whl examples/stamper-remote/wheels/; \
-	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
+	out=$$(go test -count=1 -v -timeout 20m -run '^(TestPluginCheckOnEveryPlugin|TestPluginCheckFlagsForeignSchemaAndPolicy|TestBootOfEachPluginsRow)$$' ./cmd/aiopsctl 2>&1); s=$$?; \
 	echo "$$out"; [ $$s -eq 0 ] && ! echo "$$out" | grep -q -- '--- SKIP' && \
-		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 2 ]
+		[ $$(echo "$$out" | grep -c -- '^--- PASS: Test') -eq 3 ]
 
 # The pinned interpreter (ADR-041 decisions 30 and 46; ADR-063 decisions 27, 34 and 37;
 # G4-D2): CPython 3.12.16 of python-build-standalone release 20261201, the one supported
@@ -641,242 +649,22 @@ test-stores-clean:
 	@if [ -f $(RUNTIME_DIR)/env ]; then set -a; . $(RUNTIME_DIR)/env; set +a; fi; \
 	go run ./tools/teststores -state "$(RUNTIME_DIR)/stores.owner" -clean
 
-# `make infra-suites` is the infra-suites job (ADR-064 decision 55): the S3 group-1
-# store-backed cases that exist, with stores.env from `make test-stores` sourced for the
-# run and the stores it started removed on exit. It fails, and does not skip, when the
-# DSN or the S3 endpoint is unset or one of the required cases does not pass: output is kept with -v and a
-# `--- SKIP` line, a failing go test, or a missing PASS line fails the target.
-# The T3 boot includes the remote Python example, even on a fresh CI runner.
-.PHONY: infra-suites
-infra-suites: python-env test-stores
-	@set -a; . $(PYENV) || exit 1; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+# `make infra-suites` runs the store-backed suites of S3 (ADR-064 decision 55), the cases
+# of scripts/ci/infra-suites.sh, and `make infra-suites-1` to `-4` a part of them each: the
+# job infra-suites runs the parts, one in each job of its matrix, since the whole takes
+# over ten minutes. Each target starts the stores for itself, sources stores.env, and
+# removes what it started on exit, so none needs another. It fails, and does not skip,
+# when the DSN or the S3 endpoint is unset or a required case does not pass. One checkout
+# has one set of stores: parts that run in it at the same time take a RUNTIME_DIR each, or
+# both stores as given. The T3 boot includes the remote Python example, even on a fresh CI
+# runner.
+INFRA_SUITES := infra-suites-1 infra-suites-2 infra-suites-3 infra-suites-4
+.PHONY: infra-suites $(INFRA_SUITES)
+infra-suites $(INFRA_SUITES): python-env
+	@make --no-print-directory test-stores || exit 1; \
 	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
-	if [ -z "$$AIOPS_TEST_DSN" ]; then echo 'infra-suites: AIOPS_TEST_DSN is unset; the group-1 store-backed suites need the test store' >&2; exit 1; fi; \
-	if [ -z "$$AIOPS_TEST_S3" ]; then echo 'infra-suites: AIOPS_TEST_S3 is unset; the group-4 store-backed suites need the object test store' >&2; exit 1; fi; \
-	s=0; \
-	go test -count=1 ./internal/container ./tools/teststores || s=$$?; \
-	out=$$(go test -count=1 -v -run '^TestObjectStoreAnswersOnS3$$' ./tools/teststores 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestObjectStoreAnswersOnS3 ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(cd sdk/testkit && go test -race -count=1 -v ./sqlfake 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOpenOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestProvisionSchemaOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestTwoInstancesOnOneServerOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestFourKeysOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestConformanceOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestTypedOperationsOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestProvisionThroughAMigratorOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestAFileReachesTheRowsOfEveryTenantOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestApplyNamespaceAfterAnEndBetweenStepsOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestNamespaceVersionsAndRightsOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestGrantNamespaceRunsAgainAfterADeadlockOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestTwoInstancesOfAnEventsProviderOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestBootstrap(OnDSN|TwoDBConnectIsolationOnDSN|RoleSwitchingOnDSN)$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBootstrapOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBootstrapTwoDBConnectIsolationOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBootstrapRoleSwitchingOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(SQLPlatform|LeaseDoneClosesOnSessionLoss|ReleasedLeaseFreesTheLock)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSQLPlatformOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestLeaseDoneClosesOnSessionLossOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestReleasedLeaseFreesTheLockOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestConformance$$' ./plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/limiter ./plugins/jobs-queue ./plugins/events-outbox ./test/dist/plugins/events-poll ./plugins/secrets 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	[ "$$(printf '%s\n' "$$out" | grep -c -- '^--- PASS: TestConformance ')" -eq 8 ] || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestConformance$$' ./plugins/blob-s3 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '^--- PASS: TestConformance ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(Durable(OnDSN|LeaderLockOnDSN)|StaticMigratorOnDSN|IdleLeaderLosesLockOnDSN|KVPostgresOnDSN|KVPostgresSuiteOnDSN|LimiterSuiteOnDSN|LimiterOnDSN|SecretsSuiteOnDSN|SecretsOnDSN)$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDurableOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDurableLeaderLockOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestStaticMigratorOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestIdleLeaderLosesLockOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestKVPostgresOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestKVPostgresSuiteOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestLimiterSuiteOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestLimiterOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSecretsSuiteOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSecretsOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(JobsQueue(Suite|Schema|Replica|StopKeepsWork|Retention|Bucket|TenantColumn|RunsAConsumer|UniqueUnderLoad|UnloadsInAnOutage|IdleKind|OldJobIsNotHeldBack|Rescue)|StatefulTx)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueSuiteOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueSchemaOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueReplicaOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueStopKeepsWorkOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueRetentionOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueBucketOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueTenantColumnOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueRunsAConsumerOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueUniqueUnderLoadOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueUnloadsInAnOutageOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueIdleKindOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueOldJobIsNotHeldBackOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestJobsQueueRescueOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestStatefulTxOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestEventsOutbox(Suite|RegistersAgain|KeepsUp|Restarts|TwoProcesses|)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsOutboxSuiteOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsOutboxOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsOutboxRegistersAgainOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsOutboxKeepsUpOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsOutboxRestartsOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsOutboxTwoProcessesOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestPassOnDSN$$' ./plugins/events-outbox/internal/core 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPassOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(MigratorSchemaKeepsItsOwnRights|OldBinaryRunsOnNewerSchema|ParticipantWithoutSchemaGetsItsRole|BadModuleDoesNotStopTheOthers|MigrationCannotCommit|RegistryKeepsNamespaces|PluginThatLeavesTheDriverAppliesItsNextVersion)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestMigratorSchemaKeepsItsOwnRightsOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOldBinaryRunsOnNewerSchemaOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestParticipantWithoutSchemaGetsItsRoleOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBadModuleDoesNotStopTheOthersOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestMigrationCannotCommitOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRegistryKeepsNamespacesOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPluginThatLeavesTheDriverAppliesItsNextVersionOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(StandbyIsActiveAndWithholdsDurable|StandbyTakesOver|LeaderRecoversAfterSessionLoss|ExpansionRetriesAfterAnOutage|RefusedRowIsNotTriedAgain|DetachIsTriedAgainAfterAnOutage|RestoredCandidateLosesItsRoles|RowMountedDuringTheFirstTerm|RestoredCandidateOfALostTerm|LeaderRefusesACatalogWithoutItsColumn|SlowRowTakesNoTimeOfTheOthers|RowThatNeverEndsHoldsUpNothing|OperationWaitsOnceForSlowRows|DurableSuite)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestStandbyIsActiveAndWithholdsDurableOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestStandbyTakesOverOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestLeaderRecoversAfterSessionLossOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestExpansionRetriesAfterAnOutageOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRefusedRowIsNotTriedAgainOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDetachIsTriedAgainAfterAnOutageOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRestoredCandidateLosesItsRolesOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDurableSuiteOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRowMountedDuringTheFirstTermOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRestoredCandidateOfALostTermOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestLeaderRefusesACatalogWithoutItsColumnOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSlowRowTakesNoTimeOfTheOthersOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRowThatNeverEndsHoldsUpNothingOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOperationWaitsOnceForSlowRowsOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(DurablePurge|InterruptedPurge|RegistryFollowsTheVersionTable|PurgeAfterRestartNamesTheMissingKind|PurgeKeepsTheSchemaOfAnotherTenant|PurgeForAnUnknownTenantDropsNothing|PurgeOfAProviderKeepsTheSharedOutbox|PurgeEndsWithItsContext)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDurablePurgeOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestInterruptedPurgeOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRegistryFollowsTheVersionTableOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPurgeAfterRestartNamesTheMissingKindOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPurgeKeepsTheSchemaOfAnotherTenantOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPurgeOfAProviderKeepsTheSharedOutboxOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPurgeEndsWithItsContextOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestPurgeForAnUnknownTenantDropsNothingOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(RemoveDetachesDisableKeeps|StandbyBootsAndServes|RefusedMigrationIsNamedToTheOperator|SlowMigrationDoesNotStopBoot|DurableRemountedInAnOutage|ReloadWithAWrongDSNIsRolledBack|SecretRefBehindTheLeaderNamesTheCycle)OnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRemoveDetachesDisableKeepsOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestStandbyBootsAndServesOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRefusedMigrationIsNamedToTheOperatorOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSlowMigrationDoesNotStopBootOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDurableRemountedInAnOutageOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestReloadWithAWrongDSNIsRolledBackOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSecretRefBehindTheLeaderNamesTheCycleOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestOutbox(NamespaceOnDSN|SQL(OnDSN|PassesTheSuiteOnDSN|RelayRegistersAgainOnDSN))$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOutboxNamespaceOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOutboxSQLOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOutboxSQLRelayRegistersAgainOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestOutboxSQLPassesTheSuiteOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestDurableReloadOnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDurableReloadOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestRemoteDurableOnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRemoteDurableOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestKVSwapThatRestartsItsDatabaseOnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestKVSwapThatRestartsItsDatabaseOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestKVSwapOnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestKVSwapOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestEventsSwapOnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEventsSwapOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestEnableEventsPollLiveOnDSN$$' ./test/dist 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestEnableEventsPollLiveOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestRelayOnDSN$$' ./test/dist/plugins/events-poll 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRelayOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestSQLPostgresOnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSQLPostgresOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(AsRestoresTheCallersRole|AsRestoresAfterErrorAndPanic|UnloadWaitsForAnAdmittedCommit|CommitRefusedAfterUnload|MaintainTakesNoCallerLease|ListenLeavesNoSessionState|UpsertKeepsTwoTenantsApart|SameTableNameInTwoSchemas|Arbitration|DrainedAnswersAfterUnload)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestAsRestoresTheCallersRoleOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestAsRestoresAfterErrorAndPanicOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestUnloadWaitsForAnAdmittedCommitOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestCommitRefusedAfterUnloadOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestMaintainTakesNoCallerLeaseOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestListenLeavesNoSessionStateOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestUpsertKeepsTwoTenantsApartOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSameTableNameInTwoSchemasOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestArbitrationOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestDrainedAnswersAfterUnloadOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(cd sdk && go test -race -count=1 -v -run '^Test(CheckCatalogRefusesMissingTableAndColumn|UpsertWithoutTenantIndexRefused)OnDSN$$' ./def/sql/v0/driver 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestCheckCatalogRefusesMissingTableAndColumnOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestUpsertWithoutTenantIndexRefusedOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestRolePoolIsResetOnSchemaNotice$$' ./plugins/sql-postgres 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestRolePoolIsResetOnSchemaNotice ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^Test(SQLDriverWaitsForRolesAndNamespaces|ParticipantWithoutSchemaReachesNoTableByName|CatalogOfTheBinaryIsChecked|FullPoolHoldsUpNoCheck|NoTenantReachesNoRow|MigrationEndsWithItsConsumer)OnDSN$$' ./cmd/aiopsctl/smokeboot 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestSQLDriverWaitsForRolesAndNamespacesOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestParticipantWithoutSchemaReachesNoTableByNameOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestCatalogOfTheBinaryIsCheckedOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestFullPoolHoldsUpNoCheckOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestNoTenantReachesNoRowOnDSN ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestMigrationEndsWithItsConsumerOnDSN ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestBoot$$' ./internal/authoring 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBoot ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestBootsTheShippedDevProfile$$' ./cmd/aiops 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBootsTheShippedDevProfile ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestBootOfEachPluginsRow$$' ./cmd/aiopsctl 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestBootOfEachPluginsRow ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(go test -race -count=1 -v -run '^TestPluginCheckOnEveryPlugin$$/^plugins$$/^(durable|sql-postgres|sql-platform|tenant-handle)$$' ./cmd/aiopsctl 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	for p in durable sql-postgres sql-platform tenant-handle; do printf '%s\n' "$$out" | grep -q -- "--- PASS: TestPluginCheckOnEveryPlugin/plugins/$$p " || ok=0; done; \
-	[ $$ok -eq 1 ] || s=1; \
-	out=$$(MATRIX_STEP=S3 go test -race -count=1 -v -run '^Test(FailureMatrix|KernelDBOutage)$$' ./test/failure-matrix 2>&1); c=$$?; printf '%s\n' "$$out"; \
-	ok=1; [ $$c -eq 0 ] || ok=0; printf '%s\n' "$$out" | grep -q -- '--- SKIP' && ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestFailureMatrix ' || ok=0; \
-	printf '%s\n' "$$out" | grep -q -- '--- PASS: TestKernelDBOutage ' || ok=0; \
-	[ $$ok -eq 1 ] || s=1; \
-	exit $$s
+	set -a; . $(PYENV) || exit 1; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	scripts/ci/infra-suites.sh $@
 
 # `make check` runs its steps in one recipe under a shell trap that stops the stores
 # that test-stores started, on success and on failure (ADR-064 decision 55).
@@ -923,7 +711,7 @@ check-steps:
 	$(KC) modfile sdk/testkit $(MOD)/sdk $(MOD)/sdk/kernel go.uber.org/goleak github.com/jackc/pgx/v5 github.com/jackc/pgpassfile github.com/jackc/pgservicefile github.com/jackc/puddle/v2 golang.org/x/sync golang.org/x/text
 	@# ADR-063 decisions 7 and 43: the closed require list of each remote module, which
 	@# gains a line only with the code that needs it.
-	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
+	$(KC) modfile sdk/remote $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remotehost $(MOD)/sdk/testkit google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
 	$(KC) modfile sdk/remotehost $(MOD)/sdk $(MOD)/sdk/kernel $(MOD)/sdk/remote google.golang.org/protobuf google.golang.org/grpc golang.org/x/net golang.org/x/sys golang.org/x/text google.golang.org/genproto/googleapis/rpc
 	@# ADR-063 decision 36: the caps that S2b grows or adds were settled at the S2b exit
 	@# on 2026-12-15, each the measured count plus ten per cent, rounded up to the next
@@ -960,7 +748,8 @@ check-steps:
 	@# ADR-063 decision 29: the mark of a test that is expected to fail, a package that S2b
 	@# adds, at its exit cap under decision 36.
 	$(KC) lines sdk/testkit/expectfail 200
-	$(KC) lines sdk/testkit/sqlfake 300
+	$(KC) lines sdk/testkit/sqlfake 300 embedded
+	$(KC) lines sdk/testkit/sqlfake/embedded 500
 	@# ADR-063 decision 36: the packages that S2b adds, each at its exit cap
 	@# from its first commit: a directory that is not in the tree yet holds no line. The
 	@# kernel side of the protocol and the adapter generator, whose directories the
@@ -1003,7 +792,7 @@ check-steps:
 	@# ADR-064 decision 54: provisional caps of S3 group 1 for sql, durable and their
 	@# providers.
 	$(KC) lines sdk/def/sql/v0 800 fake conformance driver
-	$(KC) lines sdk/def/sql/v0/driver 2500
+	$(KC) lines sdk/def/sql/v0/driver 2800
 	$(KC) lines sdk/def/sql/v0/fake 800
 	$(KC) lines sdk/def/sql/v0/conformance 1700
 	$(KC) lines plugins/sql-postgres 2500
@@ -1011,7 +800,7 @@ check-steps:
 	$(KC) lines sdk/def/durable/v0 500 fake conformance
 	$(KC) lines sdk/def/durable/v0/fake 500
 	$(KC) lines sdk/def/durable/v0/conformance 1000
-	$(KC) lines plugins/durable:plugins/durable/internal/core 2600 internal
+	$(KC) lines plugins/durable:plugins/durable/internal/core 2700 internal
 	$(KC) lines sdk/def/kv/v0 300 fake conformance
 	$(KC) lines sdk/def/kv/v0/fake 300
 	$(KC) lines sdk/def/kv/v0/conformance 700

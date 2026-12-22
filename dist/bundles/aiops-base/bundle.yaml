@@ -7,10 +7,12 @@
 # whose consumers emit in every role and whose deliver jobs run on the worker role
 # (03-c3-kernel.md:552). Group 4 adds kek-local-file, whose key is the 32 bytes of the file
 # kek-key, secrets, and limiter, which serves the whole of a rate until its replicas say how
-# many processes there are, all three in every role (:552). The connection strings are file
-# references named through config-refs (ADR-064 decision 23). Group 5 adds http-server, whose
-# role says which of the three listeners it opens (03-c3-kernel.md:554); they are on the
-# loopback address until a site opens them. No later-group row is listed here.
+# many processes there are, all three in every role (:552), and blob-s3, whose four files
+# name one bucket of an S3-compatible endpoint and a key for it; the row dials nothing
+# before a call. The connection strings are file references named through config-refs
+# (ADR-064 decision 23). Group 5 adds http-server, whose role says which of the three
+# listeners it opens (03-c3-kernel.md:554); they are on the loopback address until a site
+# opens them. No later-group row is listed here.
 - insert:
     - id: sql-postgres
       plugin: aiops/sql-postgres
@@ -54,3 +56,7 @@
     - id: limiter
       plugin: aiops/limiter
       roles: [edge, api, worker]
+    - id: blob-s3
+      plugin: aiops/blob-s3
+      roles: [edge, api, worker]
+      config: {endpoint: "${file:s3-endpoint}", bucket: "${file:s3-bucket}", accessKey: "${file:s3-access-key}", secretKey: "${file:s3-secret-key}"}

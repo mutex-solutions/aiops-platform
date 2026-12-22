@@ -129,6 +129,9 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 	case *remotev0.PluginFrame_ConfigUpdated:
 		c.answered(f, "ConfigUpdated")
 	case *remotev0.PluginFrame_Deactivated:
+		c.mu.Lock()
+		c.logs = false
+		c.mu.Unlock()
 		c.answered(f, "Deactivated")
 	case *remotev0.PluginFrame_Pong:
 		select {
@@ -145,6 +148,8 @@ func (c *Conn) handle(f *remotev0.PluginFrame) {
 		}
 	case *remotev0.PluginFrame_Callback:
 		c.callback(f, m.Callback)
+	case *remotev0.PluginFrame_Logs:
+		c.log(m.Logs)
 	case *remotev0.PluginFrame_Result:
 	default:
 		c.answer(f, nil, remote.Status{Code: codes.Unimplemented, Reason: remote.ReasonUnknown, Message: "a frame of a kind that the kernel does not know"})
@@ -158,8 +163,24 @@ func (c *Conn) answer(f *remotev0.PluginFrame, payload []byte, st remote.Status)
 
 // mine says whether id is the activation of the session and that activation is ACTIVE on
 // the wire (decision 9). The caller holds c.mu.
-func (c *Conn) mine(id *remotev0.ActivationId) bool {
-	return c.active && id != nil && bytes.Equal(id.Replica, c.p.Activation.Replica[:]) && id.Epoch == c.p.Activation.Epoch
+func (c *Conn) mine(id *remotev0.ActivationId) bool { return c.active && c.is(id) }
+
+// is says whether id is the activation of the session.
+func (c *Conn) is(id *remotev0.ActivationId) bool {
+	return id != nil && bytes.Equal(id.Replica, c.p.Activation.Replica[:]) && id.Epoch == c.p.Activation.Epoch
+}
+
+// log hands the data of l to the caller's hook, where l is of the activation and came from
+// its Activate to its Deactivated, so that the lines of the plugin's Apply and of its
+// disposers reach the row. Any other is dropped: a Logs is never answered and breaks no
+// rule (decision 9, its note of 2026-12-23).
+func (c *Conn) log(l *remotev0.Logs) {
+	c.mu.Lock()
+	ok := c.logs && c.is(l.Activation) && c.p.Logs != nil
+	c.mu.Unlock()
+	if ok {
+		c.hook("Logs", func() { c.p.Logs(c.ctx, l.Data) })
+	}
 }
 
 // register is the status of the Result of r, or false where r broke a rule, or the
@@ -421,7 +442,7 @@ func (c *Conn) Activate(ctx context.Context, generation string, config []byte) e
 		return ErrNoDeadline
 	}
 	c.mu.Lock()
-	c.active = !c.ending
+	c.active, c.logs = !c.ending, !c.ending
 	re := c.re
 	c.re = 0
 	c.mu.Unlock()

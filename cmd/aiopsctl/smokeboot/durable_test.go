@@ -434,6 +434,31 @@ func TestLeaderRecoversAfterSessionLossOnDSN(t *testing.T) {
 	}
 }
 
+// Operations that follow each other faster than the leader pauses between two tries do not
+// put the next try off.
+func TestLeaderReturnsBetweenOperationsOnDSN(t *testing.T) {
+	s := newSite(t)
+	l := s.process(ledger)
+	k := l.consume()
+	l.start()
+	s.active(l.f)
+	login, _ := s.db.BootstrapRole(driver.PrincipalPlatformLogin)
+	s.exec("ALTER ROLE " + login + " NOLOGIN")
+	s.endSession()
+	s.until("a try in the outage", func() bool { return strings.Contains(fmt.Sprint(l.launch.Waits()), "permitted to log in") })
+	s.exec("ALTER ROLE " + login + " LOGIN")
+	s.until("a leader", func() bool {
+		if _, err := l.candidate([]module{ledger}); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.RolledBack}); err != nil {
+			t.Fatal(err)
+		}
+		_, purge := k.held()
+		return purge != nil
+	})
+}
+
 // A row that an outage kept from its schema gets it once the database answers again, with
 // no change of the composition. The launcher names why it waits.
 func TestExpansionRetriesAfterAnOutageOnDSN(t *testing.T) {
@@ -611,6 +636,263 @@ func TestOperationWaitsOnceForSlowRowsOnDSN(t *testing.T) {
 		t.Errorf("the operation took %s and the slow row had %d tries, want one second for one more", took, during-4)
 	}
 	s.until("the next try of the loop", func() bool { return tries.Load() > during })
+}
+
+// While an operation is in flight nothing that it brought is detached, neither by the tries of
+// the loop for a slow row beside it nor by a term that begins meanwhile (ADR-064 decision 28).
+func TestOperationKeepsTheRolesOfItsCandidateOnDSN(t *testing.T) {
+	s := newSite(t)
+	blocked := slowly("aiops/blocked", time.Hour)
+	l := s.process(blocked)
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	s.until("a slow row", func() bool { return len(l.launch.Waits()) == 1 })
+	g, err := l.candidate([]module{blocked, ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeps := s.keepsRole("p_ledger")
+	time.Sleep(3 * time.Second) // the loop tries each second at first
+	keeps("beside a slow row")
+	s.endSession()
+	s.until("the loss of the term", func() bool { return strings.Contains(fmt.Sprint(l.launch.Waits()), "session") })
+	s.until("the next term", func() bool {
+		return !strings.Contains(fmt.Sprint(l.launch.Waits()), "session") && len(l.launch.Waits()) == 1
+	})
+	keeps("in the next term")
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.RollbackFailed}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	keeps("after a rollback that failed")
+	if err := l.commit(g); err != nil {
+		t.Fatal(err)
+	}
+	keeps("after the commit")
+	t.Run("of a leader that it restarts", func(t *testing.T) { operationRestartsTheLeader(t) })
+	t.Run("of a leader that it restarts beside a long migration", operationWaitsForItsOwnRow)
+	t.Run("of a leader that lost its term", operationEndsTheFirstPass)
+	t.Run("of a leader that it brings", func(t *testing.T) { operationBringsTheLeader(t) })
+}
+
+// keepsRole returns a check that the grant of role is the one of now: one that is taken and
+// given again is another row of the catalog. The one with ADMIN is of the login that made the role.
+func (s *site) keepsRole(role string) func(when string) {
+	s.t.Helper()
+	grant := func() (oid string) {
+		s.t.Helper()
+		if err := s.admin.QueryRow(s.t.Context(), "SELECT coalesce(string_agg(m.oid::text, ' '), 'none') FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid WHERE r.rolname = $1 AND NOT m.admin_option",
+			s.db.RolePrefix+role).Scan(&oid); err != nil {
+			s.t.Fatal(err)
+		}
+		return oid
+	}
+	first := grant()
+	return func(when string) {
+		s.t.Helper()
+		if got := grant(); first == "none" || got != first {
+			s.t.Errorf("%s: the login holds the role of the candidate by the grant %s, and had %s", when, got, first)
+		}
+	}
+}
+
+// counted is a module whose one version never ends, with the number of its tries.
+func counted(id string) (module, *atomic.Int32) {
+	tries := &atomic.Int32{}
+	return module{id: id, version: 1, migrator: func(ctx context.Context, _ sql.Tx, _ sd.MigrationStep) error {
+		tries.Add(1)
+		<-ctx.Done()
+		return ctx.Err()
+	}}, tries
+}
+
+// An operation that changes the row of durable, too, is in flight for the next activation as it
+// was for the last one.
+func operationRestartsTheLeader(t testing.TB) {
+	s := newSite(t)
+	blocked, tries := counted("aiops/blocked")
+	l := s.process(blocked)
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	restart := func(wait string) {
+		t.Helper()
+		if err := l.f.Update(t.Context(), map[string]any{"rolePrefix": s.db.RolePrefix, "bootWait": wait}); err != nil {
+			t.Fatal(err)
+		}
+		s.active(l.f)
+	}
+	g, err := l.candidate([]module{blocked, ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeps := s.keepsRole("p_ledger")
+	restart("2s")
+	during := tries.Load()
+	time.Sleep(3 * time.Second)
+	keeps("under the next activation")
+	if n := tries.Load() - during; n != 0 {
+		t.Errorf("the loop tried the slow row %d times during the operation", n)
+	}
+	begun := time.Now()
+	if err := l.commit(g); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begun); took > time.Second {
+		t.Errorf("the end of the operation took %s", took)
+	}
+	keeps("after the commit")
+	s.until("the next try of the loop", func() bool { return tries.Load() > during })
+
+	// What a restored candidate brought is known after two restarts, the one of the rollback
+	// among them.
+	extra := slowly("aiops/extra", 0)
+	if g, err = l.candidate([]module{blocked, ledger, extra}); err != nil {
+		t.Fatal(err)
+	}
+	restart("1s")
+	l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: l.rows([]module{blocked, ledger}), Unmounted: g.Rows[2:]}) // composed and disabled
+	restart("2s")
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.RolledBack}); err != nil {
+		t.Fatal(err)
+	}
+	s.want("record", `SELECT state FROM durable.durable_schema WHERE plugin_id = 'aiops/extra'`, "detached")
+}
+
+// A row that an operation brings has no limit, also where the operation restarts the leader,
+// whose first pass makes the row.
+func operationWaitsForItsOwnRow(t *testing.T) {
+	s := newSite(t)
+	l := s.process()
+	l.launch.Boot() // the start of durable waits for bootWait alone from here on
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	long := slowly("aiops/long", 3*time.Second)
+	g := composition.Generation{Scope: composition.ScopeProcess, Rows: l.rows([]module{long})}
+	l.comp.Mount(composition.ScopeProcess, g.Rows)
+	if err := l.f.Update(t.Context(), map[string]any{"rolePrefix": s.db.RolePrefix, "bootWait": "1100ms"}); err != nil {
+		t.Fatal(err)
+	}
+	s.active(l.f)
+	if v, waits := l.mem.SchemaVersion(long.id), l.launch.Waits(); v != 1 || len(waits) != 0 {
+		t.Errorf("the verdict finds the new row at version %d and rows that wait for %q, want 1 and none", v, waits)
+	}
+	if err := l.commit(g); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The first pass of a term ends with the operation whose rows it waits for, and the leader
+// goes on without the one that never ends.
+func operationEndsTheFirstPass(t *testing.T) {
+	s := newSite(t)
+	l := s.process()
+	k := l.consume()
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.Running, Stage: reload.StageApply}); err != nil {
+		t.Fatal(err)
+	}
+	blocked, tries := counted("aiops/blocked")
+	l.comp.Mount(composition.ScopeProcess, l.rows([]module{blocked}))
+	s.endSession()
+	s.until("the first pass of the next term", func() bool { return tries.Load() == 1 })
+	time.Sleep(3 * time.Second) // longer than bootWait
+	if _, purge := k.held(); purge != nil || tries.Load() != 1 {
+		t.Errorf("the pass gave up its row before the operation ended: %d tries", tries.Load())
+	}
+	l.comp.Mount(composition.ScopeProcess, l.rows(nil))
+	begun := time.Now()
+	if err := l.reload.Progress(t.Context(), reload.Result{Status: reload.RolledBack}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begun); took > 2*time.Second {
+		t.Errorf("the end of the operation took %s", took)
+	}
+	s.until("a leader", func() bool { _, purge := k.held(); return purge != nil })
+}
+
+// A leader that comes with the operation heard nothing of it, and leaves what else it brought
+// as it is. The end of the operation waits for no try of a slow row.
+func operationBringsTheLeader(t testing.TB) {
+	s := newSite(t)
+	blocked, tries := counted("aiops/blocked")
+	l := s.process(blocked)
+	g, err := l.candidate([]module{blocked, ledger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.startWith(map[string]any{"bootWait": "1s"})
+	s.active(l.f)
+	keeps := s.keepsRole("p_ledger")
+	s.until("a try of four seconds", func() bool { return tries.Load() == 5 })
+	keeps("beside a slow row")
+	begun := time.Now()
+	if err := l.commit(g); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begun); took > 2*time.Second {
+		t.Errorf("the end of the operation took %s", took)
+	}
+	keeps("after the commit")
+}
+
+// A row whose first try of the loop runs when an operation begins, as one of a group that
+// came up after the boot, is slow for the operation as well: it waits for it once.
+func TestOperationMeetsTheFirstTryOfARowOnDSN(t *testing.T) {
+	s := newSite(t)
+	var tries atomic.Int32
+	blocked := module{id: "aiops/blocked", version: 1, migrator: func(ctx context.Context, _ sql.Tx, _ sd.MigrationStep) error {
+		tries.Add(1)
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	l := s.process()
+	const bootWait = 2 * time.Second
+	l.startWith(map[string]any{"bootWait": bootWait.String()})
+	s.active(l.f)
+	time.Sleep(bootWait) // what is mounted from here on is left to the loop
+	rows := l.rows([]module{blocked})
+	l.comp.Mount(composition.ScopeProcess, rows)
+	l.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: rows})
+	if err := l.loader.Create(t.Context(), loader.EntrySpec{ID: "group", Plugin: "test/row", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.until("the first try", func() bool { return tries.Load() == 1 })
+	begun := time.Now()
+	l.compose(blocked, ledger)
+	if took := time.Since(begun); took > bootWait*3/2 || l.mem.SchemaVersion(ledger.id) != 1 {
+		t.Errorf("the operation took %s and left the new row at version %d, want %s and 1", took, l.mem.SchemaVersion(ledger.id), bootWait)
+	}
+	during := tries.Load()
+	s.until("the next try of the loop", func() bool { return tries.Load() > during })
+}
+
+// A purge ends the try of a slow row, which it would wait for, and the loop goes on after it.
+func TestPurgeDoesNotWaitForASlowRowOnDSN(t *testing.T) {
+	s := newSite(t)
+	var tries atomic.Int32
+	blocked := module{id: "aiops/blocked", version: 1, migrator: func(ctx context.Context, _ sql.Tx, _ sd.MigrationStep) error {
+		tries.Add(1)
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	l := s.process(blocked)
+	l.startWith(map[string]any{"bootWait": "1s"})
+	k := l.consume()
+	s.active(l.f)
+	s.until("a try of eight seconds", func() bool { return tries.Load() == 4 })
+	_, purge := k.held()
+	begun := time.Now()
+	if _, err := purge.Purge(t.Context(), "aiops/none", "default"); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begun); took > 2*time.Second {
+		t.Errorf("the purge of a scope that holds nothing took %s", took)
+	}
+	s.until("the next try of the loop", func() bool { return tries.Load() == 5 })
 }
 
 // What a candidate brought is detached when it is restored, also when the leader lost its

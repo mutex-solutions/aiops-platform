@@ -1154,6 +1154,7 @@ var firstPartyEmbedded = []struct{ pattern, reason string }{
 	{"dist/profiles/**", "a profile shipped with the release"},
 	{"templates/**", "a template of aiopsctl plugin new"},
 	{"sdk/def/events/v0/sql/*.sql", "the SQL of the outbox that the events definition owns (ADR-064 decision 12)"},
+	{"sdk/def/sql/v0/driver/bootstrap.sql", "the bootstrap of the site database's roles, which the release ships (ADR-064 decision 23)"},
 	{"internal/builder/stdnotices.txt", "the first-party list of the Go standard library file paths whose headers carry third-party notices, written by StdNotices (ADR-044 decision 27); not the upstream notice content"},
 }
 

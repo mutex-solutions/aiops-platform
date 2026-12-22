@@ -1,0 +1,28 @@
+# The descriptor set of the proto of a definition marked callback, notes, as the compiler
+# writes it: field types that no contribution has, and a call that answers nothing.
+file {
+  name: "sdk/def/notes/v0/notes.proto"
+  package: "aiops.def.notes.v0"
+  message_type {
+    name: "ReadRequest"
+    field { name: "key" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "key" }
+  }
+  message_type {
+    name: "ReadReply"
+    field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_BYTES json_name: "value" }
+    field { name: "found" number: 2 label: LABEL_OPTIONAL type: TYPE_BOOL json_name: "found" }
+  }
+  message_type {
+    name: "WriteRequest"
+    field { name: "key" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING json_name: "key" }
+    field { name: "value" number: 2 label: LABEL_OPTIONAL type: TYPE_BYTES json_name: "value" }
+    field { name: "ttl_nanos" number: 3 label: LABEL_OPTIONAL type: TYPE_INT64 json_name: "ttlNanos" }
+  }
+  message_type { name: "WriteReply" }
+  service {
+    name: "Notes"
+    method { name: "Read" input_type: ".aiops.def.notes.v0.ReadRequest" output_type: ".aiops.def.notes.v0.ReadReply" }
+    method { name: "Write" input_type: ".aiops.def.notes.v0.WriteRequest" output_type: ".aiops.def.notes.v0.WriteReply" }
+  }
+  syntax: "proto3"
+}

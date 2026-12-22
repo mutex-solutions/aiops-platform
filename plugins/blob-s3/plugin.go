@@ -52,6 +52,10 @@ const (
 	maxPut = 5 << 30
 	// purgePage is how many objects one list of a purge asks for, the most that S3 gives.
 	purgePage = 1000
+	// purgeAgain is how often a purge deletes an object that the list still holds, and
+	// purgePause the wait before each time.
+	purgeAgain = 3
+	purgePause = time.Second
 	// unloadGrace is how long a call may go on once the row unloads. It is less than the drain
 	// deadline of dist/limits.yaml, past which the kernel takes the row for leaked.
 	unloadGrace = 3 * time.Second
@@ -136,6 +140,7 @@ func (r *row) drained(ctx context.Context) (bool, error) {
 
 // reconcile is what the row declares to durable. A prefix needs no making, and a purge deletes
 // every object of scope and of the tenant of ctx, those that are written meanwhile included.
+// A server that takes a delete and lists the object on ends it with an error.
 // ponytail: one by one; the call that deletes a thousand when a scope holds many thousands.
 func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) error {
 	if op != sd.OpPurge {
@@ -146,9 +151,17 @@ func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) erro
 		if err != nil {
 			return err
 		}
+		first, again := "", 0
 		for {
 			keys, err := r.client.List(ctx, prefix, purgePage)
 			if err != nil || len(keys) == 0 {
+				return err
+			}
+			if keys[0] != first {
+				first, again = keys[0], 0
+			} else if again++; again == purgeAgain {
+				return fmt.Errorf("blob-s3: the server deletes an object and still lists it, after %d tries, with %d objects in the page", again, len(keys))
+			} else if err := pause(ctx, purgePause); err != nil {
 				return err
 			}
 			for _, key := range keys {
@@ -160,6 +173,18 @@ func (r *row) reconcile(ctx context.Context, op sd.Operation, scope string) erro
 	})
 }
 
+// pause waits for d, or returns the error of ctx when that ends first.
+func pause(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // prefix is where the objects of scope and of the tenant of ctx are. A scope is always
 // owner/name and a tenant one segment, so no prefix begins another.
 func prefix(ctx context.Context, scope string) (string, error) {
@@ -168,7 +193,7 @@ func prefix(ctx context.Context, scope string) (string, error) {
 		return "", blob.ErrTenantRequired
 	}
 	tenant := url.PathEscape(h.Tenant())
-	if strings.Trim(tenant, ".") == "" { // "." and ".." are no name in a path
+	if strings.Trim(tenant, ".") == "" || blob.Reserved(tenant) { // "." and ".." are no name in a path
 		tenant = strings.ReplaceAll(tenant, ".", "%2E")
 	}
 	return root + tenant + "/" + scope + "/", nil

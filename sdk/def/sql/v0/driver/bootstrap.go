@@ -4,6 +4,7 @@ package driver
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"regexp"
@@ -123,48 +124,23 @@ func RoleNameOfBootstrap(prefix string, p Principal) (string, error) {
 	return BootstrapRole(prefix, p.Name)
 }
 
-// Bootstrap creates the six site principals and database grants in a single
-// transaction on a disposable database (ADR-064 decision 23).
+// BootstrapSQL is the bootstrap file, the one text that a release ships and that every
+// suite, smoke boot and exit runs (ADR-064 decision 23).
+//
+//go:embed bootstrap.sql
+var BootstrapSQL string
+
+// Bootstrap runs BootstrapSQL for the role prefix in tx, on the database of tx, as a
+// superuser.
 func Bootstrap(ctx context.Context, tx pgx.Tx, prefix string) error {
 	if err := ValidateRolePrefix(prefix); err != nil {
 		return err
 	}
-	var dbName string
-	if err := tx.QueryRow(ctx, "SELECT current_database()").Scan(&dbName); err != nil {
-		return fmt.Errorf("driver: read the throwaway database name: %w", err)
+	if _, err := tx.Exec(ctx, "SELECT set_config('aiops.bootstrap_role_prefix', $1, true)", prefix); err != nil {
+		return fmt.Errorf("driver: bootstrap of %s: %w", prefix, err)
 	}
-	role := func(name string) string {
-		r, err := BootstrapRole(prefix, name)
-		if err != nil {
-			panic(err) // prefix validated above and name is a principal constant
-		}
-		return pgx.Identifier{r}.Sanitize()
-	}
-	owner := role(PrincipalMigrationOwner)
-	migrationLogin := role(PrincipalMigrationLogin)
-	roleAdmin := role(PrincipalRoleAdmin)
-	platformRole := role(PrincipalPlatformRole)
-	platformLogin := role(PrincipalPlatformLogin)
-	runtimeLogin := role(PrincipalRuntimeLogin)
-	db := pgx.Identifier{dbName}.Sanitize()
-	stmts := []string{
-		"CREATE ROLE " + owner + " NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + migrationLogin + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + roleAdmin + " LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS",
-		"ALTER ROLE " + roleAdmin + " SET createrole_self_grant = ''",
-		"CREATE ROLE " + platformRole + " NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + platformLogin + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + runtimeLogin + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
-		"GRANT " + owner + " TO " + migrationLogin + " WITH INHERIT FALSE, SET TRUE, ADMIN FALSE",
-		"GRANT " + platformRole + " TO " + platformLogin + " WITH INHERIT FALSE, SET TRUE, ADMIN FALSE",
-		"GRANT CREATE ON DATABASE " + db + " TO " + owner,
-		"REVOKE CONNECT, TEMPORARY ON DATABASE " + db + " FROM PUBLIC",
-		"GRANT CONNECT ON DATABASE " + db + " TO " + migrationLogin + ", " + roleAdmin + ", " + platformLogin + ", " + runtimeLogin,
-	}
-	for _, st := range stmts {
-		if _, err := tx.Exec(ctx, st); err != nil {
-			return fmt.Errorf("driver: bootstrap of %s: %w", prefix, err)
-		}
+	if _, err := tx.Exec(ctx, BootstrapSQL); err != nil {
+		return fmt.Errorf("driver: bootstrap of %s: %w", prefix, err)
 	}
 	return nil
 }

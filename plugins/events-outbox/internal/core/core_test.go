@@ -161,7 +161,7 @@ func TestElsewhere(t *testing.T) {
 func TestJobThatMeetsTheAttemptBeforeIt(t *testing.T) {
 	k := topicKey{"reader", "work"}
 	r := &row{live: map[topicKey]*subscriber{k: {running: map[string]context.CancelFunc{"s": func() {}}}}}
-	if s, _, _, wait := r.begin(t.Context(), work{Subscription: "s"}, k); s != nil || wait > 2*time.Second {
+	if s, _, _, _, wait := r.begin(t.Context(), work{Subscription: "s"}, k); s != nil || wait > 2*time.Second {
 		t.Errorf("a job whose subscription is at work gets the subscriber %v and waits %s, want none and a second or two", s, wait)
 	}
 }

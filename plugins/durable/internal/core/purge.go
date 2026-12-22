@@ -128,7 +128,9 @@ func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Drop
 	if err != nil {
 		return nil, fmt.Errorf("durable: mint tenant %q: %w", tenant, err)
 	}
-	// No candidate expands beside it. The wait ends with the row that asked (ADR-062 decision 29).
+	// No candidate expands beside it, and the loop yields to it. The wait ends with the row that
+	// asked (ADR-062 decision 29).
+	defer a.interrupt()()
 	if err := a.lock(ctx); err != nil {
 		return nil, err
 	}

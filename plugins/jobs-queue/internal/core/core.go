@@ -2,8 +2,9 @@
 
 // Package core is the provider behind plugins/jobs-queue: core.go holds the row, its
 // config and the purge, view.go what a consumer gets, client.go the client of River that
-// works the jobs, handlers.go the handler table, schedule.go the periodic schedules,
-// bucket.go the token bucket, kinds.go the names and migrate.go the schema.
+// works the jobs, beat.go the signs of life of the clients, handlers.go the handler table,
+// schedule.go the periodic schedules, bucket.go the token bucket, kinds.go the names and
+// migrate.go the schema.
 package core
 
 import (
@@ -42,8 +43,9 @@ type Config struct {
 	Workers int `json:"workers" default:"10"`
 	// JobTimeout ends the context of an attempt.
 	JobTimeout time.Duration `json:"jobTimeout" default:"15m"`
-	// RescueAfter is how long an attempt may run before the leader takes its process for
-	// dead and gives the job to another one. The default is jobTimeout and an hour.
+	// RescueAfter is how long an attempt may run before the leader takes it for stuck and
+	// gives the job to another one. The default is jobTimeout and an hour. The jobs of a
+	// process that is gone wait for about a minute and a half, however long this is.
 	RescueAfter time.Duration `json:"rescueAfter"`
 	// SoftStop is how long a running handler has before its context ends when the row
 	// unloads. The drain deadline of the launcher has to be five seconds longer, in which
