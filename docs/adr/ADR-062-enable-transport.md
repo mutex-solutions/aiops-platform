@@ -274,6 +274,8 @@
    changed or removed. A reader ignores a field it does not know, and a row answers an
    `op` or a `command` it does not serve with `request`, whose text names those it
    serves. The golden test of decision 18 holds every form that version 1 has had.
+   Note of 2026-12-22: two more `op` values join version 1, `drained` and `purge`, with
+   a reply line of their own each (addition of that date at the end).
 7. **The reply carries the reload `Result`**, field for field, with two renderings:
 
    | JSON field | From `reload.Result` |
@@ -290,7 +292,9 @@
 
    `causes` is a closed list. From the `reload` definition: `queue-full`, `closed`,
    `nested`, `unknown`, `abandoned`, `verdict`, `denied`, `rollback` and `state-unknown`,
-   one for each exported error of `sdk/def/reload/v0/reload.go` that the error matches.
+   and from its version 0.3 `not-drained`, the refusal of a durable swap (added on
+   2026-12-22; ADR-064 decision 30), one for each exported error of
+   `sdk/def/reload/v0/reload.go` that the error matches.
    From the transport: `peer` (decision 5), `busy` (decision 4), `request` (a malformed
    or oversized request, an `op` or `command` the row does not serve, or no request
    within its deadline) and `version` (a `v` the row does not serve; the text names the
@@ -302,7 +306,8 @@
    same file holds a type for the two fields of `<home>/run/status.json` that the client
    reads (decision 9), `phase` and `profile`; the client imports no package of `boot` or
    `internal/`. A test of `internal/serve`, which writes the file, decodes each status it
-   writes into that type and fails when a field is missing or a value differs.
+   writes into that type and fails when a field is missing or a value differs. Note of
+   2026-12-22: from `reload` 0.3 the type holds `role` too, which decision 28 reads.
 
    At `502a355` the `reload` definition records version 0.1, so the wire types raise it
    to 0.2 (ADR-060 decision 7), and standing rule 4 of ADR-060 decision 32 applies: the
@@ -472,7 +477,11 @@
     `plugin-manager`, which audits and submits them (`02:208`; `03:71`; `08:723`); the
     commit that moves the four commands there removes `reload-socket` from `aiops-core`,
     its consumer binding, its vet entries and the wire types, and edits `00:275` back. The
-    S6a ADR fixes that request.
+    S6a ADR fixes that request. Note of 2026-12-22 (ADR-064 decisions 30 and 32): the
+    sentence "Until S6a the socket carries only the submissions of the four commands" is
+    replaced. Until S6a the socket carries the submissions of the four commands, the
+    read-only request `drained` and the request `purge`, and nothing else; the addition of
+    that date fixes both, and both leave with the row at S6a.
 
 ### What the transport depends on
 
@@ -881,6 +890,11 @@ to a question, the decision here settles it.
     list in the vet package allows per plugin id under the reserved owner `aiops`. At S2a
     the list holds one entry, `net.ListenUnix` for `aiops/reload-socket`; `http-server`
     joins it with its own ADR at S3. `07:471`, `07:1400` and `08:1258` state the rule.
+    Note of 2026-12-22: the entry joined with ADR-064 decision 17, in group 5 of S3.
+    `aiops/http-server` may call `net.Listen`, and nothing else of decision 13. The three
+    listeners of the process are its own, and every route of another row goes through its
+    `http` key. The cases `TestHTTPServerListenerAdmitted` and `TestOtherListenerRefused`
+    of `internal/vet` hold the entry to that id and that call.
 
 22. **The client's dial is one named exception to the dial rule** (Q4 (a)). When the dial
     rule of `07:1400` and harness:58 is built, the operations plugin of ADR-060 decision
@@ -939,3 +953,100 @@ that brings that table to the ADRs accepted on 2026-11-23; and the lines of ADR-
 name the transport ADR, its table of submission outcomes and its item on `tree
 --effects`, to the commit that brings ADR-061 to this ADR (decision 16). An option the
 owner did not choose edits nothing.
+
+## Addition of 2026-12-22 (S3, groups 3 and 7; ADR-064 decisions 30, 32 and 51; ADR-042)
+
+Status: dated addition of 2026-12-22 under the owner's delegation of 2026-12-05, accepted
+before the code of either request merges (ADR-064 decisions 2 and 51). It adds two
+requests to version 1 under the rule of decision 6 and changes the sentence of decision 15
+that its note names. Decisions 1 to 5, the socket, its lock and its checks, and decision
+13, the vet rule, hold as written: neither request opens a second listener or admits
+another peer. `definition.yaml` of `reload` records the minor that carries each (ADR-060,
+addition of the same date).
+
+28. **`drained`, read-only** (decided under the owner's delegation of 2026-12-05, for the
+    form). `profile render` asks it before a durable swap (ADR-064 decision 30).
+    - The request is `{"v":1,"op":"drained"}`, with no `command` and no `id`.
+    - The answer is one line and the row closes: `{"v":1,"drained":[...]}`, one member for
+      each durable-class key that a row of the running process provides, sorted by key and
+      then by row, each `{"key","row","plugin","registered","drained","error"}`. The list
+      is present and empty when no row provides one. `registered` is false for a provider
+      that registered no `Drained()` with the launcher, and `drained` is then false, as it
+      is with a non-empty `error` when the call failed: only a true answer is a yes.
+    - The row submits nothing, and no generation is composed. It asks the launcher through
+      `reload`, so its needs stay `reload` and `cmdline`, and allows 5 s for the answers
+      together.
+    - The client is `profile render`, for a candidate that swaps the provider of a
+      durable-class key, when a process runs that profile on the home (decision 9). It
+      tries once, with no `--connect-wait`: a render changes nothing and can be run again.
+      Its text names each swap and one of three outcomes. `Drained()` is true. `Drained()`
+      is false or failed, which is an error of the render. Or it is not evaluated, a
+      warning with its reason: no running process; a process that did not answer; or a
+      process that refused the op with `request`, as one of an earlier release does.
+    - What the client compares (decided under the owner's delegation of 2026-12-05). A
+      provider is a row and its plugin, as at admit. The answer says what runs, and the
+      candidate is composed for the role that `status.json` gives, since a process answers
+      for the rows of its own role; a render for other roles would name swaps that the
+      process does not make, or miss one that it does. A process that was started with
+      patches is compared like any other: a render that leaves them out is a candidate
+      without them, and says so where they hold a provider. With no answer nothing says what
+      ran before. The render then compares the candidate with what the files of the home
+      compose without the patches, the bundles directory and the distribution of the
+      request, and names each swap that these bring. For every other durable-class key of
+      the candidate, one warning says that a swap would not show, so a swap that the files
+      of the home already hold is never passed over in silence. The keys are those that
+      `launch.KeyProviders` marks `Durable`, from the signed manifest of the render.
+      Alternatives: to name the known swaps alone, which says nothing of the commonest one,
+      an edited layer of the home on a stopped site; or to have the process write what it
+      composed to a file of the home, a new file format for a warning.
+    - The client gives the whole request 10 s, the read bound and the bound of the answers
+      together. `profile verify` prints departures alone and does not ask. A request
+      `drained` with a `command` or an `id` is refused with `request`.
+    - Options: (a) one answer for every key; (b) a request that names a key, which needs
+      a connection for each and lets two answers come from two moments. Taken: (a).
+
+29. **`purge`** (ADR-042; ADR-064 decision 32).
+    - The request is `{"v":1,"op":"purge","scope":"<id>"}`: a plugin id or the id of an
+      installed artifact. An absent or empty scope, or one longer than a plugin id may be,
+      is refused with `request`. The request names no tenant. The row passes `default`, the
+      only tenant until S4b, which adds a field for `--tenant`.
+    - The answer is one line and the row closes:
+      `{"v":1,"purged":{"scope":"<id>","namespaces":[{"kind","name"}]}}`, with what was
+      dropped, or an error line. An empty list says that nothing was recorded for the
+      scope.
+    - Three causes join the closed list of decision 7: `in-use`, when the scope has a row
+      in the composition (ADR-042 decision 3), whose text names the rows; `no-reconciler`,
+      whose text names the kind (ADR-042 decision 4); and `unavailable`, when no `durable`
+      row serves this process. Any other failure is an error line with no cause, and the
+      purge can be run again.
+    - The row takes `durablePurge` in a `When` sub-fiber, as a bound consumer listed in the
+      distribution manifest. It therefore mounts and serves the other requests in a
+      composition without `durable`, and answers `unavailable` to this one. The causes are
+      those of the `durable` definition's errors, which the row maps itself, since the
+      `reload` definition does not import `durable`.
+    - The row sets no bound on a purge. It ends when it is done or when the row or
+      `durable` unloads, so an unload waits for no purge. A client that goes away does not
+      stop it, as it does not stop a submission (decision 10).
+    - A purge writes no file of the home and is no submission to the reload queue, so it
+      composes, judges and restores nothing. `durable` runs it under the lock of its own
+      reconciliation, so a generation that mounts rows meanwhile waits there, or finds the
+      scope purged.
+    - `aiopsctl` sends the request once and never again by itself. An end of file before
+      the answer, or `--wait` elapsed, leaves the outcome unknown; the command says so,
+      says that a purge can be run again, and exits 1.
+    - Options for the route: (a) an op of this socket; (b) and (c) as ADR-064 decision 32
+      lists them. Taken there: (a).
+
+    Note of 2026-12-22: built, in the minor 0.3 of `reload` that `drained` joined, as no
+    release served it. A `command` or an `id` beside the scope is refused with `request`, as
+    for `drained`, and a scope has at most 257 bytes, an owner and a name of 128 each
+    (ADR-048 decision 29). The connection of a client that goes away keeps its place until
+    its purge ends, so the bound of 8 connections bounds the purges that wait as well. For
+    the unload that waits for no purge, `durable` gives up the wait for its lock when the
+    context of the purge ends (each decided under the owner's delegation of 2026-12-05).
+
+The golden file of decision 18 gains the lines of both requests, their answers and the
+three causes. No line that it holds changes. **Tests** that each fail on their base: the
+round trip of every new form; `drained` against the real row, with a true answer, a false
+one and a provider with no registration; `purge` against the real row, for each cause and
+with a client that leaves; and the cycle test of the row with and without `durable`.

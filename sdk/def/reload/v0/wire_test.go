@@ -32,18 +32,31 @@ var errOf = map[string]error{
 	reload.CauseQueueFull: reload.ErrQueueFull, reload.CauseClosed: reload.ErrClosed, reload.CauseNested: reload.ErrNested,
 	reload.CauseUnknown: reload.ErrUnknown, reload.CauseAbandoned: reload.ErrAbandoned, reload.CauseVerdict: reload.ErrVerdict,
 	reload.CauseDenied: reload.ErrDenied, reload.CauseRollback: reload.ErrRollback, reload.CauseStateUnknown: reload.ErrStateUnknown,
+	reload.CauseNotDrained: reload.ErrNotDrained,
 }
 
-// transport lists the causes of the transport with a text the row may give.
+// transport lists the causes of the transport and of a purge with a text the row may give.
 var transport = map[string]string{
 	reload.CausePeer:    "reload-socket: the peer runs as uid 0, not as the site user's uid 1000",
 	reload.CauseBusy:    "reload-socket: 8 connections are open; try again",
 	reload.CauseRequest: "reload-socket: unknown op \"purge\"; version 1 serves submit and await",
 	reload.CauseVersion: "reload-socket: version 2 is not served; this row serves version 1",
+
+	reload.CauseInUse:        "durable: the scope has a row in the running composition: acme/ledger: rows [ledger]",
+	reload.CauseNoReconciler: "durable: no reconciler declared for the kind: kind [kv] of acme/ledger",
+	reload.CauseUnavailable:  "reload-socket: no durable row serves this process",
 }
 
 var statuses = []reload.Status{reload.Queued, reload.Running, reload.Passed, reload.RolledBack,
 	reload.RollbackFailed, reload.Rejected, reload.Abandoned}
+
+// drained is an answer of each kind, not in the order of the wire.
+var drained = []launch.DrainedAnswer{
+	{Key: "kv", Row: "kv-test", Plugin: "aiops-test/kv-test"},
+	{Key: "kv", Row: "kv-postgres", Plugin: "aiops/kv-postgres", Registered: true, Drained: true},
+	{Key: "jobs", Row: "jobs-queue", Plugin: "aiops/jobs-queue", Registered: true, Err: "the store does not answer"},
+	{Key: "events", Row: "events-outbox", Plugin: "aiops/events-outbox", Registered: true},
+}
 
 func digestOf(b byte) launch.Digest {
 	var d launch.Digest
@@ -109,6 +122,13 @@ func forms() []form {
 		out = append(out, form{"request submit " + c, reload.Request{V: 1, Op: reload.OpSubmit, Command: c}})
 	}
 	out = append(out, form{"request await", reload.Request{V: 1, Op: reload.OpAwait, ID: 7}})
+	out = append(out, form{"request drained", reload.Request{V: 1, Op: reload.OpDrained}},
+		form{"reply drained", reload.Reply{V: 1, Drained: reload.EncodeDrained(drained)}},
+		form{"reply drained of no provider", reload.Reply{V: 1, Drained: reload.EncodeDrained(nil)}},
+		form{"request purge", reload.Request{V: 1, Op: reload.OpPurge, Scope: "acme/ledger"}},
+		form{"reply purged", reload.Reply{V: 1, Purged: &reload.WirePurged{Scope: "acme/ledger",
+			Namespaces: []reload.WireNamespace{{Kind: "schema", Name: "acme__ledger"}, {Kind: "kv", Name: "acme/ledger"}}}}},
+		form{"reply purged of nothing", reload.Reply{V: 1, Purged: &reload.WirePurged{Scope: "acme/ledger", Namespaces: []reload.WireNamespace{}}}})
 	for _, s := range statuses {
 		w := reload.EncodeResult(result(s))
 		out = append(out, form{"reply result " + string(s), reload.Reply{V: 1, Result: &w}})
@@ -119,7 +139,7 @@ func forms() []form {
 	for _, c := range slices.Sorted(maps.Keys(transport)) {
 		out = append(out, form{"reply error " + c, reload.Reply{V: 1, Error: reload.NewError(transport[c], c)}})
 	}
-	out = append(out, form{"status running", reload.ProcessStatus{Phase: "running", Profile: "dev"}})
+	out = append(out, form{"status running", reload.ProcessStatus{Phase: "running", Profile: "dev", Role: "all"}})
 	return out
 }
 
@@ -313,6 +333,66 @@ func TestWireDecodersRefuseBytesAfterTheObject(t *testing.T) {
 		}
 		if _, err := reload.DecodeReply([]byte(`{"v":1,"error":{"text":"x","causes":[]}}` + after + "\n")); err == nil {
 			t.Errorf("DecodeReply of a reply and %q = nil error", after)
+		}
+	}
+}
+
+// The answer to drained is a reply line of its own, in the form that ADR-062 decision 28
+// writes: every member holds each of its fields, and a list that is empty is present, so a
+// tree with no durable-class provider is not taken for a line of another form.
+func TestWireDrainedIsAReplyOfItsOwn(t *testing.T) {
+	for _, line := range []string{
+		`{"v":1,"drained":[]}`,
+		`{"v":1,"drained":[{"key":"kv","row":"kv-postgres","plugin":"aiops/kv-postgres","registered":true,"drained":true,"error":""}]}`,
+	} {
+		r, err := reload.DecodeReply([]byte(line + "\n"))
+		if got := string(reload.Line(r)); err != nil || got != line+"\n" {
+			t.Errorf("%s reads and writes back as %q, %v", line, got, err)
+		}
+	}
+	for _, bad := range []string{`{"v":1,"drained":null}`, `{"v":1,"drained":[],"error":{"text":"x","causes":[]}}`, `{"v":1,"drained":[],"result":{}}`} {
+		if _, err := reload.DecodeReply([]byte(bad)); err == nil {
+			t.Errorf("DecodeReply(%s) = nil error", bad)
+		}
+	}
+}
+
+// Only a registered Drained() that answered true with no error is a yes on the wire,
+// whatever the other fields of an answer say.
+func TestWireDrainedIsTrueOnlyForAYes(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		for _, answered := range []bool{false, true} {
+			for _, failed := range []string{"", "down"} {
+				got := reload.EncodeDrained([]launch.DrainedAnswer{{Key: "kv", Registered: registered, Drained: answered, Err: failed}})
+				if want := registered && answered && failed == ""; len(got) != 1 || got[0].Drained != want || got[0].Registered != registered || got[0].Error != failed {
+					t.Errorf("registered %v, drained %v, error %q goes as %+v", registered, answered, failed, got)
+				}
+			}
+		}
+	}
+}
+
+// The answer to purge is a reply line of its own, in the form that ADR-062 decision 29
+// writes. A list that is empty is present: it says that nothing was on record.
+func TestWirePurgedIsAReplyOfItsOwn(t *testing.T) {
+	const request = `{"v":1,"op":"purge","scope":"acme/ledger"}` + "\n"
+	if r, err := reload.DecodeRequest([]byte(request)); err != nil || string(reload.Line(r)) != request {
+		t.Errorf("%s reads and writes back as %q, %v", request, reload.Line(r), err)
+	}
+	for _, line := range []string{
+		`{"v":1,"purged":{"scope":"acme/ledger","namespaces":[]}}`,
+		`{"v":1,"purged":{"scope":"acme/ledger","namespaces":[{"kind":"schema","name":"acme__ledger"},{"kind":"kv","name":"acme/ledger"}]}}`,
+	} {
+		r, err := reload.DecodeReply([]byte(line + "\n"))
+		if got := string(reload.Line(r)); err != nil || got != line+"\n" {
+			t.Errorf("%s reads and writes back as %q, %v", line, got, err)
+		}
+	}
+	for _, bad := range []string{`{"v":1,"purged":null}`, `{"v":1,"purged":{"scope":"acme/ledger"}}`,
+		`{"v":1,"purged":{"scope":"acme/ledger","namespaces":[]},"error":{"text":"x","causes":[]}}`,
+		`{"v":1,"purged":{"scope":"acme/ledger","namespaces":[]},"drained":[]}`} {
+		if _, err := reload.DecodeReply([]byte(bad)); err == nil {
+			t.Errorf("DecodeReply(%s) = nil error", bad)
 		}
 	}
 }

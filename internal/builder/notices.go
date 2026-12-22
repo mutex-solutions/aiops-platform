@@ -30,7 +30,7 @@ import (
 //     <file>.NOTICE under the toolchain module;
 //   - NOTICE: the notice files aggregated, each under the module and path it comes
 //     from, then one line per MPL-2.0 module with its exact version and its source,
-//     the module zip that the build checked (MPL-2.0 §3.2);
+//     the module zip that the build checked, and its URL (MPL-2.0 §3.2);
 //   - <name>.spdx.json: an SBOM, SPDX 2.3 in JSON, of the binary name and each module
 //     it links, the toolchain module among them, with its version, sum and detected
 //     licence, created at created, its namespace the digest of its content.
@@ -62,8 +62,8 @@ func Notices(dir, name string, pkgs []Package, l Licences, created time.Time) ([
 	for _, path := range sortedKeys(mods) {
 		if m := mods[path]; slices.Contains(strings.Split(l.Modules[path], " "), "MPL-2.0") {
 			mpl = append(mpl, m)
-			fmt.Fprintf(&notice, "\n%s %s is under MPL-2.0, linked unmodified; its source is the module zip %s@%s (%s), which whoever distributes %s keeps beside it.\n",
-				m.Path, m.Version, m.Path, m.Version, m.Sum, name)
+			fmt.Fprintf(&notice, "\n%s %s is under MPL-2.0, linked unmodified; its source is the module zip %s@%s (%s), %s, which whoever distributes %s keeps beside it.\n",
+				m.Path, m.Version, m.Path, m.Version, m.Sum, zipURL(m.Path, m.Version), name)
 		}
 	}
 	sbom, err := spdxOf(name, components(pkgs, l), created)
@@ -89,6 +89,15 @@ func components(pkgs []Package, l Licences) []component {
 		out = append(out, component{name: path, version: m.Version, sum: m.Sum, licence: l.Modules[path]})
 	}
 	return out
+}
+
+// zipURL returns where the module proxy serves the zip of a module.
+func zipURL(path, version string) string {
+	esc, err := module.EscapePath(path)
+	if err != nil {
+		return "NOASSERTION"
+	}
+	return "https://proxy.golang.org/" + esc + "/@v/" + version + ".zip"
 }
 
 // spdxOf returns the SBOM of name, a binary or an image: one package for it, which the
@@ -123,9 +132,7 @@ func spdxOf(name string, cs []component, created time.Time) ([]byte, error) {
 		p := pkg{SPDXID: fmt.Sprintf("SPDXRef-Package-%d", len(packages)), Name: c.name, VersionInfo: c.version, DownloadLocation: none,
 			LicenseConcluded: cmp.Or(c.licence, none), LicenseDeclared: none, CopyrightText: none}
 		if c.version != "" {
-			if esc, err := module.EscapePath(c.name); err == nil {
-				p.DownloadLocation = "https://proxy.golang.org/" + esc + "/@v/" + c.version + ".zip"
-			}
+			p.DownloadLocation = zipURL(c.name, c.version)
 			p.ExternalRefs = []any{map[string]string{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
 				"referenceLocator": "pkg:golang/" + c.name + "@" + c.version}}
 		}

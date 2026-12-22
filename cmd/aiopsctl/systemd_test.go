@@ -246,9 +246,9 @@ var systemdCases = []struct {
 }{
 	// The unit that the service manager runs is the rendered one: the pinned digest, the
 	// user of the template, the one bind and the network of the unit name; plugin start
-	// then runs no fragment, leaves the one container and attaches the kernel container,
-	// on Docker by a detach from none and the wait, on Podman by a connect with no wait;
-	// enable reaches ACTIVE, and under SELinux the directory of the instance carries
+	// then runs no fragment, leaves the one container and attaches the kernel container
+	// by a connect with no detach and no wait on both runtimes; enable reaches ACTIVE,
+	// and under SELinux the directory of the instance carries
 	// container_file_t, which its user reads.
 	{"plugin start on the unit that root enabled", func(w *unitWorld) {
 		_, digest, _ := strings.Cut(w.imageRef(), "@")
@@ -265,8 +265,8 @@ var systemdCases = []struct {
 		}
 		id := docker(w.t, "inspect", "--format", "{{.Id}}", w.unit)
 		out := w.start()
-		if !strings.Contains(out, "running "+w.id) || !strings.Contains(out, "kernel container "+w.kernel+": attached") || strings.Contains(out, "waiting 5 s") == w.podman {
-			w.t.Errorf("plugin start: %q; want running, attached, and the wait on Docker alone", out)
+		if !strings.Contains(out, "running "+w.id) || !strings.Contains(out, "kernel container "+w.kernel+": attached") || strings.Contains(out, "waiting 5 s") {
+			w.t.Errorf("plugin start: %q; want running, attached, and no wait", out)
 		}
 		if again := docker(w.t, "inspect", "--format", "{{.Id}}", w.unit); again != id {
 			w.t.Errorf("plugin start replaced the container %s with %s", id, again)

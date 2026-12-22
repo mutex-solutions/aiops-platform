@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +15,9 @@ import (
 	"testing/fstest"
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	loaderdef "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
 )
 
 // refsReadyKey is the configRefsReady of the fake, as config-refs declares its own.
@@ -28,10 +32,21 @@ var refsCheckKey = kernel.NewKey[interface {
 // errRefsUnresolved stands in for the definition's ErrUnresolved.
 var errRefsUnresolved = errors.New("reference does not resolve")
 
-type fakeCheck struct{}
+// refsResolversKey is the registry of the fake, declared as the definition declares its
+// key; the resolver is the fake's own, so a registration only says that there is one.
+var refsResolversKey = kernel.NewKey[func()]("configRefsResolvers", 0, kernel.ProviderBound(), kernel.ConsumerBound())
 
-func (fakeCheck) Check(_ context.Context, cfg any, decode func(any) error) error {
-	v, err := resolveRefs(cfg)
+// fakeCheck is the dry run of the fake; seen, when set, gets each config that it checks.
+type fakeCheck struct {
+	up   *atomic.Bool
+	seen func(any)
+}
+
+func (f fakeCheck) Check(_ context.Context, cfg any, decode func(any) error) error {
+	if f.seen != nil {
+		f.seen(cfg)
+	}
+	v, err := resolveRefs(cfg, f.up.Load())
 	if err != nil || decode == nil {
 		return err
 	}
@@ -39,14 +54,21 @@ func (fakeCheck) Check(_ context.Context, cfg any, decode func(any) error) error
 }
 
 // fakeRefs stands in for the config-refs row: it signals that it entered Apply, waits
-// for gate, resolves a ${env:X} reference to "resolved-X" and fails a secret one, and
-// provides configRefsReady and the dry run of the same resolution.
+// for gate, resolves a ${env:X} reference to "resolved-X", and ${secret:held} too once a
+// row registered through refsResolversKey, fails any other secret one, and provides
+// configRefsReady and the dry run of the same resolution.
 func fakeRefs(entered chan<- struct{}, gate <-chan struct{}) ModuleEntry {
+	return fakeRefsSeen(entered, gate, nil)
+}
+
+func fakeRefsSeen(entered chan<- struct{}, gate <-chan struct{}, seen func(any)) ModuleEntry {
 	p := kernel.Define(kernel.Plugin{
 		ID:       ConfigRefsID,
-		Provides: []kernel.AnyKey{refsReadyKey, refsCheckKey},
+		Inject:   []kernel.Dep{kernel.Need(launch.AvailabilityRecheckKey)},
+		Provides: []kernel.AnyKey{refsReadyKey, refsCheckKey, refsResolversKey},
 		Hooks:    []kernel.HookUse{kernel.InternalConfig.Use(kernel.DefaultStage)},
 		Apply: func(c *kernel.Context, _ any) error {
+			var up atomic.Bool
 			entered <- struct{}{}
 			select {
 			case <-gate:
@@ -54,26 +76,39 @@ func fakeRefs(entered chan<- struct{}, gate <-chan struct{}) ModuleEntry {
 				return c.Std().Err()
 			}
 			kernel.InternalConfig.On(c, kernel.DefaultStage, func(_ context.Context, raw any, _ kernel.Next[any]) (any, error) {
-				return resolveRefs(raw)
+				return resolveRefs(raw, up.Load())
 			})
-			return errors.Join(refsCheckKey.Provide(c, fakeCheck{}), refsReadyKey.Provide(c, struct{}{}))
+			recheck := launch.AvailabilityRecheckKey.Of(c)
+			register := func() {
+				up.Store(true)
+				if err := recheck.Recheck(refsReadyKey); err != nil {
+					panic(err)
+				}
+			}
+			// The intercept that the launcher gives a waiting row, as the key table holds the key.
+			ready := func(caller *kernel.Context) bool {
+				waits := slices.ContainsFunc(kernel.Intercepts[any](caller, refsReadyKey), func(v any) bool { return mapsEqual(v, map[string]any{"secret": true}) })
+				return !waits || up.Load()
+			}
+			return errors.Join(refsCheckKey.Provide(c, fakeCheck{&up, seen}), refsResolversKey.Provide(c, register),
+				refsReadyKey.Provide(c, struct{}{}, kernel.Available(ready)))
 		},
 	})
-	return ModuleEntry{ID: ConfigRefsID, Module: "example.test/refs", Version: "v0.1.0", Plugin: p,
-		Provides: []string{configRefsReady, configRefsDryRun}, Hooks: []HookDecl{{Hook: "internal/config", StageName: "default"}}}
+	return ModuleEntry{ID: ConfigRefsID, Module: "example.test/refs", Version: "v0.1.0", Plugin: p, Needs: []string{launch.AvailabilityRecheckKey.Name()},
+		Provides: []string{configRefsReady, configRefsDryRun, refsResolversKey.Name()}, Hooks: []HookDecl{{Hook: "internal/config", StageName: "default"}}}
 }
 
-func resolveRefs(v any) (any, error) {
+func resolveRefs(v any, resolver bool) (any, error) {
 	switch x := v.(type) {
 	case launch.Ref:
-		if x.Scheme != "env" {
-			return nil, fmt.Errorf("reference %s:%s: %w", x.Scheme, x.Name, errRefsUnresolved)
+		if x.Scheme != "env" && (x.Refused != "" || !resolver || x.Entry == (kernel.Entry{}) || x.Name != "held") {
+			return nil, fmt.Errorf("reference %s:%s (%s): %w", x.Scheme, x.Name, x.Refused, errRefsUnresolved)
 		}
 		return "resolved-" + x.Name, nil
 	case map[string]any:
 		out := map[string]any{}
 		for k, e := range x {
-			r, err := resolveRefs(e)
+			r, err := resolveRefs(e, resolver)
 			if err != nil {
 				return nil, err
 			}
@@ -93,7 +128,9 @@ func refsFixture(t *testing.T, bundle string, extra ...ModuleEntry) *fixture {
 	t.Helper()
 	f := newFixture(t, bundle, extra...)
 	f.dist.SealedHooks = []HookListeners{{Hook: "internal/config", Plugins: []string{ConfigRefsID}}}
-	f.dist.Providers = []Binding{{Key: configRefsDryRun, Plugins: []string{ConfigRefsID}}, {Key: configRefsReady, Plugins: []string{ConfigRefsID}}}
+	f.dist.Providers = []Binding{{Key: configRefsDryRun, Plugins: []string{ConfigRefsID}}, {Key: configRefsReady, Plugins: []string{ConfigRefsID}},
+		{Key: refsResolversKey.Name(), Plugins: []string{ConfigRefsID}}}
+	f.dist.Consumers = append(f.dist.Consumers, Binding{Key: launch.AvailabilityRecheckKey.Name(), Plugins: []string{ConfigRefsID}})
 	return f
 }
 
@@ -658,4 +695,480 @@ func TestStaticGraphHasConfigRefsReady(t *testing.T) {
 	if code := stopAndWait(t, f, done); code != ExitOK {
 		t.Fatalf("exit %d", code)
 	}
+}
+
+// The rows of the tests on secret references (ADR-064 decision 38): config-refs, the
+// probe, and store, whose key the resolver's row needs.
+const (
+	secretBase = `- insert:
+    - {id: refs, plugin: aiops/config-refs, roles: [api]}
+    - {id: probe, plugin: t/probe, roles: [api]}
+    - {id: store, plugin: t/store, roles: [api]}
+`
+	secretsRow = "    - {id: secrets, plugin: t/secrets, roles: [api]}\n"
+	heldRow    = "    - {id: user, plugin: t/rec, roles: [api], config: {note: \"${secret:held}\"}}\n"
+	noResolver = "no resolver of `secret` is composed"
+)
+
+// secretRun is a run with a plugin t/secrets, which needs the registry of the resolvers
+// and the key store and registers its resolver, unless apply says otherwise. got has the
+// config of each apply of t/rec, seen the configs that the dry run checked, and loaded the
+// entries that the launcher handed the loader.
+type secretRun struct {
+	f      *fixture
+	l      launched
+	got    chan any
+	done   <-chan int
+	mu     sync.Mutex
+	seen   []any
+	loaded []loaderdef.EntrySpec
+}
+
+func newSecretRun(t *testing.T, bundle string, apply func(c *kernel.Context) error, extra ...ModuleEntry) *secretRun {
+	t.Helper()
+	s := &secretRun{got: make(chan any, 16)}
+	if apply == nil {
+		apply = func(c *kernel.Context) error { refsResolversKey.Of(c)(); return nil }
+	}
+	entered, gate := make(chan struct{}, 4), make(chan struct{})
+	close(gate)
+	refs := fakeRefsSeen(entered, gate, func(cfg any) { s.mu.Lock(); s.seen = append(s.seen, cfg); s.mu.Unlock() })
+	secrets := toy(toySpec{id: "t/secrets", needs: []kernel.AnyKey{refsResolversKey, storeKey}, apply: func(c *kernel.Context, _ any) error { return apply(c) }})
+	s.f = refsFixture(t, bundle, append([]ModuleEntry{refs, secrets, recorder("t/rec", s.got), probe(&s.l)}, extra...)...)
+	bindLaunch(s.f, "t/probe")
+	s.f.dist.Consumers = append(s.f.dist.Consumers, Binding{Key: refsResolversKey.Name(), Plugins: []string{"t/secrets"}})
+	mk := s.f.reg.LoaderConfig
+	s.f.reg.LoaderConfig = func(rows []loaderdef.EntrySpec, batch BatchFunc, plugins map[string]kernel.Plugin, remote func(id string, report func(string)) (kernel.Plugin, error)) any {
+		s.mu.Lock()
+		s.loaded = rows
+		s.mu.Unlock()
+		return mk(rows, batch, plugins, remote)
+	}
+	return s
+}
+
+func (s *secretRun) boot(t *testing.T) *secretRun {
+	t.Helper()
+	s.done = s.f.start(t.Context())
+	s.f.waitReady(t, s.done)
+	return s
+}
+
+func (s *secretRun) end(t *testing.T) {
+	t.Helper()
+	if code := stopAndWait(t, s.f, s.done); code != ExitOK {
+		t.Fatalf("exit %d, stderr:\n%s", code, s.f.errb.String())
+	}
+}
+
+func (s *secretRun) pc() launch.ProfileContext {
+	s.l.mu.Lock()
+	defer s.l.mu.Unlock()
+	return s.l.profile
+}
+
+func (s *secretRun) entry(plugin string) kernel.Entry {
+	s.l.mu.Lock()
+	defer s.l.mu.Unlock()
+	return s.l.cat.(*catalog).entryByID[plugin]
+}
+
+// compose returns the generation of bundle.
+func (s *secretRun) compose(t *testing.T, bundle string) launch.Composition {
+	t.Helper()
+	s.f.files["bundles/b/bundle.yaml"] = &fstest.MapFile{Data: []byte(bundle)}
+	c, err := s.pc().Compose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// noteOf is the reference that the config of the row id holds under note, and the
+// intercept of the row, as the composition holds them.
+func noteOf(t *testing.T, c launch.Composition, id string) (launch.Ref, map[string]any) {
+	t.Helper()
+	for _, r := range c.Rows {
+		if m, _ := r.Config.(map[string]any); r.ID == id && m != nil {
+			ref, _ := m["note"].(launch.Ref)
+			return ref, r.Intercept
+		}
+	}
+	t.Fatalf("the composition holds no row %q with a config", id)
+	return launch.Ref{}, nil
+}
+
+// resolverWait is the intercept of a row that waits for the resolver.
+var resolverWait = map[string]any{configRefsReady: map[string]any{"secret": true}}
+
+// stamped reports what is wrong with the row id of c, whose note must be want, with the
+// intercept of a waiting row where want is not refused.
+func stamped(t *testing.T, c launch.Composition, id string, want launch.Ref) string {
+	t.Helper()
+	ref, icpt := noteOf(t, c, id)
+	if ref != want {
+		return fmt.Sprintf("row %q holds %#v, want %#v", id, ref, want)
+	}
+	if got := icpt[configRefsReady] != nil; got != (want.Refused == "") {
+		return fmt.Sprintf("row %q has the intercept %v, refused %q", id, icpt, want.Refused)
+	}
+	return ""
+}
+
+// The generation holds an active row that needs the registry of the resolvers, so a row
+// with a secret reference waits until that row registers, and is then applied with no
+// other event; the launcher names the row of the reference in it. A row whose references
+// are of other schemes does not wait.
+func TestSecretRefsWaitWhenAResolverIsComposed(t *testing.T) {
+	in, gate, plain := make(chan struct{}), make(chan struct{}), make(chan any, 1)
+	s := newSecretRun(t, secretBase+secretsRow+heldRow+
+		"    - {id: other, plugin: t/plain, roles: [api], config: {note: \"${env:AIOPS_REF_A}\"}}\n",
+		func(c *kernel.Context) error {
+			close(in)
+			<-gate
+			refsResolversKey.Of(c)()
+			return nil
+		}, recorder("t/plain", plain))
+	s.done = s.f.start(t.Context())
+	<-in
+	<-plain // it needs configRefsReady too, and did not wait for the resolver
+	select {
+	case cfg := <-s.got:
+		t.Errorf("applied before the resolver registered, with %v", cfg)
+	default:
+	}
+	close(gate)
+	s.f.waitReady(t, s.done)
+	select {
+	case cfg := <-s.got:
+		if !mapsEqual(cfg, map[string]any{"note": "resolved-held"}) {
+			t.Errorf("applied with %v", cfg)
+		}
+	default:
+		t.Errorf("not applied once the resolver registered, stderr:\n%s", s.f.errb.String())
+	}
+	want := launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry("t/rec")}
+	if bad := stamped(t, s.pc().Committed(), "user", want); bad != "" {
+		t.Error(bad)
+	}
+	for _, e := range s.loaded { // the loader gets the tree that the dry run gets
+		if e.ID == "user" && (!mapsEqual(e.Config, map[string]any{"note": want}) || fmt.Sprint(e.Intercept) != fmt.Sprint(resolverWait)) {
+			t.Errorf("the loader got %+v", e)
+		}
+	}
+	s.end(t)
+}
+
+// A row that waits for the resolver says so in the status: every key that it needs has a
+// provider, so nothing else would tell why it is PENDING.
+func TestAWaitingRowNamesTheResolverInTheStatus(t *testing.T) {
+	s := newSecretRun(t, secretBase+secretsRow+heldRow, func(*kernel.Context) error { return errors.New("no database") }).boot(t)
+	r := rowsByID(s.f.lastStatus().Rows)["user"]
+	if r.State != StatePending || !slices.Equal(r.WaitsFor, []string{"the resolver of `secret`"}) {
+		t.Errorf("the row is %+v", r)
+	}
+	if !strings.Contains(s.f.errb.String(), "\"user\" is PENDING and waits for the resolver of `secret`") {
+		t.Errorf("stderr:\n%s", s.f.errb.String())
+	}
+	s.end(t)
+}
+
+// With no active row that needs the registry, a secret reference fails at once with the
+// reason, by the cells of a reference that does not resolve: a warning and FAILED for an
+// optional row, and a stop for a required one (08-profiles-roadmap-adrs.md §1.6).
+func TestSecretRefsFailWhenNoResolverIsComposed(t *testing.T) {
+	disabled := "    - {id: secrets, plugin: t/secrets, roles: [api], enabled: false}\n"
+	s := newSecretRun(t, secretBase+disabled+heldRow, nil).boot(t)
+	if bad := stamped(t, s.pc().Committed(), "user", launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry("t/rec"), Refused: noResolver}); bad != "" {
+		t.Error(bad)
+	}
+	if out := s.f.errb.String(); !strings.Contains(out, `"user" is FAILED`) || !strings.Contains(out, noResolver) {
+		t.Errorf("stderr:\n%s", out)
+	}
+	s.end(t)
+
+	s = newSecretRun(t, secretBase+strings.Replace(heldRow, "roles: [api]", "roles: [api], required: true", 1), nil)
+	if code := s.f.run(t.Context()); code != ExitRequired || !strings.Contains(s.f.errb.String(), noResolver) {
+		t.Errorf("exit %d, stderr:\n%s", code, s.f.errb.String())
+	}
+}
+
+// A secret reference of the resolver's row, or of a row that it needs at any depth, would
+// wait for itself: it fails at once and names the cycle, the row of the resolver first.
+func TestSecretRefsOfTheResolversNeedsFailWithTheCycle(t *testing.T) {
+	const note = `config: {note: "${secret:held}"}`
+	deep := toy(toySpec{id: "t/mid", provides: []kernel.AnyKey{storeKey}, needs: []kernel.AnyKey{cacheKey}})
+	s := newSecretRun(t, `- insert:
+    - {id: refs, plugin: aiops/config-refs, roles: [api]}
+    - {id: probe, plugin: t/probe, roles: [api]}
+    - {id: mid, plugin: t/mid, roles: [api], `+note+`}
+    - {id: leaf, plugin: t/cache, roles: [api], `+note+`}
+    - {id: secrets, plugin: t/secrets, roles: [api], `+note+`}
+`+heldRow, nil, deep, toy(toySpec{id: "t/cache", provides: []kernel.AnyKey{cacheKey}})).boot(t)
+	for id, tc := range map[string]struct{ plugin, why string }{
+		"mid":     {"t/mid", "cycle: secrets needs mid, which the reference would wait for"},
+		"leaf":    {"t/cache", "cycle: secrets needs mid, mid needs leaf, which the reference would wait for"},
+		"secrets": {"t/secrets", "cycle: secrets registers the resolver that the reference would wait for"},
+		"user":    {"t/rec", ""},
+	} {
+		if bad := stamped(t, s.pc().Committed(), id, launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry(tc.plugin), Refused: tc.why}); bad != "" {
+			t.Error(bad)
+		}
+	}
+	if out := s.f.errb.String(); !strings.Contains(out, `"leaf" is FAILED`) || !strings.Contains(out, "mid needs leaf") {
+		t.Errorf("stderr:\n%s", out)
+	}
+	s.end(t)
+}
+
+// A row that the resolver needs may wait for the leader to make its schema, which no key
+// says. The leader and what it needs are then in the cycle too, also on a site whose schemas
+// are all made today. A resolver with no schema in its needs does not wait for the leader.
+func TestSecretRefsOfTheLeadersNeedsFailWithTheCycle(t *testing.T) {
+	const note = `config: {note: "${secret:held}"}`
+	c := comp(t, `
+- insert:
+    - {id: platform, plugin: t/platform, roles: [api], `+note+`}
+    - {id: leader, plugin: t/leader, roles: [api], `+note+`}
+    - {id: kv, plugin: t/kv, roles: [api]}
+    - {id: secrets, plugin: t/secrets, roles: [api]}
+    - {id: user, plugin: t/user, roles: [api], `+note+`}
+`)
+	mods := ModuleTable{
+		"t/platform": {Provides: []string{"grants"}},
+		"t/leader":   {Needs: []string{"grants", launch.ModuleSchemasKey.Name()}, Durable: launch.Durable{Entries: []any{map[string]any{"kind": "schema"}}}},
+		"t/secrets":  {Needs: []string{configRefsResolvers, "store"}},
+		"t/user":     {},
+	}
+	for kind, want := range map[string]map[string]string{
+		"schema": {
+			"platform": "cycle: secrets needs kv, kv gets its schema from leader, leader needs platform, which the reference would wait for",
+			"leader":   "cycle: secrets needs kv, kv gets its schema from leader, which the reference would wait for",
+		},
+		"prefix": {},
+	} {
+		mods["t/kv"] = ModuleEntry{Provides: []string{"store"}, Durable: launch.Durable{Entries: []any{map[string]any{"kind": kind}}}}
+		g, _, _ := BuildGraph(c, mods, DistManifest{}, []Role{"api"})
+		if got := secretRefusals(c, g); !maps.Equal(got, want) {
+			t.Errorf("beside a row that declares a %s: refused %q, want %q", kind, got, want)
+		}
+	}
+}
+
+// A resolver that runs in another role never answers in this process.
+func TestAResolverOfAnotherRoleDoesNotCount(t *testing.T) {
+	for role, why := range map[string]string{"api": noResolver, "": ""} {
+		s := newSecretRun(t, secretBase+strings.Replace(secretsRow, "[api]", "[worker]", 1)+heldRow, nil)
+		s.f.opt.Role = role
+		s.boot(t)
+		if bad := stamped(t, s.pc().Committed(), "user", launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry("t/rec"), Refused: why}); bad != "" {
+			t.Errorf("role %q: %s", role, bad)
+		}
+		s.end(t)
+	}
+}
+
+// The origin in the reference of a row is the one that the loader writes into the scope
+// of its context, from the origin of the row at the top of its groups, so the secret scope
+// of a row is the scope of its other keys (sdk/def/loader/v0 OriginScope).
+func TestStampIsTheLoadersOrigin(t *testing.T) {
+	const note = `config: {note: "${secret:held}"}`
+	s := newSecretRun(t, secretBase, nil).boot(t)
+	s.f.files["profiles/p/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b, acme/pack]")}
+	s.f.files["bundles/acme/pack/bundle.yaml"] = &fstest.MapFile{Data: []byte(`- insert:
+    - {id: e, plugin: t/rec, roles: [api], ` + note + `}
+    - {id: g, plugin: core:group, roles: [api], config: [{id: d, plugin: t/rec, roles: [api], ` + note + `}]}
+`)}
+	c := s.compose(t, secretBase+secretsRow+heldRow+"    - {id: own, plugin: core:group, roles: [api], config: [{id: c, plugin: t/rec, roles: [api], "+note+"}]}\n")
+	// The loader's rule: a top-level row's origin is written into its context, which the
+	// contexts of the rows it holds come from.
+	origins := map[string]string{}
+	owner := kernel.Define(kernel.Plugin{ID: "t/loader", Provides: []kernel.AnyKey{loaderdef.Key}, Apply: func(cc *kernel.Context, _ any) error {
+		if err := loaderdef.Key.Provide(cc, nil); err != nil {
+			return err
+		}
+		ctxs := map[string]*kernel.Context{"": cc}
+		for _, r := range c.Rows {
+			mc := ctxs[r.Parent].Extend()
+			if r.Parent == "" && r.Origin != "" {
+				var err error
+				if mc, err = loaderdef.OriginScope.With(mc, r.Origin); err != nil {
+					return err
+				}
+			}
+			ctxs[r.ID] = mc
+			origins[r.ID], _ = loaderdef.OriginScope.From(mc)
+		}
+		return nil
+	}})
+	if err := kerneltest.New(t).Plugin(owner, nil).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"user": "", "own:c": "", "pack:e": "acme/pack", "pack:g:d": "acme/pack"} {
+		if origins[id] != want {
+			t.Errorf("the loader would give row %q the origin %q, want %q", id, origins[id], want)
+		}
+		if bad := stamped(t, c, id, launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry("t/rec"), Origin: want}); bad != "" {
+			t.Error(bad)
+		}
+	}
+	s.end(t)
+}
+
+// The row of a locked remote plugin runs the code of the proxy plugin, whose entry the
+// kernel gives its fibers, and its origin is its own artifact.
+func TestStampOfARemoteRowNamesTheProxy(t *testing.T) {
+	var l launched
+	r := newRemoteRun(t, remoteRunBundle+"    - {id: probe, plugin: t/probe, roles: [api]}\n", probe(&l))
+	bindLaunch(r.fixture, "t/probe")
+	r.trust()
+	r.install()
+	r.files["aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: echo:e1, enabled: true, config: {note: \"${secret:held}\"}}\n")}
+	done := make(chan int, 1)
+	go func() { done <- Run(t.Context(), r.opt) }()
+	r.waitReady(t, done)
+	l.mu.Lock()
+	pc, cat := l.profile, l.cat.(*catalog)
+	l.mu.Unlock()
+	want := launch.Ref{Scheme: "secret", Name: "held", Entry: cat.entryByID[RemoteID], Origin: "acme/echo", Refused: noResolver}
+	if bad := stamped(t, pc.Committed(), "echo:e1", want); bad != "" {
+		t.Error(bad)
+	}
+	if code := stopAndWait(t, r.fixture, done); code != ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+// The dry run of admission gets the reference with the row in it, and one that the row's
+// scope does not hold, or that no active resolver answers, rejects the generation. The
+// render of the toolbox shows the same tree.
+func TestAdmitHandsTheStampToTheDryRun(t *testing.T) {
+	disk := fstest.MapFS{}
+	s := newSecretRun(t, secretBase+secretsRow, nil)
+	s.f.opt.Files = disk
+	s.boot(t)
+	want := launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry("t/rec")}
+	next := s.compose(t, secretBase+secretsRow+heldRow)
+	if _, err := s.pc().Admit(t.Context(), next); err != nil {
+		t.Errorf("Admit of a reference that resolves = %v", err)
+	}
+	if bad := stamped(t, next, "user", want); bad != "" {
+		t.Error(bad)
+	}
+	s.mu.Lock()
+	if len(s.seen) != 1 || !mapsEqual(s.seen[0], map[string]any{"note": want}) {
+		t.Errorf("the dry run checked %#v, want the row's config with %#v", s.seen, want)
+	}
+	s.mu.Unlock()
+	for name, f := range s.f.files {
+		disk["h/"+name] = f
+	}
+	out, err := s.pc().Toolbox().Render(t.Context(), launch.RenderRequest{Home: "/h", Profile: "p", Roles: []string{"api"}, Server: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad := stamped(t, out.Composition, "user", want); bad != "" {
+		t.Errorf("render: %s", bad)
+	}
+	absent := s.compose(t, secretBase+secretsRow+strings.Replace(heldRow, "secret:held", "secret:absent", 1))
+	if _, err := s.pc().Admit(t.Context(), absent); !errors.Is(err, errRefsUnresolved) || !strings.Contains(err.Error(), `row "user": reference secret:absent`) {
+		t.Errorf("Admit of a name that the scope does not hold = %v", err)
+	}
+	s.end(t)
+
+	down := newSecretRun(t, secretBase+secretsRow, func(*kernel.Context) error { return errors.New("no database") }).boot(t)
+	if _, err := down.pc().Admit(t.Context(), down.compose(t, secretBase+secretsRow+heldRow)); !errors.Is(err, errRefsUnresolved) {
+		t.Errorf("Admit while no resolver is ACTIVE = %v", err)
+	}
+	down.end(t)
+}
+
+// A generation that first composes a resolver mounts again the rows that failed for the
+// lack of one, though nothing in the files of those rows changed, and does not ask the dry
+// run about them, which has no resolver yet. One that takes the resolver away changes what
+// the reference of a row resolves to, and is rejected.
+func TestComposingAResolverRemountsTheRefusedRows(t *testing.T) {
+	const other = "    - {id: other, plugin: t/rec, roles: [api], config: {note: \"${env:AIOPS_REF_A}\"}}\n"
+	action := func(p launch.Plan, id string) launch.PlanEntry {
+		return p.Entries[slices.IndexFunc(p.Entries, func(e launch.PlanEntry) bool { return e.ID == id })]
+	}
+	s := newSecretRun(t, secretBase+heldRow+other, nil).boot(t)
+	was := s.pc().Committed()
+	next := s.compose(t, secretBase+heldRow+other+secretsRow)
+	if _, err := s.pc().Admit(t.Context(), next); err != nil {
+		t.Fatalf("Admit of the generation that composes the resolver = %v", err)
+	}
+	if bad := stamped(t, next, "user", launch.Ref{Scheme: "secret", Name: "held", Entry: s.entry("t/rec")}); bad != "" {
+		t.Error(bad)
+	}
+	pl, err := s.pc().Plan(t.Context(), was, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := action(pl, "user"); e.Action != launch.ActionUpdate || !slices.Equal(e.Changed, []string{"config"}) || !slices.Contains(pl.Closure, "user") {
+		t.Errorf("the plan has %+v, closure %v; want the row updated", e, pl.Closure)
+	}
+	if e := action(pl, "other"); e.Action != launch.ActionUnchanged {
+		t.Errorf("the plan has %+v; want the row with no secret reference left alone", e)
+	}
+	// A row that the generation changes itself is checked, and no resolver is ACTIVE.
+	both := s.compose(t, secretBase+strings.Replace(heldRow, "note:", "level: 1, note:", 1)+other+secretsRow)
+	if _, err := s.pc().Admit(t.Context(), both); !errors.Is(err, errRefsUnresolved) {
+		t.Errorf("Admit of a changed row while no resolver is ACTIVE = %v", err)
+	}
+	// Back to the generation without a resolver, as a rollback does.
+	s.f.mu.Lock()
+	n := len(s.f.statuses)
+	s.f.mu.Unlock()
+	if err := s.pc().Commit(next); err != nil {
+		t.Fatal(err)
+	}
+	// The run loop reads the home to publish the rows of the commit; the test writes it after.
+	s.f.waitFor(t, s.done, func(ProcessStatus) bool { return len(s.f.statuses) > n }) // under the fixture's lock
+	if pl, err = s.pc().Plan(t.Context(), next, was); err != nil || action(pl, "user").Action != launch.ActionUpdate {
+		t.Errorf("the plan of the rollback: %v, %+v", err, pl)
+	}
+	if _, err := s.pc().Admit(t.Context(), s.compose(t, secretBase+heldRow+other)); err == nil || !strings.Contains(err.Error(), `row "user"`) || !strings.Contains(err.Error(), noResolver) {
+		t.Errorf("Admit of the generation that takes the resolver away = %v", err)
+	}
+	s.end(t)
+}
+
+// A profile may disable config-refs, though it provides the registry of the resolvers too:
+// the last-provider rule never refuses that (ADR-059 decision 18). The row of the resolver
+// is then PENDING, as is every row with a reference.
+func TestConfigRefsWithItsRegistryMayBeDisabled(t *testing.T) {
+	s := newSecretRun(t, secretBase+secretsRow+heldRow+"- {id: refs, enabled: false}\n", nil).boot(t)
+	for _, id := range []string{"secrets", "user"} {
+		if r := rowsByID(s.f.lastStatus().Rows)[id]; r.State != StatePending {
+			t.Errorf("row %q is %+v", id, r)
+		}
+	}
+	s.end(t)
+}
+
+// The launcher changes nothing of a row that holds no secret reference, and leaves the
+// other intercepts of one that does; that of configRefsReady is the launcher's alone there.
+func TestRowsWithNoSecretRefAreUnchanged(t *testing.T) {
+	const own = "intercept: {store: {a: 1}, configRefsReady: {secret: true}}"
+	s := newSecretRun(t, secretBase+`    - {id: env, plugin: t/rec, roles: [api], intercept: {store: {a: 1}}, config: {note: "${env:AIOPS_REF_A}", l: ["${flag:site}"]}}
+    - {id: none, plugin: t/rec, roles: [api], config: {l: [1, x]}}
+    - {id: user, plugin: t/rec, roles: [api], `+own+`, config: {note: "${secret:held}", l: ["${secret:l}", "${env:AIOPS_REF_A}"], m: {k: "${secret:k}"}}}
+`, nil).boot(t)
+	env := launch.Ref{Scheme: "env", Name: "AIOPS_REF_A"}
+	secret := func(name string) launch.Ref {
+		return launch.Ref{Scheme: "secret", Name: name, Entry: s.entry("t/rec"), Refused: noResolver}
+	}
+	want := map[string]launch.Row{
+		"env":  {Config: map[string]any{"note": env, "l": []any{launch.Ref{Scheme: "flag", Name: "site"}}}, Intercept: map[string]any{"store": map[string]any{"a": int64(1)}}},
+		"none": {Config: map[string]any{"l": []any{int64(1), "x"}}},
+		"user": {Config: map[string]any{"note": secret("held"), "l": []any{secret("l"), env}, "m": map[string]any{"k": secret("k")}},
+			Intercept: map[string]any{"store": map[string]any{"a": int64(1)}}},
+	}
+	for _, r := range s.pc().Committed().Rows {
+		if w, ok := want[r.ID]; ok && (!reflect.DeepEqual(r.Config, w.Config) || !reflect.DeepEqual(r.Intercept, w.Intercept)) {
+			t.Errorf("row %q: config %#v, intercept %#v; want %#v, %#v", r.ID, r.Config, r.Intercept, w.Config, w.Intercept)
+		}
+	}
+	s.end(t)
 }

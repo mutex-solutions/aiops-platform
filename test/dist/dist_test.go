@@ -80,6 +80,12 @@ func startDist(t *testing.T, d serve.Distribution, environ map[string]string, pr
 	t.Helper()
 	home := t.TempDir()
 	trusted.Write(t, home, d.Signed)
+	return startHome(t, d, home, environ, profile, patches...)
+}
+
+// startHome is startDist on a home that the test made, which trusts d.
+func startHome(t *testing.T, d serve.Distribution, home string, environ map[string]string, profile string, patches ...string) *proc {
+	t.Helper()
 	args := []string{"--profile", profile, "--home", home}
 	for _, p := range patches {
 		if !filepath.IsAbs(p) {
@@ -144,8 +150,17 @@ func TestDistributionHoldsTheReleaseTablePlusTheTestPlugins(t *testing.T) {
 	}
 	// The release table (16, with the proxy plugin and sidecars-static of S2b), the S1
 	// test plugins (15), the provider of the test definition probe of S2b (ADR-063
-	// decision 51) and the four toy plugins of the S2a test release (ADR-060 decision 38).
-	if len(d.Registry.Modules) != 36 {
+	// decision 51), the four toy plugins of the S2a test release (ADR-060 decision 38),
+	// and tenant-handle with its toy consumer tenant-probe and toy provider tenant-rogue of S3
+	// group 1 (ADR-064 decision 7), sql-postgres, sql-platform and their toy consumer sql-probe
+	// (ADR-064 decision 8), plus the durable provider and its toy stateful consumer durable-toy
+	// (ADR-064 decision 9), plus the kv test provider and its probe consumer of group 2
+	// (ADR-064 decision 10), events-poll, the load row and the events subscriber of group 3
+	// (ADR-064 decision 12), kek-local-file, secrets and blob-s3 of group 4 with the consumers
+	// secrets-probe and blob-probe (ADR-064 decisions 13, 14 and 16), and
+	// telemetry and http-server of group 5 with their consumers telemetry-probe and http-probe
+	// (ADR-064 decisions 17 and 18).
+	if len(d.Registry.Modules) != 67 {
 		t.Fatalf("%d modules", len(d.Registry.Modules))
 	}
 	// The test table is the release table plus the test plugins, never the other way.

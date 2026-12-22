@@ -118,6 +118,6 @@
       "x-aiops-plugin": "aiops-test/test-submit"
     }
   },
-  "title": "aiops composition sha256:bebdc706af3c1c0a09d6d52015cb2c6b3373d83b45cdd1e7233e504f26a70c7a",
+  "title": "aiops composition sha256:dbb05dd6cbff22571e0b2da738bebe6b8dcd54746e88eea75834650a59e1dc68",
   "type": "object"
 }

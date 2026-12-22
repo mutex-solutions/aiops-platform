@@ -1,0 +1,3 @@
+# The row of aiops/events-outbox as an artifact carries it: one row, disabled.
+- insert:
+    - {id: events-outbox, plugin: aiops/events-outbox, roles: [edge, api, worker], enabled: false, config: {}}

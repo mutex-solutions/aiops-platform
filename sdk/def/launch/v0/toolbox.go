@@ -90,6 +90,10 @@ type Tools interface {
 	// Boot boots a profile on the image of a release, in a container, reads its rows and
 	// removes it (added at 0.5; ADR-061 decisions 47 and 55).
 	Boot(ctx context.Context, r BootRequest) (BootState, error)
+	// Store is one action on a test store of the test jobs (added at 0.7;
+	// ADR-064 decision 36): "start" starts the store container, "stop" removes it, and
+	// "clean" removes every store container and network that an interrupted run left.
+	Store(ctx context.Context, r StoreRequest) (StoreState, error)
 }
 
 // NoTools is the Tools of a binary that links none of them: every part answers
@@ -121,6 +125,9 @@ func (NoTools) Image(context.Context, ImageRequest) (ImageLayout, error) {
 }
 func (NoTools) Boot(context.Context, BootRequest) (BootState, error) {
 	return BootState{}, ErrNotCarried
+}
+func (NoTools) Store(context.Context, StoreRequest) (StoreState, error) {
+	return StoreState{}, ErrNotCarried
 }
 
 // Diagnostic is one finding. Check is a gate check, a step of plugin check or an
@@ -189,11 +196,14 @@ type RenderRequest struct {
 }
 
 // KeyProviders is one key of a rendered profile: its classes ("open" or "bound") and
-// the enabled rows that provide it, sorted.
+// the enabled rows that provide it, sorted. Durable says that the signed manifest it was
+// rendered with serves the key in a definition of the durable class, so that a swap of a
+// provider asks for its Drained() (added at 0.7; ADR-064 decisions 6 and 30).
 type KeyProviders struct {
 	Name               string
 	Provider, Consumer string
 	Rows               []string
+	Durable            bool
 }
 
 // Rendered is what Render returns. Diagnostics holds the lines that profile render
@@ -274,6 +284,13 @@ type ReleasePlugin struct {
 // mirrors by prefix, the modules whose version may be raised and which builder runs,
 // "image" or "local"; for smoke and verify the plugin directory, or the module path, version
 // and sum, with the release it runs against.
+//
+// DSN is the test-store DSN that a stateful suite runs against, passed to
+// the builder container as AIOPS_TEST_DSN and to the builder command as --dsn; Network
+// is the run network that the builder container joins instead of --network none when
+// DSN or S3 is set, never the kernel's store network (ADR-064 decision 37). S3 is the URL
+// of the object store beside DSN, http://<key id>:<secret>@<host>:<port>/<bucket>, passed
+// as AIOPS_TEST_S3 and --s3.
 type BuildRequest struct {
 	DistYAML, ModCache            string
 	Mirrors                       map[string]string
@@ -281,6 +298,7 @@ type BuildRequest struct {
 	Builder                       string
 	Plugin                        string
 	Module, Version, Sum, Against string
+	DSN, S3, Network              string
 }
 
 // Built is what the builder wrote: the image, the signed manifest's bytes, the site's
@@ -537,9 +555,15 @@ type ImageLayout struct {
 // BootRequest is one Action of Boot (G3-D37): "start" pulls Image, the image of a
 // release by digest, and boots Profile of Home on it in the container form of ADR-047
 // decision 15, within Bound; "state" reads the rows of run/status.json; "stop" stops and
-// removes what start made.
+// removes what start made. Network is the store/run network that the kernel container
+// joins, or empty for an internal network that start creates and stop removes; DSN is
+// passed to the kernel container as AIOPS_TEST_DSN where non-empty; RefsDir is an
+// absolute directory of key and reference files, bound read-only at its own path and
+// named to the kernel as --refs-dir where non-empty (ADR-064 decision 36). S3 is the URL
+// of the object store beside DSN, passed as AIOPS_TEST_S3.
 type BootRequest struct {
 	Action, Image, Home, Profile string
+	DSN, S3, Network, RefsDir    string
 	Bound                        time.Duration
 }
 
@@ -548,4 +572,39 @@ type BootRequest struct {
 type BootState struct {
 	Container string
 	Rows      []RowWait
+}
+
+// The engines of a test store.
+const (
+	StoreDatabase = "database"     // also where StoreRequest.Engine is empty
+	StoreObject   = "object-store" // an S3 endpoint
+)
+
+// StoreRequest is one action on the test store of Engine for the test jobs (added at
+// 0.7; ADR-064 decision 36): "start" starts the container of Image (the register's
+// image of that engine by digest where empty) on Network, an existing internal network, or
+// one that it creates for the run where Network is empty, under Name where non-empty,
+// publishes its port on the host loopback and waits until it is ready within Bound;
+// "stop" and "clean" take the Owner returned by start and remove only resources
+// labelled for that start. Container and network names alone never authorize removal. A
+// start that is given the Owner of another joins it: the two go together.
+type StoreRequest struct {
+	Action, Engine  string
+	Owner           string
+	Image, Network  string
+	Name, Container string
+	NetworkCreated  bool
+	Bound           time.Duration
+}
+
+// StoreState is the running test store that start made: the container and network
+// names, whether the network was created by the start, the loopback address and port
+// that it published, the DSN for a caller on the host and the DSN for a container
+// attached to the same network, each the URL of the endpoint for an object store. For stop and clean every field is zero.
+type StoreState struct {
+	Owner              string
+	Container, Network string
+	NetworkCreated     bool
+	Host, Port         string
+	DSN, NetworkDSN    string
 }

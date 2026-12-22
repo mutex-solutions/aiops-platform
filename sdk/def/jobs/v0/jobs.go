@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package jobs is the definition of job handlers as effects and durable job
+// enqueueing (00-decisions.md:216; ADR-064 decision 11). Handlers and periodic
+// schedules are effects of the registrant's fiber; Enqueue and EnqueueTx carry the
+// caller's tenant handle, and EnqueueTx joins the caller's sql transaction.
+//
+// A kind is named by its bare name and belongs to the calling plugin, which declares it
+// with its queue class in Spec.Durable: two plugins may use one name and never see each
+// other's jobs. A job of a kind that no live handler owns waits, uses no attempt and
+// holds up no other job.
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+)
+
+// Key is the jobs key, class P: provider-bound, with an open consumer side.
+var Key = kernel.NewKey[Jobs]("jobs", 0, kernel.ProviderBound())
+
+// Errors of the jobs definition.
+var (
+	ErrKindRequired   = errors.New("jobs: kind is required")
+	ErrKindTaken      = errors.New("jobs: a handler is already registered for the kind")
+	ErrKindUndeclared = errors.New("jobs: the caller declares no such kind")
+	ErrScheduleTaken  = errors.New("jobs: a schedule is already registered under the id")
+	ErrTenantRequired = errors.New("jobs: a tenant handle is required")
+	ErrNotFound       = errors.New("jobs: job not found")
+	ErrRunning        = errors.New("jobs: the job is running elsewhere")
+	ErrInvalidSpec    = errors.New("jobs: invalid job specification")
+	// ErrRule4 names rule 4 of the transaction contract: work with no tenant needs
+	// platformSql, whose form lands at S4a (ADR-064 decisions 8 and 11).
+	ErrRule4 = errors.New("jobs: rule 4: work with no tenant handle needs platformSql")
+)
+
+// MaxPriority is the highest Priority of a job. The lowest, and the default, is 0.
+const MaxPriority = 3
+
+// Job is one enqueue request, or the job that a handler receives.
+type Job struct {
+	// ID is assigned by the provider; an enqueue ignores it. It is the same on every
+	// attempt.
+	ID string
+	// Kind is the bare name of a kind that the caller declares in Spec.Durable.
+	Kind    string
+	Payload []byte
+	// Unique, when set, allows one job that is not final per tenant, kind and key: while
+	// one waits or runs, an enqueue inserts nothing and returns its id. It does not hold
+	// that job back, which may run and end before the transaction of an EnqueueTx commits
+	// and so without seeing what it wrote. An enqueue whose key another open transaction
+	// has just inserted waits for the end of that one.
+	Unique string
+	// RunAt is the time before which the job does not start. Zero means now.
+	RunAt time.Time
+	// Priority orders the waiting jobs of a queue, from 0, the lowest, to MaxPriority,
+	// which goes first. Jobs of one priority go by RunAt and then in enqueue order.
+	Priority int
+	// MaxAttempts is how many attempts the job has before it is discarded. Zero means the
+	// provider's default. An attempt whose process was killed counts, since nobody knows
+	// what it did: a job with one attempt ends discarded then.
+	MaxAttempts int
+}
+
+// Validate checks what every provider refuses in an enqueue: no kind, a priority outside
+// 0 to MaxPriority and a negative MaxAttempts.
+func (j Job) Validate() error {
+	switch {
+	case j.Kind == "":
+		return ErrKindRequired
+	case j.Priority < 0 || j.Priority > MaxPriority:
+		return fmt.Errorf("%w: priority %d is not from 0 to %d", ErrInvalidSpec, j.Priority, MaxPriority)
+	case j.MaxAttempts < 0:
+		return fmt.Errorf("%w: maxAttempts %d is negative", ErrInvalidSpec, j.MaxAttempts)
+	}
+	return nil
+}
+
+// Handler runs one attempt of a job. Its context carries the handle of the tenant that
+// the job was written under, and ends when the registrant or the provider unloads and
+// when the job is cancelled.
+//
+// An attempt that returns nil completes the job. One that returns SnoozeFor ends as a
+// snooze. Any other error, or a panic, is a failed attempt: the job runs again after a
+// backoff of at least half a second that grows with the attempts, and is discarded after
+// MaxAttempts. An attempt that fails because the registrant or the provider unloaded is
+// not counted, and the job runs again.
+type Handler func(ctx context.Context, job Job) error
+
+type snooze struct{ after time.Duration }
+
+func (s snooze) Error() string { return "jobs: snooze for " + s.after.String() }
+
+// SnoozeFor is what a handler returns to end its attempt without counting it and to have
+// the job run again after d. A negative d counts as zero.
+func SnoozeFor(d time.Duration) error { return snooze{max(d, 0)} }
+
+// Snoozed reports whether err is or wraps the result of SnoozeFor, and for how long. A
+// provider asks it of what a handler returned.
+func Snoozed(err error) (time.Duration, bool) {
+	var s snooze
+	ok := errors.As(err, &s)
+	return s.after, ok
+}
+
+// Schedule is one periodic registration.
+type Schedule struct {
+	// ID is the caller's id of the schedule. With the tenant and the plugin it names the
+	// schedule, so every replica that registers it shares its runs.
+	ID string
+	// Kind is a kind that the caller declares, as in Job.
+	Kind string
+	// Cron is an expression of ParseCron. Each minute that it matches gives one run, but
+	// for one at whose start no process leads or the store does not answer.
+	Cron    string
+	Payload []byte
+}
+
+// Parse checks what every provider refuses in a registration, no id, no kind and a cron
+// expression that ParseCron refuses, and returns the expression parsed.
+func (s Schedule) Parse() (Cron, error) {
+	switch {
+	case s.ID == "":
+		return Cron{}, fmt.Errorf("%w: a schedule needs an id", ErrInvalidSpec)
+	case s.Kind == "":
+		return Cron{}, ErrKindRequired
+	}
+	return ParseCron(s.Cron)
+}
+
+// Jobs is the jobs view of one plugin. Every method but Drained returns
+// kernel.ErrInactive once the provider is released.
+type Jobs interface {
+	// Enqueue inserts a job under the handle of ctx, in a transaction of its own, and
+	// returns its id. Without a handle it is ErrTenantRequired.
+	Enqueue(ctx context.Context, job Job) (string, error)
+	// EnqueueTx inserts a job in the caller's transaction, stamped with its tenant: the
+	// job exists once tx commits, and never when it rolls back. A tx with no tenant is
+	// refused with ErrRule4.
+	EnqueueTx(tx sql.Tx, job Job) (string, error)
+	// Handle registers h for the caller's kind as an effect of c, and refuses a second
+	// one while the first is registered (ErrKindTaken). A release of c waits for the
+	// attempts that h is running.
+	Handle(c *kernel.Context, kind string, h Handler) error
+	// Schedule registers a periodic schedule as an effect of c. ctx carries the handle of
+	// the tenant whose runs it makes; without one it is refused with ErrRule4. Of the
+	// replicas that registered a schedule the leader makes its runs, one for each minute
+	// that matches; a minute at whose start there is no leader, or the store does not
+	// answer the leader, is not made up for.
+	Schedule(c *kernel.Context, ctx context.Context, s Schedule) error
+	// Cancel ends a job of the caller's plugin and of the tenant of ctx. A waiting job
+	// never runs; the context of a running attempt ends, and no other follows it. A job
+	// that is final, unknown or another's is ErrNotFound.
+	Cancel(ctx context.Context, id string) error
+	// Snooze lets a job, chosen as in Cancel, wait until the given time. A handler that
+	// snoozes the job it is running ends that attempt as a snooze, whatever it returns. A
+	// job that another process runs is ErrRunning, and so is one that a process holds for a
+	// moment without running it, so the call may be tried again.
+	Snooze(ctx context.Context, id string, until time.Time) error
+	// Leader reports whether this process holds the leadership of the provider, which one
+	// process of a site holds at a time.
+	Leader(ctx context.Context) (bool, error)
+	// Drained is true only when the provider holds no job of any plugin or tenant in any
+	// state, final ones included (ADR-064 decision 29). It takes no lease on the
+	// provider, so it answers from a disposer after the provider quiesced.
+	Drained(ctx context.Context) (bool, error)
+}

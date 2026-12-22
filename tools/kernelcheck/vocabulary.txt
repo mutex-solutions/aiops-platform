@@ -28,7 +28,6 @@ estate
 
 # Upstream names, as in vocabulary-boot.txt.
 envoy
-seaweedfs
 mimir
 alertmanager
 loki

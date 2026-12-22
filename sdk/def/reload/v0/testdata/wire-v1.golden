@@ -24,3 +24,13 @@ reply error peer	{"v":1,"error":{"text":"reload-socket: the peer runs as uid 0, 
 reply error request	{"v":1,"error":{"text":"reload-socket: unknown op \"purge\"; version 1 serves submit and await","causes":["request"]}}
 reply error version	{"v":1,"error":{"text":"reload-socket: version 2 is not served; this row serves version 1","causes":["version"]}}
 status running	{"phase":"running","profile":"dev"}
+reply error not-drained	{"v":1,"error":{"text":"launch: Drained() of the definition is not true","causes":["not-drained"]}}
+request drained	{"v":1,"op":"drained"}
+reply drained	{"v":1,"drained":[{"key":"events","row":"events-outbox","plugin":"aiops/events-outbox","registered":true,"drained":false,"error":""},{"key":"jobs","row":"jobs-queue","plugin":"aiops/jobs-queue","registered":true,"drained":false,"error":"the store does not answer"},{"key":"kv","row":"kv-postgres","plugin":"aiops/kv-postgres","registered":true,"drained":true,"error":""},{"key":"kv","row":"kv-test","plugin":"aiops-test/kv-test","registered":false,"drained":false,"error":""}]}
+reply drained of no provider	{"v":1,"drained":[]}
+request purge	{"v":1,"op":"purge","scope":"acme/ledger"}
+reply purged	{"v":1,"purged":{"scope":"acme/ledger","namespaces":[{"kind":"schema","name":"acme__ledger"},{"kind":"kv","name":"acme/ledger"}]}}
+reply purged of nothing	{"v":1,"purged":{"scope":"acme/ledger","namespaces":[]}}
+reply error in-use	{"v":1,"error":{"text":"durable: the scope has a row in the running composition: acme/ledger: rows [ledger]","causes":["in-use"]}}
+reply error no-reconciler	{"v":1,"error":{"text":"durable: no reconciler declared for the kind: kind [kv] of acme/ledger","causes":["no-reconciler"]}}
+reply error unavailable	{"v":1,"error":{"text":"reload-socket: no durable row serves this process","causes":["unavailable"]}}

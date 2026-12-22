@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 
+	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -117,6 +118,7 @@ type Requires struct {
 type declared struct {
 	registers []kernel.AnyKey
 	schema    []byte
+	durable   durable.Spec
 }
 
 // declaredOf returns what Define kept for p, or nil for a value Define did not make.
@@ -175,6 +177,12 @@ func Generate(p kernel.Plugin) (Generated, error) {
 			errs = append(errs, err) // unreachable: the derivation writes JSON
 		}
 		exact(g.ConfigSchema)
+		entries, derr := d.durable.Entries()
+		if derr != nil {
+			errs = append(errs, fmt.Errorf("durable: %w", derr))
+		} else {
+			g.Durable = entries
+		}
 	}
 	g.Provides, errs = keyRefs("provides", p.Provides, errs)
 	g.Registers, errs = keyRefs("registers", registers, errs)

@@ -36,7 +36,7 @@ func defs(t *testing.T) []Definition {
 	return []Definition{
 		mustDef(t, mod+"/sdk/def/echoers/v0", "key: echoers\nversion: \"0.2\"\nstability: experimental\nclass: {provider: open, consumer: open}\nremote: \"no\"\nsuite: 1\n"),
 		mustDef(t, mod+"/sdk/def/launch/v0", "key: launch\nversion: \"0.3\"\nstability: preview\nclass:\n  catalog: {provider: bound, consumer: open}\n  appExit: {provider: bound, consumer: bound}\nremote: \"no\"\ncompatibleFrom: \"0.2\"\nsuite: 2\n"),
-		mustDef(t, mod+"/sdk/def/reload/v0", "key: reload\nversion: \"0.1\"\nstability: preview\nclass: {provider: open, consumer: bound}\nremote: \"no\"\nsuite: 1\nhooks:\n  reload/operation: {stages: [default], access: open, remote: \"no\"}\n"),
+		mustDef(t, mod+"/sdk/def/reload/v0", "key: reload\nversion: \"0.1\"\nstability: preview\nclass: {provider: open, consumer: bound}\nremote: \"no\"\nsuite: 1\ndurable: true\nhooks:\n  reload/operation: {stages: [default], access: open, remote: \"no\"}\n"),
 	}
 }
 
@@ -47,7 +47,7 @@ func TestParseDefinition(t *testing.T) {
 		t.Errorf("launch = %+v", d)
 	}
 	if d := ds[2]; !reflect.DeepEqual(d.Classes, map[string]Class{"reload": {"open", "bound"}}) ||
-		!reflect.DeepEqual(d.Hooks, map[string]Hook{"reload/operation": {Stages: []string{"default"}, Access: "open", Remote: "no"}}) {
+		!reflect.DeepEqual(d.Hooks, map[string]Hook{"reload/operation": {Stages: []string{"default"}, Access: "open", Remote: "no"}}) || !d.Durable {
 		t.Errorf("reload = %+v", d)
 	}
 	for name, src := range map[string]string{
@@ -461,6 +461,8 @@ func TestServes(t *testing.T) {
 	}
 	if r := s.Definitions["reload"]; len(r) != 1 || r[0].Hooks["reload/operation"].Access != "open" {
 		t.Errorf("reload = %+v", r)
+	} else if !r[0].Durable {
+		t.Errorf("reload durable is false in serves: %+v", r[0])
 	}
 }
 

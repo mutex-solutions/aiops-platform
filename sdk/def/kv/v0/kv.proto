@@ -1,0 +1,34 @@
+// The wire form of the kv key for remote callback plugins (ADR-064 decision 10;
+// ADR-048 decision 31). Transactional calls stay in-process.
+syntax = "proto3";
+
+package aiops.def.kv.v0;
+
+service Kv {
+  rpc Get(GetRequest) returns (GetReply);
+  rpc Set(SetRequest) returns (SetReply);
+  rpc Delete(DeleteRequest) returns (DeleteReply);
+}
+
+message GetRequest {
+  string key = 1;
+}
+
+message GetReply {
+  bytes value = 1;
+  bool found = 2;
+}
+
+message SetRequest {
+  string key = 1;
+  bytes value = 2;
+  int64 ttl_nanos = 3;
+}
+
+message SetReply {}
+
+message DeleteRequest {
+  string key = 1;
+}
+
+message DeleteReply {}

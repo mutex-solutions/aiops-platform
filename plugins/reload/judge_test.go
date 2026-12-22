@@ -149,7 +149,7 @@ func newScripted(t *testing.T, s *script, mounts map[string]loader.Mount, prev .
 	}
 	sp := kernel.Define(kernel.Plugin{ID: "aiops/script-loader", Provides: []kernel.AnyKey{loader.Key},
 		Apply: func(c *kernel.Context, _ any) error { return loader.Key.Provide(c, s) }})
-	kerneltest.Mount(w.root, lp, sp)
+	kerneltest.Mount(w.root, lp, sp, comp())
 	w.fiber = w.root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(8)})
 	active(t, w.fiber)
 	w.svc = submitter(t, w.root, "aiops/submitter")
@@ -419,7 +419,7 @@ func TestAbandonAfterTheApplyCommitsWhatTheLoaderHolds(t *testing.T) {
 		return launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("a", "aiops/p", nil)}}, nil
 	}
 	l.PlanFn = func(_ context.Context, f, to launch.Composition) (launch.Plan, error) { return diff(f, to), nil }
-	kerneltest.Mount(root, lp, lpl)
+	kerneltest.Mount(root, lp, lpl, comp())
 	rf := root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(4)})
 	active(t, rf)
 	svc := submitter(t, root, "aiops/caller")
@@ -577,7 +577,7 @@ func TestGenerationWithNoRequiredSetFailsItsVerdict(t *testing.T) {
 	s := newScript()
 	sp := kernel.Define(kernel.Plugin{ID: "aiops/script-loader", Provides: []kernel.AnyKey{loader.Key},
 		Apply: func(c *kernel.Context, _ any) error { return loader.Key.Provide(c, s) }})
-	kerneltest.Mount(root, lp, sp)
+	kerneltest.Mount(root, lp, sp, comp())
 	active(t, root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(4)}))
 	r := await(t, submitter(t, root, "aiops/caller"))
 	if got := outcome(r.Report, "required set"); r.Status != def.RollbackFailed || got.Outcome != "fail" || !strings.Contains(got.Detail, errForgotten.Error()) {
@@ -851,7 +851,7 @@ func TestAbandonAfterTheApplyLeavesTheStateUnknownAcrossARestart(t *testing.T) {
 		return launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("a", "aiops/p", nil)}}, nil
 	}
 	l.PlanFn = func(_ context.Context, f, to launch.Composition) (launch.Plan, error) { return diff(f, to), nil }
-	kerneltest.Mount(root, lp, lpl)
+	kerneltest.Mount(root, lp, lpl, comp())
 	events := opEvents(t, root)
 	rf := root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(4)})
 	active(t, rf)
@@ -1097,6 +1097,55 @@ func TestRollbackThatPutsBackARowThatWasNotActiveBeforePasses(t *testing.T) {
 			}
 			if _, err := w.svc.Submit(t.Context(), def.Op{Source: "next"}); err != nil {
 				t.Errorf("Submit after a rollback that passed = %v", err)
+			}
+		})
+	}
+}
+
+// A generation that restarts the leader of durable state, or brings one, fails when the
+// leader is ACTIVE and says that it cannot lead, unless it said so before. The rollback is
+// not judged by it: the leader may be away for another reason, and goes on trying.
+func TestLeaderThatLeadsNoMoreFailsTheVerdict(t *testing.T) {
+	const why = "this process does not lead"
+	leader, db, x := row("leader", "aiops/leader", nil), row("db", "aiops/p", nil), row("x", "aiops/p", nil)
+	for _, tc := range []struct {
+		name    string
+		prev    []launch.Row
+		closure []string
+		before  map[string]string
+		after   map[string]string
+		want    def.Status
+	}{
+		{"restarted and lost", []launch.Row{leader, db}, []string{"db", "leader"}, nil, map[string]string{"leader": why}, def.RolledBack},
+		{"brought and lost", []launch.Row{db}, nil, nil, map[string]string{"leader": why}, def.RolledBack},
+		{"restarted and leads", []launch.Row{leader, db}, []string{"db", "leader"}, nil, nil, def.Passed},
+		{"lost before", []launch.Row{leader, db}, []string{"db", "leader"}, map[string]string{"leader": why}, map[string]string{"leader": why}, def.Passed},
+		{"lost and not restarted", []launch.Row{leader, db}, nil, nil, map[string]string{"leader": why}, def.Passed},
+		{"another ACTIVE row named", []launch.Row{leader, db}, []string{"db", "leader"}, nil, map[string]string{"db": why, "x": why}, def.Passed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newScript()
+			w := newScripted(t, s, nil, tc.prev...)
+			w.l.Modules = []launch.CatalogEntry{{ID: "aiops/leader", Needs: []string{launch.ModuleSchemasKey.Name()}}}
+			var schemas launch.ModuleSchemas
+			active(t, w.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops/says", Inject: []kernel.Dep{kernel.Need(launch.ModuleSchemasKey)},
+				Apply: func(c *kernel.Context, _ any) error { schemas = launch.ModuleSchemasKey.Of(c); return nil }}), nil))
+			w.l.PlanFn = func(_ context.Context, f, to launch.Composition) (launch.Plan, error) {
+				p := diff(f, to)
+				p.Closure = tc.closure
+				return p, nil
+			}
+			if err := schemas.Waits(tc.before); err != nil {
+				t.Fatal(err)
+			}
+			s.onApply = func(context.Context, int, []loader.Op) error { return schemas.Waits(tc.after) }
+			w.next = launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{leader, db, x}}
+			r := await(t, w.svc)
+			if r.Status != tc.want {
+				t.Fatalf("result = %+v, want %s", r, tc.want)
+			}
+			if got := outcome(r.Report, "leader"); tc.want == def.RolledBack && (got.Outcome != "fail" || got.Detail != why || got.State != kernel.Active) {
+				t.Errorf("the report of the leader = %+v", got)
 			}
 		})
 	}

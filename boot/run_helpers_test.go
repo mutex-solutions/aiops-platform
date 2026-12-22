@@ -68,8 +68,13 @@ func toyLoader() kernel.Plugin {
 					k, _ := cat.Key(n)
 					p.Inject = append(p.Inject[:len(p.Inject):len(p.Inject)], kernel.NeedKey(k))
 				}
-				fibers[s.ID] = c.Plugin(p, s.Config)
-				rows = append(rows, composition.Row{ID: s.ID, Plugin: s.Plugin})
+				mc := c
+				for n, v := range s.Intercept {
+					k, _ := cat.Key(n)
+					mc = mc.Intercept(k, v)
+				}
+				fibers[s.ID] = mc.Plugin(p, s.Config)
+				rows = append(rows, composition.Row{ID: s.ID, Plugin: s.Plugin, Origin: s.Origin})
 			}
 			return composition.Key.Provide(c, toyReader{&mu, rows, fibers})
 		},
@@ -102,6 +107,14 @@ func (r toyReader) Committed(s composition.Scope) (composition.Generation, bool)
 }
 
 func (r toyReader) Declaring(composition.Scope, string) []composition.Row { return nil }
+
+func (r toyReader) Mounted(scope composition.Scope) []composition.Row {
+	g, _ := r.Committed(scope)
+	return g.Rows
+}
+
+// Artifacts names no row: the toy loader writes no scope, and no toy dispatches a hook.
+func (r toyReader) Artifacts() kernel.Audience { return kernel.Unscoped }
 
 // fiberOf is a toy plugin: a provider of a key, a consumer of keys, or both, whose
 // behaviour is set by the test.
@@ -166,6 +179,9 @@ type fixture struct {
 	errb   safeBuf
 	signal chan os.Signal
 	clock  *fakeClock
+
+	// durable maps a durable-class definition that the signed manifest serves to its key.
+	durable map[string]string
 
 	mu       sync.Mutex
 	statuses []ProcessStatus

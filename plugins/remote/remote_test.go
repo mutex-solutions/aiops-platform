@@ -66,13 +66,14 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
 		t.Skip("no tree of the module sdk/remote beside the plugin: the tests run in the served root module")
 	}
-	dirs, err := filepath.Glob(filepath.Join(root, "def", "*", "v*"))
-	if err != nil || len(dirs) == 0 {
+	adaptersFound, err := filepath.Glob(filepath.Join(root, "def", "*", "v*", "zz_adapter.go"))
+	if err != nil || len(adaptersFound) == 0 {
 		t.Fatalf("no generated adapter under sdk/remote/def: %v", err)
 	}
 	table := adapters()
-	for _, d := range dirs {
-		name, major := filepath.Base(filepath.Dir(d)), strings.TrimPrefix(filepath.Base(d), "v")
+	for _, file := range adaptersFound {
+		dir := filepath.Dir(file)
+		name, major := filepath.Base(filepath.Dir(dir)), strings.TrimPrefix(filepath.Base(dir), "v")
 		i := slices.IndexFunc(table, func(a proxy.Adapter) bool { return strings.HasPrefix(a.Definition, name+"@"+major+".") })
 		if i < 0 {
 			t.Errorf("sdk/remote/def/%s/v%s has no entry in the table of plugins/remote", name, major)
@@ -82,8 +83,8 @@ func TestTheAdapterTableHoldsEachGeneratedAdapter(t *testing.T) {
 			t.Errorf("the entry of %s holds no key or no constructor of its kernel half", a.Definition)
 		}
 	}
-	if len(table) != len(dirs) {
-		t.Errorf("the table holds %d entries for %d generated adapters", len(table), len(dirs))
+	if len(table) != len(adaptersFound) {
+		t.Errorf("the table holds %d entries for %d generated adapters", len(table), len(adaptersFound))
 	}
 }
 

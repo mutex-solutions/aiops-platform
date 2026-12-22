@@ -120,10 +120,12 @@ func listenMethod(s *types.Selection, fn *types.Func) string {
 // the calls it may make, named as "<import path>.<function>" or by a method's full
 // name. Vet reads the id from the plugin.yaml of the plugin that holds the file, so a
 // file with no manifest above it matches no entry. aiopsctl plugin check uses the
-// same list through Module, in the package both share (ADR-060 decision 23); the
-// http-server entry joins with its own ADR at S3.
+// same list through Module, in the package both share (ADR-060 decision 23).
 var listenAllow = map[string][]string{
 	"aiops/reload-socket": {"net.ListenUnix"},
+	// The provider of http, whose listeners are the way in that the identities and authz
+	// checks stand on (ADR-064 decision 17; ADR-062 decision 21, note of 2026-12-22).
+	"aiops/http-server": {"net.Listen"},
 	// The named exception of the dial rule (07-c4-plugin-sdk.md:1400): the client of
 	// the socket of reload-socket, with the network unix (ADR-062 decision 14). Vet
 	// does not build that rule yet; the entry admits no listener.
@@ -498,8 +500,9 @@ func vetFile(p, rel string, boot bool, pluginID string, allow ...string) (vetRes
 			}
 		case *ast.CompositeLit:
 			// The rule is syntactic: a Server held in a struct field or embedded, a type
-			// alias of it and a Handler set to a nil variable pass. At S3, serving may be
-			// confined to the provider of the http key (ADR-059 decision 52).
+			// alias of it and a Handler set to a nil variable pass. http-server builds its
+			// server in one literal, so the rule stands (ADR-059 decision 52, note of
+			// 2026-12-22).
 			sel, ok := x.Type.(*ast.SelectorExpr)
 			if !ok || pkgOf(sel.X) != "net/http" || sel.Sel.Name != "Server" {
 				return true

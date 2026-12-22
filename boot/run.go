@@ -131,6 +131,7 @@ func kernelHooks() []kernel.AnyHook {
 func knownKeys() []kernel.AnyKey {
 	return []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
 		launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey,
 		loaderdef.Key, composition.Key, kernel.ReflectKey, kernel.RegistryKey, kernel.HooksKey, kernel.LoggerKey}
 }
 
@@ -406,19 +407,24 @@ func (r *run) run(ctx context.Context) int {
 
 	// 4. Build the kernel and prepare (03-c3-kernel.md:360).
 	// The committed composition is what the loader mounts: the admitted copy, without
-	// the loader's own row.
+	// the loader's own row, and it names the row in each secret reference once the entries
+	// are known (stampRefs).
 	committed := a.Admitted
 	committed.Rows = committed.Rows[1:]
 	pc := &profileContext{profile: o.Profile, role: role, src: src, opt: opt, mods: mods, dist: dist, roles: roles,
-		signed: signed, release: o.Release, tie: tie, committed: committed, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
-		build: o.Registry.Remote, load: o.Limits.LoadDeadline}
-	cat.remote = pc.entry
+		signed: signed, release: o.Release, tie: tie, cat: cat, known: map[Digest]Composition{}, commits: make(chan struct{}, 1),
+		build: o.Registry.Remote, load: o.Limits.LoadDeadline, given: map[string]remoteModule{}}
+	cat.remote, cat.module = pc.entry, pc.module
 	pc.box = &toolbox{Tools: cmp.Or[launch.Tools](o.Tools, launch.NoTools{}), p: pc, files: orNone(o.Files), shipped: orNone(o.Shipped), signed: o.Signed, lint: o.Lint}
 	r.ready = &latch{changed: func(v bool) { r.pub.update(func(s *ProcessStatus) { s.Ready = v }) }, booted: make(chan struct{})}
 	cfg, err := r.kernelConfig(cat, dist)
 	if err != nil {
 		return r.fail(ExitRefused, "distribution: %v", err)
 	}
+	if err := cat.indexEntries(ctx, cfg); err != nil {
+		return r.fail(ExitInternal, "kernel: %v", err)
+	}
+	pc.committed = pc.stampRefs(committed, in.Mods, a.Graph)
 	root, err := kernel.New(cfg)
 	if err != nil {
 		return r.fail(ExitInternal, "kernel: %v", err)
@@ -447,7 +453,7 @@ func (r *run) run(ctx context.Context) int {
 			signalled <- false
 		}
 	}()
-	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(a.Admitted), root.Batch, cat.plugins, pc.remote))
+	loader := root.Plugin(loaderPlugin, o.Registry.LoaderConfig(entrySpecs(pc.committed), root.Batch, cat.plugins, pc.remote))
 	root.Plugin(r.auditPlugin(), nil)
 	r.pc, r.loader = pc, loader
 
@@ -612,6 +618,8 @@ func (r *run) kernelConfig(cat *catalog, dist DistManifest) (kernel.Config, erro
 func (r *run) prepare(pc *profileContext, cat *catalog) error {
 	o := r.o
 	c := r.root.Context()
+	pc.waits = &waits{shown: map[string]bool{}, changed: make(chan struct{}, 1)}
+	pc.drained = &drainedSet{cat: cat, durable: durableKeys(pc.signed.Serves), reg: map[drainedID]launch.DrainedFunc{}, armed: map[drainedKey]armed{}}
 	return errors.Join(
 		launch.ProfileContextKey.Provide(c, pc),
 		launch.CatalogKey.Provide(c, cat),
@@ -621,6 +629,12 @@ func (r *run) prepare(pc *profileContext, cat *catalog) error {
 		launch.AppExitKey.Provide(c, appExit{reqs: r.exits}),
 		launch.RemoteHandshakeKey.Provide(c, handshakes{signed: pc.signed}),
 		launch.SidecarsRecheckKey.Provide(c, recheck{root: r.root, keys: cat.keys, held: &r.held}),
+		launch.ModuleTableKey.Provide(c, moduleTable{cat: cat}),
+		launch.ModuleSchemasKey.Provide(c, moduleSchemas{cat: cat, root: r.root, pc: pc, waits: pc.waits}),
+		launch.DrainedKey.Provide(c, drainedService{set: pc.drained}),
+		launch.AvailabilityRecheckKey.ProvideFor(c, func(caller *kernel.Context) launch.AvailabilityRecheck {
+			return availabilityView{root: r.root, cat: cat, caller: caller}
+		}),
 	)
 }
 
@@ -716,7 +730,7 @@ func (r *run) waitUnloads(ctx context.Context) {
 // are always provided: the launcher provided them before any row mounted.
 func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 	ins, _ := r.root.Inspect(ctx) // an error leaves the view empty, which the audit reports as unmet
-	v := StateView{Rows: map[string]State{}, Providers: map[string]bool{}}
+	v := StateView{Rows: map[string]State{}, Providers: map[string]bool{}, Idle: map[string]string{}}
 	for _, k := range rootKeyNames() {
 		v.Providers[k] = true
 	}
@@ -747,6 +761,7 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 			cancel()
 		}
 		v.Held = r.held.reported(g.Rows)
+		maps.Copy(v.Held, r.pc.waitsForSecrets(g.Rows))
 		var again composition.Generation
 		for _, row := range g.Rows {
 			v.Rows[row.ID] = State(row.State)
@@ -765,6 +780,7 @@ func (r *run) view(ctx context.Context, loader *kernel.Fiber) StateView {
 				}
 			}
 		}
+		r.pc.waits.into(v, g.Rows, r.pc.cat)
 	}
 	return v
 }
@@ -797,14 +813,25 @@ func (r *run) loop(ctx context.Context) int {
 		case <-graceUp:
 			return r.stop(ctx, ExitLeak, "process replaced: dispose-leak: a fiber leaked past its drain or dispose deadline", false)
 		case <-r.pc.commits:
-			r.pc.mu.Lock()
-			c := r.pc.committed
-			r.pc.mu.Unlock()
-			w := WithLoader(c)
-			g, _, _ := BuildGraph(w, r.pc.input(w).Mods, r.pc.dist, r.pc.roles)
-			r.publishRows(ctx, g)
+			r.republish(ctx)
+		case <-r.pc.waits.changed:
+			r.republish(ctx)
+		case <-r.moved:
+			if r.pc.waits.following() {
+				r.republish(ctx)
+			}
 		}
 	}
+}
+
+// republish publishes the rows of the committed composition.
+func (r *run) republish(ctx context.Context) {
+	r.pc.mu.Lock()
+	c := r.pc.committed
+	r.pc.mu.Unlock()
+	w := WithLoader(c)
+	g, _, _ := BuildGraph(w, r.pc.input(w).Mods, r.pc.dist, r.pc.roles)
+	r.publishRows(ctx, g)
 }
 
 // publishRows reads the tree and publishes the rows that g mounts with their states,

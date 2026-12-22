@@ -14,6 +14,8 @@
   {"argv": ["plugin", "enable", "echo:echo", "--profile", "dev"], "outcome": "ok", "stdout": ""},
   {"argv": ["plugin", "disable", "echo:echo", "--profile", "dev"], "outcome": "ok", "stdout": ""},
   {"argv": ["plugin", "remove", "acme/echo", "--profile", "dev"], "outcome": "ok", "stdout": ""},
+  {"argv": ["plugin", "purge", "acme/echo", "--confirm", "--profile", "dev"], "outcome": "ok", "stdout": "", "stderr": "purged kv acme/echo\n"},
+  {"argv": ["plugin", "purge", "acme/echo", "--profile", "dev"], "outcome": "usage", "stdout": "", "stderr": "drops the durable data of acme/echo, which cannot be recovered"},
   {"argv": ["plugin", "renew-kernel"], "outcome": "ok", "stdout": "", "stderr": "not running acme/echo: the instance reads the new certificate at its next start\n"},
   {"argv": ["plugin", "start", "acme/echo"], "outcome": "ok", "stdout": "", "stderr": "started acme/echo: registry.fake/acme/echo@sha256:8b0f6348198fc57effca6f615d37dfb4e8ec53e1dbf23e347a0d673ca2c712e4\nkernel container aiops-kernel: attached\n"},
   {"argv": ["plugin", "start", "acme/echo"], "outcome": "ok", "stdout": "", "stderr": "running acme/echo: registry.fake/acme/echo@sha256:8b0f6348198fc57effca6f615d37dfb4e8ec53e1dbf23e347a0d673ca2c712e4\nkernel container aiops-kernel: already attached\n"},

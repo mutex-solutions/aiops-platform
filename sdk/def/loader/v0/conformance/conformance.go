@@ -128,6 +128,18 @@ func Run(t *testing.T, mount Mount) {
 		}
 	})
 
+	rec.Run(t, "the origin scope reaches each row and its nested children", func(t *testing.T) {
+		s := start(t, mount, nil)
+		top, core, g := row("top", p), row("core", p), row("g", group)
+		top.Origin, g.Origin = "acme/pack", "acme/pack"
+		c := child("g", "c", p)
+		s.apply([]string{"created top", "created core", "created g", "created g:c"}, create(top), create(core), create(g), create(c))
+		for _, id := range []string{"top", "core", "g", "g:c"} {
+			s.is(id, loader.Mounted, kernel.Active)
+		}
+		s.origins(map[string]origin{"top": {"acme/pack", true}, "core": {"", false}, "g": {"acme/pack", true}, "g:c": {"acme/pack", true}})
+	})
+
 	rec.Run(t, "a refused plan changes nothing", func(t *testing.T) {
 		s := start(t, mount, nil)
 		s.apply([]string{"created a", "created g"}, create(row("a", p)), create(row("g", group)))
@@ -461,19 +473,37 @@ func (s *suite) heard(want []string) {
 	}
 }
 
+// origins wants each entry's origin scope value and presence.
+func (s *suite) origins(want map[string]origin) {
+	s.t.Helper()
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	for id, w := range want {
+		if got := s.h.origins[id]; got != w {
+			s.t.Errorf("%s sees origin %q, %v; want %q, %v", id, got.value, got.ok, w.value, w.ok)
+		}
+	}
+}
+
 // heard records the three hooks. Its listener vetoes the entry "veto" by not calling
 // next and the entry "nil" by returning no context, and returns what next returned
 // for any other.
+type origin struct {
+	value string
+	ok    bool
+}
+
 type heard struct {
 	mu       sync.Mutex
 	inits    []loader.EntryInitArgs
 	volatile []loader.VolatileUpdateArgs
+	origins  map[string]origin
 	built    map[string]*kernel.Context // what next returned, by entry id
 }
 
 func listen(t *testing.T, root *kernel.Root) *heard {
 	t.Helper()
-	h := &heard{built: map[string]*kernel.Context{}}
+	h := &heard{built: map[string]*kernel.Context{}, origins: map[string]origin{}}
 	l := kernel.Define(kernel.Plugin{ID: "conformance/listener",
 		Hooks: []kernel.HookUse{loader.PatchContext.Use(kernel.DefaultStage), loader.EntryInit.Use(kernel.DefaultStage), loader.VolatileUpdate.Use(kernel.DefaultStage)},
 		Apply: func(c *kernel.Context, _ any) error {
@@ -491,9 +521,11 @@ func listen(t *testing.T, root *kernel.Root) *heard {
 				return built, err
 			})
 			loader.EntryInit.On(c, kernel.DefaultStage, func(_ context.Context, a loader.EntryInitArgs) (any, error) {
+				v, ok := loader.OriginScope.From(a.Context)
 				h.mu.Lock()
 				defer h.mu.Unlock()
 				h.inits = append(h.inits, a)
+				h.origins[a.Entry.ID] = origin{v, ok}
 				return nil, nil
 			})
 			loader.VolatileUpdate.On(c, kernel.DefaultStage, func(_ context.Context, a loader.VolatileUpdateArgs) (any, error) {

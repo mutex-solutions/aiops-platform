@@ -60,7 +60,20 @@ type Digest [32]byte
 // Ref is a closed reference ${scheme:name} left in a config tree, unresolved:
 // resolving is the job of config-refs (03-c3-kernel.md:68). Scheme is "env",
 // "file", "secret" or "flag" (08-profiles-roadmap-adrs.md:162).
-type Ref struct{ Scheme, Name string }
+//
+// Added at 0.7: Entry and Origin name the row of a "secret" reference, its module-table
+// entry and the plugin id of its installed artifact, "" for none. The launcher alone sets
+// them, and a "secret" reference with a zero Entry is refused (ADR-064 decision 38).
+// Refused, when set, is why the launcher fails the reference without asking a resolver.
+type Ref struct {
+	Scheme, Name string
+	Entry        kernel.Entry
+	Origin       string
+	Refused      string
+}
+
+// String is the reference as a config file writes it, and never holds the row.
+func (r Ref) String() string { return "${" + r.Scheme + ":" + r.Name + "}" }
 
 // Row is one row of a composed tree, with the ten row fields minus the plugin
 // config's YAML form (07-c4-plugin-sdk.md:1229; 00-decisions.md:475). Config is the
@@ -212,7 +225,8 @@ type ProfileContext interface {
 	// run of config-refs, which returns no value (ADR-059 decision 16). It touches no
 	// running fiber. An error rejects the generation; a reference that does not
 	// resolve, or any reference while config-refs is not ACTIVE (ErrRefsUnchecked), is
-	// one.
+	// one. So is, from 0.7, a candidate that takes away the provider of a durable-class
+	// key whose Drained() is not true (ErrNotDrained; ADR-064 decision 30).
 	Admit(ctx context.Context, c Composition) (Admission, error)
 	// Plan diffs two compositions by row id and computes the restart closure,
 	// pure (03-c3-kernel.md:378).
@@ -237,6 +251,24 @@ type ProfileContext interface {
 	// before it commits the candidate. c is one that Commit would take; for another it
 	// returns an error.
 	RequiredOf(c Composition) (RequiredSet, error)
+	// Drained asks each registered Drained() of a durable-class key that the committed
+	// composition provides, one answer per key and row (added at 0.7; ADR-064 decision 30).
+	Drained(ctx context.Context) []DrainedAnswer
+	// BeginSwap checks the Drained() of every durable-class key whose provider to changes,
+	// and arms the disposers of those registrations, each of which then asks once more
+	// after its provider quiesced. An error, which matches ErrNotDrained where a provider
+	// answered false, failed or registered none, arms nothing. The caller applies the
+	// batch and then calls end once, which disarms them. applied says that the batch was
+	// committed: end then waits, until ctx ends, for the disposer of each provider that
+	// to replaces, and returns ErrNotDrained when one gave an answer that is not true, or
+	// none. After a batch that was refused, which disposed nothing, end returns nil
+	// (added at 0.7; ADR-064 decision 30).
+	BeginSwap(ctx context.Context, from, to Composition) (end func(applied bool) error, err error)
+	// Waits is, by row ID, why a row waits for the durable leader, as ModuleSchemas.Waits
+	// said last. reload names the reason of a row in its verdict, and fails a generation
+	// that restarted the row of the leader when that row is ACTIVE and has a reason that it
+	// did not have before (added at 0.7).
+	Waits() map[string]string
 	// Toolbox returns the launcher's toolbox (added at 0.2; ADR-061 decision 33). The
 	// release manifest lists aiops/operations as a consumer of profileContext for it;
 	// every other consumer reaches it too, so it is that plugin's by review.

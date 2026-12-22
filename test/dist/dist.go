@@ -28,14 +28,32 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/test/dist/def"
 	badconfig "github.com/mutex-solutions/aiops-platform/test/dist/plugins/bad-config"
+	blobprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/blob-probe"
+	durabletoy "github.com/mutex-solutions/aiops-platform/test/dist/plugins/durable-toy"
+	eventspoll "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-poll"
+	eventsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-probe"
+	eventssubscriber "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-subscriber"
+	eventstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/events-test"
 	failapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/fail-apply"
 	foreignattestation "github.com/mutex-solutions/aiops-platform/test/dist/plugins/foreign-attestation"
+	httpprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/http-probe"
+	jobsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/jobs-probe"
+	jobstest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/jobs-test"
+	kvprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-probe"
+	kvtest "github.com/mutex-solutions/aiops-platform/test/dist/plugins/kv-test"
 	leakygoroutine "github.com/mutex-solutions/aiops-platform/test/dist/plugins/leaky-goroutine"
+	limiterprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/limiter-probe"
+	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/load"
 	panicapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/panic-apply"
 	probeprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/probe-provider"
 	rogueprovider "github.com/mutex-solutions/aiops-platform/test/dist/plugins/rogue-provider"
+	secretsprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/secrets-probe"
 	slowapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/slow-apply"
 	slowdispose "github.com/mutex-solutions/aiops-platform/test/dist/plugins/slow-dispose"
+	sqlprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/sql-probe"
+	telemetryprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/telemetry-probe"
+	tenantprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tenant-probe"
+	tenantrogue "github.com/mutex-solutions/aiops-platform/test/dist/plugins/tenant-rogue"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/teststate"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/testsubmit"
 	toyconsumer "github.com/mutex-solutions/aiops-platform/test/dist/plugins/toy-consumer"
@@ -77,6 +95,24 @@ func Modules() []dist.Module {
 		return dist.Module{Plugin: p, Manifest: dist.Manifest(manifests, "plugins/"+dir)}
 	}
 	mods := append(dist.Modules(),
+		m(durabletoy.Plugin, "durable-toy"),
+		m(tenantprobe.Plugin, "tenant-probe"),
+		m(tenantrogue.Plugin, "tenant-rogue"),
+		m(kvtest.Plugin, "kv-test"),
+		m(kvprobe.Plugin, "kv-probe"),
+		m(secretsprobe.Plugin, "secrets-probe"),
+		m(limiterprobe.Plugin, "limiter-probe"),
+		m(telemetryprobe.Plugin, "telemetry-probe"),
+		m(blobprobe.Plugin, "blob-probe"),
+		m(jobstest.Plugin, "jobs-test"),
+		m(jobsprobe.Plugin, "jobs-probe"),
+		m(eventstest.Plugin, "events-test"),
+		m(eventsprobe.Plugin, "events-probe"),
+		m(eventspoll.Plugin, "events-poll"),
+		m(eventssubscriber.Plugin, "events-subscriber"),
+		m(load.Plugin, "load"),
+		m(sqlprobe.Plugin, "sql-probe"),
+		m(httpprobe.Plugin, "http-probe"),
 		m(toyprovider.New(), "toy-provider"),
 		m(toyconsumer.New(), "toy-consumer"),
 		m(toyspine.New(), "toy-spine"),

@@ -40,7 +40,8 @@ import (
 // clause it does not evaluate, and the source pass, the import boundary and the suites
 // and generated tests of each plugin, as on every release; its manifest's module table
 // is the input's, the release table plus the dispatcher, the instantiable echoer, the
-// caller, teststate and the provider of probe; and its pins hold the hashes of each of the six modules that it
+// caller, teststate, the provider of probe, and events-poll with the load row and the
+// events subscriber; and its pins hold the hashes of each of the six modules that it
 // serves, sdk/remotehost among them, which no binary links. The second writes the server
 // and the aiopsctl of that distribution, which embeds the binary that drives a remote
 // process (G3-D33), and that aiopsctl boots on its built-in record with no trust.yaml and
@@ -77,7 +78,7 @@ func TestTestRelease(t *testing.T) {
 	}
 
 	var progress bytes.Buffer
-	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), Out: filepath.Join(t.TempDir(), "first"), Progress: &progress}
+	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), Out: filepath.Join(t.TempDir(), "first"), Progress: &progress}
 	first, err := builder.Build(ctx, q)
 	if err != nil {
 		t.Fatalf("the first phase: %v\n%s", err, progress.String())

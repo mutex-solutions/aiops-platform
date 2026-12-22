@@ -1,0 +1,3 @@
+# The row of aiops/blob-s3 as an artifact carries it: one row, disabled.
+- insert:
+    - {id: blob-s3, plugin: aiops/blob-s3, roles: [edge, api, worker], enabled: false, config: {endpoint: "http://localhost:8333", bucket: aiops, accessKey: aiops, secretKey: aiops}}

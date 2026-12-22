@@ -79,7 +79,7 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	}
 	var progress bytes.Buffer
 	rel, err := builder.Build(ctx, builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"),
-		Out: filepath.Join(t.TempDir(), "release"), Progress: &progress})
+		Out: filepath.Join(t.TempDir(), "release"), DSN: os.Getenv("AIOPS_TEST_DSN"), Progress: &progress})
 	if err != nil {
 		t.Fatalf("the release, its first phase: %v\n%s", err, progress.String())
 	}
@@ -93,7 +93,7 @@ func TestDistBuildSignAndUse(t *testing.T) {
 	tampered := t.TempDir()
 	modsrc.LinkTree(t, src, tampered)
 	tamper(t, filepath.Join(tampered, "go.yaml.in", "yaml", "v3", "@v", "v3.0.6.zip"), "go.yaml.in/yaml/v3@v3.0.6/yaml.go")
-	if _, err := builder.Build(ctx, builder.Request{Input: input, Root: testVersion, ModCache: tampered, Cache: filepath.Join(cache, "aiopsctl"),
+	if _, err := builder.Build(ctx, builder.Request{Input: input, Root: testVersion, ModCache: tampered, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"),
 		Out: filepath.Join(t.TempDir(), "release")}); err == nil || !strings.Contains(err.Error(), "go.yaml.in/yaml/v3@v3.0.6: checksum mismatch") {
 		t.Errorf("a release build on a module zip that differs from the go.sum of the root module: %v", err)
 	}
@@ -251,8 +251,8 @@ func TestDistBuildSignAndUse(t *testing.T) {
 // a pseudo-version no tag carries into a module source ahead of src, prints its sum,
 // runs step 5 of plugin check on it, whose statement the throwaway manifest records for
 // check 10, builds a throwaway distribution and boots its test-only profile, where every row of
-// aiops-core but reload-socket, which a --patch disables, is ACTIVE and the echo row
-// waits for echoers, which nothing provides, so smoke passes (ADR-060 decision 58,
+// aiops-core but reload-socket, which a --patch disables, and of aiops-base, on the test
+// store, is ACTIVE and the echo row waits for echoers, which nothing provides, so smoke passes (ADR-060 decision 58,
 // reading 1; ADR-062 decision 27); so does smoke of a command row, whose suite reads the
 // cases of its fixtures/commands/. On the local path verify builds the module at the
 // version and sum of echo and runs its tests and step 5 of plugin check on it, as smoke
@@ -266,7 +266,8 @@ func smokeAndVerify(t *testing.T, manifest []byte, release, src, dir string, ech
 	tools.Signed, tools.Progress = manifest, &progress
 	b, err := tools.Build(t.Context(), launch.BuildRequest{Plugin: dir, Against: release, ModCache: src, Builder: builderPath})
 	want := map[string]string{"clock": "ACTIVE", "config-refs": "ACTIVE", "loader": "ACTIVE", "readiness": "ACTIVE", "reload": "ACTIVE",
-		"restart-policy": "ACTIVE", "echo": "PENDING [echoers]"}
+		"restart-policy": "ACTIVE", "sql-postgres": "ACTIVE", "sql-platform": "ACTIVE", "durable": "ACTIVE", "telemetry": "ACTIVE", "tenant-handle": "ACTIVE", "kv-postgres": "ACTIVE", "jobs-queue": "ACTIVE", "http-server": "ACTIVE", "events-outbox": "ACTIVE", "kek-local-file": "ACTIVE", "secrets": "ACTIVE", "limiter": "ACTIVE",
+		"echo": "PENDING [echoers]"}
 	got := map[string]string{}
 	for _, r := range b.Rows {
 		got[r.ID] = string(r.State)

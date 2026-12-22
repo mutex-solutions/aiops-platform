@@ -3,6 +3,7 @@
 package refs_test
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -26,7 +27,7 @@ func resolver(dir string, maxBytes int64) *refs.Resolver {
 }
 
 func resolveFile(r *refs.Resolver, name string) (any, error) {
-	v, _, err := r.Resolve(launch.Ref{Scheme: "file", Name: name})
+	v, _, err := r.Resolve(context.Background(), launch.Ref{Scheme: "file", Name: name})
 	return v, err
 }
 

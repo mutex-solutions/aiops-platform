@@ -1,0 +1,5 @@
+# The row of aiops/sql-platform as an artifact carries it: one row, disabled
+# (ADR-060 decision 19). Step 7 of plugin check packs it, and a distribution
+# composes the row from bundles of its own.
+- insert:
+    - {id: sql-platform, plugin: aiops/sql-platform, roles: [worker], enabled: false, config: {platformDsn: "postgres://aiops@localhost:5432/aiops?sslmode=disable", migrationDsn: "postgres://aiops@localhost:5432/aiops?sslmode=disable", roleAdminDsn: "postgres://aiops@localhost:5432/aiops?sslmode=disable", rolePrefix: aiops_}}

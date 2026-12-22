@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestNotices(t *testing.T) {
 		t.Error("a file with the Go Authors' notice alone has a notice file")
 	}
 	notice, _ := os.ReadFile(filepath.Join(out, "NOTICE"))
-	for _, want := range []string{"Example mit carries this notice.", "Sun Microsystems", "example.test/mpl v0.5.0 is under MPL-2.0, linked unmodified; its source is the module zip example.test/mpl@v0.5.0 (h1:mpl=)"} {
+	for _, want := range []string{"Example mit carries this notice.", "Sun Microsystems", "example.test/mpl v0.5.0 is under MPL-2.0, linked unmodified; its source is the module zip example.test/mpl@v0.5.0 (h1:mpl=), https://proxy.golang.org/example.test/mpl/@v/v0.5.0.zip"} {
 		if !strings.Contains(string(notice), want) {
 			t.Errorf("NOTICE holds no %q:\n%s", want, notice)
 		}
@@ -84,7 +85,9 @@ func TestNotices(t *testing.T) {
 // decision 36; 08:1381): every module of each graph, the standard library read from the
 // tree of the pinned toolchain, is under a licence of L7 with no acceptance, and the
 // builder writes for each its THIRD_PARTY_LICENSES/, NOTICE and SBOM as for an image:
-// in aiopsctl's, the PATENTS of x/mod, which its toolbox links.
+// in aiopsctl's, the PATENTS of x/mod, which its toolbox links, and in the NOTICE of both
+// one line for each of the five modules of River, which jobs-queue links (L8; ADR-064
+// decision 11).
 func TestLicenceReport(t *testing.T) {
 	tree := toolchainTree(t)
 	for _, c := range []struct{ main, name, want string }{
@@ -115,6 +118,16 @@ func TestLicenceReport(t *testing.T) {
 		for _, f := range []string{"THIRD_PARTY_LICENSES/" + Toolchain + "/LICENSE", "THIRD_PARTY_LICENSES/" + Toolchain + "/PATENTS", "THIRD_PARTY_LICENSES/" + c.want, "NOTICE", c.name + ".spdx.json"} {
 			if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(f))); err != nil {
 				t.Errorf("%s: %v", c.name, err)
+			}
+		}
+		notice, err := os.ReadFile(filepath.Join(out, "NOTICE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []string{"river", "river/riverdriver", "river/riverdriver/riverpgxv5", "river/rivershared", "river/rivertype"} {
+			line := regexp.MustCompile(`(?m)^github\.com/riverqueue/` + m + ` v0\.51\.2 is under MPL-2\.0, linked unmodified; .* https://proxy\.golang\.org/github\.com/riverqueue/` + m + `/@v/v0\.51\.2\.zip,`)
+			if n := len(line.FindAll(notice, -1)); n != 1 {
+				t.Errorf("%s: %d lines of NOTICE for %s, want 1", c.name, n, m)
 			}
 		}
 		t.Logf("%s: %d modules, %d licence and notice files, readings %v", c.name, len(l.Modules), len(l.Files), l.Applied)

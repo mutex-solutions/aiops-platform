@@ -34,7 +34,7 @@ func lint(r register, places []place) []string {
 		w := words(p.text)
 		for _, e := range r.Entries {
 			for _, n := range e.Names {
-				if !holds(w, n) || permitted(r, e, n, p.key) {
+				if !holds(w, n) || permitted(r, e, n, p) {
 					continue
 				}
 				check := "U1"
@@ -48,20 +48,31 @@ func lint(r register, places []place) []string {
 	return bad
 }
 
+// allowListSuffixPlace is the place of decision 9 that lets a token stand as the
+// suffix of a row on the base provider allow-list that wraps it. The register names
+// it as prose in the places of an item of exceptions; U1 reads it as the place of an
+// id made from a row on the allow-list and of the suffix of that row's name.
+const allowListSuffixPlace = "the suffix of a row on the allow-list that wraps it"
+
 // permitted reports whether the name n of the entry e may stand at the place key: where
 // an item of exceptions that lists n gives it the place (decision 9), or, outside an
 // id, in the directories of e's plugins and importers (decision 17). An id carries a
-// name only where an item gives it: the clause of decision 14 on a suffix of an entry
-// marked suffix-ok has no case before the first row of a listed bundle that wraps an
-// upstream (S3), and lands with it.
-func permitted(r register, e entry, n, key string) bool {
+// name only where an item gives it, or as the suffix of a plugin in e's plugins or of
+// its bundle while e's mark is suffix-ok (decision 14; question Q8 (a), decision 24).
+func permitted(r register, e entry, n string, p place) bool {
+	key := p.key
 	for _, x := range r.Exceptions {
-		if slices.Contains(x.Tokens, n) && slices.ContainsFunc(x.Places, func(s string) bool { return within(key, s) }) {
-			return true
+		if !slices.Contains(x.Tokens, n) {
+			continue
+		}
+		for _, s := range x.Places {
+			if within(key, s) || s == allowListSuffixPlace && allowListSuffix(r, n, p.text) {
+				return true
+			}
 		}
 	}
 	if key == "ids" || key == "schemas" || key == "commands" {
-		return false
+		return key == "ids" && e.Mark == "suffix-ok" && entrySuffix(e, n, p.text)
 	}
 	for _, p := range e.Plugins {
 		if strings.HasPrefix(key, "plugins/"+path.Base(p)+"/") {
@@ -74,6 +85,62 @@ func permitted(r register, e entry, n, key string) bool {
 	return slices.ContainsFunc(e.Importers, func(i importer) bool {
 		return strings.HasPrefix(key, i.Dir+"/") && (!i.Tests || strings.HasSuffix(key, "_test.go") || pyTest)
 	})
+}
+
+// allowListSuffix reports whether text holds a row of the base provider allow-list
+// whose name ends with the token n as a kebab-case suffix, so that n stands as the
+// suffix of that allow-list row or of its plugin id.
+func allowListSuffix(r register, n, text string) bool {
+	for _, row := range r.BaseProviders {
+		if row != n && !strings.HasSuffix(row, "-"+n) {
+			continue
+		}
+		for from := 0; ; {
+			i := strings.Index(text[from:], row)
+			if i < 0 {
+				break
+			}
+			i += from
+			end := i + len(row)
+			before := i == 0 || !isIDChar(text[i-1])
+			after := end == len(text) || !isIDChar(text[end])
+			if before && after {
+				return true
+			}
+			from = i + 1
+		}
+	}
+	return false
+}
+
+func isIDChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+}
+
+// entrySuffix reports whether id is the suffix of a plugin in e's plugins or of that
+// plugin's bundle: its last path segment ends with -n (or is n).
+func entrySuffix(e entry, n, id string) bool {
+	base := id
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	if base != n && !strings.HasSuffix(base, "-"+n) {
+		return false
+	}
+	for _, p := range e.Plugins {
+		pb := p
+		if i := strings.LastIndexByte(pb, '/'); i >= 0 {
+			pb = pb[i+1:]
+		}
+		if base == pb {
+			return true
+		}
+	}
+	bb := e.Bundle
+	if i := strings.LastIndexByte(bb, '/'); i >= 0 {
+		bb = bb[i+1:]
+	}
+	return bb != "" && base == bb
 }
 
 // within reports whether the place key sits in the place s of an item of exceptions:

@@ -61,16 +61,37 @@ type Launcher struct {
 	HandshakeFn func(kept []byte) (launch.HandshakeEntry, error)
 	RecheckFn   func() error
 	ReportedFn  func(held map[string]time.Time)
+	// Added at 0.7 (ADR-064 decisions 3 and 30). TableFn and SchemasFn script
+	// ModuleTable and ModuleSchemas; DrainFn scripts Drained.Register; and
+	// AvailabilityRecheckFn scripts AvailabilityRecheck.Recheck.
+	TableFn               func(kernel.Entry, string) (launch.ModuleInfo, bool)
+	SchemasFn             func(kernel.Entry, string) (launch.Schema, bool)
+	MountedFn             func() map[string]launch.MountedModule
+	DrainFn               func(kernel.AnyKey, launch.DrainedFunc) error
+	AvailabilityRecheckFn func(kernel.AnyKey) error
+	// ModulesFn scripts ModuleTable.Modules, DrainedFn ProfileContext.Drained and
+	// BeginSwapFn ProfileContext.BeginSwap. With a nil BeginSwapFn every swap is drained.
+	ModulesFn   func() []launch.ModuleInfo
+	DrainedFn   func(context.Context) []launch.DrainedAnswer
+	BeginSwapFn func(ctx context.Context, from, to launch.Composition) (func(applied bool) error, error)
 
-	mu     sync.Mutex
-	ready  bool
-	ended  bool // End was called: Set does nothing
-	boot   sync.Once
-	booted chan struct{}
-	exit   sync.Once
-	exited chan struct{}
-	exits  []launch.ExitRequest
-	known  map[launch.Digest]bool // composed or replaced by a commit
+	mu      sync.Mutex
+	waits   map[string]string // the last call of ModuleSchemas.Waits
+	ready   bool
+	ended   bool // End was called: Set does nothing
+	boot    sync.Once
+	booted  chan struct{}
+	exit    sync.Once
+	exited  chan struct{}
+	exits   []launch.ExitRequest
+	known   map[launch.Digest]bool // composed or replaced by a commit
+	drained map[drainedKey]bool    // active Drained() registrations, by entry and key
+	watched *Registration          // of Registration
+}
+
+type drainedKey struct {
+	entry kernel.Entry
+	key   string
 }
 
 var (
@@ -82,7 +103,7 @@ var (
 	_ launch.AppExit        = (*Launcher)(nil)
 )
 
-// New returns an empty launcher and the plugin that provides the eight launch keys.
+// New returns an empty launcher and the plugin that provides the twelve launch keys.
 // Each call returns a new plugin value, which a test lists in the provider binding
 // map to stand for the launcher. Each key serves a value with the methods of its own
 // interface only: Exits is the test's (no side door, 07-c4-plugin-sdk.md §4.3). The
@@ -93,7 +114,8 @@ func New() (*Launcher, kernel.Plugin) {
 	return f, kernel.Define(kernel.Plugin{
 		ID: "aiops/launch-fake",
 		Provides: []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
-			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey},
+			launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey},
 		Apply: func(c *kernel.Context, _ any) error {
 			for _, err := range []error{
 				launch.ProfileContextKey.Provide(c, served{f, c.Std()}),
@@ -104,6 +126,10 @@ func New() (*Launcher, kernel.Plugin) {
 				launch.AppExitKey.Provide(c, struct{ launch.AppExit }{f}),
 				launch.RemoteHandshakeKey.Provide(c, struct{ launch.RemoteHandshake }{handshake{f}}),
 				launch.SidecarsRecheckKey.Provide(c, recheck{f, c.Std()}),
+				launch.ModuleTableKey.Provide(c, struct{ launch.ModuleTable }{table{f}}),
+				launch.ModuleSchemasKey.Provide(c, struct{ launch.ModuleSchemas }{schemas{f, c.Std()}}),
+				launch.DrainedKey.Provide(c, drain{f}),
+				launch.AvailabilityRecheckKey.Provide(c, availabilityRecheck{f, c.Std()}),
 			} {
 				if err != nil {
 					return err
@@ -112,6 +138,197 @@ func New() (*Launcher, kernel.Plugin) {
 			return nil
 		},
 	})
+}
+
+type table struct{ f *Launcher }
+
+func (t table) Lookup(entry kernel.Entry, origin string) (launch.ModuleInfo, bool) {
+	if t.f.TableFn == nil {
+		return launch.ModuleInfo{}, false
+	}
+	m, ok := t.f.TableFn(entry, origin)
+	m.Durable.Migrations, m.Durable.Migrator = nil, nil
+	return m, ok
+}
+
+func (t table) Modules() []launch.ModuleInfo {
+	if t.f.ModulesFn == nil {
+		return nil
+	}
+	out := slices.Clone(t.f.ModulesFn())
+	for i := range out {
+		out[i].Scope, out[i].Durable.Migrations, out[i].Durable.Migrator = "", nil, nil
+	}
+	slices.SortFunc(out, func(a, b launch.ModuleInfo) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+type schemas struct {
+	f   *Launcher
+	ctx context.Context
+}
+
+func (s schemas) Mounted() map[string]launch.MountedModule {
+	if s.ctx.Err() != nil || s.f.MountedFn == nil {
+		return nil
+	}
+	return maps.Clone(s.f.MountedFn())
+}
+
+func (s schemas) Waits(why map[string]string) error {
+	if s.ctx.Err() != nil {
+		return kernel.ErrInactive
+	}
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	s.f.waits = maps.Clone(why)
+	return nil
+}
+
+func (s schemas) Lookup(entry kernel.Entry, origin string) (launch.Schema, bool) {
+	if s.f.SchemasFn == nil {
+		return launch.Schema{}, false
+	}
+	return s.f.SchemasFn(entry, origin)
+}
+
+type drain struct{ f *Launcher }
+
+func (d drain) Register(c *kernel.Context, key kernel.AnyKey, fn launch.DrainedFunc) error {
+	if c == nil || key == nil || key.Name() == "" {
+		return errors.New("launch fake: drained needs a caller context and a key")
+	}
+	if fn == nil {
+		return fmt.Errorf("launch fake: nil Drained() for key %q", key.Name())
+	}
+	if d.f.DrainFn != nil {
+		if err := d.f.DrainFn(key, fn); err != nil {
+			return err
+		}
+	}
+	entry, _ := kernel.EntryOf(c)
+	return c.Effect("drained "+key.Name(), func() (kernel.Disposer, error) {
+		d.f.mu.Lock()
+		defer d.f.mu.Unlock()
+		w := d.f.watched
+		if d.f.drained == nil {
+			d.f.drained = map[drainedKey]bool{}
+		}
+		k := drainedKey{entry: entry, key: key.Name()}
+		if d.f.drained[k] {
+			return nil, fmt.Errorf("launch fake: drained key %q is registered already", key.Name())
+		}
+		d.f.drained[k] = true
+		w.registers(fn)
+		return func(ctx context.Context) error {
+			w.leaves(ctx, fn)
+			d.f.mu.Lock()
+			delete(d.f.drained, k)
+			d.f.mu.Unlock()
+			return nil
+		}, nil
+	})
+}
+
+// Registration is the last registration of a Drained() with the fake. A nil one, of a fake
+// that nobody watches, records nothing.
+type Registration struct {
+	mu     sync.Mutex
+	fn     launch.DrainedFunc
+	answer bool
+	err    error
+}
+
+// Registration makes the disposer of each later registration ask its Drained(), as the
+// launcher does while a swap takes the provider away, and returns what it records.
+func (f *Launcher) Registration() *Registration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watched = &Registration{err: errors.New("launch fake: no registration of Drained() has left")}
+	return f.watched
+}
+
+func (r *Registration) registers(fn launch.DrainedFunc) {
+	if r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.fn = fn
+	}
+}
+
+func (r *Registration) leaves(ctx context.Context, fn launch.DrainedFunc) {
+	if r != nil {
+		ok, err := fn(ctx)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.answer, r.err = ok, err
+	}
+}
+
+// Drained asks the function that was registered last, also after it left.
+func (r *Registration) Drained(ctx context.Context) (bool, error) {
+	r.mu.Lock()
+	fn := r.fn
+	r.mu.Unlock()
+	if fn == nil {
+		return false, errors.New("launch fake: no Drained() is registered")
+	}
+	return fn(ctx)
+}
+
+// Disposed is the answer in the disposer of the registration that left last: after the
+// quiesce of its row, after the disposers of what the row opened since and before those of
+// what it had open already. Without one it is an error.
+func (r *Registration) Disposed() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.answer, r.err
+}
+
+// Registers returns p with fn registered as its Drained() for key, for a fake of a
+// definition, which registers nothing by itself.
+func Registers(p kernel.Plugin, key kernel.AnyKey, fn launch.DrainedFunc) kernel.Plugin {
+	apply := p.Apply // the copy keeps the entry of p
+	p.Inject = append(slices.Clip(p.Inject), kernel.Need(launch.DrainedKey))
+	p.Apply = func(c *kernel.Context, cfg any) error {
+		if err := launch.DrainedKey.Of(c).Register(c, key, fn); err != nil {
+			return err
+		}
+		return apply(c, cfg)
+	}
+	return p
+}
+
+// Inventory lists the keys registered with the current activations, sorted and
+// without repeats.
+func (d drain) Inventory() []string {
+	d.f.mu.Lock()
+	defer d.f.mu.Unlock()
+	seen := map[string]bool{}
+	for k := range d.f.drained {
+		seen[k.key] = true
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+type availabilityRecheck struct {
+	f   *Launcher
+	std context.Context
+}
+
+func (a availabilityRecheck) Recheck(key kernel.AnyKey) error {
+	if a.std.Err() != nil {
+		return kernel.ErrInactive
+	}
+	if a.f.AvailabilityRecheckFn != nil {
+		return a.f.AvailabilityRecheckFn(key)
+	}
+	return nil
 }
 
 // handshake is what an activation provides under remoteHandshake: HandshakeFn.
@@ -181,6 +398,13 @@ func (s served) Plan(ctx context.Context, from, to launch.Composition) (launch.P
 	return s.ProfileContext.Plan(ctx, from, to)
 }
 
+func (s served) BeginSwap(ctx context.Context, from, to launch.Composition) (func(applied bool) error, error) {
+	if s.std.Err() != nil {
+		return nil, kernel.ErrInactive
+	}
+	return s.ProfileContext.BeginSwap(ctx, from, to)
+}
+
 func (s served) Commit(c launch.Composition) error {
 	if s.std.Err() != nil {
 		return kernel.ErrInactive
@@ -239,6 +463,26 @@ func (f *Launcher) Plan(ctx context.Context, from, to launch.Composition) (launc
 		return launch.Plan{}, nil
 	}
 	return f.PlanFn(ctx, from, to)
+}
+
+func (f *Launcher) Drained(ctx context.Context) []launch.DrainedAnswer {
+	if f.DrainedFn == nil {
+		return nil
+	}
+	return f.DrainedFn(ctx)
+}
+
+func (f *Launcher) Waits() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.waits)
+}
+
+func (f *Launcher) BeginSwap(ctx context.Context, from, to launch.Composition) (func(applied bool) error, error) {
+	if f.BeginSwapFn == nil {
+		return func(bool) error { return nil }, nil
+	}
+	return f.BeginSwapFn(ctx, from, to)
 }
 
 func (f *Launcher) Committed() launch.Composition {
@@ -330,11 +574,11 @@ func (Box) Release(context.Context, string) (launch.Release, error) {
 }
 
 // Tools stands for the parts of the toolbox that reach a container runtime, for a test
-// that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47). Unit, Image
-// and Boot answer from the fields, which a test sets before the first call, and record
-// each call in order; every other part answers ErrNotCarried. Unit keeps the container of
-// each plugin id, which binds the directory of its instance in the home of the request:
-// start runs it and attaches Kernel to its network, and stop removes it.
+// that gives the launcher a Box (added at 0.5; ADR-061 decisions 46 and 47). Unit, Image,
+// Boot and Store answer from the fields, which a test sets before the first call, and
+// record each call in order; every other part answers ErrNotCarried. Unit keeps the
+// container of each plugin id, which binds the directory of its instance in the home of
+// the request: start runs it and attaches Kernel to its network, and stop removes it.
 type Tools struct {
 	launch.NoTools
 	// NoRuntime makes each part answer an error that matches launch.ErrNoRuntime.
@@ -355,6 +599,8 @@ type Tools struct {
 	// Layout is what Image answers, and Rows the rows that Boot reads.
 	Layout launch.ImageLayout
 	Rows   []launch.RowWait
+	// StoreState is what Store answers to start (added at 0.7; ADR-064 decision 36).
+	StoreState launch.StoreState
 
 	mu                sync.Mutex
 	calls             []string
@@ -436,8 +682,24 @@ func (t *Tools) Boot(_ context.Context, q launch.BootRequest) (launch.BootState,
 	return launch.BootState{Container: t.Kernel, Rows: slices.Clone(t.Rows)}, nil
 }
 
-// Calls returns the calls of Unit, Image and Boot, oldest first: "Unit <action> <id>",
-// "Image <dir>" and "Boot <action>".
+func (t *Tools) Store(_ context.Context, q launch.StoreRequest) (launch.StoreState, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := cmp.Or(t.call("Store "+q.Action), t.Fails[q.Action], t.Fails["store "+q.Action]); err != nil {
+		return launch.StoreState{}, err
+	}
+	switch q.Action {
+	case "start":
+		return t.StoreState, nil
+	case "stop", "clean":
+		return launch.StoreState{}, nil
+	default:
+		return launch.StoreState{}, fmt.Errorf("launch fake: Store has no action %q", q.Action)
+	}
+}
+
+// Calls returns the calls of Unit, Image, Boot and Store, oldest first: "Unit <action>
+// <id>", "Image <dir>", "Boot <action>" and "Store <action>".
 func (t *Tools) Calls() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()

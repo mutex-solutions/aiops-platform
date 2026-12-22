@@ -115,7 +115,12 @@ func (t Tools) remote(ctx context.Context, q launch.SuiteRequest) (launch.SuiteR
 	if err != nil || len(q.Definitions) > 0 || isPython(q.Dir) || !hasGo(q.Dir) {
 		return rep, err
 	}
-	own, err := own(ctx, q.Dir)
+	in, stopStores, err := t.testStores(ctx, builder.DirNeeds(q.Dir), stores{}, false)
+	if err != nil {
+		return launch.SuiteReport{}, err
+	}
+	defer stopStores()
+	own, err := own(ctx, q.Dir, in.env()...)
 	if err != nil || len(own.Definitions) == 0 {
 		return launch.SuiteReport{}, err
 	}

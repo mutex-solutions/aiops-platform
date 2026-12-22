@@ -1,4 +1,4 @@
-usage: aiopsctl dist build <dist.yaml> [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--allow-bump <module>]... [--builder image|local]
+usage: aiopsctl dist build <dist.yaml> [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--allow-bump <module>]... [--dsn <dsn>] [--s3 <url>] [--network <network>] [--builder image|local]
 
 Build the site's distribution, its image and its aiopsctl from dist.yaml.
 
@@ -6,6 +6,9 @@ Flags:
   --modcache <dir>                 the module cache the build reads
   --mirror <prefix>=<site prefix>  read the modules under a prefix from the site's mirror
   --allow-bump <module>            allow the version of a module above the release's pin
+  --dsn <dsn>                      the PostgreSQL test-store DSN the suites run against
+  --s3 <url>                       the object test store the suites run against, as http://<key id>:<secret>@<host>:<port>/<bucket>
+  --network <network>              the run network the builder image joins with --dsn or --s3
   --builder image|local            the builder: the builder image, or the local toolchain
 
 Exit codes:

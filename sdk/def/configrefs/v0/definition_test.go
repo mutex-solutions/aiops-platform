@@ -12,5 +12,5 @@ import (
 
 // definition.yaml and the Go declarations agree (ADR-060 decision 7).
 func TestDefinitionFile(t *testing.T) {
-	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{configrefs.Key}})
+	deftest.Agree(t, deftest.Decl{Keys: []kernel.AnyKey{configrefs.Key, configrefs.ResolversKey}})
 }

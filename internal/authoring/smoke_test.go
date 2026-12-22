@@ -18,12 +18,18 @@ import (
 
 // The boot of plugin smoke, with the server that cmd/aiops builds in the repository
 // (ADR-060 decision 58, reading 1; ADR-062 decision 27): the test-only profile is the
-// aiops-core bundle that the server ships (ADR-060 decision 27), so the home holds no
-// copy of it, and the plugin's bundle, its rows enabled and reload-socket disabled by a
-// --patch file, and Boot answers each row that the server mounted, from
-// run/status.json, once it runs. A plugin row that does not mount, as one of a plugin
-// the distribution does not link, fails it by its id.
+// aiops-core and aiops-base bundles that the server ships (ADR-060 decision 27;
+// ADR-064 decisions 34 and 35), so the home holds no copy of them, and the plugin's
+// bundle, its rows enabled and reload-socket disabled by a --patch file, and Boot answers
+// each row that the server mounted, from run/status.json, once it runs. The group-1
+// required keys are served by the real aiops-base rows on a throwaway database made on
+// AIOPS_TEST_DSN. A plugin row that does not mount, as one of a plugin the distribution
+// does not link, fails it by its id. Without AIOPS_TEST_DSN the case skips, as the
+// PostgreSQL integration cases of sqlfake do until the embedded engine of group 5.
 func TestBoot(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL integration case (embedded engine is S3 group 5)")
+	}
 	aiops := filepath.Join(t.TempDir(), "aiops")
 	if out, err := exec.Command("go", "build", "-o", aiops, "../../cmd/aiops").CombinedOutput(); err != nil {
 		t.Fatalf("go build of cmd/aiops: %v\n%s", err, out)
@@ -46,7 +52,7 @@ func TestBoot(t *testing.T) {
 			}
 		}
 	})
-	if err != nil || !slices.Equal(ids, []string{"clock", "config-refs", "loader", "readiness", "reload", "restart-policy"}) {
+	if err != nil || !slices.Equal(ids, []string{"clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "restart-policy", "secrets", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}) {
 		t.Errorf("Boot of aiops-core = %+v, %v; want each row but reload-socket ACTIVE\n%s", rows, err, progress.String())
 	}
 	if _, err := os.Stat(filepath.Join(home, "bundles", "aiops-core")); !errors.Is(err, os.ErrNotExist) {
@@ -65,9 +71,11 @@ func TestBoot(t *testing.T) {
 // and answers that the step is not carried, never a pass of the module's own tests
 // (ADR-060 decision 46, note of 2026-11-25).
 func TestVerifyOnTheImagePath(t *testing.T) {
+	noStores(t)
 	_, err := Tools{}.Build(t.Context(), launch.BuildRequest{Module: "example.test/echo", Version: "v0.1.0", Sum: "h1:" + strings.Repeat("A", 43) + "=",
 		Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: "modcache", Builder: "image"})
-	if !errors.Is(err, launch.ErrNotCarried) || !strings.Contains(err.Error(), "--builder local") {
+	if !errors.Is(err, launch.ErrNotCarried) || !strings.Contains(err.Error(), "--builder local") ||
+		!strings.Contains(err.Error(), "AIOPS_TEST_DSN") || !strings.Contains(err.Error(), "AIOPS_TEST_S3") {
 		t.Errorf("plugin verify of in-process code on the image path: %v; want that it is not carried, naming --builder local", err)
 	}
 }

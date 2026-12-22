@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package smokeboot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	eventsoutbox "github.com/mutex-solutions/aiops-platform/plugins/events-outbox"
+	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/events/v0/conformance"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+)
+
+// outboxCallers is the module of every plugin that a case mounts: they share a schema and
+// a role, and each has a scope of its own, as the instances of one plugin have.
+const outboxCallers = "conformance/callers"
+
+// outboxSite is events-outbox beside the real rows of jobs, kv, sql and durable, which
+// makes the outbox before the row mounts.
+type outboxSite struct {
+	*jobsSite
+	env conformance.Env // of the first process
+}
+
+func newOutboxSite(t *testing.T, workers int) *outboxSite {
+	t.Helper()
+	needDSN(t)
+	callers := launch.ModuleInfo{ID: outboxCallers, Scope: outboxCallers, Inject: []string{"events", "platformSql", "sql"},
+		Durable: launch.Durable{Catalog: conformance.State, Migrations: fstest.MapFS{"0001_expand_init.sql": {Data: []byte(conformance.StateSQL)}}}}
+	var err error
+	if callers.Durable.Entries, err = (sd.Spec{Schema: &sd.Schema{Version: 1, Catalog: conformance.State,
+		Migrations: []sd.Migration{{Version: 1, Kind: sd.MigrationExpand, SQL: conformance.StateSQL}}}}).Entries(); err != nil {
+		t.Fatal(err)
+	}
+	s := &outboxSite{jobsSite: newJobsSite(t, map[string]any{"workers": int64(workers)}, callers, moduleOf(t, eventsoutbox.Plugin))}
+	if n := s.count("pg_namespace WHERE nspname = '" + events.OutboxName + "'"); n != 1 {
+		t.Fatal("durable made no outbox of the definition before the row mounts")
+	}
+	s.env = s.on(t, s.pgSite, callers)
+	s.env.Purge = s.jobsSite.env.Purge // through durablePurge
+	return s
+}
+
+// second starts a second process of the site.
+func (s *outboxSite) second(t *testing.T) conformance.Env {
+	t.Helper()
+	p, _ := s.replica(t, nil)
+	return s.on(t, p, s.linked[0])
+}
+
+// on mounts events-outbox in the process p.
+func (s *outboxSite) on(t *testing.T, p *pgSite, callers launch.ModuleInfo) conformance.Env {
+	t.Helper()
+	registered := p.launcher.Registration()
+	mount := func(*testing.T) *kernel.Fiber {
+		return p.mount(eventsoutbox.Plugin, nil, moduleOf(t, eventsoutbox.Plugin))
+	}
+	env := conformance.Env{Root: p.root, Provider: mount(t), Remount: mount, Drained: registered.Drained, Disposed: registered.Disposed,
+		Caller: func(t *testing.T, plugin kernel.Plugin) (*kernel.Fiber, string) {
+			info := callers
+			info.Scope = plugin.ID
+			return p.mount(plugin, nil, info), plugin.ID
+		},
+		Settle: func(context.Context) error { time.Sleep(10 * time.Millisecond); return nil },
+		Residue: func(ctx context.Context, scope string) (int, error) {
+			return s.ask(ctx, "p_events_outbox", `SELECT count(DISTINCT s.id) + count(a.seq) FROM events_outbox.subscription s
+				LEFT JOIN events_outbox.ack a ON a.subscription_id = s.id WHERE s.scope = $1`, scope)
+		},
+		Sweep: func(ctx context.Context) error {
+			_, err := s.ask(ctx, "m_events_outbox", "SELECT events_outbox.sweep('0 s')")
+			return err
+		},
+		CallerRows: func(ctx context.Context) (int, error) {
+			return s.ask(ctx, "p_events_outbox", "SELECT count(*) FROM events_outbox.outbox")
+		},
+		ReadOutside: func(ctx context.Context) error {
+			_, err := s.ask(ctx, "m_events_outbox", "SELECT count(*) FROM "+derived(t, outboxCallers)+".conformance_state")
+			if err != nil && !outboxDenied(err) {
+				t.Errorf("the relay's read of another plugin's table = %v, want it denied", err)
+			}
+			return err
+		},
+		WriteAs: func(ctx context.Context, provider bool, topic string) error {
+			role := "p_" + derived(t, outboxCallers)
+			if provider {
+				role = "p_events_outbox"
+			}
+			_, err := s.ask(ctx, role, "SELECT o_seq FROM events_outbox.emit('written', $1, 'x')", topic)
+			return err
+		}}
+	p.mount(kernel.Define(kernel.Plugin{ID: "conformance/platform", Inject: []kernel.Dep{kernel.Need(sql.PlatformKey)},
+		Apply: func(c *kernel.Context, _ any) error { env.Platform = sql.PlatformKey.Of(c); return nil }}), nil, callers)
+	return env
+}
+
+// ask runs a query that gives one number under a role of the site and the tenant of ctx.
+func (s *outboxSite) ask(ctx context.Context, role, query string, args ...any) (n int, err error) {
+	h, _ := tenants.FromContext(ctx)
+	err = pgx.BeginFunc(ctx, s.admin, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config($1, $2, true), set_config('role', $3, true)", driver.TenantSetting, h.Tenant(), s.db.RolePrefix+role); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, query, args...).Scan(&n)
+	})
+	return n, err
+}
+
+// reader is a subscriber that keeps what it gets, by tenant and in order.
+type reader struct {
+	plugin kernel.Plugin
+	fiber  *kernel.Fiber
+
+	mu      sync.Mutex
+	view    events.Events
+	db      sql.DB
+	verdict func(tenant string, e events.Event) error // nil accepts
+	calls   int
+	taken   map[string][]string // payloads
+}
+
+func (r *reader) judge(verdict func(string, events.Event) error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.verdict = verdict
+}
+
+func (r *reader) called() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+func (r *reader) took(tenant string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.taken[tenant])
+}
+
+// subscriber mounts a plugin that subscribes to topics, or to none and only emits.
+func subscriber(t *testing.T, env conformance.Env, name string, verdict func(string, events.Event) error, topics ...string) *reader {
+	t.Helper()
+	r := &reader{verdict: verdict, taken: map[string][]string{}}
+	r.plugin = kernel.Define(kernel.Plugin{ID: "conformance/" + name, Inject: []kernel.Dep{kernel.Need(events.Key), kernel.Need(sql.Key)},
+		Apply: func(c *kernel.Context, _ any) error {
+			view, db := events.Key.Of(c), sql.Key.Of(c)
+			r.mu.Lock()
+			r.view, r.db = view, db
+			r.mu.Unlock()
+			for _, topic := range topics {
+				if err := view.Subscribe(c, topic, func(ctx context.Context, e events.Event) error {
+					h, _ := tenants.FromContext(ctx)
+					r.mu.Lock()
+					r.calls++
+					verdict := r.verdict
+					r.mu.Unlock()
+					if verdict != nil {
+						if err := verdict(h.Tenant(), e); err != nil {
+							return err
+						}
+					}
+					r.mu.Lock()
+					defer r.mu.Unlock()
+					r.taken[h.Tenant()] = append(r.taken[h.Tenant()], string(e.Payload))
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}})
+	r.fiber, _ = env.Caller(t, r.plugin)
+	return r
+}
+
+// try commits one event in a transaction of the plugin.
+func (r *reader) try(ctx context.Context, topic, payload string) error {
+	r.mu.Lock()
+	view, db := r.view, r.db
+	r.mu.Unlock()
+	return db.InTx(ctx, func(tx sql.Tx) error { return view.EmitTx(tx, events.Event{Topic: topic, Payload: []byte(payload)}) })
+}
+
+func (r *reader) emit(t *testing.T, tenant, topic string, payloads ...string) {
+	t.Helper()
+	for _, p := range payloads {
+		if err := r.try(tenantsfake.As(t.Context(), tenant), topic, p); err != nil {
+			t.Fatalf("emit %s for %s: %v", p, tenant, err)
+		}
+	}
+}
+
+func numbered(prefix string, n int) (out []string) {
+	for i := range n {
+		out = append(out, fmt.Sprintf("%s-%03d", prefix, i))
+	}
+	return out
+}
+
+// once drops the repeats, which a delivery at least once may have.
+func once(all []string) (out []string) {
+	for _, p := range all {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// TestEventsOutboxSuiteOnDSN is the suite of events on the real chain: the outbox is made
+// by durable, the jobs run on River, and a purge goes through durablePurge.
+func TestEventsOutboxSuiteOnDSN(t *testing.T) {
+	needDSN(t)
+	conformance.Run(t, func(t *testing.T) conformance.Env { return newOutboxSite(t, 10).env })
+}
+
+// TestEventsOutboxRegistersAgainOnDSN: a purge that another process runs ends the
+// registration of a subscriber that is live here, and the next pass of the relay makes it
+// again (ADR-064 decision 12). It does so under a lease on the subscriber, so it brings
+// back none that left and was purged.
+func TestEventsOutboxRegistersAgainOnDSN(t *testing.T) {
+	s := newOutboxSite(t, 10)
+	purge := func(ctx context.Context, scope string) error {
+		_, err := s.ask(ctx, "p_events_outbox", "SELECT events_outbox.purge($1, '{}')", scope)
+		return err
+	}
+	purgedElsewhere(t, s.env, purge)
+
+	leaves := subscriber(t, s.env, "leaves", nil, "work")
+	ctx := tenantsfake.As(t.Context(), "tenant-a")
+	// The reconciler of this process knows the subscriber: its registration stays the same
+	// row, and is not made again by a pass that comes later.
+	registration := func() []string {
+		return s.column("SELECT xmin::text FROM events_outbox.subscriber WHERE scope = 'conformance/leaves'")
+	}
+	before := registration()
+	if err := s.env.Purge(ctx, "conformance/leaves"); err != nil || len(before) != 1 {
+		t.Fatalf("the purge of a live scope = %v, with %d registrations before", err, len(before))
+	}
+	s.same("the registration after a purge", registration(), before...)
+	gone := make(chan struct{})
+	if err := pgx.BeginFunc(ctx, s.admin, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "LOCK TABLE events_outbox.subscriber IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		s.until("a pass that waits to register the subscribers", func() bool {
+			return s.count("pg_locks WHERE NOT granted AND relation = 'events_outbox.subscriber'::regclass") > 0
+		})
+		go func() { defer close(gone); s.unload(leaves.fiber) }()
+		select {
+		case <-gone:
+			t.Error("the subscriber left while the relay was registering it")
+		case <-time.After(500 * time.Millisecond):
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-gone
+	if err := purge(ctx, "conformance/leaves"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2500 * time.Millisecond) // two passes at least
+	if n := s.count("events_outbox.subscriber WHERE scope = 'conformance/leaves'"); n != 0 {
+		t.Error("a pass brought back a subscriber that left and was purged")
+	}
+}
+
+// TestEventsOutboxOnDSN holds the relay to what one bad neighbour must not do: a topic
+// with no subscriber, a handler that fails or panics, a subscriber that left and a purge.
+func TestEventsOutboxOnDSN(t *testing.T) {
+	const a, b = "tenant-a", "tenant-b"
+	s := newOutboxSite(t, 10)
+	poison := func(tenant string, e events.Event) error {
+		if tenant == a && strings.HasPrefix(string(e.Payload), "poison") {
+			return errParticular
+		}
+		return nil
+	}
+	good := subscriber(t, s.env, "good", nil, "work")
+	fails := subscriber(t, s.env, "fails", poison, "work")
+	panics := subscriber(t, s.env, "panics", func(tenant string, e events.Event) error {
+		if poison(tenant, e) != nil {
+			panic("the handler panics")
+		}
+		return nil
+	}, "work")
+
+	for _, tenant := range []string{a, b} {
+		good.emit(t, tenant, "nobody", numbered("unheard", 10)...)
+	}
+	good.emit(t, a, "work", "poison")
+	want := map[string][]string{a: append([]string{"poison"}, numbered("a", 20)...), b: numbered("b", 20)}
+	good.emit(t, a, "work", want[a][1:]...)
+	good.emit(t, b, "work", want[b]...)
+	begun := time.Now()
+	eventually(t, 10*time.Second, "every event at the good subscriber, and those of the other tenant at each", func() bool {
+		return len(good.took(a)) >= 21 && len(good.took(b)) >= 20 && len(fails.took(b)) >= 20 && len(panics.took(b)) >= 20
+	})
+	t.Logf("41 events reached the good subscriber in %s", time.Since(begun))
+	for tenant, all := range want {
+		s.same("the events of "+tenant+" in order", good.took(tenant), all...)
+	}
+	eventually(t, 10*time.Second, "both failures", func() bool { return fails.called() > 20 && panics.called() > 20 })
+	if got := append(fails.took(a), panics.took(a)...); len(got) != 0 {
+		t.Errorf("events %q were taken while the one before them fails", got)
+	}
+	if st, err := s.env.Provider.State(t.Context()); err != nil || st != kernel.Active {
+		t.Fatalf("the provider is %s, %v, after a handler panicked", st, err)
+	}
+	if ok, err := s.env.Drained(t.Context()); err != nil || ok {
+		t.Errorf("Drained() with a poison event = %t, %v", ok, err)
+	}
+
+	// One job for each event and subscription, in the queue and under the scope of the row,
+	// that names both and no scope.
+	const jobs = " FROM " + jobsTable + " WHERE kind = 'events_outbox.deliver'"
+	s.same("queues, scopes and arguments", s.column("SELECT DISTINCT queue || ' ' || scope || ' ' || (SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(p) k) FROM "+
+		"(SELECT queue, scope, convert_from(decode(args->>'payload', 'base64'), 'UTF8')::jsonb AS p"+jobs+") j"), "stable_deliver aiops/events-outbox event_id,made,seq,subscription")
+	if n := s.count(jobsTable + ` WHERE convert_from(decode(args->>'payload', 'base64'), 'UTF8') LIKE '%conformance/%'`); n != 0 {
+		t.Errorf("%d jobs name the scope of a subscriber", n)
+	}
+	const pairs = `(SELECT DISTINCT p->>'event_id', p->>'subscription' FROM (SELECT convert_from(decode(args->>'payload', 'base64'), 'UTF8')::jsonb AS p` + jobs + `) j) d`
+	if n := s.count(pairs); n != 41+2*(1+20) {
+		t.Errorf("jobs for %d pairs of an event and a subscription, want %d", n, 41+2*(1+20))
+	}
+
+	// A subscriber that comes back gets its events now, not after the backoff of the job.
+	// The third attempt comes 17 s after the first.
+	eventually(t, time.Minute, "the jobs of both failures in a long backoff", func() bool {
+		return s.count(jobsTable+` WHERE state = 'retryable' AND attempt >= 3 AND scheduled_at > now() + interval '20 s'`) == 2
+	})
+	s.unload(fails.fiber)
+	fails.judge(nil)
+	fails.fiber, _ = s.env.Caller(t, fails.plugin)
+	eventually(t, 10*time.Second, "the held events at the subscriber that is back", func() bool { return len(fails.took(a)) >= 21 })
+	s.same("the held events in order", once(fails.took(a)), want[a]...)
+
+	// A subscriber that is away: its job waits, and ends with no delivery after a purge.
+	s.unload(panics.fiber)
+	calls := panics.called()
+	if err := s.env.Purge(tenantsfake.As(t.Context(), a), "conformance/panics"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 10*time.Second, "true Drained()", func() bool { ok, err := s.env.Drained(t.Context()); return ok && err == nil })
+	if _, err := s.admin.Exec(t.Context(), "UPDATE "+jobsTable+" SET scheduled_at = now(), state = 'available' WHERE state IN ('retryable', 'scheduled')"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 10*time.Second, "every deliver job final", func() bool {
+		return s.count(jobsTable+" WHERE kind = 'events_outbox.deliver' AND finalized_at IS NULL") == 0
+	})
+	if n := panics.called(); n != calls {
+		t.Errorf("a subscriber that left was called %d times", n-calls)
+	}
+}
+
+// TestEventsOutboxKeepsUpOnDSN: two subscribers get 1,000 events at the 100 a second of
+// the load row, and every one of them within the 30 s of ADR-064 decision 40, though the
+// events of a tenant come one after the other.
+func TestEventsOutboxKeepsUpOnDSN(t *testing.T) {
+	s := newOutboxSite(t, 10)
+	one, two := subscriber(t, s.env, "one", nil, "work"), subscriber(t, s.env, "two", nil, "work")
+	ids := numbered("e", 1000)
+	begun := time.Now()
+	for i, id := range ids {
+		time.Sleep(time.Until(begun.Add(time.Duration(i) * 10 * time.Millisecond)))
+		one.emit(t, "tenant-a", "work", id)
+	}
+	emitted := time.Now()
+	eventually(t, 30*time.Second, "every event at both", func() bool { return len(one.took("tenant-a")) >= 1000 && len(two.took("tenant-a")) >= 1000 })
+	t.Logf("1000 events emitted in %s, and delivered %s later", emitted.Sub(begun), time.Since(emitted))
+	for _, r := range []*reader{one, two} {
+		if got := r.took("tenant-a"); !slices.Equal(got, ids) {
+			t.Errorf("%d deliveries, not each event once and in order", len(got))
+		}
+	}
+	// The job of an event that was delivered behind another does not run once more.
+	if n := s.count(jobsTable + " WHERE kind = 'events_outbox.deliver' AND state = 'scheduled'"); n > 2 {
+		t.Errorf("%d jobs of delivered events wait", n)
+	}
+}
+
+// TestEventsOutboxRestartsOnDSN restarts the provider in place while events come in: every
+// emit that was acknowledged is delivered, in order.
+func TestEventsOutboxRestartsOnDSN(t *testing.T) {
+	s := newOutboxSite(t, 10)
+	r := subscriber(t, s.env, "reader", nil, "work")
+	var acknowledged []string
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	ctx := tenantsfake.As(context.Background(), "tenant-a")
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			id := fmt.Sprintf("e-%05d", i)
+			if err := r.try(ctx, "work", id); err == nil {
+				acknowledged = append(acknowledged, id)
+			} else if !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("emit during a restart = %v", err)
+			}
+		}
+	}()
+	for range 3 {
+		time.Sleep(time.Second)
+		s.unload(s.env.Provider) // and with it the reader, which needs it
+		s.env.Provider = s.env.Remount(t)
+		s.waitActive(r.fiber, "the reader")
+	}
+	time.Sleep(time.Second)
+	close(stop)
+	<-stopped
+	eventually(t, 15*time.Second, "every acknowledged event", func() bool { return len(once(r.took("tenant-a"))) >= len(acknowledged) })
+	if len(acknowledged) < 100 {
+		t.Errorf("%d emits, too few to judge", len(acknowledged))
+	}
+	s.same("the events in order", once(r.took("tenant-a")), acknowledged...)
+	t.Logf("%d events and %d repeats over 3 restarts", len(acknowledged), len(r.took("tenant-a"))-len(acknowledged))
+}
+
+// TestEventsOutboxTwoProcessesOnDSN: the subscriber lives on one of two processes, and each
+// of them may fetch its jobs. Then every session of both ends, the doorbells too.
+func TestEventsOutboxTwoProcessesOnDSN(t *testing.T) {
+	s := newOutboxSite(t, 10)
+	other := s.second(t)
+	emitter := subscriber(t, s.env, "emitter", nil)
+	r := subscriber(t, other, "reader", nil, "work")
+	ids := numbered("e", 100)
+	emitter.emit(t, "tenant-a", "work", ids[:50]...)
+	eventually(t, 30*time.Second, "the first events", func() bool { return len(r.took("tenant-a")) >= 50 })
+
+	bells := func() int {
+		return s.count(`pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE '%LISTEN%` + events.Doorbell + `%'`)
+	}
+	if n := bells(); n != 2 {
+		t.Errorf("%d sessions listen on the doorbell, want one for each process", n)
+	}
+	login, err := s.db.BootstrapRole(driver.PrincipalRuntimeLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended := s.column("SELECT pg_terminate_backend(pid, 3000)::text FROM pg_stat_activity WHERE datname = current_database() AND usename = $1", login); len(ended) < 4 {
+		t.Fatalf("ended %d sessions, want those of two processes", len(ended))
+	}
+	eventually(t, 10*time.Second, "an emit after the outage", func() bool {
+		return emitter.try(tenantsfake.As(t.Context(), "tenant-a"), "work", ids[50]) == nil
+	})
+	emitter.emit(t, "tenant-a", "work", ids[51:]...)
+	eventually(t, 30*time.Second, "the events after the outage", func() bool { return len(once(r.took("tenant-a"))) >= 100 })
+	s.same("the events in order", once(r.took("tenant-a")), ids...)
+	eventually(t, 20*time.Second, "both doorbells again", func() bool { return bells() == 2 })
+	for _, env := range []conformance.Env{s.env, other} {
+		if st, err := env.Provider.State(t.Context()); err != nil || st != kernel.Active {
+			t.Errorf("a provider is %s, %v, after the outage", st, err)
+		}
+	}
+}

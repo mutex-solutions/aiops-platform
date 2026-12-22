@@ -878,7 +878,7 @@ func (l Library) verifySuites(ctx context.Context, r def.SpecRequest, src source
 			return st, nil
 		}
 		built, err := l.Box.Build(ctx, launch.BuildRequest{Module: mod.Path, Version: mod.Version, Sum: mod.Sum, Against: r.Against, ModCache: r.ModCache,
-			Mirrors: r.Mirrors, Builder: cmp.Or(r.Builder, "image")})
+			Mirrors: r.Mirrors, Builder: cmp.Or(r.Builder, "image"), DSN: r.DSN, S3: r.S3, Network: r.Network})
 		switch {
 		case errors.Is(err, launch.ErrNotCarried):
 			st.Reason = err.Error()

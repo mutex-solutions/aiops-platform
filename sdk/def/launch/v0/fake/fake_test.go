@@ -17,12 +17,15 @@ import (
 )
 
 var allKeys = []kernel.AnyKey{launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey,
-	launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
+	launch.ReadyKey, launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+	launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey}
 
 func needAll() []kernel.Dep {
 	var d []kernel.Dep
 	d = append(d, kernel.Need(launch.ProfileContextKey), kernel.Need(launch.CatalogKey), kernel.Need(launch.CmdlineKey),
 		kernel.Need(launch.ReadyKey), kernel.Need(launch.KillSwitchesKey), kernel.Need(launch.AppExitKey))
+	d = append(d, kernel.Need(launch.ModuleTableKey), kernel.Need(launch.ModuleSchemasKey),
+		kernel.Need(launch.DrainedKey), kernel.Need(launch.AvailabilityRecheckKey))
 	return d
 }
 
@@ -147,6 +150,18 @@ func TestConsumerCallsEveryMethod(t *testing.T) {
 		}
 
 		launch.AppExitKey.Of(c).RequestExit(launch.ExitRequest{Reason: launch.ExitGaveUp, Detail: "sql"})
+		if _, ok := launch.ModuleTableKey.Of(c).Lookup(kernel.Entry{}, ""); ok {
+			t.Error("moduleTable found a module")
+		}
+		if _, ok := launch.ModuleSchemasKey.Of(c).Lookup(kernel.Entry{}, ""); ok {
+			t.Error("moduleSchemas found a schema")
+		}
+		if err := launch.DrainedKey.Of(c).Register(c, launch.CatalogKey, func(context.Context) (bool, error) { return true, nil }); err != nil {
+			t.Errorf("drained Register = %v", err)
+		}
+		if err := launch.AvailabilityRecheckKey.Of(c).Recheck(launch.CatalogKey); err != nil {
+			t.Errorf("availabilityRecheck = %v", err)
+		}
 		return nil
 	}})
 
@@ -276,14 +291,18 @@ func TestKeysAreProviderBound(t *testing.T) {
 	deftest.Active(t, root.Plugin(plugin, nil))
 
 	rogues := map[string]func(*kernel.Context) error{
-		"profileContext":  func(c *kernel.Context) error { return launch.ProfileContextKey.Provide(c, nil) },
-		"catalog":         func(c *kernel.Context) error { return launch.CatalogKey.Provide(c, nil) },
-		"cmdline":         func(c *kernel.Context) error { return launch.CmdlineKey.Provide(c, nil) },
-		"ready":           func(c *kernel.Context) error { return launch.ReadyKey.Provide(c, nil) },
-		"killSwitches":    func(c *kernel.Context) error { return launch.KillSwitchesKey.Provide(c, nil) },
-		"appExit":         func(c *kernel.Context) error { return launch.AppExitKey.Provide(c, nil) },
-		"remoteHandshake": func(c *kernel.Context) error { return launch.RemoteHandshakeKey.Provide(c, nil) },
-		"sidecarsRecheck": func(c *kernel.Context) error { return launch.SidecarsRecheckKey.Provide(c, nil) },
+		"profileContext":      func(c *kernel.Context) error { return launch.ProfileContextKey.Provide(c, nil) },
+		"catalog":             func(c *kernel.Context) error { return launch.CatalogKey.Provide(c, nil) },
+		"cmdline":             func(c *kernel.Context) error { return launch.CmdlineKey.Provide(c, nil) },
+		"ready":               func(c *kernel.Context) error { return launch.ReadyKey.Provide(c, nil) },
+		"killSwitches":        func(c *kernel.Context) error { return launch.KillSwitchesKey.Provide(c, nil) },
+		"appExit":             func(c *kernel.Context) error { return launch.AppExitKey.Provide(c, nil) },
+		"remoteHandshake":     func(c *kernel.Context) error { return launch.RemoteHandshakeKey.Provide(c, nil) },
+		"sidecarsRecheck":     func(c *kernel.Context) error { return launch.SidecarsRecheckKey.Provide(c, nil) },
+		"moduleTable":         func(c *kernel.Context) error { return launch.ModuleTableKey.Provide(c, nil) },
+		"moduleSchemas":       func(c *kernel.Context) error { return launch.ModuleSchemasKey.Provide(c, nil) },
+		"drained":             func(c *kernel.Context) error { return launch.DrainedKey.Provide(c, nil) },
+		"availabilityRecheck": func(c *kernel.Context) error { return launch.AvailabilityRecheckKey.Provide(c, nil) },
 	}
 	for name, provide := range rogues {
 		t.Run(name, func(t *testing.T) {
@@ -305,13 +324,24 @@ func TestProfileContextAndAppExitAreConsumerBound(t *testing.T) {
 	for _, k := range allKeys {
 		providers[k] = []kernel.Plugin{plugin}
 	}
-	bound := []kernel.AnyKey{launch.ProfileContextKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey}
+	bound := []kernel.AnyKey{launch.ProfileContextKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+		launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey}
 	listed := deftest.Plugin("aiops/listed", []kernel.Dep{kernel.Need(launch.ProfileContextKey), kernel.Need(launch.AppExitKey),
-		kernel.Need(launch.RemoteHandshakeKey), kernel.Need(launch.SidecarsRecheckKey)}, nil, nil, func(c *kernel.Context) error {
+		kernel.Need(launch.RemoteHandshakeKey), kernel.Need(launch.SidecarsRecheckKey),
+		kernel.Need(launch.ModuleTableKey), kernel.Need(launch.ModuleSchemasKey),
+		kernel.Need(launch.DrainedKey), kernel.Need(launch.AvailabilityRecheckKey)}, nil, nil, func(c *kernel.Context) error {
 		_ = launch.ProfileContextKey.Of(c).Committed()
 		launch.AppExitKey.Of(c).RequestExit(launch.ExitRequest{Reason: launch.ExitRestoreFail})
 		_ = launch.RemoteHandshakeKey.Of(c)
-		return launch.SidecarsRecheckKey.Of(c).Recheck()
+		if err := launch.SidecarsRecheckKey.Of(c).Recheck(); err != nil {
+			return err
+		}
+		_, _ = launch.ModuleTableKey.Of(c).Lookup(kernel.Entry{}, "")
+		_, _ = launch.ModuleSchemasKey.Of(c).Lookup(kernel.Entry{}, "")
+		if err := launch.DrainedKey.Of(c).Register(c, launch.CatalogKey, func(context.Context) (bool, error) { return true, nil }); err != nil {
+			return err
+		}
+		return launch.AvailabilityRecheckKey.Of(c).Recheck(launch.CatalogKey)
 	})
 	others := deftest.Plugin("aiops/others", needAll()[1:5], nil, nil, func(*kernel.Context) error { return nil })
 
@@ -393,5 +423,56 @@ func TestToolboxIsTheBox(t *testing.T) {
 	l.Box = box
 	if got := l.Toolbox(); got != launch.Toolbox(box) {
 		t.Errorf("Toolbox = %v, want the Box", got)
+	}
+}
+
+// A Drained registration is an effect of the caller's fiber: Inventory reports it
+// while that fiber is active, and it leaves when the fiber is disposed (launch 0.7;
+// ADR-064 decision 30).
+func TestDrainedRegistrationLeavesWithTheCallerFiber(t *testing.T) {
+	key := kernel.NewKey[string]("fakeDrained", 0)
+	var got launch.Drained
+	p := kernel.Define(kernel.Plugin{ID: "t/drainer", Provides: []kernel.AnyKey{key},
+		Inject: []kernel.Dep{kernel.Need(launch.DrainedKey)},
+		Apply: func(c *kernel.Context, _ any) error {
+			got = launch.DrainedKey.Of(c)
+			if err := got.Register(c, key, func(context.Context) (bool, error) { return true, nil }); err != nil {
+				return err
+			}
+			if inv := got.Inventory(); !slices.Equal(inv, []string{key.Name()}) {
+				return errors.New("Inventory after Register = " + strings.Join(inv, ","))
+			}
+			if err := got.Register(c.Extend(), key, func(context.Context) (bool, error) { return true, nil }); err == nil {
+				return errors.New("a second Register of one key by one fiber = nil")
+			}
+			return nil
+		}})
+	root := kerneltest.New(t)
+	_, launcher := fake.New()
+	deftest.Active(t, root.Plugin(launcher, nil))
+	f := root.Plugin(p, nil)
+	deftest.Active(t, f)
+	if got == nil {
+		t.Fatal("the drainer did not run")
+	}
+	deftest.Dispose(t, root, f)
+	if inv := got.Inventory(); len(inv) != 0 {
+		t.Errorf("Inventory after the fiber was disposed = %v, want empty", inv)
+	}
+}
+
+// The swap of a durable-class key is scripted: with no script every swap is drained.
+func TestSwapFollowsItsScript(t *testing.T) {
+	l, _ := fake.New()
+	end, err := l.BeginSwap(t.Context(), launch.Composition{}, launch.Composition{})
+	if err != nil || end(true) != nil || l.Drained(t.Context()) != nil {
+		t.Errorf("an unscripted swap = %v", err)
+	}
+	l.DrainedFn = func(context.Context) []launch.DrainedAnswer { return []launch.DrainedAnswer{{Key: "kv"}} }
+	l.BeginSwapFn = func(context.Context, launch.Composition, launch.Composition) (func(bool) error, error) {
+		return nil, launch.ErrNotDrained
+	}
+	if _, err := l.BeginSwap(t.Context(), launch.Composition{}, launch.Composition{}); !errors.Is(err, launch.ErrNotDrained) || len(l.Drained(t.Context())) != 1 {
+		t.Errorf("a scripted swap = %v", err)
 	}
 }

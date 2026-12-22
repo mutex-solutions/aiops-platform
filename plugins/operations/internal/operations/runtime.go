@@ -406,12 +406,13 @@ func (l Library) smokeRemote(ctx context.Context, r def.BuildRequest, sum launch
 		return launch.Built{}, err
 	}
 	boot := func(action string) (launch.BootState, error) {
-		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke", Bound: cmp.Or(l.smoke, smokeBound)})
+		return l.Box.Boot(ctx, launch.BootRequest{Action: action, Image: image, Home: home, Profile: "smoke", DSN: r.DSN, S3: r.S3, Network: r.Network,
+			Bound: cmp.Or(l.smoke, smokeBound)})
 	}
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		_, _ = l.Box.Boot(cctx, launch.BootRequest{Action: "stop", Image: image, Home: home, Profile: "smoke"})
+		_, _ = l.Box.Boot(cctx, launch.BootRequest{Action: "stop", Image: image, Home: home, Profile: "smoke", DSN: r.DSN, S3: r.S3, Network: r.Network})
 	}()
 	if _, err := boot("start"); err != nil {
 		return launch.Built{}, err

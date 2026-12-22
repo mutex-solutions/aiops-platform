@@ -11,6 +11,12 @@
 // The row also provides the dry run of the same resolution (sdk/def/configrefs/v0),
 // which the launcher calls to reject such a generation at admission.
 //
+// A reference of the scheme secret is resolved by the resolver that the secrets provider
+// registers through configRefsResolvers, in the scope of the row whose entry and origin
+// the launcher put in the reference; this row never needs secrets (ADR-064 decision 38).
+// The launcher also decides, from the composition, whether such a row waits for the
+// resolver (Wait) or fails at once (launch.Ref.Refused).
+//
 // The launcher puts a reference in the tree as a launch.Ref
 // (sdk/def/launch/v0): it must convert boot.Ref to it when it hands the tree to the
 // loader. The listener is sealed: the distribution lists this row for internal/config
@@ -21,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/config-refs/internal/refs"
 	refsdef "github.com/mutex-solutions/aiops-platform/sdk/def/configrefs/v0"
@@ -48,14 +55,21 @@ const fileRootFlag = "refs-dir"
 // row-level inject of it, so such a row is applied only while its references can
 // resolve, and unloads in the same owner turn as this row (ADR-059, "configRefsReady"). It is
 // provider-bound to this row in dist.yaml.
-var ReadyKey = kernel.NewKey[struct{}]("configRefsReady", 0, kernel.ProviderBound())
+var ReadyKey = kernel.NewKey[struct{}]("configRefsReady", 0, kernel.ProviderBound(), kernel.InterceptConfig[Wait]())
+
+// Wait is the intercept config of ReadyKey, which the launcher alone sets on a row.
+type Wait struct {
+	// Secret says that the row holds a reference of the scheme secret whose resolver the
+	// composition holds, so the row waits until it is registered (ADR-064 decision 38).
+	Secret bool `json:"secret"`
+}
 
 // Plugin is the config-refs row. It also provides the dry run of the configrefs
 // definition, provider-bound to it in dist.yaml (ADR-059 decision 16).
 var Plugin = plugin.Define(plugin.Spec[Config]{
 	ID:       "aiops/config-refs",
-	Inject:   []kernel.Dep{kernel.Need(launch.CmdlineKey)},
-	Provides: []kernel.AnyKey{ReadyKey, refsdef.Key},
+	Inject:   []kernel.Dep{kernel.Need(launch.CmdlineKey), kernel.Need(launch.AvailabilityRecheckKey)},
+	Provides: []kernel.AnyKey{ReadyKey, refsdef.Key, refsdef.ResolversKey},
 	Hooks:    []kernel.HookUse{kernel.InternalConfig.Use(kernel.DefaultStage)},
 	Validate: validate,
 	Apply:    apply,
@@ -70,11 +84,11 @@ type dryRun struct {
 	std context.Context // of the activation that provided it
 }
 
-func (d dryRun) Check(_ context.Context, config any, decode func(any) error) error {
+func (d dryRun) Check(ctx context.Context, config any, decode func(any) error) error {
 	if d.std.Err() != nil {
 		return fmt.Errorf("config-refs: dry run after release: %w", kernel.ErrInactive)
 	}
-	out, _, err := d.r.Resolve(config)
+	out, _, err := d.r.Resolve(ctx, config)
 	if err != nil || decode == nil {
 		return err
 	}
@@ -83,17 +97,28 @@ func (d dryRun) Check(_ context.Context, config any, decode func(any) error) err
 
 func apply(c *kernel.Context, conf *Config) error {
 	cl := launch.CmdlineKey.Of(c)
-	r := &refs.Resolver{Env: cl.Env, Flag: cl.Flag, RootFlag: fileRootFlag, MaxBytes: conf.MaxFileBytes}
-	kernel.InternalConfig.On(c, kernel.DefaultStage, func(_ context.Context, _ any, next kernel.Next[any]) (any, error) {
+	recheck := launch.AvailabilityRecheckKey.Of(c)
+	secrets := refsdef.NewRegistry(c, func() error { return recheck.Recheck(ReadyKey) })
+	r := &refs.Resolver{Env: cl.Env, Flag: cl.Flag, RootFlag: fileRootFlag, MaxBytes: conf.MaxFileBytes, Secret: secrets.Resolve}
+	kernel.InternalConfig.On(c, kernel.DefaultStage, func(ctx context.Context, _ any, next kernel.Next[any]) (any, error) {
 		// What next returns may be the kernel's retained raw config: Resolve copies a
 		// map or a list it changes and never writes to it.
 		v, err := next()
 		if err == nil {
-			v, _, err = r.Resolve(v)
+			v, _, err = r.Resolve(ctx, v)
 		}
 		return v, err
 	})
-	return errors.Join(refsdef.Key.Provide(c, dryRun{r, c.Std()}), ReadyKey.Provide(c, struct{}{}))
+	// A row that waits is held back until a resolver registers, which asks for this check
+	// again. The end of a resolver asks for none: the rows that hold their secrets run on
+	// through a restart of the secrets provider.
+	ready := func(caller *kernel.Context) bool {
+		waits := slices.ContainsFunc(kernel.Intercepts[Wait](caller, ReadyKey), func(w Wait) bool { return w.Secret })
+		return !waits || secrets.Ready()
+	}
+	return errors.Join(refsdef.Key.Provide(c, dryRun{r, c.Std()}),
+		refsdef.ResolversKey.Provide(c, struct{ refsdef.Resolvers }{secrets}),
+		ReadyKey.Provide(c, struct{}{}, kernel.Available(ready)))
 }
 
 // validate holds the bound to a positive number.

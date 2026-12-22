@@ -12,5 +12,9 @@
 // (events). Only the fiber that provides the loader key dispatches them
 // (07-c4-plugin-sdk.md:439).
 //
+// OriginScope is the scope of the origin artifact of a row, which the loader writes
+// into the context of each row it mounts and From reads down the context tree, nested
+// children included (added at 0.4; ADR-064 decision 3).
+//
 // The package imports the standard library and sdk/kernel only.
 package loader

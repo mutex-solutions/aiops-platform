@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	sd "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	events "github.com/mutex-solutions/aiops-platform/sdk/def/events/v0"
+	driver "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+)
+
+// declare registers the reconciler of a kind for the caller's fiber and creates the
+// namespaces of that kind that the mounted rows need (ADR-064 decision 9). entry and origin
+// are those of the consumer that resolved durable: decision 3 reads no caller from a
+// context that a method receives.
+func (a *activation) declare(c *kernel.Context, by kernel.Entry, origin string, kind sd.Kind, r sd.Reconciler) error {
+	leave, ok := a.act.Enter()
+	if !ok {
+		return kernel.ErrInactive
+	}
+	defer leave()
+	if c == nil {
+		return fmt.Errorf("%w: Declare needs the caller's context", sd.ErrSpec)
+	}
+	keyName, isKind := KeyOfKind(kind)
+	if !isKind {
+		return fmt.Errorf("%w: unknown namespace kind %q", sd.ErrSpec, kind)
+	}
+	if r == nil {
+		return fmt.Errorf("%w: nil reconciler for kind %s", sd.ErrSpec, kind)
+	}
+	info, ok := a.modules.Lookup(by, origin)
+	if !ok {
+		return fmt.Errorf("%w: kind %s: module of the caller is not in moduleTable", sd.ErrSpec, kind)
+	}
+	if !slices.Contains(info.Provides, keyName) {
+		return fmt.Errorf("%w: kind %s needs key %q, caller %q provides %v", ErrKindNotProvided, kind, keyName, info.ID, info.Provides)
+	}
+	if info.ID != "" {
+		if _, err := a.memory.ClaimName(info.ID); err != nil {
+			return err
+		}
+	}
+	return c.Effect("durable:"+string(kind), func() (kernel.Disposer, error) {
+		a.mu.Lock()
+		if _, exists := a.kinds[kind]; exists {
+			a.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", sd.ErrKindTaken, kind)
+		}
+		a.kinds[kind] = r
+		delete(a.created, kind)
+		a.mu.Unlock()
+		if err := a.ensureKind(c.Std(), kind); err != nil {
+			a.mu.Lock()
+			delete(a.kinds, kind)
+			a.mu.Unlock()
+			return nil, err
+		}
+		return func(context.Context) error {
+			a.mu.Lock()
+			delete(a.kinds, kind)
+			a.mu.Unlock()
+			return nil
+		}, nil
+	})
+}
+
+// ensureKind creates the namespaces of a kind in scopes, or in every scope that a row
+// needs, that its reconciler of now has not created, each with the handle of its tenant. It
+// does nothing for a kind with no reconciler, whose namespaces wait in the registry.
+func (a *activation) ensureKind(ctx context.Context, kind sd.Kind, scopes ...string) error {
+	a.createMu.Lock()
+	defer a.createMu.Unlock()
+	a.mu.Lock()
+	r, ok := a.kinds[kind]
+	if len(scopes) == 0 {
+		scopes = slices.Sorted(maps.Keys(a.needed[kind]))
+	}
+	scopes = slices.DeleteFunc(scopes, func(s string) bool { return a.created[kind][s] })
+	a.mu.Unlock()
+	if !ok || len(scopes) == 0 {
+		return nil
+	}
+	h, err := a.mint.Mint(defaultTenant)
+	if err != nil {
+		return fmt.Errorf("durable: mint tenant %q: %w", defaultTenant, err)
+	}
+	ctx = tenants.With(ctx, h)
+	for _, scope := range scopes {
+		if err := r(ctx, sd.OpCreate, scope); err != nil {
+			return err
+		}
+		a.mu.Lock()
+		if a.created[kind] == nil {
+			a.created[kind] = map[string]bool{}
+		}
+		a.created[kind][scope] = true
+		a.mu.Unlock()
+	}
+	return nil
+}
+
+// Purge drops every namespace of scope for tenant (ADR-042 decisions 2 to 7). It refuses
+// before it deletes anything; each step after that is a transaction of its own that can be
+// repeated, and the records change last, so the same call finishes a purge that was
+// interrupted. ctx ends it, as the unload of this row and the end of the term do.
+func (a *activation) Purge(ctx context.Context, scope, tenant string) ([]sd.Dropped, error) {
+	leave, ok := a.act.Enter()
+	if !ok {
+		return nil, kernel.ErrInactive
+	}
+	defer leave()
+	if scope == "" || tenant == "" {
+		return nil, fmt.Errorf("%w: Purge needs a scope and a tenant", sd.ErrSpec)
+	}
+	h, err := a.mint.Mint(tenant)
+	if err != nil {
+		return nil, fmt.Errorf("durable: mint tenant %q: %w", tenant, err)
+	}
+	// No candidate expands beside it. The wait ends with the row that asked (ADR-062 decision 29).
+	if err := a.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer a.unlock()
+	t := a.leads()
+	if t == nil {
+		return nil, kernel.ErrInactive
+	}
+	ctx, stop := t.within(tenants.With(ctx, h))
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := a.unused(scope); err != nil {
+		return nil, err
+	}
+	var dropped []sd.Dropped
+	needed := map[sd.Kind]bool{}
+	for _, ns := range a.memory.Namespaces(scope, tenant) {
+		if ns.State != StatePurged {
+			dropped, needed[ns.Kind] = append(dropped, sd.Dropped{Kind: ns.Kind, Name: ns.Name}), true
+		}
+	}
+	a.mu.Lock()
+	reconcilers := maps.Clone(a.kinds)
+	a.mu.Unlock()
+	maps.DeleteFunc(needed, func(k sd.Kind, _ bool) bool { return reconcilers[k] != nil })
+	if len(needed) != 0 {
+		return nil, fmt.Errorf("%w: kind %v of %s", sd.ErrNoReconciler, slices.Sorted(maps.Keys(needed)), scope)
+	}
+
+	a.forget(scope) // whatever happens now, an enable makes it again
+	var errs []error
+	for _, k := range slices.Sorted(maps.Keys(reconcilers)) {
+		if err := reconcilers[k](ctx, sd.OpPurge, scope); err != nil {
+			errs = append(errs, fmt.Errorf("kind %s: %w", k, err))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("durable: purge of %s: %w", scope, err)
+	}
+	s, whole := a.memory.Schema(scope)
+	others := a.memory.OtherTenants(scope, tenant)
+	if tenant != defaultTenant && len(a.memory.Namespaces(scope, tenant)) == 0 {
+		// The record of a schema names no tenant: it is the site's, whose tenant is the default.
+		others = append(others, defaultTenant)
+	}
+	if whole && len(others) != 0 {
+		whole = false
+		a.log.Info("durable: a purge keeps the schema and the roles, which other tenants use", "plugin", scope, "tenant", tenant, "others", others)
+	}
+	if whole {
+		own := sd.Dropped{Kind: sd.KindRoles, Name: s.Name}
+		if s.Version != 0 || s.Digest != "" {
+			own.Kind = sd.KindSchema
+			if err := a.dropSchema(ctx, s.Name); err != nil {
+				return nil, fmt.Errorf("durable: purge of %s: schema %s: %w", scope, s.Name, err)
+			}
+		}
+		if err := a.revokeOwned(ctx, scope); err != nil {
+			return nil, fmt.Errorf("durable: purge of %s: %w", scope, err)
+		}
+		if err := a.dropRoles(ctx, scope, s.Name); err != nil {
+			return nil, fmt.Errorf("durable: purge of %s: %w", scope, err)
+		}
+		if err := a.memory.moveOwned(scope, StatePurged); err != nil {
+			return nil, fmt.Errorf("durable: purge of %s: registry: %w", scope, err)
+		}
+		dropped = slices.Insert(dropped, 0, own)
+	}
+	if err := a.memory.Purged(scope, tenant, whole); err != nil {
+		return nil, fmt.Errorf("durable: purge of %s: registry: %w", scope, err)
+	}
+	return dropped, nil
+}
+
+// unused refuses a scope that a row of the composition uses, by its plugin id or by its
+// artifact: a committed row, mounted or not, or one that is mounted for a candidate (ADR-042
+// decision 3). It refuses each scope while the composition cannot be read.
+func (a *activation) unused(scope string) error {
+	g, ok := a.comp.Committed(composition.ScopeProcess)
+	if !ok {
+		return fmt.Errorf("%w: %s: no committed composition to compare with", sd.ErrInUse, scope)
+	}
+	rows := map[string]bool{}
+	if scope == ID {
+		rows[ID] = true // it runs this
+	}
+	for _, row := range slices.Concat(g.Rows, g.Unmounted, a.comp.Mounted(composition.ScopeProcess)) {
+		if row.Plugin == scope || row.Origin == scope {
+			rows[row.ID] = true
+		}
+	}
+	if len(rows) != 0 {
+		return fmt.Errorf("%w: %s: rows %v", sd.ErrInUse, scope, slices.Sorted(maps.Keys(rows)))
+	}
+	return nil
+}
+
+// dropSchema drops a schema with its version table, and has every process read again what
+// is applied.
+func (a *activation) dropSchema(ctx context.Context, schema string) error {
+	if schema == events.Outbox.Name { // check 1 lets no plugin own it: each provider shares it
+		return fmt.Errorf("%w: it is the namespace of a definition", ErrDeclaration)
+	}
+	return a.migration.MigrationTx(ctx, schema, func(tx pgx.Tx) error {
+		if tx == nil { // the in-memory SQL fake
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, driver.NotifyVersionSQL, driver.VersionChannel, schema)
+		return err
+	})
+}
+
+// dropRoles drops the roles of a plugin. PostgreSQL refuses one that still holds a right on
+// anything in the database and names it, so no grant stays behind in silence.
+func (a *activation) dropRoles(ctx context.Context, pluginID, schema string) error {
+	return a.eachRole(ctx, pluginID, schema, func(tx pgx.Tx, role string) error {
+		_, err := tx.Exec(ctx, "DROP ROLE "+pgx.Identifier{role}.Sanitize())
+		if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Detail != "" {
+			return fmt.Errorf("role %s: %w: %s", role, err, pg.Detail)
+		}
+		return err
+	})
+}
+
+// revokeRoles takes the roles of a plugin from the logins of the site.
+func (a *activation) revokeRoles(ctx context.Context, pluginID, schema string) error {
+	return a.eachRole(ctx, pluginID, schema, func(tx pgx.Tx, role string) error {
+		for _, principal := range []string{driver.PrincipalRuntimeLogin, driver.PrincipalPlatformLogin} {
+			login, err := driver.BootstrapRole(a.prefix, principal)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "REVOKE "+pgx.Identifier{role}.Sanitize()+" FROM "+pgx.Identifier{login}.Sanitize()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// eachRole runs fn for each role that a plugin has, in one role transaction, which notifies
+// the version channel (ADR-064 decision 8).
+func (a *activation) eachRole(ctx context.Context, pluginID, schema string, fn func(tx pgx.Tx, role string) error) error {
+	plugin, err := driver.PluginRole(a.prefix, pluginID)
+	if err != nil {
+		return err
+	}
+	maintenance, err := driver.MaintenanceRole(a.prefix, pluginID)
+	if err != nil {
+		return err
+	}
+	return a.migration.RoleTx(ctx, func(tx pgx.Tx) error {
+		if tx == nil { // the in-memory SQL fake
+			return nil
+		}
+		for _, role := range []string{plugin, maintenance} {
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)", role).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				if err := fn(tx, role); err != nil {
+					return err
+				}
+			}
+		}
+		_, err := tx.Exec(ctx, driver.NotifyVersionSQL, driver.VersionChannel, schema)
+		return err
+	})
+}

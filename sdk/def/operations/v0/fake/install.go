@@ -271,6 +271,33 @@ func (s served) Remove(ctx context.Context, r operations.RemoveRequest) (operati
 	})
 }
 
+// Purge asks the running process of the config under the lock of the home, and leaves the
+// home as it is.
+func (s served) Purge(ctx context.Context, r operations.PurgeRequest) (operations.Purged, error) {
+	return do(s, "Purge", func() (operations.Purged, error) {
+		if err := cmp.Or(operations.PurgeForm(r), homeOf(r.Home), operations.ProfileName(r.Profile)); err != nil {
+			return operations.Purged{}, err
+		}
+		_, unlock, err := s.f.lock(ctx, r.Home)
+		if err != nil {
+			return operations.Purged{}, err
+		}
+		defer unlock()
+		answer := reload.Reply{V: reload.WireVersion, Error: reload.NewError("no durable row serves this process", reload.CauseUnavailable)}
+		switch cfg := &s.f.cfg; {
+		case cfg.Purge != nil:
+			answer = cfg.Purge(r.Scope)
+		case cfg.Socket == operations.ReasonNoAnswer:
+			return operations.Purged{}, refused("the socket did not answer: nothing was purged of %s", r.Scope)
+		case cfg.Socket == operations.VerdictUnknown:
+			return operations.Purged{}, operations.NotPurged(r.Scope, cfg.Socket)
+		case !cfg.Running && cfg.Socket == "" && cfg.Result == nil:
+			return operations.Purged{}, refused("no process runs %s on %s: nothing was purged of %s", r.Profile, r.Home, r.Scope)
+		}
+		return operations.PurgeAnswer(r.Scope, answer)
+	})
+}
+
 // composes refuses a change of profile whose Rendered in the config holds an error, as
 // the row keeps a change only when the changed profile renders.
 func (f *Fake) composes(profile string) error {

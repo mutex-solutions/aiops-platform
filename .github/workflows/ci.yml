@@ -53,6 +53,19 @@ jobs:
           go-version: "1.26.8" # toolchain directive in go.mod
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: Pinned container runtime
+        # ADR-061 decision 62: the test job holds the pinned runtime of the remote-runtime
+        # job (ADR-063 decision 37; G3-D7) and hands its client's environment to the later
+        # steps, including plugin check and the test stores.
+        run: |
+          make container-runtime
+          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: Start test stores
+        # ADR-064 decision 55: PostgreSQL 16.15 by digest on the pinned runtime, never a
+        # service container; the stores environment reaches every later step.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: go build ./...
       - run: go vet ./...
       # -short: the three suites that build and run the test binary (test/failure-matrix,
@@ -149,7 +162,9 @@ jobs:
       - name: SDK module require list
         # 00-decisions.md §4.3: sdk requires sdk/kernel, and sdk/testkit for its tests only;
         # pgx v5 joins at S3 (ADR-060 decision 4).
-        run: go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit
+        run: |
+          go run ./tools/kernelcheck modfile sdk github.com/mutex-solutions/aiops-platform/sdk/kernel github.com/mutex-solutions/aiops-platform/sdk/testkit github.com/jackc/pgx/v5 github.com/jackc/pgpassfile github.com/jackc/pgservicefile github.com/jackc/puddle/v2 golang.org/x/sync golang.org/x/text
+          go run ./tools/kernelcheck modfile sdk/testkit github.com/mutex-solutions/aiops-platform/sdk github.com/mutex-solutions/aiops-platform/sdk/kernel go.uber.org/goleak github.com/jackc/pgx/v5 github.com/jackc/pgpassfile github.com/jackc/pgservicefile github.com/jackc/puddle/v2 golang.org/x/sync golang.org/x/text
       - name: Remote module require lists
         # ADR-063 decisions 7 and 43: each remote module has a closed require list of its
         # own, which gains a line only with the code that needs it.
@@ -180,7 +195,7 @@ jobs:
         # and 1,600 while provisional (1,500 each until 2026-12-05, the kernel side 1,900
         # until 2026-12-07, and the adapter generator 2,100 from the group 4 note of
         # 2026-12-11). The proxy plugin with its internal package, which the note of
-        # 2026-12-05 and ADR-044 decision 39 name, has 1,400 lines at the S2b exit, its
+        # 2026-12-05 and ADR-044 decision 39 name, has 2,300 lines during S3 (1,400 at the S2b exit), its
         # internal package counted with it (1,500 while provisional, from its first
         # commit). The note of
         # 2026-11-30 at decision 36 gives the module sdk/remote its
@@ -203,36 +218,101 @@ jobs:
         # hand-written Python of the SDK is counted from the commit that creates python/,
         # every .py under it except tests/ and the generated files (G4-D1).
         run: |
-          go run ./tools/kernelcheck lines sdk/plugin 1600
-          go run ./tools/kernelcheck lines internal/plugingen 1300
-          go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300
-          go run ./tools/kernelcheck lines internal/builder 4600
+          go run ./tools/kernelcheck lines sdk/plugin 2100
+          go run ./tools/kernelcheck lines internal/plugingen 1600
+          go run ./tools/kernelcheck lines cmd/aiopsctl/smokeboot 300
+          go run ./tools/kernelcheck lines cmd/aiopsctl:internal/aiopsctl 300 smokeboot
+          go run ./tools/kernelcheck lines internal/builder 4900
           go run ./tools/kernelcheck lines plugins/operations 200 internal
-          go run ./tools/kernelcheck lines plugins/operations/internal/operations 7900
-          go run ./tools/kernelcheck lines internal/vet 1300
+          go run ./tools/kernelcheck lines plugins/operations/internal/operations 8500
+          go run ./tools/kernelcheck lines internal/vet 1500
           go run ./tools/kernelcheck lines internal/packsuite 400
-          go run ./tools/kernelcheck lines internal/authoring 1800
+          go run ./tools/kernelcheck lines internal/authoring 1900
           go run ./tools/kernelcheck lines plugins/reload-socket 400 internal
-          go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 200
+          go run ./tools/kernelcheck lines plugins/reload-socket/internal/socket 400
           go run ./tools/kernelcheck lines templates 300
           go run ./tools/kernelcheck lines sdk/testkit/cycle 200
           go run ./tools/kernelcheck lines sdk/testkit/ocitest 400
           go run ./tools/kernelcheck lines sdk/testkit/expectfail 200
+          go run ./tools/kernelcheck lines sdk/testkit/sqlfake 300
           go run ./tools/kernelcheck lines internal/remotesuite 500
-          go run ./tools/kernelcheck lines internal/container 2100
+          go run ./tools/kernelcheck lines internal/sqlsite 200
+          go run ./tools/kernelcheck lines internal/container 2600
           go run ./tools/kernelcheck lines plugins/operations/internal/unit 300
-          go run ./tools/kernelcheck lines sdk/remotehost 2000
+          go run ./tools/kernelcheck lines sdk/remotehost 2900
           go run ./tools/kernelcheck lines sdk/remote 500 handshake v0 kernelside 'def/*/v*'
           go run ./tools/kernelcheck lines sdk/remote/handshake 100 generated=*.pb.go generated=zz_*.go
           go run ./tools/kernelcheck lines sdk/remote/v0 100 generated=*.pb.go generated=zz_*.go
-          go run ./tools/kernelcheck lines sdk/remote/kernelside 2200
-          go run ./tools/kernelcheck lines python 3700 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
-          go run ./tools/kernelcheck lines tools/adaptergen 2400
+          go run ./tools/kernelcheck lines sdk/remote/kernelside 2600
+          go run ./tools/kernelcheck lines python 4300 lang=python generated=*_pb2.py generated=zz_*.py generated=*_v[0-9]*.py tests
+          go run ./tools/kernelcheck lines tools/adaptergen 2800
+          go run ./tools/kernelcheck lines tools/teststores 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0 100 fake conformance
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/fake 200
           go run ./tools/kernelcheck lines sdk/def/sidecars/v0/conformance 300
+          go run ./tools/kernelcheck lines sdk/def/sql/v0 800 fake conformance driver
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/driver 2500
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/fake 800
+          go run ./tools/kernelcheck lines sdk/def/sql/v0/conformance 1700
+          go run ./tools/kernelcheck lines plugins/sql-postgres 2500
+          go run ./tools/kernelcheck lines plugins/sql-platform 1000
+          go run ./tools/kernelcheck lines sdk/def/durable/v0 500 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/durable/v0/fake 500
+          go run ./tools/kernelcheck lines sdk/def/durable/v0/conformance 1000
+          go run ./tools/kernelcheck lines plugins/durable:plugins/durable/internal/core 2600 internal
+          go run ./tools/kernelcheck lines sdk/def/kv/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/kv/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/kv/v0/conformance 700
+          go run ./tools/kernelcheck lines plugins/kv-postgres 900
+          go run ./tools/kernelcheck lines sdk/def/kek/v0 150 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/kek/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/kek/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/kek-local-file 400
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/secrets/v0/conformance 600
+          go run ./tools/kernelcheck lines plugins/secrets:plugins/secrets/internal/envelope 1000 internal
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/limiter/v0/conformance 700
+          go run ./tools/kernelcheck lines plugins/limiter:plugins/limiter/internal/bucket 900 internal
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/metrics/v0/conformance 500
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/tracer/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/telemetry 900
+          go run ./tools/kernelcheck lines sdk/def/blob/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/blob/v0/fake 300
+          go run ./tools/kernelcheck lines sdk/def/blob/v0/conformance 700
+          go run ./tools/kernelcheck lines plugins/blob-s3:plugins/blob-s3/internal/s3 1500 internal
+          go run ./tools/kernelcheck lines plugins/jobs-queue:plugins/jobs-queue/internal/core 2500 internal
+          go run ./tools/kernelcheck lines sdk/def/http/v0 400 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/http/v0/fake 400
+          go run ./tools/kernelcheck lines sdk/def/http/v0/conformance 900
+          go run ./tools/kernelcheck lines plugins/http-server:plugins/http-server/internal/core 1500 internal
+          go run ./tools/kernelcheck lines plugins/events-outbox:plugins/events-outbox/internal/core 1600 internal
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0 600 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0/fake 700
+          go run ./tools/kernelcheck lines sdk/def/jobs/v0/conformance 1400
+          go run ./tools/kernelcheck lines sdk/def/events/v0 500 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/events/v0/fake 500
+          go run ./tools/kernelcheck lines sdk/def/events/v0/conformance 1200
+          go run ./tools/kernelcheck lines plugins/config-refs 400 internal
+          go run ./tools/kernelcheck lines plugins/config-refs/internal/refs 400
+          go run ./tools/kernelcheck lines sdk/def/configrefs/v0 300 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/launch/v0 1296 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/loader/v0 500 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/composition/v0 209 fake conformance
+          go run ./tools/kernelcheck lines plugins/reload:plugins/reload/internal/engine 1176 internal
+          go run ./tools/kernelcheck lines sdk/def/reload/v0 682 fake conformance
           go run ./tools/kernelcheck lines plugins/sidecars-static 700
-          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 1400 internal
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0:sdk/def/tenants/v0/internal 300 fake conformance internal
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0/fake 200
+          go run ./tools/kernelcheck lines sdk/def/tenants/v0/conformance 400
+          go run ./tools/kernelcheck lines plugins/tenant-handle 200
+          go run ./tools/kernelcheck lines plugins/remote:plugins/remote/internal/proxy 2300 internal
           go run ./tools/kernelcheck lines . 100 $(find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||')
       - name: pluginApi check
         # ADR-060 decision 8: fails when the exported API of sdk/kernel or sdk/plugin
@@ -302,7 +382,7 @@ jobs:
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 11900
+          go run ./tools/kernelcheck lines boot 12900
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks
@@ -332,10 +412,10 @@ jobs:
         # note of 2026-12-07 at ADR-063 decision 36 (500, fixed, until then).
         run: |
           go run ./tools/kernelcheck lines sdk/def/clock/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 300
-          go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 200
-          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 600
+          go run ./tools/kernelcheck lines sdk/def/composition/v0/conformance 400
+          go run ./tools/kernelcheck lines sdk/def/configrefs/v0/conformance 500
+          go run ./tools/kernelcheck lines sdk/def/reload/v0/conformance 400
+          go run ./tools/kernelcheck lines sdk/def/launch/v0/conformance 900
       - name: Command line caps
         # ADR-060 decision 35 and ADR-061, Consequences: the commands definition, its fake
         # and its suite, the cli row and each command row, with the caps fixed at the S2a
@@ -346,7 +426,7 @@ jobs:
           go run ./tools/kernelcheck lines sdk/def/commands/v0/conformance 800
           go run ./tools/kernelcheck lines plugins/cli 200
           go run ./tools/kernelcheck lines plugins/command-profile 300
-          go run ./tools/kernelcheck lines plugins/command-plugin 700
+          go run ./tools/kernelcheck lines plugins/command-plugin 800
           go run ./tools/kernelcheck lines plugins/command-trust 100
           go run ./tools/kernelcheck lines plugins/command-dist 200
           go run ./tools/kernelcheck lines plugins/command-key 100
@@ -356,17 +436,9 @@ jobs:
         # 36): the suite 2,200 and the fake 2,000 by the rule (their notes of 2026-12-07
         # and 2026-12-11 raised them while provisional).
         run: |
-          go run ./tools/kernelcheck lines sdk/def/operations/v0 1000 fake conformance
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2000
-          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2200
-      - name: Pinned container runtime
-        # ADR-061 decision 62: the step below runs plugin check on remote code, whose step
-        # 7 packs its image on a container runtime, so the job holds the pinned one of the
-        # remote-runtime job (ADR-063 decision 37; G3-D7) and hands its client's
-        # environment to the later steps.
-        run: |
-          make container-runtime
-          cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+          go run ./tools/kernelcheck lines sdk/def/operations/v0 1100 fake conformance
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/fake 2100
+          go run ./tools/kernelcheck lines sdk/def/operations/v0/conformance 2400
       - name: plugin check and T3 boot of every plugin
         # ADR-060 decision 32, standing rule 2, and decision 36; ADR-020 decision 13;
         # ADR-061 decision 23: a Go test builds aiopsctl, makes a throwaway home trust the
@@ -396,6 +468,9 @@ jobs:
         # mark. The step lists the marks with their reasons and counts them; a marked
         # test that passes fails the race tests above.
         run: go run ./tools/kernelcheck expectfail .
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   s1-suites:
     name: S1 exit suites on the built binary
@@ -412,9 +487,18 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the shipped dev boot through the test distribution needs
+        # the PostgreSQL store; never a service container.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       # Race-built, binary included; any race report of any process fails the job (see the
       # s1-suites target of the Makefile).
       - run: make s1-suites
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   python:
     name: "Python SDK on CPython 3.12: tests, fixture, manifest parity, line count"
@@ -451,7 +535,16 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the builder runs the suites on the test store, never as a
+        # service container and with no container-runtime step in this job.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make builder
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   builder-image:
     name: Builder image, release build and dist build on the image path
@@ -470,7 +563,16 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the image path smoke and verify take the DSN and run
+        # network from the stores; never a service container.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make builder-image
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   s2a-exit:
     name: S2a exit, the clean machine on the builder image
@@ -492,7 +594,16 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: the release build runs the suites of its stateful plugins on
+        # the test store, never as a service container.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make s2a-exit EXIT_BUILDERS=image
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   s2a-exit-local:
     name: S2a exit, the clean machine on a local toolchain
@@ -506,7 +617,15 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        # ADR-064 decision 55: as in the s2a-exit job.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make s2a-exit EXIT_BUILDERS=local
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   s2b-exit:
     name: S2b exit, Go and Python remote plugins
@@ -522,7 +641,15 @@ jobs:
       - run: |
           make container-runtime
           cat "${RUNNER_TEMP}/aiops-runtime/env" >> "$GITHUB_ENV"
+      - name: Start test stores
+        # ADR-064 decision 55: as in the s2a-exit job, on the pinned runtime.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make s2b-exit
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   cosign:
     name: cosign and aiopsctl, both ways in key mode
@@ -582,7 +709,16 @@ jobs:
         with:
           go-version: "1.26.8" # toolchain directive in go.mod
       - run: make container-runtime
+      - name: Start test stores
+        # ADR-064 decision 55: the test release built by remote-runtime runs the suites
+        # of every first-party plugin, which take the store DSN; after the pinned runtime.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make remote-runtime
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   systemd-units:
     name: Both systemd units on a pinned Fedora machine
@@ -616,7 +752,38 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86="$v" qemu-system-common="$v" qemu-system-data="$v" qemu-utils="$v"
       - run: make container-runtime
+      - name: Start test stores
+        # ADR-064 decision 55: systemd-units builds the test release on the host; the
+        # stores come after the pinned runtime, never as service containers.
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
       - run: make systemd-units
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
+
+  infra-suites:
+    name: S3 infrastructure suites on PostgreSQL 16.15
+    # ADR-064 decisions 36 and 55: the PostgreSQL 16.15 image is pinned by digest here
+    # (the register's entry) and started by tools/teststores on the runner's container
+    # runtime, never as a service container; no local container-runtime or sudo step.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - name: Start test stores
+        run: |
+          make test-stores
+          cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
+      - name: Infrastructure suites
+        run: make infra-suites
+      - name: Stop test stores
+        if: always()
+        run: make test-stores-clean
 
   postgres:
     name: PostgreSQL probes

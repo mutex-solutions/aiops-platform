@@ -667,7 +667,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-selfhost]\n", "bundles: [aiops-core, aiops-selfhost, acme/echo]\n", 1); got != want {
+		if got, want := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")), strings.Replace(string(dev), "bundles: [aiops-core, aiops-base, aiops-selfhost]\n", "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo]\n", 1); got != want {
 			t.Errorf("profiles/dev/profile.yaml of the home is %q; want %q", got, want)
 		}
 		if b := exitenv.Read(t, filepath.Join(home, "bundles", "acme", "echo", "bundle.yaml")); !strings.Contains(b, "enabled: false") {
@@ -746,7 +746,7 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 		if got := exitenv.Read(t, filepath.Join(home, "content", "globex", "connector-echo", "README.md")); got != exitenv.Read(t, filepath.Join("testdata", "pack", "content", "README.md")) {
 			t.Errorf("the content install unpacked is %q", got)
 		}
-		if got := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-selfhost, acme/echo, "+packID+"]\n") {
+		if got := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml")); !strings.Contains(got, "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo, "+packID+"]\n") {
 			t.Errorf("profiles/dev/profile.yaml is %q; want the pack's bundle appended", got)
 		}
 		if b := exitenv.Read(t, filepath.Join(home, "bundles", "globex", "connector-echo", "bundle.yaml")); strings.Contains(b, "enabled: true") || !strings.Contains(b, "enabled: false") {
@@ -828,8 +828,11 @@ func (x *exit) cleanMachine(m *exitenv.Machine, author, packer *exitenv.Machine,
 			}
 		}
 		slices.Sort(plugins)
-		want := []string{"acme/echo", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/example-caller", "aiops/example-dispatch",
-			"aiops/example-echoer", "aiops/readiness", "aiops/reload", "aiops/reload-socket", "aiops/restart-policy", "aiops/sidecars-static"}
+		want := []string{"acme/echo", "aiops-test/test-state", "aiops/clock", "aiops/config-refs", "aiops/durable", "aiops/events-outbox",
+			"aiops/example-caller", "aiops/example-dispatch", "aiops/example-echoer", "aiops/http-server", "aiops/jobs-queue",
+			"aiops/kek-local-file", "aiops/kv-postgres", "aiops/limiter", "aiops/readiness", "aiops/reload", "aiops/reload-socket",
+			"aiops/restart-policy", "aiops/secrets", "aiops/sidecars-static", "aiops/sql-platform", "aiops/sql-postgres", "aiops/telemetry",
+			"aiops/tenant-handle"}
 		if !slices.Equal(plugins, want) {
 			t.Errorf("the composition's rows are of %v; want %v", plugins, want)
 		}

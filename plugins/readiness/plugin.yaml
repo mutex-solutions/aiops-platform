@@ -31,8 +31,8 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
-    composition: ["0.1"]
-    launch: ["0.6"]
-    reload: ["0.2"]
+    composition: ["0.2"]
+    launch: ["0.7"]
+    reload: ["0.3"]

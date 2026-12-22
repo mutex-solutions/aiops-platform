@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package sqlfake
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+)
+
+func TestSelectionPrefersDSN(t *testing.T) {
+	called := false
+	c := &config{
+		env: func(k string) string {
+			if k == "AIOPS_TEST_DSN" {
+				return "postgres://u@h/db"
+			}
+			return ""
+		},
+		runtime:   func(context.Context) bool { called = true; return true },
+		container: func(context.Context) (Container, error) { called = true; return Container{}, nil },
+	}
+	src, err := selectSource(t.Context(), c)
+	if err != nil || src.engine != EngineDSN || src.dsn != "postgres://u@h/db" || called {
+		t.Fatalf("selectSource = %+v, %v, container called %v", src, err, called)
+	}
+}
+
+func TestSelectionRefusesWithNoEngine(t *testing.T) {
+	c := &config{
+		env:     func(string) string { return "  " },
+		runtime: func(context.Context) bool { return false },
+		container: func(context.Context) (Container, error) {
+			t.Fatal("container started without a runtime")
+			return Container{}, nil
+		},
+	}
+	_, err := selectSource(t.Context(), c)
+	if !errors.Is(err, ErrNoEngine) || !strings.Contains(err.Error(), "AIOPS_TEST_DSN") {
+		t.Fatalf("selectSource = %v, want ErrNoEngine naming AIOPS_TEST_DSN", err)
+	}
+}
+
+func TestSelectionStartsContainerWhenRuntimePresent(t *testing.T) {
+	stopped := false
+	c := &config{
+		env:     func(string) string { return "" },
+		runtime: func(context.Context) bool { return true },
+		container: func(context.Context) (Container, error) {
+			return Container{DSN: "postgres://postgres@127.0.0.1:1/postgres", Stop: func(context.Context) error { stopped = true; return nil }}, nil
+		},
+	}
+	src, err := selectSource(t.Context(), c)
+	if err != nil || src.engine != EngineContainer || src.dsn == "" || src.stop == nil {
+		t.Fatalf("selectSource = %+v, %v", src, err)
+	}
+	if err := stopSource(t.Context(), src); err != nil || !stopped {
+		t.Fatalf("stopSource = %v, stopped %v", err, stopped)
+	}
+}
+
+func TestContainerFailureIsReported(t *testing.T) {
+	boom := errors.New("boom")
+	c := &config{
+		env:       func(string) string { return "" },
+		runtime:   func(context.Context) bool { return true },
+		container: func(context.Context) (Container, error) { return Container{}, boom },
+	}
+	if _, err := selectSource(t.Context(), c); !errors.Is(err, boom) {
+		t.Fatalf("selectSource = %v, want boom", err)
+	}
+}
+
+func TestDrawNamesAreUniqueAndValid(t *testing.T) {
+	a, pa, err := drawNames(bytes.NewReader(bytes.Repeat([]byte{0}, 14)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, pb, err := drawNames(bytes.NewReader(bytes.Repeat([]byte{0xff}, 14)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b || pa == pb {
+		t.Fatalf("names repeat: %q/%q and %q/%q", a, pa, b, pb)
+	}
+	if !databasePrefixRE.MatchString(a) || !databasePrefixRE.MatchString(b) || len(pa) != 15 || !rolePrefixRE.MatchString(pa) {
+		t.Fatalf("invalid names: %q/%q %q/%q", a, pa, b, pb)
+	}
+	if _, _, err := drawNames(bytes.NewReader(make([]byte, 3))); err == nil {
+		t.Fatal("short random source accepted")
+	}
+}
+
+func TestDatabaseDSNReplacesDatabase(t *testing.T) {
+	got, err := databaseDSN("postgres://u:p@127.0.0.1:5432/postgres?sslmode=disable", "aiops_sqlfake_1")
+	if err != nil || got != "postgres://u:p@127.0.0.1:5432/aiops_sqlfake_1?sslmode=disable" {
+		t.Fatalf("databaseDSN URL = %q, %v", got, err)
+	}
+	got, err = databaseDSN("host=127.0.0.1 user=postgres dbname=old", "aiops_sqlfake_2")
+	if err != nil || !strings.Contains(got, "dbname=aiops_sqlfake_2") || strings.Contains(got, "old") {
+		t.Fatalf("databaseDSN keyword = %q, %v", got, err)
+	}
+	if _, err := databaseDSN("not a dsn", "x"); err == nil {
+		t.Fatal("nonsense DSN accepted")
+	}
+}
+
+// TestStructuralImports holds sqlfake to the standard library, sdk, pgx and no
+// test-container library or embedded engine (ADR-064 decisions 22 and 37).
+func TestStructuralImports(t *testing.T) {
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]bool{
+		"github.com/jackc/pgx/v5":                                         true,
+		"github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0":    true, // the type of a migrator
+		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0":        true,
+		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver": true,
+		"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/fake":   true,
+		"github.com/mutex-solutions/aiops-platform/sdk/kernel":            true,
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, im := range f.Imports {
+			path := strings.Trim(im.Path.Value, `"`)
+			if strings.Contains(strings.SplitN(path, "/", 2)[0], ".") && !allowed[path] {
+				t.Errorf("%s imports %s", filepath.Base(p), path)
+			}
+			if strings.Contains(path, "testcontainers") || strings.Contains(path, "embedded-postgres") {
+				t.Errorf("%s imports %s, a forbidden engine", filepath.Base(p), path)
+			}
+		}
+	}
+	if strings.Contains(filepath.Base(dir), "embedded") {
+		t.Fatal("embedded engine appears before S3 group 5")
+	}
+	if reflect.TypeFor[Engine]().Kind() != reflect.String {
+		t.Fatal("Engine is not a string type")
+	}
+}
+
+// TestOpenOnDSN exercises a real server only when AIOPS_TEST_DSN is set; without it,
+// the skip names the variable (the embedded engine is S3 group 5).
+func TestOpenOnDSN(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL integration case (embedded engine is S3 group 5)")
+	}
+	ctx := t.Context()
+	a, err := Open(ctx, WithRuntime(func(context.Context) bool { return false }))
+	if err != nil {
+		t.Fatalf("Open = %v", err)
+	}
+	b, err := Open(ctx, WithRuntime(func(context.Context) bool { return false }))
+	if err != nil {
+		t.Fatalf("second Open = %v", err)
+	}
+	if a.Database == b.Database || a.RolePrefix == b.RolePrefix {
+		t.Fatalf("instances share names: %q/%q and %q/%q", a.Database, a.RolePrefix, b.Database, b.RolePrefix)
+	}
+	for _, x := range []*Bundle{a, b} {
+		conn, err := connect(ctx, x.DSN)
+		if err != nil {
+			t.Fatalf("connect %s: %v", x.Database, err)
+		}
+		var one int
+		if err := conn.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil || one != 1 {
+			t.Fatalf("query on %s = %d, %v", x.Database, one, err)
+		}
+		_ = conn.Close(ctx)
+		if err := x.Close(ctx); err != nil {
+			t.Fatalf("Close %s: %v", x.Database, err)
+		}
+		if conn, err := connect(ctx, x.ServerDSN); err == nil {
+			var n int
+			_ = conn.QueryRow(ctx, "SELECT count(*) FROM pg_database WHERE datname = $1", x.Database).Scan(&n)
+			_ = conn.Close(ctx)
+			if n != 0 {
+				t.Errorf("database %s was not dropped", x.Database)
+			}
+		}
+	}
+}
+
+func TestRoleAndParticipantHelpers(t *testing.T) {
+	b := &Bundle{RolePrefix: "sf0123456789ab_"}
+	role, err := b.Role(driver.RoleKindPlugin, "kv_postgres")
+	if err != nil || role != "sf0123456789ab_p_kv_postgres" {
+		t.Fatalf("Role = %q, %v", role, err)
+	}
+	p, m, err := b.ParticipantRoles("kv_postgres")
+	if err != nil || p != "sf0123456789ab_p_kv_postgres" || m != "sf0123456789ab_m_kv_postgres" {
+		t.Fatalf("ParticipantRoles = %q, %q, %v", p, m, err)
+	}
+	boot, err := b.BootstrapRole(driver.PrincipalRuntimeLogin)
+	if err != nil || boot != "sf0123456789ab_s_runtime_login" {
+		t.Fatalf("BootstrapRole = %q, %v", boot, err)
+	}
+	if _, err := b.Role(driver.RoleKindPlugin, "Bad-Name"); err == nil {
+		t.Fatal("invalid schema/role name accepted")
+	}
+	if _, _, err := b.ParticipantRoles(""); err == nil {
+		t.Fatal("empty participant namespace accepted")
+	}
+}
+
+func TestProvisionSchemaRejectsInvalidNameWithoutServer(t *testing.T) {
+	b := &Bundle{RolePrefix: "sf0123456789ab_"}
+	if _, _, err := b.ProvisionSchema(t.Context(), SchemaRequest{Name: "Bad Name"}); err == nil {
+		t.Fatal("invalid schema name accepted without a server")
+	}
+}
+
+func TestStructuralUsesSharedDriverApplier(t *testing.T) {
+	src, err := os.ReadFile("sqlfake.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	if !strings.Contains(text, "driver.ApplySchema") {
+		t.Error("sqlfake does not provision through the shared driver applier")
+	}
+	if !strings.Contains(text, "Digest: q.CatalogDigest") {
+		t.Error("sqlfake does not forward the catalog digest to the shared driver applier")
+	}
+	if strings.Contains(text, "CREATE POLICY") || strings.Contains(text, "current_setting('aiops.tenant'") {
+		t.Error("sqlfake duplicates tenant policy SQL instead of using the driver")
+	}
+}
+
+func TestProvisionSchemaOnDSN(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL schema/RLS integration case (embedded engine is S3 group 5)")
+	}
+	ctx := t.Context()
+	b, err := Open(ctx)
+	if err != nil {
+		t.Fatalf("Open = %v", err)
+	}
+	ms := []driver.Migration{{Version: 1, Mark: driver.Expand, Name: "0001_expand_init.sql", SQL: "CREATE TABLE entries (tenant_id text NOT NULL, id text PRIMARY KEY);"}}
+	digest := strings.Repeat("a", 64)
+	spec, ver, err := b.ProvisionSchema(ctx, SchemaRequest{Name: "kv_postgres", Maintenance: true, Migrations: ms, CatalogDigest: digest})
+	if err != nil || ver != 1 || spec.Role == "" || len(spec.MaintenanceRoles) != 1 {
+		t.Fatalf("ProvisionSchema = %+v, %d, %v", spec, ver, err)
+	}
+	if _, _, err := b.ProvisionSchema(ctx, SchemaRequest{Name: "kv_postgres", Maintenance: true, Migrations: ms, CatalogDigest: strings.Repeat("b", 64)}); err == nil {
+		t.Fatal("ProvisionSchema accepted a different catalog digest against the recorded one")
+	}
+	conn, err := connect(ctx, b.DSN)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	var forced, tenantPolicies int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='kv_postgres' AND c.relname='entries' AND c.relrowsecurity AND c.relforcerowsecurity`).Scan(&forced); err != nil || forced != 1 {
+		t.Fatalf("forced RLS = %d, %v", forced, err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='kv_postgres' AND c.relname='entries'`).Scan(&tenantPolicies); err != nil || tenantPolicies != 2 {
+		t.Fatalf("policies = %d, %v", tenantPolicies, err)
+	}
+	_ = conn.Close(ctx)
+	prefix := b.RolePrefix
+	if err := b.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if conn, err := connect(ctx, b.ServerDSN); err == nil {
+		var roles int
+		_ = conn.QueryRow(ctx, `SELECT count(*) FROM pg_roles WHERE starts_with(rolname, $1)`, prefix).Scan(&roles)
+		_ = conn.Close(ctx)
+		if roles != 0 {
+			t.Errorf("%d roles under %q were not dropped", roles, prefix)
+		}
+	}
+}
+
+// TestTwoInstancesOnOneServerOnDSN runs two throwaway databases and role prefixes on
+// one PostgreSQL server (ADR-064 decision 37): each provisions the same schema name
+// independently, closing one leaves the other usable, and the prefixes never collide.
+func TestTwoInstancesOnOneServerOnDSN(t *testing.T) {
+	if os.Getenv("AIOPS_TEST_DSN") == "" {
+		t.Skip("AIOPS_TEST_DSN is unset; set it to run the PostgreSQL two-instance integration case (embedded engine is S3 group 5)")
+	}
+	ctx := t.Context()
+	a, err := Open(ctx)
+	if err != nil {
+		t.Fatalf("Open a = %v", err)
+	}
+	b, err := Open(ctx)
+	if err != nil {
+		_ = a.Close(ctx)
+		t.Fatalf("Open b = %v", err)
+	}
+	ms := []driver.Migration{{Version: 1, Mark: driver.Expand, Name: "0001_expand_init.sql", SQL: "CREATE TABLE entries (tenant_id text NOT NULL, id text PRIMARY KEY);"}}
+	errs := make(chan error, 2)
+	for _, x := range []*Bundle{a, b} {
+		go func(x *Bundle) {
+			_, _, err := x.ProvisionSchema(ctx, SchemaRequest{Name: "kv_postgres", Maintenance: true, Migrations: ms})
+			errs <- err
+		}(x)
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("ProvisionSchema concurrently: %v", err)
+		}
+	}
+	if a.Database == b.Database || a.RolePrefix == b.RolePrefix {
+		t.Fatalf("instances share names: %q/%q and %q/%q", a.Database, a.RolePrefix, b.Database, b.RolePrefix)
+	}
+	if err := a.Close(ctx); err != nil {
+		t.Fatalf("Close a: %v", err)
+	}
+	conn, err := connect(ctx, b.DSN)
+	if err != nil {
+		t.Fatalf("connect b after closing a: %v", err)
+	}
+	var rows int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM kv_postgres.entries`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("b schema after closing a = %d, %v", rows, err)
+	}
+	_ = conn.Close(ctx)
+	if err := b.Close(ctx); err != nil {
+		t.Fatalf("Close b: %v", err)
+	}
+}

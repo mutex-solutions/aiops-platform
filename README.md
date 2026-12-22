@@ -62,7 +62,8 @@ PostgreSQL 16 and the pinned Node.js runtime.
 | [`docs/research/`](docs/research/) | Research on upstream projects and licences |
 | [`test/spike/s0/`](test/spike/s0/) | Kernel experiments: two candidate cores, property tests, replay |
 | [`test/differential/`](test/differential/README.md) | Scenario corpus and the reference oracle |
-| [`plugins/jobs-river/`](plugins/jobs-river/) | Job queue and transaction probes on PostgreSQL |
+| [`plugins/jobs-queue/`](plugins/jobs-queue/) | Job queue on PostgreSQL |
+| [`plugins/jobs-river/`](plugins/jobs-river/) | The S0 probes of jobs and transactions on PostgreSQL |
 
 ## Contributing
 

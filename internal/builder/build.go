@@ -63,6 +63,8 @@ type Request struct {
 	ModCache  string            // the module source, in the download layout of the module proxy protocol
 	Mirrors   map[string]string // --mirror
 	AllowBump []string          // --allow-bump
+	DSN       string            // --dsn, handed to the suites as AIOPS_TEST_DSN (ADR-064 decision 37)
+	S3        string            // --s3, handed to the suites as S3Var
 	Proxy     string            // the caller's GOPROXY
 	Out       string            // the output directory, which does not exist or is empty
 	Cache     string            // the builder's own cache, which holds the toolchain
@@ -288,10 +290,17 @@ func (b *build) env(goroot string) []string {
 	if b.q.Smoke != "" {
 		proxy = "file://" + filepath.ToSlash(filepath.Join(s, "source")) + "," + proxy // the source of smoke first (ADR-044 decision 7)
 	}
-	return []string{"PATH=" + filepath.Join(goroot, "bin"), "HOME=" + filepath.Join(s, "home"), "GOROOT=" + goroot,
+	env := []string{"PATH=" + filepath.Join(goroot, "bin"), "HOME=" + filepath.Join(s, "home"), "GOROOT=" + goroot,
 		"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly -modcacherw", "GOSUMDB=off", "GOPROXY=" + proxy,
 		"GOENV=off", "GOWORK=off", "CGO_ENABLED=0", "GOTELEMETRY=off",
 		"GOCACHE=" + filepath.Join(s, "cache"), "GOMODCACHE=" + filepath.Join(s, "mod"), "TMPDIR=" + filepath.Join(s, "tmp")}
+	if b.q.DSN != "" {
+		env = append(env, "AIOPS_TEST_DSN="+b.q.DSN)
+	}
+	if b.q.S3 != "" {
+		env = append(env, S3Var+"="+b.q.S3)
+	}
+	return env
 }
 
 // module writes the scratch main module: go.mod, the go.sum lines that the sources

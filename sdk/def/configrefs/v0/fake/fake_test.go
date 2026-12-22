@@ -18,7 +18,7 @@ func TestCheckFindsAReferenceThatDoesNotResolve(t *testing.T) {
 	f, p := fake.NewWith(env)
 	// The key is provider-bound: the kernel admits the fake's plugin when the binding
 	// lists it, and the dry run is what a consumer resolves.
-	root := deftest.Bound(t, deftest.Config(kernel.Bindings{configrefs.Key: {p}}, nil))
+	root := deftest.Bound(t, deftest.Config(kernel.Bindings{configrefs.Key: {p}, configrefs.ResolversKey: {p}}, nil))
 	got := make(chan configrefs.DryRun, 1)
 	user := kernel.Define(kernel.Plugin{ID: "t/user", Inject: []kernel.Dep{kernel.Need(configrefs.Key)},
 		Apply: func(c *kernel.Context, _ any) error { got <- configrefs.Key.Of(c); return nil }})

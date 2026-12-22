@@ -7,15 +7,18 @@ import (
 	"testing"
 
 	zzplugin "github.com/mutex-solutions/aiops-platform/plugins/reload"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	loaderfake "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/cycle"
 )
 
 func TestCycle(t *testing.T) {
+	compositionFake, compositionPlugin := compositionfake.New()
 	launchFake, launchPlugin := launchfake.New()
 	loaderFake, loaderPlugin := loaderfake.New()
 	cycle.Run(t, zzplugin.New(), map[string]any{"history": int64(16), "queue": int64(4)}, nil,
+		cycle.Fake{Plugin: compositionPlugin, Inventory: compositionFake.Inventory},
 		cycle.Fake{Plugin: launchPlugin, Inventory: launchFake.Inventory},
 		cycle.Fake{Plugin: loaderPlugin, Inventory: loaderFake.Inventory},
 	)

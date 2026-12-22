@@ -274,7 +274,8 @@ func (x *Exit) BuildRelease(releaseFile []byte, version string, forms []Form) {
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("GOPROXY", "")
 	var progress bytes.Buffer
-	q := builder.Request{Input: releaseFile, Root: version, ModCache: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), Out: filepath.Join(x.Root, "release-first"), Progress: &progress}
+	// A release build runs the suites of its plugins, and a stateful one needs PostgreSQL.
+	q := builder.Request{Input: releaseFile, Root: version, ModCache: x.Proxy, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), Out: filepath.Join(x.Root, "release-first"), Progress: &progress}
 	first, err := builder.Build(context.Background(), q)
 	checkOutput(t, x.CheckOutput, progress.Bytes())
 	if err != nil {

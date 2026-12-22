@@ -131,7 +131,14 @@ func TestRepositoryModules(t *testing.T) {
 	if def == 0 {
 		t.Error("go list printed no package under sdk/def")
 	}
-	if err := run([]string{"modfile", filepath.Join(root, "sdk"), mp + "/sdk/kernel", mp + "/sdk/testkit"}); err != nil {
+	if err := run([]string{"modfile", filepath.Join(root, "sdk"), mp + "/sdk/kernel", mp + "/sdk/testkit",
+		"github.com/jackc/pgx/v5", "github.com/jackc/pgpassfile", "github.com/jackc/pgservicefile",
+		"github.com/jackc/puddle/v2", "golang.org/x/sync", "golang.org/x/text"}); err != nil {
+		t.Error(err)
+	}
+	if err := run([]string{"modfile", filepath.Join(root, "sdk", "testkit"), mp + "/sdk", mp + "/sdk/kernel",
+		"go.uber.org/goleak", "github.com/jackc/pgx/v5", "github.com/jackc/pgpassfile", "github.com/jackc/pgservicefile",
+		"github.com/jackc/puddle/v2", "golang.org/x/sync", "golang.org/x/text"}); err != nil {
 		t.Error(err)
 	}
 }

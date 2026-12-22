@@ -1,0 +1,5 @@
+# As kerndb.optional.yml, with both rows required: the required-set audit stops the boot, and
+# the output names the database (ADR-064 decision 8).
+- insert:
+    - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [api], required: true, config: {dsn: "${env:AIOPS_REF_KERNDB}", rolePrefix: "${env:AIOPS_REF_KERNDB_PREFIX}"}}
+    - {id: probe, plugin: aiops-test/sql-probe, roles: [api], required: true}

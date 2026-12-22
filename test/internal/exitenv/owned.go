@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mutex-solutions/aiops-platform/internal/container"
 )
 
 const labelKey = "aiops.exit.run"
@@ -119,8 +121,8 @@ func (o *objects) pull(ref string) string {
 	if id != "" {
 		return pinned
 	}
-	if ref == registryImage && os.Getenv("CI") != "true" {
-		o.t.Fatalf("the pinned registry is missing; only the exit job in CI may pull it (ADR-047 decision 4)")
+	if (ref == registryImage || ref == container.PostgresImage) && os.Getenv("CI") != "true" {
+		o.t.Fatal("a pinned infrastructure image is missing; only the exit job in CI may pull it (ADR-047 decision 4, L5)")
 	}
 	Docker(o.t, "pull", pinned)
 	id, err = imageID(pinned)

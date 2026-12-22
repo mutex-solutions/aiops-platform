@@ -124,6 +124,19 @@ func lint(root string, plugins []plugin) ([]string, int, error) {
 		}
 		out = append(out, prefix(d, shapes(pkg))...)
 		out = append(out, prefix(d, declared(d, pkg))...)
+		if d.name == "sql" && len(goFiles(filepath.Join(d.dir, "driver"), false)) > 0 {
+			dpkgPath := d.path() + "/driver"
+			dfiles, err := c.parseDir(dpkgPath)
+			if err != nil {
+				return nil, 0, err
+			}
+			dpkg, _, err := c.check(dpkgPath, dfiles)
+			if err != nil {
+				return nil, 0, err
+			}
+			out = append(out, prefix(d, shapes(dpkg))...)
+			out = append(out, prefix(d, declaredIn(d, dpkg, "driver"))...)
+		}
 	}
 	for _, path := range sortedKeys(pkgs) {
 		if !judged(pkgs[path]) {
@@ -157,6 +170,12 @@ func patterns(defs []*definition) []string {
 			if len(goFiles(filepath.Join(d.dir, sub), false)) > 0 {
 				out = append(out, d.path()+"/"+sub)
 			}
+		}
+		if d.name == "sql" && len(goFiles(filepath.Join(d.dir, "driver"), false)) > 0 {
+			out = append(out, d.path()+"/driver")
+		}
+		if d.name == "tenants" && len(goFiles(filepath.Join(d.dir, "internal"), false)) > 0 {
+			out = append(out, d.path()+"/internal")
 		}
 	}
 	return out
@@ -215,8 +234,9 @@ func find(root string) ([]*definition, error) {
 }
 
 // strays names every Go package under sdk/def that the lint would not read: one that
-// is not a definition sdk/def/<name>/v<N>, its fake/ or its conformance/, and is not
-// under internal/. The Go tool builds nothing under testdata/.
+// is not a definition sdk/def/<name>/v<N>, its fake/ or its conformance/, the internal/
+// package admitted for tenants alone (ADR-064 decision 7), and is not under internal/.
+// The Go tool builds nothing under testdata/.
 func strays(root string) ([]string, error) {
 	base := filepath.Join(root, "sdk", "def")
 	var out []string
@@ -231,7 +251,9 @@ func strays(root string) ([]string, error) {
 			return filepath.SkipDir
 		case len(goFiles(p, false))+len(goFiles(p, true)) == 0,
 			len(seg) == 2 && majorDir.MatchString(seg[1]),
-			len(seg) == 3 && majorDir.MatchString(seg[1]) && (seg[2] == "fake" || seg[2] == "conformance"):
+			len(seg) == 3 && majorDir.MatchString(seg[1]) && (seg[2] == "fake" || seg[2] == "conformance" ||
+				(seg[0] == "sql" && seg[2] == "driver")),
+			len(seg) == 3 && seg[0] == "tenants" && majorDir.MatchString(seg[1]) && seg[2] == "internal":
 			return nil
 		}
 		out = append(out, filepath.ToSlash(filepath.Join("sdk", "def", rel))+": a Go package under sdk/def that is no definition "+
@@ -295,11 +317,12 @@ type file struct {
 	CompatibleFrom string                          `yaml:"compatibleFrom"`
 	Deprecated     *map[string]string              `yaml:"deprecated"`
 	Suite          *int                            `yaml:"suite"`
+	Durable        *bool                           `yaml:"durable"`
 	Hooks          map[string]map[string]yaml.Node `yaml:"hooks"`
 }
 
 var (
-	order      = []string{"key", "version", "stability", "class", "remote", "compatibleFrom", "deprecated", "suite", "hooks"}
+	order      = []string{"key", "version", "stability", "class", "remote", "compatibleFrom", "deprecated", "suite", "durable", "hooks"}
 	majorMinor = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 )
 
@@ -393,6 +416,9 @@ func layout(d *definition) []string {
 	if f.Suite == nil || *f.Suite < 1 {
 		bad("the suite revision of a definition under sdk/def is 1 or more")
 	}
+	if f.Durable != nil && !*f.Durable {
+		bad("durable, when present, must be true")
+	}
 	for _, name := range sortedKeys(f.Hooks) {
 		h := f.Hooks[name]
 		var stages []string
@@ -438,9 +464,12 @@ func imports(d *definition) []string {
 			path, _ := strconv.Unquote(im.Path.Value)
 			std := !strings.Contains(strings.SplitN(path, "/", 2)[0], ".")
 			test := strings.HasSuffix(p, "_test.go") && hasPath(path, modPath+"/sdk/testkit")
-			if !std && !test && !hasPath(path, modPath+"/sdk/kernel") && !hasPath(path, modPath+"/sdk/def") {
-				rel, _ := filepath.Rel(d.dir, p)
-				out = append(out, fmt.Sprintf("%s imports %s: a definition, its fake and its suite import no upstream module (%s)", filepath.ToSlash(rel), path, docRules))
+			rel, _ := filepath.Rel(d.dir, p)
+			rel = filepath.ToSlash(rel)
+			pgxException := d.name == "sql" && hasPath(path, "github.com/jackc/pgx/v5") &&
+				(strings.HasPrefix(rel, "driver/") || strings.HasPrefix(rel, "fake/") || strings.HasPrefix(rel, "conformance/"))
+			if !std && !test && !pgxException && !hasPath(path, modPath+"/sdk/kernel") && !hasPath(path, modPath+"/sdk/def") {
+				out = append(out, fmt.Sprintf("%s imports %s: a definition, its fake and its suite import no upstream module (%s)", rel, path, docRules))
 			}
 		}
 		return nil

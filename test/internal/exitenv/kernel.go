@@ -3,8 +3,6 @@
 package exitenv
 
 import (
-	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -30,8 +28,9 @@ func (k KernelContainer) Running(t *testing.T) string {
 }
 
 // StartKernel starts the image that image.yaml of home names in the container form
-// of ADR-047 decision 15: the host pushes the layout that dist build wrote to the
-// registry of the exit, and the container runtime pulls it by its digest.
+// of ADR-047 decision 15, on the store network beside the store that StartStores
+// starts, with the references directory mounted and named by --refs-dir
+// (ADR-064 decision 36).
 func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {
 	t.Helper()
 	img, ok := strings.CutPrefix(strings.TrimSpace(Read(t, filepath.Join(home, "image.yaml"))), "image: ")
@@ -43,14 +42,16 @@ func (x *Exit) StartKernel(t *testing.T, home string) KernelContainer {
 	ref := x.Reg + "/site/aiops@" + digest
 	o := x.objects()
 	o.pull(ref)
-	run := filepath.Join(home, "run")
-	id := o.run("kernel", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-		"-v", home+":"+home+":ro", "-v", run+":"+run, "-e", "AIOPS_HOME="+home, ref, "--profile", "dev")
+	refs := RefsDirForHome(home)
+	stores := x.StartStores(t, refs, HostStoreRuntime())
+	id := o.run("kernel", KernelArgs(home, refs, stores.Store.Network, ref)...)
 	k := KernelContainer{ID: id}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the kernel container:\n%s", k.Logs(t))
 		}
+		_ = exec.Command("docker", "rm", "-f", id).Run()
 	})
+	stores.CheckStoreNetwork(t, HostStoreRuntime(), id)
 	return k
 }

@@ -13,18 +13,21 @@ import (
 	"github.com/mutex-solutions/aiops-platform/boot"
 )
 
-// The harness runs every cell whose step is S1 or S2b, and no cell of a later step
-// (ADR-063 decision 20). The cells of S2b are the five that matrix.yaml marks: the row
-// "Remote unreachable or handshake mismatch" in its four process columns, and the live
-// recomposition of a disposer that passes its deadline. A mark of expectedToFail names
-// a run of one of them: a cell of S1 is never expected to fail.
+// The harness runs every cell whose step is S1, S2b or S3, and no cell of a later step
+// (ADR-063 decision 20; ADR-064 decision 40). The cells of S2b are the five that
+// matrix.yaml marks: the row "Remote unreachable or handshake mismatch" in its four
+// process columns, and the live recomposition of a disposer that passes its deadline.
+// The cells of S3 are the four process columns of "`kernel-db` unreachable" (ADR-064
+// decision 8). A mark of expectedToFail names a run of one of the S2b or S3 cells: a
+// cell of S1 is never expected to fail.
 func TestHarnessSelectsS1AndS2b(t *testing.T) {
-	for _, step := range []string{"S1", "S2b"} {
+	t.Setenv("MATRIX_STEP", "")
+	for _, step := range []string{"S1", "S2b", "S3"} {
 		if !selected(step) {
 			t.Errorf("the harness does not run the cells of %s", step)
 		}
 	}
-	for _, step := range []string{"S2a", "S3", "S4a", "S4b", "S5", "S6a", "S6b", "S7", "S8a", "S8b", "S9a", "S9b", "S10", boot.NotApplicable} {
+	for _, step := range []string{"S2a", "S4a", "S4b", "S5", "S6a", "S6b", "S7", "S8a", "S8b", "S9a", "S9b", "S10", boot.NotApplicable} {
 		if selected(step) {
 			t.Errorf("the harness runs the cells of %s", step)
 		}
@@ -38,11 +41,14 @@ func TestHarnessSelectsS1AndS2b(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rowIdx := rowsOf(m.Cells)
-	var s2b []string
+	var s2b, s3 []string
 	for _, c := range m.Cells {
 		for _, fault := range c.Fault {
 			if c.Since == "S2b" {
 				s2b = append(s2b, runID(rowIdx, c, fault))
+			}
+			if c.Since == "S3" {
+				s3 = append(s3, runID(rowIdx, c, fault))
 			}
 		}
 	}
@@ -52,8 +58,8 @@ func TestHarnessSelectsS1AndS2b(t *testing.T) {
 		t.Errorf("the runs of the cells of S2b are %q, want %q", s2b, want)
 	}
 	for _, id := range slices.Sorted(maps.Keys(expectedToFail)) {
-		if !slices.Contains(s2b, id) {
-			t.Errorf("the mark %q names no run of a cell of S2b", id)
+		if !slices.Contains(slices.Concat(s2b, s3), id) {
+			t.Errorf("the mark %q names no run of a cell of S2b or S3", id)
 		}
 	}
 }
@@ -69,20 +75,35 @@ const matrixStep = "MATRIX_STEP=S2b go test -race -count=1 -run '^TestFailureMat
 // removed. A comment of make or of the shell runs nothing, and is no such line.
 func runsMatrixStep(file string, b []byte) bool {
 	lines := strings.Split(strings.ReplaceAll(string(b), "$$", "$"), "\n")
-	start, in := "check:", func(l string) bool { return strings.HasPrefix(l, "\t") }
 	if strings.HasSuffix(file, ".yml") {
-		start, in = "  test:", func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
-	}
-	i := slices.Index(lines, start)
-	if i < 0 {
+		start, in := "  test:", func(l string) bool { return !regexp.MustCompile(`^  [^ #]`).MatchString(l) }
+		i := slices.Index(lines, start)
+		if i < 0 {
+			return false
+		}
+		for _, l := range lines[i+1:] {
+			if !in(l) {
+				break
+			}
+			if l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: "); strings.TrimPrefix(l, "@") == matrixStep {
+				return true
+			}
+		}
 		return false
 	}
-	for _, l := range lines[i+1:] {
-		if !in(l) {
-			break
+	scans := []string{"check:", "check-steps:"}
+	for _, start := range scans {
+		i := slices.Index(lines, start)
+		if i < 0 {
+			continue
 		}
-		if l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: "); strings.TrimPrefix(l, "@") == matrixStep {
-			return true
+		for _, l := range lines[i+1:] {
+			if !strings.HasPrefix(l, "\t") {
+				break
+			}
+			if l = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(l), "- "), "run: "); strings.TrimPrefix(l, "@") == matrixStep {
+				return true
+			}
 		}
 	}
 	return false
@@ -93,7 +114,7 @@ func runsMatrixStep(file string, b []byte) bool {
 // short and skip the harness, so a step of its own runs it, held to the cells of one
 // step by MATRIX_STEP. The s1-suites job still runs every cell of S1 and of S2b.
 func TestTheTestJobRunsTheCellsOfS2b(t *testing.T) {
-	for step, want := range map[string][]string{"S2b": {"S2b"}, "S1": {"S1"}, "S3": nil, "": {"S1", "S2b"}} {
+	for step, want := range map[string][]string{"S2b": {"S2b"}, "S1": {"S1"}, "S3": {"S3"}, "": {"S1", "S2b", "S3"}} {
 		t.Setenv("MATRIX_STEP", step)
 		var got []string
 		for _, since := range []string{"S1", "S2a", "S2b", "S3", "S4a"} {

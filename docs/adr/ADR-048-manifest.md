@@ -277,6 +277,9 @@ reference field".
 11. **`durable`** is a list (`07:138`). Its entry shape is fixed at S3 with
     `Spec.Durable` and the `durable` definition (ADR-060 decision 29). At S2a it is `[]`,
     and a reader refuses an entry.
+    Amended 2026-12-19 (S3, group 1; ADR-064 decision 26): the entry shape is the one
+    fixed by the addition of that date below. The reader refuses a remote manifest's
+    `durable` entries until group 6 and admits in-process entries of the shape below.
 12. **`requires`** is a mapping, required in every manifest (`07:139`; `08:497`):
     - `pluginApi`: `"<major>.<minor>"`, the author API the code was built against
       (ADR-060 decision 8). Present exactly when `runtimes` holds `inproc`.
@@ -339,6 +342,9 @@ reference field".
       first-party plugin, and only with a non-empty `registers` and empty `provides`,
       `hooks` and `durable`, since such a plugin "registers contributions and nothing
       else" (`07:132`; `08:391`);
+      amended 2026-12-19 (S3, group 1; ADR-064 decision 26): `durable` no longer has
+      to be empty; an instantiable plugin may declare only a `kv` prefix, a `blob`
+      prefix and a secret scope, and no schema, job kind, provided key or hook;
     - a manifest under a reserved owner takes SPDX list ids only in `license`, since its
       plugin ships in `aiops` or `aiops-contrib` (`07:124`): no `LicenseRef-` or
       `DocumentRef-` id;
@@ -1714,7 +1720,8 @@ that marks the hook.
       39);
     - the types of the config class beyond the map of decision 35, each with its first
       consumer;
-    - the `durable` entries and their place in check 9, at S3 (decision 39);
+    - the `durable` entries and their place in check 9, at S3 (decision 39); settled by the
+      note of 2026-12-22 on remote code, at the end of the addition of 2026-12-19;
     - the allow-list side of `capabilities.network`, S5 at the latest (ADR-063 decision
       56), and the profile clause of check 9, at S4a (ADR-063 decision 47);
     - with question Q7 (b), what a manifest of two runtimes packs and installs, with the
@@ -2046,3 +2053,228 @@ the generated modules as ADR-063 decision 18 did, and the sentences of the S2b p
 ADR-020, ADR-047 and ADR-061 that call this part not accepted, proposed or a question,
 each to the commit that records the owner's answers on that ADR. An option the owner did
 not choose edits nothing.
+
+## Addition of 2026-12-19 (S3, group 1; ADR-064 decisions 26, 27 and 51)
+
+Status: dated addition of 2026-12-19 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+fixes the `durable` entry of decision 11, the derivation of names, the clauses of
+checks 1 and 7 that read an in-process entry, the allowance for an instantiable
+plugin, and keeps the refusal of remote `durable` entries until group 6. It supersedes
+decision 11's "at S2a it is `[]`" and decision 14's empty `durable` requirement for an
+instantiable plugin; no other accepted requirement changes.
+
+### The entry shape and platform tables (decision 11)
+
+`durable` is a list of mappings. Every entry states exactly its kind's fields; an
+unknown field, an absent required field or a value of the wrong form is malformed and
+check 1 refuses it. The kinds are:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `schema` | `version` (positive integer), `migrator` (`true` or `false`), `line` (a lowercase identifier, present exactly when `migrator` is `true`; note of 2026-12-22), `migrations` (one entry per version, each `{kind: expand|contract, version: 1..N}` in contiguous order), `catalog` (64 lowercase hexadecimal digits, the SHA-256 catalog digest), `platformTables` (a sorted set of lowercase SQL identifiers of at most 63 bytes) | The plugin's schema. The name derives from the plugin id; the schema version table holds the applied version; `platformTables` names the tables exempt from the tenant policy (ADR-064 decision 27). |
+| `kv`, `blob` | `kind` alone | A `kv` or `blob` key prefix derived from the plugin id, or from the row's scope under an installed artifact. |
+| `secretScope` | `kind` alone | A secret scope, derived in the same way. |
+| `jobKind` | `name`, `class` | A job kind under the plugin's derived prefix; `class` is one of `ingest`, `notify`, `investigate`, `remediate`, `reconcile`, `compliance`, `deliver`, `report`. |
+| `sidecar` | `name` | A sidecar instance; check 1 refuses the entry until `sidecars-kubernetes` (S4b/S9b). |
+| `external` | `name` | An external step; check 1 refuses the entry until `stack-provisioning` (S7). |
+| `definitionOwned` | `key`; from the note of 2026-12-22 `name` (a lowercase SQL identifier), `version` (positive integer) and `digest` (64 lowercase hexadecimal digits) | A namespace of a definition, named by that definition's key; its name and SQL are the definition's. |
+
+A `definitionOwned` entry is admitted only from a plugin whose `provides` holds the
+key, and any other plugin naming it is refused (ADR-064 decision 26). A contract
+migration is refused at S3 by check 1 and by `durable`: it waits for a bake period and
+cohorts, which arrive at S4b and S6b (ADR-064 decision 28).
+
+### The derivation of names (ADR-064 decision 26)
+
+A plugin id is `<owner>/<name>`, each segment kebab-case of at most 128 bytes. Its
+derived name is, for the owner `aiops`, the name with each `-` written `_`
+(`kv_postgres`, `secrets`, `limiter`, `durable`); for any other owner, the owner and
+the name, each so written, joined by `__` (`aiops_test__events_poll`). A first-party
+name holds no `__`, every other name holds one, and the rewrite is one-to-one before
+the cut. A name longer than 44 bytes is cut to its first 33 bytes and gets `_` and the
+first ten hexadecimal digits of the SHA-256 of the plugin id, so it stays 44 bytes.
+A schema name is the derived name. A role name is prefix + kind + `_` + derived name,
+where the prefix is at most 15 bytes matching `[a-z][a-z0-9]*_`, the kind is `p`
+(plugin), `m` (maintenance), `w` (writer) or `s` (bootstrap principal), and the whole
+role name stays within 61 bytes (inside the 63-byte PostgreSQL identifier limit) by
+ADR-064 decision 23. Two plugin ids never derive one name before the cut; check 7
+refuses two modules of a distribution that derive one name, and `durable` refuses to
+claim a name its registry holds for another id, detached or purged entries included,
+naming both ids.
+
+### The clauses of check 1 (in-process entries)
+
+Check 1 reads the in-process manifest alone and denies when:
+
+- the `durable` entry is malformed by the shape above;
+- a derived schema name equals the name of a `definitionOwned` namespace;
+- migrations are not contiguous from 1 or any migration lacks its `expand` or
+  `contract` mark;
+- the catalog digest is absent or malformed against the catalog that the provider
+  declares (decision 21);
+- a `platformTables` entry appears in the schema of a plugin whose `uses` does not
+  hold `platformSql`;
+- a migration is marked `contract` at S3;
+- a `sidecar` or `external` entry appears before the step that reconciles it;
+- an instantiable plugin (`instantiable: true`) declares anything outside a `kv`
+  prefix, a `blob` prefix and a secret scope.
+
+Check 9 keeps its S2b contribution-set clause and refuses the remote clause of
+`durable` until group 6. Until then the reader refuses every `durable` entry of a
+manifest whose `runtimes` holds `remote`; group 1 lifts that refusal for in-process
+manifests only, and group 6 brings the callbacks that use remote entries with the
+remote clause of check 9.
+
+### The clauses of check 7 (reading the distribution)
+
+Two clauses read the distribution, against the release's bindings and allowed sets
+with the site's added, at `dist build` and at boot:
+
+- two modules of a distribution whose derived names are equal are refused;
+- a schema entry with a migrator is admitted only for a plugin that the allowed set
+  of `jobs` in the signed distribution manifest lists (ADR-064 decision 27).
+
+`plugin check`, which has the release's manifest and no site's, reports a clause that
+the release's manifest does not decide as not evaluated, naming the site manifest it
+needs, and never refuses on it. The admission and migration clauses of decision 27
+and the row-level-security applier's checks remain as stated there.
+
+### Instantiable plugins (decision 14)
+
+Decision 14's rule that an instantiable plugin has an empty `durable` is replaced: an
+instantiable plugin may declare a `kv` prefix, a `blob` prefix and a secret scope,
+each keyed by the row's scope (the artifact's id or the plugin id), and may declare no
+schema, job kind, provided key or hook. The reader and check 1 refuse any other entry
+on an instantiable manifest.
+
+### State on the group-1 line
+
+`Spec.Durable` and `sdk/def/durable/v0` carry the entry kinds and `Entries` writes the
+shape above; `sdk/def/durable/v0` computes the catalog digest through
+`sdk/def/sql/v0`; `plugins/durable/internal/core` implements the name derivation, the
+`NameRegistry` collision refusal, and declaration parsing that refuses contract
+migrations and sidecar/external entries. `boot/manifest.go` reads and validates the
+entry shape, refuses remote `durable` entries until group 6, and refuses entries of an
+instantiable plugin outside `kv`, `blob` and `secretScope`. The remaining check 1
+clauses (the derived schema name equal to a definition-owned namespace, `platformSql`
+for platform tables, contract migration and sidecar/external entries decided by the
+manifest, and catalog digest comparison with code) and the two check 7 clauses are
+decided here and land in the gate checks; they are not claimed as wired by this
+addition. Real PostgreSQL execution, the durable leader's registry persistence and
+migrations, `sqlfake`, and the remaining group-1 wiring remain pending.
+
+Later on 2026-12-19 (docs-only update), the check 1 and check 7 clauses above landed
+in `boot/durable.go`, `boot/checks.go` and `boot/gate.go`, with the rules `durable`,
+`durable-name` and `migrator` in `boot/errors.go` and tests in
+`boot/durable_test.go`. `boot` derives names and roles from the plugin id, checks
+migrations, catalog, `platformTables`, contract, sidecar/external,
+`definitionOwned` and instantiable entries, refuses two distribution plugins that
+derive one name, and admits a migrator only for a plugin in the `jobs` allowed set.
+Catalog digest agreement runs when `ModuleEntry.Durable.Catalog` is populated (a
+nil catalog leaves the manifest digest unchecked; a declared catalog is compared
+through `Digest()` or as a plain string). `sdk/testkit/sqlfake` now exists as its
+first slice (engine order `AIOPS_TEST_DSN`, injected container seam, `ErrNoEngine`
+naming the variable; throwaway database and role prefix; `Bundle.Fake` still the
+in-memory fake), while the engine-backed fake and RLS, the embedded engine (group
+5), real PostgreSQL execution, and the durable leader's registry persistence and
+migrations remain pending. Also on 2026-12-19 (docs-only update), the release and test
+distribution package lists (`dist/distribution.yaml` and `test/dist/distribution.yaml`)
+record `plugins/durable/internal/core`, and the generated cycle order in
+`plugins/durable/zz_cycle_test.go` is refreshed. Also on 2026-12-19 (docs-only
+update), `Boot` starts the kernel container on a store network (ADR-047 and ADR-064
+additions of that date), with `launch.BootRequest` gaining `Network`, `DSN` and
+`RefsDir`; the manifest schema and its `durable` shape do not change. Real PostgreSQL
+execution, the engine-backed `sqlfake`/RLS, the embedded engine of group 5, the
+durable leader's registry persistence and migrations, the remaining `test-stores`
+job wiring and image-path smoke with a runtime DSN in CI remain pending.
+
+Later on 2026-12-20 (docs-only update), the conformance tests of the group-1
+plugins expose the `Mount` functions that step 5 of `plugin check` reads:
+`MountSql` (on the sql fake) in `plugins/sql-postgres` and `plugins/sql-platform`,
+`MountDurable` in `plugins/durable`, and `MountTenants` in
+`plugins/tenant-handle`. Their one-row artifact bundles are all disabled and pass
+check 8; a disabled installed-artifact row is treated as a bundle placeholder in
+the last-provider clause while a disabled row of the profile still denies
+(ADR-047 addition of 2026-12-20). The durable manifest reader and gate branches
+gain direct tests in `boot/coverage_g1_test.go` and `boot/manifest_durable_test.go`;
+the manifest schema and `durable` entry shape do not change. Real PostgreSQL
+execution, engine-backed `sqlfake`/RLS, `CatalogDigest` wiring, the durable
+leader's registry persistence and migrations, CI `plugin-check`/T3 with stores,
+and later groups remain pending.
+
+Later on 2026-12-20 (docs-only update), the throwaway-database fixtures moved to
+role-specific bootstrap logins: `smokeboot.BootstrapDSN` derives each principal's
+DSN, and `BootWithDSN`, `TestBootOfEachPluginsRow` and
+`TestBootsTheShippedDevProfile` serve their four SQL credential references from
+the runtime, platform, migration and role-admin logins rather than the superuser
+DSN. The durable manifest reader and `durable` entry shape do not change. Real
+PostgreSQL execution and the CI run of these suites (not yet run locally), a full
+`make check` with stores, provider conformance/T3 provider real suites,
+real-runtime validation of the exits, `plugin start`, `Boot` and the image path,
+the engine-backed fake, the durable leader's registry persistence and migrations,
+and archive/review/push/PR remain pending.
+
+Later on 2026-12-20 (docs-only update), `TestDurableOnDSN` on a throwaway database
+proves the durable leader creates its own schema and platform tables through the
+real `sql-platform` row and role-specific bootstrap logins, with the tables owned
+by the migration owner, and `TestDurableLeaderLockOnDSN` proves a second leader
+refuses with `sql.ErrLocked`; both skip locally without `AIOPS_TEST_DSN` and run
+in `make infra-suites` without allowing skips. Pending and not claimed: real PostgreSQL execution and the CI run of these suites (not yet run locally); a full `make check` with stores; provider conformance/T3 provider real suites; real-runtime validation of the exits, `plugin start`, `Boot` and the image path; the engine-backed fake; and archive/review/push/PR. No CI or runtime pass is claimed.
+
+Note of 2026-12-22 (decided under the owner's delegation of 2026-12-05): two kinds of
+the `durable` list gain fields, before any release carries the entry.
+
+- `schema` gains `line`, the migration line of the library whose migrator applies the
+  schema, as ADR-064 decision 27 asks: "its schema entry names River's migration line".
+  It is present exactly when `migrator` is `true`, and the versions of `migrations` are
+  then versions of that line.
+- `definitionOwned` gains `name`, `version` and `digest`, which plugingen fills from the
+  `Namespace` value that the definition exports. The reference stays the key. The digest
+  is the SHA-256 over the JSON of the namespace's data without its key, so that a reader
+  that imports no definition can tell which namespace, at which version and SQL, the
+  provider was built against. The alternative, the key alone, leaves `sql-postgres` and
+  check 1 to import the definition or to trust the provider.
+
+Note of 2026-12-22 on check 1 (decided under the owner's delegation of 2026-12-05): the
+clause of a `definitionOwned` entry reads the whole entry. Beside the key in `provides`,
+check 1 refuses a key whose definition owns no namespace, a name other than the one that
+the definition fixes, and an entry that differs from the one that the code of the plugin
+declares, in version or digest, as it does for the catalog of a schema. `boot` imports no
+definition, so it holds the fixed names in `DefinitionOwnedNamespace`, and a test compares
+them with the definition. It does not compare the digest with the definition's: the durable
+leader does, which holds the data, and a row it refuses stays PENDING with the two versions
+in the log. The alternative, to admit an unknown key, admits a row that waits for good,
+since the leader of the same binary has nothing to make for it.
+
+Note of 2026-12-22 on remote code (S3, group 6; ADR-064 decisions 3 and 26; decided under
+the owner's delegation of 2026-12-05). It settles the item of decision 42 on `durable` and
+ends the refusal of each `durable` entry of a remote manifest, which decision 11 and the
+addition above keep until group 6.
+
+- **The reader** holds a `durable` entry of a manifest whose `runtimes` holds `remote` to
+  the shape above, as it does that of in-process code, and judges no kind.
+- **Check 9** gains a row under the table of decision 39: `durable` denies when it holds an
+  entry of a kind other than `kv`, `blob` and `secretScope`. It is part of the
+  contribution-set clause, with the rule `contribution-set`, at each entry point that
+  evaluates the clause, and names the kind and the name of the entry. So a schema, a job
+  kind, a definition-owned namespace, a sidecar and an external step of remote code are
+  denied there, and by no clause of checks 1 and 7: those read the entries of in-process
+  code, and a manifest that lists both runtimes is judged by both. The alternative, the
+  refusal in the reader, denies with check 1 a manifest whose shape is right, and does not
+  follow the text of ADR-064 decision 26, which places it in check 9.
+- **Check 8** gains the refusal of ADR-064 decision 3: a row of a locked remote plugin that
+  the bundle of its own artifact did not insert is not under the group of that artifact,
+  and is denied with its id, the plugin and the group. `installedBundle` is the record that
+  the loader is given as the origin of the row, so what admission reads is what
+  `moduleTable` is asked with. Check 8 holds the other clauses on the rows of an installed
+  artifact; check 9 reads a manifest, and this is no property of one. Before, such a row
+  was admitted (ADR-020 decision 12 judges it on the artifact of its plugin), as a row of
+  an in-process plugin that no bundle inserted still is.
+- **What `moduleTable` reads.** A lookup by the entry of `aiops/remote` and an origin
+  answers from the `plugin.yaml` of the artifact whose value the loader was last given, at
+  a digest that a generation pinned, and before the first mount from the one that
+  `plugins.lock` names, on the same condition. A lookup runs at each call of a callback,
+  and `plugin install` replaces the kept files of a plugin that runs, so a reading of the
+  home at each lookup would answer nothing for the row until the next generation. `Inject`
+  names what the manifest registers and what it uses, as a need or as a want.

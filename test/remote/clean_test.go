@@ -159,10 +159,15 @@ func startServer(t *testing.T, x *exitenv.Exit, clean *exitenv.Machine, home str
 		"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api, worker]}\n"+
 		"    - {id: caller, plugin: aiops/example-caller, roles: [api, worker]}\n")
 	clean.Must("", "docker", "pull", ref)
-	run := filepath.Join(home, "run")
-	id := strings.TrimSpace(clean.Must("", "docker", "run", "-d", "--name", "exit-kernel", "--pull=never", "--network", "none",
-		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", home+":"+home+":ro", "-v", run+":"+run,
-		"-e", "AIOPS_HOME="+home, ref, "--profile", "dev").Out)
+	refs := exitenv.RefsDirForHome(home)
+	rt := exitenv.StoreRuntimeAt(clean.RuntimeSocket())
+	stores := x.StartStores(t, refs, rt)
+	id := strings.TrimSpace(clean.Must("", append([]string{"docker", "run", "-d", "--name", "exit-kernel"},
+		exitenv.KernelArgs(home, refs, stores.Store.Network, ref)...)...).Out)
+	t.Cleanup(func() {
+		_ = clean.Run("", "docker", "rm", "-f", id)
+	})
+	stores.CheckStoreNetwork(t, rt, id)
 	s := inspectProcess(t, clean, id)
 	if s.ID != id || s.Image != ref {
 		t.Fatalf("the clean machine started %+v, want %s from %s", s, id, ref)
@@ -263,7 +268,7 @@ func installArtifacts(t *testing.T, clean *exitenv.Machine, home, registry strin
 		t.Fatalf("plugins.lock: %v, %v; want %v", lock, err, want)
 	}
 	profile := exitenv.Read(t, filepath.Join(home, "profiles", "dev", "profile.yaml"))
-	if !strings.Contains(profile, "bundles: [aiops-core, aiops-selfhost, acme/echo, acme/stamper-remote]\n") {
+	if !strings.Contains(profile, "bundles: [aiops-core, aiops-base, aiops-selfhost, acme/echo, acme/stamper-remote]\n") {
 		t.Fatalf("unexpected dev profile: %s", profile)
 	}
 	for _, a := range arts {

@@ -5,7 +5,7 @@ manifestVersion: "1.0"
 id: aiops/command-plugin
 version: 0.1.0
 title: Plugin commands
-description: The plugin commands of aiopsctl, from plugin new and plugin check to plugin install and plugin remove.
+description: The plugin commands of aiopsctl, from plugin new and plugin check to plugin install, plugin remove and plugin purge.
 license: Apache-2.0
 publisher: {id: aiops}
 stability: experimental
@@ -26,7 +26,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
     commands: ["0.1"]
-    operations: ["0.6"]
+    operations: ["0.7"]

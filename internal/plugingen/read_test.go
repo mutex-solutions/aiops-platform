@@ -266,7 +266,7 @@ func TestBootReadsServesAsServesWritesIt(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	conv := func(sd boot.ServedDefinition) Served {
-		s := Served{Version: sd.Version, CompatibleFrom: sd.CompatibleFrom, Deprecated: sd.Deprecated, Suite: sd.Suite, Remote: sd.Remote, Classes: map[string]Class{}}
+		s := Served{Version: sd.Version, CompatibleFrom: sd.CompatibleFrom, Deprecated: sd.Deprecated, Suite: sd.Suite, Durable: sd.Durable, Remote: sd.Remote, Classes: map[string]Class{}}
 		for k, c := range sd.Classes {
 			s.Classes[k] = Class(c)
 		}

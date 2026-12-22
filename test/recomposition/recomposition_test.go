@@ -367,10 +367,10 @@ func TestNewlyEnabledRowThatNeverActivates(t *testing.T) {
 }
 
 // A live generation gives a running row its first reference, one that does not resolve
-// (secret: until S3). Admission asks config-refs whether every reference of the changed
-// config resolves, so the generation is rejected at admit with nothing applied and the
-// row keeps its instance (ADR-059 decision 16; 08-profiles-roadmap-adrs.md §1.6, "a
-// reference does not resolve", live).
+// (secret: with no resolver in the composition). Admission asks config-refs whether every
+// reference of the changed config resolves, so the generation is rejected at admit with
+// nothing applied and the row keeps its instance (ADR-059 decision 16;
+// 08-profiles-roadmap-adrs.md §1.6, "a reference does not resolve", live).
 func TestFirstReferenceThatDoesNotResolveIsRejected(t *testing.T) {
 	w := boot(t)
 	fiber := func(s harness.Snapshot) uint64 {

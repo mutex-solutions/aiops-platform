@@ -43,7 +43,7 @@ func New() kernel.Plugin {
 	return plugin.Define(plugin.Spec[Config]{
 		ID: id,
 		Inject: []kernel.Dep{kernel.Need(loader.Key), kernel.Need(launch.ProfileContextKey),
-			kernel.Need(launch.CatalogKey)},
+			kernel.Need(launch.CatalogKey), kernel.Need(composition.Key)},
 		Provides: []kernel.AnyKey{def.Key},
 		Validate: validate,
 		Apply:    func(c *kernel.Context, cfg *Config) error { return apply(c, *cfg, m) },
@@ -52,13 +52,14 @@ func New() kernel.Plugin {
 
 func apply(c *kernel.Context, conf Config, m *engine.Memory) error {
 	applied, operation := def.Applied.Bind(c), def.Operation.Bind(c)
+	artifacts := composition.Key.Of(c).Artifacts()
 	e := engine.New(engine.Deps{
 		Profile: launch.ProfileContextKey.Of(c), Catalog: launch.CatalogKey.Of(c), Loader: loader.Key.Of(c),
 		Publish: func(ctx context.Context, a composition.Applied) error {
-			return applied.Emit(ctx, kernel.Unscoped, a)
+			return emit(ctx, applied, artifacts, a)
 		},
 		Progress: func(ctx context.Context, r def.Result) error {
-			return operation.Emit(ctx, kernel.Unscoped, r)
+			return emit(ctx, operation, artifacts, r)
 		},
 		Self: id,
 		Go: func(label string, run func(context.Context) error) (err error) {
@@ -75,6 +76,17 @@ func apply(c *kernel.Context, conf Config, m *engine.Memory) error {
 	return def.Key.Provide(c, served{e})
 }
 
+// emit dispatches a to every row, each once: kernel.Unscoped reaches no row under an
+// installed artifact, whose context carries the loader's origin scope, so those rows are
+// the second audience (ADR-064 decision 3). A listener's failure is contained and is no
+// error here; an error means that the activation or ctx ended, for both dispatches alike.
+func emit[A any](ctx context.Context, d kernel.EventDispatcher[A], artifacts kernel.Audience, a A) error {
+	if err := d.Emit(ctx, kernel.Unscoped, a); err != nil {
+		return err
+	}
+	return d.Emit(ctx, artifacts, a)
+}
+
 // served is what the reload key serves: the methods of def.Reload and no other, so no
 // consumer reaches the engine's loop by a type assertion (07-c4-plugin-sdk.md:516).
 type served struct{ e *engine.Engine }
@@ -83,6 +95,10 @@ func (s served) Submit(ctx context.Context, op def.Op) (def.ID, error) { return 
 func (s served) Result(id def.ID) (def.Result, bool)                   { return s.e.Result(id) }
 func (s served) Await(ctx context.Context, id def.ID) (def.Result, error) {
 	return s.e.Await(ctx, id)
+}
+
+func (s served) Drained(ctx context.Context) ([]launch.DrainedAnswer, error) {
+	return s.e.Drained(ctx)
 }
 
 // validate holds the bounds to at least 1.

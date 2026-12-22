@@ -14,6 +14,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/plugins/reload"
 	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	compositionfake "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -120,8 +121,15 @@ func base(t *testing.T) *world {
 		w.tr.add("plan")
 		return diff(from, to), nil
 	}
-	kerneltest.Mount(w.root, lp, ldp)
+	kerneltest.Mount(w.root, lp, ldp, comp())
 	return w
+}
+
+// comp is the composition fake, which stands beside a loader that provides its own key
+// alone: the real one provides both.
+func comp() kernel.Plugin {
+	_, p := compositionfake.New()
+	return p
 }
 
 // consumer mounts a row that needs reload and returns the service it was given.
@@ -675,7 +683,7 @@ func TestSubmitFromALeasedCallDoesNotWait(t *testing.T) {
 		return launch.Composition{Rows: []launch.Row{row("a", "aiops/p", nil)}}, nil
 	}
 	l.PlanFn = func(_ context.Context, f, to launch.Composition) (launch.Plan, error) { return diff(f, to), nil }
-	kerneltest.Mount(root, lp, lpl)
+	kerneltest.Mount(root, lp, lpl, comp())
 	active(t, root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(4)}))
 
 	var svc def.Reload
@@ -750,7 +758,7 @@ func TestDisposalWhileSettlingAbandonsTheOperation(t *testing.T) {
 		return launch.Composition{Rows: []launch.Row{row("a", "aiops/p", nil)}}, nil
 	}
 	l.PlanFn = func(_ context.Context, f, to launch.Composition) (launch.Plan, error) { return diff(f, to), nil }
-	kerneltest.Mount(root, lp, lpl)
+	kerneltest.Mount(root, lp, lpl, comp())
 	rf := root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(4)})
 	active(t, rf)
 	var svc def.Reload
@@ -863,11 +871,13 @@ func TestBindingMaps(t *testing.T) {
 		Apply: func(c *kernel.Context, _ any) error { _ = def.Key.Of(c); return nil }})
 	rl := reload.New()
 	providers := kernel.Bindings{launch.ProfileContextKey: {lp}, launch.CatalogKey: {lp}, launch.CmdlineKey: {lp},
-		launch.ReadyKey: {lp}, launch.KillSwitchesKey: {lp}, launch.AppExitKey: {lp}, launch.RemoteHandshakeKey: {lp}, launch.SidecarsRecheckKey: {lp}}
+		launch.ReadyKey: {lp}, launch.KillSwitchesKey: {lp}, launch.AppExitKey: {lp}, launch.RemoteHandshakeKey: {lp}, launch.SidecarsRecheckKey: {lp},
+		launch.ModuleTableKey: {lp}, launch.ModuleSchemasKey: {lp}, launch.DrainedKey: {lp}, launch.AvailabilityRecheckKey: {lp}}
 	consumers := kernel.Bindings{loader.Key: {rl}, def.Key: {submitter}, launch.ProfileContextKey: {rl}, launch.AppExitKey: nil}
 	root := bound(t, providers, consumers)
 	active(t, root.Plugin(lp, nil))
 	active(t, root.Plugin(ldp, nil))
+	active(t, root.Plugin(comp(), nil))
 	active(t, root.Plugin(rl, map[string]any{"queue": int64(1), "history": int64(1)}))
 	active(t, root.Plugin(submitter, nil))
 	if err := failure(t, root.Plugin(stranger, nil)); !errors.Is(err, kernel.ErrBinding) {
@@ -879,6 +889,7 @@ func TestBindingMaps(t *testing.T) {
 	other := bound(t, providers, kernel.Bindings{loader.Key: nil, def.Key: nil, launch.ProfileContextKey: {rl}, launch.AppExitKey: nil})
 	active(t, other.Plugin(lp, nil))
 	active(t, other.Plugin(ldp, nil))
+	active(t, other.Plugin(comp(), nil))
 	if err := failure(t, other.Plugin(rl, map[string]any{"queue": int64(1), "history": int64(1)})); !errors.Is(err, kernel.ErrBinding) {
 		t.Errorf("reload not listed for loader: err = %v, want ErrBinding", err)
 	}
@@ -1169,7 +1180,7 @@ func TestRollbackThatEndsWhileSettlingIsAbandoned(t *testing.T) {
 		return launch.Composition{Digest: launch.Digest{2}, Rows: []launch.Row{row("a", "aiops/p", nil), row("born", "aiops/p", nil)}}, nil
 	}
 	l.PlanFn = func(_ context.Context, f, to launch.Composition) (launch.Plan, error) { return diff(f, to), nil }
-	kerneltest.Mount(root, lp, lpl)
+	kerneltest.Mount(root, lp, lpl, comp())
 	rf := root.Plugin(reload.New(), map[string]any{"queue": int64(4), "history": int64(4)})
 	active(t, rf)
 	var svc def.Reload

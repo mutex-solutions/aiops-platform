@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +18,13 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/internal/authoring"
 	"github.com/mutex-solutions/aiops-platform/internal/runfile"
 	"github.com/mutex-solutions/aiops-platform/internal/serve"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
@@ -54,13 +61,50 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		return h
 	}
 
-	h := home(map[string][]byte{})
+	dsn := os.Getenv("AIOPS_TEST_DSN")
+	if strings.TrimSpace(dsn) == "" {
+		t.Skip("TestBootsTheShippedDevProfile needs AIOPS_TEST_DSN, the DSN of the PostgreSQL test store, because the shipped dev now includes aiops-base (an embedded engine arrives in group 5)")
+	}
+	ctx := t.Context()
+	db, err := sqlfake.Open(ctx, sqlfake.WithEnv(func(string) string { return dsn }))
+	if err != nil {
+		t.Fatalf("open the throwaway PostgreSQL database: %v", err)
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := db.Close(cctx); err != nil {
+			t.Errorf("drop the throwaway PostgreSQL database: %v", err)
+		}
+	}()
+	if err := authoring.ApplyBootstrap(ctx, db.DSN, db.RolePrefix); err != nil {
+		t.Fatalf("bootstrap the throwaway database roles: %v", err)
+	}
+	patch := fmt.Sprintf("- {id: sql-postgres, config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n"+
+		"- {id: sql-platform, config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n"+
+		"- {id: durable, config: {rolePrefix: %q}}\n", db.RolePrefix, db.RolePrefix, db.RolePrefix) + smokeboot.AnyPorts
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek) // it never fails
+	files := map[string][]byte{"test.patch.yml": []byte(patch), "refs/kek-key": kek}
+	for name, principal := range map[string]string{
+		"refs/sql-runtime-dsn":    driver.PrincipalRuntimeLogin,
+		"refs/sql-platform-dsn":   driver.PrincipalPlatformLogin,
+		"refs/sql-migration-dsn":  driver.PrincipalMigrationLogin,
+		"refs/sql-role-admin-dsn": driver.PrincipalRoleAdmin,
+	} {
+		dsn, err := authoring.BootstrapDSN(db.DSN, db.RolePrefix, principal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = []byte(dsn)
+	}
+	h := home(files)
 	log, err := os.Create(filepath.Join(t.TempDir(), "output"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	cmd := exec.Command(bin, "--profile", "dev", "--home", h)
+	cmd := exec.Command(bin, "--profile", "dev", "--home", h, "--patch", filepath.Join(h, "test.patch.yml"), "--refs-dir", filepath.Join(h, "refs"))
 	cmd.Env, cmd.Stdout, cmd.Stderr = []string{"HOME=" + h}, log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -90,7 +134,7 @@ func TestBootsTheShippedDevProfile(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"clock", "config-refs", "loader", "readiness", "reload", "reload-socket", "restart-policy", "sidecars-static"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
+	if want := []string{"clock", "config-refs", "durable", "events-outbox", "http-server", "jobs-queue", "kek-local-file", "kv-postgres", "limiter", "loader", "readiness", "reload", "reload-socket", "restart-policy", "secrets", "sidecars-static", "sql-platform", "sql-postgres", "telemetry", "tenant-handle"}; st.Phase != "running" || !active() || !slices.Equal(ids, want) {
 		t.Fatalf("dev on a home with no profile: %+v; want each of %v ACTIVE\n%s", st, want, output())
 	}
 	if serr != nil || werr != nil {

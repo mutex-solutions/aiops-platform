@@ -80,7 +80,7 @@ func TestReleaseAndBuilderImage(t *testing.T) {
 	}
 
 	var progress bytes.Buffer
-	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), Progress: &progress}
+	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), Progress: &progress}
 	q.Out = filepath.Join(t.TempDir(), "first")
 	first, err := builder.Build(ctx, q)
 	if err != nil {

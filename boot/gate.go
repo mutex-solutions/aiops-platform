@@ -393,6 +393,16 @@ func GateWith(c Composition, in GateInput) GateResult {
 	add := func(fs []RowResult) {
 		for _, f := range fs {
 			s := &res.Slots[f.Check-1]
+			if s.Evaluated && f.Check == CheckKeyHookClass && f.Rule == RuleMigrator && in.Entry == EntryCheck {
+				const why = "the site distribution manifest may add the plugin to the allowed set of jobs"
+				clause := "migrator: " + why
+				if !slices.Contains(s.Clauses, clause) {
+					s.Clauses = append(s.Clauses, clause)
+				}
+				f.Status, f.Reason, f.Stop = StatusNotEvaluated, why, false
+				s.Open = append(s.Open, f)
+				continue
+			}
 			switch why := open[clauseOf(f)]; {
 			case !s.Evaluated:
 			case why != "":
@@ -728,13 +738,20 @@ func (g *gate) layers(r ComposedRow) []RowResult {
 func (g *gate) lastProvider(c Composition, dist DistManifest) []RowResult {
 	var out []RowResult
 	for _, b := range dist.Providers {
-		if !g.pb[b.Key] || b.Key == configRefsReady || b.Key == configRefsDryRun {
+		if !g.pb[b.Key] || b.Key == configRefsReady || b.Key == configRefsDryRun || b.Key == configRefsResolvers {
 			continue
 		}
 		var cands []ComposedRow
 		enabled := false
 		for _, r := range c.Rows {
 			if inSet(b.Key, g.mods[r.Plugin].Provides...) && inSet(r.Plugin, b.Plugins...) {
+				// An artifact's bundle carries its rows disabled by design (ADR-060
+				// decision 19); that placeholder is not a profile disabling the key's
+				// provider. A row a layer enabled, or any row of the profile itself,
+				// still counts.
+				if installedBundle(r) != "" && !r.Enabled {
+					continue
+				}
 				cands = append(cands, r)
 				enabled = enabled || g.mounted[r.ID]
 			}

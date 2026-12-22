@@ -22,6 +22,7 @@ import (
 //	compatibleFrom: "<major>.<minor>"                                  # optional
 //	deprecated: {since: <release>, removeNotBefore: <date>, successor: v<N>}   # optional
 //	suite: <revision>
+//	durable: true                                                      # optional, durable class
 //	hooks:                                                             # optional
 //	  <hook>: {stages: [<stage>, ...], access: open | signed | sealed, remote: "yes" | "no"}
 //
@@ -40,6 +41,7 @@ type File struct {
 	// Deprecated holds since, removeNotBefore and successor; nil when absent.
 	Deprecated map[string]string
 	Suite      int
+	Durable    bool
 	// Hooks maps each hook the definition owns to its declaration.
 	Hooks map[string]HookDecl
 }
@@ -55,8 +57,8 @@ type HookDecl struct {
 }
 
 var (
-	order      = []string{"key", "version", "stability", "class", "remote", "compatibleFrom", "deprecated", "suite", "hooks"}
-	optional   = []string{"compatibleFrom", "deprecated", "hooks"}
+	order      = []string{"key", "version", "stability", "class", "remote", "compatibleFrom", "deprecated", "suite", "durable", "hooks"}
+	optional   = []string{"compatibleFrom", "deprecated", "durable", "hooks"}
 	majorMinor = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 	enums      = map[string][]string{
 		"stability":  {"experimental", "preview", "ga"},
@@ -166,6 +168,12 @@ func (f *File) set(e entry) (err error) {
 			if f.Suite, err = strconv.Atoi(s); err == nil && f.Suite < 0 {
 				err = errors.New("negative revision")
 			}
+		}
+	case "durable":
+		if e.value != "true" {
+			err = errors.New("must be true when present")
+		} else {
+			f.Durable = true
 		}
 	default: // hooks
 		f.Hooks, err = hooks(e.block)

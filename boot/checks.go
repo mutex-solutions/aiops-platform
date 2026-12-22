@@ -85,9 +85,9 @@ type subject struct {
 // clauseOf names the clause of a failure as notEvaluated keys it.
 func clauseOf(f RowResult) string {
 	switch f.Rule {
-	case RuleSigner, RuleModule, RuleSignedClass, RuleFake, RuleInstalled:
+	case RuleSigner, RuleModule, RuleSignedClass, RuleFake, RuleInstalled, RuleMigrator:
 		return strconv.Itoa(f.Check) + map[Rule]string{RuleSigner: " signer", RuleModule: " module",
-			RuleSignedClass: " signed", RuleFake: " fake", RuleInstalled: " installed"}[f.Rule]
+			RuleSignedClass: " signed", RuleFake: " fake", RuleInstalled: " installed", RuleMigrator: " migrator"}[f.Rule]
 	}
 	return strconv.Itoa(f.Check)
 }
@@ -229,6 +229,7 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 			continue
 		}
 		out = append(out, g.versions(r, s, what)...)
+		out = append(out, g.durableClauses(r, s, what)...)
 		out = append(out, g.remoteClauses(r, s, what)...)
 		if rank(s.man.Stability) < rank(g.min) {
 			f(CheckStability, RuleStability, "row %q: %s is %s, below the profile's minStability %s", r.ID, what, s.man.Stability, g.min)
@@ -240,6 +241,13 @@ func (g *gate) checks(r ComposedRow) []RowResult {
 	}
 	if subs[0].err == nil {
 		out = append(out, g.signedUse(r, subs)...)
+	}
+	// Each remote plugin runs under the entry of the proxy, and the origin of its row, which
+	// the loader takes from the group, tells which it is (ADR-064 decision 3).
+	if g.remote(r.Plugin) && installedBundle(r) != r.Plugin {
+		_, group, _ := strings.Cut(r.Plugin, "/")
+		f(CheckLayerRules, RuleInstalled, "row %q: %s is a locked remote plugin, whose one row is the one that its own bundle inserts, under the group %q (ADR-064 decision 3)",
+			r.ID, r.Plugin, group)
 	}
 	for _, b := range g.faults {
 		f(b.check, b.rule, "row %q: %s", r.ID, b.why)
@@ -311,7 +319,8 @@ func (g *gate) versions(r ComposedRow, s *subject, what string) []RowResult {
 // whose manifest lists the runtime remote (ADR-063 decisions 16 and 46): the majors of
 // requires.remoteProtocol against those that the distribution serves, and the
 // contribution-set clause by the table of ADR-048 decision 39, which admits a uses entry
-// that registers lists too (ADR-048 decision 46).
+// that registers lists too (ADR-048 decision 46), and of durable the three kinds that
+// follow the scope of the row (ADR-064 decision 26).
 func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult {
 	m := s.man
 	if !slices.Contains(m.Runtimes, "remote") {
@@ -361,6 +370,15 @@ func (g *gate) remoteClauses(r ComposedRow, s *subject, what string) []RowResult
 		case slices.Contains(m.Registers, ManifestKey{u.Key, u.Major}): // judged as a registration (ADR-048 decision 46)
 		case sd.Remote != "callback":
 			f(c, rule, "uses %s at major %d, which is no key of a served definition marked callback (ADR-048 decision 39)", u.Key, u.Major)
+		}
+	}
+	schema, entries := durableEntries(m.Durable)
+	if schema != nil {
+		entries = append(entries, durableEntry{kind: "schema"})
+	}
+	for _, e := range entries {
+		if !scopedKind(e.kind) {
+			f(c, rule, "durable holds %s: remote code declares a kv prefix, a blob prefix and a secret scope alone (ADR-064 decision 26)", strings.TrimSpace(e.kind+" "+e.name))
 		}
 	}
 	return out
@@ -558,7 +576,140 @@ func (g *gate) binaryFaults() []binaryFault {
 	if g.in.BuiltIn && len(d.AcceptLicenses) > 0 {
 		out = append(out, binaryFault{CheckLicence, RuleLicence, "the release records acceptLicenses " + strings.Join(d.AcceptLicenses, ", ") + ", and the release takes no acceptance (L16)"})
 	}
+	// Check 7 durable clauses that read the distribution: two modules whose derived names
+	// are equal, and a schema entry with a migrator for a plugin outside the allowed set
+	// of jobs (ADR-064 decisions 26 and 27).
+	ids := slices.Sorted(maps.Keys(d.Plugins))
+	out = append(out, durableNameFaults(ids, DurableName)...)
+	for _, id := range ids {
+		m, err := ReadManifest("plugin.yaml of "+id, d.Plugins[id].Manifest, ManifestLenient)
+		if err != nil {
+			continue
+		}
+		if schema, _ := durableEntries(m.Durable); schema != nil && schema.migrator && !inSet(id, g.provider["jobs"]...) {
+			out = append(out, binaryFault{CheckKeyHookClass, RuleMigrator,
+				fmt.Sprintf("plugin %q has a schema entry with a migrator and is not in the allowed set of jobs [%s]", id, quoted(g.provider["jobs"]))})
+		}
+	}
 	return out
+}
+
+// durableNameFaults refuses two modules of a distribution whose derived durable names
+// are equal (ADR-064 decision 26). derive is DurableName in production.
+func durableNameFaults(ids []string, derive func(string) (string, error)) []binaryFault {
+	var out []binaryFault
+	byName := map[string]string{}
+	for _, id := range ids {
+		name, err := derive(id)
+		if err != nil {
+			continue
+		}
+		if prev, ok := byName[name]; ok && prev != id {
+			out = append(out, binaryFault{CheckKeyHookClass, RuleDurableName,
+				fmt.Sprintf("plugins %q and %q of the distribution derive the same durable name %q", prev, id, name)})
+		} else {
+			byName[name] = id
+		}
+	}
+	return out
+}
+
+// scopedKind reports whether a namespace of the durable kind belongs to the scope of the
+// row, and not to its plugin: the kinds that an instantiable plugin and remote code may
+// declare (ADR-064 decision 26).
+func scopedKind(kind string) bool { return kind == "kv" || kind == "blob" || kind == "secretScope" }
+
+// durableClauses are the clauses of gate check 1 that read the durable entries of one
+// in-process manifest (ADR-064 decisions 26 and 27; ADR-048 addition of 2026-12-19). Those
+// of a manifest of remote code alone are check 9's (remoteClauses).
+func (g *gate) durableClauses(r ComposedRow, s *subject, what string) []RowResult {
+	if slices.Equal(s.man.Runtimes, []string{"remote"}) {
+		return nil
+	}
+	var out []RowResult
+	f := func(rule Rule, format string, a ...any) {
+		out = append(out, g.fail(CheckManifest, r.Row, rule, false, "row %q: %s: "+format, append([]any{r.ID, what}, a...)...))
+	}
+	name, err := DurableName(s.man.ID)
+	if err != nil {
+		f(RuleDurable, "derived schema name: %v", err)
+		return out
+	}
+	schema, entries := durableEntries(s.man.Durable)
+	if schema != nil {
+		if fixed, _ := DefinitionOwnedNamespace("events"); name == fixed {
+			f(RuleDurable, "derived schema name %q equals the name of the definition-owned namespace of events", name)
+		}
+		for i, m := range schema.migrations {
+			if m.version != int64(i+1) {
+				f(RuleDurable, "schema migration versions are not contiguous from 1 (entry %d has version %d)", i+1, m.version)
+				break
+			}
+			if m.kind != "expand" && m.kind != "contract" {
+				f(RuleDurable, "schema migration %d has no expand or contract mark", m.version)
+				break
+			}
+			if m.kind == "contract" {
+				f(RuleDurable, "contract migration %d is refused at S3", m.version)
+				break
+			}
+		}
+		if !hexRE().MatchString(schema.catalog) {
+			f(RuleDurable, "schema catalog %q is not a 64-digit lowercase hex digest", schema.catalog)
+		}
+		if e, ok := g.in.Mods[s.id]; ok {
+			d, present, err := durableCatalogDigest(e.Durable.Catalog)
+			switch {
+			case err != nil:
+				f(RuleDurable, "the catalog declared by the code does not digest: %v", err)
+			case present && d != schema.catalog:
+				f(RuleDurable, "schema catalog digest %s differs from the code's catalog digest %s", schema.catalog, d)
+			}
+		}
+		if len(schema.platformTables) > 0 && !durableHasUse(s.man, "platformSql") {
+			f(RuleDurable, "schema names platform tables %v and the plugin's uses holds no platformSql", schema.platformTables)
+		}
+	}
+	for _, e := range entries {
+		switch e.kind {
+		case "sidecar", "external":
+			f(RuleDurable, "a %s entry %q is refused until the step that reconciles it", e.kind, e.name)
+		case "definitionOwned":
+			if !durableHasProvide(s.man, e.key) {
+				f(RuleDurable, "definitionOwned namespace of %q is admitted only from a plugin whose provides holds that key", e.key)
+			}
+			if fixed, ok := DefinitionOwnedNamespace(e.key); !ok {
+				f(RuleDurable, "the definition of %q owns no namespace", e.key)
+			} else if e.name != fixed {
+				f(RuleDurable, "the definition of %q fixes %q as the name of its namespace, not %q", e.key, fixed, e.name)
+			}
+			if code := g.in.Mods[s.id].Durable.Entries; code != nil {
+				if _, own := durableEntries(code); !slices.Contains(own, e) {
+					f(RuleDurable, "the definitionOwned entry of %q, version %d, digest %s, differs from the one that the code declares", e.key, e.version, e.digest)
+				}
+			}
+		}
+	}
+	if s.man.Instantiable {
+		for _, e := range entries {
+			if !scopedKind(e.kind) {
+				f(RuleDurable, "instantiable: true admits only kv, blob and secretScope durable entries, not %s", e.kind)
+			}
+		}
+	}
+	// Check 7: a schema entry with a migrator is admitted only for a plugin that the
+	// allowed set of jobs lists. A distribution plugin is judged once in binaryFaults.
+	if schema != nil && schema.migrator && (g.in.Dist == nil || !g.distHasPlugin(s.id)) {
+		if !inSet(s.id, g.provider["jobs"]...) {
+			f(RuleMigrator, "schema entry carries a migrator and plugin %q is not in the allowed set of jobs [%s]", s.id, quoted(g.provider["jobs"]))
+		}
+	}
+	return out
+}
+
+func (g *gate) distHasPlugin(id string) bool {
+	_, ok := g.in.Dist.Plugins[id]
+	return ok
 }
 
 // Licensed reports whether the SPDX expression e passes L7 with the accepted ids: A OR

@@ -9,8 +9,8 @@
 // use on the images of a registry, the profile commands on the launcher's toolbox, the
 // outcomes they answer, plugin pack, sign, push, inspect and verify of the pack of the
 // suite and their refusals, and plugin install, enable, disable and remove with the
-// outcome of their submission and what they refuse, and dist build through the
-// toolbox. The guard half holds it to the write lock and the
+// outcome of their submission and what they refuse, plugin purge, and dist build through
+// the toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
@@ -91,6 +91,11 @@ type Setup struct {
 	// connection, with an await of it answered unknown; VerdictUnknown, the id and then
 	// nothing within Wait; ReasonNoAnswer, no connection within ConnectWait.
 	Socket string
+	// Purge, when set, is how a process that runs dev answers a plugin purge of a scope
+	// (ADR-062 decision 29). With Result or Socket alone a process runs too: to a purge,
+	// ReasonNoAnswer is no connection within ConnectWait, VerdictUnknown nothing within Wait,
+	// and any other is unavailable.
+	Purge func(scope string) reload.Reply
 	// Built is what the toolbox's builder answers for dist build. use sets the suite's.
 	Built launch.Built
 	// Remote are the remote artifacts that the home holds, by plugin id, with the pair of
@@ -1388,6 +1393,11 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, caseNewRefusals, func(t *testing.T) { newRefusals(t, mount) })
 
 		rec.Run(t, caseReportManifest, func(t *testing.T) { manifestInReport(t, mount) })
+
+		rec.Run(t, casePurgeConfirm, func(t *testing.T) { purgeConfirm(t, mount) })
+		rec.Run(t, casePurgeAnswer, func(t *testing.T) { purgeAnswer(t, mount) })
+		rec.Run(t, casePurgeProcess, func(t *testing.T) { purgeProcess(t, mount) })
+		rec.Run(t, casePurgeRefused, func(t *testing.T) { purgeRefused(t, mount) })
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
@@ -1477,6 +1487,7 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Enable"] = u.ops.Enable(ctx, u.row(Row))
 			_, calls["Disable"] = u.ops.Disable(ctx, u.row(Row))
 			_, calls["Remove"] = u.ops.Remove(ctx, operations.RemoveRequest{Caller: c, Home: u.s.Home, Profile: "dev", ID: "acme/x"})
+			_, calls["Purge"] = u.ops.Purge(ctx, operations.PurgeRequest{Caller: c, Home: u.s.Home, Profile: "dev", Scope: "acme/x", Confirm: true})
 			_, calls["Build"] = u.ops.Build(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{DistYAML: filepath.Join(u.s.Dir, "dist.yaml"), Builder: "local"}})
 			_, calls["Smoke"] = u.ops.Smoke(ctx, operations.BuildRequest{Caller: c, BuildRequest: launch.BuildRequest{Plugin: u.s.Dir,
 				Against: "oci://registry.test/aiops/release@sha256:" + strings.Repeat("ab", 32), ModCache: u.s.Dir, Builder: "local"}})

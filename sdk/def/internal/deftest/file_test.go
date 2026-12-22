@@ -22,6 +22,7 @@ remote: "no"
 compatibleFrom: "0.1"
 deprecated: {since: "0.3.0", removeNotBefore: 2027-11-01, successor: v1}
 suite: 3
+durable: true
 hooks:
   x/y: {stages: [first, second], access: sealed, remote: "no"}
   x/z: {stages: [default], access: open, remote: yes}
@@ -32,7 +33,7 @@ hooks:
 	}
 	want := File{Key: "launch", Version: "0.1", Stability: "ga", Remote: "no", PerKey: true,
 		Class:          map[string]Class{"a": {"bound", "signed"}, "b": {"open", "open"}},
-		CompatibleFrom: "0.1", Suite: 3,
+		CompatibleFrom: "0.1", Suite: 3, Durable: true,
 		Deprecated: map[string]string{"since": "0.3.0", "removeNotBefore": "2027-11-01", "successor": "v1"},
 		Hooks: map[string]HookDecl{"x/y": {[]string{"first", "second"}, "sealed", "no"},
 			"x/z": {[]string{"default"}, "open", "yes"}}}

@@ -22,6 +22,6 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
     probe: ["0.1"]

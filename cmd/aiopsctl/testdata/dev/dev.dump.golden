@@ -1,5 +1,5 @@
 # aiopsctl profile render --dump
-digest sha256:1612fea7f7afc5e641b128f05a5e38b6840102665dde937eae29b23323f74aa8
+digest sha256:369c64abdb50d03ce66b583504af89b636f4dae9b66d4fbb47a1dfe7cd783489
 roles all
 
 ##  (layer 0)
@@ -16,7 +16,7 @@ row config-refs plugin=aiops/config-refs enabled=true required=false group=false
   config {maxFileBytes: int(65536)}
 
 row restart-policy plugin=aiops/restart-policy enabled=true required=false group=false roles=api,edge,worker
-  config {backoffMax: "10s", backoffMin: "100ms", factor: int(2), infrastructure: ["clock"], maxFailures: int(5), window: "1m"}
+  config {backoffMax: "10s", backoffMin: "100ms", factor: int(2), infrastructure: ["clock", "sql", "jobs", "events", "http"], maxFailures: int(5), window: "1m"}
 
 row reload plugin=aiops/reload enabled=true required=false group=false roles=api,edge,worker
   config {history: int(32), queue: int(8)}
@@ -27,6 +27,49 @@ row reload-socket plugin=aiops/reload-socket enabled=true required=false group=f
 row readiness plugin=aiops/readiness enabled=true required=false group=false roles=api,edge,worker
   config {}
 
+row telemetry plugin=aiops/telemetry enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+## bundle:aiops-base (layer 1)
+
+row sql-postgres plugin=aiops/sql-postgres enabled=true required=false group=false roles=api,edge,worker
+  config {dsn: ${file:sql-runtime-dsn}, rolePrefix: "aiops_"}
+  ref config.dsn = file:sql-runtime-dsn
+
+row sql-platform plugin=aiops/sql-platform enabled=true required=false group=false roles=worker
+  config {migrationDsn: ${file:sql-migration-dsn}, platformDsn: ${file:sql-platform-dsn}, roleAdminDsn: ${file:sql-role-admin-dsn}, rolePrefix: "aiops_"}
+  ref config.migrationDsn = file:sql-migration-dsn
+  ref config.platformDsn = file:sql-platform-dsn
+  ref config.roleAdminDsn = file:sql-role-admin-dsn
+
+row durable plugin=aiops/durable enabled=true required=false group=false roles=worker
+  config {rolePrefix: "aiops_"}
+
+row tenant-handle plugin=aiops/tenant-handle enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row kek-local-file plugin=aiops/kek-local-file enabled=true required=false group=false roles=api,edge,worker
+  config {key: ${file:kek-key}}
+  ref config.key = file:kek-key
+
+row secrets plugin=aiops/secrets enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row kv-postgres plugin=aiops/kv-postgres enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row jobs-queue plugin=aiops/jobs-queue enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row http-server plugin=aiops/http-server enabled=true required=false group=false roles=api,edge,worker
+  config {listen: {edge: "127.0.0.1:8082", internal: "127.0.0.1:8081", public: "127.0.0.1:8080"}}
+
+row events-outbox plugin=aiops/events-outbox enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
+row limiter plugin=aiops/limiter enabled=true required=false group=false roles=api,edge,worker
+  config {}
+
 ## bundle:aiops-selfhost (layer 1)
 
 row sidecars-static plugin=aiops/sidecars-static enabled=true required=false group=false roles=api,edge,worker
@@ -34,7 +77,7 @@ row sidecars-static plugin=aiops/sidecars-static enabled=true required=false gro
 
 ## required set
 rows loader, readiness, reload, restart-policy
-keys clock
+keys none
 closure clock, loader, readiness, reload, restart-policy
 
 ## providers
@@ -42,12 +85,29 @@ key clock: clock
 key composition: loader
 key configRefsDryRun: config-refs
 key configRefsReady: config-refs
+key configRefsResolvers: config-refs
+key durable: durable
+key durablePurge: durable
+key events: events-outbox
+key http: http-server
+key jobs: jobs-queue
+key kek: kek-local-file
+key kv: kv-postgres
+key limiter: limiter
 key loader: loader
+key metrics: telemetry
+key migrationSql: sql-platform
+key platformSql: sql-platform
 key reload: reload
+key secrets: secrets
 key sidecars: sidecars-static
+key sql: sql-postgres
+key sqlDriver: sql-postgres
+key tenantMint: tenant-handle
+key tracer: telemetry
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:f9a3c7d53f8fcea8379d068fd5c89e1312f4fc15d81eb7b10d95f0fbf676f1e9 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:04b83386528e0f54b759158888140e3a3533f8e23d0a44bd791ed038d10cb937 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

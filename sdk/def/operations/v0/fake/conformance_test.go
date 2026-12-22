@@ -21,9 +21,8 @@ import (
 // The fake passes the suite that the operations row passes (ADR-061 decision 18).
 func TestConformance(t *testing.T) { conformance.Run(t, mount) }
 
-// pendingFails marks the cases of operations 0.6 that the fake does not pass yet, each
-// with why (ADR-063 decision 29). It is empty: the Python template of echoers landed with
-// the template and the example of T4, and the case of it joins Run.
+// pendingFails marks the cases of operations 0.6 and 0.7 that the fake does not pass yet,
+// each with why (ADR-063 decision 29). It is empty: every case of 0.7 is in Run.
 var pendingFails = expectfail.Set{}
 
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, until each
@@ -49,7 +48,7 @@ func mount(t *testing.T, s conformance.Setup) conformance.Subject {
 	f, p := fake.NewWith(fake.Config{LockWait: s.LockWait, Held: s.Held, Interrupted: s.Interrupted, Shipped: s.Shipped, Rendered: s.Rendered,
 		Images: images, Artifact: s.Artifact,
 		Template: s.Template, PyTemplate: s.PyTemplate, Summary: s.Plugin.Summary, Failed: s.Plugin.Failed, Skipped: s.Plugin.Skipped,
-		Verdict: s.Verdict, Result: s.Result, Socket: s.Socket, Built: s.Built, Running: s.Result != nil || s.Socket != "", Remote: remote})
+		Verdict: s.Verdict, Result: s.Result, Socket: s.Socket, Built: s.Built, Running: s.Result != nil || s.Socket != "" || s.Purge != nil, Purge: s.Purge, Remote: remote})
 	root := kerneltest.New(t)
 	fb := root.Plugin(p, nil)
 	deftest.Active(t, fb)

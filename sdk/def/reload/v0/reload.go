@@ -69,6 +69,11 @@ var (
 	// ErrDenied is the cause of a generation that the gate denied rows of: it is
 	// rejected whole (ADR-059 decision 15).
 	ErrDenied = errors.New("reload: the gate denied rows of the generation")
+	// ErrNotDrained is the cause of a generation that takes away a provider of a
+	// durable-class key whose Drained() is not true. It is rejected at the admit or the
+	// apply stage, or, when a write landed after those checks, applied and rolled back
+	// (added at 0.3; ADR-064 decision 30). It is the error of the launch definition.
+	ErrNotDrained = launch.ErrNotDrained
 	// ErrRollback is part of the cause of a result whose failed generation could not
 	// be rolled back.
 	ErrRollback = errors.New("reload: rollback failed")
@@ -116,7 +121,9 @@ const (
 	Passed Status = "passed"
 	// RolledBack: the generation was applied and its verdict is fail, and reload applied Result.Previous again with one
 	// inverse plan, and judged that its rows are ACTIVE again (ADR-059 decision 12).
-	// Result.Report is the failed verdict and Result.Rollback the outcome.
+	// Result.Report is the failed verdict and Result.Rollback the outcome. From 0.3 a
+	// generation whose old provider was not drained when it was disposed is rolled back
+	// with no verdict: Result.Err holds ErrNotDrained and Result.Report that one failure.
 	RolledBack Status = "rolled back"
 	// RollbackFailed: the verdict failed and the rollback failed too: the inverse plan
 	// was refused, or the restored rows are not ACTIVE. Result.Report and
@@ -149,8 +156,8 @@ type Result struct {
 	// abandoned, and the last stage reached otherwise.
 	Stage Stage
 	// Err is the cause of Rejected, of Abandoned (ErrAbandoned), of RolledBack
-	// (ErrVerdict) and of RollbackFailed (ErrVerdict and ErrRollback, and why the
-	// rollback failed). It holds ErrStateUnknown when the tree's state is unknown
+	// (ErrVerdict, or ErrNotDrained) and of RollbackFailed (that and ErrRollback, and why
+	// the rollback failed). It holds ErrStateUnknown when the tree's state is unknown
 	// after the operation.
 	Err error
 
@@ -193,4 +200,10 @@ type Reload interface {
 	// ctx ends first and ErrUnknown for an unknown id. Do not call it inside a leased
 	// call of a fiber that the operation may restart: the apply waits for the lease.
 	Await(ctx context.Context, id ID) (Result, error)
+	// Drained returns what the running provider of each durable-class key says of its
+	// Drained(), one answer per key and row, for the check that a client makes before it
+	// submits a swap (added at 0.3; ADR-064 decision 30). It queues nothing and changes
+	// nothing. The providers read their stores under ctx. It returns ErrClosed once the
+	// reload fiber is unloading or disposed.
+	Drained(ctx context.Context) ([]launch.DrainedAnswer, error)
 }

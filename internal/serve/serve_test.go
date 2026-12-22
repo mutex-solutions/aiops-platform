@@ -59,9 +59,9 @@ func distribution(t *testing.T) Distribution {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg.Modules = boot.ModuleTable{boot.LoaderID: reg.Modules[boot.LoaderID]}
+	reg.Modules = boot.ModuleTable{boot.LoaderID: reg.Modules[boot.LoaderID], "aiops/jobs-queue": reg.Modules["aiops/jobs-queue"]}
 	// The loader reads the role from profileContext, which is consumer-bound.
-	signed = trusted.Rebind(signed, "{consumers: {profileContext: [aiops/loader]}}")
+	signed = trusted.Rebind(signed, "{providers: {jobs: [aiops/jobs-queue]}, consumers: {profileContext: [aiops/loader]}}")
 	return Distribution{Registry: reg, Signed: signed, Limits: lim}
 }
 
@@ -103,14 +103,14 @@ func readStatus(t *testing.T, h string) Status {
 func TestRunBootsAndStops(t *testing.T) {
 	h := home(t, "[]")
 	out := &readyWriter{ready: make(chan struct{})}
-	e, _, sig := env("--profile", "p", "--home", h)
+	e, errOut, sig := env("--profile", "p", "--home", h)
 	e.Stdout = out
 	done := make(chan int, 1)
 	go func() { done <- Run(context.Background(), "aiops", e, distribution(t)) }()
 	select {
 	case <-out.ready:
 	case code := <-done:
-		t.Fatalf("exited with %d", code)
+		t.Fatalf("exited with %d: %s", code, errOut.String())
 	}
 	if s := readStatus(t, h); s.Phase != "running" || s.Ready || s.Profile != "p" || s.Role != "all" {
 		t.Fatalf("status %+v", s)
@@ -526,9 +526,9 @@ func TestRunNamesAProcessLockItCannotOpen(t *testing.T) {
 	}
 }
 
-// The client of reload-socket reads phase and profile of the status file through
+// The client of reload-socket reads phase, profile and role of the status file through
 // reload.ProcessStatus and imports no package of boot or internal/ (ADR-062 decision
-// 8): every status this package writes carries both, with the values boot gave.
+// 8): every status this package writes carries them, with the values boot gave.
 func TestEachStatusDecodesIntoTheWireType(t *testing.T) {
 	for _, p := range []boot.Phase{boot.PhaseStarting, boot.PhaseRunning, boot.PhaseStopping, boot.PhaseStopped} {
 		b := statusJSON(boot.ProcessStatus{Phase: p, Profile: "dev", Role: "api", Ready: true, Exit: 3, Detail: "d"})
@@ -539,7 +539,8 @@ func TestEachStatusDecodesIntoTheWireType(t *testing.T) {
 		}
 		_, hasPhase := fields["phase"]
 		_, hasProfile := fields["profile"]
-		if err := json.Unmarshal(b, &s); err != nil || !hasPhase || !hasProfile || s != (reload.ProcessStatus{Phase: string(p), Profile: "dev"}) {
+		_, hasRole := fields["role"]
+		if err := json.Unmarshal(b, &s); err != nil || !hasPhase || !hasProfile || !hasRole || s != (reload.ProcessStatus{Phase: string(p), Profile: "dev", Role: "api"}) {
 			t.Errorf("%s: %s reads as %+v, %v", p, b, s, err)
 		}
 	}

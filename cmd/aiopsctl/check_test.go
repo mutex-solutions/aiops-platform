@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,7 +16,10 @@ import (
 	"time"
 
 	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/plugingen"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
 	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
@@ -397,7 +401,9 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		"plugins/reload": "reload", "plugins/reload-socket": "reload-socket", "plugins/restart-policy": "restart-policy",
 		"plugins/sidecars-static": "sidecars-static", "plugins/remote": "echo:e1", "examples/dispatch": "dispatch", "examples/echoer": "echoer",
 		"examples/stamper": "stamper", "examples/caller": "caller", "examples/echoer-remote": "echoer-remote:echoer-remote",
-		"examples/stamper-remote": "stamper-remote:stamper-remote"}
+		"examples/stamper-remote": "stamper-remote:stamper-remote",
+		"plugins/sql-postgres":    "sql-postgres", "plugins/sql-platform": "sql-platform",
+		"plugins/durable": "durable", "plugins/kv-postgres": "kv-postgres", "plugins/limiter": "limiter", "plugins/telemetry": "telemetry", "plugins/kek-local-file": "kek-local-file", "plugins/secrets": "secrets", "plugins/blob-s3": "blob-s3", "plugins/jobs-queue": "jobs-queue", "plugins/http-server": "http-server", "plugins/events-outbox": "events-outbox", "plugins/tenant-handle": "tenant-handle"}
 	cli := []string{"plugins/cli", "plugins/operations", "plugins/command-dist", "plugins/command-key", "plugins/command-plugin",
 		"plugins/command-profile", "plugins/command-trust"}
 	for _, dir := range plugins(t, repo) {
@@ -410,7 +416,12 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 		"- {id: stamper-remote:stamper-remote, enabled: true}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, Install: func(home string) error {
+	dsn := os.Getenv("AIOPS_TEST_DSN")
+	if strings.TrimSpace(dsn) == "" {
+		t.Skip("TestBootOfEachPluginsRow needs AIOPS_TEST_DSN, the DSN of the PostgreSQL test store, because the shipped group-1 rows include sql-postgres, sql-platform and durable (an embedded engine arrives in group 5)")
+	}
+	db, refs := storeRefs(t)
+	p, err := harness.Start(t, harness.Binary(t), harness.Options{Profile: "t3", Context: t.Context(), Patches: []string{enable}, RefsDir: refs, Install: func(home string) error {
 		bundle := []byte("- insert:\n    - {id: e1, plugin: aiops-test/echo, roles: [api], enabled: false, config: {note: t3}}\n")
 		defs := `{"echoers": {"version": "0.2", "suite": 5}}`
 		if _, err := harness.Remote(t, home, "t3", "echo", bundle, defs); err != nil {
@@ -434,7 +445,20 @@ func TestBootOfEachPluginsRow(t *testing.T) {
 			"bundles/t3/bundle.yaml": "- insert:\n    - {id: reload-socket, plugin: aiops/reload-socket, roles: [api]}\n" +
 				"    - {id: dispatch, plugin: aiops/example-dispatch, roles: [api]}\n    - {id: echoer, plugin: aiops/example-echoer, roles: [api]}\n" +
 				"    - {id: stamper, plugin: aiops/example-stamper, roles: [api]}\n    - {id: caller, plugin: aiops/example-caller, roles: [api]}\n" +
-				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n",
+				"    - {id: sidecars-static, plugin: aiops/sidecars-static, roles: [api]}\n" +
+				"    - {id: tenant-handle, plugin: aiops/tenant-handle, roles: [api, worker]}\n" +
+				fmt.Sprintf("    - {id: sql-postgres, plugin: aiops/sql-postgres, roles: [api, worker], config: {dsn: \"${file:sql-runtime-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
+				fmt.Sprintf("    - {id: sql-platform, plugin: aiops/sql-platform, roles: [worker], config: {platformDsn: \"${file:sql-platform-dsn}\", migrationDsn: \"${file:sql-migration-dsn}\", roleAdminDsn: \"${file:sql-role-admin-dsn}\", rolePrefix: %q}}\n", db.RolePrefix) +
+				fmt.Sprintf("    - {id: durable, plugin: aiops/durable, roles: [worker], config: {rolePrefix: %q}}\n", db.RolePrefix) +
+				"    - {id: kv-postgres, plugin: aiops/kv-postgres, roles: [worker]}\n" +
+				"    - {id: limiter, plugin: aiops/limiter, roles: [worker]}\n" +
+				"    - {id: telemetry, plugin: aiops/telemetry, roles: [api]}\n" +
+				"    - {id: kek-local-file, plugin: aiops/kek-local-file, roles: [worker], config: {key: \"${file:kek-key}\"}}\n" +
+				"    - {id: secrets, plugin: aiops/secrets, roles: [worker]}\n" +
+				"    - {id: blob-s3, plugin: aiops/blob-s3, roles: [worker], config: {endpoint: \"http://127.0.0.1:8333\", bucket: aiops-test, accessKey: id, secretKey: secret}}\n" + // it dials nothing before a call
+				"    - {id: jobs-queue, plugin: aiops/jobs-queue, roles: [worker]}\n" +
+				"    - {id: http-server, plugin: aiops/http-server, roles: [api], config: {listen: {public: \"127.0.0.1:0\", internal: \"127.0.0.1:0\", edge: \"127.0.0.1:0\"}}}\n" +
+				"    - {id: events-outbox, plugin: aiops/events-outbox, roles: [worker]}\n",
 		})
 	}})
 	if err != nil {
@@ -500,4 +524,36 @@ func TestPythonHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	trusted.Write(t, target, signed)
+}
+
+// storeRefs provisions one database per process and writes the files of a deployment: the
+// credential files, which contain only DSNs, and kek-key, 32 random bytes. config-refs
+// passes file bytes through unchanged.
+func storeRefs(t *testing.T) (*sqlfake.Bundle, string) {
+	t.Helper()
+	db := sqlfake.New(t)
+	if err := smokeboot.ApplyBootstrap(t.Context(), db.DSN, db.RolePrefix); err != nil {
+		t.Fatalf("bootstrap the throwaway database roles: %v", err)
+	}
+	refs := t.TempDir()
+	for name, principal := range map[string]string{
+		"sql-runtime-dsn":    driver.PrincipalRuntimeLogin,
+		"sql-platform-dsn":   driver.PrincipalPlatformLogin,
+		"sql-migration-dsn":  driver.PrincipalMigrationLogin,
+		"sql-role-admin-dsn": driver.PrincipalRoleAdmin,
+	} {
+		dsn, err := smokeboot.BootstrapDSN(db.DSN, db.RolePrefix, principal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(refs, name), []byte(dsn), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := make([]byte, 32)
+	_, _ = rand.Read(key) // it never fails
+	if err := os.WriteFile(filepath.Join(refs, "kek-key"), key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return db, refs
 }

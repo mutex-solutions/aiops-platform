@@ -23,6 +23,12 @@ import (
 // named in the Decl of its Agree test.
 type Decl struct {
 	Keys []kernel.AnyKey
+	// Durable says whether the definition marks its namespace durable in YAML.
+	Durable bool
+	// Elsewhere names keys of definition.yaml that a package under the definition
+	// declares and checks with its own Agree test, as sdk/def/sql/v0/driver does for
+	// sqlDriver and migrationSql (ADR-064 decision 22).
+	Elsewhere []string
 	// Signed names the keys declared with kernel.Signed and the hooks whose access
 	// is signed. kernel.KeyClasses reports a signed key as consumer-bound and the
 	// kernel has no signed hook (ADR-060 decision 15), so the test names them.
@@ -110,7 +116,20 @@ func Agree(t *testing.T, d Decl) {
 
 // check returns every disagreement between dir/definition.yaml and d.
 func check(tb testing.TB, dir string, d Decl) []string {
-	src, err := os.ReadFile(filepath.Join(dir, "definition.yaml"))
+	// A package under a definition, such as sdk/def/sql/v0/driver (ADR-064 decision 22),
+	// holds only its own keys; Agree reads the definition.yaml of the enclosing definition
+	// directory and checks this Decl's keys against it, while the definition's own test
+	// holds the full set.
+	defDir, strict := dir, true
+	if _, err := os.Stat(filepath.Join(dir, "definition.yaml")); err != nil {
+		if parent := filepath.Dir(dir); func() bool {
+			_, e := os.Stat(filepath.Join(parent, "definition.yaml"))
+			return e == nil
+		}() {
+			defDir, strict = parent, false
+		}
+	}
+	src, err := os.ReadFile(filepath.Join(defDir, "definition.yaml"))
 	if err != nil {
 		return []string{err.Error()}
 	}
@@ -120,11 +139,14 @@ func check(tb testing.TB, dir string, d Decl) []string {
 	}
 	var out []string
 	bad := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
-	major, _ := Major(f.Version)
-	if dirMajor, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(dir), "v")); err != nil || dirMajor != major {
-		bad("version %s: its major is not the one of the directory %s", f.Version, filepath.Base(dir))
+	if f.Durable != d.Durable {
+		bad("definition.yaml durable is %v; Go test expects %v", f.Durable, d.Durable)
 	}
-	if name := filepath.Base(filepath.Dir(dir)); f.PerKey && f.Key != name {
+	major, _ := Major(f.Version)
+	if dirMajor, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(defDir), "v")); err != nil || dirMajor != major {
+		bad("version %s: its major is not the one of the directory %s", f.Version, filepath.Base(defDir))
+	}
+	if name := filepath.Base(filepath.Dir(defDir)); f.PerKey && f.Key != name {
 		bad("key %q: with one class per key it names the definition, %q", f.Key, name)
 	}
 	var names []string
@@ -146,9 +168,11 @@ func check(tb testing.TB, dir string, d Decl) []string {
 			bad("key %s: definition.yaml says consumer signed; Go declares no signed key", k.Name())
 		}
 	}
-	for name := range f.Class {
-		if !slices.Contains(names, name) {
-			bad("key %s: in definition.yaml, not declared in Go", name)
+	if strict {
+		for name := range f.Class {
+			if !slices.Contains(names, name) && !slices.Contains(d.Elsewhere, name) {
+				bad("key %s: in definition.yaml, not declared in Go", name)
+			}
 		}
 	}
 	var hooks []string

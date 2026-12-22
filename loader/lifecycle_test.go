@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -168,5 +169,48 @@ func TestTheLoaderRecordsTheOriginArtifact(t *testing.T) {
 	}
 	if got, _ := x.ld.Locate("e"); got.Spec.Origin != "acme/other" {
 		t.Errorf("origin after the update %q", got.Spec.Origin)
+	}
+}
+
+// The loader writes the origin artifact of each row into the origin scope of the row's
+// context, and From reads it down the context tree, nested children included
+// (ADR-064 decision 3).
+func TestTheLoaderWritesTheOriginScope(t *testing.T) {
+	type seen struct {
+		origin string
+		ok     bool
+	}
+	got := map[string]seen{}
+	var mu sync.Mutex
+	p := newProbe()
+	capture := func(id string) kernel.Plugin {
+		return p.plugin(id, func(c *kernel.Context, _ any) error {
+			v, ok := def.OriginScope.From(c)
+			mu.Lock()
+			got[id] = seen{v, ok}
+			mu.Unlock()
+			return nil
+		})
+	}
+	top, core := row("top", "t/top"), row("core", "t/core")
+	top.Origin = "acme/pack"
+	g, nested := group("g"), group("g:g2")
+	nested.Parent = "g"
+	g.Origin = "acme/pack"
+	child := child("g", "c", "t/child")
+	grand := row("g:g2:x", "t/grand")
+	grand.Parent = "g:g2"
+	x := newFx(t, fxOpt{plugins: plugins(capture("t/top"), capture("t/core"), capture("t/child"), capture("t/grand")),
+		rows: []def.EntrySpec{top, core, g, child, nested, grand}})
+	x.want("g:g2:x", kernel.Active)
+	for id, want := range map[string]seen{
+		"t/top": {"acme/pack", true}, "t/core": {"", false}, "t/child": {"acme/pack", true}, "t/grand": {"acme/pack", true},
+	} {
+		mu.Lock()
+		got := got[id]
+		mu.Unlock()
+		if got != want {
+			t.Errorf("%s sees origin %q, %v; want %q, %v", id, got.origin, got.ok, want.origin, want.ok)
+		}
 	}
 }

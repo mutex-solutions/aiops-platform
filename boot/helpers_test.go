@@ -27,6 +27,7 @@ func tryComp(bundle string, patches ...string) (Composition, error) {
 		files = append(files, File{FS: bund, Path: name})
 	}
 	c, _, err := Compose(Sources{Profile: "p", Home: home, Bundles: bund, Patches: files}, Options{})
+	c.Server = true
 	return c, err
 }
 

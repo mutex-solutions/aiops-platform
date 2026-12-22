@@ -175,12 +175,24 @@ func bindingsText(d DistManifest) string {
 }
 
 // signedFor writes the signed manifest of a module table of the run tests and its
-// bindings: every plugin attested with no definition.
-func signedFor(mods ModuleTable, dist DistManifest) []byte {
+// bindings, and serves the durable-class definitions that durable names, each with its
+// one key. A plugin is attested with the definitions among these that it provides.
+func signedFor(mods ModuleTable, dist DistManifest, durable map[string]string) []byte {
 	d := newTestDist()
+	var defs []string
+	for _, name := range slices.Sorted(maps.Keys(durable)) {
+		defs = append(defs, fmt.Sprintf(`%s: [{version: "0.1", suite: 1, remote: "no", durable: true, classes: {%s: {provider: open, consumer: open}}}]`, name, durable[name]))
+	}
+	d.definitions = "{" + strings.Join(defs, ", ") + "}"
 	d.bindings = bindingsText(dist)
 	for _, e := range mods {
-		d.add(entryManifest(e), "")
+		var suites []string
+		for name, key := range durable {
+			if slices.Contains(e.Provides, key) {
+				suites = append(suites, fmt.Sprintf(`%q: {"version": "0.1", "suite": 1}`, name))
+			}
+		}
+		d.add(entryManifest(e), "{"+strings.Join(suites, ", ")+"}")
 	}
 	return d.text()
 }
@@ -224,7 +236,7 @@ func testBuildInfo() *debug.BuildInfo {
 // that trusts the manifest.
 func (f *fixture) sign() {
 	f.opt.Registry, f.opt.BuildInfo = f.reg, testBuildInfo()
-	f.opt.Signed = signedFor(f.reg.Modules, f.dist)
+	f.opt.Signed = signedFor(f.reg.Modules, f.dist, f.durable)
 	home, _ := trustedHome(f.opt.Signed)
 	maps.Copy(f.files, home)
 }

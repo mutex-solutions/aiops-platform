@@ -1,4 +1,4 @@
-usage: aiopsctl plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--builder image|local]
+usage: aiopsctl plugin smoke <dir> --against <release> [--repository <repository>] [--modcache <dir>] [--mirror <prefix>=<site prefix>]... [--dsn <dsn>] [--s3 <url>] [--network <network>] [--builder image|local]
 
 Build a throwaway distribution with the plugin and boot its test-only profile.
 
@@ -7,6 +7,9 @@ Flags:
   --repository <repository>        where smoke of remote code pushes its artifact: a registry and a repository, with no tag and no digest
   --modcache <dir>                 the module cache the build reads
   --mirror <prefix>=<site prefix>  read the modules under a prefix from the site's mirror
+  --dsn <dsn>                      the PostgreSQL test-store DSN the suites run against
+  --s3 <url>                       the object test store the suites run against, as http://<key id>:<secret>@<host>:<port>/<bucket>
+  --network <network>              the run network the builder image joins with --dsn or --s3
   --builder image|local            the builder: the builder image, or the local toolchain
 
 Exit codes:

@@ -43,9 +43,14 @@ func TestRemoteSuiteTest(t *testing.T) {
 			src, err := RemoteSuiteTest(d)
 			for _, want := range []string{rootModule + "/internal/remotesuite", rootModule + "/sdk/def/launch/v0/fake", rootModule + "/sdk/def/sidecars/v0/fake",
 				rootModule + "/sdk/def/echoers/v0/conformance", rootModule + "/sdk/def/echoers/v0/fake", rootModule + "/sdk/def/stampers/v0/conformance",
+				rootModule + "/sdk/def/blob/v0/fake", `{Definition: "blob", Need: kernel.Need(d1.Key), Want: kernel.Want(d1.Key)`,
+				rootModule + "/sdk/def/kv/v0/fake", `{Definition: "kv", Need: kernel.Need(d3.Key), Want: kernel.Want(d3.Key)`,
+				rootModule + "/sdk/def/metrics/v0/fake", `{Definition: "metrics", Need: kernel.Need(d4.Key), Want: kernel.Want(d4.Key)`,
+				rootModule + "/sdk/def/secrets/v0/fake", `{Definition: "secrets", Need: kernel.Need(d6.Key), Want: kernel.Want(d6.Key)`,
+				rootModule + "/sdk/def/tracer/v0/fake", `{Definition: "tracer", Need: kernel.Need(d8.Key), Want: kernel.Want(d8.Key)`,
 				fmt.Sprintf(`{Name: "echoers", Revision: %d,`, d.Serves.Definitions["echoers"][0].Suite), fmt.Sprintf(`{Name: "stampers", Revision: %d,`, d.Serves.Definitions["stampers"][0].Suite),
-				rootModule + "/test/dist/def/probe/v0/fake", `{Definition: "probe", Need: kernel.Need(d2.Key), Want: kernel.Want(d2.Key)`,
-				`d2.Seen.Use("early"), d2.Seen.Use("late"), d2.Signed.Use("default")`, "func TestActivation(t *testing.T)", "func TestSuites(t *testing.T)"} {
+				rootModule + "/test/dist/def/probe/v0/fake", `{Definition: "probe", Need: kernel.Need(d5.Key), Want: kernel.Want(d5.Key)`,
+				`d5.Seen.Use("early"), d5.Seen.Use("late"), d5.Signed.Use("default")`, "func TestActivation(t *testing.T)", "func TestSuites(t *testing.T)"} {
 				if err != nil || !strings.Contains(string(src), want) {
 					t.Errorf("the test file of test/dist holds no %q (%v):\n%s", want, err, src)
 				}
@@ -58,28 +63,29 @@ func TestRemoteSuiteTest(t *testing.T) {
 			src, err := RemoteSuiteTest(read(t, "test/dist/distribution.yaml"))
 			for _, want := range []string{
 				"Fake: func() (kernel.Plugin, map[string]remotesuite.Dispatch) {",
-				`"probe/seen": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d2.Seen, msg) }`,
-				`"probe/signed": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d2.Signed, msg) }`,
+				`"probe/seen": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d5.Seen, msg) }`,
+				`"probe/signed": func(ctx context.Context, msg string) (any, error) { return f.Dispatch(ctx, d5.Signed, msg) }`,
 			} {
 				if err != nil || !strings.Contains(string(src), want) {
 					t.Errorf("the test file of test/dist holds no %q (%v):\n%s", want, err, src)
 				}
 			}
-			// The serves of the release mark no hook remote, so its text holds no dispatch.
-			if src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml")); err != nil || strings.Contains(string(src), "remotesuite.Dispatch") {
-				t.Errorf("the test file of the release holds a dispatch (%v), and its serves mark no hook remote:\n%s", err, src)
+			// The release serves its callbacks with no hook marked remote, so it holds
+			// no hook dispatch.
+			if src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml")); err != nil || strings.Contains(string(src), "probe/seen") || strings.Contains(string(src), "Seen.Use") {
+				t.Errorf("the test file of the release holds a hook dispatch (%v), and its serves mark no hook remote:\n%s", err, src)
 			}
 		}},
-		{"the release serves no callback", func(t testing.TB) {
+		{"the release serves the callbacks of kv and secrets and no probe", func(t testing.TB) {
 			src, err := RemoteSuiteTest(read(t, "dist/distribution.yaml"))
-			if err != nil || !strings.Contains(string(src), `{Name: "echoers"`) || strings.Contains(string(src), "Definition:") {
+			if err != nil || !strings.Contains(string(src), `{Name: "echoers"`) || !strings.Contains(string(src), `{Definition: "kv"`) || !strings.Contains(string(src), `{Definition: "secrets"`) || strings.Contains(string(src), `{Definition: "probe"`) {
 				t.Errorf("the test file of the release (%v):\n%s", err, src)
 			}
 		}},
 		{"a served major with no package of its own", func(t testing.TB) {
 			d := read(t, "dist/distribution.yaml")
 			d.Packages = nil
-			if _, err := RemoteSuiteTest(d); err == nil || !strings.Contains(err.Error(), "the served major echoers@0.2 is marked contrib, and the manifest names no package that ends in /def/echoers/v0") {
+			if _, err := RemoteSuiteTest(d); err == nil || !strings.Contains(err.Error(), "the served major blob@0.1 is marked callback, and the manifest names no package that ends in /def/blob/v0") {
 				t.Errorf("a served major with no package: %v", err)
 			}
 		}},
@@ -122,7 +128,7 @@ func TestTheMarksOfTheRemoteBinaryFailClosed(t *testing.T) {
 	links := func(drop string, more ...Package) []Package {
 		out := []Package{{ImportPath: "testing", Standard: true}}
 		for _, p := range []string{"/internal/remotesuite", "/sdk/def/echoers/v0/conformance", "/sdk/remote/def/echoers/v0", "/sdk/def/stampers/v0/conformance",
-			"/sdk/remote/def/stampers/v0", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
+			"/sdk/remote/def/stampers/v0", "/sdk/def/blob/v0/fake", "/sdk/def/kv/v0/fake", "/sdk/def/metrics/v0/fake", "/sdk/def/secrets/v0/fake", "/sdk/def/tracer/v0/fake", "/test/dist/def/probe/v0/fake", "/sdk/def/launch/v0/fake", "/sdk/def/sidecars/v0/fake", "/sdk/testkit/kerneltest"} {
 			if p != drop {
 				out = append(out, pkg(rootModule+p))
 			}

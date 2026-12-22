@@ -73,7 +73,7 @@ func testRelease(t *testing.T) string {
 		t.Fatal(err)
 	}
 	var progress bytes.Buffer
-	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), Out: filepath.Join(t.TempDir(), "first"), Progress: &progress}
+	q := builder.Request{Input: input, Root: testVersion, ModCache: src, Cache: filepath.Join(cache, "aiopsctl"), DSN: os.Getenv("AIOPS_TEST_DSN"), Out: filepath.Join(t.TempDir(), "first"), Progress: &progress}
 	first, err := builder.Build(ctx, q)
 	if err != nil {
 		t.Fatalf("the first phase: %v\n%s", err, progress.String())

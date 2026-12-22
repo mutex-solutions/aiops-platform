@@ -22,13 +22,20 @@ import (
 func TestLaunchConformance(t *testing.T) {
 	envOfSwitch := map[string]string{launch.AgentsPaused: EnvAgentsPaused, launch.TelemetryDisabled: EnvTelemetryDisabled}
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
-		f := newFixture(t, happyBundle, ModuleEntry{ID: s.Consumer.ID, Module: "example.test/conformance", Version: "v0.1.0", Plugin: s.Consumer})
+		f := newFixture(t, happyBundle+"    - {id: consumer, plugin: "+s.Consumer.ID+", roles: [api]}\n", ModuleEntry{ID: s.Consumer.ID, Module: "example.test/conformance", Version: "v0.1.0",
+			Plugin: s.Consumer, Provides: s.Module.Provides,
+			Durable: launch.Durable{Entries: s.Module.Durable.Entries, Catalog: s.Module.Durable.Catalog, Migrations: s.Schema.Migrations, Migrator: s.Schema.Migrator}})
 		f.dist.Consumers = []Binding{
 			{Key: launch.ProfileContextKey.Name(), Plugins: []string{LoaderID, s.Consumer.ID}},
 			{Key: launch.AppExitKey.Name(), Plugins: []string{s.Consumer.ID}},
 			{Key: launch.RemoteHandshakeKey.Name(), Plugins: []string{s.Consumer.ID}},
 			{Key: launch.SidecarsRecheckKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.ModuleTableKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.ModuleSchemasKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.DrainedKey.Name(), Plugins: []string{s.Consumer.ID}},
+			{Key: launch.AvailabilityRecheckKey.Name(), Plugins: []string{s.Consumer.ID}},
 		}
+		f.durable = map[string]string{"conformance-durable": conformance.DurableKey.Name()}
 		f.reg.Keys[s.Sidecars.Name()] = s.Sidecars
 		f.files["profiles/"+s.Profile+"/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
 		f.files[strings.TrimPrefix(conformance.ManifestDir, "/")+"/plugin.yaml"] = &fstest.MapFile{Data: []byte(conformance.ManifestText)}

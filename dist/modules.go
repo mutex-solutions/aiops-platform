@@ -7,21 +7,34 @@ import (
 
 	aiops "github.com/mutex-solutions/aiops-platform"
 	p0 "github.com/mutex-solutions/aiops-platform/loader"
-	p1 "github.com/mutex-solutions/aiops-platform/plugins/cli"
-	p2 "github.com/mutex-solutions/aiops-platform/plugins/clock"
-	p3 "github.com/mutex-solutions/aiops-platform/plugins/command-dist"
-	p4 "github.com/mutex-solutions/aiops-platform/plugins/command-key"
-	p5 "github.com/mutex-solutions/aiops-platform/plugins/command-plugin"
-	p6 "github.com/mutex-solutions/aiops-platform/plugins/command-profile"
-	p7 "github.com/mutex-solutions/aiops-platform/plugins/command-trust"
-	p8 "github.com/mutex-solutions/aiops-platform/plugins/config-refs"
-	p9 "github.com/mutex-solutions/aiops-platform/plugins/operations"
-	p10 "github.com/mutex-solutions/aiops-platform/plugins/readiness"
-	p11 "github.com/mutex-solutions/aiops-platform/plugins/reload"
-	p12 "github.com/mutex-solutions/aiops-platform/plugins/reload-socket"
-	p13 "github.com/mutex-solutions/aiops-platform/plugins/remote"
-	p14 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
-	p15 "github.com/mutex-solutions/aiops-platform/plugins/sidecars-static"
+	p1 "github.com/mutex-solutions/aiops-platform/plugins/blob-s3"
+	p2 "github.com/mutex-solutions/aiops-platform/plugins/cli"
+	p3 "github.com/mutex-solutions/aiops-platform/plugins/clock"
+	p4 "github.com/mutex-solutions/aiops-platform/plugins/command-dist"
+	p5 "github.com/mutex-solutions/aiops-platform/plugins/command-key"
+	p6 "github.com/mutex-solutions/aiops-platform/plugins/command-plugin"
+	p7 "github.com/mutex-solutions/aiops-platform/plugins/command-profile"
+	p8 "github.com/mutex-solutions/aiops-platform/plugins/command-trust"
+	p9 "github.com/mutex-solutions/aiops-platform/plugins/config-refs"
+	p10 "github.com/mutex-solutions/aiops-platform/plugins/durable"
+	p11 "github.com/mutex-solutions/aiops-platform/plugins/events-outbox"
+	p12 "github.com/mutex-solutions/aiops-platform/plugins/http-server"
+	p13 "github.com/mutex-solutions/aiops-platform/plugins/jobs-queue"
+	p14 "github.com/mutex-solutions/aiops-platform/plugins/kek-local-file"
+	p15 "github.com/mutex-solutions/aiops-platform/plugins/kv-postgres"
+	p16 "github.com/mutex-solutions/aiops-platform/plugins/limiter"
+	p17 "github.com/mutex-solutions/aiops-platform/plugins/operations"
+	p18 "github.com/mutex-solutions/aiops-platform/plugins/readiness"
+	p19 "github.com/mutex-solutions/aiops-platform/plugins/reload"
+	p20 "github.com/mutex-solutions/aiops-platform/plugins/reload-socket"
+	p21 "github.com/mutex-solutions/aiops-platform/plugins/remote"
+	p22 "github.com/mutex-solutions/aiops-platform/plugins/restart-policy"
+	p23 "github.com/mutex-solutions/aiops-platform/plugins/secrets"
+	p24 "github.com/mutex-solutions/aiops-platform/plugins/sidecars-static"
+	p25 "github.com/mutex-solutions/aiops-platform/plugins/sql-platform"
+	p26 "github.com/mutex-solutions/aiops-platform/plugins/sql-postgres"
+	p27 "github.com/mutex-solutions/aiops-platform/plugins/telemetry"
+	p28 "github.com/mutex-solutions/aiops-platform/plugins/tenant-handle"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -31,21 +44,34 @@ import (
 func Modules() []Module {
 	return []Module{
 		{Plugin: p0.New(), Manifest: Manifest(aiops.Manifests, "loader")},
-		{Plugin: p1.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/cli")},
-		{Plugin: p2.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/clock")},
-		{Plugin: p3.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-dist")},
-		{Plugin: p4.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-key")},
-		{Plugin: p5.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-plugin")},
-		{Plugin: p6.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-profile")},
-		{Plugin: p7.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-trust")},
-		{Plugin: p8.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/config-refs")},
-		{Plugin: p9.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/operations")},
-		{Plugin: p10.New(), Manifest: Manifest(aiops.Manifests, "plugins/readiness")},
-		{Plugin: p11.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload")},
-		{Plugin: p12.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload-socket")},
-		{Plugin: p13.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remote")},
-		{Plugin: p14.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
-		{Plugin: p15.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sidecars-static")},
+		{Plugin: p1.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/blob-s3")},
+		{Plugin: p2.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/cli")},
+		{Plugin: p3.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/clock")},
+		{Plugin: p4.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-dist")},
+		{Plugin: p5.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-key")},
+		{Plugin: p6.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-plugin")},
+		{Plugin: p7.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-profile")},
+		{Plugin: p8.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/command-trust")},
+		{Plugin: p9.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/config-refs")},
+		{Plugin: p10.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/durable")},
+		{Plugin: p11.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/events-outbox")},
+		{Plugin: p12.New(), Manifest: Manifest(aiops.Manifests, "plugins/http-server")},
+		{Plugin: p13.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/jobs-queue")},
+		{Plugin: p14.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/kek-local-file")},
+		{Plugin: p15.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/kv-postgres")},
+		{Plugin: p16.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/limiter")},
+		{Plugin: p17.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/operations")},
+		{Plugin: p18.New(), Manifest: Manifest(aiops.Manifests, "plugins/readiness")},
+		{Plugin: p19.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload")},
+		{Plugin: p20.New(), Manifest: Manifest(aiops.Manifests, "plugins/reload-socket")},
+		{Plugin: p21.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/remote")},
+		{Plugin: p22.New(), Manifest: Manifest(aiops.Manifests, "plugins/restart-policy")},
+		{Plugin: p23.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/secrets")},
+		{Plugin: p24.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sidecars-static")},
+		{Plugin: p25.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sql-platform")},
+		{Plugin: p26.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/sql-postgres")},
+		{Plugin: p27.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/telemetry")},
+		{Plugin: p28.Plugin, Manifest: Manifest(aiops.Manifests, "plugins/tenant-handle")},
 	}
 }
 
@@ -53,5 +79,5 @@ func Modules() []Module {
 // remote plugin into its plugin value: Proxy of the package that declares aiops/remote, or
 // nil for a table that holds none (ADR-044 decision 39).
 func Remote() func(manifest []byte, load time.Duration, report func(string)) (kernel.Plugin, error) {
-	return p13.Proxy
+	return p21.Proxy
 }

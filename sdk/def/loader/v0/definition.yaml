@@ -5,14 +5,16 @@
 # optional EntrySpec.Origin, so a plugin built for 0.1 is admitted.
 # 0.3 adds the optional Entry.RemoteReason of a mounted proxy (ADR-063
 # decision 12). Suite revision 3 checks its lifetime on the entry, on a
-# FAILED row and on a PENDING one.
+# FAILED row and on a PENDING one. 0.4 adds OriginScope, the kernel.Scope of the
+# loader key that carries each row's origin artifact, nested children included
+# (ADR-064 decision 3). compatibleFrom stays 0.1. Suite revision 4 checks it.
 key: loader
-version: "0.3"
+version: "0.4"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 3
+suite: 4
 hooks:
   loader/patch-context: {stages: [default], access: sealed, remote: "no"}
   loader/entry-init: {stages: [default], access: sealed, remote: "no"}

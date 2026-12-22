@@ -34,9 +34,9 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.4"
+  pluginApi: "0.6"
   definitions:
     clock: ["0.1"]
     echoers: ["0.2"]
-    launch: ["0.6"]
+    launch: ["0.7"]
     stampers: ["0.2"]

@@ -45,9 +45,8 @@ import (
 // images of the Setup.
 func TestConformance(t *testing.T) { conformance.Run(t, MountOperations) }
 
-// pendingFails marks the cases of operations 0.6 that the row does not pass yet, each
-// with why (ADR-063 decision 29). It is empty: the Python template of echoers landed with
-// the template and the example of T4, and the case of it joins Run.
+// pendingFails marks the cases of operations 0.6 and 0.7 that the row does not pass yet,
+// each with why (ADR-063 decision 29). It is empty: every case of 0.7 is in Run.
 var pendingFails = expectfail.Set{}
 
 // TestPendingConformance runs the cases of operations 0.6 apart from Run, which the
@@ -63,7 +62,7 @@ func TestPendingConformance(t *testing.T) {
 // check does.
 func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	home := filepath.Join(t.TempDir(), "home")
-	served := s.Result != nil || s.Socket != ""
+	served := s.Result != nil || s.Socket != "" || s.Purge != nil
 	if served {
 		home = shortHome(t)
 	}
@@ -76,7 +75,7 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 		remote(t, s, home, reg)
 	}
 	if served {
-		serve(t, home, s.Result, s.Socket)
+		serve(t, home, s.Result, s.Socket, s.Purge)
 	}
 	if s.Interrupted {
 		interrupted(t, home)
@@ -296,9 +295,9 @@ func (box) Release(context.Context, string) (launch.Release, error) {
 
 // serve makes a home in which a process runs dev and answers each submission on its
 // socket with the result queued, then res (ADR-062 decisions 6 and 9), or as socket
-// says (conformance.Setup), and returns it. The home is under the system's temporary
+// says (conformance.Setup), and a purge as purge says. The home is under the system's temporary
 // directory, so its socket path stays under the 107 bytes of Linux.
-func serve(t *testing.T, home string, res *reload.WireResult, socket string) {
+func serve(t *testing.T, home string, res *reload.WireResult, socket string, purge func(string) reload.Reply) {
 	t.Helper()
 	run := filepath.Join(home, reload.RunDir)
 	if err := os.MkdirAll(run, 0o700); err != nil {
@@ -327,6 +326,12 @@ func serve(t *testing.T, home string, res *reload.WireResult, socket string) {
 			line, _ := bufio.NewReader(c).ReadBytes('\n')
 			q, _ := reload.DecodeRequest(line)
 			switch queued := (&reload.WireResult{ID: id, Status: reload.Queued}); {
+			case q.Op == reload.OpPurge && purge != nil:
+				_, _ = c.Write(reload.Line(purge(q.Scope)))
+			case q.Op == reload.OpPurge && socket == def.VerdictUnknown: // nothing until the client goes
+				_, _ = io.Copy(io.Discard, c)
+			case q.Op == reload.OpPurge:
+				reply(c, nil, reload.NewError("no durable row serves this process", reload.CauseUnavailable))
 			case socket == def.SubmitRefused:
 				reply(c, nil, reload.NewError("the queue is full", reload.CauseQueueFull))
 			case socket == def.NoFinalResult && q.Op == reload.OpAwait:

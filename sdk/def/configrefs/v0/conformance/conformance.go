@@ -8,14 +8,19 @@
 // method set: after the provider's release the consumer it served is released, a
 // read of the key fails with kernel.ErrInactive and so does Check on the value it
 // was given ("No use after release", 07-c4-plugin-sdk.md §4.3); the provided value
-// has no method outside the interface. Each obligation has an id, the first word of
+// has no method outside the interface. Both halves hold the registry of the same provider,
+// configrefs.ResolversKey, to the references of the scheme secret (ADR-064 decision 38).
+// Each obligation has an id, the first word of
 // its case's name. The package imports the standard library, sdk/kernel and
 // definitions only.
 package conformance
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,6 +117,100 @@ func Run(t *testing.T, mount Mount) {
 				}
 			}
 		})
+
+		rec.Run(t, "configrefs.O4 a registered resolver answers with the row of the reference", func(t *testing.T) {
+			u, s := use(t, mount), &store{}
+			r := register(t, u.root, s.resolve)
+			secret := launch.Ref{Scheme: "secret", Name: "held", Entry: r.entry, Origin: "acme/pack"}
+			var got any
+			tree := map[string]any{"a": []any{secret, "literal"}, "b": ref(set)}
+			if err := u.dr.Check(t.Context(), tree, func(v any) error { got = v; return nil }); err != nil {
+				t.Fatalf("Check(%v) = %v", tree, err)
+			}
+			if !resolvedFrom(tree, got) || got.(map[string]any)["a"].([]any)[0] != secretValue {
+				t.Errorf("decode got %v, want the value of the resolver in the tree", got)
+			}
+			if want := (asked{r.entry, "acme/pack", "held"}); len(s.asked) != 1 || s.asked[0] != want {
+				t.Errorf("the resolver was asked %+v, want %+v once", s.asked, want)
+			}
+			// A name that the scope does not hold, and a store that fails.
+			for _, name := range []string{"absent", "broken"} {
+				secret.Name = name
+				err := u.dr.Check(t.Context(), secret, nil)
+				if !errors.Is(err, configrefs.ErrUnresolved) || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), secretValue) {
+					t.Errorf("Check of the name %s = %v, want ErrUnresolved, the reference and no value", name, err)
+				}
+			}
+		})
+
+		rec.Run(t, "configrefs.O5 a scheme has one resolver at a time", func(t *testing.T) {
+			u, s := use(t, mount), &store{}
+			_, any, _ := deftest.Consume(t, u.root, configrefs.ResolversKey)
+			if err := u.dr.Check(t.Context(), launch.Ref{Scheme: "secret", Name: set, Entry: entryOf(t, any)}, nil); !errors.Is(err, configrefs.ErrUnresolved) {
+				t.Errorf("Check before any resolver registered = %v, want ErrUnresolved", err)
+			}
+			first := register(t, u.root, s.resolve)
+			_, c, second := deftest.Consume(t, u.root, configrefs.ResolversKey)
+			if err := second.Register(c, "secret", s.resolve); !errors.Is(err, configrefs.ErrSchemeTaken) {
+				t.Errorf("a second resolver: %v, want ErrSchemeTaken", err)
+			}
+			if got := second.Inventory(); !slices.Equal(got, []string{"secret"}) {
+				t.Errorf("Inventory with a resolver = %v", got)
+			}
+			secret := launch.Ref{Scheme: "secret", Name: "held", Entry: first.entry}
+			if err := u.dr.Check(t.Context(), secret, nil); err != nil {
+				t.Errorf("Check after the refusal = %v", err)
+			}
+			deftest.Dispose(t, u.root, first.fiber)
+			if got := second.Inventory(); len(got) != 0 {
+				t.Errorf("Inventory once the fiber of the resolver ended = %v", got)
+			}
+			if err := u.dr.Check(t.Context(), secret, nil); !errors.Is(err, configrefs.ErrUnresolved) {
+				t.Errorf("Check once the fiber of the resolver ended = %v, want ErrUnresolved", err)
+			}
+			if err := second.Register(c, "secret", s.resolve); err != nil {
+				t.Errorf("Register once the scheme is free = %v", err)
+			}
+			if err := u.dr.Check(t.Context(), secret, nil); err != nil {
+				t.Errorf("Check with the new resolver = %v", err)
+			}
+		})
+
+		rec.Run(t, "configrefs.O6 another scheme takes no resolver", func(t *testing.T) {
+			u, s := use(t, mount), &store{}
+			_, c, r := deftest.Consume(t, u.root, configrefs.ResolversKey)
+			for _, scheme := range []string{"env", "file", "flag", "vault", ""} {
+				if err := r.Register(c, scheme, s.resolve); !errors.Is(err, configrefs.ErrScheme) {
+					t.Errorf("Register of the scheme %q = %v, want ErrScheme", scheme, err)
+				}
+			}
+			if err := r.Register(c, "secret", nil); err == nil {
+				t.Error("a nil resolver was registered")
+			}
+			if err := u.dr.Check(t.Context(), ref(set), nil); err != nil || len(s.asked) != 0 {
+				t.Errorf("Check of an env reference = %v, the resolver was asked %+v", err, s.asked)
+			}
+		})
+
+		rec.Run(t, "configrefs.O7 a refused reference fails with its reason and asks no resolver", func(t *testing.T) {
+			u, s := use(t, mount), &store{}
+			r := register(t, u.root, s.resolve)
+			for _, tc := range []struct {
+				ref launch.Ref
+				why string
+			}{
+				{launch.Ref{Scheme: "secret", Name: "held", Entry: r.entry, Refused: "the reason of the launcher"}, "the reason of the launcher"},
+				{launch.Ref{Scheme: "secret", Name: "held", Origin: "acme/pack"}, "held"}, // it names no row
+			} {
+				err := u.dr.Check(t.Context(), []any{tc.ref}, nil)
+				if !errors.Is(err, configrefs.ErrUnresolved) || !strings.Contains(err.Error(), tc.why) {
+					t.Errorf("Check(%+v) = %v, want ErrUnresolved with %q", tc.ref, err, tc.why)
+				}
+			}
+			if len(s.asked) != 0 {
+				t.Errorf("the resolver was asked %+v", s.asked)
+			}
+		})
 	})
 
 	rec.Run(t, "guard", func(t *testing.T) {
@@ -129,6 +228,26 @@ func Run(t *testing.T, mount Mount) {
 		rec.Run(t, "configrefs.G2 no side door", func(t *testing.T) {
 			if doors := deftest.SideDoors[configrefs.DryRun](use(t, mount).dr); len(doors) > 0 {
 				t.Errorf("the provided value has methods outside configrefs.DryRun: %v", doors)
+			}
+		})
+
+		rec.Run(t, "configrefs.G3 Register after release fails with ErrInactive", func(t *testing.T) {
+			u, s := use(t, mount), &store{}
+			gone, c, r := deftest.Consume(t, u.root, configrefs.ResolversKey)
+			_, live, _ := deftest.Consume(t, u.root, configrefs.ResolversKey)
+			if doors := deftest.SideDoors[configrefs.Resolvers](r); len(doors) > 0 {
+				t.Errorf("the provided value has methods outside configrefs.Resolvers: %v", doors)
+			}
+			deftest.Dispose(t, u.root, gone)
+			if err := r.Register(c, "secret", s.resolve); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Register for a fiber that ended = %v, want ErrInactive", err)
+			}
+			if err := u.dr.Check(t.Context(), launch.Ref{Scheme: "secret", Name: "held", Entry: entryOf(t, live)}, nil); !errors.Is(err, configrefs.ErrUnresolved) {
+				t.Errorf("Check after the refusal = %v, want ErrUnresolved", err)
+			}
+			deftest.Dispose(t, u.root, u.provider)
+			if err := r.Register(live, "secret", s.resolve); !errors.Is(err, kernel.ErrInactive) {
+				t.Errorf("Register after the release of the provider = %v, want ErrInactive", err)
 			}
 		})
 	})
@@ -181,4 +300,52 @@ func use(t *testing.T, mount Mount) *user {
 	u.root, u.provider = mount(t, Setup{Env: map[string]string{set: value}})
 	_, u.c, u.dr = deftest.Consume(t, u.root, configrefs.Key)
 	return u
+}
+
+// secretValue is what the store of the suite holds under "held".
+const secretValue = "conformance-secret-7c4"
+
+// asked is one call of the suite's resolver, and store the resolver with its calls. The
+// cases call it from their own goroutine alone.
+type asked struct {
+	entry        kernel.Entry
+	origin, name string
+}
+
+type store struct{ asked []asked }
+
+func (s *store) resolve(_ context.Context, entry kernel.Entry, origin, name string) (string, error) {
+	s.asked = append(s.asked, asked{entry, origin, name})
+	switch name {
+	case "held":
+		return secretValue, nil
+	case "broken":
+		return secretValue, errors.New("the store does not answer")
+	}
+	return secretValue, fmt.Errorf("no row: %w", configrefs.ErrUnresolved)
+}
+
+// registrant is a consumer that registered a resolver, with its own entry, which the
+// cases give to a reference as that of its row.
+type registrant struct {
+	fiber *kernel.Fiber
+	entry kernel.Entry
+}
+
+func register(t *testing.T, root *kernel.Root, r configrefs.Resolve) registrant {
+	t.Helper()
+	f, c, rs := deftest.Consume(t, root, configrefs.ResolversKey)
+	if err := rs.Register(c, "secret", r); err != nil {
+		t.Fatalf("Register = %v", err)
+	}
+	return registrant{f, entryOf(t, c)}
+}
+
+func entryOf(t *testing.T, c *kernel.Context) kernel.Entry {
+	t.Helper()
+	e, ok := kernel.EntryOf(c)
+	if !ok || e == (kernel.Entry{}) {
+		t.Fatal("a mounted fiber has no entry")
+	}
+	return e
 }

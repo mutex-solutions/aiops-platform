@@ -5,30 +5,16 @@ package authoring
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
-	"testing/fstest"
-	"time"
 
-	"github.com/mutex-solutions/aiops-platform/boot"
+	"github.com/mutex-solutions/aiops-platform/cmd/aiopsctl/smokeboot"
 	"github.com/mutex-solutions/aiops-platform/internal/builder"
-	"github.com/mutex-solutions/aiops-platform/internal/runfile"
-	"github.com/mutex-solutions/aiops-platform/internal/serve"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
@@ -38,12 +24,16 @@ import (
 // module at the version and sum that the artifact records, resolved through the module
 // source against that sum, whose tests the builder runs on the release's build list, and
 // step 5 of plugin check, as smoke runs it; the manifest records the statement of the
-// suites that ran. What it wrote is removed. It takes the local path: the builder image's
+// suites that ran. What it wrote and the test stores that it started are removed. It takes the local path: the builder image's
 // aiopsctl runs dist build, which runs no suite of a registry, so the image path answers
 // that the step is not carried.
 func (t Tools) verify(ctx context.Context, q launch.BuildRequest) (launch.Built, error) {
 	switch q.Builder {
 	case "image":
+		if in := containerTestInputs(stores{q.DSN, q.S3, q.Network}); in.dsn == "" || in.s3 == "" {
+			return launch.Built{}, fmt.Errorf("%w: plugin verify of in-process code on the image path needs --dsn (or AIOPS_TEST_DSN) and --s3 (or %s), the URLs of its test stores, and runs step 5 of plugin check on the local path: --builder local runs them (ADR-060 decision 46; ADR-064 decision 37)",
+				launch.ErrNotCarried, builder.S3Var)
+		}
 		return launch.Built{}, fmt.Errorf("%w: plugin verify of in-process code runs step 5 of plugin check on the local path, and the builder image runs no suite: --builder local runs them (ADR-060 decision 46)",
 			launch.ErrNotCarried)
 	case "local":
@@ -72,7 +62,12 @@ func (t Tools) verify(ctx context.Context, q launch.BuildRequest) (launch.Built,
 	if err := os.WriteFile(yaml, site, 0o600); err != nil {
 		return launch.Built{}, err
 	}
-	r, err := builder.Build(ctx, builder.Request{DistYAML: yaml, Verify: true, Release: t.Signed, ModCache: q.ModCache, Mirrors: q.Mirrors,
+	in, stop, err := t.testStores(ctx, builder.SiteNeeds(yaml, q.ModCache), stores{q.DSN, q.S3, ""}, false)
+	if err != nil {
+		return launch.Built{}, err
+	}
+	defer stop()
+	r, err := builder.Build(ctx, builder.Request{DistYAML: yaml, Verify: true, Release: t.Signed, ModCache: q.ModCache, Mirrors: q.Mirrors, DSN: in.dsn, S3: in.s3,
 		Proxy: os.Getenv("GOPROXY"), Out: filepath.Join(tmp, "build"), Cache: filepath.Join(cache, "aiopsctl"), Progress: t.Progress})
 	return launch.Built{Manifest: r.Manifest}, err
 }
@@ -80,16 +75,22 @@ func (t Tools) verify(ctx context.Context, q launch.BuildRequest) (launch.Built,
 // smoke is the build of plugin smoke (ADR-044 decision 1; ADR-060 decision 58, reading
 // 1): the throwaway distribution of the release that q.Against names and the module of
 // the plugin directory, then the boot of its test-only profile. On the image path the
-// image's aiopsctl runs both, the boot inside its container, and prints the rows.
+// image's aiopsctl runs both, the boot inside its container, and prints the rows. The
+// profile holds aiops-base, so each path has both test stores (testStores).
 func (t Tools) smoke(ctx context.Context, q launch.BuildRequest) (launch.Built, error) {
+	if q.Builder != "image" && q.Builder != "local" {
+		return launch.Built{}, fmt.Errorf("the builder is image or local, not %q", q.Builder)
+	}
+	in, stop, err := t.testStores(ctx, builder.SmokeNeeds, stores{q.DSN, q.S3, q.Network}, q.Builder == "image")
+	if err != nil {
+		return launch.Built{}, err
+	}
+	defer stop()
 	if q.Builder == "image" {
 		var out bytes.Buffer
 		_, err := builder.RunImage(ctx, builder.ImageRequest{Smoke: q.Plugin, Against: q.Against, ModCache: q.ModCache, Mirrors: q.Mirrors,
-			Progress: t.Progress, Stdout: &out})
+			DSN: in.dsn, S3: in.s3, Network: in.network, Progress: t.Progress, Stdout: &out})
 		return launch.Built{Rows: ParseRows(out.String())}, err
-	}
-	if q.Builder != "local" {
-		return launch.Built{}, fmt.Errorf("the builder is image or local, not %q", q.Builder)
 	}
 	tmp, err := os.MkdirTemp("", "aiopsctl-smoke-")
 	if err != nil {
@@ -100,12 +101,12 @@ func (t Tools) smoke(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 	if err != nil {
 		return launch.Built{}, err
 	}
-	r, err := builder.Build(ctx, builder.Request{Smoke: q.Plugin, Against: q.Against, Release: t.Signed, ModCache: q.ModCache, Mirrors: q.Mirrors,
+	r, err := builder.Build(ctx, builder.Request{Smoke: q.Plugin, Against: q.Against, Release: t.Signed, ModCache: q.ModCache, Mirrors: q.Mirrors, DSN: in.dsn, S3: in.s3,
 		Proxy: os.Getenv("GOPROXY"), Out: filepath.Join(tmp, "build"), Cache: filepath.Join(cache, "aiopsctl"), Progress: t.Progress})
 	if err != nil {
 		return launch.Built{}, err
 	}
-	rows, err := Boot(ctx, r.Aiops, r.Manifest, q.Plugin, filepath.Join(tmp, "home"), t.Progress)
+	rows, err := BootWithDSN(ctx, r.Aiops, r.Manifest, q.Plugin, filepath.Join(tmp, "home"), in.dsn, t.Progress)
 	return launch.Built{Manifest: r.Manifest, Rows: rows}, err
 }
 
@@ -128,104 +129,25 @@ func ParseRows(out string) []launch.RowWait {
 	return rows
 }
 
-// smokeBound bounds the boot of the test-only profile and its stop.
-const smokeBound = 2 * time.Minute
-
-// Boot boots the test-only profile of plugin smoke with the server aiops in a new home:
-// the aiops-core bundle that the server ships (ADR-060 decision 27), the release's, and
-// the bundle of the plugin in dir, each of whose rows a --patch file enables and which
-// disables reload-socket, as nothing submits in smoke (ADR-060 decision 58, reading 1;
-// ADR-062 decision 27). It
-// returns each row's state and what it waits for once the boot settled, from
-// run/status.json, and stops the server; a row of the plugin that did not mount, as one
-// the gate denied, fails it. The home trusts the distribution whose signed manifest
-// the server embeds, manifest, which this smoke built: trust.yaml lists a throwaway key
-// among distributions, and the record of the manifest names it, as dist use writes it
-// once a signature verifies; boot verifies no signature (ADR-020 decisions 10 and 12).
+// Boot boots the test-only profile of plugin smoke with the DSN of AIOPS_TEST_DSN; see
+// BootWithDSN.
 func Boot(ctx context.Context, aiops string, manifest []byte, dir, home string, progress io.Writer) ([]launch.RowWait, error) {
-	bundle, err := os.ReadFile(filepath.Join(dir, "bundle.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	id, digest := sha256.Sum256(der), sha256.Sum256(manifest)
-	pub := strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
-	trust := "distributions:\n  - key: |\n      " + strings.ReplaceAll(pub, "\n", "\n      ") + "\n"
-	record := fmt.Sprintf("kind: distribution\ndigest: sha256:%x\nsigner: %s\n", digest, base64.StdEncoding.EncodeToString(id[:]))
-	// The rows of the plugin's bundle, by their ids in the profile.
-	alone := fstest.MapFS{"profiles/smoke/profile.yaml": {Data: []byte("bundles: [plugin]\n")}, "bundles/plugin/bundle.yaml": {Data: bundle}}
-	c, _, err := boot.Compose(boot.Sources{Profile: "smoke", Home: alone, Bundles: alone}, boot.Options{})
-	if err != nil {
-		return nil, err
-	}
-	patch := "# plugin smoke: the rows of the plugin enabled, and reload-socket disabled (ADR-062 decision 27).\n- {id: reload-socket, enabled: false}\n"
-	for _, r := range c.Rows {
-		patch += fmt.Sprintf("- {id: %q, enabled: true}\n", r.ID)
-	}
-	files := map[string][]byte{"profiles/smoke/profile.yaml": []byte("bundles: [aiops-core, plugin]\n"), "bundles/plugin/bundle.yaml": bundle,
-		"smoke.patch.yml": []byte(patch), "trust.yaml": []byte(trust),
-		fmt.Sprintf("verified/sha256-%x/record.yaml", digest): []byte(record), "verified/current": fmt.Appendf(nil, "sha256:%x\n", digest)}
-	for name, data := range files {
-		p := filepath.Join(home, filepath.FromSlash(name))
-		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, data, 0o600)); err != nil {
-			return nil, err
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, smokeBound)
-	defer cancel()
-	var out bytes.Buffer
-	cmd := exec.Command(aiops, "--profile", "smoke", "--home", home, "--patch", filepath.Join(home, "smoke.patch.yml"))
-	cmd.Env, cmd.Stdout, cmd.Stderr = []string{"HOME=" + home}, &out, &out
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	defer func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-exited:
-		case <-time.After(smokeBound):
-			_ = cmd.Process.Kill()
-			<-exited
-		}
-		fmt.Fprintf(progress, "smoke: the server of the throwaway distribution:\n%s", out.String())
-	}()
-	status := filepath.Join(runfile.Dir(home), serve.StatusFile)
-	for tick := time.NewTicker(50 * time.Millisecond); ; {
-		var s serve.Status
-		b, err := os.ReadFile(status)
-		if err == nil && json.Unmarshal(b, &s) == nil && (s.Phase == string(boot.PhaseRunning) || s.Phase == string(boot.PhaseStopped)) {
-			var rows []launch.RowWait
-			mounted := map[string]bool{}
-			for _, r := range s.Rows {
-				rows, mounted[r.ID] = append(rows, launch.RowWait{ID: r.ID, State: kernel.State(r.State), WaitsFor: r.WaitsFor}), true
-			}
-			if s.Phase == string(boot.PhaseStopped) {
-				return rows, fmt.Errorf("the test-only profile did not boot: exit %d: %s", s.Exit, s.Detail)
-			}
-			var missing []string
-			for _, r := range c.Rows {
-				if !mounted[r.ID] {
-					missing = append(missing, r.ID)
-				}
-			}
-			if len(missing) > 0 {
-				return rows, fmt.Errorf("the rows %s of the plugin did not mount in the test-only profile: the server says why", strings.Join(missing, ", "))
-			}
-			return rows, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("the test-only profile did not boot within %s: %w", smokeBound, ctx.Err())
-		case err := <-exited:
-			exited <- err
-			return nil, fmt.Errorf("the server of the throwaway distribution exited before it ran the test-only profile: %v: %s", err, strings.TrimSpace(out.String()))
-		case <-tick.C:
-		}
-	}
+	return smokeboot.Boot(ctx, aiops, manifest, dir, home, progress)
+}
+
+// BootWithDSN boots the test-only profile of plugin smoke with the throwaway PostgreSQL
+// database of smokeboot; see smokeboot.BootWithDSN.
+func BootWithDSN(ctx context.Context, aiops string, manifest []byte, dir, home, dsn string, progress io.Writer) ([]launch.RowWait, error) {
+	return smokeboot.BootWithDSN(ctx, aiops, manifest, dir, home, dsn, progress)
+}
+
+// ApplyBootstrap applies the bootstrap of the site database roles to the throwaway
+// database; see smokeboot.ApplyBootstrap.
+func ApplyBootstrap(ctx context.Context, dsn, prefix string) error {
+	return smokeboot.ApplyBootstrap(ctx, dsn, prefix)
+}
+
+// BootstrapDSN returns the DSN of one bootstrap principal; see smokeboot.BootstrapDSN.
+func BootstrapDSN(dsn, prefix, principal string) (string, error) {
+	return smokeboot.BootstrapDSN(dsn, prefix, principal)
 }

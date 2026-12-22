@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package httpserver_test
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	nethttp "net/http"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	httpserver "github.com/mutex-solutions/aiops-platform/plugins/http-server"
+	composition "github.com/mutex-solutions/aiops-platform/sdk/def/composition/v0"
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+)
+
+var listeners = []httpdef.Listener{httpdef.Public, httpdef.Internal, httpdef.Edge}
+
+func on(l httpdef.Listener, pattern string) httpdef.Route {
+	return httpdef.Route{Listener: l, Pattern: pattern, Handler: nethttp.NotFoundHandler()}
+}
+
+// user mounts a row that needs http and also, and registers the routes. It has no entry in
+// the table of the site, so the table answers for it as for the plugin of the row.
+func (s *site) user(also []kernel.Dep, routes ...httpdef.Route) *kernel.Fiber {
+	return s.root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/user", Inject: append(also, kernel.Need(httpdef.Key)),
+		Apply: func(c *kernel.Context, _ any) error {
+			for _, r := range routes {
+				if err := httpdef.Key.Of(c).Handle(c, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}), nil)
+}
+
+// status asks for path and fails unless the answer is want.
+func (s *site) status(l httpdef.Listener, path string, want int) {
+	s.t.Helper()
+	res := s.do(l, httptest.NewRequest("GET", path, nil))
+	res.Body.Close()
+	if res.StatusCode != want {
+		s.t.Errorf("GET %s on %s = %d; want %d", path, l, res.StatusCode, want)
+	}
+}
+
+func (s *site) dispose(f *kernel.Fiber) {
+	s.t.Helper()
+	if err := f.Dispose(s.t.Context()); err != nil {
+		s.t.Fatal(err)
+	}
+	_ = f.Await(s.t.Context()) // of a fiber whose Apply failed it is that error
+	_ = s.root.Settle(s.t.Context())
+}
+
+func TestRoleOpensItsListeners(t *testing.T) {
+	for role, want := range map[string][]httpdef.Listener{
+		"": listeners, "all": listeners, "api": {httpdef.Public, httpdef.Internal}, "edge": {httpdef.Edge}, "worker": nil,
+	} {
+		t.Run("role "+role, func(t *testing.T) {
+			s := newSite(t, role)
+			s.active(httpserver.New())
+			for _, l := range listeners {
+				f := s.user(nil, on(l, "GET /x"))
+				err := f.Await(t.Context())
+				if !slices.Contains(want, l) {
+					if !errors.Is(err, httpdef.ErrListener) || s.addr(l) != "" {
+						t.Errorf("Handle on %s = %v at %q; want ErrListener and no listener", l, err, s.addr(l))
+					}
+					continue
+				}
+				if err != nil {
+					t.Errorf("Handle on %s = %v", l, err)
+				}
+				s.status(l, "/x", nethttp.StatusUnauthorized)
+			}
+		})
+	}
+}
+
+func TestTakenAddressFailsApply(t *testing.T) {
+	taken, err := net.Listen("tcp", anyPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	s := newSite(t, "")
+	p := httpserver.New()
+	f := s.root.Plugin(p, listen(anyPort, taken.Addr().String(), anyPort))
+	if err := f.Await(t.Context()); err == nil || !strings.Contains(err.Error(), "the internal listener") || !strings.Contains(err.Error(), taken.Addr().String()) {
+		t.Fatalf("Apply on a taken address = %v; want it to name the listener and the address", err)
+	}
+	s.dispose(f)
+	// The listener that opened first is closed again, and the row mounts once the address is free.
+	free := taken.Addr().String()
+	taken.Close()
+	if err := s.root.Plugin(p, listen(anyPort, free, anyPort)).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.addr(httpdef.Internal); got != free {
+		t.Errorf("the internal listener is at %q; want %q", got, free)
+	}
+}
+
+func TestConfigNamesThreeAddresses(t *testing.T) {
+	for _, bad := range []string{"", "127.0.0.1", "127.0.0.1:http", "127.0.0.1:70000"} {
+		s := newSite(t, "edge")
+		if err := s.root.Plugin(httpserver.New(), listen(anyPort, bad, anyPort)).Await(t.Context()); err == nil || !strings.Contains(err.Error(), "listen.internal") {
+			t.Errorf("listen.internal %q = %v; want it refused by name", bad, err)
+		}
+	}
+}
+
+func descriptors(t *testing.T) int {
+	t.Helper()
+	es, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("no /proc/self/fd on this system")
+	}
+	return len(es)
+}
+
+func TestUnloadClosesListeners(t *testing.T) {
+	s := newSite(t, "")
+	p := httpserver.New()
+	s.dispose(s.active(p)) // what the first use of the network opens for good
+	goroutines, before := runtime.NumGoroutine(), descriptors(t)
+	for range 3 {
+		f := s.active(p)
+		var conns []net.Conn
+		for _, l := range listeners { // each holds a connection that stays open
+			c, err := net.Dial("tcp", s.addr(l))
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+			fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+			if _, err := c.Read(make([]byte, 512)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := time.Now()
+		s.dispose(f)
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("the unload took %s beside idle connections", d)
+		}
+		for i, l := range listeners {
+			if c, err := net.Dial("tcp", s.addr(l)); err == nil {
+				c.Close()
+				t.Errorf("the %s listener is still open after the unload", l)
+			}
+			_ = conns[i].SetReadDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.Copy(io.Discard, conns[i]); err != nil {
+				t.Errorf("a connection of %s was not closed: %v", l, err)
+			}
+			conns[i].Close()
+		}
+	}
+	for end := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > goroutines || descriptors(t) > before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d goroutines and %d descriptors after three rounds; want %d and %d", runtime.NumGoroutine(), descriptors(t), goroutines, before)
+		}
+	}
+}
+
+// A client that connected and sends nothing, or never ends its request, holds no unload
+// past its bound.
+func TestUnloadCutsAClientThatHangs(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, "")
+	f := s.active(httpserver.New())
+	for _, request := range []string{"", "GET / HTTP/1.1\r\n", "POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n12"} {
+		c, err := net.Dial("tcp", s.addr(httpdef.Public))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if _, err := io.WriteString(c, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // the server has read them
+	start := time.Now()
+	s.dispose(f)
+	if d := time.Since(start); d > 4500*time.Millisecond {
+		t.Errorf("the unload took %s; want less than the 5 s of a restart", d)
+	}
+}
+
+// A request that is refused is answered while its body is still on its way.
+func TestSlowBodyIsAnswered(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, "")
+	s.active(httpserver.New())
+	if err := s.user(nil, on(httpdef.Public, "POST /x")).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.Dial("tcp", s.addr(httpdef.Public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprintf(c, "POST /x HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n12")
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	b, err := io.ReadAll(c)
+	if err != nil || !strings.HasPrefix(string(b), "HTTP/1.1 401 ") {
+		t.Errorf("a request whose body never ends = %q, %v; want 401 and the end of the connection", b, err)
+	}
+}
+
+// A declared route answers 503 over a restart of http-server too, while its owner waits for
+// another key.
+func TestRestartKeepsTheDeclaredRoutes(t *testing.T) {
+	s := newSite(t, "")
+	p := httpserver.New()
+	f := s.active(p)
+	key := kernel.NewKey[int]("test.key", 0)
+	provider := kernel.Define(kernel.Plugin{ID: "aiops-test/key", Provides: []kernel.AnyKey{key},
+		Apply: func(c *kernel.Context, _ any) error { return key.Provide(c, 1) }})
+	k := s.root.Plugin(provider, nil)
+	s.keep(httpserver.ID, "", true)
+	u := s.user([]kernel.Dep{kernel.Need(key)}, on(httpdef.Public, "GET /x"))
+	if err := errors.Join(k.Await(t.Context()), u.Await(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	s.status(httpdef.Public, "/x", nethttp.StatusUnauthorized)
+	s.dispose(k)
+	s.status(httpdef.Public, "/x", nethttp.StatusServiceUnavailable)
+	s.dispose(f)
+	s.active(p)
+	s.status(httpdef.Public, "/x", nethttp.StatusServiceUnavailable)
+	if err := s.root.Plugin(provider, nil).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.root.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.status(httpdef.Public, "/x", nethttp.StatusUnauthorized)
+}
+
+// A disabled row declares no route, and declares it again once it is enabled, even while it
+// waits for a key.
+func TestDisabledOwnerDeclaresNothing(t *testing.T) {
+	s := newSite(t, "")
+	s.active(httpserver.New())
+	s.keep(httpserver.ID, "", true)
+	u := s.user(nil, on(httpdef.Public, "GET /x"))
+	if err := u.Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.dispose(u)
+	s.status(httpdef.Public, "/x", nethttp.StatusServiceUnavailable)
+	s.comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Unmounted: []composition.Row{{ID: "u", Plugin: httpserver.ID}}})
+	s.status(httpdef.Public, "/x", nethttp.StatusNotFound)
+	s.keep(httpserver.ID, "", true)
+	s.status(httpdef.Public, "/x", nethttp.StatusServiceUnavailable)
+	s.keep(httpserver.ID, "", false)
+	s.status(httpdef.Public, "/x", nethttp.StatusNotFound)
+	s.keep(httpserver.ID, "", true)
+	s.status(httpdef.Public, "/x", nethttp.StatusNotFound) // removed, and its next row is another one
+}
+
+// Requests never see a table in the middle of a change: the route that stays always answers
+// 401, and the ones that come and go 401, 503 or 404.
+func TestTableUnderConcurrentChange(t *testing.T) {
+	s := newSite(t, "")
+	s.active(httpserver.New())
+	if err := s.user(nil, on(httpdef.Public, "GET /stays")).Await(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stop, asked := make(chan struct{}), sync.WaitGroup{}
+	for range 4 {
+		asked.Go(func() {
+			client := &nethttp.Client{Timeout: 10 * time.Second}
+			defer client.CloseIdleConnections()
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				for path, want := range map[string][]int{"/stays": {401}, fmt.Sprintf("/comes/%d/x", i%8): {401, 404, 503}} {
+					res, err := client.Get("http://" + s.addr(httpdef.Public) + path)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_, _ = io.Copy(io.Discard, res.Body)
+					res.Body.Close()
+					if !slices.Contains(want, res.StatusCode) {
+						t.Errorf("GET %s = %d; want one of %v", path, res.StatusCode, want)
+					}
+				}
+			}
+		})
+	}
+	changed := sync.WaitGroup{}
+	for i := range 8 {
+		changed.Go(func() {
+			for n := range 20 {
+				s.keep(httpserver.ID, "", n%2 == 0)
+				f := s.user(nil, on(httpdef.Public, fmt.Sprintf("GET /comes/%d/{x}", i)))
+				if err := errors.Join(f.Await(t.Context()), f.Dispose(t.Context()), f.Await(t.Context())); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	changed.Wait()
+	close(stop)
+	asked.Wait()
+}

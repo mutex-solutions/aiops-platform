@@ -74,8 +74,10 @@ type Tools struct {
 // release's signed manifest this binary embeds (ADR-044 decision 1), extracts the
 // pinned toolchain under the user's cache directory, and refuses a proxy URL in GOPROXY
 // until L14 clears. On the image path it runs the builder image that the release
-// artifact names, whose aiopsctl takes the local path. With q.Plugin it is the build of
-// plugin smoke, and with q.Module that of plugin verify of in-process code.
+// artifact names, whose aiopsctl takes the local path. The suites of a build that needs
+// test stores run on those of q or the environment, or on throwaway ones that it starts
+// and removes (testStores). With q.Plugin it is the build of plugin smoke, and with
+// q.Module that of plugin verify of in-process code.
 func (t Tools) Build(ctx context.Context, q launch.BuildRequest) (launch.Built, error) {
 	switch {
 	case q.Module != "":
@@ -83,21 +85,31 @@ func (t Tools) Build(ctx context.Context, q launch.BuildRequest) (launch.Built, 
 	case q.Plugin != "":
 		return t.smoke(ctx, q)
 	}
+	if q.Builder != "image" && q.Builder != "local" {
+		return launch.Built{}, fmt.Errorf("the builder is image or local, not %q", q.Builder)
+	}
+	need := builder.SiteNeeds(q.DistYAML, q.ModCache)
+	if len(q.AllowBump) > 0 { // the suites of the first-party plugins run on a raised build list
+		who := "the suites of the first-party plugins on the build list that --allow-bump raises"
+		need = builder.Needs{DSN: who, S3: who}
+	}
+	in, stop, err := t.testStores(ctx, need, stores{q.DSN, q.S3, q.Network}, q.Builder == "image")
+	if err != nil {
+		return launch.Built{}, err
+	}
+	defer stop()
 	var r builder.Result
-	var err error
-	switch q.Builder {
-	case "image":
-		r, err = builder.RunImage(ctx, builder.ImageRequest{DistYAML: q.DistYAML, ModCache: q.ModCache, Mirrors: q.Mirrors, AllowBump: q.AllowBump, Progress: t.Progress})
-	case "local":
+	if q.Builder == "image" {
+		r, err = builder.RunImage(ctx, builder.ImageRequest{DistYAML: q.DistYAML, ModCache: q.ModCache, Mirrors: q.Mirrors, AllowBump: q.AllowBump,
+			DSN: in.dsn, S3: in.s3, Network: in.network, Progress: t.Progress})
+	} else {
 		var cache string
 		if cache, err = os.UserCacheDir(); err != nil {
 			return launch.Built{}, err
 		}
-		r, err = builder.Build(ctx, builder.Request{DistYAML: q.DistYAML, Release: t.Signed, ModCache: q.ModCache, Mirrors: q.Mirrors,
+		r, err = builder.Build(ctx, builder.Request{DistYAML: q.DistYAML, Release: t.Signed, ModCache: q.ModCache, Mirrors: q.Mirrors, DSN: in.dsn, S3: in.s3,
 			AllowBump: q.AllowBump, Proxy: os.Getenv("GOPROXY"), Out: filepath.Join(filepath.Dir(q.DistYAML), "build"),
 			Cache: filepath.Join(cache, "aiopsctl"), Progress: t.Progress})
-	default:
-		return launch.Built{}, fmt.Errorf("the builder is image or local, not %q", q.Builder)
 	}
 	return launch.Built{Image: r.Image, Manifest: r.Manifest, Aiopsctl: r.Aiopsctl}, err
 }
@@ -117,7 +129,30 @@ func (t Tools) Image(ctx context.Context, q launch.ImageRequest) (launch.ImageLa
 // Boot is one action on the kernel container that boots a profile of a home on the
 // image of a release, through internal/container (ADR-061 decisions 47 and 55).
 func (t Tools) Boot(ctx context.Context, q launch.BootRequest) (launch.BootState, error) {
+	in := containerTestInputs(stores{q.DSN, q.S3, q.Network})
+	q.DSN, q.S3, q.Network = in.dsn, in.s3, in.network
 	return t.Runtime.Boot(ctx, q)
+}
+
+// Store runs one action on the test store of q.Engine on the container runtime at hand,
+// through internal/container (ADR-064 decision 36): start, stop or clean.
+func (t Tools) Store(ctx context.Context, q launch.StoreRequest) (launch.StoreState, error) {
+	switch q.Action {
+	case "start":
+		st, err := t.Runtime.StartStore(ctx, container.StoreRequest{Engine: q.Engine, Owner: q.Owner, Image: q.Image, Network: q.Network, Name: q.Name,
+			Bound: q.Bound, RelayBinary: relayBinary})
+		if err != nil {
+			return launch.StoreState{}, err
+		}
+		return launch.StoreState{Owner: st.Owner, Container: st.Container, Network: st.Network, NetworkCreated: st.NetworkCreated,
+			Host: st.Host, Port: st.Port, DSN: st.DSN, NetworkDSN: st.NetworkDSN}, nil
+	case "stop":
+		return launch.StoreState{}, t.Runtime.StopStore(ctx, container.Store{Owner: q.Owner, Container: q.Container, Network: q.Network, NetworkCreated: q.NetworkCreated})
+	case "clean":
+		return launch.StoreState{}, t.Runtime.CleanStores(ctx, q.Owner)
+	default:
+		return launch.StoreState{}, fmt.Errorf("Store has no action %q: start, stop or clean", q.Action)
+	}
 }
 
 // New returns the Tools of this binary: the SDK version it was built with, and no
@@ -645,8 +680,8 @@ var logged = regexp.MustCompile(`^\S+_test\.go:\d+: `)
 // them, but the suite that step 5 runs itself (07-c4-plugin-sdk.md:1570). A test that
 // fails is named with the first subtest of it that failed and the first line that a
 // failure of it logged, so that a failure under load can be read from the report.
-func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
-	evs, err := goTest(ctx, dir, nil, "-race", "-skip", "^TestConformance$", "./...")
+func own(ctx context.Context, dir string, env ...string) (launch.SuiteReport, error) {
+	evs, err := goTest(ctx, dir, env, "-race", "-skip", "^TestConformance$", "./...")
 	if err != nil {
 		return launch.SuiteReport{}, err
 	}
@@ -711,7 +746,7 @@ func own(ctx context.Context, dir string) (launch.SuiteReport, error) {
 // the plugin's tests declare (mountOf). The halves are those that the suite records it
 // ran (builder.RecordVar), each failed obligation is its id, and so is each case that
 // skipped, which leaves the suite unrecorded.
-func conformance(ctx context.Context, dir, name, version string) (launch.SuiteResult, error) {
+func conformance(ctx context.Context, dir, name, version string, env ...string) (launch.SuiteResult, error) {
 	major, _, _ := strings.Cut(version, ".")
 	def := modPath + "/sdk/def/" + name + "/v" + major
 	var pkg struct{ ImportPath, Name string }
@@ -753,7 +788,7 @@ func conformance(ctx context.Context, dir, name, version string) (launch.SuiteRe
 	if err := errors.Join(os.WriteFile(file, test, 0o600), os.WriteFile(overlay, ovl, 0o600), os.Mkdir(rec, 0o700)); err != nil {
 		return launch.SuiteResult{}, err
 	}
-	evs, err := goTest(ctx, dir, []string{builder.RecordVar + "=" + rec}, "-overlay", overlay, "-run", "^TestAiopsctl$", ".")
+	evs, err := goTest(ctx, dir, append(env, builder.RecordVar+"="+rec), "-overlay", overlay, "-run", "^TestAiopsctl$", ".")
 	if err != nil {
 		return launch.SuiteResult{}, err
 	}
@@ -812,7 +847,8 @@ func recorded(dir, name string) []string {
 
 // Suite runs step 4, with no definition, or step 5 on the definitions of q: in the
 // author's module for Go code, and from the embedded binaries for a pack; in the runtime
-// remote through the binary that drives a remote process (remote).
+// remote through the binary that drives a remote process (remote). Go code that needs a
+// test store has the one of the environment, or one that runs for the request (testStores).
 func (t Tools) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteReport, error) {
 	if q.Runtime == "remote" {
 		return t.remote(ctx, q)
@@ -828,12 +864,19 @@ func (t Tools) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteRe
 		}
 		return rep, nil
 	}
+	// ponytail: steps 4 and 5 each start their stores; one start for a whole plugin check
+	// needs a request of launch that spans its steps.
+	in, stop, err := t.testStores(ctx, builder.DirNeeds(q.Dir), stores{}, false)
+	if err != nil {
+		return launch.SuiteReport{}, err
+	}
+	defer stop()
 	if len(q.Definitions) == 0 {
-		return own(ctx, q.Dir)
+		return own(ctx, q.Dir, in.env()...)
 	}
 	var rep launch.SuiteReport
 	for _, name := range slices.Sorted(maps.Keys(q.Definitions)) {
-		r, err := conformance(ctx, q.Dir, name, q.Definitions[name])
+		r, err := conformance(ctx, q.Dir, name, q.Definitions[name], in.env()...)
 		if err != nil {
 			return launch.SuiteReport{}, err
 		}

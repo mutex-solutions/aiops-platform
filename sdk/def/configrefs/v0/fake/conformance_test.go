@@ -18,8 +18,8 @@ import (
 func TestConformance(t *testing.T) {
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, *kernel.Fiber) {
 		_, p := fake.NewWith(func(r launch.Ref) bool {
-			_, ok := s.Env[r.Name]
-			return r.Scheme == "env" && ok
+			_, ok := s.Env[r.Name] // of any scheme: the fake asks for no secret one
+			return ok
 		})
 		root := kerneltest.New(t)
 		f := root.Plugin(p, nil)

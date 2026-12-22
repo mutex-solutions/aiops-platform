@@ -1001,6 +1001,7 @@
     `plugin purge` joins `command-plugin` at S3 (ADR-060 decision 47). A later command
     joins the row of its group, or a row of the plugin that owns it, as `slack manifest`
     is a contribution of the Slack plugin (`06:312`), placed as question Q8 decides.
+    Note of 2026-12-22: `plugin purge` has its form in the addition of that date.
 
     **The CLI spec.** `00:137` leaves exact names to "the CLI spec", as do ADR-020
     decision 21 and `09:840` (A4). The CLI spec is the help of `aiopsctl`: `aiopsctl help
@@ -1156,6 +1157,10 @@
       `aiops-core`, so the `cli` profile meets it. The step that adds a required key that
       no row of `aiops-core` provides, `sql` at S3 (`08:696`), says how the set applies
       to a profile that is not a server profile.
+      Settled 2026-12-19 (S3, group 1; ADR-064 decisions 34 and 35, and the addition of
+      that date below): the required keys of the signed manifest apply only when the
+      server rule is on, that is in server profiles such as `aiops` and `dev`;
+      `aiopsctl` turns the server rule off and checks the required rows only.
     - How the operations plugin dials once plugin vet refuses a dial outside `dialer`:
       question Q6.
     - What `admin-api` may dispatch (S4a); `--tenant` on `enable` and `disable` (S4b,
@@ -6508,3 +6513,111 @@ for `ErrNoImage`.
 Left to later commits, each named: the error `ErrNoRun`, the check of the binary against
 the image and the words of both reasons, with the minor of `launch` that carries
 `RunnerImage` and the code of group 3 of ADR-063 decision 30.
+
+## Addition of 2026-12-19 (S3, group 1; ADR-064 decisions 34, 35 and 51)
+
+Status: dated addition of 2026-12-19 under the owner's delegation of 2026-12-05,
+accepted before the S3 group-1 code merges (ADR-064 decision 2 and decision 51). It
+settles the required set of decision 7 and the bullet "The required set of the `cli`
+profile" above, and records the group-1 implementation. It weakens no requirement.
+
+- **The required set applies only to server profiles.** The required keys of the signed
+  distribution manifest apply when the launcher runs with the server rule on, that is in
+  `aiops` and the server profiles it runs; `aiopsctl` turns the server rule off and
+  checks the required rows only. `boot/required.go` implements this in `RequiredFor`
+  and `AuditStatic`: with the server rule off (`Composition.Server` false) no required
+  key is added to the set, and the closure clause that depends on the required keys is
+  not evaluated. With the server rule on, a required key must have an ACTIVE provider
+  and the static need closure of the required set must hold no provider outside it.
+- **The required set and its closure keys.** The release's `requiredRows` stay
+  `loader`, `restart-policy`, `reload` and `readiness`; the required keys are, in the
+  form of the `clock` precedent and not `required: true` on first-party provider rows,
+  `clock`, `sql`, `durable`, `platformSql`, `migrationSql` and `tenantMint`
+  (`dist/dist.yaml`). `sql` and `durable` are the keys of `08:457` whose first-party
+  providers join `aiops-base` in group 1; `platformSql`, `migrationSql` and `tenantMint`
+  are closure keys that `durable` needs from `sql-platform` and `tenant-handle`, added
+  so that gate check 7's closure clause holds. `restart-policy`'s `infrastructure`
+  config gains `sql` in the same change. Later groups add their required and closure
+  keys as ADR-064 decision 35 states.
+- **`aiops-base` in `dev`.** `dist/bundles/aiops-base` lands in group 1 with its first
+  rows: `sql-postgres` (edge, api, worker; provides `sql`, `sqlDriver`), `sql-platform`
+  (worker; provides `platformSql`, `migrationSql`), `durable` (worker; provides
+  `durable`, `durablePurge`) and `tenant-handle` (edge, api, worker; provides
+  `tenantMint`). `dist/profiles/dev/profile.yaml` lists `aiops-core`, then
+  `aiops-base`, then `aiops-selfhost`; the providers and consumers of the new keys are
+  in `dist/dist.yaml` and the regenerated `dist/distribution.yaml`; the bindings of
+  `platformSql`, `sqlDriver`, `migrationSql`, `tenantMint`, `moduleTable`,
+  `moduleSchemas` and `availabilityRecheck` are those of ADR-064 decision 8 and
+  decision 35.
+- **State and tests.** The server rule and closure keys are implemented in
+  `boot/required.go` and `dist/dist.yaml`; `TestRequiredKeysApplyOnlyUnderTheServerRule`
+  in `boot/required_test.go` holds the server rule on and off, and
+  `TestDevPassesTheGroup1RequiredSetUnderTheServerRule` in `dist/dist_test.go` composes
+  the shipped `dev` with the server rule on and finds no `required-closure` error and
+  all six group-1 required keys. The `cli` profile is not a server profile and its rows
+  state no roles; with the server rule off it keeps only its required rows. Real
+  PostgreSQL execution, registry persistence, `sqlfake`, the remaining jobs and
+  test-store wiring, and the later-group rows are not claimed as built here.
+
+## Addition of 2026-12-22 (S3, group 7; ADR-042; ADR-064 decisions 32 and 51)
+
+Status: dated addition of 2026-12-22 under the owner's delegation of 2026-12-05, accepted
+before the code of `plugin purge` merges (ADR-064 decisions 2 and 51). It gives the command
+that decision 30 names its form and weakens no requirement. The command is not built at
+this date.
+
+86. **`plugin purge`** (ADR-042; decided under the owner's delegation of 2026-12-05, for
+    the points that ADR-042 leaves to the CLI). It joins the row `command-plugin` of the
+    table of decision 30, and the CLI spec there gains the line:
+
+    | Command | Synopsis | Source |
+    |---|---|---|
+    | `plugin purge` | `plugin purge <id> --confirm [--profile <p>] [--connect-wait <duration>] [--wait <duration>]` | ADR-042; ADR-062, addition of 2026-12-22 |
+
+    - `<id>` is the id of a plugin or of an installed artifact that has no row left in the
+      profile. `--profile`, `--connect-wait` and `--wait` mean what they mean for `plugin
+      remove`. `--tenant` arrives at S4b and `--external-cleared` at S7 (ADR-042 decisions
+      6 and 11); until then neither is a flag.
+    - `Operations.Purge(ctx, PurgeRequest) (Purged, error)` carries it, in a minor of the
+      `operations` definition. `PurgeRequest` holds the caller, the home, the profile, the
+      scope, `Confirm` and the two waits; `Purged` holds the scope and the namespaces
+      dropped, each a kind and a name.
+    - It holds the write lock of the home (decision 19) from before it looks for the
+      process to the answer, so no other command changes the profile meanwhile. It writes
+      no file of the home and makes no snapshot: there is nothing to restore.
+    - It is no submission, so the outcomes of ADR-062 decision 11 do not apply to it:
+
+      | Outcome | Exit |
+      |---|---|
+      | The process answers with what it dropped: one line `purged <kind> <name>` for each | 0 |
+      | The process answers with an empty list: `nothing is recorded for <id>`, which is also what a mistyped id gets | 1 |
+      | No `--confirm`: nothing is sent; the text names the id and says that the data cannot be recovered | 2 |
+      | An error line: `in-use` with its rows, `no-reconciler` with its kind, `unavailable`, or any other | 1 |
+      | No process runs the profile: a purge needs the process that holds the stores | 1 |
+      | A process runs the profile and nothing answers within `--connect-wait` | 1 |
+      | An end of file before the answer, or `--wait` elapsed: the outcome is unknown, and the purge can be run again | 1 |
+
+    - Options for no running process: (a) refuse; (b) record the purge in the home for the
+      next start, as the four commands leave their change in the files. Taken: (a). (b)
+      deletes data at a moment that nobody chose, perhaps after the plugin was installed
+      again.
+    - The audit waits for S5, as for every operation (decision 17; ADR-042 decision 10).
+
+    Note of 2026-12-22: the command is built, in minor 0.7 of `operations` (suite 25, cases
+    O53 to O56, since O46 to O52 were taken). What the text above leaves open is decided
+    under the owner's delegation of 2026-12-05:
+    - **`--confirm` is not marked required in the spec of the command**, so the usage line
+      reads `[--confirm]`. The dispatcher answers a missing required flag with a text of its
+      own, which names neither the id nor what is lost, and ADR-042 decision 8 asks for both.
+      The library refuses with that text, and every caller of `Purge` inherits the refusal.
+      The alternative, a usage line without the brackets and the text of the dispatcher, was
+      not taken.
+    - **Three errors.** `ErrUsage` for a purge that nothing was sent for, exit 2.
+      `ErrRefused` where nothing was purged: no process, no answer to a connection, a cause of
+      the wire, or nothing on record. `ErrNotPurged`, new, where the outcome is not known: the
+      answer was lost or of another form, `--wait` elapsed, or an error line has no cause,
+      which may follow a purge of a part. Its text says to run the purge again. The
+      alternative, `ErrSubmission`, says that the submission does not show the change, and a
+      purge is no submission.
+    - The lines `purged <kind> <name>` go to stderr, as those of `plugin remove`. A home that
+      an interrupted write left is not restored, and one that does not exist is not made.

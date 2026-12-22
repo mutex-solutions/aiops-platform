@@ -64,6 +64,9 @@ func specs() []commands.Spec {
 				{Name: "modcache", Kind: commands.String, Value: "<dir>", Usage: "the module cache the build reads"},
 				{Name: "mirror", Kind: commands.List, Value: "<prefix>=<site prefix>", Usage: "read the modules under a prefix from the site's mirror"},
 				{Name: "allow-bump", Kind: commands.List, Value: "<module>", Usage: "allow the version of a module above the release's pin"},
+				{Name: "dsn", Kind: commands.String, Value: "<dsn>", Usage: "the PostgreSQL test-store DSN the suites run against"},
+				{Name: "s3", Kind: commands.String, Value: "<url>", Usage: "the object test store the suites run against, as http://<key id>:<secret>@<host>:<port>/<bucket>"},
+				{Name: "network", Kind: commands.String, Value: "<network>", Usage: "the run network the builder image joins with --dsn or --s3"},
 				builder,
 			}},
 		{Path: []string{"dist", "sign"}, Summary: "Sign the distribution manifest of an image with the site's key.",
@@ -97,7 +100,8 @@ func caller(inv commands.Invocation) operations.Caller {
 // A builder other than image and local, and the image path with no module cache, are
 // usage errors (ADR-044 decision 7).
 func build(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
-	q := launch.BuildRequest{DistYAML: abs(inv, inv.Args[0]), AllowBump: inv.List("allow-bump"), Builder: inv.Value("builder"), Mirrors: map[string]string{}}
+	q := launch.BuildRequest{DistYAML: abs(inv, inv.Args[0]), AllowBump: inv.List("allow-bump"), Builder: inv.Value("builder"), Mirrors: map[string]string{},
+		DSN: inv.Value("dsn"), S3: inv.Value("s3"), Network: inv.Value("network")}
 	switch m := inv.Value("modcache"); {
 	case q.Builder != "image" && q.Builder != "local":
 		return fmt.Errorf("%w: --builder %q is image or local", commands.ErrUsage, q.Builder)

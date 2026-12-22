@@ -19,6 +19,7 @@ package loader
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -81,8 +82,9 @@ func New() kernel.Plugin {
 		},
 		Apply: func(c *kernel.Context, raw any) error {
 			cfg := raw.(Config)
+			profile := launch.ProfileContextKey.Of(c)
 			t := &tree{
-				role: launch.ProfileContextKey.Of(c).Role(), cat: launch.CatalogKey.Of(c), batch: cfg.Batch,
+				role: profile.Role(), cat: launch.CatalogKey.Of(c), batch: cfg.Batch,
 				plugins: cfg.Plugins, remote: cfg.Remote, sem: make(chan struct{}, 1), excl: make(chan struct{}, 1), lc: c,
 				patch: def.PatchContext.Bind(c), init: def.EntryInit.Bind(c), volatile: def.VolatileUpdate.Bind(c),
 				entries: map[string]*entry{}, prev: map[string][]previous{},
@@ -98,7 +100,8 @@ func New() kernel.Plugin {
 			if err := def.Key.Provide(c, t); err != nil {
 				return err
 			}
-			if err := composition.Key.Provide(c, reader{t}); err != nil {
+			artifacts, err := def.OriginScope.Audience(c, func(string) bool { return true })
+			if err = errors.Join(err, composition.Key.Provide(c, reader{t, profile.Committed, artifacts})); err != nil {
 				return err
 			}
 			t.mountUnder(c, "")
@@ -398,7 +401,7 @@ func (t *tree) mountUnder(c *kernel.Context, parent string) {
 	}
 	t.mu.Unlock()
 	for _, s := range specs {
-		p, cfg, mc, rebuild, reason := t.build(c.Std(), c, s)
+		p, cfg, mc, rebuild, reason := t.buildFrom(c.Std(), c, s)
 		f := mc.Plugin(p, cfg)
 		t.adopt(c.Std(), mountItem{spec: s, pc: c, mc: mc, rebuild: rebuild, reason: reason}, f)
 	}
@@ -431,6 +434,21 @@ func (t *tree) adopt(ctx context.Context, m mountItem, f *kernel.Fiber) {
 	}
 	t.mu.Unlock()
 	_ = t.init.Emit(ctx, kernel.Unscoped, def.EntryInitArgs{Entry: m.spec, Context: m.mc})
+}
+
+// buildFrom mounts e from pc, writing the origin artifact of a top-level row into
+// the origin scope of its context, which nested children inherit down the context
+// tree (ADR-064 decision 3).
+func (t *tree) buildFrom(ctx context.Context, pc *kernel.Context, e def.EntrySpec) (p kernel.Plugin, cfg any, mc *kernel.Context, rebuild bool, reason *remoteReason) {
+	p, cfg, mc, rebuild, reason = t.build(ctx, pc, e)
+	if e.Parent == "" && e.Origin != "" && mc != nil {
+		scoped, err := def.OriginScope.With(mc, e.Origin)
+		if err != nil {
+			return kernel.Plugin{ID: e.ID, Apply: func(*kernel.Context, any) error { return err }}, nil, pc, false, nil
+		}
+		mc = scoped
+	}
+	return p, cfg, mc, rebuild, reason
 }
 
 // build makes what mounts e from pc: the plugin, its config, the context and the

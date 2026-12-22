@@ -1,6 +1,6 @@
 # The exported API of sdk/kernel and sdk/plugin (ADR-060 decision 8), written by
 # go run ./tools/pluginapi -write .; raise plugin.APIVersion before recording a change.
-pluginApi 0.4
+pluginApi 0.6
 pkg kernel, const Active State = "ACTIVE"
 pkg kernel, const DefaultStage untyped string = "default"
 pkg kernel, const Disposed State = "DISPOSED"
@@ -19,6 +19,7 @@ pkg kernel, func CommitOp(*Fiber, any) BatchOp
 pkg kernel, func ConsumerBound() KeyOption
 pkg kernel, func Define(Plugin) Plugin
 pkg kernel, func DisposeOp(*Fiber) BatchOp
+pkg kernel, func EntryOf(*Context) (Entry, bool)
 pkg kernel, func HookSealed(AnyHook) (bool, bool)
 pkg kernel, func InterceptConfig[C any]() KeyOption
 pkg kernel, func InterceptType(AnyKey) (reflect.Type, bool)
@@ -162,6 +163,7 @@ pkg kernel, type EffectMeta struct, Children []EffectMeta
 pkg kernel, type EffectMeta struct, Label string
 pkg kernel, type EffectMeta struct, State string
 pkg kernel, type EffectScope struct
+pkg kernel, type Entry struct
 pkg kernel, type EventDispatcher[A any] struct
 pkg kernel, type EventListener[A any] func(context.Context, A) (any, error)
 pkg kernel, type Event[A any] struct
@@ -321,9 +323,11 @@ pkg kernel, var LoggerKey Key[Logger]
 pkg kernel, var ReflectKey Key[*reflectService]
 pkg kernel, var RegistryKey Key[*registry]
 pkg kernel, var Unscoped Audience
-pkg plugin, const APIVersion untyped string = "0.4"
+pkg plugin, const APIVersion untyped string = "0.6"
 pkg plugin, func Define[C any](Spec[C]) kernel.Plugin
 pkg plugin, func Describe[C any]() (ConfigInfo, error)
+pkg plugin, func DurableModule(kernel.Plugin) (launch.Durable, error)
+pkg plugin, func DurableOf(kernel.Plugin) durable.Spec
 pkg plugin, func FromManifest(kernel.Plugin, Manifest, ContributionSet, func(*kernel.Context, Manifest, *ManifestConfig) error) (kernel.Plugin, error)
 pkg plugin, func Generate(kernel.Plugin) (Generated, error)
 pkg plugin, func NewValidator([]byte) (Validator, error)
@@ -388,6 +392,7 @@ pkg plugin, type Requires struct, PluginAPI string
 pkg plugin, type Requires struct, RemoteProtocol []int
 pkg plugin, type Spec[C any] struct
 pkg plugin, type Spec[C any] struct, Apply func(*kernel.Context, *C) error
+pkg plugin, type Spec[C any] struct, Durable durable.Spec
 pkg plugin, type Spec[C any] struct, Hooks []kernel.HookUse
 pkg plugin, type Spec[C any] struct, ID string
 pkg plugin, type Spec[C any] struct, Inject []kernel.Dep

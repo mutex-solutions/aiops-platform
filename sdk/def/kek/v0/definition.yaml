@@ -1,0 +1,9 @@
+# Layout: 07-c4-plugin-sdk.md:525-534 (R13), fixed by ADR-060 decision 7.
+# Contract: 00-decisions.md:218 and section 5.4, ADR-064 decisions 6, 14 and 29.
+key: kek
+version: "0.1"
+stability: preview
+class: {provider: bound, consumer: bound}
+remote: "no"
+suite: 1
+durable: true

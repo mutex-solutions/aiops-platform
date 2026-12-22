@@ -42,8 +42,12 @@ type StateView struct {
 	Providers map[string]bool
 	// Held is, by row, what a row that is not ACTIVE waits for beside its keys: the
 	// instance that the provider of sidecars holds after a report, with the time of the
-	// report (ADR-041 decision 18, "The report").
+	// report (ADR-041 decision 18, "The report"), or why the durable leader did not serve
+	// the row (ADR-064 decision 28).
 	Held map[string]string
+	// Idle is, by row, why an ACTIVE row does not do its work: the durable leader that
+	// cannot lead.
+	Idle map[string]string
 }
 
 // RequiredSet is the required set of one process: the ids of the required
@@ -54,7 +58,9 @@ type RequiredSet struct {
 }
 
 // RequiredFor computes the required set. A row is required when its own
-// required field is set or the distribution manifest names it. With roles, the
+// required field is set or the distribution manifest names it. The required keys of the
+// manifest apply only under the server rule (Composition.Server): aiopsctl turns it off
+// and checks the required rows only (ADR-064 decision 35). With roles, the
 // set applies to the rows that role runs (08-profiles-roadmap-adrs.md:459): a
 // required row of another role drops out, and so does a required key whose
 // providers in the composition all run in another role. A key with no provider
@@ -70,8 +76,10 @@ func RequiredFor(c Composition, mods ModuleTable, dist DistManifest, roles []Rol
 	for _, r := range c.Rows {
 		b.rows[r.ID] = r
 	}
-	for _, k := range dist.RequiredKeys {
-		b.keyReq[k] = true
+	if c.Server {
+		for _, k := range dist.RequiredKeys {
+			b.keyReq[k] = true
+		}
 	}
 	rows := map[string]bool{}
 	for _, id := range dist.RequiredRows {
@@ -87,7 +95,10 @@ func RequiredFor(c Composition, mods ModuleTable, dist DistManifest, roles []Rol
 			delete(rows, r.ID)
 		}
 	}
-	want := dist.RequiredKeys
+	var want []string
+	if c.Server {
+		want = dist.RequiredKeys
+	}
 	refs := slices.ContainsFunc(c.Rows, func(r ComposedRow) bool {
 		return len(r.Refs) > 0 && r.Plugin != ConfigRefsID && (rows[r.ID] || active[r.ID] && b.byKey(r.ID))
 	})
@@ -223,6 +234,12 @@ func AuditStatic(c Composition, mods ModuleTable, dist DistManifest, g Graph, ro
 			}
 		}
 	}
+	if !c.Server {
+		// With the server rule off (aiopsctl) only the required rows are checked;
+		// required keys and the closure clause that depends on them do not apply
+		// (ADR-064 decision 35).
+		return errs
+	}
 	closure := RequiredClosure(g, set)
 	for _, e := range g.Edges {
 		if e.Key == "" || e.Key == configRefsReady || inside[e.To] || !inSet(e.From, closure...) || inSet(e.Key, observability()...) {
@@ -293,7 +310,7 @@ func stateName(s State) string {
 }
 
 // waiting returns the keys of a row that have no ACTIVE provider, sorted, and, for a row
-// that is not ACTIVE, what it waits for of v.Held.
+// that is not ACTIVE, what it waits for of v.Held, or its reason of v.Idle.
 func waiting(g Graph, v StateView, id string) []string {
 	var ks []string
 	for _, k := range g.needs[id] {
@@ -304,6 +321,9 @@ func waiting(g Graph, v StateView, id string) []string {
 	sort.Strings(ks)
 	if h := v.Held[id]; h != "" && v.Rows[id] != StateActive {
 		ks = append(ks, h)
+	}
+	if why := v.Idle[id]; why != "" {
+		ks = append(ks, why)
 	}
 	return ks
 }

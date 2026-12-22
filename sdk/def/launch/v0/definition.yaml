@@ -36,8 +36,26 @@
 # 0.6 also adds SuiteResult.OwnFailed, the failures of the plugin's own tests under
 # -race apart from the failures of an activation of a remote process or of an obligation
 # in SuiteResult.Failed (S2b report §4 (aq) 15). No suite case is added; suite stays 6.
+# 0.7 adds the four consumer-bound keys of S3 group 1, all provided by boot:
+# moduleTable, which maps a module entry and an origin to the module-table id, scope,
+# Provides, Inject and the declarations of Spec.Durable; moduleSchemas, which serves a
+# module's migrations, migrator and mounted row identities (including pending
+# consumers); drained, which carries a provider's registration of
+# Drained(); availabilityRecheck, by which a provider asks the kernel to run the
+# availability check of a key it provides again; and to Tools the Store part for the
+# database test store (ADR-064 decisions 3, 26, 30 and 36; note of 2026-12-19).
+# 0.7 also carries what groups 2 to 4 of S3 need, in the same unreleased minor:
+# ProfileContext.Drained and BeginSwap with ErrNotDrained, the check of a swap of a
+# durable-class key; ModuleTable.Modules; Ref.Entry, Origin and Refused with Ref.String;
+# StoreRequest.Engine, and S3 in BuildRequest and BootRequest (ADR-064 decisions 11, 30,
+# 36 and 38; note of 2026-12-22); ModuleSchemas.Waits and ProfileContext.Waits, why a row
+# waits for the durable leader (ADR-064 decision 28; note of 2026-12-22); and
+# KeyProviders.Durable, by which profile render knows the keys whose swap asks for
+# Drained() (ADR-064 decision 30).
+# compatibleFrom stays 0.1. Suite revision 7: the cases of the four keys and the store
+# part.
 key: launch
-version: "0.6"
+version: "0.7"
 stability: preview
 class:
   profileContext: {provider: bound, consumer: bound}
@@ -48,6 +66,10 @@ class:
   appExit: {provider: bound, consumer: bound}
   remoteHandshake: {provider: bound, consumer: bound}
   sidecarsRecheck: {provider: bound, consumer: bound}
+  moduleTable: {provider: bound, consumer: bound}
+  moduleSchemas: {provider: bound, consumer: bound}
+  drained: {provider: bound, consumer: bound}
+  availabilityRecheck: {provider: bound, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 6
+suite: 7

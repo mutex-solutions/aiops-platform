@@ -207,7 +207,7 @@ func (t *tree) mountItems(ctx context.Context, ids []string) []mountItem {
 	}
 	t.mu.Unlock()
 	for i := range items {
-		p, cfg, mc, rebuild, reason := t.build(ctx, items[i].pc, items[i].spec)
+		p, cfg, mc, rebuild, reason := t.buildFrom(ctx, items[i].pc, items[i].spec)
 		items[i].mc, items[i].op, items[i].rebuild, items[i].reason = mc, mc.MountOp(p, cfg), rebuild, reason
 	}
 	return items

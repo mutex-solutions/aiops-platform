@@ -377,6 +377,10 @@ func runDriver(t *target, remote bool) (plugin.Generated, error) {
 		return plugin.Generated{}, fmt.Errorf("%s: the driver printed %q: %w", t.ImportPath, out, err)
 	}
 	exact(res.Generated.ConfigSchema)
+	// durable entries carry integer versions and flags as JSON numbers; turn them
+	// back into int64/bool-like data so the manifest writer emits integers, not quoted
+	// json.Number strings (ADR-064 decisions 3 and 26).
+	exact(res.Generated.Durable)
 	t.ID = res.ID
 	if remote {
 		res.Generated.Requires.RemoteProtocol = slices.Sorted(slices.Values(res.Majors))

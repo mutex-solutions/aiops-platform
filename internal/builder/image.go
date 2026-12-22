@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -346,6 +347,7 @@ type ImageRequest struct {
 	DistYAML, ModCache, Smoke, Against string
 	Mirrors                            map[string]string
 	AllowBump                          []string
+	DSN, S3, Network                   string // the test stores, and the run network that holds them (ADR-064 decision 37)
 	Progress, Stdout                   io.Writer
 }
 
@@ -353,7 +355,7 @@ type ImageRequest struct {
 // 21): it reads the release artifact that dist.yaml names, by digest, through the mirrors,
 // and runs the builder image that its annotation names in the same repository, by digest,
 // which the container runtime pulls and checks: the image's aiopsctl, with the same
-// command and --builder local, no network, the caller's user, dist.yaml and the module
+// command and --builder local, no network or that of its test stores, the caller's user, dist.yaml and the module
 // source bound read-only, build/ beside dist.yaml read-write, which a failed build leaves
 // as it found it, and the Go environment of ADR-060 decision 21. It returns what that
 // aiopsctl wrote. For plugin smoke it runs plugin smoke on the local path, the plugin
@@ -370,6 +372,17 @@ func RunImage(ctx context.Context, q ImageRequest) (Result, error) {
 		err = fmt.Errorf("plugin smoke --against names the release artifact by digest, not %q (08:401)", q.Against)
 	}
 	if err != nil {
+		return Result{}, err
+	}
+	network, err := runNetwork(q)
+	if err != nil {
+		return Result{}, err
+	}
+	need := SmokeNeeds
+	if q.Smoke == "" {
+		need = siteNeeds(site, q.ModCache)
+	}
+	if err := need.missing(q.DSN, q.S3); err != nil {
 		return Result{}, err
 	}
 	m, data, repo, err := releaseArtifact(ctx, site.Release, q.Mirrors)
@@ -398,9 +411,15 @@ func RunImage(ctx context.Context, q ImageRequest) (Result, error) {
 	if err := errors.Join(os.MkdirAll(filepath.Dir(blob), 0o755), os.WriteFile(blob, data, 0o644)); err != nil {
 		return Result{}, err
 	}
-	args := []string{"run", "--rm", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+	args := []string{"run", "--rm", "--network", network, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", q.ModCache + ":/modcache:ro", "-v", scratch + ":/scratch",
 		"-e", "TMPDIR=/scratch", "-e", "GOPROXY=file:///modcache", "-e", "GOSUMDB=off", "-e", "GOTOOLCHAIN=local", "-e", "GOFLAGS=-mod=readonly"}
+	if q.DSN != "" {
+		args = append(args, "-e", "AIOPS_TEST_DSN="+q.DSN)
+	}
+	if q.S3 != "" {
+		args = append(args, "-e", S3Var+"="+q.S3)
+	}
 	if q.Smoke != "" {
 		args = append(args, "-v", q.Smoke+":/work/plugin:ro", image, "plugin", "smoke", "/work/plugin", "--against", site.Release)
 	} else {
@@ -413,9 +432,22 @@ func RunImage(ctx context.Context, q ImageRequest) (Result, error) {
 	for _, m := range q.AllowBump {
 		args = append(args, "--allow-bump", m)
 	}
+	if q.DSN != "" {
+		args = append(args, "--dsn", q.DSN)
+	}
+	if q.S3 != "" {
+		args = append(args, "--s3", q.S3)
+	}
+	if q.Network != "" {
+		args = append(args, "--network", q.Network)
+	}
 	fmt.Fprintf(q.Progress, "the builder image %s, which the release artifact %s names\n", image, site.Release)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Stdout, cmd.Stderr = q.Stdout, q.Progress
+	// docker run hands a signal on to the container, which --rm then removes; a client that
+	// is killed leaves it running, on the network of the run. The wait leaves the rest of
+	// the drain bound of aiopsctl, 10 seconds, to the removal of the test stores.
+	cmd.Cancel, cmd.WaitDelay = func() error { return cmd.Process.Signal(syscall.SIGTERM) }, 5*time.Second
 	if err := cmd.Run(); err != nil {
 		if made {
 			_ = os.Remove(out)

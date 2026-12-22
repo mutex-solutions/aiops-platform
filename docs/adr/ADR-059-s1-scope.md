@@ -52,7 +52,11 @@ binary. S0 was not yet closed when S1 work began.
    distribution: one submits a generation named by a control file, one writes
    the committed state as JSON. Neither row exists in a shipped distribution.
 10. **Volatile fields are listed in the module table entry** until S2a derives
-    them. A `secret:` reference fails with "does not resolve" until S3.
+    them. A `secret:` reference fails with "does not resolve" until S3. Note of
+    2026-12-22: from S3 it resolves through the resolver that `secrets` registers. It
+    waits for that resolver where the composition holds a row that registers one, and
+    fails at once with the reason where it holds none or where the resolver needs the row
+    (ADR-064 decision 38).
 11. **Line budgets of `boot/` and `loader/`** are fixed at the S1 exit as the
     measured count plus ten per cent, each one package, enforced like the
     kernel's.
@@ -161,7 +165,11 @@ win.
     replaces; a reference that does not resolve, or any reference in those rows while
     `config-refs` is not ACTIVE, rejects the whole generation before anything is touched.
     The live cell "Rejected; the row keeps its instance" of `08` §1.6 therefore holds for
-    created, enabled and changed rows, with no kernel API added.
+    created, enabled and changed rows, with no kernel API added. Note of 2026-12-22: a
+    `secret:` reference in that tree carries the entry and the origin of its row, which the
+    launcher puts there, and is checked in that row's scope; with no resolver registered it
+    does not resolve. A row whose reference a generation refuses though it did not before,
+    as when the generation takes the resolver away, counts as changed (ADR-064 decision 38).
 
 17. **A volatile-only change that holds a reference restarts the row.** When the old or
     the new value of a volatile field holds a reference, the loader does not commit the
@@ -586,6 +594,10 @@ decisions win.
       `http-server` provider must assemble its server in steps or another row needs a
       listener. Note of 2026-11-23: ADR-062 decision 13 answers the "another row needs
       a listener" part of this revisit; the `http-server` part stays at S3.
+      Note of 2026-12-22: `http-server` builds its server in one `http.Server` literal
+      with a non-nil `Handler`, once for each listener that its role opens, so the rule
+      stands as written (ADR-064 decision 17). What confines serving to that row is the
+      list of ADR-062 decision 21, which admits a TCP listener for it alone.
 
 53. **The suites use the kernel seam only to observe** (item 17), beside decision 9. The
     kernel-side oracle reaches the root through the `Kernel` field of `boot.RunOptions`

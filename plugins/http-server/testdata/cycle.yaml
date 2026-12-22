@@ -1,0 +1,2 @@
+# The row config the generated cycle test mounts the row with: ports that the system picks.
+listen: {public: "127.0.0.1:0", internal: "127.0.0.1:0", edge: "127.0.0.1:0"}

@@ -3,9 +3,11 @@
 package operations
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,7 @@ import (
 
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
+	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
 
 // box is the launcher's toolbox of these tests. Render reads the home as boot would for
@@ -205,8 +208,8 @@ func TestRenderHandsTheRequestOn(t *testing.T) {
 		t.Fatalf("VerifyProfile = %+v, %v", v, err)
 	}
 	reqs := b.requests()
-	if len(reqs) != 2 || !slices.Equal(reqs[0].Patches, q.Patches) || reqs[1].Profile != "cli" || reqs[1].Dumps != nil {
-		t.Errorf("requests %+v; want the first as given, the second for cli with no dump", reqs)
+	if len(reqs) != 3 || !slices.Equal(reqs[0].Patches, q.Patches) || reqs[1].Patches != nil || reqs[2].Profile != "cli" || reqs[2].Dumps != nil {
+		t.Errorf("requests %+v; want the first as given, then the home without the patch, to compare with, and the last for cli with no dump", reqs)
 	}
 	if got := tree(t, h); !equal(got, before) {
 		t.Errorf("a render changed the home: %v", got)
@@ -220,5 +223,246 @@ func TestRenderHandsTheRequestOn(t *testing.T) {
 		if _, err := l.InitProfile(t.Context(), profileRequest(h.Dir, p)); !errors.Is(err, def.ErrUsage) {
 			t.Errorf("profile init %q: %v, want ErrUsage", p, err)
 		}
+	}
+}
+
+// swapBox renders what of says for a request, and records the requests.
+type swapBox struct {
+	box
+	of func(launch.RenderRequest) launch.Rendered
+}
+
+func (b *swapBox) Render(ctx context.Context, q launch.RenderRequest) (launch.Rendered, error) {
+	b.mu.Lock()
+	b.reqs = append(b.reqs, q)
+	b.mu.Unlock()
+	return b.of(q), ctx.Err()
+}
+
+// rows is a render whose enabled rows, each "<row> <plugin>", provide the durable-class
+// key kv, beside a row that provides a key of no such class.
+func rows(kv ...string) launch.Rendered {
+	r := launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{{ID: "clock", Plugin: "aiops/clock", Enabled: true}}},
+		Keys: []launch.KeyProviders{{Name: "clock", Rows: []string{"clock"}}}}
+	k := launch.KeyProviders{Name: "kv", Durable: true}
+	for _, s := range kv {
+		id, plugin, _ := strings.Cut(s, " ")
+		k.Rows = append(k.Rows, id)
+		r.Composition.Rows = append(r.Composition.Rows, launch.Row{ID: id, Plugin: plugin, Enabled: true})
+	}
+	if len(kv) > 0 {
+		r.Keys = append(r.Keys, k)
+	}
+	return r
+}
+
+// answering serves the socket of h: it reads one line of each connection, which it hands
+// on, writes reply and closes.
+func answering(t *testing.T, h Home, reply string) <-chan string {
+	t.Helper()
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(h.Dir, "run", "reload.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, done := make(chan string, 8), make(chan struct{})
+	t.Cleanup(func() { _ = ln.Close(); <-done })
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			got <- line
+			_, _ = conn.Write([]byte(reply))
+			_ = conn.Close()
+		}
+	}()
+	return got
+}
+
+// says fails the test unless the diagnostics of r are want, each "warning: <text>" or
+// "error: <text>", of which the text of the diagnostic holds each part between " ... ".
+func says(t *testing.T, name string, r launch.Rendered, want ...string) {
+	t.Helper()
+	ok := len(r.Diagnostics) == len(want)
+	for i := 0; ok && i < len(want); i++ {
+		kind, text, _ := strings.Cut(want[i], ": ")
+		ok = r.Diagnostics[i].Warning == (kind == "warning")
+		for _, part := range strings.Split(text, " ... ") {
+			ok = ok && strings.Contains(r.Diagnostics[i].Text, part)
+		}
+	}
+	if !ok {
+		t.Errorf("%s: diagnostics %+v; want %q", name, r.Diagnostics, want)
+	}
+}
+
+const (
+	oldKV    = "kv-postgres aiops/kv-postgres"
+	newKV    = "kv-test aiops-test/kv-test"
+	swapOfKV = "durable swap of kv: kv-postgres (aiops/kv-postgres) -> kv-test (aiops-test/kv-test)"
+)
+
+// member is one member of the answer to drained for the row "kv-postgres".
+func member(rest string) string {
+	return `{"v":1,"drained":[{"key":"kv","row":"kv-postgres","plugin":"aiops/kv-postgres",` + rest + `}]}` + "\n"
+}
+
+// profile render names each durable swap of its candidate with what the running process
+// says of the provider that goes: a true answer is a warning line, and one that is not
+// true refuses the render. It asks once, over the socket, for a candidate that it renders
+// for the role of the process, and a candidate that keeps the provider has no swap (ADR-062
+// decision 28; ADR-064 decision 30).
+func TestRenderReportsADurableSwap(t *testing.T) {
+	held := member(`"registered":true,"drained":false,"error":""`)
+	for _, c := range []struct {
+		name, reply string
+		candidate   launch.Rendered
+		want        []string
+	}{
+		{"drained", member(`"registered":true,"drained":true,"error":""`), rows(newKV), []string{"warning: " + swapOfKV + " ... Drained() is true in the running process"}},
+		{"held", held, rows(newKV), []string{"error: " + swapOfKV + " ... Drained() is false in the running process"}},
+		{"no registration", member(`"registered":false,"drained":false,"error":""`), rows(newKV), []string{"error: " + swapOfKV + " ... registered no Drained()"}},
+		{"failed", member(`"registered":true,"drained":false,"error":"the store is down"`), rows(newKV), []string{"error: " + swapOfKV + " ... Drained() failed in the running process: the store is down"}},
+		{"no successor", held, rows(), []string{"error: durable swap of kv: kv-postgres (aiops/kv-postgres) -> no row ... is false"}},
+		{"another plugin in the row", held, rows("kv-postgres aiops-test/kv-test"), []string{"error: durable swap of kv: kv-postgres (aiops/kv-postgres) -> kv-postgres (aiops-test/kv-test) ... is false"}},
+		{"a second row beside the first", held, rows(oldKV, newKV), nil},
+		{"kept", held, rows(oldKV), nil},
+		{"a key that nothing provided", `{"v":1,"drained":[]}` + "\n", rows(newKV), nil},
+	} {
+		b := &swapBox{of: func(launch.RenderRequest) launch.Rendered { return c.candidate }}
+		h := newHome(t)
+		put(t, h, "run/status.json", `{"phase": "running", "profile": "dev", "role": "all"}`)
+		asked := answering(t, h, c.reply)
+		r, err := Library{Box: b}.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev"}})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		says(t, c.name, r, c.want...)
+		var line string
+		select {
+		case line = <-asked:
+		default:
+		}
+		if line != `{"v":1,"op":"drained"}`+"\n" || len(asked) != 0 || len(b.requests()) != 1 {
+			t.Errorf("%s: the process was asked %q and %d times more, after %d renders; want one drained and one render", c.name, line, len(asked), len(b.requests()))
+		}
+	}
+	// A process of the role api mounts the rows of that role alone, so a render for every
+	// role compares what the process would mount.
+	b := &swapBox{of: func(q launch.RenderRequest) launch.Rendered {
+		if slices.Equal(q.Roles, []string{"api"}) && len(q.Dumps) == 0 {
+			return rows(newKV)
+		}
+		return rows(oldKV, newKV)
+	}}
+	h := newHome(t)
+	put(t, h, "run/status.json", `{"phase": "running", "profile": "dev", "role": "api"}`)
+	answering(t, h, held)
+	r, err := Library{Box: b}.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev", Dumps: []string{"--dump"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	says(t, "a process of one role", r, "error: "+swapOfKV)
+	if len(r.Composition.Rows) != 3 {
+		t.Errorf("the render returned %+v; want the candidate of its own roles", r.Composition)
+	}
+}
+
+// With no process of the profile the swap is a warning, not evaluated. The render then
+// knows the provider that goes only where the request brings the new one, in a patch, a
+// directory of bundles or a distribution; for any other durable-class key it says that it
+// does not know of a swap, never nothing (ADR-064 decision 30).
+func TestRenderNotEvaluatedWithoutAProcess(t *testing.T) {
+	const none = "not evaluated: no running process"
+	h := newHome(t)
+	b := &swapBox{of: func(q launch.RenderRequest) launch.Rendered {
+		if len(q.Patches) == 0 && q.Bundles == "" && q.Against == "" {
+			return rows(oldKV)
+		}
+		return rows(newKV)
+	}}
+	l := Library{Box: b}
+	render := func(name string, q launch.RenderRequest, want ...string) {
+		t.Helper()
+		q.Profile = "dev"
+		r, err := l.Render(t.Context(), def.RenderRequest{RenderRequest: q})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		says(t, name, r, want...)
+	}
+	swapped := "warning: " + swapOfKV + " ... " + none
+	render("no status", launch.RenderRequest{Home: h.Dir, Patches: []string{"/p.yml"}}, swapped)
+	for _, status := range []string{`{"phase": "stopped", "profile": "dev"}`, `{"phase": "running", "profile": "other"}`} {
+		put(t, h, "run/status.json", status)
+		render(status, launch.RenderRequest{Home: h.Dir, Patches: []string{"/p.yml"}}, swapped)
+	}
+	render("bundles", launch.RenderRequest{Home: h.Dir, Bundles: "/b"}, swapped)
+	render("dist", launch.RenderRequest{Home: h.Dir, Against: "/d/distribution.yaml"}, swapped)
+	render("the files of the home", launch.RenderRequest{Home: h.Dir}, "warning: a durable swap of kv would not show here ... "+none)
+	render("no home", launch.RenderRequest{Patches: []string{"/p.yml"}})
+	b.of = func(launch.RenderRequest) launch.Rendered { return rows() }
+	render("no durable key", launch.RenderRequest{Home: h.Dir, Patches: []string{"/p.yml"}})
+	b.of = func(launch.RenderRequest) launch.Rendered {
+		return launch.Rendered{Diagnostics: []launch.Diagnostic{{Check: "compose", Text: "stopped"}}}
+	}
+	render("a composition that stopped", launch.RenderRequest{Home: h.Dir}, "error: stopped")
+}
+
+// A process that runs the profile and gives no answer leaves the swap not evaluated, with
+// the reason, and the render waits for no window: an earlier release refuses the request,
+// and nothing may serve the socket (ADR-062 decision 28).
+func TestRenderNamesWhyAProcessGaveNoAnswer(t *testing.T) {
+	refusal := `{"v":1,"error":{"text":"reload-socket: unknown op \"drained\"; version 1 serves submit and await","causes":["request"]}}` + "\n"
+	for name, c := range map[string]struct{ reply, why string }{
+		"an old process":        {refusal, `the running process does not serve the request ... unknown op "drained"`},
+		"a busy process":        {`{"v":1,"error":{"text":"8 connections are open","causes":["busy"]}}` + "\n", "the running process refused the request ... 8 connections"},
+		"an end with no line":   {"", "the running process did not answer"},
+		"another form":          {`{"v":1}` + "\n", "the running process answered in another form"},
+		"another version":       {`{"v":2,"drained":[]}` + "\n", "the running process answered in another form"},
+		"a result":              {string(reload.Line(reload.Reply{V: 1, Result: &reload.WireResult{ID: 1}})), "the running process answered in another form"},
+		"nothing on the socket": {"none", "the running process did not answer"},
+	} {
+		b := &swapBox{of: func(q launch.RenderRequest) launch.Rendered {
+			if len(q.Patches) == 0 {
+				return rows(oldKV)
+			}
+			return rows(newKV)
+		}}
+		h := newHome(t)
+		put(t, h, "run/status.json", `{"phase": "running", "profile": "dev", "role": "all"}`)
+		if c.reply != "none" {
+			answering(t, h, c.reply)
+		}
+		start := time.Now()
+		r, err := Library{Box: b}.Render(t.Context(), def.RenderRequest{RenderRequest: launch.RenderRequest{Home: h.Dir, Profile: "dev", Patches: []string{"/p.yml"}}})
+		if took := time.Since(start); err != nil || took > 4*time.Second {
+			t.Fatalf("%s: %v after %s", name, err, took)
+		}
+		says(t, name, r, "warning: "+swapOfKV+" ... not evaluated: ... "+c.why)
+	}
+}
+
+// A process that takes the request and never answers is left after the wait, and the end of
+// the caller's context ends the ask at once.
+func TestAskDrainedIsBounded(t *testing.T) {
+	h := newHome(t)
+	put(t, h, "run/status.json", "{}")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(h.Dir, "run", "reload.sock"), Net: "unix"}) // never accepted
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if as, why, err := askDrained(t.Context(), h.Dir, 50*time.Millisecond); as != nil || !strings.Contains(why, "did not answer") || err != nil {
+		t.Errorf("a silent process: %v, %q, %v", as, why, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if as, why, err := askDrained(ctx, h.Dir, time.Hour); as != nil || why != "" || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Errorf("a caller that gives up: %v, %q, %v after %s", as, why, err, time.Since(start))
 	}
 }

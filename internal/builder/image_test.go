@@ -450,3 +450,241 @@ func TestImagePath(t *testing.T) {
 		t.Errorf("plugin smoke against %s: %v; the container runtime ran: %v", tag, err, serr == nil)
 	}
 }
+
+// The test stores of the image path (ADR-064 decision 37): with one, the builder
+// container joins the run network that holds it, in place of --network none; each reaches
+// the container as its variable and the inner command as its flag; a store with no network
+// is refused, since the container would reach nothing; the kernel's store network is never
+// joined; and smoke and a build whose suites need a store are refused without it, naming
+// the missing input.
+func TestImagePathStoresNetworkAndRefusal(t *testing.T) {
+	reg := ocitest.New(t, ocitest.Options{})
+	bin := t.TempDir()
+	const logDocker = `#!/bin/sh
+printf 'CALL %s\n' "$*" >> "$DOCKER_LOG"
+for a in "$@"; do case "$a" in *:/work/build) printf 'manifest\n' > "${a%:/work/build}/distribution.yaml";; esac; done
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(logDocker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_LOG", log)
+	builderDigest := "sha256:" + strings.Repeat("b", 64)
+	layer := reg.Blob("aiops/release", "application/vnd.aiops.distribution.manifest.v1+yaml", []byte("manifest\n"))
+	empty := reg.Blob("aiops/release", ocitest.EmptyType, []byte("{}"))
+	m, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": ocitest.ManifestType, "artifactType": "application/vnd.aiops.distribution.v1",
+		"config": empty, "layers": []any{layer}, "annotations": map[string]string{BuilderAnnotation: builderDigest}})
+	release := reg.Host + "/aiops/release@" + reg.Manifest("aiops/release", "latest", ocitest.ManifestType, m).Digest
+	mirrors := map[string]string{"registry.example/aiops": reg.Host + "/aiops"}
+	site := func(body string) string {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "dist.yaml")
+		if err := os.WriteFile(p, []byte("release: "+release+"\n"+body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	modcache := t.TempDir()
+	readCalls := func() []string {
+		b, _ := os.ReadFile(log)
+		_ = os.Remove(log)
+		var out []string
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			if l != "" {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	// A store with a named network joins that network and is forwarded, and the other one
+	// is not named at all.
+	const dsn, s3 = "postgres://postgres@db:5432/postgres?sslmode=disable", "http://id:secret@objects:8333/aiops-test"
+	const net = " --network run-net-1"
+	for _, c := range []struct {
+		dsn, s3 string
+		want    []string
+	}{
+		{dsn, "", []string{"-e AIOPS_TEST_DSN=" + dsn, "--dsn " + dsn}},
+		{"", s3, []string{"-e AIOPS_TEST_S3=" + s3, "--s3 " + s3}},
+		{dsn, s3, []string{"-e AIOPS_TEST_DSN=" + dsn, "--dsn " + dsn, "-e AIOPS_TEST_S3=" + s3, "--s3 " + s3}},
+	} {
+		if _, err := RunImage(context.Background(), ImageRequest{DistYAML: site("plugins: []\n"), ModCache: modcache,
+			Mirrors: mirrors, DSN: c.dsn, S3: c.s3, Network: "run-net-1", Progress: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+		calls := readCalls()
+		if len(calls) != 1 || !strings.Contains(calls[0], "run --rm"+net) || !strings.HasSuffix(calls[0], net) || strings.Contains(calls[0], "--network none") {
+			t.Fatalf("the run with stores and a named network: %q", calls)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(calls[0]+" ", " "+w+" ") {
+				t.Errorf("the run has no %q: %s", w, calls[0])
+			}
+		}
+		if n := strings.Count(calls[0], "AIOPS_TEST_") + strings.Count(calls[0], " --dsn ") + strings.Count(calls[0], " --s3 "); n != len(c.want) {
+			t.Errorf("the run names a store that it is not given: %s", calls[0])
+		}
+	}
+	// A store with no network is refused, naming --network: a network made for the run
+	// would hold no store.
+	for _, q := range []ImageRequest{{DSN: dsn}, {S3: s3}, {DSN: dsn, S3: s3}} {
+		q.DistYAML, q.ModCache, q.Mirrors, q.Progress = site("plugins: []\n"), modcache, mirrors, io.Discard
+		if _, err := RunImage(context.Background(), q); err == nil || !strings.Contains(err.Error(), "needs --network") {
+			t.Errorf("DSN %q and S3 %q with no network: %v; want a refusal naming --network", q.DSN, q.S3, err)
+		}
+	}
+	var calls []string
+	// The kernel's store network is never joined.
+	for _, network := range []string{"aiops-store-abc123", "aiops-kernel-0123", "aiops-store"} {
+		for _, q := range []ImageRequest{{DSN: dsn}, {S3: s3}} {
+			q.DistYAML, q.ModCache, q.Mirrors, q.Network, q.Progress = site("plugins: []\n"), modcache, mirrors, network, io.Discard
+			if _, err := RunImage(context.Background(), q); err == nil || !strings.Contains(err.Error(), "kernel's store network") {
+				t.Errorf("network %q: %v; want a refusal naming the kernel's store network", network, err)
+			}
+		}
+	}
+	if calls = readCalls(); len(calls) != 0 {
+		t.Errorf("a refused network ran the runtime: %q", calls)
+	}
+	// A network without a store is refused, naming both flags.
+	if _, err := RunImage(context.Background(), ImageRequest{DistYAML: site("plugins: []\n"), ModCache: modcache,
+		Mirrors: mirrors, Network: "run-net-1", Progress: io.Discard}); err == nil || !strings.Contains(err.Error(), "--dsn or --s3") {
+		t.Errorf("network without a store: %v; want a refusal naming --dsn and --s3", err)
+	}
+	// plugin smoke is refused without either store, naming each missing input and no other.
+	for _, c := range []struct{ dsn, s3, want string }{{"", s3, "--dsn (or AIOPS_TEST_DSN)"}, {dsn, "", "--s3 (or AIOPS_TEST_S3)"}, {"", "", "both"}} {
+		q := ImageRequest{Smoke: t.TempDir(), Against: release, ModCache: modcache, Mirrors: mirrors, DSN: c.dsn, S3: c.s3, Progress: io.Discard}
+		if c.dsn+c.s3 != "" {
+			q.Network = "run-net-1"
+		}
+		_, err := RunImage(context.Background(), q)
+		for flag, missing := range map[string]bool{"--dsn (or AIOPS_TEST_DSN)": c.dsn == "", "--s3 (or AIOPS_TEST_S3)": c.s3 == ""} {
+			if err == nil || !strings.Contains(err.Error(), "plugin smoke: ") || strings.Contains(err.Error(), flag) != missing {
+				t.Errorf("plugin smoke with DSN %q and S3 %q: %v; want %s", c.dsn, c.s3, err, c.want)
+			}
+		}
+	}
+	// A build whose suites need a store is refused without it, naming who needs it: the
+	// database for a plugin whose manifest declares state or whose tests run on it, and the object store for one
+	// whose tests name its variable. A provider of blob that keeps objects elsewhere needs
+	// none (ADR-064 decisions 37 and 42).
+	manifest := func(id, rest string) string {
+		return "manifestVersion: \"1.0\"\nid: " + id + "\nversion: 0.1.0\ntitle: t\ndescription: d\nlicense: Apache-2.0\n" +
+			"publisher: {id: acme}\nstability: experimental\nscope: [process]\nruntimes: [inproc]\nregisters: []\nhooks: []\n" +
+			"configSchema: {type: object, properties: {}}\nrequires: {pluginApi: \"0.5\"}\n" + rest
+	}
+	const none = "uses: []\nprovides: []\ndurable: []\n"
+	const blob = "uses: []\nprovides: [{key: blob, major: 0}]\ndurable: []\n"
+	const reads = "package p_test\n\nvar endpoint = os.Getenv(\"AIOPS_TEST_S3\")\n"
+	for _, c := range []struct {
+		name   string
+		files  map[string]string
+		db, s3 bool
+	}{
+		{"stateful", map[string]string{"plugin/plugin.yaml": manifest("acme/stateful", "uses: []\nprovides: []\ndurable: [{kind: schema, version: 1}]\n")}, true, false},
+		{"uses", map[string]string{"plugin.yaml": manifest("acme/uses", "uses: [{key: sqlDriver, major: 0, as: need}]\nprovides: []\ndurable: []\n")}, true, false},
+		{"objects", map[string]string{"plugin.yaml": manifest("acme/objects", blob), "plugin_test.go": reads}, false, true},
+		{"both", map[string]string{"plugin.yaml": manifest("acme/both", "uses: [{key: sql, major: 0, as: need}]\nprovides: [{key: blob, major: 0}]\ndurable: []\n"), "internal/p/p_test.go": reads}, true, true},
+		{"sqlfake", map[string]string{"plugin.yaml": manifest("acme/sqlfake", none), "plugin_test.go": "package p_test\n\nimport \"github.com/mutex-solutions/aiops-platform/sdk/testkit/sqlfake\"\n"}, true, false},
+		{"dsn", map[string]string{"plugin.yaml": manifest("acme/dsn", none), "plugin_test.go": "package p_test\n\nvar dsn = os.Getenv(\"AIOPS_TEST_DSN\")\n"}, true, false},
+		{"directory", map[string]string{"plugin.yaml": manifest("acme/directory", blob), "plugin_test.go": "package p_test\n", "plugin.go": reads}, false, false},
+		{"stateless", map[string]string{"plugin.yaml": manifest("acme/stateless", none), "testdata/x_test.go": reads,
+			"testdata/plugin.yaml": manifest("acme/fixture", "durable: [{kind: schema, version: 1}]\n")}, false, false},
+	} {
+		mc, dir := t.TempDir(), t.TempDir()
+		var zbuf bytes.Buffer
+		zw := zip.NewWriter(&zbuf)
+		for name, body := range c.files {
+			w, _ := zw.Create("example.test/" + c.name + "@v0.1.0/" + name)
+			_, _ = w.Write([]byte(body))
+			f := filepath.Join(dir, name)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o755), os.WriteFile(f, []byte(body), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = zw.Close()
+		at := filepath.Join(mc, "example.test", c.name, "@v")
+		if err := errors.Join(os.MkdirAll(at, 0o755), os.WriteFile(filepath.Join(at, "v0.1.0.zip"), zbuf.Bytes(), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		plugins := "plugins:\n  - {module: example.test/" + c.name + ", version: v0.1.0, sum: h1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=}\n"
+		_, err := RunImage(context.Background(), ImageRequest{DistYAML: site(plugins), ModCache: mc, Mirrors: mirrors, Progress: io.Discard})
+		calls = readCalls()
+		if refused := c.db || c.s3; (err != nil) != refused || (len(calls) == 0) != refused {
+			t.Errorf("%s without a store: %v, ran %q", c.name, err, calls)
+		}
+		text := fmt.Sprint(err)
+		names := "stateful plugin acme/" + c.name
+		if c.name == "sqlfake" || c.name == "dsn" {
+			names = "the module example.test/" + c.name + ", which run on PostgreSQL"
+		}
+		if strings.Contains(text, names+": the image path needs --dsn (or AIOPS_TEST_DSN)") != c.db ||
+			strings.Contains(text, "the module example.test/"+c.name+", which name AIOPS_TEST_S3: the image path needs --s3 (or AIOPS_TEST_S3)") != c.s3 {
+			t.Errorf("%s without a store: %v; want the database %t and the object store %t", c.name, err, c.db, c.s3)
+		}
+		// plugin check reads the same of the directory of the plugin, whose manifest is the
+		// one at its root.
+		if n := DirNeeds(dir); (n.S3 != "") != c.s3 || (n.DSN != "") != (c.db && c.name != "stateful") {
+			t.Errorf("the suites of the directory of %s need %+v", c.name, n)
+		}
+		if _, err := RunImage(context.Background(), ImageRequest{DistYAML: site(plugins), ModCache: mc, Mirrors: mirrors, DSN: dsn, S3: s3, Network: "run-net-1", Progress: io.Discard}); err != nil {
+			t.Errorf("%s with both stores: %v", c.name, err)
+		}
+		readCalls()
+	}
+}
+
+// The suites of the local path read the stores of the request, and no store of the
+// caller's environment where the request names none (ADR-044 decision 2).
+func TestBuildHandsItsStoresToTheSuites(t *testing.T) {
+	t.Setenv("AIOPS_TEST_DSN", "postgres://caller/db")
+	t.Setenv("AIOPS_TEST_S3", "http://caller/bucket")
+	for _, q := range []Request{{DSN: "postgres://db/x", S3: "http://id:secret@s3/b"}, {}} {
+		var got []string
+		for _, kv := range (&build{q: q}).env("goroot") {
+			if strings.HasPrefix(kv, "AIOPS_TEST_") {
+				got = append(got, kv)
+			}
+		}
+		var want []string
+		if q.DSN != "" {
+			want = []string{"AIOPS_TEST_DSN=" + q.DSN, "AIOPS_TEST_S3=" + q.S3}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the environment of the suites holds %q, want %q", got, want)
+		}
+	}
+}
+
+// A run that is cancelled ends its container before it returns: the client hands the
+// signal on, where a client that is killed leaves the container on the network of the
+// run, whose stores and network then stay.
+func TestImagePathStopsItsContainer(t *testing.T) {
+	reg := ocitest.New(t, ocitest.Options{})
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	const docker = "#!/bin/sh\ntrap 'echo stopped >> \"$DOCKER_LOG\"; kill $!; exit 143' TERM\nsleep 60 &\necho started >> \"$DOCKER_LOG\"\nwait $!\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_LOG", log)
+	layer := reg.Blob("aiops/release", "application/vnd.aiops.distribution.manifest.v1+yaml", []byte("manifest\n"))
+	m, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": ocitest.ManifestType, "artifactType": "application/vnd.aiops.distribution.v1",
+		"config": reg.Blob("aiops/release", ocitest.EmptyType, []byte("{}")), "layers": []any{layer}, "annotations": map[string]string{BuilderAnnotation: "sha256:" + strings.Repeat("b", 64)}})
+	release := reg.Host + "/aiops/release@" + reg.Manifest("aiops/release", "latest", ocitest.ManifestType, m).Digest
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for {
+			if b, _ := os.ReadFile(log); len(b) > 0 {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	_, err := RunImage(ctx, ImageRequest{Smoke: t.TempDir(), Against: release, ModCache: t.TempDir(), DSN: "postgres://db/x", S3: "http://s3/b", Network: "run-net-1", Progress: io.Discard})
+	if b, _ := os.ReadFile(log); err == nil || string(b) != "started\nstopped\n" {
+		t.Errorf("a cancelled run: %v, the container runtime saw %q", err, b)
+	}
+}

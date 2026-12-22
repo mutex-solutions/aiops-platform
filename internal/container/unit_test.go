@@ -96,8 +96,9 @@ type world struct {
 	// id of the image and not its manifest digest
 	classic bool
 	// breakAfterUp: every read of a network fails once the fragment has run;
-	// breakAfterConnect: it fails once the kernel container is connected
-	breakAfterUp, breakAfterConnect, broken bool
+	// breakAfterConnect: it fails once the kernel container is connected;
+	// failConnect: the connect of the kernel container fails
+	breakAfterUp, breakAfterConnect, broken, failConnect bool
 	// pullUnheld: docker pull leaves the image unheld, as a pull whose second check fails;
 	// failImageRm: image rm fails
 	pullUnheld, failImageRm bool
@@ -138,14 +139,11 @@ func (w *world) instance() string {
 	return filepath.Join(w.home, "remote", "instances", "acme", "echo-remote")
 }
 
-// kernel adds a running kernel container of the home, in the no-network mode, or on
-// the network of its own on Podman.
+// kernel adds a running kernel container of the home on its store network, as the
+// kernel starts on Docker and rootless Podman (ADR-064 decision 36 addition).
 func (w *world) kernel(name string) *box {
 	run := filepath.Join(w.home, "run")
-	b := &box{name: name, image: "aiops", running: true, pid: 9, mounts: []mount{{"bind", w.home, w.home, false}, {"bind", run, run, true}}, networks: []string{"none"}}
-	if w.podman {
-		b.networks = []string{"aiops-kernel-0123456789abcdef"}
-	}
+	b := &box{name: name, image: "aiops", running: true, pid: 9, mounts: []mount{{"bind", w.home, w.home, false}, {"bind", run, run, true}}, networks: []string{"aiops-store-net"}}
 	w.boxes = append(w.boxes, b)
 	return b
 }
@@ -352,6 +350,9 @@ func (w *world) exec(_ context.Context, c Cmd) ([]byte, error) {
 		return json.Marshal([]any{map[string]any{"name": a[2], "driver": n.driver, "internal": n.internal, "ipv6_enabled": n.ipv6, "dns_enabled": n.dns,
 			"subnets": []any{map[string]string{"subnet": n.subnet}}, "options": n.options}})
 	case a[0] == "network" && a[1] == "connect":
+		if w.failConnect {
+			return nil, errors.New("exit status 1: Error response from daemon: network connect failed")
+		}
 		w.box(a[3]).networks = append(w.box(a[3]).networks, a[2])
 		if w.breakAfterConnect {
 			w.broken = true
@@ -442,22 +443,26 @@ func TestUnitState(t *testing.T) {
 	}
 }
 
-// start on Docker runs the fragment, checks, and only then detaches the kernel container
-// from the no-network mode once and attaches it, saying so; a second start starts and
-// attaches nothing. On Podman it connects the kernel container from its own network with
-// no detach and no wait, and on the systemd target the service manager starts the unit
-// and no fragment runs (ADR-047 decisions 33, 45, 52, 69 and 72; ADR-061 decision 48).
+// start runs the fragment, checks, and only then connects the kernel container to the
+// network of the unit, on Docker and on rootless Podman alike, with no detach from none
+// and no wait: the kernel starts on the store network (ADR-064 decision 36 addition;
+// ADR-047 decisions 33, 45, 52, 69 and 72; ADR-061 decision 48). A second start starts
+// and attaches nothing; on the systemd target the service manager starts the unit and no
+// fragment runs.
 func TestUnitStart(t *testing.T) {
 	w := newWorld(t)
-	w.kernel("aiops-kernel")
+	k := w.kernel("aiops-kernel")
 	r, err := w.unit("start")
-	if err != nil || r.Started == nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "attached", FromNone: true}) || !r.Attached {
-		t.Fatalf("start = %+v, %v; want started, attached from none", r, err)
+	if err != nil || r.Started == nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "attached"}) || !r.Attached {
+		t.Fatalf("start = %+v, %v; want started, attached", r, err)
 	}
-	up, disc := slices.IndexFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") }),
-		slices.Index(w.calls, "docker network disconnect none aiops-kernel")
-	if conn := slices.Index(w.calls, "docker network connect "+caseUnit+" aiops-kernel"); up < 0 || disc < up || conn < disc {
-		t.Errorf("start ran %q; want the fragment, then the detach from none, then the attach", w.calls)
+	up := slices.IndexFunc(w.calls, func(c string) bool { return strings.HasSuffix(c, " up -d") })
+	conn := slices.Index(w.calls, "docker network connect "+caseUnit+" aiops-kernel")
+	if up < 0 || conn < up || w.ran("docker network disconnect") {
+		t.Errorf("start ran %q; want the fragment, then the attach and no detach", w.calls)
+	}
+	if !slices.Contains(k.networks, "aiops-store-net") || !slices.Contains(k.networks, caseUnit) {
+		t.Errorf("the kernel container is on %q; want its store network and the network of the unit", k.networks)
 	}
 	w.calls = nil
 	r, err = w.unit("start")
@@ -467,10 +472,13 @@ func TestUnitStart(t *testing.T) {
 
 	w = newWorld(t)
 	w.podman = true
-	w.kernel("aiops-kernel")
+	k = w.kernel("aiops-kernel")
 	r, err = w.unit("start")
-	if err != nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "attached"}) || w.ran("docker network disconnect") || !w.ran("podman network connect "+caseUnit+" aiops-kernel") {
+	if err != nil || *r.Started != (launch.UnitStarted{Instance: "started", Kernel: "attached"}) || w.ran("network disconnect") || w.ran("docker network disconnect") || !w.ran("podman network connect "+caseUnit+" aiops-kernel") {
 		t.Errorf("start on Podman = %+v, %v, ran %q; want a connect with podman and no detach", r.Started, err, w.calls)
+	}
+	if !slices.Contains(k.networks, "aiops-store-net") || !slices.Contains(k.networks, caseUnit) {
+		t.Errorf("on Podman the kernel container is on %q; want its store network and the network of the unit", k.networks)
 	}
 
 	w = newWorld(t)
@@ -888,6 +896,27 @@ func TestUnitStartDisconnectsTheKernelOnAReadErrorAfterAttach(t *testing.T) {
 		k := w.box("aiops-kernel")
 		if err == nil || !strings.Contains(err.Error(), "permission denied") || conn < 0 || disc < conn || k == nil || slices.Contains(k.networks, caseUnit) {
 			t.Errorf("start on Podman %t with a read that fails after the attach: %v, ran %q, the kernel on %v; want the error and the kernel detached with %s", podman, err, w.calls, k.networks, prog)
+		}
+	}
+}
+
+// A refused connect of the kernel container stops the instance that this run started,
+// on both runtimes, and runs no detach: nothing was attached to undo, and the kernel
+// keeps its store network (ADR-064 decision 36 addition; ADR-047 decision 36).
+func TestUnitStartStopsTheInstanceWhenConnectFails(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		w := newWorld(t)
+		w.podman, w.failConnect = podman, true
+		k := w.kernel("aiops-kernel")
+		_, err := w.unit("start")
+		prog := "docker"
+		if podman {
+			prog = "podman"
+		}
+		if err == nil || !strings.Contains(err.Error(), prog+" network connect "+caseUnit+" aiops-kernel") ||
+			!strings.Contains(err.Error(), "the instance that this run started was stopped") ||
+			w.box(caseUnit) != nil || w.ran("network disconnect") || slices.Contains(k.networks, caseUnit) || !slices.Contains(k.networks, "aiops-store-net") {
+			t.Errorf("start on Podman %t with a refused connect: %v, ran %q, the kernel on %q; want the instance stopped, no detach and the store network kept", podman, err, w.calls, k.networks)
 		}
 	}
 }

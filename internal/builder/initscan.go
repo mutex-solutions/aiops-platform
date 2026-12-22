@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"go/token"
+	"go/types"
 	"os"
 	"slices"
 	"strings"
@@ -25,7 +26,8 @@ import (
 // server's graph, which runs the package-level variable initializers and every init,
 // the package that declares the registry included, is a finding unless exceptions
 // names it. A load counts however init then reaches a method of the registry: through
-// an interface value, a method value, a variable or a parameter.
+// an interface value, a method value, a variable or a parameter. The load of a mux that
+// only becomes an http.Handler does not: it is served, and nothing registers on it (served).
 var registrations = map[string]string{
 	"database/sql.Register": "a database/sql driver",
 	"net/http.Handle":       "a default-mux handler",
@@ -232,13 +234,31 @@ func loads(fn *ssa.Function) []string {
 	for _, b := range fn.Blocks {
 		for _, in := range b.Instrs {
 			if u, ok := in.(*ssa.UnOp); ok && u.Op == token.MUL {
-				if g, ok := u.X.(*ssa.Global); ok && defaults[g.String()] != "" {
+				if g, ok := u.X.(*ssa.Global); ok && defaults[g.String()] != "" && !served(u) {
 					out = append(out, g.String())
 				}
 			}
 		}
 	}
 	return out
+}
+
+// served reports whether every use of v turns it into an interface whose one method is
+// ServeHTTP, as the servers of net/http and golang.org/x/net/http2 do with the default mux
+// where they have no handler. The graph reaches them from an init in every binary that links
+// an http.Server (ADR-044 decision 11, note of 2026-12-22).
+// ponytail: a type assertion that turns the handler back into a mux and registers on it is
+// not found; follow the value if a package of the graph ever does that.
+func served(v ssa.Value) bool {
+	uses := v.Referrers()
+	return uses != nil && len(*uses) > 0 && !slices.ContainsFunc(*uses, func(in ssa.Instruction) bool {
+		m, ok := in.(*ssa.MakeInterface)
+		if !ok {
+			return true
+		}
+		i, ok := m.Type().Underlying().(*types.Interface)
+		return !ok || i.NumMethods() != 1 || i.Method(0).Name() != "ServeHTTP"
+	})
 }
 
 // excepted reports whether an exception names the registration call made in fn, at the

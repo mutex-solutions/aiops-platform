@@ -283,7 +283,7 @@ func TestReadManifestRefusals(t *testing.T) {
 		minimal("configSchema not a mapping", RuleManifest, "configSchema must be a mapping", "configSchema: {}", "configSchema: []"),
 		minimal("configSchema dialect", RuleManifest, "names $schema", "configSchema: {}", "configSchema: {type: object}"),
 		minimal("configSchema value", RuleType, "ambiguous", "configSchema: {}", "configSchema: {a: yes}"),
-		minimal("a durable entry", RuleManifest, "durable holds no entry", "durable: []", "durable: [x]"),
+		minimal("a durable entry not a mapping", RuleManifest, "an entry of durable must be a mapping", "durable: []", "durable: [x]"),
 		minimal("durable not a list", RuleType, "durable must be a list", "durable: []", "durable: {}"),
 		minimal("pluginApi", RuleManifest, "requires.pluginApi", `pluginApi: "0.2"`, `pluginApi: "0.2.1"`),
 		minimal("no pluginApi", RuleManifest, "pluginApi exactly when runtimes holds inproc", `  pluginApi: "0.2"`+"\n", ""),

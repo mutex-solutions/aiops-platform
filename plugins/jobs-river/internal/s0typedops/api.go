@@ -552,7 +552,7 @@ func (s *transactionState) check(ctx context.Context) error {
 // also cancels provider work; a caller cannot detach work with Background.
 func (s *transactionState) operationContext(ctx context.Context) (context.Context, func()) {
 	work, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.ctx, cancel)
+	stop := context.AfterFunc(s.ctx, cancel) //kernelcheck:allow-go stops with the transaction context
 	return work, func() { stop(); cancel() }
 }
 

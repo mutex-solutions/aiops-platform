@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/deftest"
@@ -292,5 +293,45 @@ func TestPatchShowsAListenerThatDropsWhatNextBuilt(t *testing.T) {
 	}
 	if got, err := f.Patch(t.Context(), loader.EntrySpec{ID: "drops"}, parent); err != nil || got != parent || got == built {
 		t.Errorf("a listener that returns the parent: Patch = %p, %v; next built %p, the parent is %p", got, err, built, parent)
+	}
+}
+
+// The origin scope of each mounted row is visible on its context and inherited by
+// nested children (ADR-064 decision 3).
+func TestOriginScopeReachesMountedRows(t *testing.T) {
+	f, provider := fake.New()
+	root := kerneltest.New(t)
+	got := map[string]string{}
+	present := map[string]bool{}
+	var mu sync.Mutex
+	spy := kernel.Define(kernel.Plugin{ID: "aiops/spy", Hooks: []kernel.HookUse{loader.EntryInit.Use(kernel.DefaultStage)},
+		Apply: func(c *kernel.Context, _ any) error {
+			loader.EntryInit.On(c, kernel.DefaultStage, func(_ context.Context, a loader.EntryInitArgs) (any, error) {
+				v, ok := loader.OriginScope.From(a.Context)
+				mu.Lock()
+				got[a.Entry.ID], present[a.Entry.ID] = v, ok
+				mu.Unlock()
+				return nil, nil
+			})
+			return nil
+		}})
+	kerneltest.Mount(root, provider, spy)
+	ctx := context.Background()
+	top := loader.EntrySpec{ID: "top", Plugin: "t/top", Enabled: true, Origin: "acme/pack"}
+	core := loader.EntrySpec{ID: "core", Plugin: "t/core", Enabled: true}
+	g := loader.EntrySpec{ID: "g", Plugin: loader.GroupPlugin, Enabled: true, Origin: "acme/pack"}
+	child := loader.EntrySpec{ID: "g:c", Parent: "g", Plugin: "t/c", Enabled: true}
+	ops := []loader.Op{{Kind: loader.OpCreate, Entry: top}, {Kind: loader.OpCreate, Entry: core},
+		{Kind: loader.OpCreate, Entry: g}, {Kind: loader.OpCreate, Entry: child}}
+	if _, err := f.Apply(ctx, ops); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"top": "acme/pack", "core": "", "g": "acme/pack", "g:c": "acme/pack"} {
+		mu.Lock()
+		v, ok := got[id], present[id]
+		mu.Unlock()
+		if v != want || ok != (want != "") {
+			t.Errorf("%s sees origin %q, %v; want %q, %v", id, v, ok, want, want != "")
+		}
 	}
 }

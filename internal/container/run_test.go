@@ -407,10 +407,10 @@ func TestRunnerLabel(t *testing.T) {
 }
 
 // Boot: start pulls the image where the runtime does not hold it and runs it in the
-// container form of ADR-047 decision 15, with no network on Docker, and on Podman on the
-// internal network aiops-kernel-<hash> that it makes, with the user kept; rootful Podman
-// is refused; state reads run/status.json; stop removes the container, the network on
-// Podman and the image that start pulled.
+// container form of ADR-047 decision 15 on both runtimes on the internal store network
+// aiops-kernel-<hash> that it makes, with the user kept on Podman; rootful Podman is
+// refused; state reads run/status.json; stop removes the container, the network and the
+// image that start pulled.
 func TestBoot(t *testing.T) {
 	for _, podman := range []bool{false, true} {
 		f := newRunner(t)
@@ -422,18 +422,15 @@ func TestBoot(t *testing.T) {
 		if err != nil || st.Container != name {
 			t.Fatalf("Boot start on Podman %t = %+v, %v", podman, st, err)
 		}
-		prog, net, more := "docker", "none", ""
+		prog, net, more := "docker", name, ""
 		if podman {
 			prog, net, more = "podman", name, " --userns=keep-id --http-proxy=false --security-opt label=disable"
 		}
 		patch := patchDir(t, f.calls)
-		want := []string{"docker pull " + runnerRef}
-		if podman {
-			want = append(want, "podman network create --internal "+name)
-		}
-		want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true --label org.aiops.boot.patch=%s%s --user %d:%d "+
+		want := []string{"docker pull " + runnerRef, prog + " network create --internal " + name}
+		want = append(want, fmt.Sprintf("%s run -d --name %s --pull=never --network %s --label org.aiops.boot.pulled=true --label org.aiops.boot.patch=%s --label org.aiops.boot.network=%s%s --user %d:%d "+
 			"--mount type=bind,readonly,src=%s,dst=%s --mount type=bind,src=%s/run,dst=%s/run --mount type=bind,readonly,src=%s,dst=%s "+
-			"-e AIOPS_HOME=%s %s --profile smoke --home %s --patch %s/smoke.patch.yml", prog, name, net, patch, more, os.Getuid(), os.Getgid(),
+			"-e AIOPS_HOME=%s %s --profile smoke --home %s --patch %s/smoke.patch.yml", prog, name, net, patch, name, more, os.Getuid(), os.Getgid(),
 			home, home, home, home, patch, patch, home, runnerRef, home, patch))
 		for _, w := range want {
 			if !slices.Contains(f.calls, w) {
@@ -461,8 +458,8 @@ func TestBoot(t *testing.T) {
 				t.Errorf("Boot stop on Podman %t ran no %q: %q", podman, w, f.calls)
 			}
 		}
-		if podman && !slices.Contains(f.calls, "podman network rm -f "+name) {
-			t.Errorf("Boot stop on Podman left the network %s: %q", name, f.calls)
+		if !slices.Contains(f.calls, prog+" network rm -f "+name) {
+			t.Errorf("Boot stop on Podman %t left the network %s: %q", podman, name, f.calls)
 		}
 		if _, err := os.Stat(patch); err == nil {
 			t.Errorf("Boot stop left %s", patch)
@@ -542,20 +539,42 @@ func TestBootRemovesThePulledImageOnAFailure(t *testing.T) {
 	}
 }
 
-// A Boot start whose Podman network create fails removes no network and reports the
+// A Boot start whose network create fails removes no network and reports the
 // create error alone: the network may have existed before this start, and the undo
 // removes only the network that this start created (ADR-061 decision 55; s2b report
 // §4 (bv)).
+// The test stores of the request reach the kernel container as the two variables of the
+// suites, and a store that is not given as none (ADR-064 decision 36).
+func TestBootPassesTheTestStores(t *testing.T) {
+	for _, q := range []launch.BootRequest{{DSN: "postgres://db/x", S3: "http://id:secret@s3/b"}, {S3: "http://id:secret@s3/b"}, {}} {
+		f := newRunner(t)
+		q.Action, q.Image, q.Home, q.Profile, q.Network = "start", runnerRef, t.TempDir(), "smoke", "aiops-run-1"
+		if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+		calls := strings.Join(f.calls, "\n")
+		if strings.Contains(calls, " -e AIOPS_TEST_DSN="+q.DSN+" ") != (q.DSN != "") || strings.Contains(calls, " -e AIOPS_TEST_S3="+q.S3+" ") != (q.S3 != "") {
+			t.Errorf("Boot with DSN %q and S3 %q ran %s", q.DSN, q.S3, calls)
+		}
+	}
+}
+
 func TestBootNetworkCreateFailureRemovesNoNetwork(t *testing.T) {
-	f := newRunner(t)
-	f.podman, f.held, f.failNet = true, false, true
-	home := t.TempDir()
-	name := kernelName(home)
-	_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"})
-	create := "podman network create --internal " + name
-	want := create + ": exit status 125: Error: netavark: no subnet left"
-	if err == nil || err.Error() != want || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "network rm") }) {
-		t.Errorf("Boot start with a failed network create = %v, calls %q; want %q and no network removal", err, f.calls, want)
+	for _, podman := range []bool{false, true} {
+		f := newRunner(t)
+		f.podman, f.held, f.failNet = podman, false, true
+		prog := "docker"
+		if podman {
+			prog = "podman"
+		}
+		home := t.TempDir()
+		name := kernelName(home)
+		_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke"})
+		create := prog + " network create --internal " + name
+		want := create + ": exit status 125: Error: netavark: no subnet left"
+		if err == nil || err.Error() != want || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "network rm") }) {
+			t.Errorf("Boot start with a failed network create on Podman %t = %v, calls %q; want %q and no network removal", podman, err, f.calls, want)
+		}
 	}
 }
 
@@ -712,8 +731,8 @@ func TestBootStartFailureOnAFreshHomeRemovesWhatItMade(t *testing.T) {
 			if !slices.Contains(f.calls, prog+" rm -f "+name) {
 				t.Errorf("Boot start failure on Podman %t, image held %t left the container: %q", podman, held, f.calls)
 			}
-			if podman && !slices.Contains(f.calls, "podman network rm -f "+name) {
-				t.Errorf("Boot start failure on Podman left the network %s: %q", name, f.calls)
+			if !slices.Contains(f.calls, prog+" network rm -f "+name) {
+				t.Errorf("Boot start failure on Podman %t left the network %s: %q", podman, name, f.calls)
 			}
 			if got := slices.Contains(f.calls, prog+" image rm "+runnerRef); got != !held {
 				t.Errorf("Boot start failure on Podman %t, image held %t removed the image %t: %q", podman, held, got, f.calls)
@@ -867,5 +886,94 @@ func TestBootRefusesAReferenceThatIsNoDigest(t *testing.T) {
 			return strings.Contains(c, "image inspect") || strings.Contains(c, "pull") || strings.Contains(c, " run ")
 		}) {
 		t.Errorf("Boot of the tag %s = %v, ran %q; want ErrNoImage naming the form, with nothing pulled or run", ref, err, f.calls)
+	}
+}
+
+// Boot starts the kernel container on the store network: an operator-named network
+// given in the request is joined and neither created nor removed, empty creates and
+// removes an internal network on both runtimes, and --network none is refused with
+// nothing started (ADR-064 decision 36).
+func TestBootStoreNetworkSelectionAndRefusal(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		f := newRunner(t)
+		f.podman, f.held = podman, false
+		prog := "docker"
+		if podman {
+			prog = "podman"
+		}
+		home := t.TempDir()
+		r := Runtime{Exec: f.exec}
+		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "start", Image: "oci://" + runnerRef, Home: home, Profile: "smoke", Network: "store-net-1"}); err != nil {
+			t.Fatalf("Boot start on Podman %t with a given network: %v", podman, err)
+		}
+		if !slices.ContainsFunc(f.calls, func(c string) bool {
+			return strings.Contains(c, " run -d ") && strings.Contains(c, " --network store-net-1 ")
+		}) || slices.ContainsFunc(f.calls, func(c string) bool {
+			return strings.Contains(c, "network create") || strings.Contains(c, "network rm")
+		}) {
+			t.Errorf("Boot on Podman %t with a given network ran %q; want the network joined and neither created nor removed", podman, f.calls)
+		}
+		f.calls = nil
+		if _, err := r.Boot(t.Context(), launch.BootRequest{Action: "stop", Home: home}); err != nil {
+			t.Fatalf("Boot stop on Podman %t with a given network: %v", podman, err)
+		}
+		if slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, "network rm") }) {
+			t.Errorf("Boot stop on Podman %t removed the given network: %q", podman, f.calls)
+		}
+		if slices.ContainsFunc(f.calls, func(c string) bool { return c == prog+" network rm -f store-net-1" }) {
+			t.Errorf("Boot stop on Podman %t removed store-net-1: %q", podman, f.calls)
+		}
+	}
+	for _, podman := range []bool{false, true} {
+		f := newRunner(t)
+		f.podman = podman
+		home := t.TempDir()
+		_, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", Network: "none"})
+		if err == nil || !strings.Contains(err.Error(), "not --network none") ||
+			slices.ContainsFunc(f.calls, func(c string) bool {
+				return strings.Contains(c, "pull") || strings.Contains(c, " run ") || strings.Contains(c, "network create")
+			}) {
+			t.Errorf("Boot on Podman %t with --network none = %v, calls %q; want a refusal with nothing started", podman, err, f.calls)
+		}
+	}
+}
+
+// Boot forwards a DSN to the kernel container as AIOPS_TEST_DSN and mounts a references
+// directory read-only at its path, naming it by --refs-dir; neither appears where the
+// request supplies neither (ADR-064 decision 36).
+func TestBootForwardsDSNAndMountsRefs(t *testing.T) {
+	const dsn = "postgres://postgres@db:5432/postgres?sslmode=disable"
+	home, refs := t.TempDir(), t.TempDir()
+	f := newRunner(t)
+	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: home, Profile: "smoke", DSN: dsn, RefsDir: refs}); err != nil {
+		t.Fatalf("Boot start with DSN and refs-dir: %v", err)
+	}
+	i := slices.IndexFunc(f.calls, func(c string) bool { return strings.Contains(c, " run -d ") })
+	if i < 0 {
+		t.Fatalf("Boot start ran no kernel container: %q", f.calls)
+	}
+	run := f.calls[i]
+	wantMount := "--mount type=bind,readonly,src=" + refs + ",dst=" + refs
+	if !strings.Contains(run, " -e AIOPS_TEST_DSN="+dsn+" ") || !strings.Contains(run, wantMount) ||
+		!strings.Contains(run, " --refs-dir "+refs) {
+		t.Errorf("Boot start with DSN and refs-dir = %s; want AIOPS_TEST_DSN, the read-only refs mount and --refs-dir", run)
+	}
+	f = newRunner(t)
+	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke"}); err != nil {
+		t.Fatalf("Boot start without DSN or refs-dir: %v", err)
+	}
+	i = slices.IndexFunc(f.calls, func(c string) bool { return strings.Contains(c, " run -d ") })
+	if i < 0 {
+		t.Fatalf("Boot start ran no kernel container: %q", f.calls)
+	}
+	if run := f.calls[i]; strings.Contains(run, "AIOPS_TEST_DSN") || strings.Contains(run, "--refs-dir") {
+		t.Errorf("Boot start without DSN or refs-dir runs with them: %s", run)
+	}
+	// A relative or absent references directory is refused before anything starts.
+	rel := "relative/refs"
+	f = newRunner(t)
+	if _, err := (Runtime{Exec: f.exec}).Boot(t.Context(), launch.BootRequest{Action: "start", Image: runnerRef, Home: t.TempDir(), Profile: "smoke", RefsDir: rel}); err == nil ||
+		!strings.Contains(err.Error(), "--refs-dir") || slices.ContainsFunc(f.calls, func(c string) bool { return strings.Contains(c, " run ") }) {
+		t.Errorf("Boot start with relative refs-dir = %v, calls %q; want a refusal before any run", err, f.calls)
 	}
 }

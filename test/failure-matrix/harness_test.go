@@ -115,7 +115,7 @@ var knownDeviations = map[string]deviation{}
 // job runs the cells of S2b (ADR-063 decision 37), and the s1-suites job every cell.
 func selected(since string) bool {
 	only := os.Getenv("MATRIX_STEP")
-	return (since == "S1" || since == "S2b") && (only == "" || only == since)
+	return (since == "S1" || since == "S2b" || since == "S3") && (only == "" || only == since)
 }
 
 // expectedToFail marks the runs of the harness that are expected to fail (ADR-063
@@ -178,6 +178,7 @@ var rowKeys = []struct{ key, prefix string }{
 	{"giveup", "`restart-policy` gives up"},
 	{"remote", "Remote unreachable"},
 	{"disposer", "A tenant-scope disposer"},
+	{"kerndb", "`kernel-db` unreachable"},
 }
 
 func rowKey(failure string) string {
@@ -238,6 +239,10 @@ type plan struct {
 	fallback bool
 	// steady: rows whose kernel fibers must keep their ids across the fault.
 	steady []string
+	// outage: once the process is healthy the test takes its database away, before the live
+	// generation when there is one, and begun is that fault (runKernelDB).
+	outage bool
+	begun  *outage
 }
 
 // row is the row of the state file and the expect that id names: for an installed or
@@ -403,6 +408,16 @@ func planFor(row, col, fault string) (plan, bool) {
 		// dispose deadline. The rest of the process stays up.
 		return plan{remote: fault, base: []string{"stub-remote.rows.yml", fault + ".optional.yml"}, live: fault + ".disabled.yml",
 			steady: []string{"dispatch", "caller"}}, col == colLive
+	case "kerndb":
+		// The database is a real one behind a relay (kernel_db_test.go). 22.1 and 22.2:
+		// sql-postgres is ACTIVE without it and the consumer, whose schema the database has
+		// not said to be applied, is PENDING; the required audit then stops the boot, and
+		// the output names the database. 22.3 and 22.4: the relay closes under the traffic
+		// of the consumer, in 22.3 before a generation is applied (ADR-064 decision 8).
+		base := []string{"kerndb.optional.yml"}
+		return byColumn(col, plan{base: base},
+			plan{base: []string{"kerndb.required.yml"}, code: boot.ExitRequired},
+			plan{base: base, live: "kerndb.live.yml", outage: true}, plan{base: base, outage: true}), col != colTen
 	}
 	return plan{}, false
 }
@@ -958,7 +973,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 	deadline := time.Now().Add(cellBudget)
 	left := func() time.Duration { return max(time.Until(deadline), time.Millisecond) }
 
-	needsBoot := p.live != "" || p.trigger
+	needsBoot := p.live != "" || p.trigger || p.outage
 	var before timedSnapshot
 	if needsBoot {
 		// The process must be running healthy before the live generation or the
@@ -973,7 +988,7 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 					return false
 				}
 			}
-			if !(s.Running() && s.State.Ready && (!p.rejected || settled(s))) {
+			if !(s.Running() && s.State.Ready && (!p.rejected || settled(s))) || p.outage && s.RowState("probe") != "ACTIVE" {
 				return false
 			}
 			before = timedSnapshot{Snapshot: s, at: time.Now()}
@@ -982,6 +997,9 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 		if !ok {
 			return result{problems: []string{"the process did not boot healthy before the fault: " + status(s)}, output: s.Output}
 		}
+	}
+	if p.outage {
+		p.begun.begin(proc, before.Snapshot)
 	}
 	if p.live != "" {
 		if refsFile != "" {
@@ -1064,6 +1082,12 @@ func runScenario(t *testing.T, bin string, e boot.Expect, p plan) result {
 					last = append(last, "the readiness latch is down after disposal")
 				case !strings.Contains(s.Output, "the remote session closed at the Deactivate deadline"):
 					last = append(last, "the proxy did not report the Deactivate deadline")
+				}
+			}
+			if p.outage {
+				last = append(last, p.begun.problems(proc, s)...)
+				if p.live != "" && (!s.OpDone(1) || s.State.Reload.Status != "passed") {
+					last = append(last, "the generation did not pass while the database is gone: "+reloadText(s))
 				}
 			}
 			for _, row := range p.steady {
@@ -1172,7 +1196,9 @@ func TestFailureMatrix(t *testing.T) {
 					p, ok := planFor(key, c.Column, fault)
 					var res result
 					if !ok {
-						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1 or S2b may not be skipped"}}
+						res = result{problems: []string{"the harness has no procedure for this cell: a cell of S1, S2b or S3 may not be skipped"}}
+					} else if key == "kerndb" {
+						res = runKernelDB(t, bin, c.Expect, p)
 					} else {
 						res = runScenario(t, bin, c.Expect, p)
 						for _, v := range p.then {

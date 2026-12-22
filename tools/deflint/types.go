@@ -41,7 +41,8 @@ func distributions() []plugin {
 	ps = append(ps, examples.Plugins()...)
 	out := []plugin{{id: "the launcher",
 		provides: names(launch.ProfileContextKey, launch.CatalogKey, launch.CmdlineKey, launch.ReadyKey,
-			launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey),
+			launch.KillSwitchesKey, launch.AppExitKey, launch.RemoteHandshakeKey, launch.SidecarsRecheckKey,
+			launch.ModuleTableKey, launch.ModuleSchemasKey, launch.DrainedKey, launch.AvailabilityRecheckKey),
 		consumes: names(configrefs.Key)}}
 	for _, p := range ps {
 		q := plugin{id: p.ID, provides: names(p.Provides...)}
@@ -228,9 +229,13 @@ func shapes(pkg *types.Package) []string {
 // passes: Agree holds what the Decl names to definition.yaml (ADR-060 decision 7), so
 // a key or hook left out of both would pass unseen. files reports a definition with no
 // such test.
-func declared(d *definition, pkg *types.Package) []string {
+func declared(d *definition, pkg *types.Package) []string { return declaredIn(d, pkg, "") }
+
+// declaredIn is declared for the definition package (sub == "") or a package under it,
+// such as driver, whose Agree test lives in that subdirectory (ADR-064 decision 22).
+func declaredIn(d *definition, pkg *types.Package, sub string) []string {
 	named := map[string]bool{}
-	for _, p := range goFiles(d.dir, true) {
+	for _, p := range goFiles(filepath.Join(d.dir, sub), true) {
 		src, err := os.ReadFile(p)
 		if err != nil || !bytes.Contains(src, []byte("deftest.Agree(")) {
 			continue

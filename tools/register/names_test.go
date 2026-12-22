@@ -95,6 +95,56 @@ func TestNameLint(t *testing.T) {
 	}
 }
 
+// The suffix place of the PostgreSQL item lets a token stand as the suffix of a row
+// on the base provider allow-list, or of that row's plugin id, and nowhere else; the
+// clause of decision 14 lets an entry marked suffix-ok carry it as the suffix of its
+// plugin's id, while an entry marked needs-approval does not (decision 24).
+func TestAllowListSuffixPlaces(t *testing.T) {
+	r, err := parse([]byte(`
+entries:
+  - id: postgresql
+    names: [postgres]
+  - id: queue
+    names: [river]
+    plugins: [jobs-river]
+    bundle: aiops-jobs-river
+    mark: suffix-ok
+  - id: other
+    names: [other]
+    plugins: [jobs-other]
+    bundle: aiops-other
+    mark: needs-approval
+exceptions:
+  - {item: dialect, tokens: [postgres], places: [the suffix of a row on the allow-list that wraps it]}
+baseProviders: [sql-postgres, jobs-other]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		p    place
+		want string
+	}{
+		{"row id suffix", place{"x", "ids", "sql-postgres"}, ""},
+		{"plugin id suffix", place{"x", "ids", "aiops/sql-postgres"}, ""},
+		{"golden line", place{"x", "cmd/aiopsctl/testdata/dev/dev.dump.golden", "row sql-postgres plugin=aiops/sql-postgres"}, ""},
+		{"longer id", place{"x", "ids", "sql-postgres-extra"}, `"postgres"`},
+		{"plain prose", place{"x", "sdk/def/postgres/a.go", "// a postgres URL"}, `"postgres"`},
+		{"suffix-ok plugin id", place{"x", "ids", "aiops/jobs-river"}, ""},
+		{"suffix-ok bundle id", place{"x", "ids", "aiops-jobs-river"}, ""},
+		{"needs-approval plugin id", place{"x", "ids", "aiops/jobs-other"}, `"other"`},
+	} {
+		got := lint(r, []place{c.p})
+		switch {
+		case c.want == "" && len(got) != 0:
+			t.Errorf("%s: want no finding, got %q", c.name, got)
+		case c.want != "" && !slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, c.want) }):
+			t.Errorf("%s: want a finding with %q, got %q", c.name, c.want, got)
+		}
+	}
+}
+
 // The documentation places of decision 22: the Decision column of 00 §2.1 without the
 // text after "default:", the classes of the credential table of §5.4 and the stages of
 // §5.6, each with its file line.

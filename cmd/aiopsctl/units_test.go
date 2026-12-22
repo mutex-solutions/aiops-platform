@@ -219,9 +219,10 @@ type unitWorld struct {
 // newUnitWorld makes the site: a home that trusts the test distribution, with the
 // profile u of the smoke bundle and the rows reload-socket, dispatch and sidecars-static;
 // the kernel container of the home, booted before any line of the endpoint table exists:
-// on Docker in the no-network mode, and on the rootless Podman of the site user where
-// podman is true, with the user of the home kept, on the network of its own of ADR-047
-// decision 69, which the operator makes; and the artifact of examples/echoer-remote,
+// on Docker and, where podman is true, on the rootless Podman of the site user with the
+// user of the home kept, on its store network, an internal network that the operator
+// makes (ADR-064 decision 36 addition; ADR-047 decision 15); and the artifact of
+// examples/echoer-remote,
 // packed on Docker, which alone builds an image (G3-D40), signed by a key that trust.yaml
 // lists for example/* and the runtime remote, pushed and installed into u. On Podman the
 // images of the case are loaded into it, and docker of the cases, of aiopsctl among them,
@@ -238,7 +239,8 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 	w.home = home
 	w.kernel = "aiops-case-kernel-" + strings.TrimPrefix(unitName(t), "remote-plugin-guard-")
 	run := filepath.Join(home, "run")
-	prog, network := "docker", "none"
+	homeSum := sha256.Sum256([]byte(home))
+	prog, network := "docker", fmt.Sprintf("aiops-kernel-%x", homeSum[:8])
 	var keep []string
 	if podman {
 		for _, img := range []string{w.probe, kernelImage} {
@@ -247,14 +249,13 @@ func newUnitWorld(t *testing.T, podman bool) *unitWorld {
 			must(t, "podman", "load", "-q", "-i", f)
 			t.Cleanup(func() { _, _ = runtimeCmd(t, "podman", "image", "rm", "-f", img) })
 		}
-		sum := sha256.Sum256([]byte(home))
 		// The kernel container of the case reads the home and writes run/ as the site user
 		// under SELinux with no label on its binds, the operator's setup of the kernel
 		// container and no file of a unit.
-		prog, network, keep = "podman", fmt.Sprintf("aiops-kernel-%x", sum[:8]), []string{"--userns=keep-id", "--security-opt", "label=disable"}
-		must(t, "podman", "network", "create", "--internal", network)
-		t.Cleanup(func() { _, _ = runtimeCmd(t, "podman", "network", "rm", "-f", network) })
+		prog, keep = "podman", []string{"--userns=keep-id", "--security-opt", "label=disable"}
 	}
+	must(t, prog, "network", "create", "--internal", network)
+	t.Cleanup(func() { _, _ = runtimeCmd(t, prog, "network", "rm", "-f", network) })
 	// The unit name is a function of the id alone, so an engine that holds a container or
 	// a network of it holds an instance of the example that another home runs, which the
 	// case leaves untouched (ADR-047 decision 46; G3-D38).
@@ -641,8 +642,8 @@ var unitCases = []struct {
 			w.t.Errorf("a rolled-back enable left the attempt %q; it was %q", a, before)
 		}
 		if out := w.start(); !strings.Contains(out, "started "+w.id+": "+w.imageRef()) || !strings.Contains(out, "kernel container "+w.kernel+": attached") ||
-			!strings.Contains(out, "waiting 5 s after the first attach of the kernel container "+w.kernel) {
-			w.t.Errorf("plugin start: %q; want started, the wait and the kernel container attached", out)
+			strings.Contains(out, "waiting 5 s after the first attach") {
+			w.t.Errorf("plugin start: %q; want started and the kernel container attached with no wait", out)
 		}
 		if out := w.start(); !strings.Contains(out, "running "+w.id) || !strings.Contains(out, "already attached") {
 			w.t.Errorf("a second plugin start: %q; want running and already attached", out)

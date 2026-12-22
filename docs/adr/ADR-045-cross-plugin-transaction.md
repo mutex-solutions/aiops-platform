@@ -558,3 +558,161 @@ kernel: while a listener restarts as a dependant of the pool or the clients,
 its accept loop is closed, so clients see refused connections (3 to 18 retried
 attempts per cycle, all inside the operation timeout) where the library
 variant answered 503.
+
+## Addition of 2026-12-19 (S3, group 1): catalog, roles and bootstrap
+
+Status: first of the two dated additions that ADR-064 decision 2 requires under the
+owner's delegation of 2026-12-05. It records the shape that the code of S3 groups 1
+and 2 builds on: ADR-064 decisions 20 to 24, the operation catalog and its names, the
+roles and the bootstrap file, and River's tables and retention. It does **not** ratify
+the transaction leg, the revocation arbitration or the role-switch measurements of
+ADR-064 decision 25; those remain open to group 3, whose second addition ratifies the
+S3 legs and edits the row of `08` §3.1 only once they pass. The ADR's status and that
+row keep their state until then.
+
+### Decision 20: the operation catalog
+
+- A plugin declares its catalog with its schema in `Spec.Durable`. An operation is a
+  value of a generic type of `sdk/def/sql/v0`, built from a closed set of kinds over
+  the tables of the plugin's own schema: `Insert`, `Upsert` on a declared key, `Get`
+  by key, `Update` of declared columns by key, `GuardedUpdate` by key, `Delete` by
+  key, `List` with equality and range filters on declared columns with one order and
+  a limit, and `Count`. `GuardedUpdate` adds an input amount to a declared numeric
+  column only where that column plus the amount stays at or below a declared bound
+  column of the same row, in one statement that returns the row or reports that the
+  guard did not hold; it is the lease of `limiter`. Input and output are Go structs
+  whose fields map to columns.
+- `sql-postgres` generates one statement per operation when the catalog is admitted,
+  checks it against the applied schema and binds every input field as a parameter. On
+  a tenant table it writes `tenant_id` from the tenant of the transaction's handle on
+  every insert and upsert; admission refuses an operation whose input maps a field to
+  `tenant_id`. The declared key of an upsert there is unique within a tenant: the
+  conflict target is `tenant_id` and the key, and the table needs a unique index on
+  exactly those columns (2026-12-22). A need beyond these kinds is a new kind, a minor
+  of `sql` reviewed as a definition change, never SQL text in a plugin. Opaque query capabilities are issued
+  only to the consumers of `platformSql`, each over its own schema, and to the
+  infrastructure participants.
+- The Go names in `sdk/def/sql/v0` are `Kind` (`KindInsert`, `KindUpsert`, `KindGet`,
+  `KindUpdate`, `KindGuardedUpdate`, `KindDelete`, `KindList`, `KindCount`),
+  `Operation[In, Out]`, the closed `OperationDecl`, `Descriptor`, `Field`, `Filter`,
+  `FilterOp`, `Order`, `Guard`, and `Catalog` with `Descriptors()` and `Digest()`.
+  The constructors are `Insert`, `Upsert`, `Get`, `Update`, `GuardedUpdate`, `Delete`,
+  `List` and `Count`; the definition errors are `ErrCatalog`, `ErrGuardNotHeld`,
+  `ErrNotFound` and `ErrLocked`.
+
+### Decision 21: catalog review and versioning
+
+The catalog is part of the schema declaration. Its digest is in the manifest's
+`durable` entry and in the registry beside the schema version. A change of an
+operation is reviewed in the plugin's change with its schema; an operation that binary
+N-1 uses stays valid on schema N (expand-then-contract); a new kind is a minor of
+`sql`. `plugin check` and admission compare the manifest's digest with the code. One
+version keeps one compatibility rule; there is no separate catalog version beside the
+schema version.
+
+### Decision 22: pgx and the package layout
+
+The plugin-facing package `sdk/def/sql/v0` (the keys `sql` and `platformSql`, `Tx`,
+the operations and their results) carries no driver type and imports no driver. pgx
+v5 is imported by `sdk/def/sql/v0/driver`, which holds `sqlDriver`, `migrationSql`,
+the statement generator and the migration applier, and by the fake and the suite of
+`sql`; `kv`, `jobs` and `events` and their fakes and suites import only the
+driver-free package, so `sdk/remote` and `sdk/remotehost` keep no pgx line. The
+require list of `sdk` gains pgx v5.11.0 and the five lines of its graph (`pgpassfile`,
+`pgservicefile`, `puddle/v2`, `golang.org/x/sync`, `golang.org/x/text`). `deflint`
+admits that one import in `sdk/def/sql/v0/driver`, the fake and the suite of `sql`.
+The SDK needs none of pgx's row and tag types: the plugin surface needs none, and
+`sqlDriver` needs `pgx.Tx` and a pool for River's driver. `driver/` is admitted beside
+`fake/` and `conformance/` for `sql` alone, and `internal/` for `tenants` alone.
+
+### Decision 23: the roles and their bootstrap
+
+One migration owner (no login), one migration login, one role-admin login, one
+platform role (no login), one platform login and one runtime login are created by one
+bootstrap SQL file shipped with the release. The migration owner owns every plugin
+schema, River's tables and the outbox namespace, holds `CREATE` on the database and
+has no `CREATEROLE` or `BYPASSRLS`; its one member is the migration login. The
+migration login has `SET`-only, `NOINHERIT` membership in the migration owner and no
+`CREATEROLE`, superuser or `BYPASSRLS`; only `sql-platform` connects as it and applies
+plugin migration files after `SET LOCAL ROLE` to the owner. The role-admin login holds
+`CREATEROLE` and `ADMIN`-only membership in the roles it creates, with `INHERIT` and
+`SET` false, no membership in the migration owner or platform role, and only runs the
+leader's own role statements, never a plugin's file. The platform role has no
+`BYPASSRLS` and holds no grant at S3; the platform login has `SET`-only, `NOINHERIT`
+membership in the platform role and in the roles of the bound consumers of
+`platformSql`. The runtime login owns no table, holds no `CREATEROLE`, superuser or
+`BYPASSRLS`, is `SET`-only and `NOINHERIT` member of the per-plugin roles, the
+maintenance roles and the jobs provider's role, and is never a member of the
+migration owner or platform role; `sql-postgres` connects as it.
+
+The `durable` leader creates one role per plugin (with its schema, or alone for a
+participant with no schema), a maintenance role per participant with a namespace of
+its own, the jobs provider's role, and the outbox writer role, all without login and
+without `BYPASSRLS`. The outbox writer role owns the `SECURITY DEFINER` functions of
+the outbox namespace (ADR-064 decision 12). Every role of the table is named by a
+prefix of at most 15 bytes `[a-z][a-z0-9]*_` fixed per site database, a letter of its
+kind (`p` plugin, `m` maintenance, `w` writer, `s` bootstrap principal) and `_`, then
+a name of at most 61 bytes; two sites' databases on one cluster share no role name.
+The bootstrap sets the prefix, creates the first six principals, revokes `CONNECT` and
+`TEMPORARY` on the site database from `PUBLIC`, grants `CONNECT` to the four logins,
+and does nothing else. The runtime login's `SET` membership in the plugin and jobs
+roles is the recorded known-unsafe mechanism of ADR-045:273, kept: only the
+participants of `sqlDriver` hold a raw transaction, and role switching and row-level
+security stay defence in depth, not the authority boundary.
+
+### Decision 24: River's tables and retention
+
+River's tables stay as the owner decided on 2026-11-18: owned by the migration owner,
+whose one member is the migration login; row-level security never enabled, no
+policies; the jobs role a non-owner with the fixed grants of ADR-045:266-275; caller
+roles with no privilege. Finished jobs get River's own cleaner with River's defaults
+(completed 24 h, cancelled 24 h, discarded 7 d) as row config of the jobs provider.
+
+### What this addition records as built
+
+In the group-1 slice of this worktree, `sdk/def/sql/v0` declares the keys `sql` and
+`platformSql`, the `DB`, `Platform` and `Lease` interfaces, the `Tx` surface with
+`AfterCommit` and `OnRollback` and no SQL-string method, and the catalog types and
+validation above; `sdk/def/sql/v0/driver` holds the driver-free statement generator
+with its parameter binding. The in-memory fake and the conformance suite of `sql`
+pass against that slice. The pgx dependency, `sqlDriver`, `migrationSql`, the
+migration applier, the providers, the roles and the bootstrap file land with their
+group-1 commits and later groups as ADR-064 decision 45 lists; nothing here records
+them as built, and the transaction leg remains unratified until group 3.
+
+## Addition of 2026-12-20 (docs-only): typed operation execution surface
+
+This addition records the group-1 typed execution slice behind `Tx` without
+rewriting the addition of 2026-12-19 or ratifying the transaction leg.
+`sdk/def/sql/v0` exports the optional `Executor` interface
+(`ExecOperation(ctx context.Context, desc Descriptor, in any) (any, error)`), the
+generic `Exec[In, Out any](ctx, tx, op Operation[In, Out], in In) (Out, error)`
+and `ExecList[In, Out any](ctx, tx, op Operation[In, Out], in In) ([]Out, error)`,
+`Catalog.Lookup(name string) (Descriptor, error)`, and the errors `ErrNoExecutor`
+and `ErrTenantRequired`. `Tx` stays closed: `Executor` is an optional interface a
+provider's transaction may implement, not a method of `Tx`, which keeps only
+`AfterCommit`, `OnRollback` and `Tenant()`. `Exec`/`ExecList` compile the
+operation descriptor, enforce the list/non-list kind split, require a non-nil
+transaction implementing `Executor` (else `ErrNoExecutor`), check the input type
+against `Descriptor.InputType`, call `ExecOperation` and type-assert the result,
+reporting catalog mismatches as `ErrCatalog`; `Catalog.Lookup` returns the named
+descriptor or `ErrCatalog`.
+
+The fake implements `Executor` through `Fake.SetExec(ExecFunc)`, a mutex-protected
+script invoked with the transaction (and its tenant handle) on each
+`ExecOperation`; with no script installed it returns `sql.ErrNoExecutor`. The
+`sql-postgres` transaction resolves the caller's catalog through its `moduleTable`
+scope, verifies the declared catalog digest when present, generates one statement
+per operation, binds typed inputs as parameters, scans outputs, and maps missing
+rows to `ErrNotFound` (`Get`, `Update`, `Delete`) or `ErrGuardNotHeld`
+(`GuardedUpdate`). For rule 4, a write of kind `Insert`, `Upsert`, `Update`,
+`GuardedUpdate` or `Delete` on a tenant table with the zero tenant handle is
+refused with `ErrTenantRequired`, while a write whose table is in the schema's
+declared `platformTables` is allowed without a handle; reads are not refused by
+that check. `sql-platform`'s `platformSql` transaction does not implement
+`Executor` yet, so typed execution on it returns `ErrNoExecutor`, and
+`sql-platform` still lacks `moduleTable` injection, caller-catalog lookup and
+caller-role mapping (deferred). No pgx importer place or require line changes:
+`sdk/def/sql/v0` stays driver-free and ADR-054's U2 boundary stands unchanged.
+Real PostgreSQL execution of this surface and CI/real-DSN runs remain pending and
+are not claimed.

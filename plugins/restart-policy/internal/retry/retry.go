@@ -161,8 +161,7 @@ func (r *Retrier) end(ctx context.Context, renewed map[string]bool) {
 	}
 	r.mu.Unlock()
 	if len(renewed) > 0 {
-		g, _ := r.Rows.Committed(composition.ScopeProcess)
-		for _, row := range g.Rows {
+		for _, row := range r.Rows.Mounted(composition.ScopeProcess) {
 			if renewed[row.ID] && row.Fiber != 0 {
 				r.forget(row.Fiber)
 				delete(held, row.Fiber)
@@ -241,9 +240,9 @@ func (r *Retrier) ofOperation(id uint64) bool {
 	if len(rows) == 0 {
 		return false
 	}
-	g, _ := r.Rows.Committed(composition.ScopeProcess)
-	i := slices.IndexFunc(g.Rows, func(row composition.Row) bool { return row.Fiber == id })
-	return i >= 0 && rows[g.Rows[i].ID]
+	mounted := r.Rows.Mounted(composition.ScopeProcess)
+	i := slices.IndexFunc(mounted, func(row composition.Row) bool { return row.Fiber == id })
+	return i >= 0 && rows[mounted[i].ID]
 }
 
 // isFailed reports whether fiber id is FAILED, and forgets one that is gone.
@@ -449,7 +448,7 @@ func (r *Retrier) drop(id uint64, rec *record) {
 
 // resync answers the notice that events were lost. It drops the fibers it tracks that
 // are gone, notes where the others are (moved), counts a lost failure of the ones that
-// are FAILED, and counts the FAILED fibers of the committed tree that it has not heard
+// are FAILED, and counts the FAILED fibers of the mounted tree that it has not heard
 // of.
 // The plugin has no Root, so the tree is read through the composition key, whose rows
 // carry the fiber id. Events that follow the notice are all newer than it, and an
@@ -476,8 +475,7 @@ func (r *Retrier) resync(ctx context.Context) {
 			r.moved(id, st)
 		}
 	}
-	g, _ := r.Rows.Committed(composition.ScopeProcess)
-	for _, row := range g.Rows {
+	for _, row := range r.Rows.Mounted(composition.ScopeProcess) {
 		if row.State == kernel.Failed && row.Fiber != 0 {
 			r.failed(ctx, row.Fiber, row.Plugin)
 		}

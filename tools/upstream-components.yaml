@@ -136,6 +136,8 @@ entries:
 
   - id: river
     names: [river, riverqueue]
+    plugins: [jobs-queue]
+    bundle: aiops-jobs-queue
     form: library
     behind: jobs
     modules:
@@ -155,6 +157,7 @@ entries:
       - {source: "github.com/riverqueue/river{,/riverdriver,/riverdriver/riverpgxv5,/rivershared,/rivertype}@v0.51.2 LICENSE and rivershared@v0.51.2/levenshtein/License.txt", read: "2026-11-23", version: v0.51.2}
     mark: needs-approval
     importers:
+      - {dir: plugins/jobs-queue, decision: "ADR-064 decision 11: the jobs provider, under a role id until the mark is cleared (decision 53)"}
       - {dir: plugins/jobs-river, decision: "07-c4-plugin-sdk.md:70, the S0 probes"}
     contains:
       - {module: github.com/tidwall/gjson, version: v1.20.0, licence: MIT}
@@ -177,7 +180,19 @@ entries:
       - {source: github.com/jackc/pgx/v5@v5.11.0 LICENSE, read: "2026-11-23", version: v5.11.0}
     mark: needs-approval
     importers:
+      - {dir: plugins/jobs-queue, decision: "ADR-064 decision 11: the jobs provider hands the transaction and the pool of sqlDriver to its library"}
       - {dir: plugins/jobs-river, decision: "07-c4-plugin-sdk.md:70, the S0 probes"}
+      - {dir: plugins/sql-postgres, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect provider"}
+      - {dir: plugins/sql-platform, decision: "ADR-064 decisions 8 and 22: the platform and migration provider"}
+      - {dir: plugins/durable, decision: "ADR-064 decisions 9 and 26: the durable leader's platform transactions and its test doubles"}
+      - {dir: plugins/kv-postgres, decision: "ADR-064 decision 10: the PostgreSQL key-value provider"}
+      - {dir: plugins/events-outbox, decision: "ADR-064 decision 12: the PostgreSQL outbox provider"}
+      - {dir: test/dist/plugins/events-poll, decision: "ADR-064 decision 12: the second allowed provider of events, in the test release alone"}
+      - {dir: sdk/def/sql/v0/driver, decision: "ADR-064 decisions 8 and 22: the PostgreSQL dialect driver, never the root sql definition package"}
+      - {dir: sdk/def/sql/v0/fake, decision: "ADR-064 decisions 8 and 22: the sql fake"}
+      - {dir: sdk/def/sql/v0/conformance, decision: "ADR-064 decisions 8 and 22: the sql conformance suite"}
+      - {dir: sdk/testkit/sqlfake, decision: "ADR-064 decisions 8, 22 and 37: the throwaway PostgreSQL test database"}
+      - {dir: cmd/aiopsctl/smokeboot, decision: "ADR-064 decisions 8, 22, 35 and 37: the throwaway PostgreSQL store and role bootstrap of plugin smoke, kept out of internal/authoring"}
     contains:
       - {module: github.com/jackc/pgpassfile, version: v1.0.0, licence: MIT}
       - {module: github.com/jackc/pgservicefile, version: v0.0.0-20240606120523-5a60cdf6a761, licence: MIT}
@@ -956,6 +971,30 @@ entries:
     mark: needs-approval
     default: false
 
+  # The object store of the test jobs and the exits (ADR-064 decisions 36, 52 and 55): the
+  # open-source image alone, its linux/amd64 manifest pinned by digest. The program is
+  # Apache-2.0. The image is Alpine with fuse, curl, su-exec, libgcc and OpenSSL
+  # (docker/Dockerfile.go_build at the tag), so it holds GPL-2.0 packages, busybox among
+  # them; the licence of each package of the image is not read.
+  - id: seaweedfs
+    names: [seaweedfs]
+    form: process
+    behind: none
+    images:
+      - {ref: "chrislusf/seaweedfs:4.57@sha256:565d076faa982b4bf170651ca9431c9d5a55340b557a195c36bb8f0540027580", key: the object store of the test stores}
+    pin: "4.57"
+    licence: Apache-2.0
+    verdict: ok-with-conditions
+    modes: [tool]
+    conditions:
+      - {condition: "Pulled by digest in CI and by a developer's run alone, never shipped, mirrored or baked into an image of ours, since its layers hold GPL-2.0 packages and their licences are not read one by one", row: L5}
+      - {condition: "The open-source image chrislusf/seaweedfs alone, run with no -license flag, no SEAWEED_LICENSE and no artifact of the Enterprise Edition", row: L9}
+    evidence:
+      - {source: "github.com/seaweedfs/seaweedfs at the tag 4.57, commit 7ccf7edddc94ae5a5a86ba8fa34acefbb8a706e1: LICENSE, the Apache License 2.0, SHA-256 d789d433cc11da163273d1e39be2e8fa67642f9a58ef220d3f258fa9c14ef613; docker/Dockerfile.go_build and docker/entrypoint.sh, the packages and the command of the image; weed/command/mini.go and weed/s3api/auth_credentials.go, the options and the identity it starts with", read: "2026-12-22", version: "4.57"}
+      - {source: "the registry's index sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f of the tag 4.57, its linux/amd64 manifest, the ref above, and the config sha256:b972322f37c67f1b3824d17a9e06057dbf14e047d39f6b2e90b495857b2dd3b4 of that manifest", read: "2026-12-22", version: "4.57"}
+    mark: needs-approval
+    default: false
+
   - id: seaweedfs-enterprise
     names: [seaweedfs-enterprise]
     form: process
@@ -1305,8 +1344,12 @@ exceptions:
     source: 00-decisions.md:268; ADR-054 decision 45
   - item: The PostgreSQL dialect behind sql, sql.Bound, platformSql and sqlDriver
     tokens: [postgres, postgresql, pgx]
-    places: [those definitions and their suites, the sql fake and sdk/testkit/sqlfake, an import of pgx v5 in sdk/def/sql, the participants of sqlDriver, the suffix of a row on the allow-list that wraps it, 00 §2.1 row 9]
-    source: 00-decisions.md:267; ADR-054 decision 23
+    places: [sdk/def/sql/, sdk/testkit/sqlfake/, sdk/go.mod, sdk/go.sum, sdk/testkit/go.mod, sdk/testkit/go.sum, plugins/sql-postgres/, plugins/sql-platform/, plugins/durable/, the suffix of a row on the allow-list that wraps it, 00 §2.1 row 9]
+    source: 00-decisions.md:267, :268; ADR-054 decision 23, note of 2026-12-19 on group 1
+  - item: The River transaction and tables behind the sqlDriver and durable definitions
+    tokens: [river]
+    places: [sdk/def/sql/v0/driver/, sdk/def/durable/, the suffix of a row on the allow-list that wraps it]
+    source: ADR-064 decisions 8, 9, 22 and 27; ADR-054 note of 2026-12-19 on group 1
   - item: The two query dialect keys, metricsQuery and logsQuery
     tokens: [promql, prometheus, logql, loki]
     places: [the definition of its key, its fake and its suite, in prose, doc comments and query text; logql and loki in prose only]
@@ -1337,4 +1380,4 @@ exceptions:
     source: 00-decisions.md:267, SPDX identifiers; ADR-054 decision 21, owner answer of 2026-11-26
 
 # The base provider allow-list (ADR-054 decision 10).
-baseProviders: [sql-postgres, sql-platform, kv-postgres, blob-s3, llm-provider-openai-compatible, identity-oidc, notifier-email, jobs-river]
+baseProviders: [sql-postgres, sql-platform, kv-postgres, blob-s3, llm-provider-openai-compatible, identity-oidc, notifier-email, jobs-queue]
